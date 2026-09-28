@@ -238,7 +238,7 @@ public:
 	// GDB: Per-file behavior, for a language whose source files differ by extension (GDScript: `.gd` and braced `.gdb`).
 
 	/**
-	 * Comment delimiters for one file, in the format of `ScriptLanguage::get_comment_delimiters()`. An empty result
+	 * Comment delimiters for one file, in the format of `get_comment_delimiters()`. An empty result
 	 * means the language's own.
 	 */
 	virtual Vector<String> get_comment_delimiters_for_path(const String &p_path) const { return Vector<String>(); }
@@ -285,6 +285,22 @@ public:
 	virtual bool can_reformat_code(const String &p_path) const { return false; }
 	// `p_line_ranges`: only these lines (1-based, inclusive), or the whole file when empty.
 	virtual Error reformat_code(const String &p_code, const String &p_path, String &r_code, int &r_error_line, String &r_error_message, const Vector<Vector2i> &p_line_ranges = Vector<Vector2i>()) const { return ERR_UNAVAILABLE; }
+
+	virtual const Vector<String> get_reserved_words() const { return Vector<String>(); }
+	virtual bool is_control_flow_keyword(const String &p_string) const { return false; }
+	virtual const Vector<String> get_comment_delimiters() const { return Vector<String>(); }
+	virtual const Vector<String> get_doc_comment_delimiters() const { return Vector<String>(); }
+	virtual const Vector<String> get_string_delimiters() const { return Vector<String>(); }
+
+	// Keep in sync with `ScriptLanguage::ScriptNameCasing`.
+	enum class NameCasing {
+		AUTO,
+		PASCAL_CASE,
+		SNAKE_CASE,
+		KEBAB_CASE,
+		CAMEL_CASE,
+	};
+	virtual NameCasing get_preferred_file_name_casing() const { return NameCasing::SNAKE_CASE; }
 
 	virtual ~EditorLanguage() = default;
 };

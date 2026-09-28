@@ -318,9 +318,10 @@ void ScriptTextEditor::_set_theme_for_script() {
 	text_edit->get_syntax_highlighter()->update_cache();
 
 	Ref<Script> script = edited_res;
-	Vector<String> strings = script->get_language()->get_string_delimiters();
+
 	text_edit->clear_string_delimiters();
-	for (const String &string : strings) {
+
+	for (const String &string : script->get_language()->get_editor_language()->get_string_delimiters()) {
 		String beg = string.get_slicec(' ', 0);
 		String end = string.get_slice_count(" ") > 1 ? string.get_slicec(' ', 1) : String();
 		if (!text_edit->has_string_delimiter(beg)) {
@@ -362,15 +363,12 @@ void ScriptTextEditor::_set_theme_for_script() {
 Vector<String> ScriptTextEditor::_get_comment_delimiters(bool p_doc) const {
 	// GDB: A language can use different comments per file (GDScript: braced `.gdb` files also have `//` and `/* */`).
 	Ref<Script> script = edited_res;
-	ScriptLanguage *language = script->get_language();
-	const EditorLanguage *editor_language = language->get_editor_language();
-	if (editor_language != nullptr) {
-		Vector<String> delimiters = p_doc ? editor_language->get_doc_comment_delimiters_for_path(script->get_path()) : editor_language->get_comment_delimiters_for_path(script->get_path());
-		if (!delimiters.is_empty()) {
-			return delimiters;
-		}
+	const EditorLanguage *editor_language = script->get_language()->get_editor_language();
+	Vector<String> delimiters = p_doc ? editor_language->get_doc_comment_delimiters_for_path(script->get_path()) : editor_language->get_comment_delimiters_for_path(script->get_path());
+	if (!delimiters.is_empty()) {
+		return delimiters;
 	}
-	return p_doc ? language->get_doc_comment_delimiters() : language->get_comment_delimiters();
+	return p_doc ? editor_language->get_doc_comment_delimiters() : editor_language->get_comment_delimiters();
 }
 
 void ScriptTextEditor::_show_errors_panel(bool p_show) {
