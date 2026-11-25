@@ -637,12 +637,14 @@ private:
 			FLAG_USES_STENCIL = 262144,
 		};
 
-		union {
+		union SortKey {
 			struct {
 				uint64_t sort_key1;
 				uint64_t sort_key2;
 			};
 			struct {
+				uint64_t depth_layer : 4;
+
 				// Needs to be grouped together to be used in RenderElementInfo, as the value is masked directly.
 				uint64_t lod_index : 8;
 				uint64_t uses_softshadow : 1;
@@ -654,7 +656,6 @@ private:
 				// Sorted based on optimal order for respecting priority and reducing the amount of rebinding of shaders, materials,
 				// and geometry. This current order was found to be the most optimal in large projects. If you wish to measure
 				// differences, refer to RenderingDeviceGraph and the methods available to print statistics for draw lists.
-				uint64_t depth_layer : 4;
 				uint64_t surface_index : 8;
 				uint64_t geometry_id : 32;
 				uint64_t material_id_hi : 8;
@@ -884,7 +885,7 @@ private:
 		// key; consecutive same-variant elements then become one instanced draw (see _fill_instance_data's p_shadow).
 		_FORCE_INLINE_ static bool shadow_variant_equal(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) {
 			return A->shader_shadow == B->shader_shadow && A->material_uniform_set_shadow == B->material_uniform_set_shadow &&
-					A->surface_shadow == B->surface_shadow && (A->sort.sort_key1 & 0xFF) == (B->sort.sort_key1 & 0xFF) &&
+					A->surface_shadow == B->surface_shadow && A->sort.lod_index == B->sort.lod_index &&
 					(A->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) == (B->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS);
 		}
 
@@ -899,7 +900,7 @@ private:
 				if (A->surface_shadow != B->surface_shadow) {
 					return A->surface_shadow < B->surface_shadow;
 				}
-				const uint64_t la = A->sort.sort_key1 & 0xFF, lb = B->sort.sort_key1 & 0xFF;
+				const uint64_t la = A->sort.lod_index, lb = B->sort.lod_index;
 				if (la != lb) {
 					return la < lb;
 				}
