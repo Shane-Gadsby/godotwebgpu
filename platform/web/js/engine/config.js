@@ -159,7 +159,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 * leaves or enters fullscreen. ``null`` or ``enabled: false`` adds no listener.
 		 *
 		 * @memberof EngineConfig
-		 * @type {?{enabled: boolean, allowedOrigins: Array<string>}}
+		 * @type {?{enabled: boolean, allowedOrigins: !Array<string>}}
 		 * @default
 		 */
 		embedFullscreen: null,
