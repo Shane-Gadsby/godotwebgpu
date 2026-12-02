@@ -174,7 +174,7 @@ const Engine = (function () {
 			 * @export
 			 * @param {function(number, number)=} onProgress Called with the bytes downloaded so far and
 			 *     the total, as :js:attr:`onProgress` is (a total of 0 means it is unknown).
-			 * @return {Promise<boolean>} Resolves once every download has finished: ``true`` when they
+			 * @return {!Promise<boolean>} Resolves once every download has finished: ``true`` when they
 			 *     all arrived, ``false`` when one failed (``startGame`` then fetches it again). Never
 			 *     rejects.
 			 */
@@ -418,7 +418,7 @@ const Engine = (function () {
 			 * initialized.
 			 *
 			 * @param {string} url The extras file (``<name>.shaders_extra.bin``).
-			 * @return {Promise} Resolves when the extras are in place, or could not be loaded.
+			 * @return {!Promise} Resolves when the extras are in place, or could not be loaded.
 			 */
 			loadShaderExtras: function (url) {
 				const me = this;
@@ -529,19 +529,6 @@ const Engine = (function () {
 	}
 
 	/**
-	 * Request a WebGPU device from the browser. Returns a Promise that resolves
-	 * to a ``GPUDevice``, or rejects if WebGPU is not available.
-	 *
-	 * This is called automatically by :js:meth:`startGame <Engine.prototype.startGame>`
-	 * when ``renderingDriver`` is ``'webgpu'``.
-	 *
-	 * @param {Object=} adapterOptions Optional ``GPURequestAdapterOptions``.
-	 * @param {Object=} deviceDescriptor Optional ``GPUDeviceDescriptor``.
-	 * @returns {Promise<GPUDevice>} A promise resolving to the GPU device.
-	 *
-	 * @function Engine.requestWebGPUDevice
-	 */
-	/**
 	 * Choose which of an export's per-family texture packs this device should load.
 	 *
 	 * Mirrors the engine's own choice (ResourceFormatImporter picks the first
@@ -553,7 +540,7 @@ const Engine = (function () {
 	 * enables every compression family its adapter has, so the choice is the same.
 	 *
 	 * @param {?Object} texturePacks ``{bc, etc2_astc}`` file names, from the export (:js:attr:`texturePacks`).
-	 * @param {?(GPUDevice|GPUAdapter)} device The WebGPU device or adapter, or null under WebGL.
+	 * @param {?(!GPUDevice|!GPUAdapter)} device The WebGPU device or adapter, or null under WebGL.
 	 * @return {?string} The pack to fetch, or null when the export has none.
 	 *
 	 * @function Engine.pickTexturePack
@@ -570,11 +557,12 @@ const Engine = (function () {
 		} else if (typeof document !== 'undefined') {
 			// WebGL (Compatibility renderer): ask a throwaway context.
 			try {
-				const gl = document.createElement('canvas').getContext('webgl2');
+				const canvas = /** @type {!HTMLCanvasElement} */ (document.createElement('canvas'));
+				const gl = /** @type {?WebGL2RenderingContext} */ (canvas.getContext('webgl2'));
 				if (gl) {
 					bc = !!gl.getExtension('WEBGL_compressed_texture_s3tc');
 					mobile = !!(gl.getExtension('WEBGL_compressed_texture_etc') || gl.getExtension('WEBGL_compressed_texture_astc'));
-					const lose = gl.getExtension('WEBGL_lose_context');
+					const lose = /** @type {?WEBGL_lose_context} */ (gl.getExtension('WEBGL_lose_context'));
 					if (lose) {
 						lose.loseContext();
 					}
@@ -597,7 +585,7 @@ const Engine = (function () {
 	 * @ignore
 	 * @param {?Object} texturePacks ``{bc, etc2_astc}`` file names, from the export.
 	 * @param {string} renderingDriver ``'webgpu'`` or ``'opengl3'``.
-	 * @return {Promise<?string>} The pack, or null when there is none or no adapter.
+	 * @return {!Promise<?string>} The pack, or null when there is none or no adapter.
 	 */
 	Engine.chooseTexturePack = function (texturePacks, renderingDriver) {
 		if (!texturePacks) {
@@ -616,6 +604,19 @@ const Engine = (function () {
 		});
 	};
 
+	/**
+	 * Request a WebGPU device from the browser. Returns a Promise that resolves
+	 * to a ``GPUDevice``, or rejects if WebGPU is not available.
+	 *
+	 * This is called automatically by :js:meth:`startGame <Engine.prototype.startGame>`
+	 * when ``renderingDriver`` is ``'webgpu'``.
+	 *
+	 * @param {!GPURequestAdapterOptions=} adapterOptions Optional ``GPURequestAdapterOptions``.
+	 * @param {!GPUDeviceDescriptor=} deviceDescriptor Optional ``GPUDeviceDescriptor``.
+	 * @returns {!Promise<!GPUDevice>} A promise resolving to the GPU device.
+	 *
+	 * @function Engine.requestWebGPUDevice
+	 */
 	Engine.requestWebGPUDevice = function (adapterOptions, deviceDescriptor) {
 		if (typeof navigator === 'undefined' || !navigator.gpu) {
 			return Promise.reject(new Error(
@@ -631,9 +632,9 @@ const Engine = (function () {
 					'WebGPU adapter not found. Your GPU may not support WebGPU.'
 				));
 			}
-			const desc = deviceDescriptor || {
+			const desc = /** @type {!GPUDeviceDescriptor} */ (deviceDescriptor || {
 				requiredFeatures: [],
-			};
+			});
 			// Request timestamp-query if available.
 			if (adapter.features.has('timestamp-query')) {
 				desc.requiredFeatures = (desc.requiredFeatures || []).concat(['timestamp-query']);
@@ -743,7 +744,8 @@ const Engine = (function () {
 					// Include the full error message — `event.error` alone only
 					// serializes to the constructor name ("GPUValidationError"),
 					// hiding the detail. `.message` contains the Dawn error text.
-					const err = event.error;
+					const errorEvent = /** @type {!GPUUncapturedErrorEvent} */ (event);
+					const err = errorEvent.error;
 					const kind = (err && err.constructor && err.constructor.name) || 'UnknownError';
 					const msg = (err && err.message) ? err.message : String(err);
 					console.error(`[Godot] WebGPU uncaptured error: ${kind}: ${msg}`); // eslint-disable-line no-console
@@ -759,7 +761,7 @@ const Engine = (function () {
 	 * ``webgpu_render_thread`` feature; the engine falls back to the "Safe" model without it).
 	 *
 	 * @ignore
-	 * @return {Promise<boolean>} Resolves to ``false`` wherever the question cannot be answered.
+	 * @return {!Promise<boolean>} Resolves to ``false`` wherever the question cannot be answered.
 	 */
 	Engine.probeWebGPUWorker = function () {
 		if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || !navigator.gpu) {
@@ -788,8 +790,9 @@ const Engine = (function () {
 				resolve(capable);
 			};
 			try {
-				url = URL.createObjectURL(new Blob([source], { 'type': 'text/javascript' }));
-				worker = new Worker(url);
+				const blobUrl = URL.createObjectURL(new Blob([source], { 'type': 'text/javascript' }));
+				url = blobUrl;
+				worker = new Worker(blobUrl);
 				worker.onmessage = function (event) {
 					done(!!event.data);
 				};

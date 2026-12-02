@@ -406,3 +406,6 @@ errors-chrome.txt
 sdks/MacOSX15.5.tar.xz
 /.logs/
 webgpu_notes/Braced GDScript (.gdb) — Implementation Plan.md
+
+# build-linux.sh keeps ccache objects here (CCACHE_DIR).
+.ccache/
