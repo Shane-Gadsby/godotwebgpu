@@ -739,6 +739,9 @@ setup_ccache() {
 	# ~3,000-object build is roughly 2.5 GiB of objects per generation, and the
 	# 5 GiB default evicts most of one run before the next one starts.
 	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-50G}"
+	# Kept inside the checkout so the objects live on the project drive, not in
+	# ~/.cache on the system disk.
+	export CCACHE_DIR="${CCACHE_DIR:-$REPO_ROOT/.ccache}"
 	CCACHE_ACTIVE=1
 	return 0
 }
