@@ -72,6 +72,14 @@ WARNINGS="-w"  # Suppress warnings from thirdparty code.
 # CXXFLAGS/LDFLAGS from the environment are passed through, e.g.
 # CXXFLAGS="-arch arm64 -arch x86_64" for a universal macOS binary.
 COMMON_FLAGS="-O2 $WARNINGS ${CXXFLAGS:-}"
+if [[ "$IS_WINDOWS" == true ]]; then
+    # A newer Visual Studio's STL refuses an older clang++ outright (STL1000:
+    # "expected Clang 22 or newer"), which is how the GitHub runner's VS 18 /
+    # MSVC 14.52 met its preinstalled LLVM. This is the STL's own documented
+    # escape hatch; the converter uses nothing that needs the newest compiler.
+    COMMON_FLAGS="$COMMON_FLAGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+    "$CXX" --version 2>/dev/null | sed -n 1p || true
+fi
 
 # Include paths for SPIRV-Tools.
 SPIRV_TOOLS_INCLUDES=(
