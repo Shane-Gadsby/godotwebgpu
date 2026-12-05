@@ -104,6 +104,9 @@
 #                        skipped when missing, so a nonexistent path opts out)
 #   TPZ_COPY_DIR=path    Where the .tpz is also copied (default:
 #                        /mnt/109313D2109313D2/godot-editors/templates; same rule)
+#   GODOT_OVERLAYS=list  Overlay repos to link in, colon-separated (default:
+#                        ../godotwebgpu-switch beside the main checkout, when it
+#                        exists). See "Overlays" below.
 
 set -euo pipefail
 
@@ -143,8 +146,10 @@ JOBS="$(nproc 2>/dev/null || echo 4)"
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 SCONS_VERSION="4.10.1"
-GDB_RIDER_DIR="${GDB_RIDER_DIR:-$REPO_ROOT/../godot-gdb-rider}"
-GDB_VSCODE_DIR="${GDB_VSCODE_DIR:-$REPO_ROOT/../godot-gdb-vscode}"
+GDB_RIDER_DIR="${GDB_RIDER_DIR:-$MAIN_ROOT/../godot-gdb-rider}"
+GDB_VSCODE_DIR="${GDB_VSCODE_DIR:-$MAIN_ROOT/../godot-gdb-vscode}"
+USE_OVERLAYS=1
+GODOT_OVERLAYS="${GODOT_OVERLAYS-$MAIN_ROOT/../godotwebgpu-switch}"
 # Installs outside this tree. Overridable so a test run from a second worktree
 # does not replace the editor and templates the user exports with.
 EDITORS_DIR="${EDITORS_DIR:-/mnt/109313D2109313D2/godot-editors/editors}"
@@ -181,6 +186,8 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             as upstream (GH-70621). On by default (TASKS.md 2.45);
                             --web-raycast is accepted and does nothing.
   --skip-editor-plugins     Don't build the Rider plugin or the VS Code .vsix.
+  --no-overlays             Build the plain fork: unlink any overlay repo
+                            (GODOT_OVERLAYS) instead of linking it in.
   --plugins-only            Build ONLY the Rider plugin and the VS Code .vsix
                             (no prerequisites, no SCons, no templates); safe
                             while another build runs in this tree.
@@ -241,6 +248,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--skip-editor-plugins)
 			SKIP_EDITOR_PLUGINS=1
+			shift
+			;;
+		--no-overlays)
+			USE_OVERLAYS=0
 			shift
 			;;
 		--plugins-only)
@@ -693,6 +704,27 @@ if [[ "$PLUGINS_ONLY" -eq 1 ]]; then
 	exit 0
 fi
 
+# --- Overlays ----------------------------------------------------------------
+
+# An overlay is a separate local repo that adds folders to this tree: its overlay.sh links them in at the same paths
+# (listed in this repo's .git/info/exclude, so git never sees them), and builds its own export templates after the
+# Linux ones. The fork builds and works the same without one. Linked before the first SCons run, so the editor
+# picks up what an overlay adds (a platform and its exporter, say); --no-overlays unlinks them for a plain build.
+OVERLAY_DIRS=()
+IFS=':' read -r -a overlay_candidates <<< "$GODOT_OVERLAYS"
+for overlay in "${overlay_candidates[@]}"; do
+	[[ -n "$overlay" && -x "$overlay/overlay.sh" ]] || continue
+	overlay="$(cd "$overlay" && pwd)"
+	if [[ "$USE_OVERLAYS" -eq 1 ]]; then
+		"$overlay/overlay.sh" link "$REPO_ROOT" || die "Linking the overlay $overlay failed (see above), or pass --no-overlays."
+		OVERLAY_DIRS+=("$overlay")
+		ok "Overlay linked in: $("$overlay/overlay.sh" name) ($overlay)"
+	else
+		"$overlay/overlay.sh" unlink "$REPO_ROOT"
+		warn "Overlay left out (--no-overlays): $overlay"
+	fi
+done
+
 # --- Build accelerators + matrix validation ---------------------------------
 
 # Validate the matrix filters before anything expensive runs, so a typo'd
@@ -1031,6 +1063,15 @@ if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 else
 	warn "Skipping the Linux export templates (--skip-native-templates)."
 fi
+
+# Each overlay's own templates, into the export templates folder beside the others (so the editor finds them and
+# the .tpz carries them), with the same gdscript_braces as the editor so it never exports scripts they cannot load.
+for overlay in "${OVERLAY_DIRS[@]}"; do
+	step "Building $("$overlay/overlay.sh" name) export templates (overlay)..."
+	"$overlay/overlay.sh" build "$REPO_ROOT" "$OUT_DIR/templates" "$JOBS" gdscript_braces="$GDSCRIPT_BRACES" \
+		|| die "The overlay $overlay failed to build its templates (see above), or pass --no-overlays."
+	ok "$("$overlay/overlay.sh" name) templates -> $OUT_DIR/templates"
+done
 
 if [[ "$SKIP_WEB" -eq 0 ]]; then
 	# The rest of the web template matrix: GDExtension/dlink support x thread
