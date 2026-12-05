@@ -5591,6 +5591,12 @@ full Forward+ matrix 98/98 at parity, new arm `micro_shadows`. Lead (merged tree
 292 precompiled, smoke OK; `micro_shadows` and `omni_light` at parity. Cost not measured (a few ALU per pixel per
 directional light behind a uniform branch). Wiki: Engine-Additions-Micro-Shadows.
 
+**Fixed 2026-12-05:** Forward+ declared `micro_shadow_ao` inside the `AMBIENT_LIGHT_DISABLED` GI block and read it in
+the directional light code outside it, so any material with `render_mode ambient_light_disabled` failed to compile on
+Forward+ (Mobile and Compatibility declare it outside). Found by chance; nothing compiled every render mode.
+`tests/render_modes/run.sh [editor]` now does: each spatial render mode from `shader_types.cpp` on its own, with a
+shadowed sun and an omni light, on Forward+ and Mobile under Xvfb (~1 min), failing on any compile error.
+
 ### 4.60 Build scripts: the no-threads, no-dlink web templates first (October 2026) *(work task 50; §2.50)*
 
 User request. Every `build-*` helper builds and installs `web_nothreads_{debug,release}.zip` right after the editor (and

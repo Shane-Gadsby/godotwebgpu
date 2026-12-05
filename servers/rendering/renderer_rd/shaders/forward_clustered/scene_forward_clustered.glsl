@@ -1819,6 +1819,12 @@ void fragment_shader(in SceneData scene_data) {
 
 	//radiance
 
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	// Micro shadows read the material's own AO (texture and decals), not SSAO, as HDRP does in its forward path.
+	// Declared outside the GI block: the directional light reads it under ambient_light_disabled too.
+	float micro_shadow_ao = ao;
+#endif
+
 /// GI ///
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 #ifndef AMBIENT_LIGHT_DISABLED
@@ -2108,9 +2114,6 @@ void fragment_shader(in SceneData scene_data) {
 		indirect_specular_light = mix(indirect_specular_light, buffer_reflection.rgb, buffer_reflection.a);
 	}
 #endif // !USE_LIGHTMAP
-
-	// Micro shadows read the material's own AO (texture and decals), not SSAO, as HDRP does in its forward path.
-	float micro_shadow_ao = ao;
 
 	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO)) {
 #ifdef USE_MULTIVIEW
