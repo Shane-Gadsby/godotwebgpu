@@ -104,6 +104,11 @@
 #                        skipped when missing, so a nonexistent path opts out)
 #   TPZ_COPY_DIR=path    Where the .tpz is also copied (default:
 #                        /mnt/109313D2109313D2/godot-editors/templates; same rule)
+#   APP_DIR=path         Where a successful run finally installs the editor as
+#                        this machine's Godot, replacing what is there, with a
+#                        launcher in ~/.local/share/applications (default:
+#                        /mnt/109313D2109313D2/applications/godot-webgpu;
+#                        skipped when its parent folder is missing)
 #   GODOT_OVERLAYS=list  Overlay repos to link in, colon-separated (default:
 #                        ../godotwebgpu-switch beside the main checkout, when it
 #                        exists). See "Overlays" below.
@@ -154,6 +159,7 @@ GODOT_OVERLAYS="${GODOT_OVERLAYS-$MAIN_ROOT/../godotwebgpu-switch}"
 # does not replace the editor and templates the user exports with.
 EDITORS_DIR="${EDITORS_DIR:-/mnt/109313D2109313D2/godot-editors/editors}"
 TPZ_COPY_DIR="${TPZ_COPY_DIR:-/mnt/109313D2109313D2/godot-editors/templates}"
+APP_DIR="${APP_DIR:-/mnt/109313D2109313D2/applications/godot-webgpu}"
 # Pinned so a run doesn't ask the npm registry for the newest vsce every time.
 VSCE_VERSION="3.9.2"
 
@@ -208,7 +214,7 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
   --jobs N                  Parallel jobs (default: nproc).
 
 Env overrides: EMSDK_DIR, EMSDK_VERSION, CCACHE_MAXSIZE, LINKER, USE_CCACHE,
-GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR.
+GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR, APP_DIR.
 EOF
 }
 
@@ -1104,6 +1110,50 @@ else
 fi
 
 package_tpz
+
+# The run's last step, so the app only changes once everything else built: the
+# editor becomes this machine's installed Godot, under a fixed name so each run
+# replaces the last, with wgsl_convert_cli beside it (the baker looks for it
+# there) and a launcher. StartupWMClass is the X11 class the editor and the
+# project manager set, which is how the desktop matches their windows to the
+# launcher's name and icon.
+install_app() {
+	if [[ ! -d "$(dirname "$APP_DIR")" ]]; then
+		warn "$(dirname "$APP_DIR") not found -- not installing the app."
+		return
+	fi
+	step "Installing the editor as the app in $APP_DIR..."
+	mkdir -p "$APP_DIR"
+	local staged
+	staged="$(mktemp -d)"
+	cp "$EDITOR_BIN" "$staged/godot-webgpu"
+	install_binary "$staged/godot-webgpu" "$APP_DIR" || die "Could not install the editor into $APP_DIR."
+	rm -rf "$staged"
+	if [[ -f bin/wgsl_convert_cli ]]; then
+		install_binary bin/wgsl_convert_cli "$APP_DIR" || die "Could not install wgsl_convert_cli into $APP_DIR."
+	fi
+	cp misc/logo/icon.svg "$APP_DIR/godot-webgpu.svg"
+
+	local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+	mkdir -p "$desktop_dir"
+	cat > "$desktop_dir/godot-webgpu.desktop" <<- DESKTOP
+		[Desktop Entry]
+		Name=Godot WebGPU
+		GenericName=Game engine
+		Comment=Godot Engine with the WebGPU web export ($VERSION)
+		Exec="$APP_DIR/godot-webgpu" %f
+		Icon=$APP_DIR/godot-webgpu.svg
+		Terminal=false
+		Type=Application
+		Categories=Development;IDE;
+		MimeType=application/x-godot-project;
+		StartupWMClass=Godot
+		StartupNotify=true
+	DESKTOP
+	command -v update-desktop-database > /dev/null && update-desktop-database "$desktop_dir" 2> /dev/null || true
+	ok "App -> $APP_DIR/godot-webgpu (launcher: $desktop_dir/godot-webgpu.desktop)"
+}
+install_app
 
 print_timings
 
