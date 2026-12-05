@@ -3,7 +3,7 @@
 State: integrated (merged; on the merged tree smoke OK, preprocessing 291/0/1, spec_constant_overrides 8/8, driver unit 379/0; probes 48/49 SPIRV-Cross frozen path on the worker branch, web template compiles)
 Owner: worker-14
 Claimed: 2026-10-25 12:05
-Needs: — (gpu lease for the browser half of the probes)
+Needs:: (gpu lease for the browser half of the probes)
 Branch: work/14
 Results: webgpu_notes/work/results/14-spec-composite-fold/
 

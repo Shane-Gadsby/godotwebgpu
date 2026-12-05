@@ -5,8 +5,8 @@
 - `editor/project_manager/engine_update_label.{h,cpp}`: with `EngineUpdateLabel::FORK_RELEASES_REPO =
   "Shane-Gadsby/godotwebgpu"` (non-empty), the check asks `api.github.com/repos/<repo>/releases?per_page=30` instead of
   `godotengine.org/versions.json`, and the label opens the release's GitHub page. Upstream's code path is untouched
-  behind that runtime constant (empty string = upstream behavior, no `#ifdef`); every change tagged `// WebGPU fork`.
-  Settings, network/offline mode, error-and-retry and the hidden-when-up-to-date behavior are unchanged.
+  behind that runtime constant (empty string = upstream behaviour, no `#ifdef`); every change tagged `// WebGPU fork`.
+  Settings, network/offline mode, error-and-retry and the hidden-when-up-to-date behaviour are unchanged.
 - **Newer = commit date** (design and reasons in `for-tasks.md`): the newest acceptable published release's commit
   (from its `main-<sha>` tag) is either the build's own `GODOT_VERSION_HASH` (up to date, one request) or its
   committer date is fetched (`/commits/<sha>`, second request) and compared with `GODOT_VERSION_TIMESTAMP`. No change

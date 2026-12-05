@@ -8,8 +8,8 @@ Add a section after "Import options" (before "Classes"):
 ## Clothing imported on its own
 
 With `metahuman/include_clothing` on, the importer binds the clothing to the DNA skeleton for you. To dress a
-character by hand instead — an outfit FBX instanced under the `Skeleton3D` of `head.dna`, for example to keep
-your own materials — tell the FBX which character it is worn by. Select the FBX in the FileSystem dock, and in the Import
+character by hand instead (an outfit FBX instanced under the `Skeleton3D` of `head.dna`, for example to keep
+your own materials), tell the FBX which character it is worn by. Select the FBX in the FileSystem dock, and in the Import
 dock set the `metahuman/bind_to_dna` option to the character's `head.dna` (or `body.dna`), then click **Reimport**.
 
 The import then matches every skin bind to the DNA skeleton's bones:

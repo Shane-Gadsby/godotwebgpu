@@ -17,7 +17,7 @@
   Non-opt-in cameras keep exactly 32 px.
 - **Box/Hexagon gather fix, opt-in only** (`BOKEH_PHYSICAL_SIZE` = `shape_flags` bit 12; push constant unchanged at 128
   bytes, no binding change). Measuring the opt-in showed upstream's Box/Hexagon physical-mode DOF barely blurs:
-  `weighted_filter_dir()` adds the center color for every sample outside the blur and divides by all 2·steps+1, which is
+  `weighted_filter_dir()` adds the centre colour for every sample outside the blur and divides by all 2·steps+1, which is
   right only when the blur fills the reach, and the physical reach is a fixed 32 px. A 5.5 px blur came out as a
   1.5 px 10–90% edge (4 of 25 samples). Under the flag, `bokeh_physical_size_resolve()` divides by the sample positions
   inside the largest blur reaching the pixel. That is the same estimator with a per-pixel reach, identical where the
@@ -96,7 +96,7 @@ larger blur is clamped visibly (question `dof-physical-max-blur` in for-tasks.md
   ran in Chrome through the web exports above (baked by the export).
 - Forward+ matrix (dof arms, --parity), scene smoketest, perf_guard, Firefox, other tiers. The user runs the full suite.
 - Not tested: XR/multiview, MSAA, FSR 2 (the code takes `base_texture_size` either way), anamorphic beyond one
-  render (squeeze 2: horizontal radius 1.92 px vs 1.62 modeled), tilt-shift with the opt-in.
+  render (squeeze 2: horizontal radius 1.92 px vs 1.62 modelled), tilt-shift with the opt-in.
 
 ## For the lead
 

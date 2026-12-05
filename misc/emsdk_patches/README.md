@@ -1,7 +1,7 @@
 # Emscripten toolchain patches
 
 Patches this fork applies to the **Emscripten toolchain itself** (not to vendored
-sources — those live in `thirdparty/*/patches/`). The toolchain at `$EMSDK` is
+sources: those live in `thirdparty/*/patches/`). The toolchain at `$EMSDK` is
 external and cannot be versioned, so the patches, the pins and the tooling live
 here and are re-applied on demand.
 
@@ -26,7 +26,7 @@ tells you if a needed patch is missing.
 
 | | |
 |---|---|
-| `0001-dylink-asm-consts-pthread-race.patch` | **Kept, not applied from 6.0.12** (`fixed_upstream_in` in its table entry). Fixes the `ASM_CONSTS` initialization race that stopped a threads + GDExtension build booting at all. Two halves — `tools/emscripten.py` and `src/lib/libdylink.js` — and **neither is valid without the other**; the patch header explains why the obvious one-line version is worse than the crash. |
+| `0001-dylink-asm-consts-pthread-race.patch` | **Kept, not applied from 6.0.12** (`fixed_upstream_in` in its table entry). Fixes the `ASM_CONSTS` initialisation race that stopped a threads + GDExtension build booting at all. Two halves (`tools/emscripten.py` and `src/lib/libdylink.js`) and **neither is valid without the other**; the patch header explains why the obvious one-line version is worse than the crash. |
 | `0002-export-all-eager-heap-views` | **Deleted**, in git history before 2026-10-31. 6.0.12 skips `HEAP*` in `exportLibrarySymbols()` itself. |
 
 **Nobody knows why 6.0.12 stopped needing `0001`.** Unpatched 6.0.9 fails every boot; unpatched 6.0.12 passes every boot,
@@ -53,7 +53,7 @@ PATCHES = [{"id": ..., "marker": ..., "hunks": [{"file": ..., "old": ..., "new":
 PINS    = {"<file>": "<sha256 of that hunk's `old` line>"}
 ```
 
-**Adding a patch is a table entry plus a `.patch` file next to it** — no logic
+**Adding a patch is a table entry plus a `.patch` file next to it**: no logic
 changes. The `.patch` files are the human-readable record of *what and why*; the
 table is what executes. Keep them in sync: the `.patch` file is what someone
 reads in two years, and it is the only place the reasoning lives.
@@ -61,7 +61,7 @@ reads in two years, and it is the only place the reasoning lives.
 Requirements the machinery enforces for you:
 
 - `marker` must appear in every hunk's `new` text. That is how an already-patched
-  file is recognized, which is what makes `--apply` idempotent and lets a
+  file is recognised, which is what makes `--apply` idempotent and lets a
   half-applied tree be finished instead of refused.
 - `PINS[file]` must equal `sha256(hunk["old"])`. Checked at runtime, so an
   inconsistent edit to the table is caught before it reaches the toolchain
@@ -73,7 +73,7 @@ Requirements the machinery enforces for you:
 After editing the table, run `./apply.sh --revert && ./apply.sh --apply` and
 confirm `--status` reports what you expect.
 
-### Also update the build's toolchain fingerprint — automatically handled
+### Also update the build's toolchain fingerprint: automatically handled
 
 `platform/web/detect.py`'s `get_toolchain_js_fingerprint()` reads this table and
 hashes every file it names, on top of its own explicit list. **A new patch is
@@ -93,13 +93,13 @@ nothing (see the gotcha below).
 - **The removal criterion is in each patch header**, under "HOW TO TELL WHEN THIS
   CAN BE DELETED", and it is a test for *the bug* rather than for the patch.
   Deleting a patch means deleting its `.patch` file and its `PATCHES` entry.
-- There is **no standalone reproducer yet** — `repro/` records what was tried and
+- There is **no standalone reproducer yet**: `repro/` records what was tried and
   why it does not fire, and names the real-export procedure used instead. That is
   a known gap against Task 14 subtask 1.5.3.
 
 ## CI and the build helpers
 
-**Wired into both web workflows** as of 2026-10-07 — `web_builds.yml` and
+**Wired into both web workflows** as of 2026-10-07: `web_builds.yml` and
 `webgpu_tests.yml` each run `apply.sh --apply` followed by `--status` immediately
 after their emsdk setup step and before any compilation. `setup-emsdk` lays down a
 fresh toolchain tree on every run, so this has to happen per-run.
@@ -109,22 +109,22 @@ Two deliberate choices there:
 - **It runs for every web job, not just the dlink ones.** Harmless for the others
   (neither patched code path is taken without `-sSIDE_MODULE`/`-sEXPORT_ALL`), and
   gating it on the matrix means a future dlink entry that forgets the gate
-  silently builds an unpatched template — the exact silent failure this directory
+  silently builds an unpatched template: the exact silent failure this directory
   exists to prevent.
 - **A refusal fails the job.** `--apply` exits 3 when upstream has changed text a
   patch pins, which in CI can only happen by bumping `EM_VERSION` in that same
-  workflow file — and that bump requires re-deriving the patches anyway. One loud,
+  workflow file, and that bump requires re-deriving the patches anyway. One loud,
   named failure beats discovering it from a broken export later.
 
 CI still builds only `threads=no dlink_enabled=yes`, where neither symptom can
-fire, so this does not *change* today's artifacts — it means a threaded job can be
+fire, so this does not *change* today's artifacts: it means a threaded job can be
 added without anyone remembering this step. (Task 14 subtask 1.5.6.1 assumed CI
 already built the threaded configuration; it does not.)
 
 **Every build helper applies them too**, right after setting up or activating the
 Emscripten environment: `build.sh`, `build-linux.sh`, `build-macos.sh` and
 `build-windows.ps1`. Those warn and continue instead of failing, because all four
-build `threads=no` templates that work fine unpatched — except `build-linux.sh`,
+build `threads=no` templates that work fine unpatched, except `build-linux.sh`,
 whose 8-variant matrix includes the two `threads=yes dlink_enabled=yes` builds that
 genuinely need them.
 
@@ -140,8 +140,8 @@ Callers depend on these being distinct:
 |---|---|
 | `0` | success; for `--check`, all patches applied |
 | `1` | **`--check` only**: not applied. Nothing else uses 1, so a caller asking "is it patched?" cannot confuse it with a missing toolchain |
-| `2` | cannot find or recognize the toolchain |
-| `3` | refused — upstream text no longer matches the pins |
+| `2` | cannot find or recognise the toolchain |
+| `3` | refused: upstream text no longer matches the pins |
 | `4` | revert did not fully take |
 
 ## Gotcha that wasted a day
@@ -155,8 +155,8 @@ so the editor's "Run in Browser" (which uses the *debug* template) kept throwing
 the original `ASM_CONSTS` TypeError against an already-fixed toolchain.
 
 `platform/web/detect.py`'s `get_toolchain_js_fingerprint()` now hashes the
-toolchain files that shape the generated JS glue — including every file named in
-this directory's patch table — and `platform/web/SCsub` makes that hash a
+toolchain files that shape the generated JS glue (including every file named in
+this directory's patch table) and `platform/web/SCsub` makes that hash a
 dependency of the link, so applying or reverting relinks on its own. Nothing to
 delete by hand.
 

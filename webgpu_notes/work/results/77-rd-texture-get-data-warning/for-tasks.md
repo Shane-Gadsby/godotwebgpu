@@ -27,6 +27,6 @@ warnings. Worker: 68/68 natively, in Chrome and Firefox with debug and release t
 - `web-buffer-get-data-empty` (choice): on the web, a first synchronous `RenderingDevice.buffer_get_data()` returns
   zeros of the requested size (and wastes a staging copy that can never be read). Should it return an empty array instead,
   like `texture_get_data()`?
-  - **Keep zeros (default)**: no behavior change; scripts that index the result keep working; the debug warning says so.
+  - **Keep zeros (default)**: no behaviour change; scripts that index the result keep working; the debug warning says so.
   - Return empty: consistent with textures and avoids the pointless copy, but a script doing `bytes.decode_float(0)`
     on the first frame gets an error instead of 0.

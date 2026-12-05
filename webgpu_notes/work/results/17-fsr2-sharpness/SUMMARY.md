@@ -2,7 +2,7 @@
 
 ## Cause: FSR2's reactive mask was the scene's red channel on WebGPU
 
-`render_forward_clustered.cpp` handed FSR2 `RenderSceneBuffersRD::get_internal_texture_reactive()`: the color buffer
+`render_forward_clustered.cpp` handed FSR2 `RenderSceneBuffersRD::get_internal_texture_reactive()`: the colour buffer
 seen through a view that swizzles alpha into every channel. WebGPU has no texture view swizzle, and the driver drops it
 without a word, so FSR2 read **red** as reactivity. Every lit pixel counted as reactive, and FSR2 widens its
 upsampling kernel and trusts the history less where reactivity is high. Hence the softer, slightly "pixelated" look.
@@ -13,7 +13,7 @@ FSR2's dilated reactive mask (resource 28), shown on screen: native all 0, web m
 - `thirdparty/amd-fsr2/shaders/ffx_fsr2_callbacks_glsl.h`: new Godot option
   `FFX_FSR2_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA`. `LoadReactiveMask()` then reads `.a` of the bound texture instead of
   `.r`, before the existing 0.9 clamp. Patch `thirdparty/amd-fsr2/patches/0005-godot-reactive-mask-from-alpha.patch`.
-- `effects/fsr2.cpp` defines that option. `render_forward_clustered.cpp` passes the plain color slice
+- `effects/fsr2.cpp` defines that option. `render_forward_clustered.cpp` passes the plain colour slice
   (`get_internal_texture(v)`). `fsr2.h` says what `Parameters::reactive` must hold.
 - Same on every backend: `.a` of the plain view is `.r` of the alpha-swizzled one. **The native frame is byte-identical
   before and after the fix.** `get_internal_texture_reactive()` stays, because MetalFX uses it and Metal swizzles.
@@ -50,7 +50,7 @@ What was ruled out, with a diagnostic native editor (env switches, not committed
   not softer.
 - **Not a Chrome/Dawn quirk:** Firefox renders the same frame.
 - **How it was found:** a diagnostic `--fsr2-diag-show=<FFX resource id>` (web cmdline / native env) copied FSR2's
-  internal resources onto the output. Prepared input color, lock status, new locks and dilated depth matched native.
+  internal resources onto the output. Prepared input colour, lock status, new locks and dilated depth matched native.
   The dilated reactive masks did not.
 
 Full matrix with the fixed pair, SPIRV-Cross-baked, `--parity`: **71/71 features pass**. `RESULT: FAIL` comes only from

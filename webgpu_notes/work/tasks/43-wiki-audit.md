@@ -3,7 +3,7 @@
 State: integrated (lead: results merged; wiki commit 823092f reviewed, pushed with the camera section)
 Owner: worker-43
 Claimed: 2026-10-28
-Needs: — (no build)
+Needs:: (no build)
 Branch: (wiki repo, local commits only; no branch in the main repo except this task file)
 Results: webgpu_notes/work/results/43-wiki-audit/
 

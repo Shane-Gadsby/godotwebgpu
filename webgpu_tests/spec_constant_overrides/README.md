@@ -1,4 +1,4 @@
-# Specialization-Constant Override Tests
+# Specialisation-Constant Override Tests
 
 Covers how a pipeline applies Godot's `PipelineSpecializationConstant`s on
 WebGPU: by passing them as WebGPU pipeline constants against `@id(N) override`
@@ -21,7 +21,7 @@ offline half still runs and the run says what it skipped.
 
 **Offline** (`wgsl_convert_cli` on `shader_corpus`'s fixtures):
 
-- `chained_spec_ops.spv`'s three specialization constants survive as
+- `chained_spec_ops.spv`'s three specialisation constants survive as
   `@id(0)`/`@id(1)`/`@id(2)` overrides, and its chained `OpSpecConstantOp`
   values stay override *expressions* rather than being folded to literals.
 - `spec_constants.spv` is still frozen to its defaults, because it builds an
@@ -31,8 +31,8 @@ offline half still runs and the run says what it skipped.
   module fails to convert (Tint, the converter before SPIRV-Cross, raised an
   internal error on it).
 
-**In a browser**: builds a compute pipeline from that same WGSL twice — once
-with no pipeline constants, once with real values for all three ids — and reads
+**In a browser**: builds a compute pipeline from that same WGSL twice (once
+with no pipeline constants, once with real values for all three ids) and reads
 back what the shader wrote each time. The expected numbers are the fixture's own
 arithmetic (`(A+B)`, `*C`, `&0xFF`, `>>2`), so a wrong value points at the
 override chain rather than at the test.
@@ -44,7 +44,7 @@ The run prints which adapter it got either way.
 ## Why this tier exists
 
 `shader_corpus` only checks that a shader *converts*; `preprocessing_tests`
-checks the SPIR-V passes. Neither one ever checked that a specialization
-constant reaches the GPU with the value a pipeline asked for — which is why
+checks the SPIR-V passes. Neither one ever checked that a specialisation
+constant reaches the GPU with the value a pipeline asked for, which is why
 `has_override_declarations` could sit permanently false without anything
 failing. See `webgpu_notes/TASKS.md` Task 25.

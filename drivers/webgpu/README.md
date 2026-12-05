@@ -36,7 +36,7 @@ Forward+ and Mobile renderers to run in the browser.
 | `rendering_shader_container_webgpu.cpp/h` | ~480 | Shader container format (SPIR-V storage, baked WGSL, baked reflection) |
 | `webgpu_objects.h` | ~320 | GPU object wrappers (WGBuffer, WGTexture, WGShader, etc.) |
 | `spirv_preprocess.cpp/h` | ~5100 | SPIR-V preprocessing passes before conversion, and `run_pipeline()` (which validates its input first), the one definition of their order |
-| `spirv_opt_passes.cpp/h` | ~1060 | Passes that restructure control flow or add types, written against SPIRV-Tools' optimizer IR: texture-array expansion, the sampler LOD bias, lowering of constructs WGSL has no direct form for |
+| `spirv_opt_passes.cpp/h` | ~1060 | Passes that restructure control flow or add types, written against SPIRV-Tools' optimiser IR: texture-array expansion, the sampler LOD bias, lowering of constructs WGSL has no direct form for |
 | `spirv_binding_layout.h` | ~80 | Where expanded array elements and the SamplerLodBias block bind; shared by the passes and the driver |
 | `spirv_lite_reflect.cpp/h` | ~220 | Raw SPIR-V reflection with no SPIRV-Tools dependency, so the editor-side baker can run it too |
 | `spirv_cross_wrapper.cpp/h` | ~130 | SPIRV-Cross's WGSL backend on preprocessed SPIR-V: options, vertex-stage `read_write` demotion, exceptions caught |
@@ -74,11 +74,11 @@ like any other error. Tint was the converter until 2026-10-25 (TASKS.md §4.36).
 `run_pipeline()` first validates its input with SPIRV-Tools' validator
 (`spirv_opt_passes::validate_module()`, Vulkan 1.2 rules, ~2.3 ms a module on
 average, 26 ms on the 288 KB Forward+ uber shader) and rejects a malformed
-module with `invalid SPIR-V, not converted: ...`, because SPIRV-Tools' optimizer
+module with `invalid SPIR-V, not converted: ...`, because SPIRV-Tools' optimiser
 asserts on one. The engine's own runtime conversion (`spirv_to_wgsl.cpp`) opts
-out — its input is glslang's output, and on the web the check would be pure
+out: its input is glslang's output, and on the web the check would be pure
 load time; `wgsl_convert_cli` and the fuzzers validate. Every pass that runs
-the optimizer (`inline_opaque_functions`, `eliminate_dead_resources`,
+the optimiser (`inline_opaque_functions`, `eliminate_dead_resources`,
 `eliminate_local_single_block_vars`, and the three in `spirv_opt_passes.cpp`)
 first runs `check_ir_preconditions()`, a linear scan for what the IR loader
 asserts on; it is not a validator, and inside `run_pipeline()` it only fires
@@ -117,12 +117,12 @@ passes live in `spirv_opt_passes.cpp`, because they restructure control flow:
 ### Shader Precompilation
 Three tiers, checked in order:
 
-1. **Export-time bake** — with `shader_baker/enabled` on (the default for Web
+1. **Export-time bake**: with `shader_baker/enabled` on (the default for Web
    presets), `ShaderBakerExportPlugin` walks every `ShaderRD` the engine
    embeds *and* every material shader reachable from the exported resources,
    and stores each stage's WGSL inside that stage's own shader container in
    the `.pck`. The runtime reads it back by object identity, so there is no
-   hash lookup to drift. Since specialization constants became WGSL overrides
+   hash lookup to drift. Since specialisation constants became WGSL overrides
    (below), one baked base module covers every value combination.
 
    Three things make this actually complete on WebGPU, each of which was a real
@@ -149,10 +149,10 @@ Three tiers, checked in order:
      `set_group_bake_requirements()` (`fog.cpp`, `fsr2.cpp`) or refreshed by
      `ShaderRD::add_general_defines_refresh_callback()` (`fsr.cpp`); a variant
      list built from `has_feature()` once at construction bakes the editor's
-     flavor under cache keys the target never looks up.
+     flavour under cache keys the target never looks up.
    - **Every live shader version is baked**, not just those an exported resource
      or scene leads back to. Material versions are non-embedded, and a material
-     created during the first frame — with no resource path at all — is reachable
+     created during the first frame (with no resource path at all) is reachable
      by no walk over resources or scenes.
    - **`res://` is searched before `user://`** when loading the shader cache. The
      baked cache carries WGSL; one written by the running game does not, so a
@@ -160,9 +160,9 @@ Three tiers, checked in order:
 
    How it runs (TASKS.md §4.23): every variant is compiled to SPIR-V on the
    worker pool, then `webgpu::WgslBakeBatch` (`wgsl_bake_subprocess.cpp`)
-   converts all stages at once — deduplicated by SHA-256, screened for the
+   converts all stages at once (deduplicated by SHA-256, screened for the
    constructs WGSL cannot express, split into ~4 chunks per core of
-   `wgsl_convert_cli --batch` started with `posix_spawn()` — and only then are
+   `wgsl_convert_cli --batch` started with `posix_spawn()`) and only then are
    the containers built. Converted WGSL is cached under
    `<OS cache>/godot/webgpu_wgsl_bake/v1-<sha256 of wgsl_convert_cli>/`, keyed
    by the SPIR-V's SHA-256, so it survives engine rebuilds and a converter
@@ -173,7 +173,7 @@ Three tiers, checked in order:
    template, so a template older than that change loads a game with no shader
    cache at all (`baked: 0`, no mismatch warning); the exporter warns when the
    template's `index.js` has no `shaderPack`.
-2. **Build-time table** — `wgsl_precompile.py` bakes the engine's own
+2. **Build-time table**: `wgsl_precompile.py` bakes the engine's own
    ubershaders into `wgsl_precompiled.gen.h` during `scons ... webgpu=yes`.
    Keyed by SPIR-V hash, so it only hits when the engine's glslang output
    matches what the table was generated from. `SCsub` re-bakes it when a
@@ -184,7 +184,7 @@ Three tiers, checked in order:
    `./build-linux.sh --force-shader-rebake` deletes the header to force one.
    The bake runs glslangValidator and `wgsl_convert_cli --batch` across all
    cores (~3 s for the 276 engine modules); `WGSL_PRECOMPILE_JOBS=N` caps it.
-3. **Runtime conversion** — anything that missed, translated in the browser on
+3. **Runtime conversion**: anything that missed, translated in the browser on
    demand. This is what an export with baking turned off uses for everything,
    and it is the only route for a shader that does not exist at export time
    (`Shader.new()` + `set_code()` at runtime).
@@ -192,7 +192,7 @@ Three tiers, checked in order:
 > **The editor and the export template must be built from the same commit.**
 > Shader cache hashes fold in `GODOT_VERSION_HASH` (`ShaderRD::setup()`), so if
 > the editor that exports and the template that runs come from different commits,
-> *every* hash differs and not one baked shader can be found — `baked: 0`, and
+> *every* hash differs and not one baked shader can be found: `baked: 0`, and
 > everything recompiles from GLSL on the main thread. It is silent and looks
 > exactly like a baking bug. Note that building *before* committing bakes the
 > pre-commit hash into the binary. Since Task 36 the runtime warns once when a
@@ -202,7 +202,7 @@ Three tiers, checked in order:
 
 Every shader container used to carry two descriptions of the same shader: the
 SPIR-V glslang produced, and the WGSL the converter baked from that SPIR-V. Both
-uncompressed — the WebGPU container is the one container format in the engine
+uncompressed: the WebGPU container is the one container format in the engine
 that never compresses its code, because the web runtime pays CPU for
 decompression in the one place where CPU is the scarce resource.
 
@@ -218,14 +218,14 @@ So a container now ships only what the runtime will read:
   reference to the buffer it parsed (`_from_bytes_begin()` on the base class)
   and the footer parse records `(offset, length)` per stage instead of
   allocating a `CharString` and copying the text into it. The driver has to copy
-  the text anyway — its WGSL text passes mutate it in place — so the
+  the text anyway (its WGSL text passes mutate it in place) so the
   intermediate copy bought nothing.
 - **The SPIR-V is dropped entirely when nothing can need it**
   (`FLAG_SPIRV_OMITTED`). The runtime reads a stage's SPIR-V for exactly four
   things, and three of them are now baked into the container instead: the
   pre-DCE image declarations (see `spirv_lite_reflect.h`), the "declares
-  specialization constants" bit, and — moot once the WGSL is baked — the runtime
-  conversion fallback. The fourth is the legacy specialization path, which re-patches the
+  specialisation constants" bit, and (moot once the WGSL is baked) the runtime
+  conversion fallback. The fourth is the legacy specialisation path, which re-patches the
   SPIR-V with constant values and re-converts it; a shader that can reach that
   path keeps its bytes. SPIR-V is the *larger* of the two payloads, so this is
   the larger saving, and it shrinks the `.pck` by the same amount.
@@ -239,8 +239,8 @@ is how the saving was measured (two exports, one build) and an escape hatch if
 a shader ever turns out to need bytes the rule thought it could not.
 
 If the rule is ever wrong, the driver says so: a shader that reaches the legacy
-specialization path with no SPIR-V to re-patch prints an error naming itself,
-rather than quietly rendering with default specialization values.
+specialisation path with no SPIR-V to re-patch prints an error naming itself,
+rather than quietly rendering with default specialisation values.
 
 Read `godotWebGPUShaderStats` in the browser devtools console to see which
 tier each shader stage actually came from:
@@ -252,7 +252,7 @@ godotWebGPUShaderStats
 ```
 
 `translated: 0` with an empty `translatedShaders` is the healthy state, and is
-what a correctly baked export reaches — verified on a real project from a cold
+what a correctly baked export reaches: verified on a real project from a cold
 start with browser storage cleared.
 
 `translatedShaders` names the shaders behind `translated`, one entry per distinct
@@ -262,7 +262,7 @@ is what lets you fix it. The `--verbose` log carries the same thing, but a web
 export has no convenient way to pass `--verbose`, so it is readable straight from
 the console.
 
-`translated` is the one that matters — it counts stages this driver converted
+`translated` is the one that matters: it counts stages this driver converted
 at load time *that baking should have covered*. Zero means every shader arrived
 ready, and whatever startup cost remains is the browser compiling WGSL into
 pipelines, which baking cannot remove. A non-zero value with baking enabled
@@ -281,18 +281,18 @@ project setting (a web export has no command line), and these line up:
 | `Shader cache miss for <name>/<group>/<sha1>` | runtime | exactly which key the game wanted |
 | `^ version is: uni=… frag=… defines(n)=[…]` | both | every field the version SHA1 covers, hashed separately, so the *differing* field names itself |
 | `^ code[FRAGMENT]: …` | runtime | the generated shader body itself, when hashes are not enough |
-| `BaseMaterial3D: generating shader for '<path>' … shading_mode=… disable_fog=…` | both | which **material** produced a generated shader — a generated shader has no path of its own, the material usually does |
+| `BaseMaterial3D: generating shader for '<path>' … shading_mode=… disable_fog=…` | both | which **material** produced a generated shader: a generated shader has no path of its own, the material usually does |
 
 `specialized` also converts at load time, but is **not** a baking gap and is
-counted separately for that reason. It is a shader whose specialization
+counted separately for that reason. It is a shader whose specialisation
 constants had to be patched into the SPIR-V because
 `spirv_preprocess::spec_constants_overridable()` rejected it (non-scalar
 constants, an `OpSpecConstantOp` the override path cannot lower, spec-constant array
-sizes/composites/workgroup sizes — see "Specialization constants" above). The
+sizes/composites/workgroup sizes: see "Specialization constants" above). The
 patched bytes are built at pipeline-creation time from values the exporter never
 saw, so no export-time bake could have produced them. The only way to reduce
 this number is to widen what `spec_constants_overridable()` accepts, so that
-more shaders specialize through WGSL `override` declarations on one base module
+more shaders specialise through WGSL `override` declarations on one base module
 instead. A high `specialized` with `translated: 0` is a working, fully-baked
 build.
 
@@ -301,9 +301,9 @@ nothing":
 
 - `bin/wgsl_convert_cli` is a **separate native build** from the editor
   (`drivers/webgpu/wgsl_cli/build.sh`), and the baker runs the copy sitting
-  next to the editor executable. A stale copy bakes stale WGSL — and a copy
-  predating WGSL `override` support bakes shaders whose specialization
-  constants are frozen, which sends every specialized pipeline back down the
+  next to the editor executable. A stale copy bakes stale WGSL, and a copy
+  predating WGSL `override` support bakes shaders whose specialisation
+  constants are frozen, which sends every specialised pipeline back down the
   legacy runtime-translation path. Rebuild it whenever anything under
   `drivers/webgpu/spirv_preprocess.*`, `spirv_cross_wrapper.*` or
   `thirdparty/spirv-cross-wgsl` changes. An editor built before the rename
@@ -313,24 +313,24 @@ nothing":
   affects WGSL output, clear `res://.godot/shader_cache` before re-exporting
   or the old bake is served back.
 
-### Specialization Constants
-Godot's specialization constants are always scalar (`bool`/`int`/`float`), which
+### Specialisation Constants
+Godot's specialisation constants are always scalar (`bool`/`int`/`float`), which
 is exactly what WGSL's `override` mechanism covers, so they are normally left in
 the SPIR-V for SPIRV-Cross to turn into `@id(N) override` declarations and set with
-WebGPU pipeline constants at `wgpuDeviceCreate*Pipeline()` time — one base shader
+WebGPU pipeline constants at `wgpuDeviceCreate*Pipeline()` time: one base shader
 module serves every value combination, with no runtime SPIR-V patching or
 re-conversion.
 
 `spirv_preprocess::spec_constants_overridable()` decides this per module. A
-module whose constants cannot all become overrides — a non-scalar one, an
-`OpSpecConstantOp` operation the converter cannot lower, a specialization-constant-sized
+module whose constants cannot all become overrides (a non-scalar one, an
+`OpSpecConstantOp` operation the converter cannot lower, a specialisation-constant-sized
 array, an `OpSpecConstantComposite` built from one, a spec-constant workgroup
-size — is frozen to its defaults by `freeze_spec_constant_ops()` instead, and
-such a shader specializes through the legacy path:
+size) is frozen to its defaults by `freeze_spec_constant_ops()` instead, and
+such a shader specialises through the legacy path:
 `_create_module_with_spec_constants()` re-patches the original SPIR-V with the
 real values and re-runs the whole pipeline, once per distinct combination, at
 runtime. The choice is all-or-nothing per shader: if any stage that declares
-specialization constants ends up frozen, the whole shader takes the legacy path,
+specialisation constants ends up frozen, the whole shader takes the legacy path,
 since mixing the two would leave that stage silently on its defaults.
 
 The rules were re-checked when SPIRV-Cross replaced Tint and stand unchanged:
@@ -364,9 +364,9 @@ the page says how many were deferred, prewarmed and compiled on first use.
 ### Render pipelines compiled in the background are created asynchronously
 
 `createRenderPipeline()` compiles on that same GPU-process thread, ~0.5 s for a Forward+ variant on a desktop GPU, so
-every specialization the renderer asked for froze the game until it was done (a new surface or a decal coming into
+every specialisation the renderer asked for froze the game until it was done (a new surface or a decal coming into
 view). `PipelineHashMapRD::compile_pipeline()` -- a material's ubershader compiled while its scene loads, and the
-specializations the renderer draws with the ubershader until they are ready -- now turns on
+specialisations the renderer draws with the ubershader until they are ready -- now turns on
 `RD::set_pipeline_creation_async()` around the creation. While it is on, `render_pipeline_create()` goes through
 `createRenderPipelineAsync()` (Chrome compiles that on a worker thread) and returns a pipeline with
 `render_pending` set and a null handle; `_render_pipeline_async_cb()` fills it in. `PipelineHashMapRD` keeps it out of
@@ -389,7 +389,7 @@ unmap. Buffer reads use `wgpuBufferMapAsync` with callbacks.
 
 ### Bind Group Layout (BGL) Rebinding
 When a shader's expected BGL doesn't match the uniform set's BGL (e.g., due to
-specialization constant variants or merged push constant layouts), the driver
+specialisation constant variants or merged push constant layouts), the driver
 creates **adapted bind groups** on-the-fly using the shader's layout. A cache
 prevents redundant re-creation.
 
@@ -404,7 +404,7 @@ item is a WebGPU spec limit or has a stated reason.
   read-modify-write (concurrent fragments can drop bits; 0.03/255 in the
   matrix). FSR2 and volumetric fog keep their atomics on storage buffers.
 - **FSR2 runs fp32** (no `shader-f16` path here) with half-float lookup tables
-  (16-bit normalized formats are unfilterable on WebGPU): edges differ from
+  (16-bit normalised formats are unfilterable on WebGPU): edges differ from
   native's fp16 path by ~0.55/255 mean.
 - **MSAA is 1x or 4x** -- WebGPU's only counts. 2x becomes 4x, 8x becomes 4x.
 - **No polygon mode**: `render_mode wireframe` and the wireframe debug draw
@@ -422,25 +422,25 @@ item is a WebGPU spec limit or has a stated reason.
   materials); the driver warns when that loses data.
 - **HDR output** is not implemented (`SUPPORTS_HDR_OUTPUT` false).
 
-- **Max 4 bind groups** (WebGPU spec) — Godot uses sets 0–3, with set 3 shared
+- **Max 4 bind groups** (WebGPU spec): Godot uses sets 0–3, with set 3 shared
   between material uniforms and push constant ring buffer.
-- **No 3-component texture formats** — RGB8, RGB16F, RGB32F are unsupported as
+- **No 3-component texture formats**: RGB8, RGB16F, RGB32F are unsupported as
   texture formats in WebGPU. The driver maps these to RGBA equivalents.
   Likewise **no texture component swizzle**, so L8/LA8 cannot broadcast to
   `(R,R,R,1)`/`(R,R,R,G)` at sample time and are expanded to RGBA8 in the data.
   Both expansions are unconditional on every WebGPU device, so they are logged
   as plain verbose notes (`Expanded RGB8 to RGBA8 (WebGPU has no 3-component
-  texture formats)`), *not* as upstream's "not supported by hardware" warning —
+  texture formats)`), *not* as upstream's "not supported by hardware" warning:
   that wording describes a per-GPU shortfall and cost two separate
   investigations before it was changed. Monochrome font atlases sidestep the
-  conversion entirely by rasterizing as RGBA8 up front (Task 35); the remaining
+  conversion entirely by rasterising as RGBA8 up front (Task 35); the remaining
   conversions run once per texture at load, not per upload.
-- **Multi-draw-indirect** — Uses the native `multi-draw-indirect` device feature
+- **Multi-draw-indirect**: Uses the native `multi-draw-indirect` device feature
   when available and the indirect buffer's stride matches WebGPU's implicit
   tightly-packed draw-struct layout (16/20 bytes); falls back to dispatching
   each indirect draw individually otherwise (unsupported browser/GPU, or a
   non-standard stride).
-- **No user-facing subgroup operations** — `LIMIT_SUBGROUP_IN_SHADERS` reports
+- **No user-facing subgroup operations**: `LIMIT_SUBGROUP_IN_SHADERS` reports
   0, so custom `.gdshader`/visual-shader code cannot use subgroup intrinsics.
   This is narrower than it sounds: the `subgroups` device feature *is*
   requested, but the built-in engine shaders that use subgroup ops
@@ -449,17 +449,17 @@ item is a WebGPU spec limit or has a stated reason.
   own SPIR-V preprocessing (`fold_ballot_bit_count`, `lower_subgroup_ops`),
   because Firefox's naga rejects `enable subgroups` and a baked export cannot
   know which browser will run it (TASKS.md Task 38). Both uses are
-  optimizations over a correct per-lane computation, so nothing is lost but the
-  optimization.
-- **Forward+ (Clustered) renderer is supported** — the driver requests
+  optimisations over a correct per-lane computation, so nothing is lost but the
+  optimisation.
+- **Forward+ (Clustered) renderer is supported**: the driver requests
   `maxSampledTexturesPerShaderStage` at the adapter's actual limit (not a
   conservative default), so Forward+'s ≥48-sampled-textures-per-stage
   requirement is met on WebGPU/Dawn and it is no longer auto-downgraded to
   Mobile. Both renderers work; Mobile remains this fork's most heavily
   live-tested path, but Forward+ (including SDFGI, SSR, SSAO/SSIL, FSR1/2)
-  has had extensive real-project verification too — see
+  has had extensive real-project verification too: see
   `webgpu_notes/TASKS.md` Phase 9.
-- **Timestamp queries** — Optional; depend on the `timestamp-query` device
+- **Timestamp queries**: Optional; depend on the `timestamp-query` device
   feature, which current Chrome and Firefox offer (Safari untested); without it
   they read 0. Each timestamp is the end-of-pass write of an empty compute
   pass; the beginning write goes to a spare query, because emdawnwebgpu cannot
@@ -467,7 +467,7 @@ item is a WebGPU spec limit or has a stated reason.
   through a ring of 4 `MAP_READ` buffers per frame slot, never waited for, so
   `viewport_get_measured_render_time_gpu()`, the Visual Profiler and dynamic
   resolution see values a few frames old on the web (§4.89).
-- **Synchronous readback** — Not available in WebGPU. The first synchronous
+- **Synchronous readback**, Not available in WebGPU. The first synchronous
   read of a texture or a buffer returns empty (a `null` Image, an empty
   array: `RenderingDevice::buffer_get_data()` no longer falls through to a
   stalling staging copy that could only return zeros, `webgpu_notes/TASKS.md`
@@ -478,13 +478,13 @@ item is a WebGPU spec limit or has a stated reason.
   `Texture2D.get_image_async` / `get_image_awaitable` on top) wait for the
   staging buffer's `mapAsync` through `buffer_get_readback_status()`, so their
   callbacks always get the real data.
-- **`threads=yes`** — all four `threads` × `dlink_enabled` combinations now
+- **`threads=yes`**: all four `threads` × `dlink_enabled` combinations now
   boot. `threads=yes dlink_enabled=no` was fixed in Task 12 bug #1 (the
   `API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION` dispatch fix).
-  `threads=yes dlink_enabled=yes` — GDExtension and threads together — was
+  `threads=yes dlink_enabled=yes` (GDExtension and threads together) was
   broken until 2026-10-07 by two bugs in Emscripten's own glue, which needed
   toolchain patches up to 6.0.9. On the pinned 6.0.12 **no patch is needed**:
-  `0002` was fixed upstream, and `0001`, an initialization-order race in
+  `0002` was fixed upstream, and `0001`, an initialisation-order race in
   `libdylink.js`, stopped firing for a reason not yet known, so it is retired
   but kept. See "Retired patches" in `misc/emsdk_patches/README.md`.
 
@@ -504,7 +504,7 @@ item is a WebGPU spec limit or has a stated reason.
   own game scripts with **zero console errors**, headless over COOP/COEP,
   against a real GDExtension + thread-support project (2026-10-07). It has not
   been run on real hardware, nor profiled, nor checked for stability beyond
-  startup — and per the note above, threads cannot move shader/pipeline work off
+  startup, and per the note above, threads cannot move shader/pipeline work off
   the critical path anyway, so "it boots" is not "it is worth enabling".
 
 ## Build Instructions
@@ -533,9 +533,9 @@ The build flag `webgpu=yes` enables `WEBGPU_ENABLED` and adds
 
 The rendering driver is selected via project settings:
 
-- `rendering/renderer/rendering_method.web` — `forward_plus`, `mobile`, or
+- `rendering/renderer/rendering_method.web`: `forward_plus`, `mobile`, or
   `gl_compatibility` (default)
-- `rendering/rendering_device/driver.web` — `webgpu` (used when rendering
+- `rendering/rendering_device/driver.web`: `webgpu` (used when rendering
   method is `forward_plus` or `mobile`)
 
 When `gl_compatibility` is selected, the existing WebGL 2.0 / GLES3 path is
@@ -545,11 +545,11 @@ used instead.
 
 | Platform | Browser | Status |
 |----------|---------|--------|
-| macOS | Chrome 113+ | 100% — all demos and benchmarks pass |
-| macOS | Safari 18+ | 100% — all demos and benchmarks pass |
-| macOS | Firefox | 100% — all demos and benchmarks pass |
-| Android | Chrome | 99% — minor edge cases |
-| iOS | Safari | Mostly — some limitations |
+| macOS | Chrome 113+ | 100%: all demos and benchmarks pass |
+| macOS | Safari 18+ | 100%: all demos and benchmarks pass |
+| macOS | Firefox | 100%: all demos and benchmarks pass |
+| Android | Chrome | 99%: minor edge cases |
+| iOS | Safari | Mostly: some limitations |
 
 The HTML export shell automatically detects WebGPU availability and shows a
 clear error message if the browser doesn't support it.

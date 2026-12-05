@@ -11,7 +11,7 @@ its surroundings are, so the window comes down and the room comes up while every
 
 It works like Unreal Engine's local exposure (Bilateral method). The frame's brightness is split into two layers:
 the *base*, its large-scale brightness with strong edges kept (window, wall, doorway), and the *detail* on top of it
-(texture, small shapes). Local exposure squeezes the base toward middle gray and leaves the detail alone. Colors are
+(texture, small shapes). Local exposure squeezes the base toward middle grey and leaves the detail alone. Colors are
 kept: only brightness changes.
 
 ### How to use it
@@ -20,8 +20,8 @@ On any `CameraAttributes` (Practical or Physical), open **Local Exposure** and t
 
 | Property | Default | What it does |
 |---|---|---|
-| `local_exposure_highlight_contrast` | 0.6 | How much of the contrast above middle gray to keep. 1 = untouched; 0.5 = an area 6 stops over middle gray comes out 3 stops over. Lower brings windows and skies down. |
-| `local_exposure_shadow_contrast` | 0.8 | The same for areas darker than middle gray. Lower lifts dark rooms. |
+| `local_exposure_highlight_contrast` | 0.6 | How much of the contrast above middle grey to keep. 1 = untouched; 0.5 = an area 6 stops over middle grey comes out 3 stops over. Lower brings windows and skies down. |
+| `local_exposure_shadow_contrast` | 0.8 | The same for areas darker than middle grey. Lower lifts dark rooms. |
 | `local_exposure_detail_strength` | 1.0 | Local detail. 1 keeps it; more than 1 exaggerates texture (the "HDR photo" look); less flattens. |
 | `local_exposure_middle_gray_bias` | 0 EV | The brightness left alone. Raise it and the whole frame comes out darker, lower it and brighter. |
 | `local_exposure_blurred_luminance_blend` | 0.6 | How much of the base comes from a plain blur instead of the edge-aware grid. 0: crispest separation, may show soft bands on smooth gradients. 1: smooth, but bright areas leak a halo onto dark surroundings. |

@@ -1,4 +1,4 @@
-# Godot WebGPU Backend — Correctness & Compatibility
+# Godot WebGPU Backend: Correctness & Compatibility
 
 ## Ship-Readiness Summary
 
@@ -28,8 +28,8 @@ Every resource creation function properly handles failure:
 | `texture_create_shared` | View null | delete WGTexture (handle already null) |
 | `texture_create_shared_from_slice` | View null | delete WGTexture |
 | `shader_create_from_container` | Any stage fail | goto cleanup: releases modules + layouts + delete |
-| `render_pipeline_create` | Pipeline null | release specialized modules |
-| `compute_pipeline_create` | Pipeline null | release specialized module |
+| `render_pipeline_create` | Pipeline null | release specialised modules |
+| `compute_pipeline_create` | Pipeline null | release specialised module |
 | `uniform_set_create` | BindGroup null | delete WGUniformSet |
 
 ### 1.2 Async Lifetime (Freed-While-Pending)
@@ -128,9 +128,9 @@ Both paths clear every z-slice of a 3D texture. Until 2026-10-17 the fallback wa
 
 **Status: Correct**
 
-`command_resolve_texture` uses WebGPU's native resolve mechanism where possible: a throwaway render pass with the MSAA source as the color attachment (`loadOp: Load`, `storeOp: Discard`) and the destination as `resolveTarget` — WebGPU performs the actual resolve automatically on `wgpuRenderPassEncoderEnd()`, no draws needed. This requires the source and destination to have identical GPU formats, which holds for every case except Forward+'s velocity buffer (its MSAA source has no `STORAGE_BIT` and stays native `RG16Float`, while its resolve target does get `STORAGE_BIT` and is promoted to `RG32Float` by `_promote_storage_format()`) — for that one case, a small driver-owned WGSL compute shader (built lazily, cached per destination format) reads all 4 MSAA samples via `textureLoad` and averages them into the promoted destination via `textureStore`, entirely self-contained in `drivers/webgpu/`. Depth resolve doesn't go through this function at all: WebGPU render passes have no `depthResolveTarget` (only color attachments get one), so Forward+ resolves depth via a dedicated compute shader instead (`Resolve::resolve_depth()`/`resolve_gi()`, core/shared code).
+`command_resolve_texture` uses WebGPU's native resolve mechanism where possible: a throwaway render pass with the MSAA source as the colour attachment (`loadOp: Load`, `storeOp: Discard`) and the destination as `resolveTarget`: WebGPU performs the actual resolve automatically on `wgpuRenderPassEncoderEnd()`, no draws needed. This requires the source and destination to have identical GPU formats, which holds for every case except Forward+'s velocity buffer (its MSAA source has no `STORAGE_BIT` and stays native `RG16Float`, while its resolve target does get `STORAGE_BIT` and is promoted to `RG32Float` by `_promote_storage_format()`): for that one case, a small driver-owned WGSL compute shader (built lazily, cached per destination format) reads all 4 MSAA samples via `textureLoad` and averages them into the promoted destination via `textureStore`, entirely self-contained in `drivers/webgpu/`. Depth resolve doesn't go through this function at all: WebGPU render passes have no `depthResolveTarget` (only colour attachments get one), so Forward+ resolves depth via a dedicated compute shader instead (`Resolve::resolve_depth()`/`resolve_gi()`, core/shared code).
 
-A related case: Forward+'s MSAA depth-resolve target is deliberately allocated as a plain `R32Float` texture rather than a native depth format (`RenderSceneBuffersRD::get_depth_format()`, upstream/cross-backend design — the compute-shader resolve needs a storage-writable format). Depth-reading shaders that need real depth data under this condition (e.g. `BokehDofShaderRD`) use a genuine second shader variant, selected at the call site based on whether MSAA is active, so the correct WGSL type (plain float vs. native depth) is used either way — see `webgpu_notes/TASKS.md` Task 24.
+A related case: Forward+'s MSAA depth-resolve target is deliberately allocated as a plain `R32Float` texture rather than a native depth format (`RenderSceneBuffersRD::get_depth_format()`, upstream/cross-backend design: the compute-shader resolve needs a storage-writable format). Depth-reading shaders that need real depth data under this condition (e.g. `BokehDofShaderRD`) use a genuine second shader variant, selected at the call site based on whether MSAA is active, so the correct WGSL type (plain float vs. native depth) is used either way: see `webgpu_notes/TASKS.md` Task 24.
 
 ### 2.6 Push Constant Ring Buffer
 
@@ -183,7 +183,7 @@ and, beyond those, texture arrays collapsed to element 0, four shader built-ins 
 
 ### 2.9b Non-Finite Colors in Post Effects
 
-The bokeh depth of field, glow, auto exposure and the previous-frame copy SSR reflects treat a non-finite scene color
+The bokeh depth of field, glow, auto exposure and the previous-frame copy SSR reflects treat a non-finite scene colour
 as black (`finite_or_zero()` in `servers/rendering/renderer_rd/shaders/effects/finite_inc.glsl`, tested on the
 exponent bits), so a stray NaN from a user shader shows as one black pixel instead of a black bokeh shape, a glow blob,
 a smeared reflection or a blank frame (`webgpu_notes/TASKS.md` §4.41, §4.44, §3 trap 70). A deliberate divergence from
@@ -240,11 +240,11 @@ of every playback still running at quit.
 | No `float32-filterable` | Downgrade Float32→Float16 for sample-only textures | Gated by feature check |
 | Emission textures precision | RG32Float→RG16Float specifically | Conditional on Adreno detection |
 
-**Data handling**: Bidirectional conversion — `texture_upload_convert` (float32→float16) and `texture_readback_convert` (float16→float32) ensure correct data at both ends.
+**Data handling**: Bidirectional conversion: `texture_upload_convert` (float32→float16) and `texture_readback_convert` (float16→float32) ensure correct data at both ends.
 
 **Fallback of last resort**: If float32 textures can't be downgraded (e.g., StorageBinding required), they're substituted with a 4x4 RGBA8 fallback at bind time. Rendering continues without GPU errors, though visual quality degrades.
 
-### 3.3b Mali GPUs (Chrome/Android) — measured 2026-10-17
+### 3.3b Mali GPUs (Chrome/Android): measured 2026-10-17
 
 First real phone run of this fork: a Motorola Razr 60 (MediaTek MT6878, Mali-G615 MC2 "valhall", Android 16, Chrome 154), driven over USB from the Linux desktop (`webgpu_tests/perf_guard/android/`). No flags, no workarounds needed:
 
@@ -252,8 +252,8 @@ First real phone run of this fork: a Motorola Razr 60 (MediaTek MT6878, Mali-G61
 |---|---|
 | Boots and renders correctly | A real Forward+ project (DOF, three-point shadowed light rig, UI); console shows only the known asynchronous-readback notice and the `float32-blendable` capability note |
 | Adapter | `maxSampledTexturesPerShaderStage` = 48 (the engine asks for the adapter maximum), so `RendererCompositorRD` keeps **Forward+**; features include `shader-f16`, `timestamp-query`, ASTC/ETC2, texture-formats tier 1 and 2, subgroups |
-| Specialization | Pipeline `override` constants reach Dawn with the engine's values (`pso_sc_packed_0 = 0x308308B0`: 8/12 PCF and penumbra samples for soft filter quality 3) — verified on device with `--log-pipelines` |
-| Performance | GPU-bound, not CPU-bound: 20.5 fps at 1920x1080 with 48.7 ms of GPU time per frame; see *Performance & Optimization*, "The First Phone" |
+| Specialisation | Pipeline `override` constants reach Dawn with the engine's values (`pso_sc_packed_0 = 0x308308B0`: 8/12 PCF and penumbra samples for soft filter quality 3). Verified on device with `--log-pipelines` |
+| Performance | GPU-bound, not CPU-bound: 20.5 fps at 1920x1080 with 48.7 ms of GPU time per frame; see *Performance & Optimisation*, "The First Phone" |
 | Not an issue here | Debug vs release template, dlink, threads, the separate render thread, texture compression, `textureGather` (translated natively), f16 (a Forward+ f16 build changed nothing), dead feature code in the clustered shader |
 
 Untested on phones: Adreno (the §3.3 fallbacks), Safari/iOS.
@@ -265,7 +265,7 @@ Untested on phones: Adreno (the §3.3 fallbacks), Safari/iOS.
 | No `derivative_uniformity` guarantee | Prepend `diagnostic(off, derivative_uniformity)` to all WGSL |
 | `f32::MAX` decimal overflow in WGSL | Replace with hex float `0x1.fffffep+127f` |
 | Limited storage texture formats | Promote R8/RG8/R16/RG16 to 32-bit at texture + WGSL level |
-| No texture component swizzle | Convert L8/LA8 to RGBA8 on CPU; monochrome font atlases rasterized as RGBA8 up front |
+| No texture component swizzle | Convert L8/LA8 to RGBA8 on CPU; monochrome font atlases rasterised as RGBA8 up front |
 | No 3-component texture formats | RGB8/RGBH/RGBF expanded to RGBA8 on CPU, once per texture at load |
 | No push constants | 256KB ring buffer emulation |
 | No combined image-samplers | SPIR-V-level split before conversion |
@@ -289,12 +289,12 @@ No workaround makes assumptions about which browser is running. They all check c
 
 Three-tier approach:
 1. **Hard errors** (`ERR_FAIL_COND_V`): Resource creation failures that make further operation impossible
-2. **Warnings** (`WARN_PRINT`): Missing features or degraded behavior (logged once)
+2. **Warnings** (`WARN_PRINT`): Missing features or degraded behaviour (logged once)
 3. **Silent fallbacks**: Browser limitations handled transparently (no mid-pass clear → no-op)
 
 ### 4.2 Device Lost
 
-- Installed at initialization via JS `device.lost.then(...)`
+- Installed at initialisation via JS `device.lost.then(...)`
 - Logs reason and message to console
 - Surface status `Lost` returns empty FramebufferID with `ERR_PRINT_ONCE`
 - No automatic recovery (page reload required on web)
@@ -310,7 +310,7 @@ if (!fence->signaled) {
 }
 ```
 
-**Rationale**: Engine calls `fence_wait` at frame start for previous frame's fence. A full frame has elapsed — GPU work has almost certainly completed. Force-signal prevents infinite hang in single-threaded WASM where true blocking is impossible.
+**Rationale**: Engine calls `fence_wait` at frame start for previous frame's fence. A full frame has elapsed: GPU work has almost certainly completed. Force-signal prevents infinite hang in single-threaded WASM where true blocking is impossible.
 
 ### 4.4 Null-Check Coverage
 
@@ -381,7 +381,7 @@ SPIR-V → WGSL is SPIRV-Cross's WGSL backend (`thirdparty/spirv-cross-wgsl`, Lu
 - Shader startup: ~15s for first-time conversion of ~383 stages
 - `threads=yes` works with and without `dlink_enabled=yes`. Combining threads
   with GDExtension support (`threads=yes dlink_enabled=yes`) was unsupported
-  until 2026-10-07 — two bugs in Emscripten's own dylink/`EXPORT_ALL` glue, not
+  until 2026-10-07: two bugs in Emscripten's own dylink/`EXPORT_ALL` glue, not
   this fork's code. Toolchain patches fixed both up to 6.0.9. On the pinned 6.0.12
   **no patch is needed**: one bug was fixed upstream, and the other stopped firing
   for a reason not yet known, so its patch is retired but kept. Verified on an
@@ -402,7 +402,7 @@ SPIR-V → WGSL is SPIRV-Cross's WGSL backend (`thirdparty/spirv-cross-wgsl`, Lu
 ### Format Limitations
 - Float32 textures downgraded to float16 on Adreno (precision loss)
 - Storage textures require format promotion (R8→R32Float)
-- No texture component swizzle (L8/LA8 converted on CPU; font atlases avoid it by rasterizing to RGBA8 directly)
+- No texture component swizzle (L8/LA8 converted on CPU; font atlases avoid it by rasterising to RGBA8 directly)
 - No 3-component texture formats (RGB8/RGBH/RGBF expanded to RGBA8 on CPU, once per texture at load)
 
 Both expansions happen on every WebGPU device without exception, so the engine reports them as verbose notes rather than as hardware-capability warnings.
@@ -418,7 +418,7 @@ Both expansions happen on every WebGPU device without exception, so the engine r
 |-----|------------|
 | WGTexture not deleted on view failure | Release texture + delete struct on failure |
 | WGBuffer not deleted on create failure | Delete struct before returning empty ID |
-| Shader modules leaked on pipeline failure | Release both specialized modules on null pipeline |
+| Shader modules leaked on pipeline failure | Release both specialised modules on null pipeline |
 | Shader modules leaked on shader_create failure | goto-based cleanup block |
 | Readback cache UAF from HashMap rehash | Heap-allocate entries for pointer stability |
 
@@ -479,7 +479,7 @@ Both expansions happen on every WebGPU device without exception, so the engine r
 | Forward+ feature matrix | 87 arms | Each feature off/on must change the frame, or for occlusion culling the object count drop (real GPU) |
 | Forward+ parity | 87 arms | Each frame must match a native Vulkan render of the same scene |
 | Engine shader corpus | ~400+ shaders | Regression baseline with `expected_failures.json` |
-| Scene smoketests | 23 scenes × 3 browsers | Chrome, Firefox, Safari (never run: no Mac) — zero GPU errors required |
+| Scene smoketests | 23 scenes × 3 browsers | Chrome, Firefox, Safari (never run: no Mac). Zero GPU errors required |
 | Resource lifecycle stress tests | - | Rapid create/destroy cycles |
 | Screenshot comparison | Chrome + Firefox | Pixel-level regression detection |
 | C++ fuzz targets | 3 targets | `fuzz_preprocess_passes`, `fuzz_split_samplers`, `fuzz_spirv_to_wgsl` |

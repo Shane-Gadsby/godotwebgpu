@@ -12,7 +12,7 @@ Branch `work/80`, on `webgpu-4.8` at `f3c673deb2`. This task implements the user
 - **The mode** comes from the window the viewport is shown in:
   - a SubViewport uses its window's mode;
   - an embedded Window uses its host's mode;
-  - the values are `windowed` (which also covers maximized and minimized), `fullscreen` and `exclusive_fullscreen`.
+  - the values are `windowed` (which also covers maximised and minimised), `fullscreen` and `exclusive_fullscreen`.
 - **Old files.** A task 75 key (the path alone) is read as a fallback:
   - the first mode that loads takes its value;
   - it is rewritten as that mode's key, and the old key is erased, so it seeds only one mode;

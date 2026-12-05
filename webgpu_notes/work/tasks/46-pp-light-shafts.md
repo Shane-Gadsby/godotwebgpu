@@ -15,4 +15,4 @@ Screen-space light shafts (god rays) (SURVEY entry 3, `pp-light-shafts`): a Dire
 intensity / threshold / decay / tint (and samples per project quality). Occlusion from depth (sky = unoccluded), radial
 blur toward the sun's screen position, fade when the sun leaves the frame or is behind the camera. All three renderers
 and web; resolution-correct; default off and bit-identical. Verification: shaft direction and falloff vs the sun's
-projected position and the decay model, behavior at frame edges, cost per renderer, WebGPU vs native, smoke, frames.
+projected position and the decay model, behaviour at frame edges, cost per renderer, WebGPU vs native, smoke, frames.

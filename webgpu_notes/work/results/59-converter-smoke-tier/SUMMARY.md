@@ -48,4 +48,4 @@ run: adapter check` / `SMOKE FAILED` (interface and scan steps still reported); 
 - The work board's README still says `webgpu_notes/work/smoke.sh` (correct through the forwarder); TASKS.md §2.38 → §4
   text in for-tasks.md.
 - Risk: any script that called `validate_wgsl.mjs` on a non-NVIDIA machine now exits 3 unless it sets
-  `WGSL_VALIDATE_ADAPTER`; that is the point (trap 79), but it is a behavior change.
+  `WGSL_VALIDATE_ADAPTER`; that is the point (trap 79), but it is a behaviour change.

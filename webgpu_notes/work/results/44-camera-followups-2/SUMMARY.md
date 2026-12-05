@@ -51,18 +51,18 @@ line spread (`tools/edge.py`). Physical 50 mm, focus 2 m, strength 10; model off
 | f/2.8, 6 m | 4.03 (3.91) | 2.44 | 2.84 | |
 | f/2.8, 1.2 m | 4.03 (3.91) | 5.10 | 4.97 | |
 
-The fringe width (green - red/blue radius) is 2.10 / 2.10 px at f/1.4 vs 2.13 modeled and 1.59 / 1.07 at f/2.8 vs
+The fringe width (green - red/blue radius) is 2.10 / 2.10 px at f/1.4 vs 2.13 modelled and 1.59 / 1.07 at f/2.8 vs
 1.07: it halves when stopping down two stops. The f/2.8 far case's 2.44 is the gather's own response at that radius:
 a strength-0 lens set to the same blur (b = 2.84, f/3.85) measures 2.44 with the identical 10-90 width (3.35), i.e.
 red/blue is drawn exactly as green would be at the shifted focus. Practical (amount 0.3, strength 10, scale 0.273):
-far 13.98 vs 13.96 modeled, near 24.10 vs 24.4 (before widening the gather reach it was capped at 19.13).
+far 13.98 vs 13.96 modelled, near 24.10 vs 24.4 (before widening the gather reach it was capped at 19.13).
 
 **Off is bit-identical**: base editor (f77f823bf, the code base of 46bd8e96b8) vs work/44 on the edge scene:
 Practical and Physical x circle/hexagon/box x Forward+/Mobile/Compatibility, plus Practical x 3 shapes x quality
 very low/low/high x Forward+/Mobile: max diff 0, 0 pixels in all cases except Mobile + Physical (the intended fix).
 
 **Mobile vs Forward+ CoC, physical camera** (50 mm, focus 2 m, LoCA off): f/1.4 Mobile 8.15 px, Forward+ 7.89, model
-7.81; f/2.8 Mobile 4.16, Forward+ 4.03, model 3.91 (Mobile ~3% wider, and its edge center sits 1 px left: its
+7.81; f/2.8 Mobile 4.16, Forward+ 4.03, model 3.91 (Mobile ~3% wider, and its edge centre sits 1 px left: its
 half-resolution composite, the same as with Practical blur). Base editor Mobile: 0.00 (no blur). Mobile LoCA: 8.15 ->
 5.91 (behind), 10.01 (front); f/2.8 2.91 / 5.16; practical 14.09 / 24.12.
 

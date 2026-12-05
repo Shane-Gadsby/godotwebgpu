@@ -1,4 +1,4 @@
-# Godot WebGPU Backend — Performance & Optimization
+# Godot WebGPU Backend: Performance & Optimisation
 
 > **Current cross-platform numbers:** the load-ramp benchmark (2026-10-26, section below; `README.md`'s performance
 > table is generated from it). The older fps matrix (`benchmark/run_matrix.sh`, `webgpu_notes/TASKS.md` §2.17) could not
@@ -14,19 +14,19 @@ WebGPU on the web runs inside a browser sandbox where every GPU API call crosses
 | WebGPU (Chromium, desktop) | ~200-500 ns | WASM→JS context switch → Mojo IPC → GPU process |
 | WebGPU (Chromium, mobile) | ~500-1500 ns | Same + slower IPC on mobile SoCs |
 
-This 40-250x per-call overhead means Godot's forward mobile renderer — designed around "commands are free" — becomes **IPC-bound, not GPU-bound**. The GPU sits idle waiting for commands to arrive through the serialization pipeline.
+This 40-250x per-call overhead means Godot's forward mobile renderer (designed around "commands are free") becomes **IPC-bound, not GPU-bound**. The GPU sits idle waiting for commands to arrive through the serialisation pipeline.
 
 ---
 
-## The Optimization Philosophy
+## The Optimisation Philosophy
 
 A clear hierarchy drives all performance work:
 
-1. **Eliminate calls entirely** — batching, merging, deduplication
-2. **Reduce call frequency** — state caching, dirty tracking
-3. **Reduce per-call cost** — command buffering (explored, parked)
+1. **Eliminate calls entirely**: batching, merging, deduplication
+2. **Reduce call frequency**: state caching, dirty tracking
+3. **Reduce per-call cost**: command buffering (explored, parked)
 
-All optimizations are gated behind `ApiTrait` enums queried at initialization, making them **WebGPU-only with zero impact on Vulkan/Metal/D3D12** code paths. This is a clean extension mechanism that avoids polluting the core renderer.
+All optimisations are gated behind `ApiTrait` enums queried at initialisation, making them **WebGPU-only with zero impact on Vulkan/Metal/D3D12** code paths. This is a clean extension mechanism that avoids polluting the core renderer.
 
 ---
 
@@ -42,7 +42,7 @@ All optimizations are gated behind `ApiTrait` enums queried at initialization, m
 | +Shadow instance batching | Merge same-mesh shadow draws | 57 ms | ~1.39x |
 | +Skeleton atlas | Single writeBuffer per frame | ~48 ms | ~1.17x |
 | +firstInstance dedup | Skip push constant IPC | ~46 ms | ~1.12x |
-| +Color pass batching | Merge color draws | ~36 ms | **Parity** |
+| +Color pass batching | Merge colour draws | ~36 ms | **Parity** |
 
 These numbers were measured while dual-paraboloid omni shadows were forced. That override was removed on 2026-10-17 for parity with native (see Layer 1); a scene with 32 shadowed omni lights left on the default cube mode now pays for 6 passes per light, and has not been re-measured.
 
@@ -51,7 +51,7 @@ These numbers were measured while dual-paraboloid omni shadows were forced. That
 | Stage | Crossings/Frame | Cost at 0.3us each |
 |-------|----------------|-------------------|
 | Baseline | ~23,837 | 7.15 ms (23.6% of frame) |
-| After all optimizations | ~8,700 | 2.6 ms (11% of frame) |
+| After all optimisations | ~8,700 | 2.6 ms (11% of frame) |
 
 ---
 
@@ -59,7 +59,7 @@ These numbers were measured while dual-paraboloid omni shadows were forced. That
 
 ### Problem
 
-Godot's `RenderingDevice` uses staging buffers for all CPU-to-GPU transfers. On Vulkan/Metal, these are GPU-mapped memory — idle blocks cost nothing. On WebGPU, the driver emulates staging via "shadow buffers" (CPU-side `memalloc` allocations). Three pathologies emerged:
+Godot's `RenderingDevice` uses staging buffers for all CPU-to-GPU transfers. On Vulkan/Metal, these are GPU-mapped memory: idle blocks cost nothing. On WebGPU, the driver emulates staging via "shadow buffers" (CPU-side `memalloc` allocations). Three pathologies emerged:
 
 1. **Unbounded pool growth**: Default 128MB cap allowed 69 blocks x 256KB = 17.7MB to accumulate during loading
 2. **Full-buffer flush on unmap**: `buffer_unmap()` copied the entire shadow buffer (up to 32MB) to GPU via `wgpuQueueWriteBuffer` on every call, even if only a few bytes changed
@@ -91,7 +91,7 @@ Three key changes:
 
 The `_end_frame()` staging flush loop previously called `buffer_map()` after each `buffer_unmap()` to keep `data_ptr` valid. This unconditionally set `map_dirty = true`, causing the next frame to flush ALL 69 blocks (17.7MB) even if none were written.
 
-The fix removes the re-map call entirely — shadow buffers and `data_ptr` persist after unmap (they're CPU allocations, not GPU mappings).
+The fix removes the re-map call entirely: shadow buffers and `data_ptr` persist after unmap (they're CPU allocations, not GPU mappings).
 
 **Impact**: Max frame time dropped from 83-100ms to 32ms. The recurring ~82ms spike was eliminated. Staging flush cost: 2-54ms → 0.25ms (200x improvement).
 
@@ -156,11 +156,11 @@ batch_instance_index = draw_call.instance_index + uint(gl_InstanceIndex);
 
 ### Color Pass Instance Batching
 
-Extended the same lookahead to opaque color passes with additional state checks:
-- Same mesh surface (color variant)
+Extended the same lookahead to opaque colour passes with additional state checks:
+- Same mesh surface (colour variant)
 - Same material uniform set
 - Same cull mode, lightmap usage
-- Same pipeline specialization (light counts, projector, soft shadow flags)
+- Same pipeline specialisation (light counts, projector, soft shadow flags)
 - Same transforms uniform set
 
 **Safety exclusions** (zero-cost compile-time template checks):
@@ -177,7 +177,7 @@ Extended the same lookahead to opaque color passes with additional state checks:
 
 ### Problem
 
-Even after batching, non-batchable draws (different meshes/materials) still require per-draw `SetBindGroup` for the push constant dynamic offset — this is the remaining per-draw IPC that instance batching cannot eliminate.
+Even after batching, non-batchable draws (different meshes/materials) still require per-draw `SetBindGroup` for the push constant dynamic offset: this is the remaining per-draw IPC that instance batching cannot eliminate.
 
 ### Solution
 
@@ -200,7 +200,7 @@ if (!need_pc && have_prev_fi_push_constant) {
 }
 ```
 
-**Key insight**: Consecutive draws often share the same ubershader specialization (quantized light counts, feature flags). With `base_index` moved out, their push constants become identical.
+**Key insight**: Consecutive draws often share the same ubershader specialisation (quantized light counts, feature flags). With `base_index` moved out, their push constants become identical.
 
 **Impact (20k instances)**: Push constant writes: 11,610 → 5 per frame (-99.96%). FPS: 30.2 → 31.3 (+3.6%).
 
@@ -229,13 +229,13 @@ Shader gains `bone_offset` push constant (repurposed padding field):
 uvec2 bones_01 = uvec2(bones.x & 0xFFFF, bones.x >> 16) * 2 + params.bone_offset;
 ```
 
-**Memory**: Power-of-two growth (minimum 64KB, doubling on overflow). Bump allocator only — no deallocation (acceptable for typical fixed-skeleton-count scenes).
+**Memory**: Power-of-two growth (minimum 64KB, doubling on overflow). Bump allocator only: no deallocation (acceptable for typical fixed-skeleton-count scenes).
 
 **Impact**: ~4000 IPC crossings → 1. Frame time: -17%.
 
 ---
 
-## Texture Upload Optimization
+## Texture Upload Optimisation
 
 ### Batched Layered Texture Uploads
 
@@ -298,24 +298,24 @@ for (var i = 0; i < count; i++) {
 
 ### Decision
 
-Parked for future use. Not merged because it adds complexity without measurable benefit on current target hardware. The optimization layers above (batching, firstInstance) already reduced per-frame crossings from ~23,837 to ~8,700, making the remaining trampoline overhead a smaller fraction.
+Parked for future use. Not merged because it adds complexity without measurable benefit on current target hardware. The optimisation layers above (batching, firstInstance) already reduced per-frame crossings from ~23,837 to ~8,700, making the remaining trampoline overhead a smaller fraction.
 
 ---
 
-## How the Optimizations Interact
+## How the Optimisations Interact
 
 ```
-Layer 0: Staging fixes + Direct Write     — eliminates loading-time and per-frame overhead
-Layer 1: Shadow Pass Merging + DP mode    — reduces render pass count (additive with Layer 0)
-Layer 2: Instance Batching                — reduces draw count within passes (builds on Layer 1)
-Layer 3: firstInstance + PC dedup         — reduces per-draw overhead for non-batchable draws
+Layer 0: Staging fixes + Direct Write     : eliminates loading-time and per-frame overhead
+Layer 1: Shadow Pass Merging + DP mode    : reduces render pass count (additive with Layer 0)
+Layer 2: Instance Batching                : reduces draw count within passes (builds on Layer 1)
+Layer 3: firstInstance + PC dedup         : reduces per-draw overhead for non-batchable draws
 ```
 
-**Layer 1 enables Layer 2**: Shadow pass merging puts all shadow draws into a single render pass, making consecutive same-mesh draws sort-adjacent — a prerequisite for effective batching.
+**Layer 1 enables Layer 2**: Shadow pass merging puts all shadow draws into a single render pass, making consecutive same-mesh draws sort-adjacent. A prerequisite for effective batching.
 
 **Layer 2 and Layer 3 are complementary**: Instance batching handles same-mesh draws; firstInstance handles different-mesh draws. They never conflict (`batch_count == 1` required for firstInstance).
 
-**Layer 0 is orthogonal**: Staging fixes address loading-time and per-frame data transfer overhead, independent of draw call optimizations.
+**Layer 0 is orthogonal**: Staging fixes address loading-time and per-frame data transfer overhead, independent of draw call optimisations.
 
 ---
 
@@ -363,7 +363,7 @@ What changed:
 
 - **SSIL constant local arrays hoisted** by a new SPIR-V pass (`hoist_constant_local_arrays`): Tint, the converter then, was materialising the kernel's constant arrays per invocation; the pass took SSIL's GPU time from 0.6 ms to under 0.05. SPIRV-Cross, the converter since October 2026, emits such arrays as module-scope `const`s instead of Tint's `var<private>`; SSIL's GPU time did not change with it, and a patch making them `var<private>` measured no different.
 - **Read-write storage textures bound as `read_write` per format** (the old check queried a WGSL language feature as a device feature and always failed): the heavy scene's GPU time 2.63 → ~1.5 ms.
-- **An upstream Godot shadow-atlas bug** (`light_storage.cpp`): when a reallocation found no slot, the light's version was never stored, so every positional shadow was redrawn every frame after any long early frame — which on the web is every frame. Heavy scene CPU −37%. Fix branch: `shadow-atlas/store-version-when-realloc-fails`.
+- **An upstream Godot shadow-atlas bug** (`light_storage.cpp`): when a reallocation found no slot, the light's version was never stored, so every positional shadow was redrawn every frame after any long early frame, which on the web is every frame. Heavy scene CPU −37%. Fix branch: `shadow-atlas/store-version-when-realloc-fails`.
 - **No-op uniform-set prepares skipped** on WebGPU (new `API_TRAIT_UNIFORM_SET_PREPARE_FOR_USE`) and a 4-entry front on the bind-group rebind cache.
 - **Web Audio writes skipped when unchanged** (the engine resends every playing sample's gains and pitch each frame): platformer audio 0.148 → 0.029 ms/frame. Upstream's sample-driver rewrite (godotengine/godot#123996) is cherry-picked with the cache re-applied. Since 2026-10-18 (`webgpu_notes/TASKS.md` §4.30) the unchanged values are skipped in C++, before any JS call, and the driver uses integer handles instead of ObjectID strings: **0.029 → 0.002 ms/frame**. The same work removed a per-playback worklet that posted a message every 128 frames (positions now come from the context clock) and a full copy of the decoded sound on every play.
 - **A separate render thread**, on by default for thread-enabled exports (export option `variant/separate_render_thread`, which passes `--render-thread separate`; off, the project setting `rendering/driver/threads/thread_model` decides): rendering runs on its own pthread with its own WebGPU device, the canvas transferred as an `OffscreenCanvas`; the main thread never blocks on it (a blocking wait on the browser main thread is a busy-spin), waiting instead with `Atomics.waitAsync`; the render thread yields to its event loop through a `MessageChannel` message (never a timer: Chrome clamps nested `setTimeout(0)` to 4 ms). Browsers without WebGPU in workers fall back to the Safe model automatically. Design, traps and mechanics: `webgpu_notes/TASKS.md` §2.5.
@@ -378,13 +378,13 @@ What changed:
 | Other Effects (SSAO + Bloom) | 0.96 → 0.99 ms (+3%) | 0.09 + 0.99 ms (−91%) | 633 → 619 (−2%) | 0.50 → 0.49 (−2%) |
 | Shadows | 0.44 → 0.40 ms (−9%) | 0.06 + 0.36 ms (−86%) | 846 → 867 (+2%) | 0.34 → 0.34 (0%) |
 
-Averaged over the seven scenes the fixes alone are main thread −8%, GPU −8%, uncapped fps +4% — concentrated on the scenes that had something to fix, the rest already at their floor. With the render thread the main thread's per-frame cost falls −82% on average; what remains is the game's own logic (the platformer's 0.36 ms is physics, scripts and audio). Uncapped fps cannot be measured in Separate mode — Chrome's uncapped flags drive the rAF of a page whose canvas is worker-owned at ~60 Hz — and with vsync every configuration runs at the display rate. The Safe thread model measures the same as nothreads, and threads+GDExtension (dlink) the same as threads.
+Averaged over the seven scenes the fixes alone are main thread −8%, GPU −8%, uncapped fps +4%: concentrated on the scenes that had something to fix, the rest already at their floor. With the render thread the main thread's per-frame cost falls −82% on average; what remains is the game's own logic (the platformer's 0.36 ms is physics, scripts and audio). Uncapped fps cannot be measured in Separate mode (Chrome's uncapped flags drive the rAF of a page whose canvas is worker-owned at ~60 Hz) and with vsync every configuration runs at the display rate. The Safe thread model measures the same as nothreads, and threads+GDExtension (dlink) the same as threads.
 
 ---
 
 ## 2026-10-17: The First Phone (Mali-G615, Chrome/Android)
 
-Everything above was measured on desktop GPUs, where this backend's problem was always the CPU side of the browser. The first phone run (Motorola Razr 60: MediaTek MT6878, 2-core Mali-G615 MC2, Android 16, Chrome 154; the user's cameraSim project — Forward+, bokeh DOF near and far, a directional light and three shadow-casting spots, seven opaque draws, 1920x1080 backbuffer) inverted that picture completely.
+Everything above was measured on desktop GPUs, where this backend's problem was always the CPU side of the browser. The first phone run (Motorola Razr 60: MediaTek MT6878, 2-core Mali-G615 MC2, Android 16, Chrome 154; the user's cameraSim project, Forward+, bokeh DOF near and far, a directional light and three shadow-casting spots, seven opaque draws, 1920x1080 backbuffer) inverted that picture completely.
 
 **It is GPU-bound.** 20.5 fps; main thread 29% busy; **48.7 ms of GPU time per frame, 90% of the GPU timeline** (timestamp queries per pass, the same instrumentation as `gpu_time.mjs`, driven over USB by the tools in `webgpu_tests/perf_guard/android/`):
 
@@ -396,13 +396,13 @@ Everything above was measured on desktop GPUs, where this backend's problem was 
 | ~1.7 | the 4096² shadow maps |
 | < 1 each | cluster build, blit, 113 UI draws, copies |
 
-Against the desktop profile of the same scene (opaque 0.29 ms, DOF 0.145) both big passes are ~100x — the hardware ratio, not one pathological shader.
+Against the desktop profile of the same scene (opaque 0.29 ms, DOF 0.145) both big passes are ~100x: the hardware ratio, not one pathological shader.
 
-**What does not matter on this phone** (all 19–21 fps): the debug vs release template, `dlink`, threads, the separate render thread (the user's own observation), ASTC-compressing the character texture. Cheaper shadows (2048 maps, soft filter quality 1) buy 10%; a cheaper bokeh (Very Low, Box) 4% — the DOF cost is fixed full-resolution bandwidth, not sample count.
+**What does not matter on this phone** (all 19–21 fps): the debug vs release template, `dlink`, threads, the separate render thread (the user's own observation), ASTC-compressing the character texture. Cheaper shadows (2048 maps, soft filter quality 1) buy 10%; a cheaper bokeh (Very Low, Box) 4%: the DOF cost is fixed full-resolution bandwidth, not sample count.
 
 **What matters is 3D pixel count**, almost exactly: `rendering/scaling_3d/scale` 0.75 → 30.1 fps, 0.66 with the cheap DOF/shadows → 50.1, 0.5 → 59.6 (the display cadence). FSR 1.0 upscaling undoes it (50.1 → 30.1: EASU+RCAS are 7.3 ms at 1080p output plus a 1.2 ms copy). The project now carries `.web_android` overrides (scale 0.6, bilinear, 2048 maps, filter quality 1, cheap bokeh) and runs at **55.6 fps**; `.web_ios` carries milder, untested ones. The web platform exposes `web_android` / `web_ios` feature tags, never `mobile`, so a project's `*.mobile` overrides do not apply in phones' browsers.
 
-**Bisecting the lighting pass** — the three lit materials' fragment modules were dumped from the device, edited by function signature (Tint, the converter then, mangled names but kept parameter names), and substituted by exact code match; the unedited control reproduces 26.9 ms:
+**Bisecting the lighting pass**: the three lit materials' fragment modules were dumped from the device, edited by function signature (Tint, the converter then, mangled names but kept parameter names), and substituted by exact code match; the unedited control reproduces 26.9 ms:
 
 | Cut in the fragment WGSL | `:18` ms |
 |---|---:|
@@ -415,13 +415,13 @@ Against the desktop profile of the same scene (opaque 0.29 ms, DOF 0.145) both b
 | directional shadow samplers → 1.0 | 23.0 |
 | area-light and reflection-probe code returns at once | 27.2 |
 
-So the pass is BRDF + 8-tap PCF for four lights per pixel, and the cuts are super-additive (BRDF 18.5 + shadows 10.5 > 25): part of the cost is register pressure/occupancy of the whole clustered program, which the texture-latency-bound shadow taps need. Every candidate for a cost of *ours* was then checked and cleared: `:18` is the specialized colour pass (not the ubershader fallback); the override constants reach Dawn; unused feature paths are free; `OpImageGather` is translated natively; and **f16 is a null result on this GPU** — the Forward+ shader was bridged to `EXPLICIT_FP16` (Mobile's lighting include already takes `half`; Clustered's locals are float, so the bridge casts at the six lighting calls, `F0`, `blur_shadow`, `reflection_process` and the clearcoat helpers; it compiles for every optional material path and Tint, the converter then, emitted `enable f16;`), and substituted with the device requesting `shader-f16`: 47.9 ms GPU vs a 48.7 ms f32 control. The bridge is kept as `webgpu_tests/perf_guard/android/forward_clustered_explicit_fp16_bridge.patch` for Apple GPUs, where f16 matters much more. Forward Mobile, for the record, settles at 21.6 fps here (opaque pass 34.1 ms for 4 draws — it has no depth prepass, so it shades overdraw).
+So the pass is BRDF + 8-tap PCF for four lights per pixel, and the cuts are super-additive (BRDF 18.5 + shadows 10.5 > 25): part of the cost is register pressure/occupancy of the whole clustered program, which the texture-latency-bound shadow taps need. Every candidate for a cost of *ours* was then checked and cleared: `:18` is the specialised colour pass (not the ubershader fallback); the override constants reach Dawn; unused feature paths are free; `OpImageGather` is translated natively; and **f16 is a null result on this GPU**. The Forward+ shader was bridged to `EXPLICIT_FP16` (Mobile's lighting include already takes `half`; Clustered's locals are float, so the bridge casts at the six lighting calls, `F0`, `blur_shadow`, `reflection_process` and the clearcoat helpers; it compiles for every optional material path and Tint, the converter then, emitted `enable f16;`), and substituted with the device requesting `shader-f16`: 47.9 ms GPU vs a 48.7 ms f32 control. The bridge is kept as `webgpu_tests/perf_guard/android/forward_clustered_explicit_fp16_bridge.patch` for Apple GPUs, where f16 matters much more. Forward Mobile, for the record, settles at 21.6 fps here (opaque pass 34.1 ms for 4 draws: it has no depth prepass, so it shades overdraw).
 
 Still open: a native-Vulkan number on the same phone (needs an Android SDK for an APK export) and profiling exports that use the separate render thread (its pthread worker never answers CDP evaluates; `android/worker_gpu.mjs` is the unfinished self-driving variant).
 
 ---
 
-## 2026-10-20: The Load — What Ships Before the First Frame, and What Compiles
+## 2026-10-20: The Load: What Ships Before the First Frame, and What Compiles
 
 Three changes aimed at time-to-first-frame rather than frame time (`webgpu_notes/TASKS.md` §2.27, §2.18, §2.4).
 
@@ -447,7 +447,7 @@ one per frame). On the platformer 150 of 184 were ready within a minute and 5 ha
 **Render pipelines off the frame thread.** Render pipelines were still created with `createRenderPipeline()`, and a
 Forward+ variant takes ~0.5 s to compile on a desktop GPU (RTX 4080), on that same thread: a user's game froze for
 up to 0.8 s whenever a new surface or a decal came into view, and in bursts just after the first frame. The
-ubershaders compiled while a scene loads and the specializations the renderer draws with the ubershader until they
+ubershaders compiled while a scene loads and the specialisations the renderer draws with the ubershader until they
 are ready now go through `createRenderPipelineAsync()`, which Chrome compiles on a worker thread. On that game, on an
 idle RTX 4080:
 
@@ -488,7 +488,7 @@ SPIRV-Cross's WGSL backend replaced Tint as the SPIR-V → WGSL converter only a
 
 The phone numbers are with SPIRV-Cross patch `0019` (no WGSL `for`: Mali ran a negative-start counted loop zero times, a correctness fix that also made it no slower). On desktop Chrome the Forward Mobile perf_guard scenes were equal except post-fx, +2% (0.014 ms). In Firefox post-fx ran 10% more fps with SPIRV-Cross, and shadows/pbr ~1.8% fewer at ~1000 fps, CPU-side with GPU time equal. Converting is also ~5-10× faster per module, which only matters for unbaked stages: a baked export converts nothing at load.
 
-## 2026-10-26: The Load-Ramp Benchmark — How Much Each Leg Carries at 20 fps
+## 2026-10-26: The Load-Ramp Benchmark: How Much Each Leg Carries at 20 fps
 
 Frames per second stopped separating the renderers on a desktop GPU: in the 2026-10-15 matrix every web leg, WebGL
 included, read the 165 Hz display rate, and Chrome keeps WebGL at the display rate even with its frame-rate limit
@@ -527,7 +527,7 @@ Mali-G615 (Razr 60) showed two costs, both now gone:
 
 The lesson is about Mali: a uniform branch around the unused code gave Mobile its cost back but not Forward+, where the
 code being in the shader was enough to cost about 5% of the pass. Assigning a private global only inside that branch made
-it worse, 8.2 to 9.1 ms. Only compiling the code out worked: a define in the tonemap, a specialization constant in the
+it worse, 8.2 to 9.1 ms. Only compiling the code out worked: a define in the tonemap, a specialisation constant in the
 scene shaders. The same phone export moved 7.3-8.9 ms in one run, so a small difference needs alternating builds, at
 least four rounds, and a pass that holds none of the change as the noise floor.
 
@@ -537,7 +537,7 @@ positional soft shadow samples at all, where it had been reading the counts from
 Tint against SPIRV-Cross on the same scenes: -2% to +21% on the 4080, at most 0.07 ms, and -8% to +6% on the phone,
 mixed. That is not a reason to go back. Details: `webgpu_notes/TASKS.md` §4.109.
 
-## Remaining Optimization Opportunities
+## Remaining Optimisation Opportunities
 
 1. **Command buffering on mobile**: Re-evaluate when mobile WebGPU is a primary target. Expected 3-5x trampoline savings on Chromebook/mobile. *Measured 2026-10-17:* on a Mali-G615 phone the main thread sits at 29% while the GPU is at 90%, so trampoline savings would not change the frame rate there; a weaker CPU with a stronger GPU (or a lighter scene) would be the case for it.
 
@@ -547,7 +547,7 @@ mixed. That is not a reason to go back. Details: `webgpu_notes/TASKS.md` §4.109
 
 4. **Batch size cap**: Add configurable maximum (e.g., 4096 instances) for mobile GPU scheduling.
 
-5. **Shader pre-compilation** — *done*, and since 2026-10-20 pruned and partly deferred (above): the export-time shader baker ships WGSL (`baked: N, translated: 0` in the console); the runtime path remains for what it misses. Original note: Run the SPIR-V → WGSL converter (then Tint) at export time and ship WGSL directly. Runtime conversion only for specialization constants that differ from defaults. Would eliminate the sometimes up to ~15s startup cost.
+5. **Shader pre-compilation**: *done*, and since 2026-10-20 pruned and partly deferred (above): the export-time shader baker ships WGSL (`baked: N, translated: 0` in the console); the runtime path remains for what it misses. Original note: Run the SPIR-V → WGSL converter (then Tint) at export time and ship WGSL directly. Runtime conversion only for specialisation constants that differ from defaults. Would eliminate the sometimes up to ~15s startup cost.
 
 6. **Push constant ring sizing**: Monitor peak usage and right-size the 256KB ring buffer. Add runtime warning when approaching the 1024-slot limit.
 

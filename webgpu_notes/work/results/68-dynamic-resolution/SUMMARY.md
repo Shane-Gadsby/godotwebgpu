@@ -16,7 +16,7 @@ Branch `work/68`, worker-68 (two sessions), 2026-10-28. **Design only: no engine
 ## Findings that shaped the design
 
 1. GPU time is `a + b * scale^2` with a fixed part of 14-35 %: the controller fits `a` instead of assuming `scale^2`.
-2. With GPU time the controller settles in 1-2 s and changes 1.3 times a minute; CPU-bound frames are recognized
+2. With GPU time the controller settles in 1-2 s and changes 1.3 times a minute; CPU-bound frames are recognised
    with zero scale changes (native and Chrome).
 3. Frame time alone oscillates (5-8 changes/min in Chrome) because vsync quantizes it; the fallback needs
    camera-sim's "remember what failed" with exponential backoff, and CPU-bound detection by a large verified step

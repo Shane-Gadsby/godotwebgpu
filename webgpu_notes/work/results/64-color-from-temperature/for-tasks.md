@@ -9,7 +9,7 @@ white balance storage, `camera_metering.glsl`) and unreachable from scripts, so 
 `core/math/color_temperature.h` now holds it once (`ColorTemperature::planckian_uv<T>()`, `planckian_linear_srgb()`,
 `normalize()`); Light3D and `RendererCameraAttributes` call it, the GLSL keeps a commented copy. New
 `Color.from_temperature(kelvin, normalization = TEMPERATURE_NORMALIZATION_LUMINANCE)` (linear, 1000-15000 K;
-`TEMPERATURE_NORMALIZATION_MAX_CHANNEL` is Light3D's physical-light-units normalization). Verified: Light3D's
+`TEMPERATURE_NORMALIZATION_MAX_CHANNEL` is Light3D's physical-light-units normalisation). Verified: Light3D's
 correlated colour bit-identical over 500-20000 K, renders byte-identical in all three renderers with and without
 physical light units, within 2.4e-6 of camera-sim's function, unit test in `test_color.cpp`. A light of
 `from_temperature(T)` under a white balance of T matches a 6500 K light at the default within 0.05-0.08%.

@@ -1,4 +1,4 @@
-# Task 28: NaN guards for glow, SSR and auto exposure — SUMMARY
+# Task 28: NaN guards for glow, SSR and auto exposure: SUMMARY
 
 State: ready-for-integration (branch `work/28`).
 
@@ -12,8 +12,8 @@ State: ready-for-integration (branch `work/28`).
   `MODE_GLOW_GATHER` guards its four samples. Each scene texel is tested once.
 - **Auto exposure**: `luminance_reduce.glsl` (`READ_TEXTURE`, once per pixel) and `luminance_reduce_raster.glsl`
   (`FIRST_PASS`, per texel read).
-- **SSR**: its input, `RB_LAST_FRAME`, is made by `copy.glsl`'s sanitize copy and `MODE_MIPMAP`, which upstream
-  already meant to sanitize (`notEqual(color, color)` → 100). That test never fired on the 4080 (glslang emits the
+- **SSR**: its input, `RB_LAST_FRAME`, is made by `copy.glsl`'s sanitise copy and `MODE_MIPMAP`, which upstream
+  already meant to sanitise (`notEqual(color, color)` → 100). That test never fired on the 4080 (glslang emits the
   correct unordered compare; the driver assumes no NaN). Replaced with `finite_or_zero4()` (NaN → black; inf still 100
   from upstream's `abs > 3e10` line). SSR shaders untouched. This also affects other `make_mipmap()` users (screen
   texture mips, runtime mip generation): a NaN there becomes 0, and is now actually caught.
@@ -71,6 +71,6 @@ Interface references unchanged (no regeneration).
 - Deliberate divergence from upstream in `copy.glsl`, `blur_raster.glsl`, `luminance_reduce*.glsl`, `bokeh_dof*.glsl`;
   an upstream sync may conflict there.
 - `make_mipmap()`/sanitize copy: NaN → 0 instead of upstream's (intended) 100, for all its users, not only SSR.
-- A NaN from a source other than the scene color (normal/roughness buffer, depth) is not guarded.
+- A NaN from a source other than the scene colour (normal/roughness buffer, depth) is not guarded.
 - My first web template build (19:42) overlapped the user's `build-linux.sh` in the lead's tree (different trees, no
   shared sconsign); after the lead's note I ran no SCons until it finished.

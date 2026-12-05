@@ -1,4 +1,4 @@
-# Godot WebGPU — Tasks
+# Godot WebGPU: Tasks
 
 > The single task/status doc for this fork. It replaces 36 separate notes files
 > (`HANDOFF.md`, `plan-of-attack.md`, `webrtc_web.md`, `webgpu_tests/TASKS.md`, the per-investigation
@@ -16,7 +16,7 @@
 
 ## 1. Current state
 
-**Branch `webgpu-4.8`** — `webgpu-4.7.2` merged with upstream `godotengine/godot`, last synced at
+**Branch `webgpu-4.8`**: `webgpu-4.7.2` merged with upstream `godotengine/godot`, last synced at
 `4d0d43b77d` (2026-11-14, §4.113; the 4.8 beta base before it was
 `7be59b463a4798834d72d6d0a2942ddd01d920ee`, §4.98). `webgpu-4.7.2` is the last
 4.7-line green state. Git lineage is **repaired** (§4.16): `merge-base` against upstream is correct,
@@ -64,8 +64,8 @@ the GitHub wiki** (§4.40), and the README was rewritten around it.
 
 **2026-10-26 (night): `main` is green on GitHub with all of the above.** `webgpu-4.8` was merged into `main` as #20,
 #21 and #22 (pushed at the user's request, for this CI fix only); 🔗 GHA on the #22 merge passed every job, the three
-sanitizer editors included, and drafted release `main-41def1729690f515f19130b4a4dc099b80c80416`. #20 failed static checks on
-files the work board had committed, and #21 failed the GCC sanitizer editor's link because SCU never compiled the
+sanitiser editors included, and drafted release `main-41def1729690f515f19130b4a4dc099b80c80416`. #20 failed static checks on
+files the work board had committed, and #21 failed the GCC sanitiser editor's link because SCU never compiled the
 update-check test (§4.46, §3 traps 74 and 75).
 
 ### Verified tiers
@@ -77,7 +77,7 @@ update-check test (§4.46, §3 traps 74 and 75).
 | `webgpu_tests/bake_isolation/run.sh` (interactive Web export from a windowed editor with FSR 2 + TAA, Xvfb + Vulkan) | **PASS**: 8 editor frames during the bake, 0 mismatch errors, 8/8 FSR 2 passes baked for WebGPU (FAIL on the old editor) | 2026-10-26, lead, §4.43 |
 | `webgpu_tests/metahuman/run.sh` with `nan_check.gd` | verify and nan **0 failures** after a fresh import (`run.sh` reimports when the editor is newer, §3 trap 71); `--shots` 0 failures with the pore fix | 2026-10-26, lead, §2.33, §4.41 |
 | `tests/editor/project_manager/test_engine_update_label.cpp` (`--test --test-case="*EngineUpdateLabel*"`) | **3 / 3** cases; merged editor compiles | 2026-10-26, lead, §4.45 |
-| 🔗 GHA on `main` (static checks, every platform's editors and templates, the 8 web templates, Linux sanitizer editors, editor plugins, draft release) | **all green** on the #22 merge, run 40321431357 | 2026-10-26, GitHub, §4.46 |
+| 🔗 GHA on `main` (static checks, every platform's editors and templates, the 8 web templates, Linux sanitiser editors, editor plugins, draft release) | **all green** on the #22 merge, run 40321431357 | 2026-10-26, GitHub, §4.46 |
 | converter smoke (`webgpu_notes/work/smoke.sh`) after each of tasks 24–28 | 276/276 interfaces, 552/552 scan facts, 0 invalid; only change override id 18 in `tonemap_mobile` (§4.42, regenerated on purpose) | 2026-10-26, lead |
 | Forward+ `--parity` and `--parity --baked`, real GPU, Chrome, nothreads templates **with** the raycast module | **82 / 82**; `occlusion_culling` 29 → 8 objects, parity 0.002; scene smoketest 23 / 23 Chrome and Firefox | 2026-10-26, work/22, §4.38 |
 | Forward+ `--parity`, unbaked and `--baked`, full run on the 82-arm matrix, templates without the raycast module | **81 / 82** both, `occlusion_culling` KNOWN (no culler on the web then); bake gate green at the raised ceiling (translated ~117 ≤ 130, §2.39) | 2026-10-26, lead, §4.39 |
@@ -89,8 +89,8 @@ update-check test (§4.46, §3 traps 74 and 75).
 | user's `cameraSim` (Ava MetaHuman), 5 views, SPIRV-Cross baked vs native Vulkan | MAD **0.00–0.03**, same as Tint-baked and as run-to-run noise; `baked 1570 / translated 0`; user: "Matches" | 2026-10-25, §4.36 |
 | swap removal branch (work/9): editor + all 8 web variants `dev_mode=yes`; offline tiers | builds clean, 276 compiled / 0 failures; interface 276/276 and scan facts 552/552 against the stored references; shader_corpus 14/14, preprocessing 291/0/1, driver unit 379/0, fuzzers smoke PASS; `local_ci.sh --dev-mode --no-safari` 28 / 1 / 5 (web audio e2e nothreads, environmental: the 2026-10-23 export fails the same way) | 2026-10-25, §4.36 |
 | `raytracing_probe --software` (swiftshader, 320×180, 18 k and 190 k triangles) | **12 / 12 checks**: GPU BVH traversal = CPU brute force on 66/66 sampled primary rays per scene (max \|Δt\| 1.4e-5), hit / occlusion / bounce fractions as the fixed camera predicts, depth 21 within the 48-entry stack. Throughput numbers from this adapter mean nothing | 2026-10-23, §2.34 |
-| `local_ci.sh --dev-mode --no-safari --bake`, real GPU, on `e0b5115389` (PrimitiveMesh change included) | **partial, stopped by request**: werror editor + both nothreads templates built, shader corpus, every unit tier (379 / 291 / overrides / precompile / self-tests / audio 40) PASS, all re-exports PASS, **scene smoketest Chrome 22 / 22 PASS**; stopped during the Firefox smoketest — Forward+ matrix, parity, perf guard, WebRTC, lifecycle, screenshots, baked fixture **not run** | 2026-10-23, §1 "Experiments in flight" |
-| `raytracing_probe` on the Razr 60 (`run_probe_phone.mjs`, Mali-G615, 1280×720, 93 k triangles, 10 dispatches) | **6 / 6 checks**, 32/32 rays = brute force; **primary 45 Mrays/s, shadow 40, incoherent bounce 19**; 1 spp primary+shadow+bounce 64.6 ms — RT is desktop-only | 2026-10-23, §2.34 |
+| `local_ci.sh --dev-mode --no-safari --bake`, real GPU, on `e0b5115389` (PrimitiveMesh change included) | **partial, stopped by request**: werror editor + both nothreads templates built, shader corpus, every unit tier (379 / 291 / overrides / precompile / self-tests / audio 40) PASS, all re-exports PASS, **scene smoketest Chrome 22 / 22 PASS**; stopped during the Firefox smoketest: Forward+ matrix, parity, perf guard, WebRTC, lifecycle, screenshots, baked fixture **not run** | 2026-10-23, §1 "Experiments in flight" |
+| `raytracing_probe` on the Razr 60 (`run_probe_phone.mjs`, Mali-G615, 1280×720, 93 k triangles, 10 dispatches) | **6 / 6 checks**, 32/32 rays = brute force; **primary 45 Mrays/s, shadow 40, incoherent bounce 19**; 1 spp primary+shadow+bounce 64.6 ms: RT is desktop-only | 2026-10-23, §2.34 |
 | `raytracing_probe` on the real GPU (RTX 4080 SUPER, 1920×1080, 93 k and 945 k triangles, 20 dispatches) | **12 / 12 checks**, 66/66 rays = brute force per scene; **primary 5.3 / 3.7 Grays/s, shadow 5.4 / 3.8, incoherent bounce 2.3 / 1.9**; 1 spp primary+shadow+bounce 1.17 / 1.55 ms; timestamps = wall clock − 50–100 µs; GPU idle (4 %) during the run | 2026-10-23, §2.34 |
 | web audio sample driver vs native, offline (`webgpu_tests/web_audio/run_tests.mjs`) | **40 / 40**: loop modes sample-identical to `AudioStreamPlaybackWAV`, ramps/fades, bus rules, positions, 3D high shelf within 1 dB | 2026-10-18, §4.30 |
 | web audio end to end, native vs nothreads (no COOP/COEP) and threads (`run_e2e.mjs`) | `[AUDIO-CHECK] PASS` on both, every boolean equal to native, each limitation warning exactly once on web and none natively | 2026-10-18, §4.30 |
@@ -109,7 +109,7 @@ update-check test (§4.46, §3 traps 74 and 75).
 | scene smoketest (real GPU) | 21 / 0 on Chrome **and** Firefox | 2026-10-14, after §2.1 |
 | scene smoketest (swiftshader) | 21 / 0 | 2026-10-14, after §2.12's deletion and §2.13's warning |
 | Forward+ feature matrix | **64 / 64** on real GPU, Chrome; VoxelGI now 7.743 vs Vulkan 7.742 | 2026-10-14, after §2.11's fix (`4d407aacc`); re-run in the final `local_ci.sh --dev-mode` at `23246cb66` |
-| full `local_ci.sh --dev-mode` with `WEBGPU_REAL_GPU=1` | all stages green incl. fog, fonts, smoketest Chrome+Firefox, lifecycle, screenshots 8/8; WebRTC 516 assertions (rerun by hand — the stage skipped on a Playwright mismatch, §3 trap 3a) | 2026-10-14, `23246cb66` |
+| full `local_ci.sh --dev-mode` with `WEBGPU_REAL_GPU=1` | all stages green incl. fog, fonts, smoketest Chrome+Firefox, lifecycle, screenshots 8/8; WebRTC 516 assertions (rerun by hand: the stage skipped on a Playwright mismatch, §3 trap 3a) | 2026-10-14, `23246cb66` |
 | full `local_ci.sh --dev-mode --bake` with `WEBGPU_REAL_GPU=1` | green through the baked matrix (`baked: 415, translated: 33`); the WebRTC stage SKIPped on trap 3a's Playwright mismatch, so WebRTC (258 assertions, web half), lifecycle and screenshots (8/8) were rerun by hand and passed | 2026-10-14, `af3d57ddd1` (2 MB push-constant ring) |
 | Forward+ matrix, unbaked **and** `--baked` | 64 / 64 both; 60 of 64 deltas within 3% of the pre-optimisation run (`ambient_light` bimodal on unbaked, particles noisy) | 2026-10-15, real GPU, after the encoder-split removal, range flushes, staging coalescing and `firstInstance` for Forward+ (§2.17) |
 | scene smoketest (real GPU, Chrome) | 21 / 21 on fresh exports (needs `GODOT_EDITOR_BIN`/`GODOT_TEMPLATE_ZIP` set, §3 measurement traps) | 2026-10-15 |
@@ -123,7 +123,7 @@ update-check test (§4.46, §3 traps 74 and 75).
 | heavy Forward+ scene, baked | `baked 759 / translated 0`, stall 18.5 -> 7.7 s, 155 fps uncapped, push-constant writes 3608 -> 106 per frame | 2026-10-15, §2.6 / §2.17 |
 | benchmark matrix (7 scenes x native / WebGL / WebGPU Mobile / WebGPU Forward+) | capped: everything at the 165 Hz cap, post-fx fixed 91 -> 165; uncapped (corrected): WebGPU 25-50% of native, Forward+ within 3-10% of Mobile except post-fx (414 vs 583) | 2026-10-15, §2.17 |
 | heavy Forward+ scene, uncapped, after all CPU work | ~220 fps (was 176), 1109 draws (was 3549), `setVertexBuffer` 82 (was 3371), push-constant writes 148 (was 3608); pixel-identical (max diff 1/255) | 2026-10-15, `bc9f4d3768`, §2.17 / §2.30 |
-| Forward+ matrix, **baked** export | **64 / 64**, `baked: 415, translated: 33`; now a CI tier (`local_ci.sh --bake`, fails on `baked == 0`, `translated > 80` or a cache-mismatch warning — verified red on an unbaked export) | 2026-10-14, `64de4bda4`, §2.29 |
+| Forward+ matrix, **baked** export | **64 / 64**, `baked: 415, translated: 33`; now a CI tier (`local_ci.sh --bake`, fails on `baked == 0`, `translated > 80` or a cache-mismatch warning: verified red on an unbaked export) | 2026-10-14, `64de4bda4`, §2.29 |
 | scene smoketest, **baked** export (real GPU, Chrome) | **21 / 21**; `--baked` asserts the shader cache was used (gl_compatibility projects exempt); export takes ~6.6 min | 2026-10-14, `231e6ca1e`, §2.29 |
 | heavy Forward+ scene (3549 draws/frame) | 164 fps, `ringOverflows: 0` (was 1), `rwShadowRefreshes: 40` | 2026-10-14, `af3d57ddd`, §2.6 |
 | WebRTC parity | 9 fixtures × 3 export variants × 2 browsers = 54 identical native-vs-web diffs | 4.8 |
@@ -135,16 +135,16 @@ update-check test (§4.46, §3 traps 74 and 75).
 | Separate render thread (`threads=yes`, `thread_model=2`) | platformer, cameraSim, heavy and four benchmark scenes at the 165 Hz cap on Chrome **and Firefox 155**, dlink too; cameraSim pixel-identical to nothreads (FPS counter text aside); `requestQuit()` clean | 2026-10-16, §2.5 |
 | before/after matrix, 7 scenes × {before, nothreads, Safe, Separate, dlink+Separate} | main thread −8% (fixes) / −82% (with the render thread) averaged; heavy GPU 3.40 → 1.46 ms, 229 → 292 fps uncapped; table in §2.5 and `README.md` | 2026-10-16 |
 | user's `cameraSim` project, Separate mode | 164 fps capped, main thread 0.51 → 0.09 ms/frame, GPU 0.64 → 0.58 ms | 2026-10-16 |
-| Safari | **never run** | §2.8 — macOS only |
+| Safari | **never run** | §2.8: macOS only |
 | Android (Chrome 154, Motorola Razr 60 / Mali-G615) | **first run 2026-10-17**: cameraSim Forward+ 1080p 20.5 fps, GPU-bound (48.7 ms GPU/frame: lighting pass 28, bokeh DOF 14.5); `scaling_3d/scale=0.5` → 59.6 fps | §2.9 |
 
 Reference numbers: the user's project cold-loads with a **~1.0 s** stall (was ~9.2 s),
 `{baked: 360, translated: 0}`; BC1 compression is equivalent to uncompressed at RMSE 0.0006.
 Over a **20 Mbit/s** link with gzip, a baked export of `3d/platformer` reaches its first frame in
 **12.9 s** (was 25.7 s before §2.27's SPIR-V drop; the unbaked export takes 17.7 s), pck 65.4 MB / 11.2 MB
-gzipped — see §2.27 and §4.15 before optimizing anything CPU-side for load time.
+gzipped. See §2.27 and §4.15 before optimising anything CPU-side for load time.
 
-### Experiments in flight — 2026-10-23 (read this first next session)
+### Experiments in flight: 2026-10-23 (read this first next session)
 
 Two things were started and deliberately not finished; each has everything it needs to be picked up without
 re-deriving anything. Both commits are local on `webgpu-4.8` (`127ce9a34c`, `d64e8a2602` and this doc); nothing pushed.
@@ -152,7 +152,7 @@ re-deriving anything. Both commits are local on `webgpu-4.8` (`127ce9a34c`, `d64
 | experiment | state | how to run it | what the result decides |
 |---|---|---|---|
 | **PrimitiveMesh arrays rebuilt on the CPU** (§3 trap 54, `127ce9a34c`) | committed. **Partly verified 2026-10-23** by `WEBGPU_REAL_GPU=1 ./webgpu_tests/local_ci.sh --dev-mode --no-safari --bake`: the dev-mode (`werror`) editor and both web templates built clean, every unit tier passed, every scene re-exported, and the **scene smoketest passed 22/22 on Chrome on the real GPU** (the first real-scene run of the change). **Stopped by request during the Firefox smoketest**; the Forward+ matrix, parity, perf guard, WebRTC, lifecycle, screenshots and the baked fixture did not run. `bin/` now holds dev-mode builds of `e0b5115389`; the smoketest exports match them. | Same command, when wanted: `pgrep -ax scons` (idle), then `WEBGPU_REAL_GPU=1 ./webgpu_tests/local_ci.sh --dev-mode --no-safari --bake` (~1 h; `--no-rebuild` reuses the 2026-10-23 builds and exports, which are from `e0b5115389` + docs-only commits, so they are current). Then re-export `/mnt/109313D2109313D2/godot-game-dev/webgpu-test` from `bin/godot.linuxbsd.editor.x86_64` and load it: the TressFX collider's `mesh has no extent` must be gone. | green → done, record it in §4. A regression could only come from a `surface_get_arrays()` caller that relied on the quantized readback values. Worth a sweep for other synchronous readbacks in driver-agnostic code (trap 54's general lesson). |
-| **Ray / path tracing on Forward+** (§2.34) | investigation written; probe `webgpu_tests/raytracing_probe/` written, self-checking, **measured on both devices 2026-10-23**. Desktop (RTX 4080 SUPER, 1080p): **1.9–2.3 Grays/s incoherent, 3.7–5.3 Grays/s coherent**, 1 spp primary + shadow + bounce = 1.2–1.6 ms — the gate for full-resolution RT shadows/AO was 600 Mrays/s. Phone (Razr 60, Mali-G615, 720p): **19 Mrays/s incoherent, 40–45 coherent**, 1 spp = 65 ms — a hundred times less. Traversal matched brute force on every sampled ray on both. | Desktop: `cd webgpu_tests/raytracing_probe && node run_probe.mjs --shot probe.png` on an idle GPU (`nvidia-smi`). Phone on USB: `node run_probe_phone.mjs --shot phone.png --display 4627039422300187648` (serves, `adb reverse`, opens the tab through CDP, reads the result, closes only its tab). Both exit 0/1 on the checks. | **Decided: build Tier A as a desktop-class opt-in** (§2.34 step 2 — RT AO writing the SSAO texture, then RT shadows through `sscs_buffer`, behind a project setting, default off, disabled on mobile-class adapters). Nothing left to measure before starting. |
+| **Ray / path tracing on Forward+** (§2.34) | investigation written; probe `webgpu_tests/raytracing_probe/` written, self-checking, **measured on both devices 2026-10-23**. Desktop (RTX 4080 SUPER, 1080p): **1.9–2.3 Grays/s incoherent, 3.7–5.3 Grays/s coherent**, 1 spp primary + shadow + bounce = 1.2–1.6 ms. The gate for full-resolution RT shadows/AO was 600 Mrays/s. Phone (Razr 60, Mali-G615, 720p): **19 Mrays/s incoherent, 40–45 coherent**, 1 spp = 65 ms. A hundred times less. Traversal matched brute force on every sampled ray on both. | Desktop: `cd webgpu_tests/raytracing_probe && node run_probe.mjs --shot probe.png` on an idle GPU (`nvidia-smi`). Phone on USB: `node run_probe_phone.mjs --shot phone.png --display 4627039422300187648` (serves, `adb reverse`, opens the tab through CDP, reads the result, closes only its tab). Both exit 0/1 on the checks. | **Decided: build Tier A as a desktop-class opt-in** (§2.34 step 2: RT AO writing the SSAO texture, then RT shadows through `sscs_buffer`, behind a project setting, default off, disabled on mobile-class adapters). Nothing left to measure before starting. |
 
 How to talk about them: `webgpu_site/RAY_TRACING_DESIGN.md` is the design (and §7 there is the full path tracer, saved for
 later); §2.34 holds the research trail and measurements (why software-only, upstream's RT API and who uses it, the four tiers,
@@ -160,23 +160,23 @@ the shared acceleration-structure layer, WebGPU's constraints, the budget arithm
 says what each kernel stands for and how to read Mrays/s; §3 trap 54 is the readback lesson behind the first experiment.
 The probe's `--software` run is a correctness test with an exit code and could join `local_ci.sh`; it is not wired in yet.
 
-### What is built right now — snapshot 2026-10-16 (end of the render-thread day), HEAD after `2c3544102e`
+### What is built right now: snapshot 2026-10-16 (end of the render-thread day), HEAD after `2c3544102e`
 
 **Read the 2026-10-18 additions first:** §4.30 (web audio parity, its two test tiers, the warnings), §2.32 (the
 deferred audio gaps, with trade-offs), §4.31 (editor drag-and-drop), §4.32 (AccessKit), §3 traps 32-34. Every
 commit is local; everything in `bin/` (editor, Linux templates, all eight web templates) is from a full `build-linux.sh`
 run of this tree on 2026-10-18 17:08-17:17.
 
-**Read the 2026-10-16 additions next:** §2.5 (the separate web render thread is implemented and measured — design, traps,
+**Read the 2026-10-16 additions next:** §2.5 (the separate web render thread is implemented and measured: design, traps,
 before/after table), §2.30 (SSIL hoist pass, read-write storage textures, the upstream shadow-atlas bug, prepare-for-use trait,
 Web Audio writes, PR #123996 cherry-picked), §3 traps 21 and 22. `bin/` editor (`webgpu=yes`) is from the `b4de0b0b4b` tree;
 all eight web templates (release/debug × nothreads/threads × dlink or not) were relinked after it with the
-`SharedArrayBuffer` guard in `library_godot_audio.js` (trap 22 — the cherry-picked PR #123996 broke every `threads=no` export
+`SharedArrayBuffer` guard in `library_godot_audio.js` (trap 22: the cherry-picked PR #123996 broke every `threads=no` export
 served without COOP/COEP). The last full verification: Forward+ 64/64, scene smoketest 21/21 Chrome + Firefox, unit tests,
 `-Werror` objects (§1 tiers) on `db437ca832`; the export option and the guard were verified by export + browser run. Scratch exports/measurement scripts for the
 before/after table live in this session's scratchpad only (`exports_matrix.sh`, `measure_matrix.sh`, `thrprof.mjs`).
 
-**Read the 2026-10-15 additions next:** §2.6, §2.14-2.17, §2.19, §2.22, §2.29 changed state today; the driver changed (encoder split removed, `buffer_flush_range`, deferred staging uploads, Forward+ `firstInstance`) and the full `local_ci.sh` was *not* re-run on the final tree — the individual tiers in "Verified tiers" were, each against fresh exports. Working tree clean; **nothing pushed** (every commit below is local on `webgpu-4.8`, per the standing
+**Read the 2026-10-15 additions next:** §2.6, §2.14-2.17, §2.19, §2.22, §2.29 changed state today; the driver changed (encoder split removed, `buffer_flush_range`, deferred staging uploads, Forward+ `firstInstance`) and the full `local_ci.sh` was *not* re-run on the final tree: the individual tiers in "Verified tiers" were, each against fresh exports. Working tree clean; **nothing pushed** (every commit below is local on `webgpu-4.8`, per the standing
 no-push rule). The last full `WEBGPU_REAL_GPU=1 ./webgpu_tests/local_ci.sh --dev-mode --bake` was green on the
 source of `af3d57ddd1` (the commits since are docs, tests, `wgsl_precompile.py` include roots and the `features.js` WebGL probe flag) (see "Verified tiers" caveats: the WebRTC stage needed a manual rerun, §3 trap 3a).
 
@@ -185,10 +185,10 @@ source of `af3d57ddd1` (the commits since are docs, tests, `wgsl_precompile.py` 
 | **2026-10-18, full `build-linux.sh` (17:08-17:17)** | editor, Linux templates and all eight web templates (dlink included) rebuilt together from this tree: after §4.30-4.32, so every template matches the editor's baker and the editor's export (no position-worklet file) |
 | **after §4.30's follow-up (2026-10-18)** | editor and the four non-dlink web templates rebuilt again for the warnings, the `changed` re-render and the `AudioServer::finish()` leak fix |
 | **after §4.30 (2026-10-18)** | `build-linux.sh --skip-native-templates --web-dlink no` rebuilt `godot.linuxbsd.editor.x86_64` and all four non-dlink web templates (debug/release × threads/nothreads) on the §4.30 tree. The editor no longer lists `*.audio.position.worklet.js` in a PWA cache, so pair it with templates from this tree or later; the dlink zips (Oct 17) predate §4.30 |
-| **after §4.29 (`f59c88668d`)** | `local_ci.sh --dev-mode` rebuilt `godot.linuxbsd.editor.x86_64`, `godot.web.template_release.wasm32.nothreads.zip` and `…nothreads.dlink.zip` as **`dev_mode=yes`** builds of that tree. Fine for tests, not for benchmarks. The **installed** export templates (`~/.local/share/godot/export_templates/4.8.dev/`) predate §4.29's shader changes — run `./build-linux.sh` before exporting real projects. The rows below describe the earlier state |
+| **after §4.29 (`f59c88668d`)** | `local_ci.sh --dev-mode` rebuilt `godot.linuxbsd.editor.x86_64`, `godot.web.template_release.wasm32.nothreads.zip` and `…nothreads.dlink.zip` as **`dev_mode=yes`** builds of that tree. Fine for tests, not for benchmarks. The **installed** export templates (`~/.local/share/godot/export_templates/4.8.dev/`) predate §4.29's shader changes: run `./build-linux.sh` before exporting real projects. The rows below describe the earlier state |
 | `godot.linuxbsd.editor.x86_64` | rebuilt 2026-10-17 with `webgpu=yes` on the uncommitted §4.23 tree (batched bake, WGSL cache, separate shader pack, cache prunes). Matches the nothreads release template below only |
-| `godot.web.template_release.wasm32.nothreads.zip` | rebuilt 2026-10-17 on the same tree and installed over `~/.local/share/godot/export_templates/4.8.dev/web_nothreads_release.zip` (previous zip backed up in the session scratchpad). Loads `index.shaders.pck`, `baked 747 / translated 0`. **The other seven installed web templates predate the shell change** — rerun `build-linux.sh` before exporting other preset combinations |
-| `godot.web.template_release.wasm32.nothreads.dlink.zip` | from the CI run before the late rebuilds (19:10). Compile check only — nothing loads it. **Stale** w.r.t. HEAD |
+| `godot.web.template_release.wasm32.nothreads.zip` | rebuilt 2026-10-17 on the same tree and installed over `~/.local/share/godot/export_templates/4.8.dev/web_nothreads_release.zip` (previous zip backed up in the session scratchpad). Loads `index.shaders.pck`, `baked 747 / translated 0`. **The other seven installed web templates predate the shell change**: rerun `build-linux.sh` before exporting other preset combinations |
+| `godot.web.template_release.wasm32.nothreads.dlink.zip` | from the CI run before the late rebuilds (19:10). Compile check only: nothing loads it. **Stale** w.r.t. HEAD |
 | `godot.linuxbsd.editor.dev.x86_64` | `dev_build=yes` native build from 2026-10-16 (compile check of the §2.5 server changes); not for exports |
 | `godot.web.template_release.wasm32.zip` (threads) | rebuilt 2026-10-16 at the same tree; runs the Separate render thread with `thread_model=2` (§2.5). `template_debug` zips are **stale** (Oct 14-16, various trees) |
 | `godot.linuxbsd.editor.double.x86_64` | §2.23's `precision=double` check; keep or delete freely |
@@ -222,7 +222,7 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
 |---|---|---|
 | `be304f5cdc` | §4.30 | Web audio: Sample playback brought to parity with `AudioServer` (surround, loop modes, ramps/fades, bus rules, `set_bus_layout()` use-after-free, 3D high shelf, positions without a worklet, shared buffers, integer handles; stream-path precision, mono mic, capture wrap); `webgpu_tests/web_audio` tier |
 | `bcb8905fa7` | §4.30, §2.32 | Self-checking audio suite as the smoketest's `audio_parity` scene; WAV/Ogg/MP3 setters emit `changed` (re-render of stale samples); "cannot be sampled" warning only when Sample is explicit; **upstream** `AudioServer::finish()` leak; warnings for Sample playback's gaps at export and runtime |
-| `16d2e2bf98` | §4.31 | Editor: one drag-and-drop behavior for arrays, dictionaries, property arrays, the Autoload/Localization lists, bus effects and the Animation Library; `tests/editor_drop` real-drag test |
+| `16d2e2bf98` | §4.31 | Editor: one drag-and-drop behaviour for arrays, dictionaries, property arrays, the Autoload/Localization lists, bus effects and the Animation Library; `tests/editor_drop` real-drag test |
 | `aa40d03317` | §4.32 | `install_accesskit.py` skips the download when the pinned version is installed |
 
 #### What landed 2026-10-17, in order (all on `webgpu-4.8`, all local)
@@ -231,7 +231,7 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
 |---|---|---|
 | `c7e60e8d11`, `b07b195649` | §2.9 | Android profiling tools and the first on-device (Mali-G615) results |
 | `db0d854a03` | §2.5 / §2.30 | Web audio profiler (`tests/web_audio_profiling.mjs`); §2.5 closed |
-| `d862f8f0ed` | §4.23 | Export-time bake batched and parallel, WGSL cache, separate shader pack, cache prunes; `_wgsl_unsupported_reason()` extended — **this is the commit a stale editor predated**, see §4.27 |
+| `d862f8f0ed` | §4.23 | Export-time bake batched and parallel, WGSL cache, separate shader pack, cache prunes; `_wgsl_unsupported_reason()` extended: **this is the commit a stale editor predated**, see §4.27 |
 | `365d0a3b01` | §4.24 | Loading screen: per-stage text and visibility from the export preset, flex layout |
 | `3be3b34f99` | §4.25 | Per-variant generated sources under `gen/<variant>/`: cross-variant invalidation 30 objects → 0 |
 | `58c5c6af6a` | §4.26 | ccache on by default; `--no-ccache` keeps the compiler path and sets `CCACHE_DISABLE=1`, so toggling costs no rebuild |
@@ -262,7 +262,7 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
 
 | commit | item | what it did |
 |---|---|---|
-| `dff4c12811` | §2.28 | `command_end_compute_pass()` now ends the active compute encoder — each compute list is its own pass / sync scope. Forward+ matrix 64/64 after |
+| `dff4c12811` | §2.28 | `command_end_compute_pass()` now ends the active compute encoder: each compute list is its own pass / sync scope. Forward+ matrix 64/64 after |
 | `24419e3238`, `9c9cc1a67d`, `37a7b4359b` | §2.6 | Frame stats under load: Forward Mobile benchmarks, a Forward+ run, then a new heavy Forward+ scene (`benchmark/godot/scene_i_forward_plus_heavy`, `forward_plus/export_heavy.sh`): 3549 draws/frame, `ringOverflows: 1`, `rwShadowRefreshes: 40` |
 | `4d407aacc4` | §2.11 | **Real bug**: `command_copy_buffer_to_texture` ignored `texture_offset.z` and depth for 3D textures → VoxelGI lighting was missing the directional light. VoxelGI now 7.743 vs Vulkan 7.742; also `run_forward_plus.mjs --save-dir` |
 | `78c5d49b46` | tests | `test_font_visual.mjs` retries until the first frame is presented (Firefox raced READY) |
@@ -270,26 +270,26 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
 | `b78bf7bb2f` | §2.29 | New task: make the baked export a real test tier |
 | `23246cb663` | §2.4 | Baked stage loop 391 → ~180 ms by removing per-stage whole-text rescans (`_remap_unsupported_wgsl_storage_formats`, unbounded `strstr` in the read/write-split loops) |
 
-### Build and environment state — read before rebuilding
+### Build and environment state: read before rebuilding
 
 - **The renderer depends on the adapter.** `RendererCompositorRD::initialize()` falls back to Forward
   Mobile below 48 textures per shader stage, and a software adapter (swiftshader, `CI=1`) reports 16.
   So a container run proves the engine boots and loads scenes; it **never** proves Forward+ renders,
   and nothing renderer-dependent can be validated there. Byte counts and call counts from such a run
-  are still good; timings and renderer behavior are not.
+  are still good; timings and renderer behaviour are not.
 - **A scratch project needs `renderer/rendering_method.web="forward_plus"`**, or the export picks
   `opengl3` and no WebGPU code runs at all.
 - **The editor and the web template must be built from the same commit.** Baked shader caches are
   keyed to `GODOT_VERSION_HASH`; rebuild one and the whole baked cache goes unreachable. The engine
-  says so outright — "This export ships a baked shader cache, but none of it matches what this build
-  asks for" (`shader_rd.cpp:756`) — alongside `{baked: 0, translated: N}` and a ~3.5× slower load,
+  says so outright ("This export ships a baked shader cache, but none of it matches what this build
+  asks for" (`shader_rd.cpp:756`)) alongside `{baked: 0, translated: N}` and a ~3.5× slower load,
   which otherwise reads as a performance regression in whatever was just changed. Cost of ignoring it,
   measured: a 150.8 MB pck that buys nothing. Rebuild both, or neither, then re-export. Build the **web one last**.
   Incremental cost on this machine: editor ~30 s, template ~47 s.
 - **Since 2026-10-17 the web export ships its baked shaders as `index.shaders.pck`** (preset
   `shader_baker/separate_pack`, default on, §4.23). The shell has to preload it (`config.shaderPack`,
   `engine.js`) and the engine mounts `<main pack>.shaders.pck` itself (`ProjectSettings::_setup`), so a
-  template built before that change starts the game without its shaders — not a hash mismatch this time,
+  template built before that change starts the game without its shaders, not a hash mismatch this time,
   the cache directory is simply absent, so it is silent apart from the slow start. The exporter warns when
   the extracted `index.js` lacks `shaderPack`; the fix is the same: rebuild the templates.
 - **`~/emsdk` needs no patch on the pinned 6.0.12** (§4.112). `0001` is retired but kept in `misc/emsdk_patches/`, and
@@ -297,7 +297,7 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
   only test that boots threads + GDExtension, and GitHub CI does not run it. scons relinks when the toolchain moves
   (`get_toolchain_js_fingerprint()`), so nothing needs deleting by hand.
 - **Interleaving editor and web builds in one tree ships a template that dies in `callMain()`** with
-  `TypeError: resolved is not a function` (§2.19 — diagnosed, not fixed). Workaround:
+  `TypeError: resolved is not a function` (§2.19: diagnosed, not fixed). Workaround:
   `rm -f bin/obj/modules/register_module_types.gen.<platform>.<target>.*.o bin/obj/modules/libmodules.<...>.a`.
   Check with `grep -ac initialize_betsy_module bin/godot.side.web.*.wasm` (want 0).
 - **An export made with `--headless` silently skips the shader baker** (15 MB pck instead of 135 MB).
@@ -312,10 +312,10 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
 - A `threads=yes` export renders on the main thread (Safe model) unless the project sets
   `rendering/driver/threads/thread_model=2`; then `DisplayServerWeb` runs the render thread (§2.5). Chrome's
   `--disable-frame-rate-limit --disable-gpu-vsync` drive such a page's rAF at ~60 Hz, so uncapped fps is
-  not a usable metric in that mode — measure per-thread ms at the cap.
-- Never run two `scons` invocations in one tree at once — not even a no-op read or a timing probe. They share
-  `.sconsign5.dblite`, so an overlap can lose a run's recorded signatures. The worse half — an object compiled
-  against another variant's generated header and then "up to date" forever — is fixed since §4.25: each variant
+  not a usable metric in that mode: measure per-thread ms at the cap.
+- Never run two `scons` invocations in one tree at once, not even a no-op read or a timing probe. They share
+  `.sconsign5.dblite`, so an overlap can lose a run's recorded signatures. The worse half (an object compiled
+  against another variant's generated header and then "up to date" forever) is fixed since §4.25: each variant
   writes its own copy of the option-dependent generated sources under `gen/<variant>/` (§3 trap 24, §4.22).
   `pgrep -ax scons` first.
 - The user's real test project is `~/Downloads/cameraSim_*/testing`, not `webgpu_tests/test_project`.
@@ -347,21 +347,21 @@ WGSL_DEBUG_DUMP=<substring> drivers/webgpu/wgsl_precompile.py   # dumps raw SPIR
 ```
 
 `capture_errors.mjs` and `run_scenes.mjs` share three Chrome modes: `WEBGPU_REAL_GPU=1`, `CI=1`
-(bundled Chromium on swiftshader — **this is the CI adapter**, use it to reproduce a CI-only failure
+(bundled Chromium on swiftshader: **this is the CI adapter**, use it to reproduce a CI-only failure
 locally instead of pushing), or neither (the system's headed Chrome, which is what most recorded
 results were measured on). Playwright cannot drive the user's own Firefox build.
 
 ---
 
-## 2. Outstanding work — most to least critical
+## 2. Outstanding work: most to least critical
 
 **Added 2026-10-17 (§4.29):** Forward+ now matches native Vulkan on every matrix feature; the sweep's follow-ups are at the end of §2.31 (omni cube shadow cost not re-measured, `POINT_COORD` bug to report upstream). Judge any renderer change with `run_forward_plus.mjs --parity`.
 
-**Added 2026-10-23:** §2.34 opens the ray / path tracing investigation. WebGPU has no hardware ray tracing and none is scheduled, so it is a software (compute-shader BVH) design; the first step was a measurement, `webgpu_tests/raytracing_probe/`: on the 4080 SUPER a WGSL BVH traversal does 1.9–2.3 Grays/s incoherent and 3.7–5.3 Grays/s coherent at 1080p, 3–4× over the gate for full-resolution RT shadows/AO — so Tier A (RT AO through the SSAO texture, then RT shadows) is the next thing to build. The Razr 60 does 19 Mrays/s incoherent (100× less): RT is a desktop feature, off on mobile.
+**Added 2026-10-23:** §2.34 opens the ray / path tracing investigation. WebGPU has no hardware ray tracing and none is scheduled, so it is a software (compute-shader BVH) design; the first step was a measurement, `webgpu_tests/raytracing_probe/`: on the 4080 SUPER a WGSL BVH traversal does 1.9–2.3 Grays/s incoherent and 3.7–5.3 Grays/s coherent at 1080p, 3–4× over the gate for full-resolution RT shadows/AO, so Tier A (RT AO through the SSAO texture, then RT shadows) is the next thing to build. The Razr 60 does 19 Mrays/s incoherent (100× less): RT is a desktop feature, off on mobile.
 
 **Added 2026-10-25:** §2.35 evaluates [Ludicon/spirv-cross-wgsl](https://github.com/Ludicon/spirv-cross-wgsl), a SPIRV-Cross fork with a WGSL backend, as a replacement for Tint. Fed our preprocessed SPIR-V it emits all 276 engine variants with the same bindings and override ids as Tint, 275 pass Chrome's compiler (FSR2's luminance pyramid fails a barrier-uniformity check), and it converts about 10× faster. Not yet checked for rendering parity. The swap was started right after (tag `pre-SPIR-V-Cross` marks the tree before it).
 
-**Added 2026-10-25 (evening):** §2.37 (replay each render pass from one JS call) and §2.21 (the four deferred emdawnwebgpu features) are prioritized by the user, after alternatives to emdawnwebgpu (juj's wasm_webgpu, Rust wgpu, Emscripten's removed `USE_WEBGPU`) were evaluated and none was better: the glue is 8–10% of main-thread CPU, and emdawnwebgpu's `webgpu.h` is the API native Dawn shares.
+**Added 2026-10-25 (evening):** §2.37 (replay each render pass from one JS call) and §2.21 (the four deferred emdawnwebgpu features) are prioritised by the user, after alternatives to emdawnwebgpu (juj's wasm_webgpu, Rust wgpu, Emscripten's removed `USE_WEBGPU`) were evaluated and none was better: the glue is 8–10% of main-thread CPU, and emdawnwebgpu's `webgpu.h` is the API native Dawn shares.
 
 **Added 2026-10-25 (later):** §2.36, requested by the user: the web export should keep the screen awake (Wake Lock), ask for high performance, and lock to the orientation set in the export panel, with a non-PWA orientation option. Today only the PWA manifest carries an orientation and `keep_screen_on` does nothing on the web.
 
@@ -372,13 +372,13 @@ results were measured on). Playwright cannot drive the user's own Firefox build.
 **Added 2026-10-26 (evening):** tasks 24–30 are all merged, and the 87-arm matrix is 87/87 at parity unbaked and baked on the merged tree (§1). They left two small open items: §2.46 (MetaHuman skin follow-ups: the cloth shader's normal z, pores on the lips, the WebGPU after-capture that hung, the user's look) and §2.47 (the update check's blind spot and the two user questions it waits on). §3 traps 70–73 are tasks 25–27's.
 
 **Pick up here (written 2026-10-16, end of the render-thread day).** Nothing is broken. In rough value order, all non-human:
-1. **§2.5 follow-ups** — `perf_guard`/`cpu_steady` cannot see the render thread (attach the CDP profiler to the worker, as the scratch `thrprof.mjs` did); the uncapped-fps artifact; decide whether Separate should become the default for threaded exports (needs more real projects, a long soak, and Safari/mobile which have never run). **§2.30** is mostly done: what is left is the JS marshaling path and command batching, both small or a redesign.
+1. **§2.5 follow-ups**: `perf_guard`/`cpu_steady` cannot see the render thread (attach the CDP profiler to the worker, as the scratch `thrprof.mjs` did); the uncapped-fps artifact; decide whether Separate should become the default for threaded exports (needs more real projects, a long soak, and Safari/mobile which have never run). **§2.30** is mostly done: what is left is the JS marshalling path and command batching, both small or a redesign.
 2. **§2.16** remaining test gaps (regression corpus, error-path, async readback tests).
-3. **§2.20 / §2.21** (half-float, emdawnwebgpu features) — each needs a verification pass and a real GPU; risky, do one at a time.
+3. **§2.20 / §2.21** (half-float, emdawnwebgpu features): each needs a verification pass and a real GPU; risky, do one at a time.
 4. **§2.10 / §2.14** more coverage: more real projects through the live sweep, the dlink export of `cameraSim`, a native-Vulkan side-by-side.
 5. **§2.27** variant pruning needs an opt-in design first.
 Blocked/human: §2.7, §2.8 (Mac), §2.9 (devices), §2.18, §2.24, §2.25, §2.26.
-**Before measuring anything:** `bin/` holds `dev_mode=yes` builds that do not match HEAD — rebuild editor and template together with `webgpu=yes` (no `dev_mode` for benchmarks),
+**Before measuring anything:** `bin/` holds `dev_mode=yes` builds that do not match HEAD. Rebuild editor and template together with `webgpu=yes` (no `dev_mode` for benchmarks),
 check `nvidia-smi` and the adapter (nvidia/lovelace, >= 48 textures/stage), launch Chrome only the way the scripts now do (system Chrome, `--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan --ignore-gpu-blocklist`), and re-export (§3 "Measurement traps").
 
 **Numbers are stable.** A closed item keeps its number, is marked `CLOSED` here and points into §4,
@@ -395,9 +395,9 @@ on that date; anything with no dated note is untouched since it was first writte
 | 2.1 | bind-group layout mismatch | CLOSED | — |
 | 2.2 | non-dlink export abort | CLOSED | — |
 | 2.3 | dlink under throttling | CLOSED | — |
-| 2.27 | baked containers are 79% of the download | **DONE 2026-10-20** — automatic variant pruning + lazily loaded shader extras: platformer startup shaders 10.7 → 1.84 MB gzipped | a real-GPU Forward+ run; WGSL compression in containers (optional) |
-| 2.4 | startup fixed floor | **ROOT-CAUSED 2026-10-20** — GPU process compiling unused compute pipelines and shader modules while the startup waited on frames; both now created on first use (callMain → first frame 6.8 → 2.8 s, swiftshader), deferred compute pipelines prewarmed, background render pipelines compiled asynchronously (real GPU: sync render pipelines after the first frame 1.35 → 0.17 s, no stall when new surfaces come into view) | synchronous `createShaderModule` (0.3-0.7 s after the first frame) and the compute pipelines frame 1 binds (~0.44 s) |
-| 2.5 ✔ | threading decision | **IMPLEMENTED 2026-10-16**, open for tooling — separate render thread for `threads=yes` + `thread_model=2` (Chrome + Firefox, dlink too); main thread −57% (platformer) to −97% (heavy) per frame; `requestQuit()` clean | `perf_guard` tools see only the main thread under Separate; uncapped fps unmeasurable there (Chrome rAF ~60 Hz with a worker-owned canvas); Safari/mobile never run |
+| 2.27 | baked containers are 79% of the download | **DONE 2026-10-20**: automatic variant pruning + lazily loaded shader extras: platformer startup shaders 10.7 → 1.84 MB gzipped | a real-GPU Forward+ run; WGSL compression in containers (optional) |
+| 2.4 | startup fixed floor | **ROOT-CAUSED 2026-10-20**: GPU process compiling unused compute pipelines and shader modules while the startup waited on frames; both now created on first use (callMain → first frame 6.8 → 2.8 s, swiftshader), deferred compute pipelines prewarmed, background render pipelines compiled asynchronously (real GPU: sync render pipelines after the first frame 1.35 → 0.17 s, no stall when new surfaces come into view) | synchronous `createShaderModule` (0.3-0.7 s after the first frame) and the compute pipelines frame 1 binds (~0.44 s) |
+| 2.5 ✔ | threading decision | **IMPLEMENTED 2026-10-16**, open for tooling: separate render thread for `threads=yes` + `thread_model=2` (Chrome + Firefox, dlink too); main thread −57% (platformer) to −97% (heavy) per frame; `requestQuit()` clean | `perf_guard` tools see only the main thread under Separate; uncapped fps unmeasurable there (Chrome rAF ~60 Hz with a worker-owned canvas); Safari/mobile never run |
 | 2.6 ✔ | real-GPU profile | DONE 2026-10-15 (baked heavy: `translated 0`, stall 18.5 -> 7.7 s) | `rwShadowRefreshes` 40 -> 4/frame on 2026-10-16: they were a detection bug, not inherent (§2.30) |
 | 2.7 | upstream F10 default | OPEN, human | — |
 | 2.8 | Safari | BLOCKED | needs a Mac |
@@ -409,36 +409,36 @@ on that date; anything with no dated note is untouched since it was first writte
 | 2.14 ✔ | base-class interface audit | OPEN (audit done; cameraSim swept clean 2026-10-15) | more real projects, dlink export, native side-by-side |
 | 2.28 | compute lists share one encoder | FIXED (end hook) | optional per-bind bookkeeping cleanup (the backstop is still needed within a list) |
 | 2.29 ✔ | baked export as a test tier | DONE 2026-10-15 (matrix, smoketest, WebRTC legs; deltas re-baselined) | `ambient_light` bimodal on unbaked, not chased |
-| 2.30 ✔ | unbottleneck the CPU (new) | OPEN, mostly done — 2026-10-16: SSIL hoist pass, read-write storage textures, upstream shadow-atlas bug (heavy CPU −37%), prepare-for-use trait, Web Audio writes, PR #123996; heavy GPU 3.40 → 1.46 ms, 229 → 292 fps; engine wasm CPU is flat (per-function comparison, `-O2`/LTO no gain) | the JS marshaling path (~0.5 ms/frame ceiling 0.02-0.05 ms), batching a pass's commands into one JS call (driver redesign) |
-| 2.31 | Forward+ gaps WebGPU cannot close (new, 2026-10-17) | OPEN, spec-limited — parity 87/87 otherwise (2026-10-26) | re-measure omni cube shadow cost, report the `POINT_COORD` bug upstream, trace the 4x4 depth placeholder message, a lightmap/VoxelGI array test |
-| 2.32 | Sample playback's remaining gaps: bus effects, streaming (new, 2026-10-18) | OPEN, deferred by decision — warned about at export and at runtime | pick an approach (auto-route to Stream, Web Audio effect equivalents, or both); options and trade-offs in §2.32 |
-| 2.33 | MetaHuman importer: DNA rig, clothing, hair (new, 2026-10-20) | DONE 2026-10-20 — rig, clothing, groom strands, baked shell, guide simulation; Ava with dynamic hair 1.52 ms/frame uncapped in WebGPU, 0.43 ms GPU | measure on an M1; wrinkle masks (not exported); skin-pore follow-ups in §2.46 |
-| 2.35 | SPIRV-Cross WGSL backend instead of Tint (new, 2026-10-25) | **DONE 2026-10-25 → §4.36** — Tint deleted; parity 71/71, Firefox/Android/desktop as fast or faster, cameraSim matches | follow-ups §2.38–2.44 |
-| 2.36 | Web export: performance hint, keep screen awake, orientation from the export panel (new, 2026-10-25) | **DONE 2026-10-25 → §4.37** — Wake Lock, `html/orientation`, fullscreen on the first tap, high-performance everywhere | a feature-tag orientation override still beats `html/orientation` |
-| 2.37 | Record each render pass in wasm memory, replay in one JS call (new, 2026-10-25) | OPEN — prioritized by the user | ~7% of main-thread CPU on desktop heavy_i, more on phones; measure on the Razr 60 first |
+| 2.30 ✔ | unbottleneck the CPU (new) | OPEN, mostly done: 2026-10-16: SSIL hoist pass, read-write storage textures, upstream shadow-atlas bug (heavy CPU −37%), prepare-for-use trait, Web Audio writes, PR #123996; heavy GPU 3.40 → 1.46 ms, 229 → 292 fps; engine wasm CPU is flat (per-function comparison, `-O2`/LTO no gain) | the JS marshalling path (~0.5 ms/frame ceiling 0.02-0.05 ms), batching a pass's commands into one JS call (driver redesign) |
+| 2.31 | Forward+ gaps WebGPU cannot close (new, 2026-10-17) | OPEN, spec-limited: parity 87/87 otherwise (2026-10-26) | re-measure omni cube shadow cost, report the `POINT_COORD` bug upstream, trace the 4x4 depth placeholder message, a lightmap/VoxelGI array test |
+| 2.32 | Sample playback's remaining gaps: bus effects, streaming (new, 2026-10-18) | OPEN, deferred by decision. Warned about at export and at runtime | pick an approach (auto-route to Stream, Web Audio effect equivalents, or both); options and trade-offs in §2.32 |
+| 2.33 | MetaHuman importer: DNA rig, clothing, hair (new, 2026-10-20) | DONE 2026-10-20. Rig, clothing, groom strands, baked shell, guide simulation; Ava with dynamic hair 1.52 ms/frame uncapped in WebGPU, 0.43 ms GPU | measure on an M1; wrinkle masks (not exported); skin-pore follow-ups in §2.46 |
+| 2.35 | SPIRV-Cross WGSL backend instead of Tint (new, 2026-10-25) | **DONE 2026-10-25 → §4.36**: Tint deleted; parity 71/71, Firefox/Android/desktop as fast or faster, cameraSim matches | follow-ups §2.38–2.44 |
+| 2.36 | Web export: performance hint, keep screen awake, orientation from the export panel (new, 2026-10-25) | **DONE 2026-10-25 → §4.37**: Wake Lock, `html/orientation`, fullscreen on the first tap, high-performance everywhere | a feature-tag orientation override still beats `html/orientation` |
+| 2.37 | Record each render pass in wasm memory, replay in one JS call (new, 2026-10-25) | OPEN: prioritised by the user | ~7% of main-thread CPU on desktop heavy_i, more on phones; measure on the Razr 60 first |
 | 2.38 | Converter smoke check and stored references out of the work board (new, 2026-10-25) | DONE 2026-10-28 → §4.75 (the CI half → §2.54) | `webgpu_tests/converter_smoke/run.sh`, in `local_ci.sh --quick` |
-| 2.39 | Baked Forward+ fixture still converts ~97 stages at load (new, 2026-10-25) | OPEN — pre-existing, every converter | the bake gate passes only at a raised ceiling (150, was 80); 8 scene-shader groups and a particles stage are never baked |
-| 2.40 | SDFGI differs from native in Firefox only (new, 2026-10-25) | OPEN — 0.277 vs tolerance 0.08, Tint and SPIRV-Cross alike | find the Firefox/wgpu pass |
-| 2.41 | Subsurface scattering on the Razr 60 is 11.1 from desktop Vulkan (new, 2026-10-25) | OPEN — pre-existing, both converters | phone-only; bisect like 0019 |
+| 2.39 | Baked Forward+ fixture still converts ~97 stages at load (new, 2026-10-25) | OPEN: pre-existing, every converter | the bake gate passes only at a raised ceiling (150, was 80); 8 scene-shader groups and a particles stage are never baked |
+| 2.40 | SDFGI differs from native in Firefox only (new, 2026-10-25) | OPEN: 0.277 vs tolerance 0.08, Tint and SPIRV-Cross alike | find the Firefox/wgpu pass |
+| 2.41 | Subsurface scattering on the Razr 60 is 11.1 from desktop Vulkan (new, 2026-10-25) | OPEN: pre-existing, both converters | phone-only; bisect like 0019 |
 | 2.42 | FSR2 accumulate and scene set 1 binding 24 get the blank depth fallback (new, 2026-10-25) | DONE 2026-10-28 → §4.74 | the fallback is never read |
-| 2.43 | Audit swizzled texture views — WebGPU drops the swizzle silently (new, 2026-10-25) | DONE 2026-10-28 → §4.73 | `texture_storage.cpp`'s image-format swizzles, any other `texture_create_shared()` with a swizzle |
+| 2.43 | Audit swizzled texture views: WebGPU drops the swizzle silently (new, 2026-10-25) | DONE 2026-10-28 → §4.73 | `texture_storage.cpp`'s image-format swizzles, any other `texture_create_shared()` with a swizzle |
 | 2.44 | `run_spec_ops.sh`'s `op_FConvert_f32` probe is invalid SPIR-V (new, 2026-10-25) | DONE 2026-10-28 → §4.72 | probe dropped |
-| 2.45 | Occlusion culling on the web: the raycast module in web templates (new, 2026-10-26) | **DONE 2026-10-26 → §4.38** — on by default, Web export option `rendering/occlusion_culling` | upstream the nothreads culler fix (§3 trap 69) |
-| 2.46 | MetaHuman skin follow-ups after the pore fix (new, 2026-10-26) | OPEN — the pore scale itself is fixed (§2.33) | cloth shader reads RG normals' blue as z (§3 trap 72); lips get pores (no region masks exported); the WebGPU after-capture of the skin hung twice; the user's look `look-skin-pores` |
-| 2.47 | Editor update check: blind spot and two pending user questions (new, 2026-10-26) | OPEN — the check itself is done (§4.45) | answers to `update-newer-rule` and `update-repo` on the hand-offs page; a build from a branch committed after a release it lacks is not told |
-| 2.48 | Survey: post-processing effects Godot lacks (new, 2026-10-28, user request) | SURVEYED (task 41) — waiting on the `pp-*` answers | gap list against Unreal / Unity HDRP / Blender, excluding the camera batch (work tasks 33–38); ranked with effort and web cost, for the user to pick from |
-| 2.49 | Web loading screen: progress bar toggle and colors (new, 2026-10-28, user request) | **DONE 2026-10-28 → §4.56** |
-| 2.51 | Web export: a Start button and "preload before run" (new, 2026-10-28, user request) | DONE 2026-10-28 → §4.61, §4.63 | export options; the Start button's look customizable (border color/radius, font family/color, cursor, hover/press darkening) |
+| 2.45 | Occlusion culling on the web: the raycast module in web templates (new, 2026-10-26) | **DONE 2026-10-26 → §4.38**. On by default, Web export option `rendering/occlusion_culling` | upstream the nothreads culler fix (§3 trap 69) |
+| 2.46 | MetaHuman skin follow-ups after the pore fix (new, 2026-10-26) | OPEN: the pore scale itself is fixed (§2.33) | cloth shader reads RG normals' blue as z (§3 trap 72); lips get pores (no region masks exported); the WebGPU after-capture of the skin hung twice; the user's look `look-skin-pores` |
+| 2.47 | Editor update check: blind spot and two pending user questions (new, 2026-10-26) | OPEN. The check itself is done (§4.45) | answers to `update-newer-rule` and `update-repo` on the hand-offs page; a build from a branch committed after a release it lacks is not told |
+| 2.48 | Survey: post-processing effects Godot lacks (new, 2026-10-28, user request) | SURVEYED (task 41). Waiting on the `pp-*` answers | gap list against Unreal / Unity HDRP / Blender, excluding the camera batch (work tasks 33–38); ranked with effort and web cost, for the user to pick from |
+| 2.49 | Web loading screen: progress bar toggle and colours (new, 2026-10-28, user request) | **DONE 2026-10-28 → §4.56** |
+| 2.51 | Web export: a Start button and "preload before run" (new, 2026-10-28, user request) | DONE 2026-10-28 → §4.61, §4.63 | export options; the Start button's look customisable (border color/radius, font family/color, cursor, hover/press darkening) |
 | 2.52 | Web: `DisplayServer.window_set_size()` never emits `size_changed` (new, 2026-10-28, camera-sim) | DONE 2026-10-28 → §4.62 | canvas resized synchronously in `godot_js_display_desired_size_set()`, so `process_events()` sees no change and the viewport/surface keep the old size |
 | 2.53 | Web: fullscreen driven by the embedding page (new, 2026-10-28, camera-sim) | DONE 2026-10-28 → §4.67 | `postMessage` protocol (`godot:fullscreen` / `ready` / `exit-fullscreen`), export options, allowed origins |
-| 2.50 | Build scripts: the no-threads, no-dlink web templates first (new, 2026-10-28, user request) | **DONE 2026-10-28 → §4.60** | build and install `template_debug` + `template_release` with `threads=no dlink_enabled=no` right after the editor, before every other template | export options: an on/off toggle for the bar (default on) and, while on, its border, background and fill colors, in the default shells and `$GODOT_LOADING_SCREEN` |
+| 2.50 | Build scripts: the no-threads, no-dlink web templates first (new, 2026-10-28, user request) | **DONE 2026-10-28 → §4.60** | build and install `template_debug` + `template_release` with `threads=no dlink_enabled=no` right after the editor, before every other template | export options: an on/off toggle for the bar (default on) and, while on, its border, background and fill colours, in the default shells and `$GODOT_LOADING_SCREEN` |
 | 2.15 ✔ | `generate_lods()` returns 0 on web | CLOSED 2026-10-15 (GPU readback returns zeros, §2.13; not LOD code) | — |
 | 2.16 ✔ | test-suite gaps | OPEN (gap 4 partly via `perf_guard`; gaps 5, 7 closed) | regression corpus, error-path, async readback, frame-time/compile/texture perf guards, Safari |
 | 2.17 ✔ | Forward+ benchmark leg / README numbers | DONE 2026-10-15 (capped + corrected uncapped matrices; F+ vs Mobile profiled; heavy scene 176 -> ~220 fps via shadow-variant batching, `firstInstance`, mesh-first order) | superseded 2026-10-26 by the load-ramp benchmark (end of §2.30), which measures WebGL without the display cap |
-| 2.18 | texture compression export option | **DONE 2026-10-20** — per-family texture packs, the browser fetches only the one it samples | Safari/iOS and an Android device run |
+| 2.18 | texture compression export option | **DONE 2026-10-20**: per-family texture packs, the browser fetches only the one it samples | Safari/iOS and an Android device run |
 | 2.19 ✔ | interleaved-build stale object | OPEN (not reproduced on 4.8, 2026-10-15) | wait for a recurrence; capture `--debug=explain` |
 | 2.20 | `SUPPORTS_HALF_FLOAT` experiment | OPEN | — |
-| 2.21 | deferred emdawnwebgpu features | OPEN — prioritized by the user 2026-10-25 | — |
+| 2.21 | deferred emdawnwebgpu features | OPEN: prioritised by the user 2026-10-25 | — |
 | 2.22 ✔ | small perf items | DONE 2026-10-15 (INITIAL_MEMORY: 0.1 ms of grows, not a lever; serve-compressed documented) | side-module size is module-level only |
 | 2.23 | Box3D remainders | OPEN (`precision=double` builds) | — |
 | 2.24 | upstream the driver | OPEN, human | — |
@@ -448,34 +448,34 @@ on that date; anything with no dated note is untouched since it was first writte
 | what happened | items | commits |
 |---|---|---|
 | **Closed** | §2.1 bind-group layout mismatch (fixed), §2.2 non-dlink abort (gone), §2.3 dlink under throttling (measured, premise refuted), §2.12 dead `_depth_alias` (deleted), §2.13 stale Phase 7 TODOs (all three answered) | `8cdfb073e`, `b62681b3e`, `67d3b53bf`, `9622f9c12`, `fa954729c` |
-| **Landed, still open** | §2.27 — multiview SPIR-V no longer baked: pck 150.76 → 62.36 MB (−59%) | `9aabb1e73`, `6c5d83a57`, `b0be6b752` |
+| **Landed, still open** | §2.27: multiview SPIR-V no longer baked: pck 150.76 → 62.36 MB (−59%) | `9aabb1e73`, `6c5d83a57`, `b0be6b752` |
 | **Opened** | §2.27 (from §2.3's measurement), §2.28 (from §2.14's audit), §2.29 (baked tier) | `325b8d297`, `d5206c11c`, `b78bf7bb2` |
 | **Closed later the same day** | §2.11 VoxelGI (a real 3D-upload bug), §2.28 (compute pass end), §2.6 frame-stats half | `4d407aacc`, `dff4c1281`, `37a7b4359` |
 | **Advanced, still open** | §2.4 (stage loop 391 → ~180 ms), §2.27 (baking now wins; pruning deferred) | `23246cb66`, `a31e2bcff` |
 | **Audited, narrowed on evidence** | §2.6 (half measured), §2.10 (tables clean; reframed as coverage), §2.14 (interface audit done, baseline `9973b23ec7`), §2.23 (`precision=double` builds and runs) | `9973b23ec`, `d5206c11c`, `0f0b1025b` |
-| **Landed after the snapshot** | §2.29 baked tier — Forward+ matrix leg and scene-smoketest leg (WebRTC leg still open); §2.6 push-constant ring 512 KB → 2 MB (`ringOverflows` 1 → 0); §2.16 gap 5 WGSL determinism closed, plus a cwd-dependent include bug in `wgsl_precompile.py` | `64de4bda4`, `231e6ca1e`, `af3d57ddd`, `597d27e09` |
+| **Landed after the snapshot** | §2.29 baked tier: Forward+ matrix leg and scene-smoketest leg (WebRTC leg still open); §2.6 push-constant ring 512 KB → 2 MB (`ringOverflows` 1 → 0); §2.16 gap 5 WGSL determinism closed, plus a cwd-dependent include bug in `wgsl_precompile.py` | `64de4bda4`, `231e6ca1e`, `af3d57ddd`, `597d27e09` |
 | **Description updated with new numbers** | §2.4, §2.16 (a seventh gap), §2.22 | `325b8d297`, `67d3b53bf` |
 
-| **2026-10-15 — closed** | §2.6 (baked heavy), §2.15 (readback zeros), §2.17 (benchmarks + post-fx fix), §2.22 (INITIAL_MEMORY), §2.29 (baked tier complete) | `065997c38`, `cfb2063c0`, `740e45e42`, `ea640a65d`, `1f3280103` |
-| **2026-10-16 — §2.5 implemented, §2.30 mostly done** | §2.5 (separate web render thread, before/after table), §2.30 (SSIL, rw storage textures, shadow-atlas bug, audio, PR #123996), §3 trap 21 | `f44c233f2b` … `2c3544102e` (see §1 "What landed 2026-10-16") |
-| **2026-10-15 — advanced, still open** | §2.14 (first live project), §2.16 (`perf_guard`), §2.19 (not reproduced), §2.5 (data), new §2.30 | `5224fdb1e`, `620638b19`, `ab67f470e`, `272a28566`, `d1683048b`, `bc9f4d376` |
-| **2026-10-15 — driver/renderer changes** | per-pass encoder split removed; `buffer_flush_range` (instance + canvas buffers); staging uploads coalesced; Forward+ `firstInstance`; shadow lists batched by shadow variant; opaque list mesh-first on WebGPU | see §2.17 and `drivers/webgpu/README.md` |
-| **2026-10-15 — new tests/tools** | `perf_guard/run_perf_guard.mjs` (+`api_profile.mjs`, `cpu_steady.mjs`), WebRTC baked variant, `BAKE=1 export_heavy.sh`, `run_matrix.sh`, `BENCH_UNCAPPED`, `scene_j_forward_plus_depth`, startup_phases/tests launch system Chrome with the standard flags | — |
+| **2026-10-15: closed** | §2.6 (baked heavy), §2.15 (readback zeros), §2.17 (benchmarks + post-fx fix), §2.22 (INITIAL_MEMORY), §2.29 (baked tier complete) | `065997c38`, `cfb2063c0`, `740e45e42`, `ea640a65d`, `1f3280103` |
+| **2026-10-16: §2.5 implemented, §2.30 mostly done** | §2.5 (separate web render thread, before/after table), §2.30 (SSIL, rw storage textures, shadow-atlas bug, audio, PR #123996), §3 trap 21 | `f44c233f2b` … `2c3544102e` (see §1 "What landed 2026-10-16") |
+| **2026-10-15: advanced, still open** | §2.14 (first live project), §2.16 (`perf_guard`), §2.19 (not reproduced), §2.5 (data), new §2.30 | `5224fdb1e`, `620638b19`, `ab67f470e`, `272a28566`, `d1683048b`, `bc9f4d376` |
+| **2026-10-15: driver/renderer changes** | per-pass encoder split removed; `buffer_flush_range` (instance + canvas buffers); staging uploads coalesced; Forward+ `firstInstance`; shadow lists batched by shadow variant; opaque list mesh-first on WebGPU | see §2.17 and `drivers/webgpu/README.md` |
+| **2026-10-15: new tests/tools** | `perf_guard/run_perf_guard.mjs` (+`api_profile.mjs`, `cpu_steady.mjs`), WebRTC baked variant, `BAKE=1 export_heavy.sh`, `run_matrix.sh`, `BENCH_UNCAPPED`, `scene_j_forward_plus_depth`, startup_phases/tests launch system Chrome with the standard flags | — |
 
 Nothing was pushed; every commit above is local on `webgpu-4.8`.
 
 **Where to pick up (written 2026-10-14, end of day).** Nothing is half-done in the tree. In order of
 value for effort:
 
-1. **§2.29 — remaining legs:** the WebRTC fixture export in `local_ci.sh --bake`, and re-baselining baked-vs-unbaked deltas.
+1. **§2.29: remaining legs:** the WebRTC fixture export in `local_ci.sh --bake`, and re-baselining baked-vs-unbaked deltas.
 2. **§2.16 gaps 1-4:** regression corpus (needs a decision on which fixed bugs count), error-path tests, async-readback tests, perf-in-CI guards.
 3. **§2.6 remainder:** a *baked* heavy Forward+ export (`translated` check) and `rwShadowRefreshes: 40`/frame.
 4. **§2.14's live-project sweep** (~1 session).
-5. **§2.28 follow-up** (optional, behavior-neutral): per-bind texture bookkeeping; the backstop stays.
+5. **§2.28 follow-up** (optional, behaviour-neutral): per-bind texture bookkeeping; the backstop stays.
 
 §2.4 is effectively done (tail attributed, no dominant term) and is no longer on this list.
 
-Not worth doing yet: §2.27's variant pruning (unsafe without an opt-in design — see its section),
+Not worth doing yet: §2.27's variant pruning (unsafe without an opt-in design: see its section),
 WGSL compression in containers (the download is already 11 MB gzipped), §2.5 threading (needs a decision
 and a real GPU). Human-only: §2.7, §2.8, §2.9, §2.24.
 
@@ -485,18 +485,18 @@ whole tier SKIP (trap 3a); a baked re-export needs the editor rebuilt with the t
 
 | # | item | status | effort (Opus 5, medium) |
 |---|---|---|---|
-| 2.1 | ~~Bind-group layout mismatch — rare residual~~ | **`CLOSED` 2026-10-14 → §4.19** | — |
+| 2.1 | ~~Bind-group layout mismatch: rare residual~~ | **`CLOSED` 2026-10-14 → §4.19** | — |
 | 2.2 | ~~Confirm the non-dlink export abort is gone on 6.0.9~~ | **`CLOSED` 2026-10-14 → §4.5** | — |
 | 2.3 | ~~Profile a dlink export under network throttling~~ | **`CLOSED` 2026-10-14 → §4.15** | — |
 | 2.27 | Baked containers: multiview SPIR-V dropped (−59%), then unreachable groups pruned and unverified ones deferred to lazily loaded extras (startup shaders −83% gzipped) | `DONE` 2026-10-20 | real-GPU check only |
-| 2.4 | Startup's fixed floor: `Servers:Rendering` + first frame | `ROOT-CAUSED` 2026-10-20 — lazy shader modules and compute pipelines in the driver (−59% callMain → first frame), compute prewarm, asynchronous background render pipelines; what is left is main-thread CPU (a third of it V8 lazy compilation) and synchronous shader modules on the GPU process | shader-module creation spread over frames, if the first-frame hitch matters |
+| 2.4 | Startup's fixed floor: `Servers:Rendering` + first frame | `ROOT-CAUSED` 2026-10-20. Lazy shader modules and compute pipelines in the driver (−59% callMain → first frame), compute prewarm, asynchronous background render pipelines; what is left is main-thread CPU (a third of it V8 lazy compilation) and synchronous shader modules on the GPU process | shader-module creation spread over frames, if the first-frame hitch matters |
 | 2.5 | Decide whether threading is worth having | `IMPLEMENTED 2026-10-16` (open: perf tooling for the render thread, Safari/mobile) | done; tooling ~1 session |
 | 2.6 ✔ | real-GPU profile | DONE 2026-10-15 (baked heavy: `translated 0`, stall 18.5 -> 7.7 s) | `rwShadowRefreshes` 40 -> 4/frame on 2026-10-16: they were a detection bug, not inherent (§2.30) |
 | 2.7 | Offer F10's default change upstream | `OPEN` | **human** |
 | 2.8 | Safari has never been run | `BLOCKED` | **human, needs a Mac** |
-| 2.9 | Android / iOS browsers | `OPEN` — Android profiled 2026-10-17 (GPU-bound at 1080p), iOS never run | engine-side follow-ups listed in §2.9 |
-| 2.10 | Storage-format class: tables audited clean; binding half open | `OPEN` — audited 2026-10-14 | coverage, not a session |
-| 2.11 | ~~VoxelGI measures 1.6× native Vulkan~~ — real 3D-upload bug, fixed | **`CLOSED` 2026-10-14** | — |
+| 2.9 | Android / iOS browsers | `OPEN`: Android profiled 2026-10-17 (GPU-bound at 1080p), iOS never run | engine-side follow-ups listed in §2.9 |
+| 2.10 | Storage-format class: tables audited clean; binding half open | `OPEN`. Audited 2026-10-14 | coverage, not a session |
+| 2.11 | ~~VoxelGI measures 1.6× native Vulkan~~: real 3D-upload bug, fixed | **`CLOSED` 2026-10-14** | — |
 | 2.12 | ~~Delete dead `_depth_alias`~~; reverse fallback deliberately not added | **`CLOSED` 2026-10-14 → §4.12** | — |
 | 2.13 | ~~Stale Phase 7 TODOs: 7.8, 7.15, 7.17~~ | **`CLOSED` 2026-10-14 → §4.2** | — |
 | 2.14 ✔ | base-class interface audit | OPEN (audit done; cameraSim swept clean 2026-10-15) | more real projects, dlink export, native side-by-side |
@@ -508,38 +508,38 @@ whole tier SKIP (trap 3a); a baked re-export needs the editor rebuilt with the t
 | 2.18 | Texture compression as an export option: per-family texture packs | `DONE` 2026-10-20 | device runs (Safari/iOS, Android) |
 | 2.19 ✔ | interleaved-build stale object | OPEN (not reproduced on 4.8, 2026-10-15) | wait for a recurrence; capture `--debug=explain` |
 | 2.20 | `SUPPORTS_HALF_FLOAT` experiment | `OPEN` | 1-2 sessions, needs real GPU |
-| 2.21 | Deferred emdawnwebgpu feature adoption (4 items) | `OPEN` — prioritized by the user 2026-10-25 | ~1 session each |
+| 2.21 | Deferred emdawnwebgpu feature adoption (4 items) | `OPEN`: prioritised by the user 2026-10-25 | ~1 session each |
 | 2.22 ✔ | small perf items | DONE 2026-10-15 (INITIAL_MEMORY: 0.1 ms of grows, not a lever; serve-compressed documented) | side-module size is module-level only |
-| 2.23 | Box3D remainders: `precision=double` checked; gaps deliberate | `OPEN` — checked 2026-10-14 | open-ended gaps only |
+| 2.23 | Box3D remainders: `precision=double` checked; gaps deliberate | `OPEN`. Checked 2026-10-14 | open-ended gaps only |
 | 2.24 | Upstream contribution of the driver | `OPEN` | **human** |
 | 2.25 | Side project: Node dedicated-server backend | not started | weeks, **human-scoped** |
-| 2.26 ✔ | Braced GDScript (`.gdb`) + editor plugins | DONE 2026-10-18 — 1.0, merged into `webgpu-4.8` (tag `gdb-1.0`); §4.33 | hand tests in Rider and the editor |
-| 2.31 | Forward+ gaps WebGPU cannot close (new, 2026-10-17) | OPEN, spec-limited — parity 87/87 otherwise (2026-10-26) | re-measure omni cube shadow cost, report the `POINT_COORD` bug upstream, trace the 4x4 depth placeholder message, a lightmap/VoxelGI array test |
-| 2.32 | Sample playback's remaining gaps: bus effects, streaming (new, 2026-10-18) | OPEN, deferred by decision — warned about at export and at runtime | pick an approach (auto-route to Stream, Web Audio effect equivalents, or both); options and trade-offs in §2.32 |
-| 2.33 | MetaHuman importer: DNA rig, clothing, hair (new, 2026-10-20) | DONE 2026-10-20 — rig, clothing, groom strands, baked shell, guide simulation; Ava with dynamic hair 1.52 ms/frame uncapped in WebGPU, 0.43 ms GPU | measure on an M1; wrinkle masks (not exported); skin-pore follow-ups in §2.46 |
-| 2.35 | ~~SPIRV-Cross's WGSL backend instead of Tint~~ — swapped, Tint deleted | **`DONE` 2026-10-25 → §4.36** | — |
+| 2.26 ✔ | Braced GDScript (`.gdb`) + editor plugins | DONE 2026-10-18: 1.0, merged into `webgpu-4.8` (tag `gdb-1.0`); §4.33 | hand tests in Rider and the editor |
+| 2.31 | Forward+ gaps WebGPU cannot close (new, 2026-10-17) | OPEN, spec-limited: parity 87/87 otherwise (2026-10-26) | re-measure omni cube shadow cost, report the `POINT_COORD` bug upstream, trace the 4x4 depth placeholder message, a lightmap/VoxelGI array test |
+| 2.32 | Sample playback's remaining gaps: bus effects, streaming (new, 2026-10-18) | OPEN, deferred by decision. Warned about at export and at runtime | pick an approach (auto-route to Stream, Web Audio effect equivalents, or both); options and trade-offs in §2.32 |
+| 2.33 | MetaHuman importer: DNA rig, clothing, hair (new, 2026-10-20) | DONE 2026-10-20. Rig, clothing, groom strands, baked shell, guide simulation; Ava with dynamic hair 1.52 ms/frame uncapped in WebGPU, 0.43 ms GPU | measure on an M1; wrinkle masks (not exported); skin-pore follow-ups in §2.46 |
+| 2.35 | ~~SPIRV-Cross's WGSL backend instead of Tint~~: swapped, Tint deleted | **`DONE` 2026-10-25 → §4.36** | — |
 | 2.36 | ~~Web export: performance hint, keep screen awake, orientation~~ | **`DONE` 2026-10-25 → §4.37** | — |
-| 2.37 | Record each render pass in wasm memory, replay in one JS call | `OPEN` — prioritized by the user 2026-10-25 | ~2–4 sessions |
+| 2.37 | Record each render pass in wasm memory, replay in one JS call | `OPEN`: prioritised by the user 2026-10-25 | ~2–4 sessions |
 | 2.38 | Converter smoke check and stored references out of the work board | `DONE` → §4.75 | — |
-| 2.39 | Baked Forward+ fixture converts ~97 stages at load (bake gate) | `OPEN` — pre-existing | ~1 session, needs the GPU |
+| 2.39 | Baked Forward+ fixture converts ~97 stages at load (bake gate) | `OPEN`: pre-existing | ~1 session, needs the GPU |
 | 2.40 | SDFGI differs from native in Firefox only (0.277) | `OPEN` | ~1 session, needs the GPU and Firefox |
-| 2.41 | Subsurface scattering on the Razr 60, 11.1 from desktop Vulkan | `OPEN` — pre-existing | ~1 session, needs the phone |
+| 2.41 | Subsurface scattering on the Razr 60, 11.1 from desktop Vulkan | `OPEN`: pre-existing | ~1 session, needs the phone |
 | 2.42 | FSR2 accumulate / scene set 1 binding 24: blank depth fallback | `DONE` → §4.74 | — |
 | 2.43 | Audit swizzled texture views (dropped silently on WebGPU) | `DONE` → §4.73 | — |
 | 2.44 | `op_FConvert_f32` spec-constant probe is invalid SPIR-V | `DONE` → §4.72 | — |
 | 2.45 | ~~Occlusion culling on the web: raycast module in web templates~~ | **`DONE` 2026-10-26 → §4.38** | — |
 | 2.46 | MetaHuman skin follow-ups: cloth normal z, lip pores, WebGPU after-capture, user look | `OPEN` | ~0.5 session for the cloth fix; lip masks need source data; capture needs the GPU |
-| 2.47 | Editor update check: blind spot, two pending user questions | `OPEN` — waits on the user | <0.5 session once answered |
-| 2.48 | Survey: post-processing effects Godot lacks | `SURVEYED` — `pp-*` answers pending | ~0.5 session for the survey; each effect is its own task afterwards |
-| 2.49 | ~~Web loading screen: progress bar toggle + colors~~ | **`DONE` 2026-10-28 → §4.56** | — |
+| 2.47 | Editor update check: blind spot, two pending user questions | `OPEN`. Waits on the user | <0.5 session once answered |
+| 2.48 | Survey: post-processing effects Godot lacks | `SURVEYED`: `pp-*` answers pending | ~0.5 session for the survey; each effect is its own task afterwards |
+| 2.49 | ~~Web loading screen: progress bar toggle + colours~~ | **`DONE` 2026-10-28 → §4.56** | — |
 | 2.50 | ~~Build scripts: no-threads non-dlink web templates first~~ | **`DONE` 2026-10-28 → §4.60** | — |
-| 2.51 | Web export: Start button + preload before run, customizable button | `DONE` → §4.61, §4.63 | — |
+| 2.51 | Web export: Start button + preload before run, customisable button | `DONE` → §4.61, §4.63 | — |
 | 2.52 | Web: `window_set_size()` never emits `size_changed` | `DONE` → §4.62 | — |
 | 2.53 | Web: fullscreen driven by the embedding page | `DONE` → §4.67 | — |
-| 2.54 | First GitHub run after the converter swap | `OPEN` — needs the user's push | ~15 min watching one CI run |
+| 2.54 | First GitHub run after the converter swap | `OPEN`: needs the user's push | ~15 min watching one CI run |
 | 2.68 | Editor update installs its matching templates (guard + template download done; in-app updater next) | `IN PROGRESS` | ~1-2 sessions for the updater |
 
-### 2.1 Bind-group layout mismatch — rare residual `CLOSED 2026-10-14`
+### 2.1 Bind-group layout mismatch: rare residual `CLOSED 2026-10-14`
 
 **Fixed.** A cache keyed on a pointer it did not own: `WGUniformSet::rebind_cache` is keyed on the
 *target* shader's `WGPUBindGroupLayout`, and `shader_free()` releases those layouts, so a recycled
@@ -555,14 +555,14 @@ port. The result and its evidence are recorded in §4.5; nothing is left to do.
 
 **Measured, and the premise was wrong.** The non-streaming compile of the side module costs **~50 ms**,
 not seconds, so next to nothing is lost by it not streaming. dlink's real cost is bytes (+4% of a
-realistic payload) and engine CPU (+12%). The preload mitigation is **refuted** — the connection is
+realistic payload) and engine CPU (+12%). The preload mitigation is **refuted**: the connection is
 never idle, so overlapping cannot speed up a bandwidth-bound load. The lever that does matter is
 transport compression, worth 3.5×. Figures, and the far larger thing they turned up (§2.27), are in
 §4.15.
 
-### 2.27 Baked shader containers are 79% of the download `DONE 2026-10-20` — automatic variant pruning and lazily loaded shader extras *(found closing §2.3)*
+### 2.27 Baked shader containers are 79% of the download `DONE 2026-10-20`: automatic variant pruning and lazily loaded shader extras *(found closing §2.3)*
 
-**Landed 2026-10-20 — the pruning, made safe by deferring instead of dropping.** The objection below ("a pruned
+**Landed 2026-10-20: the pruning, made safe by deferring instead of dropping.** The objection below ("a pruned
 variant that gets requested ... is a hard failure") turned out to be wrong for whole *groups*: a group's cache
 file that is simply absent is an ordinary cache miss, and `ShaderRD::_load_from_cache()` falls back to compiling
 the group from GLSL, as an unbaked export would. (It is only a container *present but stripped* that cannot be
@@ -574,7 +574,7 @@ used.) So pruning works at group granularity, and it now does, in three tiers:
    (`use_fp16` is exactly `SUPPORTS_HALF_FLOAT`), the GI VRS group, three of the four fog groups (image atomics /
    Vulkan memory model), and every multiview group unless `xr/shaders/enabled`.
 2. **Groups the export cannot verify go to the shader extras.** Forward+'s advanced group (motion vectors,
-   separate specular, lightmaps, VoxelGI and SDF depth passes — ~70% of each material's bytes) is enabled only
+   separate specular, lightmaps, VoxelGI and SDF depth passes: ~70% of each material's bytes) is enabled only
    when a frame needs TAA, FSR 2, a LightmapGI, VoxelGI, SDFGI, subsurface scattering or a compositor effect
    needing motion vectors or separate specular. `_compute_unmet_group_requirements()` checks the project
    settings and scans every scene, resource, shader and script in the project for those features (property and
@@ -590,7 +590,7 @@ Export option `shader_baker/variant_pruning` (`Disabled` / `Automatic`, default 
 shader pack (or with an encrypted pack) there is nowhere to put extras, and tier 2 drops the group instead. A
 group the game needs before the extras arrive compiles from source (verbose log says so); one needed after they
 arrived but missing from them (a wrong scan, e.g. a feature enabled from GDExtension code) warns once at runtime
-with the fix. The decision is part of the customization hash, and `file_cache` re-shipping respects it.
+with the fix. The decision is part of the customisation hash, and `file_cache` re-shipping respects it.
 
 Measured on `3d/platformer` (Forward+, nothing advanced), same editor and template:
 
@@ -608,7 +608,7 @@ the extras still arrived mid-startup (the engine yields between startup steps) a
 fetch was moved from "after the first frame" to "as the engine starts", that last case compiled 482 stages,
 because the first frame never finished to start the fetch.
 
-**Not yet done:** a real-GPU Forward+ run (swiftshader cannot run Forward+ properly — CLAUDE.md), and the
+**Not yet done:** a real-GPU Forward+ run (swiftshader cannot run Forward+ properly, see CLAUDE.md), and the
 Forward+ matrix with pruning on (its fixture builds materials in GDScript, so the scan keeps the advanced group
 for any feature it toggles by name). **Found on the way, and fixed the same day:** `OctmapFilterRasterShaderRD`, `OctmapDownsamplerRasterShaderRD`,
 `OctmapRoughnessRasterShaderRD` and `FsrUpscaleShaderRD` were never in the baked cache, so every export compiled them
@@ -622,12 +622,12 @@ and a WebGPU adapter may (swiftshader, some phones), so they never existed to be
 active. Platformer, forced Forward+: all four in `index.shaders.pck`, `translated: 0`, **zero** shader cache misses
 during startup.
 
-*(First cut landed 2026-10-14 — the numbers below are the original measurement; the pck is now
+*(First cut landed 2026-10-14: the numbers below are the original measurement; the pck is now
 62.36 MB. See "Landed" at the end.)*
 
 A baked export of `godot-demo-projects/3d/platformer` shipped an `index.pck` of **150.8 MB** (38.2 MB
 gzipped); the same project exported without the baker is **1.09 MB**. So ~149.7 MB of it is baked
-shader containers — and the run then consumes **9.0 MB** of WGSL out of them (`wgslBytes`, with
+shader containers, and the run then consumes **9.0 MB** of WGSL out of them (`wgslBytes`, with
 `baked: 599, translated: 0`). Roughly 16× more is shipped than any one run reads.
 
 It is the single largest term in a real load, and it is big enough to invert the baker's own trade.
@@ -638,8 +638,8 @@ Same project, same build, 20 Mbit/s with gzip, to first presented frame:
 | **not** baked (`--headless`) | 1.09 MB | 11.9 MB | 6.2 s | 11.1 s | **17.5 s** |
 | baked | 150.8 MB | 49.8 MB | 23.5 s | 2.3 s | **25.7 s** |
 
-Baking does exactly what it claims to the CPU — the stall drops 11.1 s → 2.3 s, and
-`containerCreateMs` 6615 → 442 ms — and still loses by 8 s, because it buys that with 37 MB of extra
+Baking does exactly what it claims to the CPU (the stall drops 11.1 s → 2.3 s, and
+`containerCreateMs` 6615 → 442 ms) and still loses by 8 s, because it buys that with 37 MB of extra
 download. Above ~100 Mbit it wins; on a typical link it does not. Note this cuts the other way for a
 project whose shader set is small relative to its assets: the user's own project bakes to a 57.1 MB
 pck (§4.15) and cold-loads in ~1.0 s, so the ratio, not the absolute size, is what decides.
@@ -649,22 +649,22 @@ Two directions, in order of expected value:
 1. **Ship fewer variants.** Each container appears to carry WGSL for every variant of its shader
    while a run reaches one or two. The export already knows a lot about what the project can reach
    (SDFGI/VoxelGI/SSIL/volumetric fog on or off, MSAA, renderer), so pruning by project settings is
-   the obvious first cut. This is the same class as §4.15's landed fix — stop shipping what will not
-   be used — one level further in.
+   the obvious first cut. This is the same class as §4.15's landed fix (stop shipping what will not
+   be used) one level further in.
 2. **Compress the containers in the pck.** WGSL is text and gzips ~4× (150.8 → 38.2 MB), but that
    only helps a host that is not already compressing the whole pck. Measure against 1 before doing it.
 
-**Where it goes — measured 2026-10-14**, by reading the pck's directory (`GDPC` v4; the layout is in
+**Where it goes: measured 2026-10-14**, by reading the pck's directory (`GDPC` v4; the layout is in
 `core/io/file_access_pack.cpp:290`) and scanning every container:
 
 | | |
 |---|---|
 | `.godot/shader_cache/` | **149.67 MB** of the 150.7 MB of entries, in 216 containers |
-| of which `SceneForwardClusteredShaderRD` | **145.77 MB** — 4 version hashes (one per material using it) × 33 variants, 1.1 MB each, worst 4.5 MB |
+| of which `SceneForwardClusteredShaderRD` | **145.77 MB**: 4 version hashes (one per material using it) × 33 variants, 1.1 MB each, worst 4.5 MB |
 | containers still carrying SPIR-V | 74, holding **90.3 MB**; only 5 of those also carry WGSL |
 | printable bytes (≈ WGSL text) | 76.3 MB |
 
-So the biggest single component is **SPIR-V for variants whose WGSL was never baked** — and why they
+So the biggest single component is **SPIR-V for variants whose WGSL was never baked**, and why they
 were not baked is now known exactly. A verbose export logs 846 skipped stages:
 
 | reason `_wgsl_unsupported_reason()` gave | count |
@@ -673,27 +673,27 @@ were not baked is now known exactly. A verbose export logs 846 skipped stages:
 | 16-bit integers | 6 |
 | image atomics (`OpImageTexelPointer`) | 4 |
 
-**They are multiview variants, and WebGPU has no multiview at all** (by design — `features.mjs`
+**They are multiview variants, and WebGPU has no multiview at all** (by design: `features.mjs`
 `UNCOVERED`, CLAUDE.md). The runtime never requests them, and if it ever did the SPIR-V would be no
 use either: Tint aborts on exactly these constructs, which is why
 `wgsl_bake_subprocess.cpp:_wgsl_unsupported_reason()` screens them out before forking a child rather
 than letting Tint abort inside it. `_set_code_from_spirv()` keeps the bytes anyway, because its
 `spirv_needed` rule reads an empty `wgsl_code[i]` as "the runtime must run Tint on these bytes" and
 cannot tell that case apart from "nothing could ever convert this". Teaching it the difference drops
-~90 MB of the 150 MB for this project, generalizes to every project (it is the engine's own clustered
+~90 MB of the 150 MB for this project, generalises to every project (it is the engine's own clustered
 shader, multiplied by material count), and removes a loaded gun: the only path that would ever read
 that SPIR-V is a runtime Tint call which aborts the wasm process.
 
-**Landed 2026-10-14 — the SPIR-V half.** `bake_wgsl_via_subprocess()` now reports *why* its WGSL came
+**Landed 2026-10-14: the SPIR-V half.** `bake_wgsl_via_subprocess()` now reports *why* its WGSL came
 back empty, and `_set_code_from_spirv()`'s `spirv_needed` rule distinguishes the two cases: a
 conversion that was tried and failed still ships its SPIR-V (the runtime can try Tint itself), while
 a stage `_wgsl_unsupported_reason()` screened out does not, because nothing downstream can convert it.
 
 | `index.pck`, same project and build | | |
 |---|---|---|
-| `WEBGPU_BAKE_KEEP_SPIRV=1` — nothing dropped | 157.76 MB | the A/B baseline §2.6 asks for |
-| the old rule — drop only where every stage baked | 150.76 MB | −7.0 MB |
-| **the new rule** — also drop what nothing can convert | **62.36 MB** | **−95.4 MB (−60.5%)** |
+| `WEBGPU_BAKE_KEEP_SPIRV=1`: nothing dropped | 157.76 MB | the A/B baseline §2.6 asks for |
+| the old rule: drop only where every stage baked | 150.76 MB | −7.0 MB |
+| **the new rule**: also drop what nothing can convert | **62.36 MB** | **−95.4 MB (−60.5%)** |
 
 | | before | after |
 |---|---|---|
@@ -706,15 +706,15 @@ The escape hatch still works, which matters because it is the only way back with
 
 Verified not to have dropped anything in use, which for an export-time change is the whole question:
 a real-GPU Forward+ run of the new export reports `baked: 599, precompiled: 1, translated: 0` with
-`wgslBytes` 8996919 and `spirvBytes` 111816 — **byte-identical** to the same run before the change,
+`wgslBytes` 8996919 and `spirvBytes` 111816: **byte-identical** to the same run before the change,
 so the engine consumed exactly the same shader bytes. Comparing the two pcks container by container,
 every WGSL blob in the new one existed in the old one and none was altered or added; the only
 difference is 88.4 MB of absent SPIR-V. The runtime path for the combination that is now reachable
 (no WGSL, no SPIR-V) already reported a clean error rather than calling Tint with a null pointer; its
 message now names the multiview case first, since that is what reaching it will usually mean.
 
-**Render-side re-baseline — taken 2026-10-14, and it is clean.** The Forward+ matrix run against a
-**baked** export (the first time any tier has ever loaded one — §2.16 gap 7) is **64/64 PASS** on the
+**Render-side re-baseline (taken 2026-10-14, and it is clean.** The Forward+ matrix run against a
+**baked** export (the first time any tier has ever loaded one) §2.16 gap 7) is **64/64 PASS** on the
 real GPU, with the editor and template rebuilt from the same commit so the cache actually matched
 (`baked: 423, precompiled: 1, translated: 33`). Comparing its 64 per-feature deltas against the
 unbaked run's, three ways over the same 64 features:
@@ -725,7 +725,7 @@ unbaked run's, three ways over the same 64 features:
 | unbaked after → baked after (baking alone) | 0.00% | 2.0% | 0 |
 | unbaked before → baked after (both together) | 0.00% | 2.3% | 0 |
 
-The only features that move at all — `fsr2`, `taa`, `gpu_particles`, `particle_attractor` — are
+The only features that move at all (`fsr2`, `taa`, `gpu_particles`, `particle_attractor`) are
 exactly the temporally accumulating ones the fixture gives extra settle frames and which vary run to
 run regardless. Baked WGSL and runtime-translated WGSL render the same thing, and §2.12's deletion
 and §2.13's warning changed nothing on a real GPU either (the unbaked run at HEAD is also 64/64).
@@ -734,7 +734,7 @@ and §2.13's warning changed nothing on a real GPU either (the unbaked run at HE
 those shaders do not exist at export time and cannot be baked. Worth remembering when reading
 `translated` on any fixture that generates materials at runtime.
 
-**Re-measured 2026-10-14 — the trade has flipped.** Same project (`3d/platformer`), real GPU, 20 Mbit/s
+**Re-measured 2026-10-14: the trade has flipped.** Same project (`3d/platformer`), real GPU, 20 Mbit/s
 (`--throttle cable`) with gzip, cold, current build, to first presented frame:
 
 | export | pck | pck gzipped | load | stall | first frame |
@@ -743,14 +743,14 @@ those shaders do not exist at export time and cannot be baked. Worth remembering
 | **baked** (`SMOKETEST_BAKE=1`, new rule) | 65.4 MB | **11.2 MB** (was 38.2) | 10.8 s | 2.1 s | **12.9 s** |
 
 Baking used to lose by 8 s here (25.7 vs 17.5); it now **wins by 4.8 s**, and the gzipped download is
-3.4× smaller. The SPIR-V drop alone moved this; the pruning below is now an optimization of a winning
+3.4× smaller. The SPIR-V drop alone moved this; the pruning below is now an optimisation of a winning
 configuration, not a rescue of a losing one. (`run_scenes.mjs` gained `SMOKETEST_BAKE=1`, which exports
-under `xvfb-run` without `--headless` so the baker runs — the first step of §2.16 gap 7.)
+under `xvfb-run` without `--headless` so the baker runs: the first step of §2.16 gap 7.)
 
 **Why variant pruning is *not* a safe quick win, found while scoping it.** Runtime only creates the
 shader groups it has enabled (`SHADER_GROUP_BASE`, `_ADVANCED`, `_MULTIVIEW`, `_ADVANCED_MULTIVIEW`);
 `enable_advanced_shader_group()` flips on when something needs separate specular, lightmaps, motion
-vectors (TAA/FSR2), VoxelGI depth, etc. — possibly from a script at runtime, which an export cannot
+vectors (TAA/FSR2), VoxelGI depth, etc.: possibly from a script at runtime, which an export cannot
 see. A pruned variant that gets requested has **no WGSL and, after the SPIR-V drop above, no SPIR-V
 either**, so it is a hard "cannot create shader" failure, not a slow path. Pruning therefore needs an
 explicit per-project opt-out/opt-in (e.g. an export option listing groups to keep) or a SPIR-V
@@ -759,18 +759,18 @@ measurement of what ADVANCED costs per project first.
 
 **Still open, and what to do next:**
 
-1. **Ship fewer *reachable* variants** — prune by project settings. 33 variants per material is the
+1. **Ship fewer *reachable* variants**: prune by project settings. 33 variants per material is the
    remaining structural cost: 4 materials in a demo project is 132 containers.
 2. **Compress the WGSL inside the container.** `code_compression_flags` is hardcoded to 0
    (`rendering_shader_container_webgpu.cpp:149`) while the base class already has `compress_code()` /
    `code_decompressed_size` plumbed. WGSL is text; the remaining 61 MB is 56 MB of it. Worth ~4× on
-   its own, but only where the host is not already compressing the pck — and it would cost the
+   its own, but only where the host is not already compressing the pck, and it would cost the
    zero-copy footer read (`wgsl_view` is a window into the container's own bytes, deliberately), so
    it trades load CPU for bytes. Measure against 1 first.
 
 ### 2.4 Startup's fixed floor: `Servers:Rendering` and the first frame `OPEN` *(old Task 14, subtask 2)*
 
-**Root-caused 2026-10-20 — the stall was the GPU process compiling things nobody used, serialized with the main
+**Root-caused 2026-10-20: the stall was the GPU process compiling things nobody used, serialised with the main
 thread.** The tools below only ever looked at the page's main thread and at how long each WebGPU *call* took on it;
 the work behind those calls happens on the GPU process, and nothing looked there. A Chrome trace with Dawn's
 categories (`gpu.dawn`, `disabled-by-default-gpu.dawn`) over the platformer's startup (headless Chromium on
@@ -779,8 +779,8 @@ shows, between `godot-before-callmain` and the first frame:
 
 | where | what | ms |
 |---|---|---|
-| GPU process main thread (`CrGpuMain`) | `CreateComputePipeline` x89 — every effect's compute pipelines, built at renderer init | **~5,900** |
-| | `CreateShaderModule` x220-494 — every baked variant of every loaded shader | 600-2,100 |
+| GPU process main thread (`CrGpuMain`) | `CreateComputePipeline` x89: every effect's compute pipelines, built at renderer init | **~5,900** |
+| | `CreateShaderModule` x220-494: every baked variant of every loaded shader | 600-2,100 |
 | page main thread | engine wasm, of which `wasm.CompileLazy` (V8 compiling 17,000 functions on first call) | 3,700 total, 1,140 lazy compile |
 | page main thread | **idle**, between startup steps | **~4,900** |
 
@@ -816,12 +816,12 @@ dispatch (a hitch when, say, SDFGI is first turned on), and a shader variant's m
 `begin_segment()`) compiles the deferred compute pipelines in the background through
 `createComputePipelineAsync()`, which Chrome compiles off `CrGpuMain`: one started per frame, at most two in flight,
 in creation order. A pipeline bound before its result arrives compiles synchronously as before and the late result
-is released; one whose specialization re-runs Tint (the legacy path) is left to first use. Progress is published as
+is released; one whose specialisation re-runs Tint (the legacy path) is left to first use. Progress is published as
 `window.godotWebGPUPipelineStats` (`deferred`, `compiledOnFirstUse`, `prewarmStarted`, `prewarmDone`). On the
 platformer (forced Forward+, swiftshader): 184 deferred, 5 compiled on first use (the effects of the first
 seconds), 150 compiled in the background within 60 s. Scene smoketest unchanged (22/23, same audio check). If the
 render thread never returns to its event loop (separate render thread), the callbacks never fire and everything
-falls back to compile-on-first-use, which is the behavior without prewarm.
+falls back to compile-on-first-use, which is the behaviour without prewarm.
 
 **Render pipelines compiled asynchronously, 2026-10-20.** A user trace of a game stuttering when a decal came into
 view, then `gpu_process_trace.mjs --after 20000` on the same game (sewer-shift, Forward+, RTX 4080), showed the rest
@@ -830,19 +830,19 @@ Forward+ variant, because `API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION` 
 "background" compile inline -- 28 of them, 4.4 s, in bursts after the first frame and whenever a new surface was
 seen, while Chrome's async path (149 pipelines, 2.9 s, all on `ThreadPoolForegroundWorker`) stalled nothing. Now
 `PipelineHashMapRD::compile_pipeline()` -- ahead-of-time compiles (a material's ubershader while its scene loads) and
-the specializations the renderer draws with the ubershader until they are ready -- wraps the creation in
+the specialisations the renderer draws with the ubershader until they are ready -- wraps the creation in
 `RD::set_pipeline_creation_async()`, the driver creates through `createRenderPipelineAsync()`, and the pipeline waits
 in the queue until `RD::render_pipeline_is_ready()`. A `get_pipeline()` that waits (the ubershader at draw time) or a
 pipeline pending 300 frames (a render thread that never runs its event loop) compiles synchronously as before and the
 late result is dropped. The external `wait_for_pipeline()` after mesh loading deliberately leaves pending ones alone:
-on web that load is not backgrounded, and forcing them would compile every specialization twice. Base defaults
+on web that load is not backgrounded, and forcing them would compile every specialisation twice. Base defaults
 (never async, always ready) leave Vulkan/Metal/D3D12 untouched. Strip pipelines (a second Uint16 variant) stay
 synchronous.
 
 | sewer-shift, idle RTX 4080, 2 runs | `CrGpuMain` before the first frame | sync render pipelines after it |
 |---|---|---|
 | before | 800-820 ms | 23, 1.34-1.36 s |
-| async specializations only | 800-835 ms | 20, 1.20-1.23 s (the ubershaders, now in a burst after frame 1) |
+| async specialisations only | 800-835 ms | 20, 1.20-1.23 s (the ubershaders, now in a burst after frame 1) |
 | + async ahead-of-time compiles | **550 ms** | **11, 0.17 s** |
 
 Looking around the level (scripted pointer-lock turns, 3 runs each): before, one run froze 521 ms on 4 synchronous
@@ -861,7 +861,7 @@ correctly and logged no errors. Once running the game is GPU-bound there at ~9 f
 §2.9's `.web_android` scaling overrides apply.
 
 **Found the same evening, then fixed: `webrtc_parity` in Chrome logged `ERROR: WebGPU: device was lost`** (20 of 706
-assertions, every Chrome fixture's "no engine error" check; the WebRTC behavior itself passed, Firefox all of it). A
+assertions, every Chrome fixture's "no engine error" check; the WebRTC behaviour itself passed, Firefox all of it). A
 bisect pointed at `c19a9a73e` (5d3e4c672 and 98b210017 good in 7/7 runs, c19a9a73e bad 2/2; undoing only its lazy compute
 pipelines made it pass), but that commit only moved the failure into the test's window. Locally `run_loopback.mjs`
 launched Chrome with no `headless` option, so Playwright ran it headless: the swiftshader fallback adapter (16 textures,
@@ -876,7 +876,7 @@ ANGLE on Vulkan) presents fine, 86/86. §3 trap 43.
 **Investigated and not changed:** (1) V8's wasm code cache. The preloader hands `instantiateStreaming()` a
 synthetic `Response` (for progress tracking), which in principle can never hit the cache; passing the real one
 with progress read from a clone made no difference on a repeat visit (lazy compile ~0.95 s both ways, and no
-cached module was ever deserialized, persistent profile or not), so it was reverted. (2) Wasm compilation hints:
+cached module was ever deserialised, persistent profile or not), so it was reverted. (2) Wasm compilation hints:
 Chrome has shipped explicit compile hints only for JavaScript, not Wasm, so the lazy compilation of
 startup-only functions cannot be avoided from the page.
 
@@ -891,17 +891,17 @@ on the user's project vs 833 ms on a minimal control, decomposed:
 | other `Servers:*` | ~70 ms | ~67 ms | fixed |
 | `Startup:Scene` | 111 ms | 110 ms | fixed |
 | `Startup:Main::Start` / of which `Load Game` | 16 / 8 ms | 328 / 325 ms | project |
-| after `Main::start()` returns — main-loop init + first frame | 57 ms | **835 ms** | project |
+| after `Main::start()` returns: main-loop init + first frame | 57 ms | **835 ms** | project |
 
 Three terms, in order of size:
 
-1. **First frame, ~835 ms** — holds a single blocking `queue.writeTexture` (761 ms in that run, about
+1. **First frame, ~835 ms**: holds a single blocking `queue.writeTexture` (761 ms in that run, about
    half of it GPU-process pipeline compilation). Largest term and nothing accounts for it yet.
-2. **`Servers:Rendering`, ~510 ms, entirely fixed** — every project pays it, empty scene included.
+2. **`Servers:Rendering`, ~510 ms, entirely fixed**: every project pays it, empty scene included.
    `createShaderModule` for all 363 modules is 22 ms and pipeline creation is 0 ms, so ~490 ms is CPU
    pulling 344 baked shader containers out of the pck and through the driver, not talking to WebGPU.
    Best target for a fix that helps every project.
-3. **`Load Game`, ~325 ms** — genuine resource loading.
+3. **`Load Game`, ~325 ms**: genuine resource loading.
 
 Do **not** re-derive these: shaders are no longer the cause (module + pipeline creation is ~10 ms of
 ~2000 ms), `verbose_stdout` costs ~1.5 s if left on, and the loading bar already covers the whole
@@ -909,12 +909,12 @@ startup (§4.11), so this is about wall-clock, not perceived progress.
 
 **Scale check, added 2026-10-14 (§4.15):** on a 20 Mbit/s link with gzip, a baked export of
 `3d/platformer` spends **23.5 s downloading and 2.3 s in this stall**. Everything in this item is
-worth having, but §2.27 is 10× bigger on a real link — do that first. Two further data points from
+worth having, but §2.27 is 10× bigger on a real link: do that first. Two further data points from
 the same runs: an *unbaked* export of the same project stalls **11.1 s** rather than 2.3 s
 (`containerCreateMs` 6615 ms, `translated: 355`), which is what this stall costs without the baker;
 and a dlink export's stall runs ~12% longer than a non-dlink one for identical work.
 
-**Landed 2026-10-14 — term 2 was text scanning, not "pulling containers through the driver".** Section
+**Landed 2026-10-14: term 2 was text scanning, not "pulling containers through the driver".** Section
 timers inside `shader_create_from_container()`'s stage loop on a *baked* `3d/platformer` export (599
 stages, 9.0 MB WGSL, real GPU) gave a 391 ms loop of which **256 ms (65%) was
 `_remap_unsupported_wgsl_storage_formats()` plus the read/write-split blocks**; the rest was convert 23,
@@ -922,12 +922,12 @@ stages, 9.0 MB WGSL, real GPU) gave a 391 ms loop of which **256 ms (65%) was
 CPU waste on every stage of every shader:
 
 1. `_remap_unsupported_wgsl_storage_formats()` ended in an *unconditional* block that decoded the whole
-   WGSL into a `String`, ran 14 full-text `replace()` scans, re-encoded and re-`malloc`'d it — for stages
+   WGSL into a `String`, ran 14 full-text `replace()` scans, re-encoded and re-`malloc`'d it: for stages
    that name no 16-bit format at all. The format names only occur inside `texture_storage_*<fmt, access>`
    declarations, so the function now returns after one `strstr` when a stage declares no storage texture
    (and the 16-bit block has its own substring guard).
 2. The two read/write-split loops called `strstr(p, X)` from each `@group(` declaration, then compared
-   the result to the declaration's `;` — but an unbounded `strstr` walks to the end of the text whenever
+   the result to the declaration's `;`, but an unbounded `strstr` walks to the end of the text whenever
    `X` is absent, so each declaration scanned the whole remainder. They now use `_strstr_before(p, semi, X)`.
    Behavior is identical: a match at or after `semi` already took the `continue` branch.
 
@@ -938,38 +938,38 @@ CPU waste on every stage of every shader:
 | `containerCreateMs` | 476 ms | ~400 ms (container-level overhead outside the loop is ~80 ms) |
 
 Full `local_ci.sh --dev-mode` (real GPU) green afterwards. What is left in the loop is `createShaderModule`
-(~70 ms, the browser's), convert (~23) and the texture-dim scans (~27, same unbounded-`strstr` pattern —
+(~70 ms, the browser's), convert (~23) and the texture-dim scans (~27, same unbounded-`strstr` pattern:
 the next cheap target). The unbaked path (`to_convert` ~6.3 s of Tint) is untouched. **Method note:** the
 timers were temporary (`_SLMARK(n)` accumulators printed to the console, removed again); and a rebuilt
 template needs a rebuilt *editor* before a baked re-export, or the version hash mismatches and the run
-silently takes the unbaked path (`baked: 0, translated: 355`) — see the trap added in §3.
+silently takes the unbaked path (`baked: 0, translated: 355`): see the trap added in §3.
 
 **Re-measured and attributed 2026-10-14 (late), baked `3d/platformer`, real GPU, loopback.** The texture-dim scan idea
 is dead (~27 ms, ~1% of the stall). The real question was the ~1.1 s after `Main::start()`, and it now has an answer
 from a working profiler (`startup_phases/cpu_profile.mjs`: CDP sampling, template built with `debug_symbols=yes` so
-names resolve, **stopped at the first presented frame** — left running, the sampler distorts `queue.writeBuffer` from
+names resolve, **stopped at the first presented frame**, left running, the sampler distorts `queue.writeBuffer` from
 14 ms to ~1.7 s):
 
 | | ms | note |
 |---|---|---|
 | total stall (un-profiled `profile_phases.mjs`) | ~2100-2200 | `WebGPU API total` 40 ms (1.9%) |
 | **engine wasm CPU up to the first frame** (profiled) | **~1140** | the rest of the stall is outside wasm: browser wasm tier-up, GPU-process round trips |
-| `Main::setup2` | 580 | of which `RendererCompositorRD` 322 (`RendererSceneRenderRD::init` 205, `FSR::FSR()` 163 — loads FSR's baked containers though FSR is unused), `ShaderRD::_load_from_cache` 198 |
+| `Main::setup2` | 580 | of which `RendererCompositorRD` 322 (`RendererSceneRenderRD::init` 205, `FSR::FSR()` 163: loads FSR's baked containers though FSR is unused), `ShaderRD::_load_from_cache` 198 |
 | `Main::start` | 255 | resource loads 158, `GridMap::_octant_update` 94, Jolt `add_shape` 89, `PackedScene::instantiate` 75 |
 | runtime glslang (GLSL → SPIR-V) | ~150 | material shaders (`BaseMaterial3D::_update_shader` 108): a baked export drops the SPIR-V (§2.27), so each material shader is still compiled from GLSL to get the hash the WGSL cache is keyed on; ~90 ms of that is glslang's one-time builtin symbol-table setup |
 | `isWebGLAvailable` (page, before the fetch) | ~110 | `getMissingFeatures()` creates a WebGL2 context a WebGPU page never uses. `getMissingFeatures({webgl: false})` now skips it (HTML shells pass it for WebGPU); **gain is inside run-to-run noise** (before-callmain 567-597 ms either side), so it is a logical cleanup, not a measured win |
 
 So there is no single big CPU term left to cut: the 1.14 s is a long tail (shader container load 200, glslang 150, FSR 163,
 scene load/instantiate ~300). The only structural lever is to **not construct what the project never uses** (FSR,
-SDFGI/VoxelGI/particles storage are built at renderer init) — an engine-wide lazy-init change in shared code, high
+SDFGI/VoxelGI/particles storage are built at renderer init): an engine-wide lazy-init change in shared code, high
 risk for ~150-300 ms, not planned. §2.4 is therefore **effectively done**: what remains is design work, not tuning.
 
 **Method traps found doing this** (add to §3 if they recur): an editor rebuilt with plain `scons platform=linuxbsd
-target=editor` — i.e. **without `webgpu=yes`** — silently has no shader baker, exports a 1 MB pck, and the run reports
+target=editor`, i.e. **without `webgpu=yes`**: silently has no shader baker, exports a 1 MB pck, and the run reports
 `baked: 0, translated: 355` with no warning (it cost three rebuilds here; `local_ci.sh` passes `webgpu=yes`). And the
 version hash is the git HEAD at build time, so any commit between building the editor and the template unbaked the export.
 
-### 2.5 Decide whether threading is worth having `DONE 2026-10-16` — yes: the separate render thread is the default for thread-enabled exports *(old Task 14 subtask 1.5.8.5, Task 12)*
+### 2.5 Decide whether threading is worth having `DONE 2026-10-16`: yes: the separate render thread is the default for thread-enabled exports *(old Task 14 subtask 1.5.8.5, Task 12)*
 
 **Closed 2026-10-16.** Implemented, measured (table below: main thread −82% on average across seven scenes) and made the
 default through `variant/separate_render_thread` (`b4de0b0b4b`). What stays open underneath it, tracked here rather than as
@@ -977,12 +977,12 @@ new items: the perf tools (`api_profile.mjs`, `cpu_steady.mjs`, `perf_guard`) on
 uncapped fps in Separate (Chrome drives rAF of a worker-owned canvas at ~60 Hz whatever the flags); Safari and mobile are
 unmeasured (§2.8, §2.9). The original question and the investigation that answered it are kept below for reference.
 
-`threads=yes dlink_enabled=yes` — threads *and* GDExtension, which this fork never shipped — now
+`threads=yes dlink_enabled=yes` (threads *and* GDExtension, which this fork never shipped) now
 **boots clean** (§4.5), but booting is not being useful. Settle two things in order:
 
 1. **Does it stay up?** Everything verified so far is headless swiftshader, a trivial scene, and
    startup only. Stability under load, audio, input and GDExtension are all unexercised under threads.
-2. **Does it buy anything?** Threads cannot move shader or pipeline work off the critical path —
+2. **Does it buy anything?** Threads cannot move shader or pipeline work off the critical path:
    WebGPU handles live in a per-thread JS table, so creation stays on the thread that imported the
    device (§4.5). Resource loading proper is only ~315 ms. The one legitimately parallelisable
    target is §2.4's ~490 ms of container-unpacking CPU, which touches no WGPU handle. **A hypothesis
@@ -990,14 +990,14 @@ unmeasured (§2.8, §2.9). The original question and the investigation that answ
 
 Needs COOP/COEP wherever it is served (§1).
 
-**2026-10-15 — data for the decision.** Profiling (§2.17, §2.30) shows every WebGPU export is 99-100% main-thread busy, so a
-second thread is the only way to overlap work; but what is hot is *not* engine wasm (`-O2` changed nothing) — it is the
-JS/browser call path: ~0.5 ms/frame of marshaling (`bigintToI53Checked`, `getJsObject`, `wasm-to-js`), ~1.4 ms/frame in
+**2026-10-15 (data for the decision.** Profiling (§2.17, §2.30) shows every WebGPU export is 99-100% main-thread busy, so a
+second thread is the only way to overlap work; but what is hot is *not* engine wasm (`-O2` changed nothing)) it is the
+JS/browser call path: ~0.5 ms/frame of marshalling (`bigintToI53Checked`, `getJsObject`, `wasm-to-js`), ~1.4 ms/frame in
 `submit` (largely waiting on the GPU process) on the heavy scene, and per-draw calls. A worker-owned renderer would overlap game
 logic with that, but it needs `threads=yes` + COOP/COEP on the host, the device and its handle table on the render thread (§4.5),
 and the canvas transferred as an `OffscreenCanvas`. Do §2.30's cheaper items first and re-measure how CPU-bound the heavy scene is.
 
-**2026-10-16 — investigation: worth it for logic-heavy games, feasible, design below.**
+**2026-10-16: investigation: worth it for logic-heavy games, feasible, design below.**
  - **Prize.** Capped profiles split each frame into game logic (`Main::iteration` minus `RenderingServerDefault::_draw`) and
    rendering. 3D platformer: logic 0.54 ms (physics 0.26, `_process` 0.35 incl. animation 0.10 and GDScript 0.07, audio 0.12),
    render 0.60, browser 0.17 of 1.31 busy -> a render thread cuts the main thread's critical path ~45%. Heavy Forward+ scene:
@@ -1013,7 +1013,7 @@ and the canvas transferred as an `OffscreenCanvas`. Do §2.30's cheaper items fi
    `WebGPU.importJsDevice`, creates the surface from `"#canvas"`, renders one frame per wake-up, and returns to its event loop
    (`emscripten_exit_with_live_runtime()`), so frames present and WebGPU callbacks run. The main thread wakes it through
    `emscripten_atomic_wait_async` on a counter (if the counter already moved, waitAsync returns "not-equal" and never calls
-   back — handle it). 8 ms logic + 8 ms render -> main thread 8.04 ms/tick instead of 16; the render thread presents at
+   back: handle it). 8 ms logic + 8 ms render -> main thread 8.04 ms/tick instead of 16; the render thread presents at
    165 Hz while its work fits one vsync (FIFO quantises 8 ms to 12.12).
  - **Why Godot's render thread cannot be used as is on the web:** it is a WorkerThreadPool task that blocks forever in
    `_thread_loop` (`flush_all` + `yield`). A web worker that never returns to its event loop never presents its canvas (WebGPU
@@ -1023,7 +1023,7 @@ and the canvas transferred as an `OffscreenCanvas`. Do §2.30's cheaper items fi
    untouched):**
    1. `RenderingServerDefault::init()`: on web, start the render thread through a platform hook (a dedicated pthread with the
       canvas transferred) instead of a WorkerThreadPool pump task.
-   2. That thread creates its adapter/device asynchronously (same features/limits as `engine.js`), then — on its own thread —
+   2. That thread creates its adapter/device asynchronously (same features/limits as `engine.js`), then (on its own thread)
       the parts `DisplayServerWeb` does on the main thread today: `RenderingContextDriverWebGPU` init, surface on the
       OffscreenCanvas, `RenderingDevice::initialize` + `screen_create`. Main-thread code must not touch RD before that.
    3. Pump: `flush_all()`, then wait asynchronously for the next push (a counter + notify hook in `CommandQueueMT`, set only by
@@ -1033,15 +1033,15 @@ and the canvas transferred as an `OffscreenCanvas`. Do §2.30's cheaper items fi
    5. Canvas resize: route `window_set_size` to the render thread; the OffscreenCanvas size can only be set there.
    6. Driver/context `EM_ASM` that assumes `window`/`document`/`Module.preinitializedWebGPUDevice` must work in a worker.
 
-**2026-10-16 — implemented; worth it; default for threaded exports.** A `threads=yes` template with
-`rendering/driver/threads/thread_model=2` (Separate) — which the new web export option `variant/separate_render_thread`
-(default on, shown only with `variant/thread_support`) selects by passing `--render-thread separate` — renders from its own
+**2026-10-16 (implemented; worth it; default for threaded exports.** A `threads=yes` template with
+`rendering/driver/threads/thread_model=2` (Separate)) which the new web export option `variant/separate_render_thread`
+(default on, shown only with `variant/thread_support`) selects by passing `--render-thread separate`: renders from its own
 pthread on Chrome and Firefox (both 165 fps capped, pixel-identical to Safe mode on the platformer); the
 page must be served with COOP/COEP. `threads=no`, and `threads=yes` with the Safe model, run exactly the code they ran before
 (everything below is behind `WEB_ENABLED && THREADS_ENABLED && WEBGPU_ENABLED` and the model check; the scene smoketest,
 Forward+ matrix and WebRTC parity exports are nothreads).
  - **Measured (platformer, 165 Hz cap, main-thread busy per rAF tick from `Performance.getMetrics`, 2 runs each):** nothreads
-   0.88-0.93 ms (14-15%), threads+Safe 0.81-0.84 ms (13-14%), threads+Separate **0.42-0.43 ms (7%)** — the ~45% cut predicted
+   0.88-0.93 ms (14-15%), threads+Safe 0.81-0.84 ms (13-14%), threads+Separate **0.42-0.43 ms (7%)**: the ~45% cut predicted
    above, at the same 164 fps. The render thread draws the
    frame in ~0.6 ms and wakes within ~0.05 ms of the `_draw` push.
  - **Before/after table (2026-10-16 evening; before = `17d5ee6a85`, the end of 2026-10-15, built as `tmpl_before.zip`; after =
@@ -1068,7 +1068,7 @@ Forward+ matrix and WebRTC parity exports are nothreads).
    of a page whose canvas is worker-owned at ~60 Hz (same with every flag combination tried). cameraSim nothreads vs
    Separate screenshots differ only in the FPS counter text.
  - **How it works** (`platform/web/display_server_web.cpp`, "Separate render thread"): `web_main.cpp` calls
-   `DisplayServerWeb::render_thread_prestart()` right after `Main::setup()` — a pthread with the canvas transferred as an
+   `DisplayServerWeb::render_thread_prestart()` right after `Main::setup()`. A pthread with the canvas transferred as an
    OffscreenCanvas requests its own adapter/device (the main thread's features/limits), then startup waits a frame at a time
    until it has one (Chrome only resolves a worker's device request while the page's main thread is free, so it cannot be
    requested from inside `RenderingServer::init()`'s `push_and_sync`). `RenderingServerDefault::init()` starts the thread
@@ -1092,30 +1092,30 @@ Forward+ matrix and WebRTC parity exports are nothreads).
  - **Known limits / open:** (1) `perf_guard` tools profile the page's main thread only, so under Separate they no longer see the
    WebGPU calls (`api_profile.mjs`, `cpu_steady.mjs`); `gpu_time.mjs` timestamps are on the render thread's device. (2) With
    `--uncapped` (`--disable-gpu-vsync`) Chrome drives rAF of a page whose canvas is worker-owned at ~60 Hz, so an uncapped
-   Separate export reports ~58 fps at 5% busy — a tool artifact, not throughput; compare modes capped. (3) The render thread
+   Separate export reports ~58 fps at 5% busy: a tool artifact, not throughput; compare modes capped. (3) The render thread
    takes one worker from the pthread pool (`emscriptenPoolSize`, default 8). (4) Device loss on the render thread latches the
    same `GODOT_WEBGPU_DEVICE_LOST` flag (on the worker's globalThis) the driver already polls. (5) `requestQuit()` warns about 7 leaked
    Texture RIDs in every mode (pre-existing); the `null.currentTime` audio error it used to log is gone with PR #123996. (6) Unbaked exports translate ~355 shader
    stages at startup on the render thread (same work as Safe does on the main thread); the main thread stays responsive now
    that it waits asynchronously.
 
-### 2.6 Real-GPU profile of a baked Forward+ export `DONE 2026-10-15` — frame stats, ring overflow and baked heavy export all done *(old Task 46 §6)*
+### 2.6 Real-GPU profile of a baked Forward+ export `DONE 2026-10-15`: frame stats, ring overflow and baked heavy export all done *(old Task 46 §6)*
 
 The configuration this fork actually ships, and the one no number covers. §4.15 measured the
-shader-container change (`index.pck` 101.5 MB → 57.1 MB, −43.7%, every behavioral counter
+shader-container change (`index.pck` 101.5 MB → 57.1 MB, −43.7%, every behavioural counter
 byte-identical, SPIR-V 66.8% of a baked container's payload) on **swiftshader**, i.e. Forward Mobile.
-Run `profile_phases.mjs` against a baked export twice — normally and with `WEBGPU_BAKE_KEEP_SPIRV=1`
-— reading `godotWebGPUShaderStats` (`spirvBytes`, `wgslBytes`, `footerParseMs`) and
+Run `profile_phases.mjs` against a baked export twice (normally and with `WEBGPU_BAKE_KEEP_SPIRV=1`)
+reading `godotWebGPUShaderStats` (`spirvBytes`, `wgslBytes`, `footerParseMs`) and
 `godotWebGPUFrameStats`. Expect `translated` near 0; the one real-hardware data point on record (the
 user's project) reports `translated: 0`, so anything else is a real baking gap worth chasing.
 
 **Half-done 2026-10-14** (while closing §2.3): a baked export of `3d/platformer` on the real GPU
 reports `baked: 599, precompiled: 1, translated: 0`, `containerCreateMs` 442 ms, `wgslBytes` 9.0 MB,
-`spirvBytes` 112 KB — so baking does reach the shipping configuration on real hardware, and
+`spirvBytes` 112 KB, so baking does reach the shipping configuration on real hardware, and
 `translated: 0` now holds on a second project. First frame 3.26 s on loopback, of which 2.5 s is the
-engine CPU stall. The `WEBGPU_BAKE_KEEP_SPIRV=1` comparison is also taken — 157.76 / 150.76 / 62.36 MB
+engine CPU stall. The `WEBGPU_BAKE_KEEP_SPIRV=1` comparison is also taken: 157.76 / 150.76 / 62.36 MB
 for nothing-dropped / old rule / new rule, tabulated in §2.27. Still missing: `godotWebGPUFrameStats`
-under sustained load, which needs a real GPU that is free. Do not re-derive the pck-size half —
+under sustained load, which needs a real GPU that is free. Do not re-derive the pck-size half:
 §2.27 has it.
 
 **Frame stats taken 2026-10-14** (real GPU, unbaked `benchmark_*` exports, 30 s each, `profile_phases.mjs`):
@@ -1150,20 +1150,20 @@ scene afterwards: `ringOverflows: 0`, same 164 fps / 3549 draws; Forward+ matrix
 `rwShadowRefreshes: 40` per frame (**corrected 2026-10-16, §2.30:** the GPU does not lack the feature; the driver queried a WGSL language feature as a device feature, so these were *not* the
 documented emulation copies, not a bug), and a *baked* heavy export for `translated`.
 
-**(Historical, superseded below by the re-run.) 2026-10-15 — blocked on the host, and a finding.** (1) `nvidia-smi` fails with a driver/library mismatch (kernel module 610.57.04, userspace 615.71.09), so Chromium cannot reach the RTX 4080 SUPER: the heavy scene ran Forward Mobile at 1-2 fps. A reboot or module reload is needed before any real-GPU number is valid; the figures from that run are discarded. (2) `startup_phases/*.mjs` launched Chromium without `--use-vulkan --use-angle=vulkan --use-vulkan=native --ignore-gpu-blocklist`; fixed to match `run_forward_plus.mjs`. (3) `BAKE=1 ./export_heavy.sh` now exists, but the heavy scene builds its meshes and materials in GDScript, so the exported pck is 11 KB and the baker has nothing to bake; a baked heavy export needs a scene saved as a `.tscn`/resources.
+**(Historical, superseded below by the re-run.) 2026-10-15: blocked on the host, and a finding.** (1) `nvidia-smi` fails with a driver/library mismatch (kernel module 610.57.04, userspace 615.71.09), so Chromium cannot reach the RTX 4080 SUPER: the heavy scene ran Forward Mobile at 1-2 fps. A reboot or module reload is needed before any real-GPU number is valid; the figures from that run are discarded. (2) `startup_phases/*.mjs` launched Chromium without `--use-vulkan --use-angle=vulkan --use-vulkan=native --ignore-gpu-blocklist`; fixed to match `run_forward_plus.mjs`. (3) `BAKE=1 ./export_heavy.sh` now exists, but the heavy scene builds its meshes and materials in GDScript, so the exported pck is 11 KB and the baker has nothing to bake; a baked heavy export needs a scene saved as a `.tscn`/resources.
 
-**(Historical — done, see "Re-run done" below.) RE-RUN AFTER THE REBOOT (paused 2026-10-15).** Everything measured on 2026-10-15 ran while `nvidia-smi` reported a driver/library mismatch (kernel 610.57.04 vs userspace 615.71.09), so none of it counts. Before re-running, confirm `nvidia-smi` works and that an adapter probe with the flags below reports the RTX 4080 SUPER with `maxSampledTexturesPerShaderStage` >= 48 (otherwise it is Forward Mobile and the run is meaningless). Required launch (now in all `startup_phases/*.mjs`): system Chrome `/usr/bin/google-chrome-stable`, headed, `--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan --ignore-gpu-blocklist`, Playwright's `--enable-unsafe-swiftshader` default dropped. Do NOT add `--use-angle=vulkan`, `--use-vulkan=native` or `--no-sandbox` to system Chrome: the page dies with "WebGL2 - Check web browser configuration" (found 2026-10-15). Re-run:
+**(Historical: done, see "Re-run done" below.) RE-RUN AFTER THE REBOOT (paused 2026-10-15).** Everything measured on 2026-10-15 ran while `nvidia-smi` reported a driver/library mismatch (kernel 610.57.04 vs userspace 615.71.09), so none of it counts. Before re-running, confirm `nvidia-smi` works and that an adapter probe with the flags below reports the RTX 4080 SUPER with `maxSampledTexturesPerShaderStage` >= 48 (otherwise it is Forward Mobile and the run is meaningless). Required launch (now in all `startup_phases/*.mjs`): system Chrome `/usr/bin/google-chrome-stable`, headed, `--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan --ignore-gpu-blocklist`, Playwright's `--enable-unsafe-swiftshader` default dropped. Do NOT add `--use-angle=vulkan`, `--use-vulkan=native` or `--no-sandbox` to system Chrome: the page dies with "WebGL2 - Check web browser configuration" (found 2026-10-15). Re-run:
 1. `forward_plus/export_heavy.sh` then `startup_phases/profile_phases.mjs --dir ../forward_plus/export_heavy --duration 40` (expect `SceneForwardClusteredShaderRD`, ~160 fps, `ringOverflows: 0`; the 1-2 fps Forward Mobile result of 2026-10-15 is invalid).
 2. The same with `BAKE=1 ./export_heavy.sh` -> `export_heavy_baked` (only meaningful once the heavy scene's meshes/materials are saved resources; today the pck is 11 KB and nothing bakes).
 3. Any other real-GPU tier touched this session: `run_forward_plus.mjs` (+ `--baked`), `local_ci.sh --bake`.
 4. The editor/web interleave test of §2.19 was build-only and does not depend on the GPU; it stands.
 Remaining plan after that: §2.29 WebRTC leg and re-baseline, §2.17, §2.14 sweep, §2.20/§2.21.
 
-**Re-run done 2026-10-15 after the reboot** (system Chrome, flags above, adapter probe: nvidia / lovelace). Heavy Forward+ scene (`SceneForwardClusteredShaderRD`, 475 variants): 131-134 fps headed, 3549 draws, 31 passes, 1110 setBindGroup, 3608 push-constant writes, `ringOverflows: 0`, `rwShadowRefreshes: 40`; first frame after a ~19 s engine CPU stall (unbaked: `baked 0, translated 391`). The `BAKE=1` export is byte-identical in behavior (`baked 0`) because the scene is built in GDScript and the pck is 11 KB, so nothing can bake; converting it to saved resources is still needed for a baked heavy number. Forward+ matrix, unbaked and `--baked` (with `WEBGPU_REAL_GPU=1`): 64/64 both. `run_forward_plus.mjs` now launches system Chrome the same way. Other scripts under `webgpu_tests/` still launch bundled Chromium with `--use-angle=vulkan --use-vulkan=native --no-sandbox` (e.g. `screenshot_comparison`, `scene_smoketest/test_*_visual.mjs`, `resource_lifecycle`); audit them before their next real-GPU run.
+**Re-run done 2026-10-15 after the reboot** (system Chrome, flags above, adapter probe: nvidia / lovelace). Heavy Forward+ scene (`SceneForwardClusteredShaderRD`, 475 variants): 131-134 fps headed, 3549 draws, 31 passes, 1110 setBindGroup, 3608 push-constant writes, `ringOverflows: 0`, `rwShadowRefreshes: 40`; first frame after a ~19 s engine CPU stall (unbaked: `baked 0, translated 391`). The `BAKE=1` export is byte-identical in behaviour (`baked 0`) because the scene is built in GDScript and the pck is 11 KB, so nothing can bake; converting it to saved resources is still needed for a baked heavy number. Forward+ matrix, unbaked and `--baked` (with `WEBGPU_REAL_GPU=1`): 64/64 both. `run_forward_plus.mjs` now launches system Chrome the same way. Other scripts under `webgpu_tests/` still launch bundled Chromium with `--use-angle=vulkan --use-vulkan=native --no-sandbox` (e.g. `screenshot_comparison`, `scene_smoketest/test_*_visual.mjs`, `resource_lifecycle`); audit them before their next real-GPU run.
 
 **Baked heavy Forward+ export measured 2026-10-15** (real GPU, system Chrome; `scene_i_forward_plus_heavy` converted to a saved `main.tscn` by `generate_scene.gd`, `main_runtime.tscn` keeps the script-built original). `BAKE=1 export_heavy.sh`: pck 34.6 MB vs 0.19 MB unbaked. Unbaked: `baked 0, translated 391`, `containerCreateMs` 12.8 s, engine stall 18.5 s. Baked: **`baked 759, translated 0, precompiled 1`**, `containerCreateMs` 333 ms, `wgslBytes` 18.2 MB, `spirvBytes` 112 KB, stall **7.7 s**, 139 fps, 3549 draws, `ringOverflows 0`, `rwShadowRefreshes 40` unchanged. So baking works on the heavy Forward+ path with nothing falling back to runtime Tint; §2.6's remaining work is `rwShadowRefreshes` only (documented emulation copies). **Trap (cost an hour):** an editor built without `webgpu=yes` has no shader baker, so every `BAKE=1` export silently comes out unbaked (0.19 MB pck, no message); and after any commit the editor and template must be rebuilt together or the baked cache is discarded (`baked 0` with a 34 MB pck). Build both with `webgpu=yes`; check `baked > 0` in `godotWebGPUShaderStats`.
 
-### 2.7 Offer F10's default change upstream `OPEN` — human *(old Task 18.16)*
+### 2.7 Offer F10's default change upstream `OPEN`: human *(old Task 18.16)*
 
 This fork now differs from stock Godot by one default: `WebRTCMultiplayerPeer`'s
 `unreliable_lifetime`, 1 ms → 50 ms (`DEFAULT_UNRELIABLE_LIFETIME_MS`, §4.20 / F10). The sooner
@@ -1172,7 +1172,7 @@ projects on other platforms too. Everything needed exists: the measurements, the
 it to the lifetime *value* rather than the mechanism, and two fixtures (`loss_modes.gd` for the
 mechanism, `mp_modes.gd` for the default). What is missing is the conversation, which is a human's.
 
-### 2.8 Safari has never been run `BLOCKED` — needs a Mac
+### 2.8 Safari has never been run `BLOCKED`: needs a Mac
 
 Applies to the scene smoketest, WebRTC parity and congestion tiers. The drivers exist
 (`RTC_BROWSER=safari`, AppleScript, as `scene_smoketest` does it) and `local_ci.sh` invokes them on
@@ -1180,13 +1180,13 @@ Applies to the scene smoketest, WebRTC parity and congestion tiers. The drivers 
 WebGPU. One `./webgpu_tests/local_ci.sh` on a Mac closes it. **Treat a first failure as a new data
 point, not a regression.**
 
-### 2.9 Android / iOS browsers `OPEN` — Android profiled 2026-10-17, iOS never run *(old Task 5.2)*
+### 2.9 Android / iOS browsers `OPEN`: Android profiled 2026-10-17, iOS never run *(old Task 5.2)*
 
 Desktop is confirmed across Chrome, Firefox, Edge, Vivaldi and Safari on macOS/Windows/Linux (Linux
 needs Vulkan+WebGPU flags and a native package, not Flatpak/Snap). Safari/iOS 18+ has never been tried.
 This is also what §2.18 exists to serve.
 
-**Chrome/Android, first run 2026-10-17** — Motorola Razr 60 (MediaTek MT6878, Mali-G615 MC2 "valhall",
+**Chrome/Android, first run 2026-10-17**: Motorola Razr 60 (MediaTek MT6878, Mali-G615 MC2 "valhall",
 Android 16, Chrome 154) over USB, tooling in `webgpu_tests/perf_guard/android/` (adb reverse so the phone
 loads `http://localhost:8099/` as a secure context, raw CDP through `adb forward` to
 `localabstract:chrome_devtools_remote`). The adapter reports `maxSampledTexturesPerShaderStage` = exactly 48
@@ -1196,8 +1196,8 @@ boots and renders correctly; the only console lines are the known §2.13 readbac
 
 The user's `cameraSim` (Forward+, DOF near+far, directional + 3 shadowed spots, 7 opaque draws, 1920x1080
 backbuffer, 2.6 dpr) does **20.5 fps**, and it is **GPU-bound**: main thread 29% busy, `gpu_time`-style
-timestamps on the page put **48.7 ms/frame on the GPU (90% of the timeline)** — the opaque lighting pass
-`SceneForwardClusteredShaderRD:18` (the specialized color pass, *not* the ubershader; 7 draws, depth prepass
+timestamps on the page put **48.7 ms/frame on the GPU (90% of the timeline)**. The opaque lighting pass
+`SceneForwardClusteredShaderRD:18` (the specialised colour pass, *not* the ubershader; 7 draws, depth prepass
 for the same draws is 0.67 ms) **28.0 ms**, the four `BokehDofShaderRD` compute passes **14.5 ms**, tonemap
 1.2, the 4096² shadow maps ~1.7, everything else under 1. Against the desktop profile of the same scene
 (§2.14: opaque 0.29 ms, DOF 0.145) both big passes are ~100x, i.e. the hardware gap, not one pathological
@@ -1213,17 +1213,17 @@ shader. Variant matrix (release, main-thread rendering, one tab, cold boot, 10 s
 | `scaling_3d/scale` 0.66 + cheap DOF + cheap shadows | 50.1 | 16.6 / 33.2 | 53% |
 | same + `scaling_3d/mode` FSR 1.0 | 30.1 | 33.2 / 33.2 | 45% |
 | `scaling_3d/scale` 0.5 (alone, or with the cheap DOF/shadows) | 59.6 / 56.9 | 16.6 / 16.6 | 53-56% |
-| Forward Mobile (diagnostic only — the user's projects stay on Forward+) | 12.1 in the matrix (translation-contaminated); **21.6** settled | 124 / 124 | 20% |
+| Forward Mobile (diagnostic only: the user's projects stay on Forward+) | 12.1 in the matrix (translation-contaminated); **21.6** settled | 124 / 124 | 20% |
 
 So the template kind (debug/release, dlink, threads, the separate render thread) and texture compression
 are irrelevant on this phone; the frame is per-pixel Forward+ work and scales with the 3D resolution almost
 exactly (0.56x pixels → 1.47x fps, 0.25x → 2.9x). The DOF cost is fixed full-res bandwidth (sample count
 barely matters). `.web_android`-suffixed project settings target this device without touching desktop
-(`mobile` is not a web feature tag — the project's `*.mobile` overrides never applied here).
+(`mobile` is not a web feature tag: the project's `*.mobile` overrides never applied here).
 
 **Lighting-pass bisection, 2026-10-17** (`android/gpu_time.mjs --dump-wgsl` / `--replace-pair`: the three lit
 materials' `mod:SceneForwardClusteredShaderRD:18:stg1` modules dumped from the phone, edited by function
-*signature* — Tint mangles names but keeps parameter names — and substituted by exact code match; `full` control
+*signature* (Tint mangles names but keeps parameter names) and substituted by exact code match; `full` control
 reproduces 26.9 ms):
 
 | cut in the fragment WGSL | `:18` ms | reading |
@@ -1239,8 +1239,8 @@ reproduces 26.9 ms):
 
 The cuts are super-additive (BRDF 18.5 + shadows 10.5 > 25), i.e. part of the cost is register pressure /
 occupancy of the whole program, not arithmetic alone. Everything that could have been *ours* was then checked and
-cleared: (a) `:18` is the specialized colour pass (depth variants are 0-17, colour-pass flags start at 18), not the
-ubershader; (b) the pipeline overrides reach Dawn — `--log-pipelines` shows `pso_sc_packed_0 = 0x308308B0`
+cleared: (a) `:18` is the specialised colour pass (depth variants are 0-17, colour-pass flags start at 18), not the
+ubershader; (b) the pipeline overrides reach Dawn: `--log-pipelines` shows `pso_sc_packed_0 = 0x308308B0`
 (soft/penumbra samples 8/12, directional 8/12, soft-shadow flags off), so the PCF loops are compile-time;
 (c) **f16 is a null result on this GPU**: Clustered's lighting locals are float where Mobile's were ported to half
 (the shared `scene_forward_lights_inc.glsl` takes `half`/`hvec3`), so a boundary bridge was written (casts at the
@@ -1250,71 +1250,71 @@ requesting `shader-f16`: **47.9 ms GPU vs a 48.7 ms f32 control** (`:18` unchang
 not kept in the tree (no payoff here); the patch is kept as
 `webgpu_tests/perf_guard/android/forward_clustered_explicit_fp16_bridge.patch`, worth re-trying on `web_ios` (Apple GPUs gain much more from f16). (d) `OpImageGather` is translated
 natively (no gather emulation in the preprocessor), so FSR 1.0's 7.3 ms (two `FsrUpscaleShaderRD:1` passes at 1080p
-output, plus a 1.2 ms `CopyToFbShaderRD`) is simply EASU+RCAS on this GPU — use bilinear. (e) **Forward Mobile
+output, plus a 1.2 ms `CopyToFbShaderRD`) is simply EASU+RCAS on this GPU: use bilinear. (e) **Forward Mobile
 correction**: the 12.1 fps matrix row was contaminated by runtime shader translation during the window (unbaked
 export); settled it is 21.6 fps, opaque pass 34.1 ms for 4 draws (no depth prepass → shaded overdraw), raster DOF
 7.8 ms. So Forward+ is the better of the two here and the per-pixel lighting cost is inherent to these shaders on
 a 2-core Mali, not a translation artifact. The user's project now carries `.web_android` (and milder, untested
-`.web_ios`) overrides — `scaling_3d/scale` 0.6, bilinear, 2048 shadow maps, soft filter quality 1, bokeh Very
-Low/Box — measured at **55.6 fps**.
+`.web_ios`) overrides (`scaling_3d/scale` 0.6, bilinear, 2048 shadow maps, soft filter quality 1, bokeh Very
+Low/Box) measured at **55.6 fps**.
 
-Still open: a native-Vulkan number on the same phone (needs an Android SDK for an APK export — Java is present, the
+Still open: a native-Vulkan number on the same phone (needs an Android SDK for an APK export (Java is present, the
 SDK is not; a 4.7.2 official Android template with the 4.8 editor would also be a version mismatch); and the
 separate-render-thread case, where the pthread worker never answers `Runtime.evaluate` (idle pool workers sit in
-`Atomics.wait`, the render thread never idles) — `android/worker_gpu.mjs` is the unfinished self-driving in-worker
+`Atomics.wait`, the render thread never idles)) `android/worker_gpu.mjs` is the unfinished self-driving in-worker
 variant; measure such exports with `separate_render_thread=false`, which makes no fps difference on this phone.
 
-### 2.10 Audit the storage-format-by-variant class `OPEN` — audited 2026-10-14
+### 2.10 Audit the storage-format-by-variant class `OPEN`: audited 2026-10-14
 
 Three instances of the same bug have been found one at a time by running scenes: a shader declares
 `layout(<fmt>, set = …) uniform image*` while its C++ caller binds a different format. Known instances
 for shape: `ssao_interleave.glsl`'s `RB_FINAL` (§4.17), TAA's 2-channel velocity buffer (§4.12), the
 depth back-copy's `rgba16f`-vs-`R32_SFLOAT` dispatch (§4.14).
 
-**Audited 2026-10-14 — every statically decidable part is clean.** Three cross-checks, all mechanical:
+**Audited 2026-10-14: every statically decidable part is clean.** Three cross-checks, all mechanical:
 
 1. **Every storage-image declaration in the engine's shaders has a path.** 147 declarations across
    139 `.glsl` files, 21 distinct format qualifiers, all either WebGPU core storage-texel formats or
    handled by `_promote_storage_format()`. The only non-literal qualifier is `OCTMAP_FORMAT`, which is
-   `#define`d per variant in `copy_effects.cpp:182` to `rgb10_a2` or `rgba16f` — both covered, and a
+   `#define`d per variant in `copy_effects.cpp:182` to `rgb10_a2` or `rgba16f`: both covered, and a
    neat illustration of why this class is named "by variant" and why grepping for literals misses it.
 2. **The capability switch and the promotion agree.** All 37 `DataFormat`s that
    `texture_get_usages_supported_by_format()` reports as `TEXTURE_USAGE_STORAGE_BIT`-capable are either
    core storage formats or have a `_promote_storage_format()` case. None is capable-but-unpromotable,
    which is the §4.17 omission (`R8G8_Uint`) and the earlier `R16_UINT` one.
 3. **The texture-side promotion and the WGSL-side remap agree**, format by format, across all four
-   `texture-formats-tier1` × `tier2` combinations — including the two-step cases where
+   `texture-formats-tier1` × `tier2` combinations: including the two-step cases where
    `_remap_unsupported_wgsl_storage_formats()` takes `r16snorm` → `r16float` → `r32float` while
    `_data_format_to_wgpu()` + `_promote_storage_format()` take `R16_SNORM` → `R16Float` → `R32Float`.
    The 16-bit remap block is unconditional, matching "16-bit formats: always promote" on the texture
    side; the 8-bit and 10/11-bit blocks are tier-gated on exactly the same tiers as their promotions.
 
-**What is left is coverage, not analysis.** The remaining question — does the texture a caller
-actually binds match the format its shader declares, for every variant — is not statically decidable
+**What is left is coverage, not analysis.** The remaining question (does the texture a caller
+actually binds match the format its shader declares, for every variant) is not statically decidable
 without tracing RD texture creation to uniform-set binding across the whole renderer, and the payoff
 of doing that by hand is low: all three instances were found by *running* a scene, and Dawn rejects
 the mismatch loudly when it happens, so this is a detectability problem only in the sense that no run
-had covered the variant. Close it with coverage instead — the Forward+ matrix (64 features) and
-§2.16's regression corpus and live sweep — rather than by a manual trace.
+had covered the variant. Close it with coverage instead (the Forward+ matrix (64 features) and
+§2.16's regression corpus and live sweep) rather than by a manual trace.
 
 ### 2.11 VoxelGI measures 1.6× native Vulkan `CLOSED 2026-10-14` *(old Task 17.1, bug 2)*
 
 With its two fixture bugs fixed, VoxelGI measures **12.243** in the Forward+ matrix against native
-Vulkan's **7.742** — plainly working (the matrix asserts a floor, so it passes) but unexplained. Note
+Vulkan's **7.742**: plainly working (the matrix asserts a floor, so it passes) but unexplained. Note
 the thresholds are deliberately calibrated on native Vulkan, never on WebGPU. Needs a real GPU.
 
-**Closed 2026-10-14 — it was a real bug, not a calibration quirk.** The "1.6×" was WebGPU being *wrong in a way
+**Closed 2026-10-14: it was a real bug, not a calibration quirk.** The "1.6×" was WebGPU being *wrong in a way
 that happened to produce a bigger delta*: with VoxelGI on, WebGPU's frame was 11 luminance units darker than
 the off frame, Vulkan's 1.3 (ON frames differed by 9.8 mean-abs; OFF frames by 0.02). Bisected with
 `Viewport.debug_draw`: `DEBUG_DRAW_VOXEL_GI_ALBEDO` matched Vulkan to 0.0006 (baked data upload and octree
-traversal fine) but `..._LIGHTING` was 63 vs 119 mean luminance — the directional light was missing from the
+traversal fine) but `..._LIGHTING` was 63 vs 119 mean luminance. The directional light was missing from the
 voxel lighting. The fix is in `command_copy_buffer_to_texture`: the destination Z origin used only
 `texture_subresource.layer` and ignored `texture_offset.z` (the 3D-texture slice origin), and the
 `wgpuQueueWriteTexture` data size ignored depth (`aligned_bpr * rows_per_image`, not `* depth`). After it, the
 lighting view matches Vulkan to 0.0006, the feature delta is **7.743 vs Vulkan 7.742**, ON frames differ by 0.002,
 and the matrix is still 64/64. I did not separate which of the two edits carried the fix (they went in together);
 both are correct by the WebGPU copy rules. Lesson: a matrix delta that is *larger* than the reference is still a
-discrepancy — compare the frames, not just the number. `run_forward_plus.mjs --save-dir DIR` now keeps every
+discrepancy. Compare the frames, not just the number. `run_forward_plus.mjs --save-dir DIR` now keeps every
 captured frame for exactly that comparison against `--fp-matrix` output.
 
 ### 2.12 Delete dead `_depth_alias` code; the missing reverse fallback `CLOSED 2026-10-14`
@@ -1330,33 +1330,33 @@ inherent property of asynchronous readback in single-threaded wasm, now stated i
 backend where every readback's first result is a zero-filled shadow by design, warning about it made
 a correct export look broken.
 
-### 2.14 Base-class interface audit, and a live sweep `OPEN` — audit done; first project swept clean 2026-10-15
+### 2.14 Base-class interface audit, and a live sweep `OPEN`: audit done; first project swept clean 2026-10-15
 
-- **Interface audit** (old Task 10.2) — **done 2026-10-14, baseline `9973b23ec7`.** 187 virtuals
+- **Interface audit** (old Task 10.2): **done 2026-10-14, baseline `9973b23ec7`.** 187 virtuals
   across the three base headers; **every pure virtual is overridden** (0 gaps). 24 non-pure virtuals
   fall through to a base default, which breaks down as:
-  - **12 `RenderingShaderContainer` extra-data hooks** — the WebGPU container overrides the five it
+  - **12 `RenderingShaderContainer` extra-data hooks**: the WebGPU container overrides the five it
     needs (header and footer extra data, `_from_bytes_begin`) and genuinely does not use the
     per-shader / per-binding / per-specialization ones. Correct as is.
-  - **2 compute-pass hooks** — `command_begin_compute_pass()` / `command_end_compute_pass()`. The
+  - **2 compute-pass hooks**: `command_begin_compute_pass()` / `command_end_compute_pass()`. The
     render graph brackets *every* compute list with these (`rendering_device_graph.cpp:1180`), Metal
     overrides both, and this driver overrides neither. **That is §2.28**, and it is not cosmetic.
   - **8 `RenderingContextDriver` memory-reporting methods** (`get_device_total_memory`,
-    `get_driver_allocation_count`, `get_tracked_object_type_count`, …) — unimplemented, so the
+    `get_driver_allocation_count`, `get_tracked_object_type_count`, …): unimplemented, so the
     editor's memory profiler reads zeros for a web export. A real gap, but a reporting-only one;
     WebGPU exposes no allocation accounting to implement it from.
-  - **`get_driver_workarounds()`** — the default is right. Its one flag, `avoid_compute_after_draw`,
+  - **`get_driver_workarounds()`**: the default is right. Its one flag, `avoid_compute_after_draw`,
     exists for an Adreno 6xx driver bug that Vulkan detects by driver version; a browser exposes
     neither vendor nor driver version, and whether the browser works around it on such a device is a
     §2.9 question.
-  - `API_TRAIT_*`: 27 values, 23 with both a base default and a WebGPU case — the same 23, so no trait
+  - `API_TRAIT_*`: 27 values, 23 with both a base default and a WebGPU case. The same 23, so no trait
     WebGPU relies on is missing its non-WebGPU default. The four without a base default
     (`API_TRAIT_ACCELERATION_STRUCTURE_INSTANCE_SIZE`, `API_TRAIT_SHADER_GROUP_*`) are upstream's
     raytracing traits, reachable only from raytracing paths this driver never enters. No stale cases
     for removed traits.
 - **Live sweep** (old Task 10.4): every fixture tier only covers what it was written to cover. The
-  deepest bugs in this project's history — SDFGI, FSR1/2, the `threads=yes` crashes, the baking
-  crashes — all came from running a real project, not from fixtures. Use
+  deepest bugs in this project's history (SDFGI, FSR1/2, the `threads=yes` crashes, the baking
+  crashes) all came from running a real project, not from fixtures. Use
   `webgpu_tests/screenshot_comparison/LIVE_REPRO_METHODOLOGY.md`.
 
 **Live sweep, first project, 2026-10-15.** The user's real `cameraSim` project (Forward+ on web, DOF, 3-point lighting rig,
@@ -1387,35 +1387,35 @@ the open question above.
 
 `RenderingDeviceGraph::_run_render_commands()` brackets every compute list with
 `driver->command_begin_compute_pass()` and `command_end_compute_pass()` (`rendering_device_graph.cpp:1180`).
-The base implementations are empty, Metal overrides both, and this driver overrides **neither** — it
+The base implementations are empty, Metal overrides both, and this driver overrides **neither**: it
 instead creates a `WGPUComputePassEncoder` lazily inside `command_bind_compute_pipeline()` when none
 is active, and never ends one explicitly. The pass therefore survives until something else happens to
 end it (a render pass beginning, or the command buffer ending), so *consecutive* compute lists share
-one encoder — and with it one WebGPU synchronization scope.
+one encoder, and with it one WebGPU synchronisation scope.
 
 That is the condition `split_compute_pass_if_conflicting()` exists to detect and repair after the
 fact: it tracks every dual-capable texture bound in the current pass and, on a conflict, ends the
 pass, begins a new one, re-binds the pipeline, the gap groups and all four bind groups. The FSR1/FSR2
-EASU-write-then-RCAS-sample ping-pong is the case it was written for. Honoring the two hooks would
-make each Godot compute list its own pass, which is a fresh synchronization scope by construction —
+EASU-write-then-RCAS-sample ping-pong is the case it was written for. Honouring the two hooks would
+make each Godot compute list its own pass, which is a fresh synchronisation scope by construction:
 preventing that class rather than repairing it, and letting the per-bind texture bookkeeping go.
 
 **Fixed:** the driver now overrides `command_end_compute_pass()` (ends the active compute encoder); the begin stays lazy in `command_bind_compute_pipeline()`. `split_compute_pass_if_conflicting` is kept as a backstop for dispatches within one list. Forward+ matrix 64/64 on a real GPU afterwards. Not yet done: removing the per-bind texture bookkeeping, and checking `current_pipeline` sharing.
 
-Original analysis — worth doing, but not blind: it changes the hottest compute path and the features it affects (FSR1,
+Original analysis: worth doing, but not blind: it changes the hottest compute path and the features it affects (FSR1,
 FSR2, SDFGI, SSAO/SSIL, volumetric fog) are exactly what the Forward+ matrix covers, so it wants a
 real GPU for the before/after. Check while there whether `render_state.current_pipeline` being shared
 between render and compute still reads correctly once passes are explicitly bracketed.
 
-### 2.29 Make the baked export a real test tier `DONE 2026-10-15` — Forward+ matrix, scene-smoketest and WebRTC legs landed; deltas re-baselined *(from §2.16 gap 7 and §2.27)*
+### 2.29 Make the baked export a real test tier `DONE 2026-10-15`: Forward+ matrix, scene-smoketest and WebRTC legs landed; deltas re-baselined *(from §2.16 gap 7 and §2.27)*
 
 Every export helper in the suite passes `--headless`, which skips the export-time shader baker, so every
 tier runs the unbaked path (`baked: 0, translated: 355`) while the configuration that ships is
-`baked: 599, translated: 0` — a different container reader, load profile and failure surface. Baked exports
+`baked: 599, translated: 0`: a different container reader, load profile and failure surface. Baked exports
 have been run by hand twice (Forward+ matrix 64/64, §2.27; platformer load profile) and never by CI.
 
 `SMOKETEST_BAKE=1` on `run_scenes.mjs` (2026-10-14) already exports under `xvfb-run` without `--headless`.
-**Landed:** `BAKE=1 ./export.sh` (forward_plus) → `export_baked/` via `xvfb-run` (29 s here; SKIP/exit 2 without xvfb-run); `run_forward_plus.mjs --baked` asserts `baked > 0`, `translated <= 80` and no cache-mismatch warning (verified red against an unbaked export: `baked: 0, translated: 200`), 64/64 on real GPU with `baked: 415, translated: 33`; `local_ci.sh --bake` runs both (opt-in). **Smoketest leg landed too:** `SMOKETEST_EXPORTS_DIR` + `run_scenes.mjs --baked` (asserts `baked > 0` and no mismatch warning per scene; gl_compatibility projects are exempt — the baker only bakes the project's own renderer, so the four 2D/GUI demos export with nothing baked). `local_ci.sh --bake` re-exports to `exports_baked/` (6.6 min here) and runs it: 21/21 on the real GPU. Still open: the WebRTC fixture leg, and re-baselining deltas (item 4).
+**Landed:** `BAKE=1 ./export.sh` (forward_plus) → `export_baked/` via `xvfb-run` (29 s here; SKIP/exit 2 without xvfb-run); `run_forward_plus.mjs --baked` asserts `baked > 0`, `translated <= 80` and no cache-mismatch warning (verified red against an unbaked export: `baked: 0, translated: 200`), 64/64 on real GPU with `baked: 415, translated: 33`; `local_ci.sh --bake` runs both (opt-in). **Smoketest leg landed too:** `SMOKETEST_EXPORTS_DIR` + `run_scenes.mjs --baked` (asserts `baked > 0` and no mismatch warning per scene; gl_compatibility projects are exempt: the baker only bakes the project's own renderer, so the four 2D/GUI demos export with nothing baked). `local_ci.sh --bake` re-exports to `exports_baked/` (6.6 min here) and runs it: 21/21 on the real GPU. Still open: the WebRTC fixture leg, and re-baselining deltas (item 4).
 
 Original plan:
 
@@ -1437,10 +1437,10 @@ a mismatched version hash) turns a tier red.
 
 **Delta re-baseline done 2026-10-15 (item 4).** Matrix 64/64 both ways on the real GPU. Of 64 deltas, 61 agree within 3% baked vs unbaked; `taa` (0.46-0.60) and `particle_attractor` (10.1-11.1) differ by more than 5% but vary just as much run to run within the *same* export (3 runs each), so that is noise, not bake. **One real oddity:** `ambient_light` is bimodal on the *unbaked* export (114.16 in 2 of 3 runs, 37.73 in the third) and steady at 37.73 on the baked one (3/3 plus the full run). Both clear `minDelta 12.6`. The `Environment` sky-radiance ambient baseline is plausibly still settling when the "off" frame is captured, so the slower unbaked start changes which state it lands on; not chased. If a matrix run ever fails `ambient_light`, look at the settle window first. §2.29 is otherwise complete.
 
-### 2.15 `generate_lods()` returns zero LODs on web `CLOSED 2026-10-15` — not a LOD bug; it is §2.13's synchronous readback *(old Task 17.1, bug 3)*
+### 2.15 `generate_lods()` returns zero LODs on web `CLOSED 2026-10-15`, not a LOD bug; it is §2.13's synchronous readback *(old Task 17.1, bug 3)*
 
 Re-tested with a scratch project run natively and in a web export (system Chrome, real GPU). `ImporterMesh.generate_lods()`
-on **CPU-built arrays** gives **4 LODs on both** native and web — the function is fine, and meshoptimizer is linked
+on **CPU-built arrays** gives **4 LODs on both** native and web: the function is fine, and meshoptimizer is linked
 into the web template. The old "0 on web, 9 native" came from feeding it `SphereMesh.get_mesh_arrays()`, which reads the
 vertex buffer back from the GPU: on WebGPU that synchronous readback returns **zeros** (the §2.13 warning "a buffer
 readback completed with no mapped data available yet, so it returned zeros"), so every vertex is (0,0,0), the merge
@@ -1452,45 +1452,45 @@ zeros on web. Meshes made from CPU arrays (importer, `ImporterMesh`, `ArrayMesh.
 using the same arrays) are unaffected. Making `mesh_surface_get_arrays` work would need a CPU shadow of surface data
 (a design decision, not a one-liner); leaving it documented.
 
-### 2.16 Test-suite gaps `OPEN` — gaps 5 and 7 closed, gap 4 partly (perf_guard)
+### 2.16 Test-suite gaps `OPEN`: gaps 5 and 7 closed, gap 4 partly (perf_guard)
 
 Six named gaps, each roughly a session, in rough value order:
 
-1. **Named regression corpus** — no `regressions/` directory exists. Collect the SPIR-V inputs behind
+1. **Named regression corpus**: no `regressions/` directory exists. Collect the SPIR-V inputs behind
    the bugs this project already fixed (`webgpu_tests/shader_corpus` is the natural home) with
    expected outcomes, so none can silently come back.
-2. **Error-path tests** — nothing covers device-lost and recovery, OOM, invalid API use, context loss.
-3. **Async readback tests** — nothing covers viewport capture correctness, GPU→CPU readback callbacks,
+2. **Error-path tests**: nothing covers device-lost and recovery, OOM, invalid API use, context loss.
+3. **Async readback tests**: nothing covers viewport capture correctness, GPU→CPU readback callbacks,
    or fence correctness under rapid submit cycles.
-4. **Performance benchmarks in CI** — `PARTLY CLOSED 2026-10-15`: `perf_guard/run_perf_guard.mjs` asserts per-frame
+4. **Performance benchmarks in CI**: `PARTLY CLOSED 2026-10-15`: `perf_guard/run_perf_guard.mjs` asserts per-frame
    ceilings on WebGPU command encoders, submits, `writeBuffer` calls and bytes for four scenes (found measuring §2.17; the
    numbers are adapter-independent so it runs under swiftshader too, `PERF_GUARD_SCALE=0.1` proves it can go red, wired
    into `local_ci.sh`). Frame time itself, shader-compile throughput and texture upload are still unguarded.
-5. **WGSL determinism check** — `CLOSED 2026-10-14`: `wgsl_cache/test_determinism.sh` (in `local_ci.sh`) runs the precompiler twice with different `PYTHONHASHSEED`s and compares the headers byte for byte (1,806,893 B, identical, and identical to the build's own header) and requires 0 glsl/tint failures. Found on the way: `thirdparty/...` includes resolved against the **cwd**, so running `wgsl_precompile.py` from another directory silently dropped the FSR shaders (header 1.53 MB) and still exited 0; includes now resolve against the repo root. Original text: nothing proves `wgsl_precompile.py`'s output is byte-for-byte
+5. **WGSL determinism check**: `CLOSED 2026-10-14`: `wgsl_cache/test_determinism.sh` (in `local_ci.sh`) runs the precompiler twice with different `PYTHONHASHSEED`s and compares the headers byte for byte (1,806,893 B, identical, and identical to the build's own header) and requires 0 glsl/tint failures. Found on the way: `thirdparty/...` includes resolved against the **cwd**, so running `wgsl_precompile.py` from another directory silently dropped the FSR shaders (header 1.53 MB) and still exited 0; includes now resolve against the repo root. Original text: nothing proves `wgsl_precompile.py`'s output is byte-for-byte
    reproducible across runs, which now matters twice over since `tint_convert_cli --batch` is also
    driven from the editor's export-time baker with its own fork/mutex concerns.
-6. **Safari CI automation** — needs a macOS runner; see §2.8.
+6. **Safari CI automation**: needs a macOS runner; see §2.8.
 7. **No tier ever loads a baked export.** Every export helper in the suite passes `--headless`
    (`scene_smoketest/run_scenes.mjs:350`, `forward_plus/export.sh`), and `--headless` skips the
-   export-time shader baker — confirmed 2026-10-14: the same project exports to a 1.09 MB pck headless
+   export-time shader baker: confirmed 2026-10-14: the same project exports to a 1.09 MB pck headless
    and a 150.8 MB one under `xvfb-run`. So every tier runs `translated: 355, baked: 0` while the
    configuration that ships is `baked: 599, translated: 0`, which is a different code path through the
    container reader, a different load profile, and where §2.27 lives. **Done once by hand 2026-10-14**
-   — a baked export of the Forward+ fixture passes 64/64 with deltas matching the unbaked run (§2.27)
-   — so what is left is making it a tier rather than a manual run: `export.sh` should bake when
+   (a baked export of the Forward+ fixture passes 64/64 with deltas matching the unbaked run (§2.27))
+so what is left is making it a tier rather than a manual run: `export.sh` should bake when
    `xvfb-run` is available and say so when it is not, which also needs the matrix re-baselined under
    it (it was, by that run).
 
-### 2.17 Forward+ benchmark leg and the README's numbers `DONE 2026-10-15` — measured capped and uncapped; post-fx gap fixed *(old Task 9.16)*
+### 2.17 Forward+ benchmark leg and the README's numbers `DONE 2026-10-15`: measured capped and uncapped; post-fx gap fixed *(old Task 9.16)*
 
 **Superseded 2026-10-26 as the source of the README's numbers** by the load-ramp benchmark (`benchmark/run_ramp.sh`,
 `webgpu_tests/README.md` §11, first results at the end of §2.30): it reports how much content each leg carries at 20 fps,
 so the display cap that flattened every web column below no longer hides the difference. The README's table is generated
 from it (`readme_perf_table.py`). The matrix below is kept as measured; its WebGL column was display-capped throughout.
 
-**Done 2026-10-15.** `benchmark/run_matrix.sh` runs the 7 README scenes on four legs — native Vulkan Forward+,
+**Done 2026-10-15.** `benchmark/run_matrix.sh` runs the 7 README scenes on four legs (native Vulkan Forward+,
 WebGL (official 4.7.1 editor + 4.7.2 template; a 4.8 pck will not load in a 4.7 template), WebGPU/Forward Mobile and
-WebGPU/Forward+ (`BENCH_RENDERER`, confirmed from the console banner) — and writes `benchmark/results/matrix.tsv`
+WebGPU/Forward+ (`BENCH_RENDERER`, confirmed from the console banner)) and writes `benchmark/results/matrix.tsv`
 plus per-run logs. `run_benchmark.sh` gained `BENCH_RENDERER`, `BENCH_AUTOQUIT`, `GODOT_WEBGL_BASELINE_EDITOR`, and
 launches system Chrome with the standard flags. 28 runs, 22 m 43 s, real GPU (RTX 4080 SUPER, 165 Hz display).
 
@@ -1505,7 +1505,7 @@ launches system Chrome with the standard flags. 28 runs, 22 m 43 s, real GPU (RT
 | g shadows | 2701 | 165 | 165 | 165 |
 
 **What it says.** Every web leg is capped by the display (rAF), so on this hardware the web numbers do *not* separate
-the renderers, and the inherited README "4-5x faster than WebGL" claims (Mac Studio, 2025) are not reproduced here —
+the renderers, and the inherited README "4-5x faster than WebGL" claims (Mac Studio, 2025) are not reproduced here:
 the scenes are too light for a 4080. Native Vulkan is uncapped on c/e/g (vsync off in those projects), which is why it
 shows 2500+. **The one real signal was `scene_f_postfx` (fixed later the same day, see below): WebGPU was ~45% slower than WebGL and native (96 / 91 vs 165)**,
 with `draw_calls` 100 (Mobile) / 263 (Forward+) against 262 for WebGL. That is a genuine WebGPU post-processing cost
@@ -1514,11 +1514,11 @@ for a perf win. `cpu_avg` reads 0 on web (render-time measurement is disabled th
 
 **Post-fx gap closed 2026-10-15: `scene_f_postfx` WebGPU 91 -> 165 fps (display cap).** The main thread was 99% busy under
 WebGPU (WebGL 42%), so it was CPU-bound; wrapping every WebGPU call showed 8.2 of ~10 ms/frame inside the API:
-(1) **`createCommandEncoder` x80 + `submit` x80 per frame, 3.7 ms** — `command_begin_render_pass` finished, submitted and
+(1) **`createCommandEncoder` x80 + `submit` x80 per frame, 3.7 ms**: `command_begin_render_pass` finished, submitted and
 re-created the encoder before every pass whose attachment also had TextureBinding usage ("proactive encoder isolation"),
 i.e. nearly every offscreen pass. Removed (91 -> 123 fps; the Forward+ matrix, scene smoketest, resource lifecycle,
 screenshot comparison, font/fog visual, spec-constant and WebRTC tiers all stay green). (2) **`writeBuffer` x14 of 704 KB
-per frame, 4.6 ms** — the scene instance buffer is a dynamic-persistent buffer filled through `map_raw_for_upload` and then
+per frame, 4.6 ms**: the scene instance buffer is a dynamic-persistent buffer filled through `map_raw_for_upload` and then
 flushed whole, so the full per-frame slice went to the queue though only a few KB of instances were written. New
 `RDD::buffer_flush_range()` / `RenderingDevice::buffer_flush_range()` (default = the old full flush, so no other driver
 changes) used by `_fill_instance_data` / `_render_shadow_process` in Forward+ and Mobile with the bytes actually filled
@@ -1548,7 +1548,7 @@ no WebGPU-vs-WebGL ratio can be read from it; the README's inherited "4-5x" clai
 WebGPU runs at roughly 25-50% of native Vulkan on these scenes. **Forward+ is within 3-10% of Mobile on six scenes; the
 earlier "Forward+ slower on particles/instances/shadows" was noise.** The one real gap is post-fx (414 vs 583).
 
-**Profile of the Forward+ vs Mobile gaps (2026-10-15)** — tools: `perf_guard/api_profile.mjs` (main-thread busy %, calls/frame
+**Profile of the Forward+ vs Mobile gaps (2026-10-15)**: tools: `perf_guard/api_profile.mjs` (main-thread busy %, calls/frame
 and ms/frame inside every GPU* method, `--writes` detail) and `perf_guard/cpu_steady.mjs` (steady-state wasm CPU profile by
 function; needs a `debug_symbols=yes` template, 184 MB zip, 4 min build). Both scenes are CPU-bound on the main thread
 (99-100% busy). Method note: a call that looks expensive (a 44 KB `writeBuffer` at 300 us) is usually the main thread
@@ -1562,10 +1562,10 @@ function; needs a `debug_symbols=yes` template, 184 MB zip, 4 min build). Both s
    is what is left, and native Vulkan runs this scene at 866, so it is heavy everywhere.
  - **Shadows** (Mobile 1.13 -> Forward+ 1.34 ms/frame): Forward+ made 516 draws, 12 passes and **517 push-constant writes** for 518
    draws, where Mobile (169 draws, 96 writes) already used the `firstInstance` path (`API_TRAIT_FIRST_INSTANCE_INDEX`). The
-   Forward+ shader already adds `gl_InstanceIndex` to `draw_call.instance_index`, so the same optimization ports directly:
+   Forward+ shader already adds `gl_InstanceIndex` to `draw_call.instance_index`, so the same optimisation ports directly:
    `RenderForwardClustered::_render_list_template` now sends a single non-multimesh instance's index as `firstInstance` and
    re-sends the push constant only when something else changes. **Heavy scene: push-constant writes 3608 -> 106 per frame**
-   (same 3549 draws), 155 fps; shadows +11%, post-fx +12%. Correctness: the heavy scene renders correctly (per-object colors
+   (same 3549 draws), 155 fps; shadows +11%, post-fx +12%. Correctness: the heavy scene renders correctly (per-object colours
    and shadows), the Forward+ matrix is 64/64 with 60 of 64 deltas within 3% of before (the rest are the known noisy ones),
    smoketest 21/21, perf guard green. The gap is now 851 vs 883 (4%), i.e. closed.
  - Two non-gaps found on the way: a 1.8 ms/frame floor of `submit` + `createView` (browser side) in every scene, and
@@ -1575,7 +1575,7 @@ function; needs a `debug_symbols=yes` template, 184 MB zip, 4 min build). Both s
 build): 176 fps, 5.69 ms/frame, 100% main-thread busy, 2.2 ms inside WebGPU calls, of which the per-draw calls are
 `setVertexBuffer` x3371 (0.57 ms), `drawIndexed` x3547 (0.47), `setIndexBuffer` x2018 (0.35), `setBindGroup` x1161 (0.23); engine wasm self time
 is small (culling 0.29, graph 0.15, `draw_list_draw` 0.13, instance fill 0.09). `submit` self time 1.4 ms is mostly waiting on the GPU process.
- - **Option 1 (fewer draws) — landed: 3549 -> 1109 draws/frame, 176 -> ~207 fps (+18%), frame 5.69 -> 4.8 ms.** The shadow lists were
+ - **Option 1 (fewer draws): landed: 3549 -> 1109 draws/frame, 176 -> ~207 fps (+18%), frame 5.69 -> 4.8 ms.** The shadow lists were
    sorted by the *main* material key (priority, shader, material, then mesh), so two meshes with the same shadow variant but
    different materials never sat next to each other and could not merge. Forward+ now sorts shadow lists by the **shadow variant**
    (shadow shader, shadow material set, mesh surface, LOD, double-sided flag; `SortByShadowVariant`) and uses the same key for the
@@ -1587,14 +1587,14 @@ is small (culling 0.29, graph 0.15, `draw_list_draw` 0.13, instance fill 0.09). 
    per element (~600 here); batching it needs a separate depth ordering. The colour pass is per material by nature. Remaining
    per-draw cost is `setVertexBuffer` x2098: draws alternate between two vertex arrays in material order, so the redundancy
    filter cannot skip them.
- - **Option 2 (`-O2` for the engine) — no gain, rejected.** `optimize=speed` (global `-O2`) on the same scene: 206-209 fps vs
+ - **Option 2 (`-O2` for the engine). No gain, rejected.** `optimize=speed` (global `-O2`) on the same scene: 206-209 fps vs
  209-210 with the default `-Os`, and the wasm grows 42.7 -> 53.8 MB (+26%). The time is in the JS/browser call path, not engine
  wasm, so do not spend download size on it.
  - Still the largest lever for draw-heavy scenes: cutting the remaining per-draw calls (depth pre-pass batching, a mesh-first depth
- order), then the marshaling path (`bigintToI53Checked`, `getJsObject`, `wasm-to-js`, ~0.5 ms/frame here), then threading (§2.5).
+ order), then the marshalling path (`bigintToI53Checked`, `getJsObject`, `wasm-to-js`, ~0.5 ms/frame here), then threading (§2.5).
 
 **Depth pre-pass batching and the `setVertexBuffer` idea (2026-10-15).**
- - **Depth pre-pass batching — tried, measured, reverted (not worth it).** Premise: the plain depth pre-pass draws each element's *shadow
+ - **Depth pre-pass batching: tried, measured, reverted (not worth it).** Premise: the plain depth pre-pass draws each element's *shadow
    variant*, so the shadow-variant sort/repeat that batched the shadow lists (above) should batch it too. Two catches. (1) Only the
    *plain* `PASS_MODE_DEPTH` uses the shadow variant; any scene with SSAO, SSIL, SSR, SDFGI, VoxelGI or a normal-buffer user (the heavy
    scene has SSAO + SSIL + SDFGI) runs `DEPTH_NORMAL_ROUGHNESS`, which draws each material's own shader and cannot be merged by
@@ -1602,7 +1602,7 @@ is small (culling 0.29, graph 0.15, `draw_list_draw` 0.13, instance fill 0.09). 
    (a new `RENDER_LIST_DEPTH` with a copied, sorted element list and a second fill). Prototype on `scene_j_forward_plus_depth` (the
    heavy scene without SSAO/SSIL/SDFGI): draws 1055 -> 546, fps 603 -> 622 (+3%, three runs each, +-1.5% noise). The saved calls are
    largely paid back by the extra copy, sort and instance fill, so the change was **reverted**; the J scene stays as a benchmark.
- - **`setVertexBuffer` — the driver already skips per-slot redundant binds** (and redundant index-buffer binds), so the 2098
+ - **`setVertexBuffer`: the driver already skips per-slot redundant binds** (and redundant index-buffer binds), so the 2098
    calls/frame were real changes: draws alternate between two meshes because the opaque list is ordered priority -> shader ->
    material -> mesh, and every mesh has its own material. **Fix: order by mesh before material on WebGPU**
    (`RenderList::SortByKeyGeometryFirst`: priority, shader, geometry, surface, material, then the low bits; chosen when
@@ -1615,9 +1615,9 @@ is small (culling 0.29, graph 0.15, `draw_list_draw` 0.13, instance fill 0.09). 
    none showed up in any tier.
  - Where the heavy scene stands (176 -> ~220 fps across the three changes today: shadow-variant batching, geometry-first order, plus
    the earlier firstInstance): remaining per-draw cost is `drawIndexed` x~550 plus `setBindGroup` x~1100 (one material set per draw, by
-   construction in a scene with unique materials) and the ~0.5 ms marshaling path; the next structural step is threading (§2.5).
+   construction in a scene with unique materials) and the ~0.5 ms marshalling path; the next structural step is threading (§2.5).
 
-### 2.30 Unbottleneck the CPU `OPEN` — started 2026-10-15 *(from §2.17's profiling; feeds §2.5)*
+### 2.30 Unbottleneck the CPU `OPEN`: started 2026-10-15 *(from §2.17's profiling; feeds §2.5)*
 
 **Why:** every WebGPU export is CPU-bound on the main thread (99-100% busy). Light scenes are API-bound (60-70% of the frame inside
 WebGPU calls); the heavy scene (3549 draws originally) is engine-bound (~65% wasm). Tools: `perf_guard/api_profile.mjs`
@@ -1630,7 +1630,7 @@ WebGPU calls); the heavy scene (3549 draws originally) is engine-bound (~65% was
 opaque list ordered mesh-before-material on WebGPU (`setVertexBuffer` 2098 -> 82/frame). Heavy scene 176 -> ~220 fps; post-fx 91 -> 165 (capped).
 **Measured and rejected:** `-O2` for the engine (0% gain, +26% wasm size); depth pre-pass batching via a separate sorted list (+3%, reverted).
 
-**2026-10-16 — the heavy scene is GPU-bound, not CPU-bound; one shader was 12x native.** Fresh non-`dev_mode` build at `17d5ee6a84`.
+**2026-10-16: the heavy scene is GPU-bound, not CPU-bound; one shader was 12x native.** Fresh non-`dev_mode` build at `17d5ee6a84`.
  - **The CPU numbers above were partly waiting.** Uncapped, the main thread spends ~1.7 ms/frame inside `getCurrentTexture`
    (0.62), `submit` (0.52-0.72) and `createView` (0.30-0.40); capped at 165 Hz those three vanish and the main thread is **47%
    busy = ~2.85 ms CPU/frame** (0.87 ms of it inside WebGPU calls). GPU timestamps (`perf_guard/gpu_time.mjs`, new) put the
@@ -1641,7 +1641,7 @@ opaque list ordered mesh-before-material on WebGPU (`setVertexBuffer` 2098 -> 82
    `--gpu-profile`: **SSIL 0.60-0.75 ms vs 0.063 native**, SDFGI integrate 0.40 + 0.08 and SDFGI direct light 0.16 (native
    SDFGI sections ~0.12 + part of the 0.19 "GI + depth pre-pass"), the colour pass 0.21 vs 0.23, shadows 0.18 + 0.08 vs ~0.17.
    Everything except SSIL and SDFGI is at native parity.
- - **SSIL — fixed.** Bisected by substituting hand-edited WGSL (`gpu_time.mjs --replace-wgsl`): not the `last_frame` sample, not
+ - **SSIL. Fixed.** Bisected by substituting hand-edited WGSL (`gpu_time.mjs --replace-wgsl`): not the `last_frame` sample, not
    the views (mips are right); the cost was the per-tap helper re-initializing a function-local `array<vec4<f32>, 32>` sample
    pattern on every call. glslang emits an `indexable` Function variable plus a whole-constant `OpStore` before every runtime
    index into a GLSL `const` array; native drivers fold it, after the round trip through Tint and Dawn NVIDIA does not. The
@@ -1660,10 +1660,10 @@ opaque list ordered mesh-before-material on WebGPU (`setVertexBuffer` 2098 -> 82
    (hashes in this file updated; the old ones are gone). The versions in the pushed commits `37a7b4359b`, `af3d57ddd1` and
    `37d974ecab` (tag `Pre-optimisations`) remain; removing those would need a rewrite of pushed history and a force-push.
 
-**2026-10-16 (later) — read-write storage textures were always split: the biggest GPU cost after SSIL.** `gpu_time.mjs --passes`
+**2026-10-16 (later): read-write storage textures were always split: the biggest GPU cost after SSIL.** `gpu_time.mjs --passes`
 now times copies too (each bracketed by two empty timestamped passes; `--rounds N` pools N windows, since SDFGI's per-frame work
 varies and one ~18-frame window was too noisy to compare). The heavy scene ran **40 `copyTextureToTexture` per frame = ~1.3 ms
-GPU**: full-texture refreshes of read-write shadows before every dispatch — SDFGI's 289x272x30 `rgba16sint` probe history 8x
+GPU**: full-texture refreshes of read-write shadows before every dispatch: SDFGI's 289x272x30 `rgba16sint` probe history 8x
 (0.46 ms), a 2312x136x8 `rgba16float` 8x (0.35), the 128^3 light/aniso cascades (0.21 + 0.15 + 0.13). Cause:
 `has_rw_storage_textures` asked the *device* for `readonly-and-readwrite-storage-textures`, which is a **WGSL language feature**
 (`navigator.gpu.wgslLanguageFeatures`), never a device feature, so it was false in every browser and every `read_write` storage
@@ -1671,7 +1671,7 @@ texture was split into write + shadow read. Probed on this Chrome/RTX 4080 with 
 r32float/uint/sint, and with `texture-formats-tier2` (already requested) exactly r8unorm/uint/sint, rgba8unorm/uint/sint,
 r16uint/sint/float, rgba16uint/sint/float, rgba32uint/sint/float. Fix: `_wgsl_format_supports_read_write()` decides the split
 **per format**; capable formats bind as real `read_write` (native semantics: reads see the dispatch's own writes, where the shadow
-showed pre-dispatch values). The old flag is left false on purpose — the read-only -> sampled conversion it gates has always run
+showed pre-dispatch values). The old flag is left false on purpose: the read-only -> sampled conversion it gates has always run
 and is relied on (comment in the header). Only `rg8unorm` (SDFGI aniso1) still needs a shadow.
 Heavy scene: **copies 40 -> 3.7/frame, `rwShadowRefreshes` 40 -> 4, GPU 2.63 -> ~1.5-1.7 ms/frame (native 1.04)**, ~235 -> 264-276
 fps uncapped (engine stats 246-260); the GPU is now ~43% of the timeline, so the scene is **CPU-bound again**. Forward+ matrix
@@ -1707,7 +1707,7 @@ shadow atlas 0.032, opaque 0.055 vs 0.024 native). heavy_i's remaining gap is SD
 MeshInstance3D, ~15 instanced draws) is engine-CPU-bound by design: ~0.8 ms of its ~11 ms frame is in WebGPU calls, and the
 native *editor* build runs it at 74 fps (web release template 92). compute_heightmap renders on demand, so it has no frame rate
 to measure. **Capped CPU (165 Hz):** heavy_i 47% busy (~2.85 ms, 0.89 in WebGPU calls), 3d platformer 21% (~1.27 ms, 0.29),
-benchmark_pbr 7% (~0.42 ms, 0.11) — so 70-77% of the main thread's work is outside WebGPU calls; attribute it with
+benchmark_pbr 7% (~0.42 ms, 0.11), so 70-77% of the main thread's work is outside WebGPU calls; attribute it with
 `cpu_steady.mjs` (needs a `debug_symbols=yes` template) before choosing a CPU fix. The light scenes' uncapped ~1 ms/frame floor
 is the browser's rAF/present cadence, not our work (benchmark_pbr needs 0.42 ms).
 
@@ -1718,8 +1718,8 @@ is the browser's rAF/present cadence, not our work (benchmark_pbr needs 0.42 ms)
 |---|---:|---:|
 | main thread busy | 1.99 ms/frame | 1.31 ms/frame |
 | engine wasm (C++) | 1.20 (60%) | 0.70 (54%) |
-| browser WebGPU methods | 0.42 (21%) — `writeBuffer` 0.17, `setBindGroup` 0.11 | 0.16 (12%) |
-| Emscripten JS glue | 0.19 (10%) — `getJsObject` 0.07, `wasm-to-js` 0.03, `bigintToI53Checked` 0.015 | 0.10 (8%) |
+| browser WebGPU methods | 0.42 (21%): `writeBuffer` 0.17, `setBindGroup` 0.11 | 0.16 (12%) |
+| Emscripten JS glue | 0.19 (10%): `getJsObject` 0.07, `wasm-to-js` 0.03, `bigintToI53Checked` 0.015 | 0.10 (8%) |
 | V8 `(program)` | 0.14 (7%) | 0.15 (11%) |
 | other JS | - | **0.15 (11%): Web Audio `setVolume` + `_syncPlaybackRate`** |
 
@@ -1727,12 +1727,12 @@ Engine wasm on heavy_i by subsystem: `RendererSceneCull` 0.30 (`_render_scene` s
 shadowed lights), `RenderForwardClustered` 0.21, `RenderingDevice` 0.15, `RenderingDeviceGraph` 0.14, our driver 0.10, sorting 0.06.
 Native's whole CPU render time for this scene is 0.33 ms, so engine wasm runs ~3.6x native here. The platformer has no hotspot
 (Jolt, animation, GDScript, rendering each 0.02-0.07).
- - **Option 3 (faster glue) — measured, not worth a toolchain patch.** The glue is already one object-table lookup plus the call
+ - **Option 3 (faster glue): measured, not worth a toolchain patch.** The glue is already one object-table lookup plus the call
    per WebGPU method. Tried in an exported `index.js`: making `WebGPU.Internals.jsObjects` a `Map` instead of the sparse array cut
    `getJsObject` 0.072 -> 0.056 but made `jsObjectInsert` 0.015 -> **0.372** ms/frame (~100 pass/command encoders are created and
    freed per frame), busy 2.05 -> 2.41 ms. Realistic ceiling of any glue patch: 0.02-0.05 ms/frame (1-2%). The only larger form
-   is batching a pass's commands into one JS call (ceiling ~0.15 ms, 7%, on heavy_i) — a driver redesign, not done.
- - **Web Audio — fixed.** The engine resends every playing sample's 6 channel gains and its pitch every frame; each assignment
+   is batching a pass's commands into one JS call (ceiling ~0.15 ms, 7%, on heavy_i): a driver redesign, not done.
+ - **Web Audio: fixed.** The engine resends every playing sample's 6 channel gains and its pitch every frame; each assignment
    to an `AudioParam.value` costs. `library_godot_audio.js` now caches the last-written gains (`SampleNodeBus._setGain`) and
    playback rate (`SampleNode._syncPlaybackRate`, reset when `_restart()` creates a new source so the old timing is kept), and
    `setVolumes` passes `subarray` views instead of copies. Platformer: **0.148 -> 0.029 ms/frame** (what is left are real changes,
@@ -1750,7 +1750,7 @@ Native's whole CPU render time for this scene is 0.33 ms, so engine wasm runs ~3
    `setPitchScale`). Usage in its header. Re-measured with it on the pre-PR platformer export: `setVolume` 0.115,
    `_syncPlaybackRate` 0.045 ms/frame self (13% of main-thread busy); with the cache on the PR's driver `setGain` 0.023 +
    `setPitchScale` 0.010. Testing it outside the repo's servers found that **PR #123996 breaks every non-isolated
-   `threads=no` export** (`SharedArrayBuffer` referenced unguarded, §3 trap 22) — fixed here in `8bd750b327`, to be
+   `threads=no` export** (`SharedArrayBuffer` referenced unguarded, §3 trap 22): fixed here in `8bd750b327`, to be
    reported upstream; all eight templates relinked with the guard.
 
 **Engine wasm CPU vs native, 2026-10-16.** Two levers measured with the capped CPU metric (`cpu_steady.mjs` busy ms/frame,
@@ -1767,11 +1767,11 @@ while the scene was GPU-bound, so it could not have shown a CPU gain. Now it is 
 **The "3.6x native" was wrong:** the native 0.33 ms is `viewport_get_measured_render_time_cpu()`, which covers only the measured
 render section. Whole main-thread CPU natively (editor binary, `/proc/<pid>/task/<pid>/stat` utime+stime over 10 s) is
 **0.66 ms/frame** (whole process 0.92) at 909 fps, against web engine wasm ~1.25 ms of a ~2.1 ms main thread. So engine wasm is
-~1.9x native's *entire* main thread (which also includes NVIDIA's user-mode driver) — an ordinary wasm-vs-native ratio, not a
+~1.9x native's *entire* main thread (which also includes NVIDIA's user-mode driver): an ordinary wasm-vs-native ratio, not a
 pathology. On web the same profiler metric reads 0.00 (it needs driver timestamps), so there is no like-for-like there.
 A per-function native comparison needs `perf`, which `kernel.perf_event_paranoid=4` blocks for a normal user
 (`sudo sysctl kernel.perf_event_paranoid=1` to allow it). What would still pay on the CPU: algorithmic work in the engine's hot
-paths (scene/light culling 0.30, Forward+ list building 0.21, RenderingDevice + graph 0.29 ms/frame on heavy_i — it would help
+paths (scene/light culling 0.30, Forward+ list building 0.21, RenderingDevice + graph 0.29 ms/frame on heavy_i: it would help
 native too), or overlapping it with game logic via threading (§2.5).
 
 **Function-by-function vs native, and the algorithmic fixes it found, 2026-10-16.** Native: `template_release debug_symbols=yes
@@ -1783,7 +1783,7 @@ disable_path_overrides=no` (release templates refuse `--path` otherwise) run on 
    `LightStorage::shadow_atlas_update_light()` returns `should_redraw` without storing the light's version when a light is due for a
    reallocation (wants another quadrant, 500 ms tolerance passed) but no slot is free. If the version changed while the light was in
    that state, it never converges and the light redraws forever. A light is still dirty from creation for the first frames, so any
-   long early frame triggers it — every web export has one (shader compilation). **Reproduced natively** with one 1.5 s
+   long early frame triggers it: every web export has one (shader compilation). **Reproduced natively** with one 1.5 s
    `OS.delay_msec()` on frame 2 or 3 (2700 redraws / 300 frames; frames 1 or 5: none). Present in `upstream/master`. Fix: store the
    version on that path too (`a87c84d4a5`; upstream-ready branch `shadow-atlas/store-version-when-realloc-fails`, applies cleanly to
    upstream). Heavy scene: **CPU 2.08-2.20 -> 1.34 ms/frame (-37%)**, engine wasm 1.29 -> 0.75, render passes 31 -> 13, GPU 1.70 -> 1.52,
@@ -1813,13 +1813,13 @@ disable_path_overrides=no` (release templates refuse `--path` otherwise) run on 
 1. ~~**Marshaling path**~~ measured 2026-10-16 (above): the glue is ~10% of CPU and a faster object table is a net loss; not worth a toolchain patch.
    emdawnwebgpu. Options: fewer calls (below), or a toolchain patch with fast paths for `setBindGroup`/`setVertexBuffer`/`drawIndexed` (same upkeep burden as `misc/emsdk_patches/`).
 2. **Remaining per-draw calls on the heavy scene**: ~550 `drawIndexed` and ~1100 `setBindGroup` (one material set per draw in a unique-material scene). Ideas: skip rebinding a
-   material/uniform set that did not change (bind-group skips are 0 here — check whether the tracker compares sets, not just slots); batch same-material runs.
+   material/uniform set that did not change (bind-group skips are 0 here: check whether the tracker compares sets, not just slots); batch same-material runs.
 3. **Normal/roughness depth pre-pass** (used with SSAO/SSIL/SSR/SDFGI) still draws per element with each material's own shader; not batchable by variant (see §2.17).
 4. **Frame-time guards** in `perf_guard` (it only guards call counts and bytes today) and an **uncapped WebGL leg** (needs another harness; Chrome's GL present path stays at ~165). The WebGL half is done 2026-10-26 by the load-ramp benchmark below; the frame-time guards are still open.
-5. ~~**Threading** — §2.5, after 1-2 are re-measured.~~ Done 2026-10-16: §2.5 closed, separate render thread is the default.
+5. ~~**Threading**: §2.5, after 1-2 are re-measured.~~ Done 2026-10-16: §2.5 closed, separate render thread is the default.
 **Not worth repeating:** engine `-O2`/`optimize=speed`; global INITIAL_MEMORY; depth-list copying; assuming a slow-looking `writeBuffer` is a copy (it is usually the main thread waiting on the GPU process).
 
-**Load-ramp benchmark, 2026-10-26 (work task 20) — the WebGL comparison item 4 asked for.** `benchmark/run_ramp.sh`
+**Load-ramp benchmark, 2026-10-26 (work task 20): the WebGL comparison item 4 asked for.** `benchmark/run_ramp.sh`
 grows one kind of content per ramp until the frame rate falls to 20 fps and reports how much it took (N), so WebGL's
 display cap stops mattering; `readme_perf_table.py --write` turns a result into the README's performance table.
 Method, legs and the fairness rules in `webgpu_tests/README.md` §11; traps 66-67. First measurement
@@ -1837,7 +1837,7 @@ its shadowed PBR spheres, but only 0.67x its full-screen fill**; against native 
    Compatibility. Draws and nodes are the cleanest WebGPU-vs-WebGL API comparison.
 4. **Firefox** draws varied 13,967 / 26,153 between runs (61%): needs 3+ runs before quoting.
 
-### 2.18 Texture compression as an export option `DONE 2026-10-20` — per-family texture packs *(old Task 39)*
+### 2.18 Texture compression as an export option `DONE 2026-10-20`: per-family texture packs *(old Task 39)*
 
 Desktop is settled: BC formats work in both browsers, BC1 equals uncompressed at RMSE 0.0006. The export
 options themselves (`vram_texture_compression/for_desktop` / `for_mobile`) were already upstream; what was
@@ -1857,10 +1857,10 @@ Not with an encrypted pack (same rule as the shader pack).
 Verified in headless Chromium with the platformer's 28 3D textures forced to VRAM compression: BC device →
 only `textures_bc` fetched, 28 `.s3tc.ctex` loaded; BC stripped from the device → only `textures_etc2_astc`,
 `.etc2.ctex` loaded natively; no compression feature at all → `textures_bc`, CPU-decompressed (bcdec), as
-before. **Still unmeasured:** Safari/iOS (§2.8) and a real Android device (§2.9) — the formats there are what the
+before. **Still unmeasured:** Safari/iOS (§2.8) and a real Android device (§2.9): the formats there are what the
 option is for.
 
-### 2.19 Interleaved-build stale object — the real fix `OPEN` — NOT REPRODUCED 2026-10-15 *(old Task 40)*
+### 2.19 Interleaved-build stale object (the real fix `OPEN`) NOT REPRODUCED 2026-10-15 *(old Task 40)*
 
 **2026-10-15:** on `webgpu-4.8` an editor build followed by a non-dlink web release build, then a dlink one, all in one tree, gave clean templates both times (`initialize_betsy_module` count 0, `register_module_types.gen.*.o` regenerated after each header change; `modules/SCsub` ends with `env.Depends(lib, env.Value(env.module_list))`). The workaround stays documented until it recurs; if it does, capture `scons --debug=explain` for the stale object before touching anything.
 
@@ -1877,18 +1877,18 @@ is available in Chrome on most desktop hardware and the driver already demonstra
 pattern (`has_rw_storage_textures` queries `device.features.has(...)` at runtime). It would halve
 bandwidth and register pressure in shaders that use it and open FSR2's FFX_HALF path. **Not a safe
 flip**: it changes which variants the engine generates, the baker's `get_target_feature_overrides()`
-has to agree, and §4.16's catalog of benign bake failures needs re-checking. Real upside on mobile.
+has to agree, and §4.16's catalogue of benign bake failures needs re-checking. Real upside on mobile.
 
 ### 2.21 Deferred emdawnwebgpu feature adoption `OPEN` *(old `emsdk-upgrade.md` Phase 5)*
 
 **Prioritized by the user 2026-10-25** (with §2.37), after an evaluation of emdawnwebgpu's alternatives found none
 better: these are capabilities emdawnwebgpu already gives us. Context from the converter swap (§2.35): SPIRV-Cross patch
 0006 already emits 16-bit norm *storage* formats where the device has them, and Firefox's naga rejects CanvasSdf's
-`r16snorm` storage texture without `STORAGE_TEXTURE_16BIT_NORM_FORMATS` (the driver remaps it, §4.14) — item 2 must keep
+`r16snorm` storage texture without `STORAGE_TEXTURE_16BIT_NORM_FORMATS` (the driver remaps it, §4.14). Item 2 must keep
 that runtime fallback. Firefox fails `sdfgi` parity with both converters (task 11, 2026-10-25); check item 1 against it.
 
 Four items deferred during the Emscripten 4.0.11 → 6.0.9 upgrade (§4.21), each independently
-landable — and each to be landed and verified *separately*, because a regression from one must never
+landable, and each to be landed and verified *separately*, because a regression from one must never
 be diagnosed alongside another's:
 
 1. **Revisit the SDFGI shareable-format workaround** now that texture views can override `usage`.
@@ -1912,10 +1912,10 @@ be diagnosed alongside another's:
 
 - **`INITIAL_MEMORY` is 32 MB with `ALLOW_MEMORY_GROWTH=1`. Measured 2026-10-15: not worth changing.** Wrapping
   `WebAssembly.Memory.prototype.grow` over a 25 s load shows 9 grows for the cameraSim project (final 169 MB) and 11 for
-  the heavy Forward+ scene (final 238 MB), costing **0.1 ms in total** — Chrome grows linear memory without copying. The
+  the heavy Forward+ scene (final 238 MB), costing **0.1 ms in total**: Chrome grows linear memory without copying. The
   `initial_memory=` SCons option already exists if a deployment still wants it; the default stays.
 - **The 45 MB side module's levers are module-level** (`module_*_enabled=no`) and transport
-  compression — `-Os` + thin LTO is already production, and `EXPORT_ALL=1` applies to the 1.3 MB
+  compression: `-Os` + thin LTO is already production, and `EXPORT_ALL=1` applies to the 1.3 MB
   *main* module, so neither is the cause. Compression is now measured: 45.3 MB → 11.9 MB gzip → 9.5 MB
   brotli, and end to end it is worth 3.5× on the whole load (§4.15). **README now says to serve compressed (2026-10-15); `webgpu_site` still does not, and none of the local servers did until
   `profile_phases.mjs --compress`. That is the cheapest load-time win available to anyone deploying
@@ -1930,42 +1930,42 @@ be diagnosed alongside another's:
 `modules/box3d_physics` is the default 3D engine and validated against Jolt and GodotPhysics3D
 (§4.6).
 
-**`precision=double` checked 2026-10-14 — it builds and it runs.** `scons platform=linuxbsd
+**`precision=double` checked 2026-10-14: it builds and it runs.** `scons platform=linuxbsd
 target=editor precision=double` links clean (`BOX3D_DOUBLE_PRECISION` reaching both the module and
 the vendored library through `SCsub:78`), all three Box3D objects compile, and the only warnings in
 the build are GCC ABI notes from Jolt, not Box3D. Behavior checked too, not just the compile: a
 headless scene dropping a sphere onto a static box settles at **y = −0.0001 under both `double` and
 single precision** (Jolt, same scene and build, settles at −0.0200), so double precision changes
-nothing observable. Fixture kept out of the repo — it is six lines of GDScript, and
+nothing observable. Fixture kept out of the repo: it is six lines of GDScript, and
 `LIVE_REPRO_METHODOLOGY.md` is the pattern for re-making it. The feature gaps are deliberate and reported at runtime
-through `Box3DDiagnostics::report_unsupported()` — soft bodies (`SoftBody3D` is inert), generic 6DOF
-joints (approximated when the locked axes allow), joint motors/springs beyond hinge motors — and
+through `Box3DDiagnostics::report_unsupported()` (soft bodies (`SoftBody3D` is inert), generic 6DOF
+joints (approximated when the locked axes allow), joint motors/springs beyond hinge motors) and
 closing any of them is open-ended work, not a task. Remember the approximations when comparing
 against another engine: cylinders are 32-sided prisms, `WorldBoundaryShape3D` is a 2000 m box, height
 maps are triangle meshes, and damping uses Box3D's formula rather than Godot's. Two-sided trimeshes
 (`backface_collision`) are no longer a gap since December 2026 (§4.114).
 
-### 2.24 Upstream contribution of the driver `OPEN` — human
+### 2.24 Upstream contribution of the driver `OPEN`: human
 
 A PR description was drafted long ago (§5) and the Rust dependency was removed specifically to make
 upstreaming possible (§4, naga→Tint). Nothing has been offered upstream. Strategic, human-owned, and
 the four-year-old proposal #6646 is still the entry point.
 
-### 2.25 Side project: Node dedicated-server backend — not started
+### 2.25 Side project: Node dedicated-server backend, not started
 
 Evaluated 2026-10-12 against `webgpu-4.8`. **Verdict: feasible and worth building, but not as "a
-geckos.io server"** — build a Node orchestrator and transport on `node-datachannel` that presents
+geckos.io server"**. Build a Node orchestrator and transport on `node-datachannel` that presents
 itself to Godot as a stock WebRTC peer (three negotiated channels, ids 1/2/3, raw payloads), keep
 authoritative match simulation in headless Godot and authoritative metagame in Node. The Godot client
-is then stock `WebRTCMultiplayerPeer` plus a GDScript signaling addon, so `@rpc` works unchanged on
-web and native. Nothing was built or run; every claim in the retired docs was labeled *verified* /
+is then stock `WebRTCMultiplayerPeer` plus a GDScript signalling addon, so `@rpc` works unchanged on
+web and native. Nothing was built or run; every claim in the retired docs was labelled *verified* /
 *documented* / *inferred*, and the inferred ones need a Phase 0 spike. The week-by-week schedule and
 the measured answer to "how much would a Node-side simulation buy me" are in git history (§5), and
 the whole thing depends on §4.20's F3 finding. Human-scoped: weeks, and a product decision first.
 
-### 2.26 Braced GDScript (`.gdb`) — DONE, see §4.33
+### 2.26 Braced GDScript (`.gdb`): DONE, see §4.33
 
-### 2.31 Forward+ gaps WebGPU itself cannot close `OPEN` — spec-limited; documented, each warns or degrades *(found by §4.29's sweep)*
+### 2.31 Forward+ gaps WebGPU itself cannot close `OPEN`: spec-limited; documented, each warns or degrades *(found by §4.29's sweep)*
 
 What is left after §4.29's sweep, every one checked against the driver and the spec rather than the old notes. None is a
 driver bug; each needs a WebGPU feature that does not exist yet or a renderer-side redesign. Listed with what happens today:
@@ -1999,11 +1999,11 @@ Follow-ups from the same sweep, none of them a known breakage:
 4. **No dedicated test for the lightmap and VoxelGI arrays.** `texture_array` exercises the expansion through a material; a
    scene with several lightmaps or VoxelGI probes would cover the engine's own arrays.
 
-### 2.32 Sample playback's remaining gaps: bus effects and streaming `OPEN` — deferred 2026-10-18 *(from §4.30)*
+### 2.32 Sample playback's remaining gaps: bus effects and streaming `OPEN`. Deferred 2026-10-18 *(from §4.30)*
 
 Web sounds default to Sample playback (`audio/general/default_playback_type.web`), which Web Audio plays outside
 `AudioServer`. After §4.30 it matches `AudioServer` on everything it does, but two things it cannot do at all:
-**bus effects** (reverb, EQ, compressor, and the analysis ones — capture, spectrum, record — get no data) and
+**bus effects** (reverb, EQ, compressor, and the analysis ones (capture, spectrum, record) get no data) and
 **streaming** (a sample is decoded whole on its first `play()`: a hitch, and the track in memory as 32-bit floats).
 `playback_type = Stream` per player is the native mixer and has neither gap. Decided 2026-10-18 to leave the defaults
 alone for now and make the gaps visible instead, so they are not reported as bugs:
@@ -2017,7 +2017,7 @@ Options when this is picked up:
 
 | approach | pros | cons |
 |---|---|---|
-| **Auto-route `Default`**: threaded exports resolve it to Stream everywhere; single-threaded ones to Stream only for players whose bus chain has effects or whose stream is long, with a bigger mix buffer on that path | exact native parity wherever it applies (every effect, capture/spectrum, streaming, generators); small change (one decision point, plus `AudioStreamPlaybackPolyphonic::play_stream`); explicit `playback_type` still wins | on single-threaded exports Stream mixes on the main thread: a long frame (shader compile, GC) underruns the 512-frame ring buffer and crackles, hence the bigger buffer, which adds latency (~85 ms at 4096 frames) to those sounds; a bus that gains effects after a sound started does not move it; a behavior change for every web game |
+| **Auto-route `Default`**: threaded exports resolve it to Stream everywhere; single-threaded ones to Stream only for players whose bus chain has effects or whose stream is long, with a bigger mix buffer on that path | exact native parity wherever it applies (every effect, capture/spectrum, streaming, generators); small change (one decision point, plus `AudioStreamPlaybackPolyphonic::play_stream`); explicit `playback_type` still wins | on single-threaded exports Stream mixes on the main thread: a long frame (shader compile, GC) underruns the 512-frame ring buffer and crackles, hence the bigger buffer, which adds latency (~85 ms at 4096 frames) to those sounds; a bus that gains effects after a sound started does not move it; a behaviour change for every web game |
 | **Web Audio effect equivalents** on the sample bus graph | never touches the main thread; keeps Sample's latency | approximate: EQ, filters, delay, amplify, panner, distortion can come close (`BiquadFilterNode`, `DelayNode`, `WaveShaperNode`); reverb (`ConvolverNode` with a generated impulse vs Godot's Freeverb), chorus, phaser, compressor, limiter would sound different; capture/spectrum/record impossible (no data path back); a large job, and each effect needs its own parity test like `run_tests.mjs` |
 | **Godot's own effect DSP in a Wasm audio worklet** (`-sAUDIO_WORKLET`) | exact effects with Sample's off-main-thread mixing | threads-only (shared memory); the effect instances would run outside `AudioServer`'s locking; the biggest job of the three |
 | **Both** auto-route and Web Audio effects | Stream parity where it is safe, approximate effects elsewhere | the cost of both |
@@ -2025,9 +2025,9 @@ Options when this is picked up:
 `webgpu_tests/web_audio/` is where any of these would be tested: `run_tests.mjs` for DSP against native ports,
 `run_e2e.mjs` and the `audio_parity` smoketest scene for the engine.
 
-### 2.33 MetaHuman importer: DNA rig, clothing, hair `DONE 2026-10-20` — rig, clothing, strands, shell, simulation; open: an M1 run, wrinkle masks
+### 2.33 MetaHuman importer: DNA rig, clothing, hair `DONE 2026-10-20`. Rig, clothing, strands, shell, simulation; open: an M1 run, wrinkle masks
 
-Import an Epic MetaHuman DCC-style export as a rigged Godot scene — body and face rig, clothing, hair — with hair either
+Import an Epic MetaHuman DCC-style export as a rigged Godot scene (body and face rig, clothing, hair) with hair either
 dynamic or baked to a mesh. **Target: 90 fps or better on an M1 MacBook and a mid-range laptop, in a WebGPU export.**
 The only sample is `~/Downloads/Ava.zip`, given to the user as an example; who or what exported it is unknown, so the
 importer must not depend on anything only that exporter writes.
@@ -2036,15 +2036,15 @@ importer must not depend on anything only that exporter writes.
 
 | part | format | numbers |
 |---|---|---|
-| head rig + meshes | `head.dna` (DNA 2.5, `MH.6`) | 8 LODs, 870 joints (840 at LOD 0, 84 at LOD 4), **0 blend shapes** — the face is joints only; up to 12 influences per vertex; 174 GUI → 263 raw controls, 545 PSDs, 82 animated-map channels, 1 RBF solver (neck correctives); 50 meshes (head, teeth, saliva, eyes, eye shell, lashes, lacrimal edge, cartilage per LOD) |
+| head rig + meshes | `head.dna` (DNA 2.5, `MH.6`) | 8 LODs, 870 joints (840 at LOD 0, 84 at LOD 4), **0 blend shapes**: the face is joints only; up to 12 influences per vertex; 174 GUI → 263 raw controls, 545 PSDs, 82 animated-map channels, 1 RBF solver (neck correctives); 50 meshes (head, teeth, saliva, eyes, eye shell, lashes, lacrimal edge, cartilage per LOD) |
 | body rig + meshes | `body.dna` (DNA 2.8, `MHB.1`) | 4 LODs, 342 joints, 176 raw controls, 72 RBF solvers + 8 twist / 8 swing setups (correctives), body LOD 0 30,455 vertices |
 | clothing | `Clothing/outfits.fbx` | one mesh skinned to the same 342-joint body skeleton, 2 used materials |
 | grooms | 4 Alembic (Ogawa) files | hair 100,498 strands / 3.86 M points from 1,280 guides; fuzz 44,550 strands; eyebrows 1,915; eyelashes 787. Guide interpolation (`groom_sim_curve_a/b`, weights, per-vertex lerp) is already in the files |
-| assembly | `CharacterAssemblyManifest.json`, `ExportPlan.json`, `Geometry/*.json` | components, materials (hair melanin/redness, fabric colors), groom physics parameters, and `visible_triangles` per mesh: `[face, p0, p1, p2]` in position indices; it drops ~13 k body triangles hidden under the clothes |
+| assembly | `CharacterAssemblyManifest.json`, `ExportPlan.json`, `Geometry/*.json` | components, materials (hair melanin/redness, fabric colours), groom physics parameters, and `visible_triangles` per mesh: `[face, p0, p1, p2]` in position indices; it drops ~13 k body triangles hidden under the clothes |
 | maps | 38 PNGs | `Head_Normal` and `Head_SRMF` are 8192², ~256 MB of VRAM each uncompressed. SRMF = specular, roughness, metallic (0), unknown A. Wrinkle color/normal deltas (CM1-3, WM1-3) are exported but **the region masks are not**, so the 82 animated-map channels cannot be applied yet |
 
 **DNA facts that cost time to establish:**
-- DNA space is Y-up, +Z front, centimeters (`coord_sys` right/up/front): the same orientation as Godot, so only ×0.01.
+- DNA space is Y-up, +Z front, centimetres (`coord_sys` right/up/front): the same orientation as Godot, so only ×0.01.
 - In quaternion mode (`rl4::Configuration::rotationType`), joint pose = translation `neutral + delta`, rotation
   `neutral * delta`, scale `neutral + delta`; `RigLogic::getJointVariableAttributeIndices(lod)` lists only the
   attributes that move at that LOD.
@@ -2054,11 +2054,11 @@ importer must not depend on anything only that exporter writes.
   body's local transforms. Merge by name and take shared joints from the body.
 - `Geometry/*.json` `faces` are the DNA faces in position indices. Body UVs sit in UDIM tile 1002 (u ≈ 1.5) and wrap.
 - Truncating to Godot's 8 influences loses on average 0.9% of a head vertex's weight (8,385 vertices are over 8),
-  17.6% at worst; at 4 influences 11% on average — unusable.
+  17.6% at worst; at 4 influences 11% on average: unusable.
 
 **RigLogic is open source:** [OpenRigLogic](https://github.com/EpicGames/openriglogic) (MIT) is the DNA reader and
 evaluator Unreal uses. Built with Emscripten 6.0.9 and timed in Node: head LOD 0 **86 µs** with SIMD (`RL_BUILD_WITH_SSE`
-+ `-msse4.2`, which emulates SSE over SIMD128 — `wasm_simd` alone does not turn on its vector paths), 327 µs scalar,
++ `-msse4.2`, which emulates SSE over SIMD128: `wasm_simd` alone does not turn on its vector paths), 327 µs scalar,
 58 µs native; body 19 µs. The rig evaluation is ~0.1 ms of a character's frame.
 
 **Licensing is not settled:** June 2025 coverage of MetaHuman 5.6 says characters may ship in other engines under the
@@ -2066,7 +2066,7 @@ Unreal Engine EULA (free below $1 M revenue, a seat license above); a 2026 blog 
 
 **Plan** (effort at Opus 5, medium):
 
-1. **Rig, meshes, materials, clothing** (1-2 weeks) — `modules/metahuman/`, `thirdparty/openriglogic/` (5.8 branch).
+1. **Rig, meshes, materials, clothing** (1-2 weeks): `modules/metahuman/`, `thirdparty/openriglogic/` (5.8 branch).
    - `.dna` scene importer: `head.dna` builds the whole character from its folder (body DNA, manifest, clothing,
      maps), `body.dna` the body alone. Without a manifest it still imports the DNA rigs and meshes.
    - One merged `Skeleton3D` with one shared `Skin`, so all LODs drive one render-server skeleton.
@@ -2079,19 +2079,19 @@ Unreal Engine EULA (free below $1 M revenue, a seat license above); a 2026 blog 
      and face GUI controls to the face rig, then writes only the variable joints. Controls are properties, so
      animation tracks can key them.
    - The DNA is stored stripped of geometry, which is already baked into the meshes.
-2. **Groom reader + baked hair** (~1 week) — a minimal Ogawa reader (the scratch probe is ~200 lines), Z-up→Y-up,
+2. **Groom reader + baked hair** (~1 week): a minimal Ogawa reader (the scratch probe is ~200 lines), Z-up→Y-up,
    strand decimation, and root binding to the head surface. Eyebrows, lashes and fuzz then skin like any mesh.
    Solid-shell bake: voxelize, mesh, simplify with meshoptimizer, bake a flow map for an anisotropic highlight.
-3. **Hair cards** (~1 week) — cluster strands into cards and bake an atlas (albedo/alpha/depth/root-tip).
+3. **Hair cards** (~1 week): cluster strands into cards and bake an atlas (albedo/alpha/depth/root-tip).
    Alpha to coverage is already wired in the driver.
-4. **Dynamic strands** (1-2 weeks) — simulate only the guides (~20 k particles, using the manifest's physics
+4. **Dynamic strands** (1-2 weeks): simulate only the guides (~20 k particles, using the manifest's physics
    parameters), and render decimated strands as camera-facing ribbons interpolated from the guides in the vertex
    shader. Either mode can also sway through generated chain bones and `SpringBoneSimulator3D`.
 
 Gaps to close or decide: wrinkle masks (not exported); a refit of the >8-influence face weights against sampled rig
 poses if truncation shows; ARKit / Live Link control mapping (not in DNA).
 
-**Phase 1 — done 2026-10-20.** `modules/metahuman/` with OpenRigLogic vendored (`thirdparty/openriglogic/`, 5.8 branch,
+**Phase 1: done 2026-10-20.** `modules/metahuman/` with OpenRigLogic vendored (`thirdparty/openriglogic/`, 5.8 branch,
 one patch: `<type_traits>` for Emscripten's libc++).
 - `.dna` scene importer (`editor/editor_scene_importer_metahuman.cpp`):
   - one `Skeleton3D` (1,185 bones for Ava) with one shared `Skin`;
@@ -2128,7 +2128,7 @@ Engine fixes found on the way, all in §3:
 - trap 46: the export cache keys on the import's `.md5`;
 - trap 47: the scene importer keeps a format importer's mesh-instance settings.
 
-**Phases 2-4 — done 2026-10-20.**
+**Phases 2-4: done 2026-10-20.**
 
 Grooms:
 - `editor/metahuman_groom.cpp` reads Unreal's groom Alembic (Ogawa only, one curves object). Godot = (x, z, y)/100
@@ -2189,16 +2189,16 @@ Measured (RTX 4080 SUPER, Chrome, 1920x1080 page, Ava at LOD 0, face, arms and h
 New §3 entries: 49 (shader define order), 50 (a projection with negative [1][1]), 51 (camera-facing geometry in a
 shadow pass), 52 (a step-size-dependent rest pose).
 
-### 2.34 Ray and path tracing on WebGPU Forward+ `MEASURED 2026-10-23` — software-only by necessity; desktop passes the gate 3–4×, the phone is 100× slower: desktop-only feature, Tier A next
+### 2.34 Ray and path tracing on WebGPU Forward+ `MEASURED 2026-10-23`: software-only by necessity; desktop passes the gate 3–4×, the phone is 100× slower: desktop-only feature, Tier A next
 
-**Design document: `webgpu_site/RAY_TRACING_DESIGN.md`** — the full design (acceleration-structure layer, traversal include, shading at a hit without bindless, lights, frame integration, denoising, platform gating, the tiers with costs and acceptance tests) and **the full path tracer, designed and saved for later consideration** (its §7: wavefront scheduler, BSDFs, NEE, Movie Maker integration, projected cost). This entry keeps the research trail, the measurements and the status.
+**Design document: `webgpu_site/RAY_TRACING_DESIGN.md`**. The full design (acceleration-structure layer, traversal include, shading at a hit without bindless, lights, frame integration, denoising, platform gating, the tiers with costs and acceptance tests) and **the full path tracer, designed and saved for later consideration** (its §7: wavefront scheduler, BSDFs, NEE, Movie Maker integration, projected cost). This entry keeps the research trail, the measurements and the status.
 
 **The constraint that shapes everything: WebGPU has no hardware ray tracing, and none is coming soon.** The spec issue
 ([gpuweb #535](https://github.com/gpuweb/gpuweb/issues/535)) sits at "Milestone 4+" with no date; the Chrome lead's position
 (Oct 2025) is that Dawn has nothing, that it cannot come through browser extensions, and that bindless resources are a
 prerequisite that is itself years out. WGSL has no `rayQuery`, no acceleration-structure binding type, no RT pipeline
 stages. So on this target "ray tracing" can only mean **compute-shader traversal of an acceleration structure we build
-ourselves, in storage buffers** — the same thing Unity's TrueTrace, WebRTX and every WebGPU path-tracer demo do. That is
+ourselves, in storage buffers**: the same thing Unity's TrueTrace, WebRTX and every WebGPU path-tracer demo do. That is
 not only a limitation: the same code runs on Metal and D3D12 (where upstream has no RT implementation either) and on
 GPUs without RT cores, so a software path is the only one that makes an RT feature available on every Godot backend.
 
@@ -2209,7 +2209,7 @@ closest-hit / any-hit / intersection stages, shader binding tables, `raytracing_
 (`SUPPORTS_RAYTRACING_PIPELINE`, `SUPPORTS_RAY_QUERY`). **Only Vulkan implements it, and no Godot renderer uses it**: a
 grep of `servers/`, `modules/` and `scene/` finds the API's only client to be `ShaderRD`'s stage plumbing. Open upstream
 items: BLAS refit/compaction missing, the ray-query flag cannot be enabled at device creation, push constants arrive as
-zeros in raygen on NVIDIA. Around it: NVIDIA's `nvidia-pt-dlss` fork (GDC 2026) replaces rasterization with full path
+zeros in raygen on NVIDIA. Around it: NVIDIA's `nvidia-pt-dlss` fork (GDC 2026) replaces rasterisation with full path
 tracing plus DLSS Ray Reconstruction, NVIDIA Vulkan only; a student project did hybrid RT reflections through an RT
 pipeline from a Forward+ depth/normal reconstruction; Calinou's assessment is that without bindless, RT shadows and AO are
 feasible in Godot and reflections/GI are not yet. **This driver** returns `false` for both feature bits and every RT entry
@@ -2219,7 +2219,7 @@ point is an `ERR_FAIL` stub (`rendering_device_driver_webgpu.cpp:3676`), which `
 
 | what | where | shape | on web? |
 |---|---|---|---|
-| lightmapper | `modules/lightmapper_rd/lm_compute.glsl` `trace_ray()` | uniform grid (`grid` texture → cluster list → clusters of `CLUSTER_SIZE` triangles with cluster AABBs), CPU-built in `_create_acceleration_structures()`; closest-hit and any-hit; hit albedo/emission from a UV2 atlas `texture2DArray` — its answer to "materials at the hit point without bindless" | **no**: editor-only module (`config.py`: `env.editor_build`), so not in the template, not in the precompile list, not in the corpus |
+| lightmapper | `modules/lightmapper_rd/lm_compute.glsl` `trace_ray()` | uniform grid (`grid` texture → cluster list → clusters of `CLUSTER_SIZE` triangles with cluster AABBs), CPU-built in `_create_acceleration_structures()`; closest-hit and any-hit; hit albedo/emission from a UV2 atlas `texture2DArray`: its answer to "materials at the hit point without bindless" | **no**: editor-only module (`config.py`: `env.editor_build`), so not in the template, not in the precompile list, not in the corpus |
 | SDFGI | `environment/gi.cpp`, `sdfgi_*.glsl` | ray-marching a signed distance field in cascades | yes, at parity (§4.29) |
 | VoxelGI | `voxel_gi*.glsl` | cone tracing a voxel octree | yes, at parity |
 | contact shadows | `_process_sscs` → `sscs_buffer` (set 1 binding 37), `min()`ed into the directional shadow term in `scene_forward_clustered.glsl:2655` | screen-space depth ray march | yes |
@@ -2228,24 +2228,24 @@ So GI by ray marching exists; what does not exist anywhere in the runtime is **t
 
 **What is feasible, in order of value per effort.** Every tier shares one acceleration-structure layer (below).
 
-- **Tier A — RT shadows and RT AO (geometry only).** Needs no material at the hit, except alpha-tested surfaces
+- **Tier A: RT shadows and RT AO (geometry only).** Needs no material at the hit, except alpha-tested surfaces
   (treat as opaque first; an alpha-mask atlas later). Integration is small: a compute pass in `_pre_opaque_render` after
   the depth prepass, which already produces depth and `normal_roughness` for SSAO/SSIL/SSR. **RT AO writes the SSAO
-  texture** (`RB_SCOPE_SSAO`/`RB_FINAL`, sampled as `ao_buffer` set 1 binding 27) — zero change to the scene shader.
+  texture** (`RB_SCOPE_SSAO`/`RB_FINAL`, sampled as `ao_buffer` set 1 binding 27): zero change to the scene shader.
   **RT directional shadows write a screen-space mask** consumed exactly where `sscs_buffer` is today (one more
   `min()` into `shadow`, or a replacement for the shadow-map lookup when the mask covers the pixel); omni/spot RT shadows
   are the same mask with a layer per light, like `sscs_index`. Soft shadows: N rays toward the light's disc with a
   temporal blue-noise sequence and the TAA/temporal reprojection the renderer already has. Value: pixel-exact contact
   without PCF/bias artifacts, no shadow-atlas passes for the lights that use it (6 passes per omni light today, §2.31
   follow-up 1).
-- **Tier B — RT reflections replacing SSR** (post-opaque, writes `RB_SCOPE_SSR`, sampled as `ssr_buffer` binding 35).
-  Needs shading at the hit: the realistic answer is a hybrid — reproject the hit into the current frame's color where it is
+- **Tier B: RT reflections replacing SSR** (post-opaque, writes `RB_SCOPE_SSR`, sampled as `ssr_buffer` binding 35).
+  Needs shading at the hit: the realistic answer is a hybrid. Reproject the hit into the current frame's colour where it is
   on screen (what SSR does), and otherwise a coarse surface cache (lightmap/UV2 atlas as the lightmapper does, or
   reflection-probe/SDFGI radiance at the hit) rather than evaluating materials. Scope: large; the cache is most of it.
-- **Tier C — path-traced GI** (1 spp ReSTIR-GI style, denoised, as an alternative to SDFGI). Research-grade: the denoiser
+- **Tier C: path-traced GI** (1 spp ReSTIR-GI style, denoised, as an alternative to SDFGI). Research-grade: the denoiser
   (SVGF or a temporal/spatial pair) is more work than the tracing. The probe decides whether even 1 spp fits.
-- **Tier D — a progressive reference path tracer** (Movie Maker / stills, no frame budget). A *generic* Godot path tracer
-  is a bindless problem — every material is its own shader, which a compute kernel cannot evaluate at a hit. The feasible
+- **Tier D: a progressive reference path tracer** (Movie Maker / stills, no frame budget). A *generic* Godot path tracer
+  is a bindless problem: every material is its own shader, which a compute kernel cannot evaluate at a hit. The feasible
   subset is StandardMaterial3D-like materials with their textures in an atlas or in texture arrays within the 48-per-stage
   budget (§2.31). Honest scope: a reference mode for standard materials, not for arbitrary shader code.
 
@@ -2264,15 +2264,15 @@ So GI by ray marching exists; what does not exist anywhere in the runtime is **t
   small ones outright.
 - **Where it lives:** a driver-agnostic `RendererRD` effect (next to `environment/gi.*` and `effects/ss_effects.*`) with a
   shared `rt_trace_inc.glsl`, so it also runs natively (and so the Forward+ parity harness can compare web against
-  native — RT features have no native Vulkan *reference* otherwise; their truth is a many-spp brute-force render of the
+  native: RT features have no native Vulkan *reference* otherwise; their truth is a many-spp brute-force render of the
   same fixture). **Rejected for now:** implementing upstream's acceleration-structure API inside the WebGPU driver and
   lowering GLSL `rayQueryEXT` to a traversal in a SPIR-V pass. It would let future upstream ray-query shaders run
-  unchanged, but Tint has no ray-query ops, so it is a DXR-fallback-layer-sized project — and upstream has no such
+  unchanged, but Tint has no ray-query ops, so it is a DXR-fallback-layer-sized project, and upstream has no such
   shaders yet. Revisit if they appear.
 - **WebGPU-specific constraints, all survivable:** no bindless → one node buffer and one triangle buffer for the whole
   scene (Chrome exposes the adapter's `maxStorageBufferBindingSize`, which `engine.js` already requests; swiftshader
   reports 1 GiB, the default is 128 MiB); 10 storage buffers per stage on Chrome; no 64-bit atomics (no LBVH Morton
-  sorts with 64-bit keys — use 32-bit or the CPU); subgroups are available (Chrome 134+) for compaction later; a
+  sorts with 64-bit keys: use 32-bit or the CPU); subgroups are available (Chrome 134+) for compaction later; a
   `array<u32, 48>` function-scope traversal stack and the data-dependent loop compile and run through Tint (probe); the
   output textures must be storage-capable formats, which the SSAO path already handles for `R8_UNORM`.
 
@@ -2283,7 +2283,7 @@ expectation for a well-written BVH2 in WGSL on the 4080 SUPER: hundreds of Mrays
 Mrays/s incoherent (software traversal is typically 4–8× behind the RT cores). Mobile (Razr 60, Adreno) will be one to two
 orders of magnitude lower, which is why any RT feature is a per-project opt-in with a quality ladder, never a default.
 
-**The probe — `webgpu_tests/raytracing_probe/` (`node run_probe.mjs`, README there).** Standalone page: deterministic
+**The probe: `webgpu_tests/raytracing_probe/` (`node run_probe.mjs`, README there).** Standalone page: deterministic
 procedural scene (ground + tessellated spheres and boxes to a requested triangle count), binned-SAH BVH2 in JavaScript,
 one WGSL compute shader with `primary` (coherent, closest hit), `shadow` (to a point light, any hit) and `bounce`
 (cosine hemisphere from each hit, closest hit) entry points, each timed over 20 dispatches with GPU timestamp queries;
@@ -2311,22 +2311,22 @@ overhead, the traversal matched brute force on every sampled ray, and the GPU wa
 asked for 300 Mrays/s incoherent for half-resolution Tier A and 600 for full resolution; the 4080 SUPER delivers **1.9–2.3
 Grays/s incoherent** and **3.7–5.3 Grays/s coherent**, so one full-resolution primary + shadow + bounce sample per pixel
 costs 1.2–1.6 ms of a 16.7 ms frame. **The phone is a different world: 19 Mrays/s incoherent, 40–45 coherent, a hundred
-times less** — one 720p bounce ray per pixel is 30 ms on its own, and even quarter-resolution AO (230 k rays) would be
+times less**. One 720p bounce ray per pixel is 30 ms on its own, and even quarter-resolution AO (230 k rays) would be
 12 ms, so no RT effect fits a mobile frame on this class of GPU. The traversal was correct on both (every sampled ray
 matched brute force), so the gap is hardware, not a translation problem. Read the desktop rows with three discounts: the scene is geometry only (no material fetch, no alpha
-test, no TLAS instance transform — expect ~1.5× for a two-level traversal); it is cache-friendly (60 MB of BVH and triangles
-sits in the AD103's 64 MB L2, a game scene with textures in flight will miss more — expect 2–3× in a real frame); and the
+test, no TLAS instance transform (expect ~1.5× for a two-level traversal); it is cache-friendly (60 MB of BVH and triangles
+sits in the AD103's 64 MB L2, a game scene with textures in flight will miss more) expect 2–3× in a real frame); and the
 guess above ("a few hundred Mrays/s incoherent") was 5–10× too pessimistic, which says the WGSL→SPIR-V→NVIDIA path adds
 no measurable penalty to a plain stack traversal. Even with every discount, **Tier A fits at full resolution on this class
 of GPU with room for several rays per pixel, and Tier C's *tracing* at 1 spp fits (the denoiser is then the cost).**
-The phone row settles the defaults: **RT is a desktop-class feature — a per-project opt-in that the engine turns off (or
+The phone row settles the defaults: **RT is a desktop-class feature. A per-project opt-in that the engine turns off (or
 falls back to SSAO/shadow maps) when the adapter is mobile-class**, which the adapter info the shell already reads
 (`arm`/`qualcomm` vendors) or a first-frame throughput check can decide at startup.
 
 **Next steps, in order:**
 1. **Measure.** **Done 2026-10-23 on both.** Desktop: the gate (≥ 300 Mrays/s incoherent for half-resolution Tier A,
    ≥ 600 for full) is passed 3–4× over. Phone (`node run_probe_phone.mjs`, which drives the device's Chrome over adb +
-   CDP): 19 Mrays/s incoherent, far under the ~100 that would have allowed a mobile mode — RT stays desktop-only.
+   CDP): 19 Mrays/s incoherent, far under the ~100 that would have allowed a mobile mode: RT stays desktop-only.
 2. **If viable, prototype Tier A engine-side**, behind a project setting (`rendering/raytracing/*`, default off): RT AO
    first (writes the SSAO texture, no scene-shader change, so the existing SSAO fixture in the Forward+ matrix exercises
    it), then directional RT shadows through the `sscs_buffer` path. BLAS at load from the CPU surface data, TLAS per frame,
@@ -2337,7 +2337,7 @@ falls back to SSAO/shadow maps) when the adapter is mobile-class**, which the ad
 Effort: Tier A prototype 2–3 weeks, of which the acceleration-structure layer is about one; Tier B another 2–3; Tier C
 open-ended; Tier D 2 weeks for the standard-material subset once the layer exists.
 
-### 2.35 SPIRV-Cross's WGSL backend instead of Tint `DONE 2026-10-25` → §4.36 — swapped; Tint deleted
+### 2.35 SPIRV-Cross's WGSL backend instead of Tint `DONE 2026-10-25` → §4.36: swapped; Tint deleted
 
 **Closed 2026-10-25.** The swap ran as tasks 00–19 on a work board (`webgpu_notes/work/`, retired with it) and ended
 with Tint deleted; results, numbers and what each task changed are in §4.36, follow-ups in §2.38–2.44. The
@@ -2361,11 +2361,11 @@ bump, not a new dependency.
 
 | | Tint (current) | spirv-cross, raw glslang SPIR-V | spirv-cross after `run_pipeline()` |
 |---|---|---|---|
-| converted | 276/276 | 195/276 — 79 "Arrays of textures and samplers are not supported", 1 subgroup op, 1 storage format | **276/276** |
-| valid in Chrome | 276/276 | 107/195 — 86 duplicate bindings (combined-sampler split at the default offset) | **275/276** |
+| converted | 276/276 | 195/276: 79 "Arrays of textures and samplers are not supported", 1 subgroup op, 1 storage format | **276/276** |
+| valid in Chrome | 276/276 | 107/195: 86 duplicate bindings (combined-sampler split at the default offset) | **275/276** |
 | bindings + kinds + override ids equal to Tint's | — | — | **276/276** |
 | WGSL bytes, all variants | 6,287,157 | — | 6,686,228 (+6%) |
-| biggest variant (Forward+ color uber, lightmap+motion+sepspec frag, 288 KB SPIR-V) | 0.43 s | — | 0.035 s |
+| biggest variant (Forward+ colour uber, lightmap+motion+sepspec frag, 288 KB SPIR-V) | 0.43 s | — | 0.035 s |
 | whole corpus, one process per module | 8.8 s | — | 1.7 s |
 
 - **It replaces Tint, not our passes.** Raw glslang output fails on exactly what `spirv_preprocess` exists for
@@ -2386,9 +2386,9 @@ bump, not a new dependency.
 - **Validation is not parity.** Nothing above renders anything. Tint's WGSL is what `run_forward_plus.mjs --parity`
   (71/71, §4.29) has been judged on.
 
-**Value, in order.** (1) A fallback when Tint aborts (`TINT_UNIMPLEMENTED` on `sewer-shift`, §4.27) — cheap, the library is
+**Value, in order.** (1) A fallback when Tint aborts (`TINT_UNIMPLEMENTED` on `sewer-shift`, §4.27): cheap, the library is
 already here. (2) A second converter in `shader_corpus`: the interface comparison catches Tint and pass regressions.
-(3) A full replacement: smaller wasm, shorter web builds, no Tint patches to carry — only behind Forward+ `--parity`
+(3) A full replacement: smaller wasm, shorter web builds, no Tint patches to carry. Only behind Forward+ `--parity`
 and a GPU-time comparison.
 
 **Decision 2026-10-25 (user): do the full swap**, patching SPIRV-Cross locally as needed (never upstreamed), until
@@ -2408,7 +2408,7 @@ there is none.
 **What exists today (checked 2026-10-25):**
 - *Performance:* the WebGPU adapter is already requested with `powerPreference: 'high-performance'`
   (`platform/web/js/engine/engine.js`, and the render thread's own adapter in `display_server_web.cpp`). Nothing else
-  is signaled. The web has no general "performance mode" API: `powerPreference` is a hint the browser may ignore (it
+  is signalled. The web has no general "performance mode" API: `powerPreference` is a hint the browser may ignore (it
   matters on dual-GPU laptops and some phones), and the Compute Pressure API only reports, it cannot request.
 - *Screen awake:* nothing. `DisplayServerWeb::screen_set_keep_on()` is an empty override and `FEATURE_KEEP_SCREEN_ON`
   is commented out in `has_feature()`, so the project setting `display/window/energy_saving/keep_screen_on` (default
@@ -2434,12 +2434,12 @@ there is none.
    to the new one, so there is one place to set it; fix the clamp bug.
 3. Performance: keep `powerPreference: 'high-performance'`, make sure every adapter request uses it (the shells in
    `misc/dist/html/`, the render thread, the editor), and document that the web offers no stronger signal. Check on the
-   Razr 60 whether Chrome's behavior differs (§2.9 recipe).
+   Razr 60 whether Chrome's behaviour differs (§2.9 recipe).
 
 **Test:** the Razr 60 over adb (keep-awake: screen does not dim past the system timeout while running; orientation:
 fullscreen locks to the export setting), desktop Chrome and Firefox (no errors where the APIs are missing or reject).
 
-### 2.37 Record each render pass in wasm memory, replay it in one JS call `OPEN` — prioritized by the user 2026-10-25
+### 2.37 Record each render pass in wasm memory, replay it in one JS call `OPEN`: prioritised by the user 2026-10-25
 
 **Why.** Every WebGPU call from the driver is a wasm→JS crossing into emdawnwebgpu's glue (one `getJsObject` table
 lookup, then the browser method). Measured 2026-10-16 (§2.30, `cpu_steady.mjs` capped, heavy_i / 3D platformer): main
@@ -2450,7 +2450,7 @@ API native Dawn shares, so the remaining lever at this layer is fewer crossings:
 (`setPipeline`, `setBindGroup`, `setVertexBuffer`, `setIndexBuffer`, `draw*`, `setViewport`, `setScissorRect`, ...) into
 a flat buffer in wasm memory and replay the whole pass from one JS function with direct references to the GPU objects.
 Ceiling on desktop heavy_i: ~0.15 ms/frame (~7% of main-thread CPU); on phones each crossing costs several times more
-(the May 2026 IPC arc measured crossings at 20–45% of mobile frame time before the per-call optimizations), so the Razr
+(the May 2026 IPC arc measured crossings at 20–45% of mobile frame time before the per-call optimisations), so the Razr
 60 is where it should pay most and where it must be measured.
 
 **Prior design.** `webgpu_notes/COMMAND_STREAM_RECORDER_PERF_OPTIM.md` (read it with
@@ -2488,7 +2488,7 @@ CLAUDE.md Testing block at it, and add it to `local_ci.sh --quick` (no GPU: Chro
 watch the first GitHub run after the swap: work/9 changed matrix keys (`wgsl-cli`), the artifact name
 (`wgsl-convert-cli`) and the cache keys of every workflow without a CI run (§4.36). Effort ~0.5 session.
 
-### 2.39 The baked Forward+ fixture still converts ~97 stages at load `OPEN` — pre-existing, every converter *(from §4.36)*
+### 2.39 The baked Forward+ fixture still converts ~97 stages at load `OPEN`: pre-existing, every converter *(from §4.36)*
 
 `run_forward_plus.mjs --baked` ends in RESULT FAIL on its bake gate (`translated <= 80`) with every converter, Tint
 before the swap included: 8 Forward+ scene-shader groups (×12 stages) and one particles stage are converted at runtime,
@@ -2509,11 +2509,11 @@ should bring the ceiling back down to the GDScript-built count plus a margin.
 In Firefox desktop (Linux, wgpu on Vulkan) `sdfgi` and `sdfgi_camera_move` are 0.277 from native Vulkan (tolerance
 0.08), with Tint-converted and SPIRV-Cross-converted exports alike; Chrome passes the same exports. The difference is
 subtle by eye. Frames: `webgpu_notes/work/results/11-firefox/sdfgi_frames/` (in git history once the board is gone).
-Some SDFGI pass behaves differently on Firefox/wgpu — bisect by swapping single modules' WGSL
+Some SDFGI pass behaves differently on Firefox/wgpu. Bisect by swapping single modules' WGSL
 (`gpu_time.mjs --replace-wgsl`, if it runs under `--browser firefox`) or by disabling SDFGI's passes one at a time, and compare with naga's
 own translation of the module. Effort ~1 session, needs the GPU and Firefox (`scene_smoketest/firefox_prefs.mjs`).
 
-### 2.41 Subsurface scattering on the Razr 60 is 11.1 from desktop Vulkan `OPEN` — pre-existing *(from §4.36, §2.9)*
+### 2.41 Subsurface scattering on the Razr 60 is 11.1 from desktop Vulkan `OPEN`: pre-existing *(from §4.36, §2.9)*
 
 fp_check's `subsurface_scattering_1` on the phone (Mali-G615, Chrome) is 11.1 mean abs diff from desktop Vulkan with
 both Tint and SPIRV-Cross, while desktop WebGPU passes; every other look matches. Not the swap. Compare with an Android
@@ -2587,7 +2587,7 @@ Effort <0.5 session once the user has answered.
 
 ### 2.48 Survey: post-processing effects Godot lacks `SURVEYED 2026-10-28` *(user request; work task 41)*
 
-**Done (work task 41):** `webgpu_notes/work/results/41-postprocess-survey/SURVEY.md` ranks nine gaps with evidence. Recommended to build: color grading on Environment (baked into one internal 3D LUT; all renderers, no new binding), screen-space light shafts, Panini projection (in the lens resample), color vision deficiency simulation/correction, then local exposure (Forward+ and web). Later: custom tonemap curve, GTAO (with §2.34's RT AO), web HDR output, micro shadows. Not gaps: contact shadows (upstream, Forward+), sharpening (§4.50), lens dirt (`glow_map`), desktop HDR output. The user's picks are the `pp-*` questions on the hand-offs page; each chosen effect becomes its own task. **Built so far:** micro shadows §4.59 (task 49), light shafts §4.64 (task 46), color grading §4.65 (task 45), Panini §4.66 (task 47), GTAO §4.68 (task 48), custom tonemap §4.70 (task 56), local exposure §4.71 (task 57). **All `pp-*` "Build it now" picks are built**; color vision (§2.48 entry 8) and web HDR output (entry 7) are "Later". custom tonemap curve and local exposure next.
+**Done (work task 41):** `webgpu_notes/work/results/41-postprocess-survey/SURVEY.md` ranks nine gaps with evidence. Recommended to build: colour grading on Environment (baked into one internal 3D LUT; all renderers, no new binding), screen-space light shafts, Panini projection (in the lens resample), colour vision deficiency simulation/correction, then local exposure (Forward+ and web). Later: custom tonemap curve, GTAO (with §2.34's RT AO), web HDR output, micro shadows. Not gaps: contact shadows (upstream, Forward+), sharpening (§4.50), lens dirt (`glow_map`), desktop HDR output. The user's picks are the `pp-*` questions on the hand-offs page; each chosen effect becomes its own task. **Built so far:** micro shadows §4.59 (task 49), light shafts §4.64 (task 46), colour grading §4.65 (task 45), Panini §4.66 (task 47), GTAO §4.68 (task 48), custom tonemap §4.70 (task 56), local exposure §4.71 (task 57). **All `pp-*` "Build it now" picks are built**; colour vision (§2.48 entry 8) and web HDR output (entry 7) are "Later". custom tonemap curve and local exposure next.
 
 Investigate which post-processing effects Godot's renderers (Forward+, Mobile, Compatibility; web included) do not
 have, the way the camera survey of 2026-10-28 found the camera attributes that became work tasks 33–38. **Exclude what
@@ -2595,7 +2595,7 @@ that batch covers** (lens optics, motion blur and rolling shutter, bokeh/blades/
 flare, veiling glare, diffusion filters, metering, auto white balance, in-camera NR and sharpening, monitoring overlays,
 grain §4.47, camera LUTs §4.48).
 
-- **Method:** compare Godot's post stack (Environment: tonemap, glow, adjustments + color correction, SSR, SSAO, SSIL,
+- **Method:** compare Godot's post stack (Environment: tonemap, glow, adjustments + colour correction, SSR, SSAO, SSIL,
   SDFGI, fog/volumetric fog; Viewport: TAA, FSR, SMAA, FXAA, debanding; Compositor effects) with Unreal's post-process
   volume, Unity HDRP/URP's volume overrides and Blender's compositor/Eevee, and check this fork's tree for each gap
   before listing it (grep, as the camera survey did).
@@ -2610,9 +2610,9 @@ grain §4.47, camera LUTs §4.48).
 
 Effort ~0.5 session for the survey; each chosen effect becomes its own task.
 
-### 2.49 Web loading screen: progress bar colors `DONE 2026-10-28` → §4.56 *(user request; work task 42)*
+### 2.49 Web loading screen: progress bar colours `DONE 2026-10-28` → §4.56 *(user request; work task 42)*
 
-When the loading bar is shown, let users pick its **border**, **background** and **fill** colors in the Web export
+When the loading bar is shown, let users pick its **border**, **background** and **fill** colours in the Web export
 options, next to the existing **Loading Screen** group (`loading_screen/<stage>/text`, `show_text`, `show_spinner`;
 `web_loading_screen_stages[]` in `platform/web/export/export_plugin.cpp`, wiki "Web Export Options → Loading screen").
 
@@ -2624,8 +2624,8 @@ options, next to the existing **Loading Screen** group (`loading_screen/<stage>/
 - Pass them to custom shells too: add them to the `$GODOT_LOADING_SCREEN` JSON (or a sibling placeholder), and keep
   custom shells that don't use them working.
 - **Add a toggle** (user, 2026-10-28): a `loading_screen/progress_bar/enabled` export option in the Web preset
-  (default on, today's behavior) that shows or hides the bar in the default shells and is passed to custom shells; the
-  three color options are visible in the export dialog only while it is ticked (`get_export_option_visibility()`).
+  (default on, today's behaviour) that shows or hides the bar in the default shells and is passed to custom shells; the
+  three colour options are visible in the export dialog only while it is ticked (`get_export_option_visibility()`).
 - Docs: the class/export docs, and the wiki's Web Export Options page (the wiki can be pushed).
 
 Effort <0.5 session.
@@ -2663,8 +2663,8 @@ originals in `webgpu_notes/work/inputs/camera-sim-2026-10-28/`. **Those task fil
   samples, §2.18/§2.27) and does as much start-up as the engine allows before the user starts it, so starting is instant.
 - **Start button** (default off, or on whenever preload is on; decide and document): a button on the loading screen that
   starts the game (and gives the page the user gesture audio/fullscreen need). Options: text, and its look: background
-  color, border color, border width, border radius, font family, font size, font color, padding; `cursor: pointer` by
-  default; slightly darker on hover and slightly darker again while pressed (derived from the background color, with
+  colour, border colour, border width, border radius, font family, font size, font colour, padding; `cursor: pointer` by
+  default; slightly darker on hover and slightly darker again while pressed (derived from the background colour, with
   overrides). Shown only while enabled (`get_export_option_visibility()`), passed to custom shells through a placeholder
   like `$GODOT_PROGRESS_BAR` (§4.56), applied in both default shells.
 - Defaults leave existing exports unchanged; accessibility (keyboard focus ring, Enter/Space, aria label); Chrome and
@@ -2673,7 +2673,7 @@ originals in `webgpu_notes/work/inputs/camera-sim-2026-10-28/`. **Those task fil
 Effort ~0.5-1 session.
 ---
 
-### 2.54 First GitHub run after the converter swap `OPEN` — needs the user's push *(from §2.38, §4.36)*
+### 2.54 First GitHub run after the converter swap `OPEN`: needs the user's push *(from §2.38, §4.36)*
 
 Work task 09 renamed CI's matrix key (`wgsl-cli`), the converter artifact (`wgsl-convert-cli`) and the cache keys of
 every workflow that builds it, and no workflow has run on GitHub since (the lead and workers never push). **For the
@@ -2714,7 +2714,7 @@ batch's shutter, motion blur and rolling shutter.
 
 Lead's sketch:
 - **Light3D property** (Light group; Light2D too if cheap): `light_flicker_frequency`, an enum Off (DC, today's
-  behavior, the default) / 50 Hz / 60 Hz / 120 Hz / Custom with a Hz value, and a modulation depth (incandescent pulses
+  behaviour, the default) / 50 Hz / 60 Hz / 120 Hz / Custom with a Hz value, and a modulation depth (incandescent pulses
   a little, magnetic-ballast fluorescent and cheap LED drivers a lot; maybe presets by lamp type).
 - **Open: what the number means.** Mains at 50 Hz makes most lamps pulse at 100 Hz (twice per cycle); a "120 Hz" option
   reads like the pulse rate under 60 Hz mains. Either label by mains frequency and derive the pulse rate, or label by
@@ -2741,7 +2741,7 @@ against the render frame time (§4.51: blur = motion per frame × exposure time 
 frame holding is a separate tick box, default off.
 
 Lead's sketch:
-- **CameraAttributes property** `frame_rate`: 0 = follow the render rate (today's behavior, the default), presets
+- **CameraAttributes property** `frame_rate`: 0 = follow the render rate (today's behaviour, the default), presets
   23.976 / 24 / 25 / 29.97 / 30 / 48 / 50 / 59.94 / 60 / 120, or any value.
 - **Exposure from it:** shutter angle → exposure time = angle / 360 / frame_rate, so motion blur matches the camera
   whatever the display rate; `CameraAttributesPhysical` with `motion_blur_use_shutter_speed` keeps taking the shutter
@@ -2772,7 +2772,7 @@ Lead's sketch:
   both classes; motion blur, rolling shutter and light flicker (§2.57) all read the exposure time from it. Keep
   `motion_blur_shutter_angle` loading (compat `_set`/`_get` onto the new property) so existing scenes keep their value.
 - **Angle → time needs a frame rate:** exposure time = angle / 360 / frame rate, the camera frame rate of §2.58 (or the
-  render rate while that is 0, today's behavior). Build after §2.58, or with it.
+  render rate while that is 0, today's behaviour). Build after §2.58, or with it.
 - **Physical: angle and shutter speed state the same thing**, linked by the frame rate (1/speed = angle / 360 / fps).
   Open: a mode (`exposure_shutter_mode`: Speed / Angle) where the chosen one drives and the other is shown read-only, or
   the angle only for motion blur while the speed keeps setting brightness. Ask the user (hand-off); default: the mode.
@@ -2815,14 +2815,14 @@ Lead's notes:
   a rectangular light with `area_size`, whose specular already has the light's real size and shape: a softbox *is* a
   rectangle. Check it on Ava's eyes with camera-sim's harness, and what its shadows do to the hair proxy (they soften by
   the area size too). Not in the Forward+ matrix: add an `area_light` arm with `--parity` whatever the outcome.
-- **If area lights do not fit** (shadow behavior, cost, no spot cone), an opt-in on omni/spot that widens only the
-  specular: Karis 2013's representative point with energy normalization (sphere/disc), or roughness widening
+- **If area lights do not fit** (shadow behaviour, cost, no spot cone), an opt-in on omni/spot that widens only the
+  specular: Karis 2013's representative point with energy normalisation (sphere/disc), or roughness widening
   α' = clamp(α + size / (2 · distance)). Either a separate `light_specular_size` property or a flag making `light_size`
   shape the specular only. Put the choice to the user (hand-off `light-specular-size`).
 - **WET roughness interaction:** once lights have size, 0.04 is right. Until then a rougher shell (0.15) gives a soft
   round catchlight but lights `eye_edge` as a white streak along the lower lid (visible in `compare.png`'s wet15 and
   wet25 rows). Don't fix the eyes by raising roughness; re-check `eye_edge` once the specular has size.
-- Evidence (copied from camera-sim's scratchpad): `webgpu_notes/work/inputs/88-light-specular-size/` — `compare.png`
+- Evidence (copied from camera-sim's scratchpad): `webgpu_notes/work/inputs/88-light-specular-size/`: `compare.png`
   (zoomed eyes: as is / wet 0.15 / wet 0.25), `compare_taa.png` (as is / TAA only / TAA + wet 0.15), `eyes.gd` (a
   SceneTree script: `DISPLAY=:0 <editor> --path /mnt/109313D2109313D2/godot-game-dev/camera-sim --rendering-driver vulkan
   --fixed-fps 60 --script eyes.gd`, env `OUT=<dir> VARIANT=default|nospec|wet15|taa|taa+wet15`; saves 12 consecutive
@@ -2853,9 +2853,9 @@ Lead's notes:
   renderers; WebGPU parity. Look hand-off: screenshots of each variant and a video of the eyes moving. Effort: area-light
   evaluation ~2 h; the omni/spot opt-in ~1 day (Forward+ and Mobile shaders, light data, docs).
 
-### 2.61 AreaLight3D shadows: no silhouette, a dotted acne-like darkening over everything lit `ANSWERED 2026-10-30` → §4.106: upstream behavior, not the fork *(found by camera-sim's task 88 evaluation, 2026-10-30; work task 89, tag camera-sim)*
+### 2.61 AreaLight3D shadows: no silhouette, a dotted acne-like darkening over everything lit `ANSWERED 2026-10-30` → §4.106: upstream behaviour, not the fork *(found by camera-sim's task 88 evaluation, 2026-10-30; work task 89, tag camera-sim)*
 
-In camera-sim's studio scene (native Vulkan, Forward+, editor of 07:53 Oct 30), an AreaLight3D (0.6 x 0.6 m, normalize
+In camera-sim's studio scene (native Vulkan, Forward+, editor of 07:53 Oct 30), an AreaLight3D (0.6 x 0.6 m, normalise
 energy on, range 10) with shadows on casts **no silhouette shadow of the subject on the backdrop** (a SpotLight3D at the
 same transform casts a clear one); instead the shadow darkens everything the light reaches (backdrop, her front, shirt)
 with a dotted, acne-like texture. Same with bias 0.01 / normal bias 0.5 and with AreaLight3D's defaults 0.1 / 1.0.
@@ -2936,12 +2936,12 @@ Method (compare like with like, Forward+ on the RTX 4080 and the Razr 60, Chrome
    new per frame with the features off (uniform uploads, CameraEffects UBO writes, metering or histogram readbacks,
    per-viewport frame-hold lookups, light flicker factors).
 3. **Per frame on the GPU**: `perf_guard/gpu_time.mjs --uncapped --passes`: passes that run although their feature
-   is off, and the scene pass itself (shader branches, larger LightData/SceneData, specialization constants that do
+   is off, and the scene pass itself (shader branches, larger LightData/SceneData, specialisation constants that do
    not fold). Shader size: WGSL of the scene shader variants then and now (`wgsl_precompiled.gen.h`), and pipeline
    count at load (startup_phases).
 4. **The ramp benchmark** (`run_ramp.sh`, README table) for the overall number: within noise of the baseline, or the
    difference explained by the sync.
-5. Anything above noise gets fixed so the off path skips it (a specialization constant or define instead of a runtime
+5. Anything above noise gets fixed so the off path skips it (a specialisation constant or define instead of a runtime
    branch, a UBO write only on change, a pass not dispatched), each with before/after numbers.
 Deliverable: a table per feature group (CPU ms, GPU ms, calls, bytes, shader size; off vs baseline), fixes, and a
 perf_guard budget that would catch a new always-on cost. Effort: ~1-2 days.
@@ -2999,7 +2999,7 @@ guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
 Left: Switch templates are not in the template manager's list yet (§2.67 is unmerged); the macOS and Windows install
 paths need a run on those systems.
 
-## 3. Traps and lessons — read before debugging
+## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
   context without HTTPS; `adb forward` to `localabstract:chrome_devtools_remote` dies with every
@@ -3007,11 +3007,11 @@ paths need a run on those systems.
   target first or two engine instances share the GPU (this produced a bogus first number); a foldable's
   `screencap -p` emits a text warning instead of a PNG unless `-d <display id>` is given; and an export
   rendering on the separate render thread shows **zero** WebGPU calls on the page with ~12% main-thread
-  busy — that is not "idle", it is the worker. See §2.9 and `webgpu_tests/perf_guard/android/README.md`.
+  busy: that is not "idle", it is the worker. See §2.9 and `webgpu_tests/perf_guard/android/README.md`.
 
 Each of these cost real time at least once. They are the reason this file exists.
 
-Numbers here are **not** stable the way §2's are — these are grouped by theme, so a new trap gets
+Numbers here are **not** stable the way §2's are: these are grouped by theme, so a new trap gets
 inserted into its group and the rest shift. If you insert one, re-check the references: `git grep -n
 "trap [0-9]"` across this file and `CLAUDE.md`.
 
@@ -3019,11 +3019,11 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 
 1. **A software adapter is not this fork's renderer.** Under headless swiftshader every pixel-based
    assertion fails identically whatever the engine drew, because nothing presents to a capturable
-   canvas: `test_font_visual.mjs` reports "glyph modulate is being dropped" — specific, plausible and
-   wrong — while a scene that *passes* the smoketest screenshots as 100% `rgb(255,255,255)`.
+   canvas: `test_font_visual.mjs` reports "glyph modulate is being dropped" (specific, plausible and
+   wrong) while a scene that *passes* the smoketest screenshots as 100% `rgb(255,255,255)`.
    **Screenshot a known-passing scene before believing any pixel result.**
 2. **CI builds with `dev_mode=yes` (`warnings=extra werror=yes`); no local command above does.** A
-   warning that is fatal in CI is invisible locally — one unused variable kept CI red for two days
+   warning that is fatal in CI is invisible locally: one unused variable kept CI red for two days
    while every local tier was green. `./webgpu_tests/local_ci.sh --dev-mode` before assuming agreement.
 3. **Another process can be holding the VRAM, and the failure looks exactly like a regression.**
    The real-GPU tiers need a few GB for SDFGI/VoxelGI 3D textures. On 2026-10-14 LM Studio held
@@ -3032,7 +3032,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
    VK_ERROR_OUT_OF_DEVICE_MEMORY` on a 768×768×64 texture. It reads as a driver regression in
    whatever was last changed; it is not. Run
    `nvidia-smi --query-compute-apps=pid,used_memory --format=csv` before believing a sudden wall of
-   validation errors. Fall back to `CI=1` (swiftshader) only for adapter-independent work — trap 1
+   validation errors. Fall back to `CI=1` (swiftshader) only for adapter-independent work: trap 1
    says why that is not a substitute.
 
    **Corollary (2026-10-14):** `local_ci.sh` on this machine needs `WEBGPU_REAL_GPU=1`, or the Chrome font
@@ -3043,7 +3043,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 
 3a. **A baked re-export needs the editor rebuilt along with the template.** The version hash is
    per build: change the driver, rebuild only the web template, export, and the run reports
-   `baked: 0, translated: 355` with no error — correct output, completely different code path. Check
+   `baked: 0, translated: 355` with no error. Correct output, completely different code path. Check
    `godotWebGPUShaderStats.baked` before reading any baked timing. Likewise `local_ci.sh`'s
    `ensure_playwright` will `npm install` the *latest* Playwright into a directory lacking `node_modules`
    (it did so in `webrtc_parity`, 1.64 vs the 1.63 browsers installed), which makes every browser in that
@@ -3053,7 +3053,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
    `360/16` repeated *exactly* through three unrelated fixes because a stale client-side cache sat
    between artifact and observation. "Identical, not merely similar" is the tell.
 5. **Build, then commit, then rebuild.** A binary built before its commit carries the *previous*
-   `GODOT_VERSION_HASH`, which is how an editor/template mismatch arises — invisible until the
+   `GODOT_VERSION_HASH`, which is how an editor/template mismatch arises: invisible until the
    version banners are compared side by side.
 6. **One sample of a nondeterministic quantity is how a finding gets written down wrong.** The WebRTC
    phase did this once; every congestion number afterwards was resampled across 3-4 runs on purpose.
@@ -3065,14 +3065,14 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 
 8. **Trace against the *preprocessed* SPIR-V, not glslang's output.** They are different modules;
    designing against the wrong one cost a full implementation. `WGSL_DEBUG_DUMP_PREPROCESSED` on `wgsl_convert_cli`.
-9. **WGSL captured from the engine is not the converter's output** — it has already been through the driver's
+9. **WGSL captured from the engine is not the converter's output**: it has already been through the driver's
    own text passes. `wgsl_convert_cli` on the same SPIR-V is (it was Tint's when this was found). Diffing the two is a two-minute check
    and it is what finally attributed the depth-promotion bug correctly.
-10. **`wgsl_convert_cli --batch` hides its own crash diagnostics** — it forks per shader and redirects
+10. **`wgsl_convert_cli --batch` hides its own crash diagnostics**: it forks per shader and redirects
    the child's output to `/dev/null` so one converter abort cannot kill the batch. Run it single-file,
    un-forked, to see the real abort.
 11. **When a new shader fails conversion**, the fix is almost always a new/extended SPIR-V
-    preprocessing pass or a SPIRV-Cross patch (`thirdparty/spirv-cross-wgsl/patches/`, never upstreamed) — not a
+    preprocessing pass or a SPIRV-Cross patch (`thirdparty/spirv-cross-wgsl/patches/`, never upstreamed), not a
     WGSL text rewrite. It was a Tint patch before §4.36.
 
 **Merges and upstream**
@@ -3088,7 +3088,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 
 13. **`library_godot_webrtc.js`'s JS fallback values are unreachable dead code**, because `get_prop`
     falls back only on `undefined` while browsers report unset channel properties as `null`, which
-    crosses into C++ as `0`. Reading that file predicts behavior badly; measure instead. Three WebRTC
+    crosses into C++ as `0`. Reading that file predicts behaviour badly; measure instead. Three WebRTC
     findings were written down wrong from exactly this.
 14. **A partial fingerprint is worse than none.** A summary of *some* fields matched byte-for-byte on
     both sides while the hashes differed, which reads as proof of sameness. When identity is the
@@ -3099,20 +3099,20 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 
 **Verification that looks sufficient and is not**
 
-16. **"Text appears" cannot catch a colour bug** — white text is indistinguishable from text whose
+16. **"Text appears" cannot catch a colour bug**: white text is indistinguishable from text whose
     modulate was dropped. Use a non-white fill or a contrasting outline. A change shipped on exactly
     this evidence and made all text white.
 17. **A log line that misdescribes a deliberate, unconditional conversion as a hardware shortfall
-    will cost someone an investigation** — it did twice, for `LumAlpha8` and then `RGB8`, from the
+    will cost someone an investigation**: it did twice, for `LumAlpha8` and then `RGB8`, from the
     same function. If the driver always does something, the message must say why.
 18. **Compile-check the disabled configuration.** `text_server_fb` is off by default here, so a change
     to it ships uncompiled without `module_text_server_fb_enabled=yes`.
 19. **Emscripten-only driver files can be compile-checked in ~2 s** by naming the object file as the
-    scons target — the name must carry the full variant suffix (e.g.
+    scons target: the name must carry the full variant suffix (e.g.
     `….wasm32.nothreads.o`). No full web build needed.
 20. **`wgsl_precompiled.gen.h` used to depend only on `wgsl_precompile.py`** (fixed 2026-10-16). A change to a
     preprocessing pass or an engine `.glsl` rebuilt the converter tool and the runtime path, but the precompiled engine
-    shaders kept the old WGSL — the header was a day old after a pass change, with nothing saying so. `drivers/webgpu/SCsub`
+    shaders kept the old WGSL: the header was a day old after a pass change, with nothing saying so. `drivers/webgpu/SCsub`
     now lists the pass sources and `servers/rendering/renderer_rd/shaders/**/*.glsl`, and since 2026-10-17 (§4.22) a
     fingerprint `Value` over every vendored converter/SPIRV-Tools/CLI source (today SPIRV-Cross and `wgsl_cli`),
     `bin/wgsl_convert_cli` itself and glslang's version, so a converter patch re-bakes on its own (since 2026-10-25
@@ -3121,35 +3121,35 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     `[WGSL Precompile] Results:` line in the build log.
 21. **The browser main thread cannot wait, and a worker must not re-schedule itself with a timer** (§2.5, 2026-10-16). A
     blocking wait on the web main thread (`CommandQueueMT::sync()`, any `push_and_sync`) is an Emscripten busy-spin that
-    counts as main-thread time — the first render-thread build was *slower* (47% busy, 1.8 ms/frame in
+    counts as main-thread time: the first render-thread build was *slower* (47% busy, 1.8 ms/frame in
     `_emscripten_get_now`). Wait with `Atomics.waitAsync` and return to the event loop instead. And on the worker,
-    `emscripten_async_call(f, 0)` is `setTimeout(0)`, which Chrome clamps to 4 ms once timers nest five deep — the render
+    `emscripten_async_call(f, 0)` is `setTimeout(0)`, which Chrome clamps to 4 ms once timers nest five deep: the render
     thread's wake latency rose to 4 ms per frame; a `MessageChannel` message yields without the clamp. Diagnose a "hang" with
     `Debugger.pause` over raw CDP on every target (page + workers): a page stuck for seconds was the main thread spinning
-    in `sync()` while the render thread translated shaders, not a deadlock — the debugger stack showed it.
+    in `sync()` while the render thread translated shaders, not a deadlock. The debugger stack showed it.
 22. **Every test server in this repo sends COOP/COEP, so a non-isolated page is never tested** (2026-10-16). The scene
     smoketest, the perf tools and the scratch profilers all serve with `Cross-Origin-Opener-Policy`/`Cross-Origin-Embedder-Policy`
     set, so `SharedArrayBuffer` always exists. A plain `python3 -m http.server` does not send them, which is how a `threads=no`
     export is usually hosted, and there `SharedArrayBuffer` is **undefined**, not just unavailable. PR #123996 (cherry-picked
     `16a69c7728`) did `HEAPF32.buffer instanceof SharedArrayBuffer` in `godot_audio_sample_register_stream`, which throws a
     `ReferenceError` on the first sample stream, the engine never leaves "Rendering first frame..." and the main thread sits
-    idle — 21/21 smoketest scenes passed around it. Guarded with `typeof SharedArrayBuffer !== 'undefined'`; when testing a
+    idle: 21/21 smoketest scenes passed around it. Guarded with `typeof SharedArrayBuffer !== 'undefined'`; when testing a
     `threads=no` export, serve it at least once without the headers.
 23. **A WebGPU-only workaround written unconditionally into shared RD code breaks every other driver** (2026-10-16).
     `blit.glsl` ended in a bare `color.a = 1.0;`, added by `f1f47af795` because Chrome composites a canvas with alpha < 1 as
     transparent even under `CompositeAlphaMode_Opaque`. That shader has four pipeline variants and only
     `BLIT_MODE_NORMAL_ALPHA` blends, so forcing alpha to 1 destroyed the blend *weight*: `main/splash.png` is 800x600 with a
     *transparent black* surround (452129 of 480000 px at `rgba(0,0,0,0)`), which then composited as an opaque black rectangle
-    over the gray clear colour on the **native editor** boot splash — for seven months, in a path no WebGPU test covers.
+    over the grey clear colour on the **native editor** boot splash. For seven months, in a path no WebGPU test covers.
     Fixed by gating the line on a `USE_ALPHA_BLEND` define given to that one variant, and keeping the swapchain opaque with
     `src_alpha = ZERO, dst_alpha = ONE` on the splash pipeline instead. `drivers/webgpu/` is compiled out of native builds,
     but `servers/rendering/` and its `*.glsl` are not: a driver quirk handled there needs a define, a variant or an
     `api_trait_get()`, never a bare statement. To check a boot splash, note the window is unpainted in an
-    `import -window root` capture — grab it by id (`xdotool search --name '^Godot$'`) and sample pixels inside vs. outside
-    the centered 800x600 rect; `application/boot_splash/minimum_display_time` holds it up long enough.
+    `import -window root` capture: grab it by id (`xdotool search --name '^Godot$'`) and sample pixels inside vs. outside
+    the centred 800x600 rect; `application/boot_splash/minimum_display_time` holds it up long enough.
 24. **Two SCons runs in one tree poison each other, and the damage outlives both** (2026-10-16). The shared
     `.sconsign5.dblite` is the known reason; the quieter one is generated headers whose content depends on the build
-    options — `modules/modules_enabled.gen.h` differs by `debug_features` (`objectdb_profiler` is debug-only). A
+    options: `modules/modules_enabled.gen.h` differs by `debug_features` (`objectdb_profiler` is debug-only). A
     release-variant timing probe interleaved with a `template_debug` build compiled
     `register_module_types.gen.web.template_release.*.o` against the debug header while sconsign recorded the release
     one; the release link then failed on `initialize_objectdb_profiler_module` and the object was "up to date" on every
@@ -3158,7 +3158,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     variants that night, see §4.22); touching the header does not help, because sconsign already holds the right
     signature for it. **Half of this is fixed since §4.25**: the option-dependent generated sources now live under
     `gen/<variant>/`, one copy per build, so no run can see another's. The shared `.sconsign5.dblite` remains, and an
-    overlap can still lose a run's recorded signatures (wasted recompiles, not wrong objects) — so still check
+    overlap can still lose a run's recorded signatures (wasted recompiles, not wrong objects), so still check
     `pgrep -ax scons` first.
 25. **The compiler's path is an implicit dependency of every object, so a build-speed knob can cost a full rebuild**
     (2026-10-17). SCons records the resolved executable (`/usr/bin/g++` vs a ccache masquerade directory's `g++`) in
@@ -3166,7 +3166,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     on recompiles all 11 `build-linux.sh` variants once, and turning it off again does too. Since §4.26 ccache is on by
     default and `--no-ccache` keeps the masquerade on `PATH` (setting `CCACHE_DISABLE=1` instead of removing it), so
     the signed path no longer depends on the flag and toggling is free; only the first default-on run pays. **Measured 2026-10-17**: 2791 of 3146 objects in one web variant, which reads as "something corrupted the
-    tree" and sends you hunting generated headers (it is not them — alternating platforms costs 30 objects before
+    tree" and sends you hunting generated headers (it is not them: alternating platforms costs 30 objects before
     §4.25 and 0 after). `ccache -s` showing a full variant's worth of calls at a 0% hit rate is the tell. Masquerading `emcc` breaks `platform/web/detect.py` (`WhereIs("emcc")` + realpath locate the sysroot and
     JS libraries), so only `em++` and the native compilers are shadowed. Related measurement trap: a 4–8 minute editor
     "link" was never the linker (ld.bfd ~6 s, mold ~2 s with `debug_symbols=no`) but a recompile contending with
@@ -3174,17 +3174,17 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 26. **"Tint is slow" was never true of the export bake: the cost was one serialized `fork()` per stage** (2026-10-17).
     `bake_wgsl_via_subprocess()` spawned `tint_convert_cli` once per shader stage behind a process-wide mutex that
     existed for fork-safety (`OS::execute()` runs engine code in the child before `exec`), so 1,447 spawns ran one
-    after another on a 24-core machine — 24 of a 27 s export at a mean of 17 ms each, while the conversion itself
+    after another on a 24-core machine: 24 of a 27 s export at a mean of 17 ms each, while the conversion itself
     was a few ms. Measure the subprocess chain (wrap the tool in a timing script, count calls) before touching the
     converter. The fix was structural (§4.23): batch the stages, spawn with `posix_spawn()`, which runs none of this
     process's code in the child and needs no lock. Related: a template that predates the separate shader pack loads
-    the game with **no** shader cache at all — no mismatch warning, just `baked: 0` and a slow start — and the
+    the game with **no** shader cache at all (no mismatch warning, just `baked: 0` and a slow start) and the
     exporter now warns about it; the same-commit rule in §1 covers it.
 27. **A red line in a web export's console says nothing about severity, and not every line is ours** (2026-10-17).
     Until `d937802c50` the web platform had no warning channel at all: `OS` wrote warnings and errors alike to
     stderr, Emscripten routed stderr through `Module.printErr`, and every shell logged that with `console.error()`,
     wasm backtrace attached. So a one-time `WARN_PRINT` about an asynchronous readback -- the documented, correct
-    behavior of this backend -- looked exactly like a crash, and a user reasonably reported it as one. Warnings now
+    behaviour of this backend -- looked exactly like a crash, and a user reasonably reported it as one. Warnings now
     go to `console.warn` through `WebLogger` (§4.28); if you are reading a console from an older build, **the colour
     is not evidence** -- match the text against the source before concluding anything. Two further lines in that
     class: an uncaught `WrongDocumentError` from `requestPointerLock()`, which was a missing `.catch()` and not a
@@ -3195,7 +3195,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     The Forward+ matrix asked only "does the frame change when the feature is toggled". SDFGI (25× off native while
     the camera moved), volumetric fog's shadows, omni cube shadows (forced to dual-paraboloid by a trait) and every
     `DEPTH_TEXTURE` read all changed the frame, so all passed. Compare against native: `run_forward_plus.mjs --parity`
-    (§4.29). And a native reference is only a reference if both sides render the same frame — native with a 4-frame
+    (§4.29). And a native reference is only a reference if both sides render the same frame: native with a 4-frame
     settle had not converged its radiance, web captures landed a frame or two late, one arm's resource changes leaked
     into the next, and `Texture2D.get_image()` returns an empty image at runtime on web. The fixture now runs both
     sides at a fixed 60 fps, settles 240 frames, freezes the captured frame (particles paused, render loop stopped
@@ -3222,18 +3222,18 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     and the engine's fallbacks apply. FSR2's conversion now runs only when the device lacks `R16_SNORM`.
 32. **Sample playback is a second mixer, and nothing listened to it** (2026-10-18). On web every
     `AudioStreamPlayer` defaults to Sample playback (`default_playback_type.web`), which skips `AudioServer`'s mixer
-    and hands the sound to Web Audio — so every rule `AudioServer::_mix_step()` applies has to be re-implemented in
+    and hands the sound to Web Audio, so every rule `AudioServer::_mix_step()` applies has to be re-implemented in
     `library_godot_audio.js`, and none of it was tested: surround gains were one channel off, ping-pong and backward
     loops played forward, a send to an earlier bus did not fall back to Master, `move_bus` used the wrong index,
-    solo honored mute, volumes stepped (clicks) instead of ramping, and `set_bus_layout()` resolved sends against
+    solo honoured mute, volumes stepped (clicks) instead of ramping, and `set_bus_layout()` resolved sends against
     freed buses. `webgpu_tests/web_audio/run_tests.mjs` now renders the driver in an `OfflineAudioContext` against
-    JS ports of the native code (§4.30). Two follow-ons: **headless native is no timing reference** — the dummy
+    JS ports of the native code (§4.30). Two follow-ons: **headless native is no timing reference** (the dummy
     driver's playback positions wander by ~100 ms run to run, so `run_e2e.mjs` checks numbers against what native
-    playback does by definition; and **a per-frame "unchanged" cache belongs on the C++ side** — caching in JS still
-    paid the string marshaling and the call (0.029 ms/frame) that a C++ compare avoids (0.002).
+    playback does by definition; and **a per-frame "unchanged" cache belongs on the C++ side**) caching in JS still
+    paid the string marshalling and the call (0.029 ms/frame) that a C++ compare avoids (0.002).
 33. **A headless editor cannot be driven through its UI** (2026-10-18). `--headless` gives the editor's root viewport
     a 2x2 size, so every pushed mouse event lands outside it: a drag-and-drop test drops nothing and every check
-    "fails" — including drops that have always worked, which is the tell. Run UI-driving editor tests windowed under
+    "fails". Including drops that have always worked, which is the tell. Run UI-driving editor tests windowed under
     Xvfb (`xvfb-run -a -s "-screen 0 1920x1080x24" ... --editor --rendering-driver opengl3`), as `tests/editor_drop`
     does. Two more from the same test: a modal dialog left open (Project Settings) swallows the main window's input,
     and after an edit the inspector rebuilds, so a control found before it may already be queued for deletion.
@@ -3274,7 +3274,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     The baker bakes the versions that exist in the editor, flavored by the target's `has_feature()` answers only where
     a subsystem recomputes its defines through `ShaderRD::add_general_defines_refresh_callback()`. A constructor that
     reads a capability or a limit once -- `FSR::FSR()`'s half-float variant text, `CopyEffects` creating raster octmap
-    shaders only below six storage images -- produces the editor's flavor or nothing, and the export misses it at
+    shaders only below six storage images -- produces the editor's flavour or nothing, and the export misses it at
     load (`translated` > 0, "Shader cache miss" in `--verbose`). Register a refresh callback that recomputes the text,
     or creates the target's versions, whenever a new effect makes such a choice.
 41. **`actions/upload-artifact` drops Unix permissions, so a released editor uploaded as loose files cannot start**
@@ -3310,7 +3310,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 46. **The export cache kept shipping a reimported file's previous output** (2026-10-20, fixed). `.godot/exported` is
     keyed by the source file's mtime, else its md5 plus its `.import` file's; a reimport with unchanged options (an
     importer improved by an engine update, a deleted import cache) changes neither, so the export reused the old
-    customized scene and its stale baked shaders (46 translated in the browser). The key now includes the import's
+    customised scene and its stale baked shaders (46 translated in the browser). The key now includes the import's
     own `.md5` file (`_export_cache_md5()` in `editor_export_platform.cpp`).
 47. **The scene importer overwrote what a format importer set on `ImporterMeshInstance3D`** (2026-10-20, fixed). It
     fills every per-node option with its default and then applies them, so the MetaHuman importer's LOD visibility
@@ -3318,7 +3318,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     (`_post_fix_node` in `resource_importer_scene.cpp`); a user's per-node setting still wins.
 48. **A MetaHuman manifest's per-mesh material list is wrong from LOD 3 down** (2026-10-20). `dna_geometry[].meshes`
     repeats LOD 0's nine material slots for every LOD, but the DNA drops saliva and cartilage from LOD 3, so from there
-    every mesh gets its neighbor's material and `eyeLeft_lod3` was hidden as saliva. Match materials by the DNA mesh
+    every mesh gets its neighbour's material and `eyeLeft_lod3` was hidden as saliva. Match materials by the DNA mesh
     name instead (`eyeLeft_lod3_mesh` -> slot `eyeLeft_shader_shader`); the geometry JSON's own names are right.
 49. **A material's usage defines came out in a different order in the editor and the template** (2026-10-20, fixed).
     `ShaderCompiler` appends `UV_USED`, `UV2_USED`, ... in the order it first meets each built-in, and the two
@@ -3348,25 +3348,25 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     checks are in.
 54. **`PrimitiveMesh::surface_get_arrays()` read the mesh back off the GPU, so on web it returned zeros**
     (2026-10-21, fixed). A `CapsuleMesh` handed to a GDExtension collider (TressFX-Godot's `TressFXCollisionMesh`)
-    failed in a web export with `mesh has no extent` — its own `verts.is_empty()` check had passed, so the arrays came
+    failed in a web export with `mesh has no extent`: its own `verts.is_empty()` check had passed, so the arrays came
     back the right *size* with every vertex at the origin. `PrimitiveMesh` threw away the arrays it generated in
     `_update()` and re-read them through `RenderingServer::mesh_surface_get_arrays()`; on WebGPU a readback is
     asynchronous, and a first one returns the zero-filled shadow buffer (`RenderingDeviceDriverWebGPU::buffer_map()`,
-    documented in §2.13 — it is `print_verbose`, so nothing in the console connects the zeros to the readback unless
+    documented in §2.13: it is `print_verbose`, so nothing in the console connects the zeros to the readback unless
     the export runs with `--verbose`). The fix is `_build_mesh_arrays()`, shared by `_update()` and
     `surface_get_arrays()`: the arrays are rebuilt on the CPU from `_create_mesh_array()`, which is correct on every
     backend, drops a pointless GPU round trip, and no longer loses the quantization the vertex format applies. The
     general lesson: **any driver-agnostic engine code that reads a GPU resource back synchronously is wrong on
-    WebGPU** — if the data was on the CPU a moment earlier, recompute it instead. Worth sweeping for other callers.
+    WebGPU**. If the data was on the CPU a moment earlier, recompute it instead. Worth sweeping for other callers.
 
 55. **A WebGPU texture view cannot swizzle, and the driver drops a swizzle silently** (2026-10-25). `RD::texture_create_shared()`
     with a `TextureView` whose `swizzle_*` is not identity creates a plain view: WebGPU has no component swizzle, and
     `RenderingDeviceDriverWebGPU` stores the swizzle without applying it ("WebGPU has no texture component swizzle").
     No error, no warning. FSR2's reactive mask was such a view (`get_internal_texture_reactive()`, alpha broadcast to
     RGBA), so FSR2 read the scene's red channel as reactivity, every lit pixel was reactive, and the output was soft:
-    0.55 from native, Laplacian sharpness 0.83× native — which had been accepted as "FSR2 is a little softer on web".
+    0.55 from native, Laplacian sharpness 0.83× native, which had been accepted as "FSR2 is a little softer on web".
     amd-fsr2 patch 0005 reads `.a` itself; sharpness is now 1.000× native. Anything that relies on a swizzled view needs
-    the swizzle in the shader (§2.43 audits the rest). Metal honors swizzles, so `get_internal_texture_reactive()` stays
+    the swizzle in the shader (§2.43 audits the rest). Metal honours swizzles, so `get_internal_texture_reactive()` stays
     for MetalFX.
 56. **A parity capture must land on a fixed temporal-jitter phase, and FSR2 at scale 0.5 has 32 of them** (2026-10-25).
     Volumetric fog (Halton, `frame % 16`), TAA and FSR2 jitter by frame number, and a settled temporal effect still
@@ -3386,8 +3386,8 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     `loop`/`while`, or counted from 0, is correct, and desktop shows nothing. SPIRV-Cross emitted `for` where Tint never
     had; patch 0019 makes it emit only `loop { if (!c) { break; } ... }`. A phone-only look bug is bisected on device by
     swapping single modules' WGSL (`phone_bench.mjs --swap-wgsl`), not by reading the WGSL.
-59. **A `fetch(..., { keepalive: true })` body is capped at 64 KB** (2026-10-25). Above it the fetch rejects — silently
-    if the rejection is caught — so a page script that reported its frames that way lost every frame. `phone_bench.mjs`
+59. **A `fetch(..., { keepalive: true })` body is capped at 64 KB** (2026-10-25). Above it the fetch rejects (silently
+    if the rejection is caught) so a page script that reported its frames that way lost every frame. `phone_bench.mjs`
     sets `keepalive` only below 60 KB.
 60. **Firefox hides `GPUAdapterInfo`** (2026-10-25). vendor and architecture are empty, so a Firefox number cannot prove
     from inside the page that it ran on the real GPU (trap 1, trap 43). `perf_guard/frame_time.mjs` logs the browser's
@@ -3411,7 +3411,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     converter's text; when the text's shape changes, the scan just misses and the binding silently gets a default.
     SPIRV-Cross keeps a sampled texture in `let _27 = textureLoad(depth_tex, ...)` and swizzles at each use, where Tint
     swizzled the call, so the depth reclassifier would have left SSR's `source_depth` a float texture with the blank
-    fallback (trap 29) — the kind of bug only the parity matrix finds by eye. Every such read now goes through
+    fallback (trap 29): the kind of bug only the parity matrix finds by eye. Every such read now goes through
     `wgsl_text_scan.{h,cpp}` (structural, with cases in `webgpu_tests/wgsl_text_scan/cases/`), checked against
     `scan_reference.txt` for every engine variant.
 65. **SPIRV-Tools' optimizer asserts on invalid SPIR-V, and a structural pre-check is not enough** (2026-10-25, cost about
@@ -3419,8 +3419,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
     stopped the first three fuzzer asserts; the fuzzer then found AggressiveDCE asserting on an `OpLoad` from a
     non-pointer, and `expand_binding_arrays` getting result id 0 once the id bound neared IRContext's 0x3FFFFF limit
     (`TakeNextId()` returns 0, unchecked). Only the validator rules out type errors: `run_pipeline()` validates untrusted
-    input; `check_ir_preconditions()` is only a guard against our own passes' bugs. The fuzzers had been blind too —
-    linked against uninstrumented pass objects, ~200 coverage edges instead of ~5,000 — so a clean fuzz run said nothing
+    input; `check_ir_preconditions()` is only a guard against our own passes' bugs. The fuzzers had been blind too (linked against uninstrumented pass objects, ~200 coverage edges instead of ~5,000) so a clean fuzz run said nothing
     until §4.36.
 66. **With the frame-rate limit lifted, Chrome lets a WebGPU page queue GPU work faster than the GPU finishes it**
     (2026-10-26, cost a full benchmark run). rAF keeps firing while the GPU falls behind, so a window's frame time reads
@@ -3439,7 +3438,7 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 about an hour). After a rebuild, `--parity` failed SDFGI by 7.05 in Chrome, unbaked and baked, while the web frame
 was within 0.03 of what native had rendered the day before. The native editor was reusing
 `fp_check/.godot/shader_cache` from an earlier build: five pipelines failed ("Mismatch fragment shader output mask (1)
-and framebuffer color output mask (0)") and native SDFGI picked up extra bounce light. Moving the cache aside gave 0 errors
+and framebuffer colour output mask (0)") and native SDFGI picked up extra bounce light. Moving the cache aside gave 0 errors
 and SDFGI 0.027 again. `run_forward_plus.mjs` now deletes that cache before rendering the reference. Lesson: when a parity
 arm fails, compare the web frame with an older *native* frame first; the reference can be the side that moved.
 
@@ -3455,7 +3454,7 @@ with `mix(center, sample, m)`; with `m == 0` a NaN sample still poisons the sum,
 everything within the blur radius in the bokeh's shape (hexagon by default; 32 px with physical transitions). When a
 black shape appears, look for one NaN pixel first, and find it with a **read-back**, not a shader probe: a probe
 rewrites the expression that made the NaN, and a blended marker is buried by the layers drawn after it (92 lash layers
-at the pixel here). What worked: a `CompositorEffect` at `POST_TRANSPARENT` that scans the color image for exponent
+at the pixel here). What worked: a `CompositorEffect` at `POST_TRANSPARENT` that scans the colour image for exponent
 bits 0x7f800000 (alpha NaN too ⇒ the material's `ALPHA` was NaN, since blending can only put NaN in alpha from the
 source alpha), then the material swapped for one with the same vertex stage and an **additive** fragment that counts
 suspect values. Test NaN on the bits, never `isnan()`: compilers may fold it (WGSL explicitly allows that). And
@@ -3463,7 +3462,7 @@ suspect values. Test NaN on the bits, never `isnan()`: compilers may fold it (WG
 Mobile hides the whole class unless the viewport is HDR (its RGB10A2 buffer stores NaN as 0).
 Follow-up (§4.44): glow, SSR and auto exposure spread it too, and not always as black. On NVIDIA, `min(NaN, cap)`
 returns the cap, so glow turned one NaN pixel into a **bright** blob, and `notEqual(x, x)` is false for a NaN, so
-upstream's own SSR sanitize let it through; auto exposure blanked the whole frame. Measure "pixels changed", not only
+upstream's own SSR sanitise let it through; auto exposure blanked the whole frame. Measure "pixels changed", not only
 "pixels black", and test NaN on the exponent bits (`finite_inc.glsl`), which is the only test that held on every path.
 A NaN in SSR's input also persists for frames after its source is gone (seen as black bars in a NaN-free reference).
 
@@ -3494,7 +3493,7 @@ variant, which WebGPU never declares. `--export-release` never draws the 3D view
 Fix: the override applies only on a thread inside `RD::ShaderBakeFeatureOverrideScope`, opened by the baker's own
 callbacks. Every other per-frame `has_feature()` (fog, GI, VRS, FP16, depth resolve) had the same exposure silently.
 Same root, found on the way: **FSR 2 built its variant list from `has_feature()` once, at construction**, so the bake
-baked the editor's flavor under cache keys the WebGPU runtime never looks up and dropped 7 stages as unconvertible (a
+baked the editor's flavour under cache keys the WebGPU runtime never looks up and dropped 7 stages as unconvertible (a
 baked FSR 2 export missed 7 stages in the cache: measured 7 → 0 after the fix). A capability-dependent variant must be
 a shader group with `set_group_bake_requirements()` (fog.cpp, fsr2.cpp) or refreshed by
 `add_general_defines_refresh_callback()` (fsr.cpp). `webgpu_tests/bake_isolation/run.sh` catches both.
@@ -3584,7 +3583,7 @@ bogus enum entries (`SCALE.,`) in the generated header (2026-10-28, work task 46
 
 86. **Godot's Environment color correction LUT is sampled at texel centers ((i + 0.5) / N), not lattice points**
 (2026-10-28, work task 45), unlike the camera LUT. A LUT of lattice points through that slot lifts black to the first
-texel's value (1.5% at 33³). The color grading LUT carries a flag (Forward+ push-constant bit 24, Mobile
+texel's value (1.5% at 33³). The colour grading LUT carries a flag (Forward+ push-constant bit 24, Mobile
 `color_correction_lattice`) that remaps to lattice points; anything else reusing the slot must do the same.
 
 87. **A `SceneTree` `-s` script's `root.size` in `_initialize()` is not the window's yet** (2026-10-28, work task 47):
@@ -3679,7 +3678,7 @@ fresh copy.
 103. **A luma histogram cannot be matched bit-exactly by a CPU recount** (2026-10-28, work task 62): pixels whose
 Y' x 255 sits within ~1e-3 of a .5 tie round differently in GPU float32 (FMA) and CPU double (7 of 230,400 in the test
 chart; R'/G'/B' exact). Compare luma within a few pixels, the channels exactly. (Task 62 also hit trap 102's staging
-reuse; its own guard was dropped at merge in favor of task 66's.)
+reuse; its own guard was dropped at merge in favour of task 66's.)
 
 104. **An asynchronous readback must never flush for staging room** (2026-10-29, work task 76). Upstream's
 `texture_get_data_async()` flushed and stalled when the download ring was full and dropped the regions copied before
@@ -3791,7 +3790,7 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
       replaces their editor and camera-sim's), editor and templates from one commit.
 115. **On Mali a feature's shader code costs even when a branch skips it, and Forward+ fills its light buffers late**
     (2026-10-30, §4.109). Three things that each looked done. (a) A uniform branch around light_specular_size and
-    per-row flicker gave Mobile its cost back and Forward+ nothing: only compiling the code out did (a specialization
+    per-row flicker gave Mobile its cost back and Forward+ nothing: only compiling the code out did (a specialisation
     constant: Dawn substitutes it before the driver sees the shader). (b) Assigning a private global only inside that
     branch made Forward+ worse than no branch, 8.2 -> 9.1 ms, since it then carries from one light to the next; assign it
     on both paths. (c) `base_specialization` in `RenderForwardClustered::_render_scene()` is built before
@@ -3830,7 +3829,7 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   same export read 289, 668 and 961 fps in three runs. Warm up by wall-clock too (`benchmark_profiler.gd` now does).
 - **A slow-looking WebGPU call is usually the main thread waiting on the GPU process**, not copying: a 44 KB `writeBuffer`
   took 300 us, a 133 KB one 29 us. Attribute with engine-side wasm self time (`perf_guard/cpu_steady.mjs`), not call time alone.
-- **Judge CPU- vs GPU-bound first — and uncapped "100% busy" does not mean CPU-bound** (corrected 2026-10-16). Uncapped, the
+- **Judge CPU- vs GPU-bound first, and uncapped "100% busy" does not mean CPU-bound** (corrected 2026-10-16). Uncapped, the
   main thread blocks inside `getCurrentTexture()`, `createView()` and `submit()` when the GPU is behind, and that wait counts as
   busy: the heavy scene read 100% busy with 1.7 ms/frame in those three calls while its real CPU cost was 2.85 ms of a 4.4 ms frame.
   Two checks that do separate them: **capped** busy % (`api_profile.mjs` without `--uncapped`: 47% x 6.06 ms = CPU ms/frame, and
@@ -3846,7 +3845,7 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   nothing (default is the macOS editor); an editor without `webgpu=yes` bakes nothing; a commit after the build mismatches the
   baked cache. Check `baked > 0` and the template/editor version before trusting a number.
 
-## 4. Archive — completed work
+## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
 exact diffs and every superseded hypothesis are in git history (`git log`, and §5's retired docs).
@@ -3856,7 +3855,7 @@ exact diffs and every superseded hypothesis are in git history (`git log`, and �
 identifiers. Each entry below names the phases and tasks it absorbed, so grepping this file for
 `Task 12` or `Phase 15` still lands in the right place.
 
-### 4.1 Phases 0-6 — the original sprint (March 2026)
+### 4.1 Phases 0-6: the original sprint (March 2026)
 
 `webgpu` SCons option, driver registration, the four driver classes, Emscripten bootstrapping,
 buffers/textures/samplers/bind groups/pipelines, 2D then 3D rendering, compute, timestamp queries,
@@ -3864,14 +3863,14 @@ push-constant emulation, export preset + HTML shell, build/browser/benchmark tes
 Mobile-renderer feature gaps (GPU skinning, SubViewport+SSAO+Bloom, `texture_get_data()` async
 readback, reflection probes, omni shadow cubemaps). End state: ~6,800 lines across 9 files in
 `drivers/webgpu/`, 278 shaders converting, 0 Tint failures, 0 Dawn validation errors. The
-architectural decisions this produced — push constants at group(3)/binding(120), subpass flattening,
+architectural decisions this produced (push constants at group(3)/binding(120), subpass flattening,
 barriers as no-ops, shadow-copy buffer mapping, no 3-component formats, 256-byte copy alignment, max
-4 bind groups, device import via `WebGPU.importJsDevice()` — are documented in `CLAUDE.md` and
+4 bind groups, device import via `WebGPU.importJsDevice()`) are documented in `CLAUDE.md` and
 `drivers/webgpu/README.md`, which are the live copies.
 
-### 4.2 Phase 7 — audit and hardening (April 2026)
+### 4.2 Phase 7: audit and hardening (April 2026)
 
-22 audited items: fence signaling via GPU callback, `buffer_unmap` flush, dynamic buffer offsets,
+22 audited items: fence signalling via GPU callback, `buffer_unmap` flush, dynamic buffer offsets,
 format-aware bytes-per-pixel, 16-bit Unorm/Snorm remapping (a real bit-pattern bug, not just an
 interpretation change), swap-chain format from the device's preference, sampler filter validation,
 depth-fallback substitution (user-visible via Bokeh DOF), the `textureGather` hole in the
@@ -3879,37 +3878,37 @@ reclassification heuristic, sync-scope splitting, push-constant ring overflow, d
 resolve, indirect-draw count buffers, swap-chain `LoadOp`, `command_render_clear_attachments` were
 each investigated and closed as inactive/intentional/dead. Three entries survive as §2.13.
 
-#### The last three TODOs — closed 2026-10-14 (old §2.13)
+#### The last three TODOs: closed 2026-10-14 (old §2.13)
 
-- **7.15, `WGUniformSet::temp_views`** — no leak. `uniform_set_free()` releases every entry, along
+- **7.15, `WGUniformSet::temp_views`**: no leak. `uniform_set_free()` releases every entry, along
   with the `rw_shadow_*` views and textures, every cached rebind group and `handle`. Growth is bounded
   per set rather than per frame: the only place that appends during rendering is
   `_get_compatible_bind_group()`, reached once per (uniform set, target layout) pair because
   `rebind_cache` short-circuits every later call.
-- **7.17, `WGPipelineWrapper::specialized_modules`** — no leak. There is one `pipeline_free()` for
+- **7.17, `WGPipelineWrapper::specialized_modules`**: no leak. There is one `pipeline_free()` for
   both pipeline kinds and it releases `specialized_modules[0..5]` after the handles.
-- **7.8, `buffer_map()` returning a shadow copy** — inherent, and now documented where it bites.
+- **7.8, `buffer_map()` returning a shadow copy**: inherent, and now documented where it bites.
   The *upload* direction is correct by design and already described on
   `API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY`. The *readback* direction has two mechanisms, and
   neither can block: `buffer_get_data_direct()` keeps a persistent staging buffer per buffer, hands
   back the previous frame's bytes and returns **false** on a first call (so it never passes off zeros
   as data); `buffer_map()`'s readback branch pumps `wgpuInstanceProcessEvents()`, then checks
   `wgpuBufferGetMapState()` directly and copies `getConstMappedRange()` if the JS side mapped even
-  though the C callback had not fired. Only when both fail does it return the zero-filled shadow —
+  though the C callback had not fired. Only when both fail does it return the zero-filled shadow,
   which cannot be avoided, since completing a `wgpuBufferMapAsync()` needs a turn of the JS event loop
   that a synchronous `RenderingDevice` call in a single-threaded build cannot yield. **The contract is
   therefore: a readback is at best one frame old, and a first readback can come back empty.** That
   branch now says so once (`WARN_PRINT_ONCE`) instead of letting a caller chase the zeros.
   No per-frame render path depends on it: the engine's readback callers are all script- or
-  editor-facing — `mesh_storage.cpp`'s surface and multimesh reads, `gi.cpp`'s VoxelGI octree save,
+  editor-facing: `mesh_storage.cpp`'s surface and multimesh reads, `gi.cpp`'s VoxelGI octree save,
   `particles_storage.cpp`'s AABB. Those *are* observable to a game that calls
   `ArrayMesh.surface_get_arrays()` or `MultiMesh.get_buffer()` on the first frame, which is the
   honest limitation to document rather than fix.
 
-### 4.3 Phase 8 — Godot 4.7.2 upstream sync (September 2026)
+### 4.3 Phase 8: Godot 4.7.2 upstream sync (September 2026)
 
 Merge, not rebase (`14d2857f66` carries the conflict-resolution writeup). Driver adapted to the
-interface changes. The sync's one real regression was `scene_forward_mobile.glsl`'s Tint crash — a
+interface changes. The sync's one real regression was `scene_forward_mobile.glsl`'s Tint crash: a
 genuine Tint bug in `ConvertUserCall`'s texture-parameter propagation, triggered by 4.7's new LTC
 area lights, worked around with a 13th SPIR-V pass rather than patching vendored Tint. Also fixed
 here: `writeonly` storage buffers failing conversion, `inline_opaque_functions` silently no-op'ing on
@@ -3918,7 +3917,7 @@ silently dropped), depth textures bound with a `Filtering` sampler (both the lay
 bind), and a `DirectionalLights` buffer-size mismatch root-caused to `flatten_binding_arrays()` after
 a spec-constant red herring.
 
-### 4.4 Phase 9 — Forward+ (Clustered) support (September 2026)
+### 4.4 Phase 9: Forward+ (Clustered) support (September 2026)
 
 The largest arc in the project: 46 rounds against real hardware and the user's own project. Fixed,
 among dozens: `cluster_render.glsl`'s two conversion crashes, subgroup support for the precompiler,
@@ -3930,34 +3929,34 @@ and FSR2 end to end (formatless storage images, an FP16 Tint crash, a compute-pa
 sync-scope violation, a second unaudited `imageAtomicMin/Max` site, a `dilatedDepth` naming false
 positive, and the render target's deliberate lack of `TEXTURE_USAGE_STORAGE_BIT`).
 
-**The headline finding — the SDFGI brightness runaway (Rounds 29-46)**: `rgba16sint`/`rgba32sint`
+**The headline finding: the SDFGI brightness runaway (Rounds 29-46)**: `rgba16sint`/`rgba32sint`
 lightprobe textures need `readonly-and-readwrite-storage-textures`, absent on the test adapter, so the
 driver splits them into a write-only storage side plus a shadow texture refreshed by an explicit
 per-bind GPU copy. **That copy's extent used `depth` (always 1 for a 2D-array texture) instead of
 `layers`**, so only layer 0 of 30 was ever refreshed and every other layer read stale/zero data
 forever. Confirmed by a synthetic repro reproducing the exact growth shape, then by a 300 s real-GPU
 capture of the scene that had run away to white in every prior round: zero brightness change, zero
-errors. Rounds 30-45 are a catalog of disproved hypotheses (clamping, quantization damping, cache
-staleness, texture identity, Dawn hazard races, push-constant delivery, parallelism) — do not
+errors. Rounds 30-45 are a catalogue of disproved hypotheses (clamping, quantization damping, cache
+staleness, texture identity, Dawn hazard races, push-constant delivery, parallelism): do not
 re-litigate them. Also closed here: Task 9.15 moved vertex-stage read_write storage demotion to a
 Tint IR transform, made the format-remap text passes memcpy-safe and removed a dead WGSL-text pass.
 
-### 4.5 Phase 10 — sweep, and the two toolchain tasks (September-October 2026)
+### 4.5 Phase 10: sweep, and the two toolchain tasks (September-October 2026)
 
-- **Task 11 — the non-dlink export abort**: root-caused to a 4-byte heap overflow inside Emscripten
+- **Task 11 (the non-dlink export abort**: root-caused to a 4-byte heap overflow inside Emscripten
   4.0.11's vendored `emdawnwebgpu` (`new WGPUInstanceImpl(desc)`: 32 bytes allocated, 36
   zero-initialized), found with a clean ASan report after eight rounds of it masquerading as a Godot
-  bug — the overflow lands on whatever allocation sits next, so it surfaced as four different
+  bug) the overflow lands on whatever allocation sits next, so it surfaced as four different
   symptoms depending on binary layout, and `variant/extensions_support` was never the real variable.
   One real independent bug was found and kept along the way: the device was imported via
   `importJsDevice()` with no `parentPtr`, so its async events were tracked under the wrong instance.
-  **Closed 2026-10-14 on Emscripten 6.0.9 — the abort is gone**, on two kinds of evidence, because
+  **Closed 2026-10-14 on Emscripten 6.0.9. The abort is gone**, on two kinds of evidence, because
   a clean load alone would not have been enough (the overflow was heap-layout dependent, so "it
   works today" could just mean the stray bytes landed harmlessly again):
 
   1. **The mechanism no longer exists in the vendored port.** 6.0.9's `webgpu.cpp` has
-     `wgpuCreateInstance()` call a static factory — `WGPUInstanceImpl::Create(descriptor)` →
-     `AcquireRef(new WGPUInstanceImpl())` — whose constructor takes **no descriptor**, has an
+     `wgpuCreateInstance()` call a static factory (`WGPUInstanceImpl::Create(descriptor)` →
+     `AcquireRef(new WGPUInstanceImpl())`) whose constructor takes **no descriptor**, has an
      explicit member-init list (`EventSource(GetNextInstanceId())`) and a real body; the
      descriptor's state is *assigned* into the already-constructed object afterwards. The
      descriptor-taking constructor whose compiler-generated whole-object zero-init wrote 36 bytes
@@ -3968,7 +3967,7 @@ Tint IR transform, made the format-remap text passes memcpy-safe and removed a d
      where a different stale-layout crash had reappeared before). Both print the banner,
      `WebGPU 1.0 - Forward+`, `Emscripten 6.0.9, single-threaded, no GDExtension support`, build the
      full shader-coverage scene and render. Zero aborts, zero `unreachable`, zero dlmalloc or
-     `EventManager` assertions, zero WebGPU errors — the only `ERROR:` in either log is the
+     `EventManager` assertions, zero WebGPU errors: the only `ERROR:` in either log is the
      fixture's own `look_at` misuse, which the dlink control shows too. The dlink control
      (`extensions_support=true`, with its 47 MB `index.side.wasm`) is identical but for the
      `GDExtension support` line, so the old "works with extensions, aborts without" correlation is
@@ -3979,9 +3978,9 @@ Tint IR transform, made the format-remap text passes memcpy-safe and removed a d
   changes the very heap layout the bug depended on. The Round 6 `parentPtr` fix stays in the tree
   (`rendering_context_driver_webgpu.cpp` passes `instance` to `importJsDevice()`), still correct and
   still unrelated to this crash.
-- **Task 12 — threads**: `threads=yes dlink_enabled=no` (the common case) root-caused and fixed
+- **Task 12: threads**: `threads=yes dlink_enabled=no` (the common case) root-caused and fixed
   (`6893725f61`). `threads=yes dlink_enabled=yes` was then made to boot clean via the two Emscripten
-  toolchain patches in `misc/emsdk_patches/` — `0001` an `ASM_CONSTS` initialization race in the
+  toolchain patches in `misc/emsdk_patches/`: `0001` an `ASM_CONSTS` initialisation race in the
   dylink+pthread glue (a hard hang for as long as the configuration existed), `0002`
   `-sEXPORT_ALL` re-exporting the `HEAP*` views eagerly (~11 `growMemViews` TypeErrors per load,
   silently dropping later `Module` exports on worker threads). Both are dlink-only and both need a
@@ -3991,7 +3990,7 @@ Tint IR transform, made the format-remap text passes memcpy-safe and removed a d
 - Tasks 10.1-10.4 (the sweep itself) were overtaken by `local_ci.sh` running green end to end
   (Task 42) and by the 4.8 interface audit; what is genuinely left of them is §2.13 and §2.14.
 
-### 4.6 Phase 11 — Box3D as the default 3D physics engine (September 2026)
+### 4.6 Phase 11: Box3D as the default 3D physics engine (September 2026)
 
 `modules/box3d_physics/` implements `PhysicsServer3D` on official `erincatto/box3d` (`9e5a4cd`, MIT,
 C17, vendored in `thirdparty/box3d`), registered as `"Box3D Physics"` with default priority. Chosen
@@ -4003,24 +4002,24 @@ area-monitoring decision because Box3D's filter bits are symmetric, areas as sen
 static body, a hand-written narrow phase for `body_test_motion`, single-threaded on web) are in
 `CLAUDE.md`. Remainders are §2.23.
 
-### 4.7 Phase 12 — light projectors and positional shadows (September 2026)
+### 4.7 Phase 12: light projectors and positional shadows (September 2026)
 
 Verified against native Vulkan: mean absolute difference 0.007 with no pixel above 16 on the user's
 project; spot-only and omni-only scenes 0.000 / 0.016. No defect found.
 
-### 4.8 Phase 13 — CI editor builds ship the WebGPU shader baker (September 2026)
+### 4.8 Phase 13: CI editor builds ship the WebGPU shader baker (September 2026)
 
 CI editors were built without `webgpu=yes`, so they shipped no `WEBGPU_SHADER_BAKER_ENABLED` and no
-`tint_convert_cli`; `tint_convert_cli` also had no Windows port. Both fixed — the tool now builds on
+`tint_convert_cli`; `tint_convert_cli` also had no Windows port. Both fixed: the tool now builds on
 Windows via Git Bash + LLVM `clang++`, objects go in a per-OS `.build/<os>/` so a checkout shared
 with WSL cannot mix ELF and COFF, and the CI editor artifacts ship the binary next to the editor
 (inside `Contents/MacOS` on macOS).
 
-### 4.9 Phase 14 — specialization constants as pipeline constants (September 2026)
+### 4.9 Phase 14: specialisation constants as pipeline constants (September 2026)
 
 `freeze_spec_constant_ops()` is now conditional: anything
 `spirv_preprocess::spec_constants_overridable()` accepts survives into WGSL as `@id(N) override` and
-is set at pipeline creation through WebGPU pipeline constants — one base module per shader, no runtime
+is set at pipeline creation through WebGPU pipeline constants. One base module per shader, no runtime
 re-conversion. Rejected cases (non-scalar constants, an `OpSpecConstantOp` Tint cannot lower,
 spec-constant array sizes/composites/workgroup sizes) are frozen to defaults and go through the
 legacy re-patch-and-re-convert path. All-or-nothing per shader. Premise was verified empirically
@@ -4029,11 +4028,11 @@ first: across all 196 real engine shader variants, **0** were unsupportable. Als
 stage declarations that had silently disabled two more, and an `EM_ASM` body split by the
 preprocessor (now caught by a pre-commit hook needing no Emscripten).
 
-### 4.10 Tasks 13, 29-37 — export-time shader baking, end to end
+### 4.10 Tasks 13, 29-37: export-time shader baking, end to end
 
 One visible bake warning chased into seven defects. Final state
 `{baked: 392, precompiled: 1, cached: 1, translated: 0, specialized: 0}` on a cold start with storage
-cleared — **zero runtime shader translation**.
+cleared: **zero runtime shader translation**.
 
 | task | what it was |
 |---|---|
@@ -4043,17 +4042,17 @@ cleared — **zero runtime shader translation**.
 | 32 | Materials embedded in scenes are not enumerated by the baker (real gap, not the cause of the 16) |
 | 33 | A stale `user://` shader cache permanently shadowed the export's baked cache, once defeating baking entirely (`baked: 0, translated: 193`); `res://` now searched first |
 | 34 | A pathless `StandardMaterial3D` created during the first frame, reachable by no exporter walk; fixed by baking every live version instead |
-| 35 | Monochrome glyph atlases expanded LA8→RGBA8 on every upload; now rasterized RGBA8 directly. Its follow-up: the fix made every glyph match the colour-glyph test, so **all text rendered white** until a per-glyph `color_glyph` flag replaced atlas-format sniffing in both text servers |
+| 35 | Monochrome glyph atlases expanded LA8→RGBA8 on every upload; now rasterised RGBA8 directly. Its follow-up: the fix made every glyph match the colour-glyph test, so **all text rendered white** until a per-glyph `color_glyph` flag replaced atlas-format sniffing in both text servers |
 | 36 | Editor and template built from different commits → different `GODOT_VERSION_HASH` → the whole baked cache silently unreachable. Now warns at runtime |
 | 37 | `RGB8 not supported by hardware` described an unconditional expansion as a per-GPU shortfall |
 
 Task 13's own Phases 1-4 (a record-then-bake subsystem for spec-constant variants) were **removed**
 as dead weight once Phase 14 landed, together with the bug surface they kept producing. The one thing
 export-time baking structurally cannot cover is a shader that does not exist at export time
-(`Shader.new()` + `set_code()`); the right answer there is persistence, not precomputation — a
+(`Shader.new()` + `set_code()`); the right answer there is persistence, not precomputation: a
 per-viewer IndexedDB WGSL cache keyed by the SPIR-V hash `_spv_to_wgsl_cached()` already computes.
 
-### 4.11 Task 14 — load time and the loading bar
+### 4.11 Task 14: load time and the loading bar
 
 Cold stall on the user's project went **~9.2 s → ~1.0 s**, mostly from §4.10 plus turning
 `verbose_stdout` off (~1.5 s) and glyph-atlas upload coalescing in `frame_pre_draw` (~800 ms, 41%;
@@ -4063,7 +4062,7 @@ bar covers the engine's own startup instead of stopping at "download complete" (
 that, `godot-before-callmain` + two `requestAnimationFrame`s and a "Starting engine..." notice made
 the freeze legible. Remaining wall-clock work is §2.4.
 
-### 4.12 Task 24 — anti-aliasing (MSAA 2D/3D, TAA, DOF)
+### 4.12 Task 24: anti-aliasing (MSAA 2D/3D, TAA, DOF)
 
 Eleven distinct bugs from user reports of black screens, error spam and silently corrupted DOF, over
 five rounds against the real project: MSAA sample-count clamping (WebGPU accepts only 1 or 4),
@@ -4076,11 +4075,11 @@ check, a missing Forward+ DOF-depth guard Forward Mobile already had, and a form
 compute-shader resolve fallback for the one case WebGPU's native resolve structurally cannot handle.
 Commits `79ce22b0c1`, `0979f8238a`, `96e8ef446a` + a final round-5 fix.
 
-#### The `_depth_alias` mechanism — removed 2026-10-14 (old §2.12)
+#### The `_depth_alias` mechanism: removed 2026-10-14 (old §2.12)
 
-Tint splits a mixed-usage depth texture into two globals — Depth at binding B and a Float alias at
-B+1, named `*_depth_alias` — and the driver used to scan the generated WGSL for that name and
-synthesize the extra BGL entry, merged-layout entry and bind group entry it implies, in five places.
+Tint splits a mixed-usage depth texture into two globals (Depth at binding B and a Float alias at
+B+1, named `*_depth_alias`) and the driver used to scan the generated WGSL for that name and
+synthesise the extra BGL entry, merged-layout entry and bind group entry it implies, in five places.
 All of it was dead, for a structural reason: Tint only emits the alias for an *ambiguous* (`depth = 2`)
 `OpTypeImage`, and `spirv_preprocess.cpp:2008` rewrites every `depth = 2` image to `depth = 1` before
 Tint ever sees the module, so one `texture_depth_2d` variable now serves both sampling modes. Checked
@@ -4088,27 +4087,26 @@ as well as argued: **0** occurrences of `_depth_alias` in `wgsl_precompiled.gen.
 all 216 baked shader containers of a real project's export. It had already cost one investigation
 round by looking live, so a comment at the old declaration site records why it cannot come back.
 
-The second half of that item — adding the reverse depth/float fallback to the plain
-`UNIFORM_TYPE_TEXTURE` branch, which its combined-sampler sibling has — was **deliberately not done**.
+The second half of that item (adding the reverse depth/float fallback to the plain
+`UNIFORM_TYPE_TEXTURE` branch, which its combined-sampler sibling has) was **deliberately not done**.
 It is robustness rather than a fix, and §4.14 is the record of it having actively hidden a hard Dawn
 error behind quietly wrong pixels. Leaving the loud failure is the better default; if it is ever
 added it should be behind something that still reports.
 
-Regression check, after: smoketest 21/21 (swiftshader — the real GPU was unavailable, see §2.27),
+Regression check, after: smoketest 21/21 (swiftshader: the real GPU was unavailable, see §2.27),
 driver unit 370/370, shader corpus 14/14, preprocessing 238/238, and a `dev_mode=yes` web build clean.
 
-### 4.13 Tasks 38, 41 — Firefox
+### 4.13 Tasks 38, 41: Firefox
 
 Two independent blockers, both fixed and verified in both browsers. **38**: `enable subgroups` is
-Chrome-only, so Firefox rendered **no 3D at all** (UI only) — fixed by
-`spirv_preprocess::lower_subgroup_ops()`. **41**: `rgb10a2unorm` storage textures fail on Firefox —
-fixed by promoting the three `texture-formats-tier2` storage formats when the device lacks the
+Chrome-only, so Firefox rendered **no 3D at all** (UI only). Fixed by
+`spirv_preprocess::lower_subgroup_ops()`. **41**: `rgb10a2unorm` storage textures fail on Firefox. Fixed by promoting the three `texture-formats-tier2` storage formats when the device lacks the
 feature (`rgb10a2unorm` → `rgba16float`), taking Octmap from 14 validation errors to 0.
 
-### 4.14 Tasks 42-45 — the test tiers became real
+### 4.14 Tasks 42-45: the test tiers became real
 
 - **42**: first full green `local_ci.sh` (12 passed, 0 failed, 1 skipped), after two harness fixes.
-- **43**: `create_local_rendering_device()` returned null with no diagnostic. Fixed — and the
+- **43**: `create_local_rendering_device()` returned null with no diagnostic. Fixed, and the
   diagnostic immediately disproved this task's own premise (the scene was running OpenGL).
 - **44**: **ten demo scenes were testing OpenGL, not WebGPU**, silently, because Godot picks the web
   driver from `rendering_method.web`. Fixing the harness exposed four real failures, all fixed: canvas
@@ -4125,23 +4123,23 @@ feature (`rgb10a2unorm` → `rgba16float`), taking Octmap from 14 validation err
   CI-only failure locally with `CI=1`); and CI was shipping an unbaked template and saying so 274
   times.
 
-### 4.15 Task 46 — performance audit
+### 4.15 Task 46: performance audit
 
-**Landed**: the shader container no longer ships SPIR-V it will not use — `index.pck` 101.5 MB →
-57.1 MB (−43.7%) with every behavioral counter byte-identical; SPIR-V is 66.8% of a baked container's
+**Landed**: the shader container no longer ships SPIR-V it will not use: `index.pck` 101.5 MB →
+57.1 MB (−43.7%) with every behavioural counter byte-identical; SPIR-V is 66.8% of a baked container's
 payload. A dead nested scan was removed from `command_bind_render_uniform_sets()`. The per-frame half
 is **instrumented, not fixed** (`godotWebGPUFrameStats`): everything else found in the per-draw path
 was already handled. Measured on swiftshader, which is how §4.17's Forward-Mobile-vs-Forward+ trap
-was found and corrected — an export warning written on that wrong conclusion was removed again.
+was found and corrected: an export warning written on that wrong conclusion was removed again.
 Open descendants: §2.6, §2.20, §2.22, §2.27.
 
-#### §2.3 — a dlink export under network throttling (closed 2026-10-14)
+#### §2.3: a dlink export under network throttling (closed 2026-10-14)
 
 Every number this project had ever taken was over loopback, where a 40 MB download costs ~130 ms.
 `profile_phases.mjs` now has `--throttle` (CDP `Network.emulateNetworkConditions`, named profiles)
 and `--compress` (`Content-Encoding: gzip`, which every real host does and none of this suite's
 servers did), so the question could finally be asked. All figures: `godot-demo-projects/3d/platformer`,
-real GPU, cold profile, Chrome, time from navigation to `before-callmain` (the load phase — fetch +
+real GPU, cold profile, Chrome, time from navigation to `before-callmain` (the load phase: fetch +
 instantiate + shell, excluding the engine's own CPU stall). This table is the **unbaked** export
 (pck 1.09 MB) on purpose: with the wasm as ~97% of the payload it isolates the dlink term. The
 representative baked configuration is the last bullet below, and §2.27.
@@ -4157,8 +4155,8 @@ representative baked configuration is the last bullet below, and §2.27.
 
 **The premise was wrong.** The fear was ~20 s of download that could not overlap compilation. The
 non-streaming `WebAssembly.instantiate` of the 45.3 MB side module measures **46-52 ms at every one of
-those bandwidths** — constant, because it is compile time, and Chrome's baseline compile of 45 MB is
-that fast. Nothing else is serialized: the penalty tracks bytes exactly. dlink's payload is 49.8 MB
+those bandwidths**: constant, because it is compile time, and Chrome's baseline compile of 45 MB is
+that fast. Nothing else is serialised: the penalty tracks bytes exactly. dlink's payload is 49.8 MB
 against non-dlink's 42.0 MB (+19%), because dlink moves the whole engine into the side module
 (`index.wasm` 40.7 MB → 1.3 MB, `index.side.wasm` 45.3 MB) and triples `index.js` (0.28 → 2.1 MB).
 Gzip shrinks the *relative* penalty too, since the extra JS compresses well.
@@ -4173,7 +4171,7 @@ bandwidth-limited link does not make them finish sooner. Do not implement it.
 
 - **Serve compressed.** 3.5× end to end (81.2 s → 23.5 s on the representative baked export at
   20 Mbit); brotli is another ~17% over gzip (9.5 vs 11.9 MB for the side module). Nothing in this
-  repo mentioned it — see §2.22.
+  repo mentioned it: see §2.22.
 - **dlink also costs ~12% engine CPU**, not just bytes: identical work through the side module's PLT
   measures `containerCreateMs` 7419 ms vs 6615 ms non-dlink, same project, same build, both
   translating the same 355 shaders. Two non-dlink runs agreed to within 1% (6615 / 6560 ms), so the
@@ -4194,27 +4192,27 @@ The pipeline was `GLSL → SPIR-V (glslang) → 12 binary-rewriting passes → W
 with Tint vendored under `thirdparty/tint` (its patches were listed in `thirdparty/README.md`).
 
 - **naga → Tint (May 2026)**: replaced the 1.1 MB prebuilt Rust/WASM naga blob with Google's Tint
-  (C++20, BSD-3) specifically to make an upstream PR possible — Godot has no Rust dependency and no
+  (C++20, BSD-3) specifically to make an upstream PR possible: Godot has no Rust dependency and no
   precedent for prebuilt WASM in-tree. The 6,500-line Rust preprocessor became
   `spirv_preprocess.cpp`; `naga_to_tint_debugging.md` (§5) mapped each regression back to the naga
   pattern that had already solved it.
 - **Fixes with their own tasks**: 15 (`particles.glsl` ICE from the Dawn `db49a549` → `b975919d`
-  resync — vendored Tint patch 0010), 16 (export fails to load when shader baking is on — patch
+  resync (vendored Tint patch 0010), 16 (export fails to load when shader baking is on) patch
   0011), 17 (`rewrite_copy_logical`'s naive opcode swap produced invalid SPIR-V for real UBO struct
   copies), 18 (SPIR-V 1.4+'s `OpEntryPoint` interface-list rule triggering a real Tint reader bug),
-  21 (the SPIR-V 1.3 downgrade turned out unnecessary — fixed properly in vendored Tint, removing two
+  21 (the SPIR-V 1.3 downgrade turned out unnecessary: fixed properly in vendored Tint, removing two
   preprocessing passes), 23 (that removal regressed `eliminate_dead_resources()`, reintroducing "18
   samplers in the Vertex stage"), 19 (two more instances of Task 8.7's blanket-visibility bug on
   depth-alias entries).
 - **The 154 export-time bake warnings**: Class 1 (100×, `OpSelect` condition/result vector-size
   mismatch) fixed by a new `broadcast_select_scalar_condition()` pass; Classes 2-3 (`ZeroExtend`
   needing SPIR-V 1.4, and generic Tint crashes) were root-caused in Tasks 22 and 26 to **WGSL
-  language limits on variants WebGPU never selects** — all benign, bake-time only, never dispatched
+  language limits on variants WebGPU never selects**. All benign, bake-time only, never dispatched
   at runtime, and the baker now skips them up front instead of forking a doomed child. Task 29 closed
-  the last one. Note Class 1's entry once claimed a fix that was not in the working tree — the code
+  the last one. Note Class 1's entry once claimed a fix that was not in the working tree: the code
   was written twice.
 
-### 4.17 Phase 15 — Godot 4.8 upstream sync (October 2026)
+### 4.17 Phase 15: Godot 4.8 upstream sync (October 2026)
 
 `webgpu-4.7.2` + upstream `e7cfa294a0b81bed7986be04a848cc1832a3f083`: 2,794 commits, 3,872 files, 109
 conflicts. Box3D rewritten for 4.8's split physics headers; driver adapted and interface-audited.
@@ -4224,28 +4222,28 @@ native objects.
 **Then the first real-hardware run found two black-3D regressions the whole green suite could not
 see** (because swiftshader runs Forward Mobile, SSAO/SSIL are Forward+-only, and SDFGI voxelization
 lives in `scene_forward_clustered.glsl`): SSAO's `RB_FINAL` kept this fork's old `RGBA8_UNORM`
-override after upstream moved both `ssao_interleave.glsl` and the texture to `r8` — and one invalid
-bind group invalidates the whole command buffer, so `Queue.Submit` dropped every 3D frame — and
+override after upstream moved both `ssao_interleave.glsl` and the texture to `r8` (and one invalid
+bind group invalidates the whole command buffer, so `Queue.Submit` dropped every 3D frame) and
 4.8's new `STORAGE_ATOMIC` usage bit on SDFGI's geometry-facing texture was requested unconditionally
 although WebGPU has no texture atomics. Both fixed and verified on an RTX 4080 SUPER: Chrome 0 errors
 (was 6,658+), Firefox 0 real errors, both reporting Forward+, matching a native-Vulkan capture.
 Trap 11 in §3 is this phase's main lesson.
 
-### 4.18 Phase 16 — the git lineage repair (October 2026)
+### 4.18 Phase 16: the git lineage repair (October 2026)
 
 A past history rewrite had detached this fork from upstream entirely (`merge-base` landed in November
 2015), so an upstream sync wanted to replay ~85,000 commits instead of ~2,800. Diagnosed, then
 **repaired** from the `backup/pre-claude-author-strip` branches: `webgpu-4.8`, `webgpu-4.7.2` and
 `main` are grafted back onto upstream's real lineage with every tip tree byte-identical and no commit
-invented (force-pushed 2026-10-05). Nothing special is needed any more — merge upstream normally. The
+invented (force-pushed 2026-10-05). Nothing special is needed any more: merge upstream normally. The
 `git replace` refs and the superseded regeneration script are in this phase's history. **Do not
 delete `backup/pre-lineage-repair/*` or `backup/pre-claude-author-strip*`.**
 
-### 4.19 Phase 17 — the Forward+ feature matrix (October 2026)
+### 4.19 Phase 17: the Forward+ feature matrix (October 2026)
 
 `webgpu_tests/forward_plus/`: 64 features, each rendered off and on, asserting the frame changed by a
 calibrated amount with no driver errors. Thresholds are one third of the delta measured on **native
-Vulkan** through the same fixture (`-- --fp-matrix=DIR`) — never on WebGPU, which would bake in
+Vulkan** through the same fixture (`-- --fp-matrix=DIR`): never on WebGPU, which would bake in
 whatever the port currently does, bugs included. 10 further features are listed in `features.mjs`'s
 `UNCOVERED` with a reason each. Built because §4.17 shipped SSAO and SDFGI broken through a fully
 green suite. **64/64 on real GPU** since 2026-10-14: WebGPU and native Vulkan agree closely across
@@ -4253,13 +4251,13 @@ the whole Forward+ surface.
 
 Four bugs found on its first run: VoxelGI's `R8_UINT`/`R8_SINT`/`R8G8_UINT`/`R8G8_SINT` missing from
 `texture_get_usages_supported_by_format()` although `_promote_storage_format()` always handled them
-(`87d32a26c2` — same omission class as the `R16_UINT` pair fixed earlier for SDFGI); two *fixture*
+(`87d32a26c2` (same omission class as the `R16_UINT` pair fixed earlier for SDFGI); two *fixture*
 bugs where the subject was built at runtime inside the measurement window (`VoxelGI.bake()`, and
-`generate_lods()` which returns nothing on web — §2.15), now committed as baked assets; and the
+`generate_lods()` which returns nothing on web) §2.15), now committed as baked assets; and the
 uniform-set/pipeline-layout mismatch whose fix also explained proximity fade being ~10× too weak
-(0.320 → 3.234 against Vulkan's 3.265 — one root cause, two symptoms).
+(0.320 → 3.234 against Vulkan's 3.265: one root cause, two symptoms).
 
-#### The residual (old §2.1) — closed 2026-10-14, **64/64**
+#### The residual (old §2.1): closed 2026-10-14, **64/64**
 
 The last 2 errors per run were a **cache keyed on a pointer it does not own.**
 `WGUniformSet::rebind_cache` maps a *target* shader's `WGPUBindGroupLayout` → a bind group rebuilt
@@ -4268,7 +4266,7 @@ to shaders the uniform set neither owns nor came from: RenderingDevice makes a u
 only on the shader it was **created** from (`rendering_device.cpp:5281`), while the scene's set 0 and
 set 1 live for the whole frame and get adapted to dozens of variants. `shader_free()` releases the
 dying shader's layouts; emdawnwebgpu's handles are heap objects, so the next
-`wgpuDeviceCreateBindGroupLayout()` can land on the freed address — and from then on the cache hit on
+`wgpuDeviceCreateBindGroupLayout()` can land on the freed address, and from then on the cache hit on
 the *recycled* pointer and bound a group built for the dead layout. Pointer equality said it matched;
 Dawn compared contents and rejected the command buffer, naming the dead shader's variant
 (`bgl:…:2:set0` under `plyt:…:18`). Fix: `_purge_rebind_caches_for_shader()`, called from
@@ -4284,14 +4282,14 @@ Found by elimination, with two instruments built along the way and kept:
 
 - **`_reconcile_bind_groups()`**, called from every draw and dispatch. WebGPU validates every group
   in the pipeline layout, including ones the shader never reads, where Vulkan only cares about the
-  sets a pipeline accesses — and RenderingDevice's rebinding is Vulkan-shaped, re-emitting binds only
+  sets a pipeline accesses, and RenderingDevice's rebinding is Vulkan-shaped, re-emitting binds only
   for sets the new pipeline declares a non-zero format for. This compares each slot against
   `WGShader::pipeline_group_layouts` (the exact array given to `wgpuDeviceCreatePipelineLayout`) and
   re-adapts a mismatching slot from the uniform set it came from, warning (budget 8) when it cannot.
-  One pointer compare per group on the hot path. It has **never fired** — including across two full
-  matrix passes with no reload — which is what proved the bind path was not the problem and sent the
+  One pointer compare per group on the hot path. It has **never fired** (including across two full
+  matrix passes with no reload) which is what proved the bind path was not the problem and sent the
   search to the cache. Kept as a canary and because that validation-scope difference is structural.
-- **`WGCommandBuffer::BoundGroupState::{layout, source_set}`** — each slot now records the layout its
+- **`WGCommandBuffer::BoundGroupState::{layout, source_set}`**: each slot now records the layout its
   group was built for and the set it came from, which is what makes the above decidable.
 
 Two latent bugs fixed in passing: `command_next_render_subpass()` began a fresh encoder without
@@ -4307,36 +4305,36 @@ resource lifecycle 6/6; screenshot comparison 8/8 (0.000% cross-browser); shader
 driver unit 370/370; preprocessing 238/238; and a `dev_mode=yes` (`warnings=extra werror=yes`) web
 build clean, since none of the above would catch a CI-fatal warning (§3).
 
-### 4.20 Phase 18 — WebRTC web/native parity (October 2026) — CLOSED
+### 4.20 Phase 18 (WebRTC web/native parity (October 2026)) CLOSED
 
 Ten findings, nine resolved. Coverage: nine fixtures identical to native across three export variants
 and two browsers (54 clean diffs), `MultiplayerAPI`/`@rpc`, a congestion tier under real bandwidth
 pressure (netem in an unprivileged namespace, no root), and a validated two-machine run. Both tiers
-run from `local_ci.sh`; the parity tier also gates GitHub CI. There was no feature to add —
+run from `local_ci.sh`; the parity tier also gates GitHub CI. There was no feature to add:
 `modules/webrtc/` is platform-agnostic and the web side is a JS library binding.
 
 | finding | resolution |
 |---|---|
-| F1 | `get_max_packet_size()` 1200 (web) vs 16384 (native) — fixed; `put_packet()` now reports send failures |
-| F2 | Buffered packets destroyed on remote close (web only) — fixed, `close()` keeps the queue |
-| F3 | Silent drop vs unbounded queue on backpressure — fixed (buffer grows); a single burst had lost 435 of 500 packets |
-| F4, F5, F7 | `is_negotiated` default; unset reliability values (-1 vs 0); pre-open `get_id()` (65535 vs 0) — all fixed; all three trace to trap 13 in §3 |
-| F6 | Upstream `webrtc-native` aborts the editor on first project scan (exit 134) — **upstream's**; worked around in both tiers' `export.sh` |
+| F1 | `get_max_packet_size()` 1200 (web) vs 16384 (native): fixed; `put_packet()` now reports send failures |
+| F2 | Buffered packets destroyed on remote close (web only): fixed, `close()` keeps the queue |
+| F3 | Silent drop vs unbounded queue on backpressure: fixed (buffer grows); a single burst had lost 435 of 500 packets |
+| F4, F5, F7 | `is_negotiated` default; unset reliability values (-1 vs 0); pre-open `get_id()` (65535 vs 0): all fixed; all three trace to trap 13 in §3 |
+| F6 | Upstream `webrtc-native` aborts the editor on first project scan (exit 134): **upstream's**; worked around in both tiers' `export.sh` |
 | F8 | A `maxPacketLifetime` typo meant both unreliable transfer modes were **fully reliable on every platform**; found by code review, not by the harness |
-| F9 | Web's data-channel send queue caps at ~16 MiB; native's does not — confirmed, benign, documented, no code change |
+| F9 | Web's data-channel send queue caps at ~16 MiB; native's does not: confirmed, benign, documented, no code change |
 | F10 | After F8, web's unreliable modes delivered 13-25% where native delivered ~95%, with `put_packet()` returning `OK` every time. **Fixed**: default `unreliable_lifetime` 1 ms → 50 ms (`DEFAULT_UNRELIABLE_LIFETIME_MS`, hardcoded in two independent places before) |
 
 F10 is worth understanding before touching this area: a 1 ms lifetime causes **no loss by itself**
 (0% loss link: 100% on both platforms) because it governs *retransmission*, not first transmission.
-It is therefore invisible on a loopback or clean LAN — including this project's own two-machine LAN
-control — and hits players on wifi or mobile. `life50` is the control and agrees across platforms, so
+It is therefore invisible on a loopback or clean LAN (including this project's own two-machine LAN
+control) and hits players on wifi or mobile. `life50` is the control and agrees across platforms, so
 the divergence was the lifetime *value*, not the mechanism. The fork now differs from stock Godot by
 this one default (§2.7).
 
 ### 4.21 Toolchain upgrade, and the performance pre-history (May-September 2026)
 
 **The emsdk upgrade (September 2026)**: Emscripten 4.0.11 → **6.0.9**, vendored Tint/Dawn resynced
-`db49a549` → `b975919d` (10 patches, one of them a real upstream Tint bug found during the resync —
+`db49a549` → `b975919d` (10 patches, one of them a real upstream Tint bug found during the resync:
 `atomics.cc`'s `TypeForAccess()` Matrix/Vector handling). Multi-draw-indirect adopted as a native
 fast path; several magic-ordinal/JS-string feature-detection workarounds replaced with the named
 enums the new headers provide. Verification was a full regression sweep plus the user's real project
@@ -4345,24 +4343,24 @@ Two caveats recorded honestly at the time: the planned pre-upgrade baseline capt
 (Phase 6 was diffed against written state instead), and the rollout phase's "open a PR" step was
 never done, since this repo commits locally only. Four deferred feature-adoption items are §2.21.
 
-**IPC and per-draw overhead (May 2026)** — the arc that made WebGPU competitive at all, and whose
+**IPC and per-draw overhead (May 2026)**: the arc that made WebGPU competitive at all, and whose
 conclusions should not be re-derived:
 
 - The dominant cost was **not** Mojo IPC per call. Dawn's wire client already batches commands into a
   shared-memory ring buffer and flushes at sync points (`queue.submit()`, `encoder.finish()`); the
   real per-call cost is the **WASM→JS trampoline**, ~0.3 µs on an M3 Ultra, ~2.6 ms over ~8,700
-  render-pass calls per frame — 11% of frame time on desktop and 20-45% on mobile.
+  render-pass calls per frame: 11% of frame time on desktop and 20-45% on mobile.
 - Landed: `firstInstance` dedup, instance batching, shadow-pass merging. Combined effect:
   per-frame WASM→JS crossings down **99.96%**, frame time from 3.25× native to near parity (the
   stress scene settled at ~1.44× before the last round of work).
 - A full command-stream recorder (record commands into flat WASM memory, replay in one crossing) was
-  designed in depth and **never implemented** — the per-call optimizations above closed enough of the
+  designed in depth and **never implemented**: the per-call optimisations above closed enough of the
   gap first. The design is in git history (§5) if the remaining ~8,700 crossings ever matter again.
 
 **Upload and creation stalls (May 2026)**, all fixed:
 
 - **`buffer_unmap()` copied the entire 32 MB staging buffer to the GPU on every call**, even for 64
-  written bytes — ~10 ms per texture upload, which is what made `Window.new()` 9-10 ms,
+  written bytes: ~10 ms per texture upload, which is what made `Window.new()` 9-10 ms,
   `OptionButton.new()` 10-22 ms and `ImageTexture.create_from_image()` ~10 ms on web against <0.1 ms
   native. Dirty-range tracking fixed the whole class.
 - **Batched `Texture2DArray` uploads** via opt-in API traits (all non-WebGPU drivers keep the existing
@@ -4372,7 +4370,7 @@ conclusions should not be re-derived:
 
 **Abandoned approaches, recorded so they are not retried blind**: ASYNCIFY for synchronous buffer
 readback (unacceptable cost; the experiment survives on branch `asyncify-experiment`), and a Tint Web
-Worker for off-main-thread SPIR-V→WGSL translation (worked, never merged — then made obsolete by
+Worker for off-main-thread SPIR-V→WGSL translation (worked, never merged, then made obsolete by
 build-time precompilation and Phase 14's `override` constants, which removed runtime conversion
 entirely; branch `async_shader_pipeline`).
 
@@ -4381,13 +4379,13 @@ GDScript profilers printing `BENCHMARK_RESULT|…`. The Three.js comparison's fa
 worth keeping if those numbers are ever republished: Godot auto-batches same-texture `Sprite2D`
 nodes while Three.js has no equivalent for individual sprites, so scene A is **not** a fair
 comparison; the explicit-batching (`MultiMeshInstance2D` vs `InstancedMesh`), unique-material PBR and
-instancing scenes are. All recorded numbers predate Forward+ and the current driver — §2.17.
+instancing scenes are. All recorded numbers predate Forward+ and the current driver: §2.17.
 
 ### 4.22 build-linux.sh build-time trim (October 2026)
 
 What a full `./build-linux.sh` run costs is 11 SCons invocations that share nothing by design (one
-OBJSUFFIX per variant, ~3,000 objects each, ~33,000 compiles cold); nothing below changes that number
-— only building fewer variants, or several at once in separate trees, would. What was trimmed:
+OBJSUFFIX per variant, ~3,000 objects each, ~33,000 compiles cold); nothing below changes that number:
+only building fewer variants, or several at once in separate trees, would. What was trimmed:
 
 - **The WGSL bake is no longer forced every run.** The script used to `rm wgsl_precompiled.gen.h`
   before the web loop because SCons could not see tint_convert_cli or vendored Tint as inputs.
@@ -4396,12 +4394,12 @@ OBJSUFFIX per variant, ~3,000 objects each, ~33,000 compiles cold); nothing belo
   `__pycache__`; the hash of `bin/tint_convert_cli`; `glslangValidator --version`). Verified: a
   no-op web build is 9 s and does not bake; touching a vendored Tint file re-bakes (11 s including the
   host-tool rebuild) and settles on the next run. The guarantee now holds for a plain `scons` too.
-  `--force-shader-rebake` keeps the old behavior.
+  `--force-shader-rebake` keeps the old behaviour.
 - **The bake itself is parallel**: `wgsl_precompile.py` fans glslangValidator out over a thread pool and
   splits `tint_convert_cli --batch` (strictly serial internally, one fork per module) into one chunk
   per core. 33 s → 3.2 s for 274 modules, output byte-identical. `WGSL_PRECOMPILE_JOBS` caps it.
 - **Prerequisites are checked before being redone**: dpkg for the apt list, `scons --version`, and the
-  activated `emcc --version` against the pinned 6.0.9 — so `emsdk install` no longer re-extracts (and
+  activated `emcc --version` against the pinned 6.0.9, so `emsdk install` no longer re-extracts (and
   un-patches) the toolchain on every run.
 - **Only the editor binary the run built is copied** to `builds/` and `editors/`; the old
   `bin/godot.linuxbsd.editor*` glob also shipped a 1.1 GB dev_build editor and a double-precision one.
@@ -4411,7 +4409,7 @@ OBJSUFFIX per variant, ~3,000 objects each, ~33,000 compiles cold); nothing belo
 - **`--ccache` is opt-in**, via a symlink masquerade dir (not `c_compiler_launcher`, which would break
   `WhereIs("emcc")`-based toolchain detection; `emcc` itself is not shadowed for the same reason, so
   only em++ and native compiles are cached). SCons records the resolved compiler path as an implicit
-  dependency of every object, so the first run with it — and the first run without it afterwards —
+  dependency of every object, so the first run with it (and the first run without it afterwards)
   recompiles every variant once (~4 min per variant on 24 cores). Worth it for branch switches and
   reverts, not for forward-only builds.
 - `--skip-native-templates`, `--web-targets`/`--web-threads`/`--web-dlink` for iteration (default is
@@ -4438,7 +4436,7 @@ Numbers behind the design (24 cores, 61 GB, Emscripten 6.0.9, SCons 4.10.1), as 
 | ccache coverage of a web variant | em++ objects only; ~520 C objects of ~2,950 stay uncached (`emcc` is not shadowed) |
 
 Considered and not done: a parallel web matrix (needs per-variant `.sconsign` and a per-variant `.web_zip` staging
-dir — an engine/SCsub change, declined), trimming the default matrix to four variants (declined; every export-preset
+dir: an engine/SCsub change, declined), trimming the default matrix to four variants (declined; every export-preset
 combination must have a template), `c_compiler_launcher` (changes the signed command string and, for `emcc`, the
 toolchain detection), `fast_unsafe`/`implicit_cache` (correctness). Verification was stubbed dry-runs of the script
 (scons/cp/zip/rm replaced, `--help`, filter validation, timing table, matrix order) plus real single-variant scons
@@ -4451,7 +4449,7 @@ header while sconsign recorded the right one; the release link then failed on
 `initialize_objectdb_profiler_module` and the object looked up to date forever. Same mechanism as
 Task 9.5 Round 15. Check `pgrep -ax scons` before building; if it happens, delete the objects of
 every source that includes `modules_enabled.gen.h` compiled in the overlap window. The cleanup on 2026-10-16/17
-removed 95 such objects (plus the five `register_module_types` ones) across 7 variants — 28 `linuxbsd.editor`,
+removed 95 such objects (plus the five `register_module_types` ones) across 7 variants: 28 `linuxbsd.editor`,
 3 `linuxbsd.editor.dev`, 6 `web.template_debug.nothreads`, 16 `web.template_debug.wasm32`,
 10 `web.template_release.nothreads.dlink`, 16 `web.template_release.nothreads`, 16 `web.template_release.wasm32`.
 The editor and the release/nothreads web variant were rebuilt and link cleanly; the other variants recompile their
@@ -4465,11 +4463,11 @@ development". The assessment found that the existing cache could not, and that c
 lever; all of it was then built on 2026-10-17. Uncommitted at the time of writing.
 
 **What an export cost before** (the user's `cameraSim` project, 24 cores): 27–31 s baked against 3.8 s unbaked, and
-24 s of that was `tint_convert_cli` — 1,447 calls, 17 ms mean, run one at a time behind the fork-safety mutex in
+24 s of that was `tint_convert_cli`: 1,447 calls, 17 ms mean, run one at a time behind the fork-safety mutex in
 `wgsl_bake_subprocess.cpp` (§3 trap 26). The baker's own cache under `.godot/exported/<hash>/shader_baker/` was
 written every export and read only to append containers from earlier exports that this one did not enumerate
 (shipping stale ones: the user's `builds/index.pck` carried 8 such, 2.3 MB), never to skip a bake; and its paths fold
-in `GODOT_VERSION_HASH`, so every editor commit started a fresh directory — 42 of them, 2.3 GB, in that project.
+in `GODOT_VERSION_HASH`, so every editor commit started a fresh directory: 42 of them, 2.3 GB, in that project.
 
 **What changed:**
 
@@ -4500,7 +4498,7 @@ in `GODOT_VERSION_HASH`, so every editor commit started a fresh directory — 42
   export of the same shaders. The exporter warns when the template's `index.js` lacks `shaderPack`.
 - **Prunes.** `EditorExportPlatform::_prune_stale_export_caches()` removes `.godot/exported/<hash>` siblings not
   touched for 7 days at the start of an export. `ShaderRD::_initialize_cache()` removes every group directory under
-  its own shader name that is not in `group_sha256` — in the editor (`.godot/shader_cache`, 1,107 → 80 group dirs on
+  its own shader name that is not in `group_sha256`: in the editor (`.godot/shader_cache`, 1,107 → 80 group dirs on
   the project copy) and in exported games (`user://shader_cache`, which on web is IndexedDB and used to grow across
   deploys). Strict by design: alternating two engine builds over one user directory recompiles on each switch.
 
@@ -4512,7 +4510,7 @@ behave as before; the batch summary is one verbose line
 (`WebGPU shader baker: N stages -> U unique to convert (...); C converted, R rejected by Tint, ...`).
 
 **Not done:** `file_cache`'s re-shipping of containers from earlier exports within one hash directory (upstream
-behavior) is unchanged; §2.27's variant pruning is still the open size question; the seven other web templates
+behaviour) is unchanged; §2.27's variant pruning is still the open size question; the seven other web templates
 need a `build-linux.sh` run before their presets export with this editor; no TASKS §2 entry was closed because none
 existed for export time.
 
@@ -4530,22 +4528,22 @@ prefilled with the current value and tickboxes for the spinner and the text, and
 the logo like a flexbox". Built 2026-10-17.
 
 **Export side** (`platform/web/export/export_plugin.cpp`): `web_loading_screen_stages[]` lists the 16 stages a
-player can see — `initializing_webgpu`, `downloading`, `starting_engine`, the 12 engine startup phases
-(`initializing_engine` … `rendering_first_frame`) and `compiling_shaders` — each with its old hard-coded string as
+player can see (`initializing_webgpu`, `downloading`, `starting_engine`, the 12 engine startup phases
+(`initializing_engine` … `rendering_first_frame`) and `compiling_shaders`) each with its old hard-coded string as
 the default. `get_export_options()` emits `loading_screen/<stage>/text`, `/show_text` and `/show_spinner` per stage
 (the inspector renders the nested path as a "Loading Screen" section with a subsection per stage), and `_fix_html()`
-serializes them as the new `$GODOT_LOADING_SCREEN` placeholder, a JSON object keyed by stage. Documented in
+serialises them as the new `$GODOT_LOADING_SCREEN` placeholder, a JSON object keyed by stage. Documented in
 `platform/web/doc_classes/EditorExportPlatformWeb.xml`.
 
 **Shell side** (`misc/dist/html/full-size.html`): `showStage(key, suffix)` replaces the scattered
 `setStatusLabel()`/`setBusyLabel()` calls and sets text and spinner explicitly on every transition; the download
 percentage and the shader-compile count are the only suffixes. The `STARTUP_PHASES` table's third column is now a
 stage key. A download progress callback that lands after `godot-before-callmain` (the preloader's final report)
-no longer pulls the text back to the download stage. Layout: `#status` is a flex column (`gap: 1rem`, centered) holding splash, spinner, label, bar, notice
-in that DOM order — the chrome used to be absolutely positioned at `bottom: 10%` and the DOM order had the bar
+no longer pulls the text back to the download stage. Layout: `#status` is a flex column (`gap: 1rem`, centred) holding splash, spinner, label, bar, notice
+in that DOM order. The chrome used to be absolutely positioned at `bottom: 10%` and the DOM order had the bar
 first. A hidden label/spinner keeps its box (`visibility`), so the bar never jumps between stages; one that no
 stage ever shows gets `.unused` (`display: none`) so the column closes up. The full-size splash is `width: 100%;
-height: auto` plus flex shrink, not `height: 100%` — with `height: 100%` the image box filled the viewport and
+height: auto` plus flex shrink, not `height: 100%`: with `height: 100%` the image box filled the viewport and
 the letterboxed picture left the chrome floating far below the logo. What remains under the logo with the default
 splash is that image's own margins (`main/splash.png` is 800×600 with the logo in the middle).
 
@@ -4573,7 +4571,7 @@ one tree overwrote each other's copy:
 
 Each variant now writes its own copy under `gen/<variant>/` (`env["GEN_DIR"]`, named by the same suffix the objects
 use), and that directory is **prepended to `CPPPATH`** so the existing `#include "modules/modules_enabled.gen.h"`
-spelling resolves per build — none of the 55 files that include these had to change. `methods.gen_path()` builds the
+spelling resolves per build: none of the 55 files that include these had to change. `methods.gen_path()` builds the
 path; the six `SCsub` call sites pass it instead of a bare filename.
 
 **Measured** on `web.template_release.wasm32.nothreads`: building the linuxbsd editor in between invalidated **30**
@@ -4582,9 +4580,9 @@ objects before the change and **0** after. Both variants' trees coexist under `g
 3 theme icons (101 vs 98).
 
 **The gotcha this exposed**, and the reason it is not a pure build-system change: a generated source may no longer
-spell its own includes relative to the directory it used to live in. Three did — `register_module_types.gen.cpp`'s
+spell its own includes relative to the directory it used to live in. Three did (`register_module_types.gen.cpp`'s
 `#include "register_module_types.h"`, and `register_platform_apis.gen.cpp`'s `#include "register_platform_apis.h"`
-plus its per-platform `#include "{p}/api/api.h"` — and all three now use the project-root spelling the rest of the
+plus its per-platform `#include "{p}/api/api.h"`) and all three now use the project-root spelling the rest of the
 engine already uses. Nothing enforces that rule, so a future generator can reintroduce it; it fails at compile time,
 not silently.
 
@@ -4600,17 +4598,17 @@ compiler path and `--ccache` swapped `em++` for a masquerade symlink.
 `build-linux.sh` now defaults `USE_CCACHE=yes` and takes `--no-ccache` instead of `--ccache` (the old flag still
 works). The part that matters: **`--no-ccache` does not remove the masquerade directory from `PATH`.** It exports
 `CCACHE_DISABLE=1`, so ccache hands straight off to the real compiler while the path SCons signed the objects with
-stays identical. Opting out, and back in, therefore costs nothing — which is what made the flag a trap before.
+stays identical. Opting out, and back in, therefore costs nothing, which is what made the flag a trap before.
 `ccache -C` is the way to actually discard the cache.
 
-**Verified end to end through the script**: a `--no-ccache` run recompiled the editor in full (3046 objects — the
+**Verified end to end through the script**: a `--no-ccache` run recompiled the editor in full (3046 objects: the
 one-time cost of the masquerade entering `PATH`), and the very next run *with* ccache on recompiled **0**. That pair
 is the property that matters: the flag no longer decides what gets recompiled. On
 `web.template_release.wasm32.nothreads`, dry runs with `CCACHE_DISABLE=1`, without it, and with the masquerade
 removed from `PATH` all report 0 stale.
 
 One loose end, recorded rather than guessed at: the first web build after the masquerade appeared recompiled 2221
-objects, but a later dry run with the masquerade *removed* reports 0 stale — so for web objects the masquerade is
+objects, but a later dry run with the masquerade *removed* reports 0 stale, so for web objects the masquerade is
 evidently not what the signature turns on (`platform/web/detect.py` makes every source depend on
 `get_compiler_version()`, a parsed version dict, and `env["CXX"]` stays the bare name `em++`). The 2221 was not
 attributed. It is one-time either way, and it coincides with the recompile §4.25 forces.
@@ -4620,8 +4618,8 @@ Only the first run after this landed pays the one-time recompile of all 11 varia
 
 ### 4.27 Shader-bake reporting, and a stale installed editor (October 2026)
 
-Reported as 28 export-time warnings — "leaving one shader stage unbaked (tint_convert_cli: Tint crashed (likely
-TINT_UNIMPLEMENTED))" — on the user's `sewer-shift` project. The three browser-console items in the same report are
+Reported as 28 export-time warnings: "leaving one shader stage unbaked (tint_convert_cli: Tint crashed (likely
+TINT_UNIMPLEMENTED))". On the user's `sewer-shift` project. The three browser-console items in the same report are
 §4.28.
 
 **The 28 were already fixed; the editor running them was stale.** Re-exporting that project with a current editor
@@ -4690,7 +4688,7 @@ was only an unhandled promise rejection: `GodotDisplayCursor.lockPointer()` call
 routine -- no user gesture, a request inside the browser's own unlock cooldown, or a canvas momentarily
 out of the document -- so it is now swallowed with the same `if (promise) { promise.catch(...) }` idiom
 `requestFullscreen` in that file already used, and `releasePointer()` is wrapped to match. Nothing
-about capture behavior changes. If capture ever *does* fail to engage, `WrongDocumentError` is the
+about capture behaviour changes. If capture ever *does* fail to engage, `WrongDocumentError` is the
 thread to pull: it means the canvas was not in the lock's document at that instant.
 
 **The `ws://127.0.0.1:6007` failure is Chrome's, and cannot be demoted.** It is the browser's own
@@ -4703,11 +4701,11 @@ retries it forever. A plain export carries no debug host at all -- verified by g
 port, where the only hit is a GL enum. Untick *Deploy with Remote Debug*, or stop reloading a stale
 one-click tab, and the line is gone.
 
-### 4.29 Forward+ parity sweep: analyzed against native Vulkan, not against the notes (October 2026)
+### 4.29 Forward+ parity sweep: analysed against native Vulkan, not against the notes (October 2026)
 
 Asked for "a final sweep … 100% feature complete and parity with native Forward+", done by reading the driver,
 the shaders and the spec and then measuring every feature against native Vulkan, not by trusting §1's "no
-known-broken shipped feature" — which turned out to be wrong (§3 trap 28). Everything here is uncommitted on
+known-broken shipped feature", which turned out to be wrong (§3 trap 28). Everything here is uncommitted on
 `webgpu-4.8` at the time of writing; what is left is §2.31.
 
 **The parity tier.** `run_forward_plus.mjs --parity` renders every arm natively first (`--fp-matrix`, the same
@@ -4730,14 +4728,14 @@ was needed. Arms that only make sense as parity checks (`sdfgi_camera_move`) are
 | soft / transmittance shadow reads | the fork had replaced 7 linear depth reads with NEAREST | `textureLod_linear_depth()` (gather + bilinear weights): soft shadows now exact |
 | mipmap bias (TAA/FSR's -0.5, FSR's scale bias) | WebGPU samplers have no LOD bias; silently dropped | `apply_sampler_lod_bias` pass + `SamplerLodBias` UBO (set 1, binding 40) from `MaterialStorage`; 0.003 |
 | texture arrays (VoxelGI > 1 probe, lightmaps > 1, SDFGI's read-only `src_occlusion`, particle colliders) | `flatten_binding_arrays` collapsed every array to element 0 | `expand_binding_arrays` pass, layout in `spirv_binding_layout.h`, per-stage budget (trap 30) |
-| `isnan`/`isinf`, `textureQueryLod`, `POINT_COORD`, `early_fragment_tests` in user shaders | Tint ICE — the wasm instance aborts | `lower_wgsl_unsupported_ops` pass |
+| `isnan`/`isinf`, `textureQueryLod`, `POINT_COORD`, `early_fragment_tests` in user shaders | Tint ICE: the wasm instance aborts | `lower_wgsl_unsupported_ops` pass |
 | FSR2 | `OpImageTexelPointer` on the reconstructed depth (Tint ICE, so the pass was skipped), wave ops in SPD | `NO_IMAGE_ATOMICS` storage-buffer form, `SPD_NO_WAVE_OPERATIONS` (`thirdparty/amd-fsr2/patches/0004-…`); 0.55 residual, §2.31 |
 | a material reading `POINT_COORD` without writing `POINT_SIZE` (drew nothing; upstream bug, D3D12 too) | `POINT_COORD` sets `uses_point_size`, so where point size is emulated the mesh is drawn as six vertices per point, but the quad expansion was behind `POINT_SIZE_USED` alone: six coincident vertices, degenerate triangles. Natively it drew 1-px points with `POINT_COORD` pinned to 0.5 | both scene `_inc.glsl` files define `POINT_SIZE_USED` when `POINT_COORD_USED` is set; new `point_coord` arm. Found by the parity run itself: no error anywhere, only an empty frame |
 | constant-alpha blending (`BLEND_FACTOR_CONSTANT_ALPHA`) | WebGPU has one RGBA blend constant and no constant-alpha factor; the alpha factors read the colour's alpha | emulated: the pipeline remembers it, `_apply_blend_constants()` broadcasts alpha into the constant |
 | depth clamp (cluster light volumes crossing near/far) | ignored | `depth-clip-control` requested, `primitive.unclippedDepth` |
 | `sample_mask`, `limit_get()` gaps (index, framebuffer/viewport dims, per-stage, stride, UBO alignment), texture/attachment limits left at defaults | — | filled from the device; `engine.js` raises 1D/2D/3D dimension, array layers and `maxColorAttachmentBytesPerSample` to the adapter's |
 
-Also recalibrated: `glow_map` (10.4 → 0.7) and `proximity_fade` (1.09 → 0.19), whose floors had been set on the leaky fixture (trap 28) — native and web agree on both to 0.003. Also: a spurious "This export ships a baked shader cache…" warning on native `--path` runs of an unexported
+Also recalibrated: `glow_map` (10.4 → 0.7) and `proximity_fade` (1.09 → 0.19), whose floors had been set on the leaky fixture (trap 28). Native and web agree on both to 0.003. Also: a spurious "This export ships a baked shader cache…" warning on native `--path` runs of an unexported
 project (the editor's own `.godot/shader_cache` from another build looked like a shipped cache) is now limited to
 export templates.
 
@@ -4757,13 +4755,13 @@ Asked for a tip-to-tail review of web audio against native. The Stream path (Aud
 | surround | `GodotChannel` indexes one off (C read the LFE gain, SR read past the vector); output always stereo | volume vector index *i* → output channel *i*; the context uses the device's channels in the layouts where Godot's order is Web Audio's (2, 5.1, 7.1), like the native drivers |
 | loops | ping-pong and backward played as forward loops | unrolled into the buffer exactly like `AudioStreamPlaybackWAV` (mirror at `loop_end`, backward from the start position); IMA ADPCM loops forward, as natively. Rendered from a non-looping copy of the WAV |
 | volume | `AudioParam.value` jumps (zipper clicks on every 3D move) | ramps over one 512-frame mix block; a new bus starts at full volume; a dropped bus, stop and pause fade over one block; resume fades in |
-| buses | single solo, mute honored while soloing; sends to earlier buses kept; new buses from `set_bus_count` unconnected; `move_bus` always inserted at `to - 1`; `add_bus` ignored -1 | `AudioServer::_mix_step()`'s rules: solo chains (several soloed buses, mute ignored), invalid sends → Master, `move_bus`/`add_bus` indexing identical |
+| buses | single solo, mute honoured while soloing; sends to earlier buses kept; new buses from `set_bus_count` unconnected; `move_bus` always inserted at `to - 1`; `add_bus` ignored -1 | `AudioServer::_mix_step()`'s rules: solo chains (several soloed buses, mute ignored), invalid sends → Master, `move_bus`/`add_bus` indexing identical |
 | `set_bus_layout()` | synced sample buses inside the rebuild loop: `get_bus_index()` read **freed** `Bus` pointers, and sends to later buses resolved to -1 | synced once after the loop (`servers/audio/audio_server.cpp`) |
 | 3D | attenuation high shelf ignored for samples | new `AudioDriver::set_sample_playback_highshelf_params()`; a `BiquadFilterNode` matching `AudioFilterSW` at and above the cutoff (Web Audio's shelf slope is fixed at S = 1, Godot's Q = 1: up to ~1 dB apart in the transition) |
 | positions | a worklet per playback posting one message per 128-frame quantum; pitch clamped to 4 in it | computed from the context clock and the playback rate (no worklet; `audio.position.worklet.js` and its export/PWA plumbing removed) |
 | polyphonic | sample streams ignored `pitch_scale`; `is_stream_playing()` stayed true forever after a sample stream ended on its own (upstream) | both fixed in `audio_stream_polyphonic.cpp` |
 | memory | the whole decoded sample copied into a new `AudioBuffer` on **every play**; registered samples never freed | playbacks share the stream's buffer; streams whose `AudioStream` was freed are unregistered on the next registration (and every 64 starts) |
-| marshaling | every call turned 64-bit ObjectIDs into strings both ways; volumes/pitch crossed into JS every frame (JS-side skip) | integer handles; unchanged volumes, pitch and high-shelf params are skipped in C++; registration/activity answered from C++ maps. 3D platformer audio glue **0.029 → 0.002 ms/frame** (`tests/web_audio_profiling.mjs`) |
+| marshalling | every call turned 64-bit ObjectIDs into strings both ways; volumes/pitch crossed into JS every frame (JS-side skip) | integer handles; unchanged volumes, pitch and high-shelf params are skipped in C++; registration/activity answered from C++ maps. 3D platformer audio glue **0.029 → 0.002 ms/frame** (`tests/web_audio_profiling.mjs`) |
 | *stream* | output truncated to 16 bits (`>> 16`); a mono microphone fed to Godot as if stereo (double speed); the nothreads capture ring buffer dropped data on wrap (`subarray(high, to_write)`) | full-precision conversion; the worklet up-mixes its input to two channels; wrap fixed |
 
 Shared-code edits (all no-ops on native): `AudioDriver::set_sample_playback_highshelf_params()`, the
@@ -4771,9 +4769,9 @@ Shared-code edits (all no-ops on native): `AudioDriver::set_sample_playback_high
 (`set_playback_pitch_scale()` already routes samples).
 
 **Tests.** `webgpu_tests/web_audio/run_tests.mjs` (no build, ~10 s): 40 checks rendering the real driver in an
-`OfflineAudioContext` against ports of `AudioStreamPlaybackWAV::mix()`, `AudioFilterSW` and the bus rules — the loop
+`OfflineAudioContext` against ports of `AudioStreamPlaybackWAV::mix()`, `AudioFilterSW` and the bus rules. The loop
 modes are compared sample for sample. `run_e2e.mjs` (after `./export.sh`): the same GDScript natively and in both web
-exports — finish times, positions through loops/seeks/pitch/pause, bus edits, 3D, polyphonic — 18/18 on nothreads
+exports (finish times, positions through loops/seeks/pitch/pause, bus edits, 3D, polyphonic) 18/18 on nothreads
 (served without COOP/COEP) and threads. Scene smoketest 21/21 on the new nothreads template.
 
 **Not reproducible on the Sample path:** bus effects, and streaming (a sample is decoded whole on its first
@@ -4793,17 +4791,17 @@ Writing it found:
 | **upstream**: `AudioServer::finish()` never freed the playback list, so a sound playing or fading out at quit leaked its playback and stream ("ObjectDB instances were leaked at exit") | `finish()` frees the list and the bus-details graveyards once the drivers stopped |
 | bus effects and long samples silently did nothing / hitched | warnings at export and at runtime (§2.32) |
 
-### 4.31 Editor: one drag-and-drop behavior for every list (October 2026)
+### 4.31 Editor: one drag-and-drop behaviour for every list (October 2026)
 
 Asked for: dropping several files from the FileSystem dock onto list-like UIs (e.g. AudioStreamRandomizer's streams)
-did nothing, while `Array` properties took them — make every array/dictionary-like UI behave the same, as flexibly as
+did nothing, while `Array` properties took them: make every array/dictionary-like UI behave the same, as flexibly as
 possible. An inventory of the editor (every `ADD_ARRAY` user and every custom list panel) found multi-file drops only in
 `EditorPropertyArray` (resource and node arrays only), SpriteFrames, ResourcePreloader and the TileSet source lists.
 
 **One resolver**, `editor/inspector/editor_collection_drop.{h,cpp}`: dragged files/folders, a resource or nodes become
-values for a slot of a given type — resources (class and script class checked, *any* of a hint's classes; the old array
+values for a slot of a given type. Resources (class and script class checked, *any* of a hint's classes; the old array
 code required all of them), nodes, relative NodePaths, or paths (a `uid://` for `@export_file`, `res://` otherwise,
-absolute for the global hints, folders for the dir hints, extension filters honored); untyped slots take resources and
+absolute for the global hints, folders for the dir hints, extension filters honoured); untyped slots take resources and
 NodePaths. Then:
 
 | UI | before | now |
@@ -4816,7 +4814,7 @@ NodePaths. Then:
 | Audio bus effects | reorder only | `AudioEffect` files/resources append |
 | Animation Library dialog | none | library files add libraries, animation files dropped on a library add to it |
 
-**Test**: `tests/editor_drop/run.sh` — real drags (`Control.force_drag()` + pushed mouse events) in a windowed editor
+**Test**: `tests/editor_drop/run.sh`. Real drags (`Control.force_drag()` + pushed mouse events) in a windowed editor
 under Xvfb: 32/32 (headless cannot work: its editor viewport is 2x2). Not covered: the Animation Library dialog.
 
 ### 4.32 AccessKit prerequisite no longer re-downloaded (October 2026)
@@ -4879,7 +4877,7 @@ project is opened (in memory; it reaches disk with the next settings save).
 `EditorNode`'s `file` dialog serves every scene/resource open and save, so each popup sets or clears the option
 (`_set_file_default_folder_option()`), which also resets it to unticked.
 
-**Test**: `tests/default_folders/run.sh` — an editor plugin drives the real dialogs (menu items, OK button, check
+**Test**: `tests/default_folders/run.sh`. An editor plugin drives the real dialogs (menu items, OK button, check
 boxes) in a windowed editor under Xvfb and checks the proposed paths, the settings and `project.godot`: 30/30.
 
 ### 4.35 CI: editors that start, and manual editor builds (October 2026)
@@ -4917,22 +4915,22 @@ held:
 | check | Tint | SPIRV-Cross |
 |---|---|---|
 | Forward+ `--parity`, Chrome desktop (4080 SUPER) | 71/71 baked | **71/71** unbaked (every stage converted at runtime) and baked; fsr2 0.142, fog 0.001 |
-| Firefox desktop (Linux, wgpu/Vulkan): parity, smoketest, naga | 69/71, 23/23 | **69/71, 23/23** — the same two SDFGI arms, 0.277, Firefox-only (§2.40); naga 276/276 engine variants, 2564/2566 project stages on both |
-| cameraSim (Ava MetaHuman), 5 views vs native Vulkan | MAD 0.00–0.03 | **MAD 0.00–0.03** — run-to-run noise; user: "Matches"; `baked 1570 / translated 0` |
+| Firefox desktop (Linux, wgpu/Vulkan): parity, smoketest, naga | 69/71, 23/23 | **69/71, 23/23**. The same two SDFGI arms, 0.277, Firefox-only (§2.40); naga 276/276 engine variants, 2564/2566 project stages on both |
+| cameraSim (Ava MetaHuman), 5 views vs native Vulkan | MAD 0.00–0.03 | **MAD 0.00–0.03**: run-to-run noise; user: "Matches"; `baked 1570 / translated 0` |
 | desktop Chrome GPU, heavy Forward+, median ms/frame | 1.47 | **1.43**; perf_guard scenes equal, benchmark_postfx +0.014 ms (+2%) |
 | Firefox desktop GPU, heavy, ms/frame | 3.88 | **3.82**; postfx +10% fps; shadows/pbr ~1.8% fewer fps at ~1000 fps, CPU-side, GPU equal |
 | Razr 60 (Mali-G615, Chrome 155) GPU ms/frame: fp / heavy / postfx / platformer / stress | 16.9 / 73.8 / 23.3 / 29.6 / 28.8 | **16.8 / 71.3 / 23.2 / 28.7 / 28.1** with patch 0019; fp_check Look set (34 frames) identical to Tint's |
 | fp_check `index.shaders.pck` raw / gzip -9 | 29.6 / 4.43 MB | 34.8 / **3.70 MB** (−17% compressed) |
 | release nothreads wasm | — | −1.6% raw, −2.0% gzip (SPIRV-Tools stays) |
 | converter CLI, clean build (-j12) | 63 s | **44 s** (368 → 7 converter objects; both compile SPIRV-Tools' 199) |
-| web template: converter + driver objects cold + precompile, no link | 41.9 s, 380 TUs | **10.7 s, 20 TUs** — ~31 s per variant, ~4 min over `build-linux.sh`'s 8 (small with a warm ccache: 121 vs 102 s relink) |
+| web template: converter + driver objects cold + precompile, no link | 41.9 s, 380 TUs | **10.7 s, 20 TUs**: ~31 s per variant, ~4 min over `build-linux.sh`'s 8 (small with a warm ccache: 121 vs 102 s relink) |
 
 Firefox for Android was ruled out of scope by the user. Every engine variant converts per module several times faster
 (§2.35's table; the bake was never converter-bound, §3 trap 26).
 
 **What it took, by task** (each merged as `Merge work/<n>`, `git log --first-parent pre-SPIR-V-Cross..`):
 - *00* foundation: vendored backend, `spirv_cross_wrapper`, the CLI building either converter, `smoke.sh`.
-- *01, 15, 06, 12* — the four SPIRV-Cross patches (`thirdparty/README.md`): **0001** barrier/load/barrier on a workgroup
+- *01, 15, 06, 12*: the four SPIRV-Cross patches (`thirdparty/README.md`): **0001** barrier/load/barrier on a workgroup
   variable → `workgroupUniformLoad` (FSR2's luminance pyramid failed barrier uniformity); **0015** uniform compute builtins
   reach the inner entry point as parameters, not `var<private>` (screen-space contact shadows failed it the same way);
   **0006** 16-bit norm storage formats (CanvasSdf's r16snorm); **0019** never emit WGSL `for` (§3 trap 58).
@@ -4940,7 +4938,7 @@ Firefox for Android was ruled out of scope by the user. Every engine variant con
   `source_depth` that SPIRV-Cross's output shape would have sent to the blank fallback (§3 trap 64).
 - *03* the in-engine converter on SPIRV-Cross: `-fwasm-exceptions` on its translation units and the link only, the
   rest of the engine stays `-fno-exceptions`; a throw is a failed conversion. All 8 web variants link.
-- *04, 14* specialization constants: `spec_constants_overridable()` unchanged on evidence (93 of 276 variants keep 216
+- *04, 14* specialisation constants: `spec_constants_overridable()` unchanged on evidence (93 of 276 variants keep 216
   overrides, none frozen); `wgsl_convert_cli --spec-info`/`--raw`, `run_spec_ops.sh`; `freeze_spec_constant_ops()` now
   evaluates CompositeExtract/Insert, VectorShuffle and vector ops on constant composites and SRem/SMod (it folded them
   to 0, with Tint too), and warns with `OpConstantNull` where it cannot.
@@ -4953,7 +4951,7 @@ Firefox for Android was ruled out of scope by the user. Every engine variant con
   `perf_guard/frame_time.mjs`, `phone_bench.mjs`, `firefox_prefs.mjs`, `WEBGPU_AUDIT=<file.jsonl>`). A `var<private>`
   candidate for SPIRV-Cross's module-scope `const` arrays (SSIL, §2.30) measured no different and was not applied.
 - *13* `run_pipeline()` validates its input (SPIRV-Tools, Vulkan 1.2, ~2.3 ms a module) and rejects malformed SPIR-V
-  instead of asserting; every optimizer pass runs `check_ir_preconditions()` first; `rewrite_copy_logical` capped (a
+  instead of asserting; every optimiser pass runs `check_ir_preconditions()` first; `rewrite_copy_logical` capped (a
   valid 1e8-element copy took 6.2 GB / 51 s); fuzzers instrument the passes (~5,000 edges, all 27 passes, 10 min each
   clean). The lead made full validation opt-out for the engine's runtime (`e99b18555e`): its input is glslang's, and on
   the web it would be pure load time (§3 trap 65).
@@ -4990,9 +4988,9 @@ Asked for (user, 2026-10-25): signal performance, keep the screen awake, lock th
   at once and on every fullscreen entry, since Chrome for Android allows it only in fullscreen. `FEATURE_ORIENTATION`
   needs `lock()` **and** `(any-pointer: coarse)`: desktop browsers have `lock()` and always reject it. Export option
   `html/orientation` (default Project Setting): any other value is written into the exported `project.binary` as
-  `display/window/handheld/orientation` (`get_custom_project_settings()`, as iOS does) — no `GODOT_CONFIG` key, so
+  `display/window/handheld/orientation` (`get_custom_project_settings()`, as iOS does). No `GODOT_CONFIG` key, so
   custom shells get it too. The PWA manifest follows the same value; `progressive_web_app/orientation` is hidden and
-  honored only for old presets. The manifest's `display` clamp read past its array; fixed.
+  honoured only for old presets. The manifest's `display` clamp read past its array; fixed.
 - *Fullscreen on the first tap* (user decision): `html/fullscreen_on_first_tap`, default on (Engine config
   `fullscreenOnFirstTap`, default off for hand-written shells). Where the **primary** pointer is coarse, the canvas
   enters fullscreen on the first tap's `touchend` (§3 trap 63), retried until it succeeds and never again once the
@@ -5005,7 +5003,7 @@ Asked for (user, 2026-10-25): signal performance, keep the screen awake, lock th
 
 **Behavior change:** a project that never set `display/window/handheld/orientation` has the default, Landscape, so on
 a phone the export now locks landscape when it enters fullscreen and an installed PWA's manifest says
-`landscape-primary` instead of `any` — what native Android does with the same project. Set Sensor for free rotation.
+`landscape-primary` instead of `any`: what native Android does with the same project. Set Sensor for free rotation.
 **Known edge:** a feature-tag override (`display/window/handheld/orientation.web_android`) still beats
 `html/orientation` at run time, because the export writes the base key only.
 
@@ -5127,8 +5125,8 @@ it, and an unproven value). Merged `0f0dfd50fe`.
   pixel, (621, 338), NaN in all four channels, so `ALPHA` was NaN, which rules out the anisotropic lighting; an additive
   same-vertex material found the -1.07e-9 fragment there, one of 92 overlapping lash fragments.
 - **Fixes:** `HAIR_STRANDS` clamps `v_coverage` before `pow()`; the importer's opaque and hashed variants replace a
-  shared `HAIR_STRANDS_ALPHA_LINE` and print an error if it stops matching; `HAIR_SHELL`'s binormal normalize has a
-  floor. The bokeh DOF's `dof_finite()` (`bokeh_dof_inc.glsl`) counts a non-finite color as black, tested on the
+  shared `HAIR_STRANDS_ALPHA_LINE` and print an error if it stops matching; `HAIR_SHELL`'s binormal normalise has a
+  floor. The bokeh DOF's `dof_finite()` (`bokeh_dof_inc.glsl`) counts a non-finite colour as black, tested on the
   exponent bits with a select: once per pixel in Forward+'s compute `GEN_BLUR_SIZE`, per tap in Mobile's raster passes;
   about 4 ALU ops each, finite frames bit-identical. A deliberate divergence from upstream (an upstream sync may
   conflict in `bokeh_dof*.glsl`).
@@ -5160,7 +5158,7 @@ Additions → Camera White Balance.
 - **Plumbing:** `RendererCameraAttributes::white_balance_compute_gains()` computes three cone gains on the CPU; the
   shaders apply linear sRGB → LMS, the gains, LMS → linear sRGB with constant matrices, so only 12 bytes cross. Forced
   by the Forward+ tonemap push constant, 112 bytes against Vulkan's 128-byte guarantee: a 3x3 does not fit, the gains
-  do (**now exactly 128, no headroom**, with a `static_assert`). Applied in linear scene-referred color after exposure,
+  do (**now exactly 128, no headroom**, with a `static_assert`). Applied in linear scene-referred colour after exposure,
   FXAA and pre-tonemap glow, before tonemapping; the softlight glow is balanced on its own. Skipped at exactly 6500 K /
   0: Forward+ push-constant flag bit 7; Mobile spec constant 18 `use_white_balance` (`TONEMAP_MOBILE_ADRENO_BUG` moved
   to bit 19); Compatibility a `vec4` in the Tonemap UBO behind a uniform branch, at both exposure sites in `scene.glsl`
@@ -5195,7 +5193,7 @@ with the editor of the time on a scratch copy of camera-sim. Merged `756b99bf6f`
   follow. The WGSL of the groups WebGPU enables is byte-identical, so the precompiled table and stored references are
   unchanged. Checked for the same split everywhere else that reads `has_feature()` (list in the task's `for-tasks.md`):
   none.
-- Numbers: `bake_isolation/run.sh` FAIL on the old editor (4 mismatches, 7 FSR 2 stages in the editor's flavor), PASS on
+- Numbers: `bake_isolation/run.sh` FAIL on the old editor (4 mismatches, 7 FSR 2 stages in the editor's flavour), PASS on
   the merge (8 editor frames drawn during the bake, 0 errors, 8/8 FSR 2 passes baked for WebGPU); fixture export FSR 2
   cache misses 7 → 0 and stages translated at load 2 → 0; camera-sim (dlink nothreads) 64 mismatches → 0, 1275 baked,
   0 translated in Chrome and Firefox; `--parity --feature fsr2,taa` PASS unbaked and baked (fsr2 0.142, taa 0.006, as
@@ -5211,7 +5209,7 @@ User decision 2026-10-26 (hand-offs `nan-guards`: "Guard all three now"), the fo
 `287109ddfd`. The bokeh
 DOF's guard moved to a shared include, `servers/rendering/renderer_rd/shaders/effects/finite_inc.glsl`
 (`finite_or_zero()` / `finite_or_zero3()` / `finite_or_zero4()`, `is_non_finite*()`; distinct names because WGSL has no
-overloads), and every effect that reads the scene color now passes it through once, where it is read:
+overloads), and every effect that reads the scene colour now passes it through once, where it is read:
 
 - **Glow:** Forward+ `copy.glsl` `MODE_GLOW` first pass, the four `local_cache` loads per thread (inside the existing
   `FLAG_GLOW_FIRST_PASS` branch); Mobile `blur_raster.glsl` `MODE_GLOW_GATHER`, its four samples. Later levels read
@@ -5220,7 +5218,7 @@ overloads), and every effect that reads the scene color now passes it through on
   `FIRST_PASS` (once per texel read). The raster path only runs where storage is unavailable; Mobile does not
   apply auto exposure at all (its own warning), so it is guarded but not observable there.
 - **SSR:** its input is `RB_LAST_FRAME`, made by `copy_to_rect(..., sanitize)` and `make_mipmap()`, which upstream
-  already sanitized: inf (|x| > 3e10) and NaN (`notEqual(color, color)`) to 100. **That NaN test never fired on the
+  already sanitised: inf (|x| > 3e10) and NaN (`notEqual(color, color)`) to 100. **That NaN test never fired on the
   4080** although glslang emits the correct `OpFUnordNotEqual` (the driver assumes no NaN). It is now
   `finite_or_zero4()`: NaN counts as black, infinity is still 100 from upstream's line. The SSR shaders themselves are
   unchanged. Side effect: every other `make_mipmap()` user (screen-texture mips for refraction/`SCREEN_TEXTURE`,
@@ -5301,7 +5299,7 @@ merging to `main` directly, with the 🧪 WebGPU Tests runs those PRs start canc
   `"/editor/project_manager"` to the tests unit in `scu_builders.py`. §3 trap 74.
 - **#22's merge: all green** (run 40321431357), release drafted as `main-41def1729690f515f19130b4a4dc099b80c80416`.
   The #21 run drafted `main-7509fee2ab8bd18b08a07075771712d621ad9fa9` too, since `draft-release` does not wait for the
-  sanitizer editors (#20's design); its artifacts are the same.
+  sanitiser editors (#20's design); its artifacts are the same.
 - The 🧪 WebGPU Tests runs for #20 (a repeat), #21 and #22 were cancelled by request; the last complete one passed on
   #20 earlier the same day. Neither fix changes anything that workflow exercises (formatting, a benchmark
   report script, the SCU folder list).
@@ -5316,9 +5314,9 @@ inspector while grain is on even without physical light units. `RenderingServer.
 
 - **Model** (`camera_attributes_storage.cpp`, comment block above `camera_attributes_set_grain()`): a 36x24 mm frame
   as in `CameraAttributesPhysical`. Film: Kodak diffuse RMS granularity fitted as `8 * (ISO/100)^0.23` (T-Max
-  100/400/P3200, Portra 400), sqrt(density) growth around D = 1 at middle gray, 6 um clumps growing with
+  100/400/P3200, Portra 400), sqrt(density) growth around D = 1 at middle grey, 6 um clumps growing with
   `(ISO/100)^0.4`, density noise applied as stops of exposure through the negative's gamma 0.6 *before* the tonemapper
-  (the tonemapper plays the print); color film is 65% shared + 35% per-layer noise (a look choice, documented as
+  (the tonemapper plays the print); colour film is 65% shared + 35% per-layer noise (a look choice, documented as
   such). Digital: 6 um photosites, 1400 e-/um² at ISO 100, scene 1.0 = saturation, shot + read noise (1.5 e- pre-gain,
   8 e- post-gain), Bayer weights 2 / sqrt(2) / 2, auto exposure treated as gain (auto ISO).
 - **Resolution:** Selwyn's law. The shader gets the grain's own amplitude and its cell size in output pixels: cells
@@ -5350,9 +5348,9 @@ with an Environment LUT too, both apply, camera first. On the shared base `Camer
 `_CANON_LOG3`, `_RED_LOG3G10`, `_ACESCCT`), `lut_strength`; `RenderingServer.camera_attributes_set_lut()`.
 
 - **Model** (`camera_lut_inc.glsl`): a display LUT takes the tonemapped image sRGB-encoded, after tonemapping and
-  post-tonemap glow, before the Environment's adjustments and color correction. A log input converts scene-linear
+  post-tonemap glow, before the Environment's adjustments and colour correction. A log input converts scene-linear
   Rec.709 to the camera's gamut and log curve (code values over 0-1, full range) and the LUT replaces the tonemapper,
-  for the scene and the softlight glow alike. LUTs are sampled at texel centers (input 0 and 1 on the first and last
+  for the scene and the softlight glow alike. LUTs are sampled at texel centres (input 0 and 1 on the first and last
   entries, as .cube defines them; the Environment's own LUT path does not). Gamut matrices come from colour-science
   0.4.6 (Bradford to the ACES white for ACEScct); all six curves were checked against its encodings (exact; Canon Log 3
   is v1.2: the v1 coefficients are 0.12 off). Strength blends with the tonemapped image in sRGB-encoded values.
@@ -5384,7 +5382,7 @@ with an Environment LUT too, both apply, camera first. On the shared base `Camer
 
 Camera realism batch (work board `camera-batch.md`, tasks 33-38). Scene side only (`scene/3d/camera_3d.*`, no renderer
 change), merged `c2d0987359`. **Autofocus:** Manual / Single (`autofocus_trigger()`) / Continuous, on a tracked Node3D
-or the nearest physics-ray hit of normalized screen points (collision mask); a servo in diopters with a time constant
+or the nearest physics-ray hit of normalised screen points (collision mask); a servo in diopters with a time constant
 (exact per-frame solution, frame-rate independent) and optional hunting overshoot; drives
 `CameraAttributesPhysical.frustum_focus_distance`, or moves CameraAttributesPractical's near/far distances and
 transitions keeping the band's diopter width; signals `focus_acquired` / `focus_failed`; runs in the editor preview,
@@ -5408,13 +5406,13 @@ compositor effects), at output resolution, before 2D; skipped entirely when noth
   pixels of a 1080-line frame, halo = CAS-style clamp to the 3x3 range). Model in `camera_attributes_storage.cpp`
   ("Camera finish").
 - **Camera3D, Monitoring group:** `monitoring_visible_in_output`, zebras (95 IRE; optional second zebra as a ±5 IRE
-  window at 70), focus peaking (Sobel on display luma), false color (ARRI ALEXA bands), histogram (luma/RGB, 256 bins,
+  window at 70), focus peaking (Sobel on display luma), false colour (ARRI ALEXA bands), histogram (luma/RGB, 256 bins,
   GPU compute). Sent to the server only in the editor or with Visible in Output, so a game with editor-only overlays
   runs nothing; `CameraData::monitoring` carries them to the renderer.
 - RD `effects/camera_finish.*`, `camera_finish.glsl` + `camera_histogram.glsl`; Compatibility `GLES3::CameraFinish`
   (everything but the histogram: no compute). Single-view only (XR skipped).
 - **Verified (lead, merged tree, all three renderers):** default 0 px vs the pre-merge editor; zebra coverage = fraction
-  above level (0.0470/0.0469); false color 100% of pixels on the band table; histogram bars exact vs a CPU histogram
+  above level (0.0470/0.0469); false colour 100% of pixels on the band table; histogram bars exact vs a CPU histogram
   (Forward+, Mobile); peaking IoU 1.0 vs CPU Sobel (0.997 Compatibility, which has no DOF); NR at ISO 6400 luma sigma
   5.6 -> 1.95 at strength 1, chroma-only leaves luma; sharpening overshoot within 0.6/255 at 1080p, halo width doubles at
   2160p (peak ~10% under a dense Gaussian there: taps stride 2 px, documented); Visible in Output off = 0 px in a game
@@ -5429,7 +5427,7 @@ height) and `rolling_shutter_*` (enabled, readout_time 20 ms); `CameraAttributes
 (default on) takes the exposure time from `exposure_shutter_speed`. ProjectSettings
 `rendering/camera/motion_blur/motion_blur_quality` (8/16/32 taps). Blur = motion per frame x exposure time / frame
 time; rolling shutter shows row y at readout x (y/H - 0.5). Pass `effects/camera_motion_blur.*` (own push constant):
-prep (velocity + depth; the sky gets camera motion from depth) -> tile max -> neighbor max -> gather (rolling shutter by
+prep (velocity + depth; the sky gets camera motion from depth) -> tile max -> neighbour max -> gather (rolling shutter by
 fixed-point iteration, then McGuire et al. 2012's reconstruction with Jimenez 2014's weights). After DOF, before auto
 exposure and glow; Forward+ turns motion vectors on (and resolves them under MSAA) whenever it is on. **Forward+ only**
 (desktop and web); Mobile and Compatibility ignore it (documented). Two fixes to McGuire's published filter, found by
@@ -5478,9 +5476,9 @@ bias, neutral = display white). Both on the GPU without readback in a new `Camer
 balance, documented, so `camera_attributes_uses_effects_buffer()` is not extended. Metering uses the arithmetic weighted
 mean (like Average), not a log-average. **Upstream bug found, not fixed:** Godot's Average reduction drops the right 20%
 of a 1080p frame (and the bottom 27% at 720p) because each level rounds its size down; left as is so defaults stay
-identical. **Verified (lead, merged tree):** defaults 18/18 renders pixel-identical in all three renderers; center and
-spot (center and off-center) within 0.0005 EV of a Python reference from the AE-off HDR frame at 1080p and 720p,
-highlight within 0.03 EV. Worker: AWB brings a gray card under 3200 K from r/g 1.94, b/g 0.38 to 1.0000/1.0002;
+identical. **Verified (lead, merged tree):** defaults 18/18 renders pixel-identical in all three renderers; centre and
+spot (centre and off-center) within 0.0005 EV of a Python reference from the AE-off HDR frame at 1080p and 720p,
+highlight within 0.03 EV. Worker: AWB brings a grey card under 3200 K from r/g 1.94, b/g 0.38 to 1.0000/1.0002;
 WebGPU pixel-identical (metering) / within 1/255 (AWB); +0.05 ms per feature at 1080p. Questions `metering-statistic`,
 `average-dropped-edges`, `awb-neutral` on the hand-offs page.
 
@@ -5491,7 +5489,7 @@ remove exactly its lines; `tone_mapper.cpp` by hand, `CameraAttributes.xml` elem
 - **CameraAttributes:** aperture blades (count, curvature, rotation; override the project's bokeh shape per camera),
   cat's eye bokeh, starburst (2 spikes per blade for odd counts, 1 for even, stronger stopped down), halation.
   **CameraAttributesPhysical:** tilt-shift (Scheimpflug hinge rule: each pixel's own focus distance in the DOF).
-- **Environment:** lens flare (ghosts on the line through the center), veiling glare, diffusion filter (+ black variant).
+- **Environment:** lens flare (ghosts on the line through the centre), veiling glare, diffusion filter (+ black variant).
 - **Glare chain:** an unthresholded RGBA16F mip chain built with glow's passes, bound to the tonemap pass (Forward+ set 2
   binding 2, Mobile set 0 binding 6); parameters in the CameraEffects `glare[6]` region / `header.y`. Bokeh push
   constant now exactly 128 bytes. Compatibility gets none of it (no DOF; its post pass sees light clipped near white),
@@ -5518,19 +5516,19 @@ unchanged). **Handheld shake presets** (user request): `Camera3D.shake_preset` w
 Handheld, Handheld Stabilized, Handheld Walking, Running, Shoulder Rig, Gimbal, Tripod in Wind, Vehicle Mount, sources
 cited in the code; editing any shake value switches to Custom; saved scenes keep their preset. Verified (lead, merged
 tree): `results/39-*/tests/run.sh` OK (68 checks: defaults and default-colored zebras pixel-identical in all three
-renderers, zebra colors within 1/255, tick boxes in editor vs game runs, presets' measured RMS within 5% and band
-centers within 2.4% over 120 s); task 38's `tests/run.sh` OK after ticking `shake_visible_in_editor` in its editor test.
+renderers, zebra colours within 1/255, tick boxes in editor vs game runs, presets' measured RMS within 5% and band
+centres within 2.4% over 120 s); task 38's `tests/run.sh` OK after ticking `shake_visible_in_editor` in its editor test.
 
-### 4.56 Web loading screen: progress bar toggle and colors (October 2026) *(work task 42; §2.49)*
+### 4.56 Web loading screen: progress bar toggle and colours (October 2026) *(work task 42; §2.49)*
 
 User request. Web export options `loading_screen/progress_bar/enabled` (default on) and, shown only while it is on,
-`border_color` / `background_color` / `fill_color` (defaults `#b2b2b2` / `#efefef` / `#0075ff`, Chrome's own colors).
+`border_color` / `background_color` / `fill_color` (defaults `#b2b2b2` / `#efefef` / `#0075ff`, Chrome's own colours).
 Both default shells hide the bar when off and style it (CSS custom properties, `::-webkit-progress-*` /
-`::-moz-progress-bar`, the indeterminate sweep) only when a color differs from its default, so at defaults every browser
+`::-moz-progress-bar`, the indeterminate sweep) only when a colour differs from its default, so at defaults every browser
 keeps its own look and exports made before look the same. Custom shells get a sibling placeholder `$GODOT_PROGRESS_BAR`
-(`enabled`, three CSS hex colors, `customColors`), so shells walking `$GODOT_LOADING_SCREEN` are unaffected. Verified:
+(`enabled`, three CSS hex colours, `customColors`), so shells walking `$GODOT_LOADING_SCREEN` are unaffected. Verified:
 default export HTML differs only by the new shell code; default rendering pixel-identical in Chrome and Firefox for both
-shells; 14/14 real exports (7 presets x Chrome and Firefox) start without errors with the expected colors and hiding;
+shells; 14/14 real exports (7 presets x Chrome and Firefox) start without errors with the expected colours and hiding;
 every run through one launch helper that asserts the adapter (the first, flagless runs were discarded, §3 trap 79);
 dev_mode build and smoke OK (lead, merged tree). Not done: Safari; a by-eye check that unticking the toggle hides the
 three pickers in the editor's export dialog. Wiki: Web Export Options updated.
@@ -5541,7 +5539,7 @@ Merged. **Longitudinal CA** (user answer `ca-aperture`: lateral stays physical, 
 `CameraAttributes.longitudinal_chromatic_aberration_enabled/_strength` + an RS setter, in the DOF pass on Forward+ and
 Mobile, off by default. Model: an achromat's red and blue focus 1/2200 of the focal length behind green (Smith;
 Kingslake and Johnson); Practical cameras use a ±2.7% blur scale. It uses the bokeh push constant's last free word (still
-128 bytes). Measured on a defocused edge (strength 10): fringe 2.10 px vs 2.13 modeled at f/1.4, about half at f/2.8;
+128 bytes). Measured on a defocused edge (strength 10): fringe 2.10 px vs 2.13 modelled at f/1.4, about half at f/2.8;
 green behind focus, magenta in front. **Mobile physical DOF** (user answer `mobile-dof-physical`: Fix it):
 `bokeh_dof_raster()` now takes the physical model as the compute path does; before, a CameraAttributesPhysical camera had
 no blur at all on Mobile (edge radius 0.00 px), now 8.15 / 4.16 px vs Forward+ 7.89 / 4.03 and the model 7.81 / 3.91;
@@ -5653,18 +5651,18 @@ energy, +0.07 ms GPU on WebGPU at 1152x648. Lead (merged tree): defaults 0 px ag
 three renderers; model correlation 0.998 Forward+, 0.997 Mobile, 0.972 Compatibility, 0.990 WebGPU; WebGPU shaft
 energy 0.987 of native. §3 traps 84, 85.
 
-### 4.65 Environment color grading (October 2026) *(work task 45; survey §2.48, `pp-grading`)*
+### 4.65 Environment colour grading (October 2026) *(work task 45; survey §2.48, `pp-grading`)*
 
-A **Color Grading** group on `Environment` (`grading_*`, 28 properties, off by default): color filter, hue shift,
+A **Color Grading** group on `Environment` (`grading_*`, 28 properties, off by default): colour filter, hue shift,
 vibrance; lift/gamma/gain; shadows/midtones/highlights with ranges; channel mixer; split toning; eight `Curve` curves
 (master, R, G, B, hue-vs-hue, hue-vs-sat, sat-vs-sat, lum-vs-sat). RS `environment_set_color_grading()` and four more.
 Display-referred, in URP's LutBuilderLdr order (`servers/rendering/storage/color_grading.cpp`, sources cited), baked
 on the CPU worker threads into one 33³ RGBA16F LUT of lattice points only when a grading value changes (1.5 ms median
 with everything on, 4.6 ms single-threaded as a no-threads web export pays). Forward+ / Mobile / web: the LUT uses the
-existing color correction slot (no tonemap binding or interface change); a 2-variant compute shader
+existing colour correction slot (no tonemap binding or interface change); a 2-variant compute shader
 (`effects/color_grading.glsl`) composes it with the user's `adjustment_color_correction` LUT and outputs linear for HDR
 viewports; the tonemap samples it at lattice points (§3 trap 86). Compatibility: post-pass `USE_COLOR_GRADING`
-(texunit 5) before the user LUT. Vibrance is clamped at full desaturation (below -0.5 it inverted saturated colors).
+(texunit 5) before the user LUT. Vibrance is clamped at full desaturation (below -0.5 it inverted saturated colours).
 Worker: 25 cases against an independent numpy reference (729 lattice + 512 off-lattice patches): Forward+ within
 1/255 of the baked-LUT model and 0.65/255 of the exact math; Mobile 1-3/255; web pixel-identical to native in 31
 captures; defaults 0 px (12 renders). Lead (merged tree with 46 and 47): defaults 0 px against the pre-merge editor in
@@ -5724,7 +5722,7 @@ at parity, unbaked and baked** (new arm `gtao`). §3 trap 89.
 
 ### 4.69 Glare chain calibrated per lod (October 2026) *(work task 55; user answer `glare-lod-calibration`: Recalibrate)*
 
-Halation, the diffusion filter and the lens flare blur now have their modeled size at every resolution. Three faults,
+Halation, the diffusion filter and the lens flare blur now have their modelled size at every resolution. Three faults,
 measured from HDR captures (§3 trap 80): (1) the chain's blur per lod is sigma² = A + B·4^L lod-0 texels² (Forward+
 half resolution A -1.233, B 5.181; full resolution -1.556, 5.182; Mobile -0.157, 0.440), not 2.68·2^L, which matched
 only at 720p; (2) the sampler's blend between mips is not linear (§3 trap 90), so `camera_glare_fetch()` reads the two
@@ -5735,8 +5733,8 @@ class docs: about 4 px standard, 1.9 high quality, 2 on Mobile. Existing glare l
 user's choice). Worker: Forward+ halation within 3.2% at every height (720-2160) and radius, was -22% to +9%;
 diffusion within 3.9%; flare ghosts -9% to +8% (unexplained, was -26% to +28%); WebGPU halo sigma within 1-3% of native.
 Lead (merged tree): defaults 0 px against the pre-merge editor (24 captures, 3 renderers); Forward+ halation at 1080
-and 2160 within 2.6% from radius 1 up (centered and nine-point sources); Mobile nine-point within 3.4%, a single
-centered point up to +8% at radius 4 (sub-texel phase of the raster chain; was +15%); smoke OK apart from task 57's
+and 2160 within 2.6% from radius 1 up (centred and nine-point sources); Mobile nine-point within 3.4%, a single
+centred point up to +8% at radius 4 (sub-texel phase of the raster chain; was +15%); smoke OK apart from task 57's
 then-unregenerated bindings. Lead, web (merged tree with 56-58): halo sigma within 3.3% of native at radius 4 and 1.2% at radius 16 (the high-quality radius-1 halo 8%, 8-bit quantization of a 3 px halo). Blended reads double the glare's texture reads (up to 48 per pixel for the flare), **not timed: the halation cost in the class docs (0.25 / 0.42 ms) and the wiki (0.08 / 0.26 ms) predate it and disagree; re-time and settle one pair.**
 
 ### 4.70 Custom tonemapper (October 2026) *(work task 56; survey §2.48, `pp-custom-tonemap`)*
@@ -5759,7 +5757,7 @@ editor in all three renderers; web identical to native on all 13 charts (lit sce
 ### 4.71 Local exposure (October 2026) *(work task 57; survey §2.48, `pp-local-exposure`)*
 
 A **Local Exposure** group on `CameraAttributes` (both kinds, off by default): Unreal's Bilateral method (highlight
-contrast 0.6, shadow contrast 0.8, detail strength 1.0, middle gray bias, blurred luminance blend 0.6, kernel size 50%
+contrast 0.6, shadow contrast 0.8, detail strength 1.0, middle grey bias, blurred luminance blend 0.6, kernel size 50%
 of the frame width; `middle_gray`, not "gray", because codespell rewrites the docs) and two RS setters. A bilateral
 grid (Chen, Paris and Durand 2007) of 16 square cells down the frame x 32 bins of 1 EV, so the result is the same at
 every resolution: `RendererRD::CameraLocalExposure` (build + blur compute) and the Forward+ tonemapper samples it at
@@ -5857,7 +5855,7 @@ cap becomes `rendering/camera/depth_of_field/depth_of_field_physical_max_blur_si
 (default 3%, upstream's 32 px at about 1080p): a visible clamp, not a hidden cost. Under a new `shape_flags` bit (push
 constant layout unchanged) the Box/Hexagon gather and the half-size Very Low/Low passes are sized to the blur, fixing
 upstream's dilution (§3 trap 97) for opt-in cameras only. Worker: 720p 50 mm f/1.4 focus 2.5 m wall at 5 m, model 5.47
-px, measured 5.69 (circle; hexagon and box within ~5%), 1440p 10.97 vs 10.93, MFT 10.12 vs 10.09; a case modeled at 80
+px, measured 5.69 (circle; hexagon and box within ~5%), 1440p 10.97 vs 10.93, MFT 10.12 vs 10.09; a case modelled at 80
 px clamps to 43 px at 3%; WebGPU matches native; opt-in off 0 px (10 native, 3 web); camera-sim A/B within 2% (circle).
 WebGPU 1440p: Hexagon Low 0.61 ms at 3% (0.64 upstream), Circle Medium 13.9 ms (7.8 upstream). Lead (merged tree):
 dev_mode editor, web debug and release 0 warnings; opt-in off 0 px against the pre-merge editor (circle, hexagon, box;
@@ -5901,8 +5899,8 @@ setups). Questions `c64-csharp`, `c64-enum-names`. §3 trap 100.
 
 ### 4.81 `Light3D.light_temperature_enabled`: temperature without physical light units (October 2026) *(work task 65; camera-sim spec)*
 
-Per-light opt-in (default off): `light_temperature` tints the light with or without physical light units, normalized
-to constant Rec. 709 luminance (so a temperature change never changes brightness; not clamped, light colors are linear
+Per-light opt-in (default off): `light_temperature` tints the light with or without physical light units, normalised
+to constant Rec. 709 luminance (so a temperature change never changes brightness; not clamped, light colours are linear
 HDR), multiplied by `light_color`; the inspector, `get_correlated_color()`, the gizmo and LightmapGI follow it. With
 physical light units, the opt-in switches that light to constant luminance (question `c65-plu-interaction`). A light
 at T under white balance T matches the 6500 K light at the default within 0.1%, which is itself slightly magenta
@@ -5996,13 +5994,13 @@ readback) are work task 76. Questions `fsr2-context-sizing`, `ssil-scale-change`
 
 The download line under the Start button is drawn at full opacity, so `preload_text/color` shows exactly as picked;
 its default is `#c4c4c4`, what `#e0e0e0` at 85% gave over the default boot splash (`#242424`), and the shadow's alpha
-0.6 → 0.51 (the old opacity faded it too). The shells keep `opacity: 0.999` only to keep Chrome's grayscale text
+0.6 → 0.51 (the old opacity faded it too). The shells keep `opacity: 0.999` only to keep Chrome's greyscale text
 antialiasing (fully opaque text gets colour fringes of up to 75 levels; `will-change` moved the text). New
 `preload_text/font_family` (the shells' Noto Sans list) and `font_size` (CSS px, default 14.4 = the old 0.9rem), shown
 while `preload_progress` is on, in `GODOT_CONFIG.startButton.preloadText`, both default shells, `config.js` and the
 class docs. The default line is not pixel-identical to the old one: up to 5 levels on 200-600 glyph-edge pixels in
 Chrome, 2 in Firefox (antialiasing depends on the text colour; question `preload-text-near-identical`). Worker: 22/22
-runs (11 scenarios, Chrome and Firefox); chosen colors appear exactly; DejaVu Serif 32 px applies in both shells and an
+runs (11 scenarios, Chrome and Firefox); chosen colours appear exactly; DejaVu Serif 32 px applies in both shells and an
 iframe. Lead (merged tree with 76): dev_mode editor, web debug and release 0 warnings; default, old-colour and styled
 start screens pass in Chrome and Firefox. Questions `preload-text-*`.
 
@@ -6107,7 +6105,7 @@ Circle at maxblur 2 and 3, legacy Circle and Hexagon unchanged (maxdiff 0, both 
 
 ### 4.94 A 3D scale change keeps SSIL's and SSR's last frame (October 2026) *(work task 78; user answer `ssil-scale-change`)*
 
-`RenderSceneBuffersRD::configure()` also carries `rb_sslf/last_frame` (the previous frame's color that SSIL and SSR
+`RenderSceneBuffersRD::configure()` also carries `rb_sslf/last_frame` (the previous frame's colour that SSIL and SSR
 sample, with SSIL's 6 mips), and `SSEffects::allocate_last_frame_buffer()` resamples it bilinearly into the new size
 (`copy_to_fb_rect()`, as TAA's history in §4.86) and rebuilds the mip chain, instead of clearing it to black. The
 texture gets `COLOR_ATTACHMENT` only when it is resampled, so a viewport that never reconfigures is unchanged; a carried
@@ -6124,7 +6122,7 @@ web template_debug and template_release 0 warnings.
 ### 4.95 Dynamic resolution: remember per window mode, the step exposed (October 2026) *(work task 80; user answers `dynres-remember-key`, `dynres-step-size`, `dynres-remember-subviewport-mode`)*
 
 `scaling_3d_dynamic_remember` keys `user://scaling_3d_dynamic.cfg` by `<viewport path>@<window mode>` within the
-renderer + GPU section: windowed (also maximized), fullscreen, exclusive fullscreen, taken from the window on the
+renderer + GPU section: windowed (also maximised), fullscreen, exclusive fullscreen, taken from the window on the
 display that shows the viewport (a SubViewport in an embedded Window uses the real window: user answer, the default).
 A task 75 key without the mode seeds the first mode that loads, once, and is rewritten; a mode change while running
 loads that mode's scale (the mode is asked of the display server only when the window's size changed, or every 30
@@ -6179,7 +6177,7 @@ Chrome PASS. Found: §2.56 (native MP3 ~50 ms short). `generator_no_skips` fails
 cores (before this too; CI exports only nothreads). Whether CI's frames got slower since `508f4ed3b2` was not measured
 (local lateness stayed below CI's); the next CI log carries `_late` values. §3 trap 111.
 
-### 4.98 Phase 18 — Godot 4.8 beta upstream sync (October 2026) *(work task 90, user request via camera-sim)*
+### 4.98 Phase 18: Godot 4.8 beta upstream sync (October 2026) *(work task 90, user request via camera-sim)*
 
 `webgpu-4.8` + upstream master `7be59b463a4798834d72d6d0a2942ddd01d920ee` (2026-10-29, `version.py` `status = "beta"`,
 so builds now say **4.8.beta**: templates install to `export_templates/4.8.beta/`, `build-linux.sh` writes
@@ -6264,7 +6262,7 @@ near-mirror, shrinking with distance; no PCSS, no NdotL wrap, diffuse unchanged;
 Forward+ and Mobile, not Compatibility. camera_timing: a 0.04-roughness sphere's highlight goes from a clipped 4 px point
 to a 47 px catchlight peaking at 0.79 with a 0.6 m size (Mobile alike). User look `look-light-specular-size`: looks right.
 
-### 4.106 AreaLight3D shadows are upstream's behavior (October 2026) *(work task 89, §2.61)*
+### 4.106 AreaLight3D shadows are upstream's behaviour (October 2026) *(work task 89, §2.61)*
 
 Minimal scene (a box before a wall, one shadowed light, native Vulkan): the area light's shadow is present but a very
 soft, dotted blob with no umbra, where a spot casts a crisp one. The fork's only change to `light_process_area()` is
@@ -6277,7 +6275,7 @@ since §4.105. Not reported upstream (user answer `area-light-shadow-upstream`, 
 Upstream Godot (0fd56b4b3e, PR #124321: "regression fixed upstream in 6.0.12") needs 6.0.12 for dlink+threads. What
 6.0.12 changed: `exportLibrarySymbols()` skips `HEAP*` (`&& !ident.startsWith('HEAP')`), which is this fork's patch
 0002 (its pinned line is gone there). 0001 (the dylink+pthread ASM_CONSTS race) is not in 6.0.12: its upstream text
-is unchanged and it applies cleanly. The patch table gains `fixed_upstream_in` (0002: 6.0.12), honored by
+is unchanged and it applies cleanly. The patch table gains `fixed_upstream_in` (0002: 6.0.12), honoured by
 --status/--check/--apply, so 6.0.12 is complete with 0001 and 6.0.9 still needs both. The pin moved to 6.0.12 in
 build-linux.sh, build-windows.ps1, build-macos.sh (which still said 4.0.11) and both web CI workflows.
 Verified: a `dlink_enabled=yes threads=yes` template built with a scratch 6.0.12 plus 0001 (both halves in the linked
@@ -6360,7 +6358,7 @@ So the tier does catch the crash, and on 6.0.12 this export does not need 0001. 
 has the same order in both versions (`addEmAsm`'s `ASM_CONSTS[start]=` ~860 KB ahead of the initializer), so the hazard
 is still in the text and something else changed what runs first on a worker. This fixture on a release template, with no GDExtension actually loaded (its extension is excluded by
 `exclude_tags`), was not enough to retire the patch; §4.112 finished the check. The earlier "0001 is still needed" (§4.107, §4.110) rested on its pinned text being unchanged, which says
-nothing about whether the bug still fires: test the behavior.
+nothing about whether the bug still fires: test the behaviour.
 
 ### 4.112 Emscripten patch 0001 retired, and kept (October 2026) *(work task 97, user decision; from §4.111)*
 
@@ -6376,7 +6374,7 @@ nothing on 6.0.12. Deleting that one line brings it back (`misc/emsdk_patches/RE
 own rule said delete it and `apply.sh`; the user asked to keep it, because the cause of the fix is unknown and the
 hazard is still in the generated JS, so a later Emscripten could bring the crash back. Not tested: Firefox, Safari.
 
-### 4.113 Phase 19 — upstream sync, Godot master 4d0d43b77d (November 2026) *(user request)*
+### 4.113 Phase 19: upstream sync, Godot master 4d0d43b77d (November 2026) *(user request)*
 
 `webgpu-4.8` + upstream master `4d0d43b77d` (2026-11-14): 273 commits since §4.98's base `7be59b463a`, 448 files, 4
 conflicts, plain merge on `sync/2026-11-16` (merge `530187d93c`). `version.py` stays `status = "beta"`, so no template
@@ -6386,10 +6384,10 @@ change, and found nothing else: no new `.gd`-only checks in `modules/gdscript`, 
 camera-sim, which is trap 113's whole failure mode.
 - **Resolutions.** `.pre-commit-config.yaml`: both sides (upstream's `scons==4.11.1` mypy pin, the fork's
   `webgpu_notes/work/` exclude). `de.po`: upstream's, the fork's side being only an older upstream Weblate sync.
-  `library_godot_audio.js`: ours — upstream's one commit in range (4947adf2af) shares a stream's `AudioBuffer` across
+  `library_godot_audio.js`: ours. Upstream's one commit in range (4947adf2af) shares a stream's `AudioBuffer` across
   playbacks instead of copying per play, which §4.30's rewrite already does (`createStream()` builds one buffer,
   `createSource()` assigns `stream.buffer`); taking upstream's would have dropped the whole rewrite. `thirdparty/README.md`:
-  both, **with a renumber** — upstream's new `0004-remove-unused-srv-binding` and `0005-missing-force16-includes` took the
+  both, **with a renumber**: upstream's new `0004-remove-unused-srv-binding` and `0005-missing-force16-includes` took the
   numbers the fork's own FSR 2 patches held, so `webgpu-no-image-atomics` is now `0006` and
   `godot-reactive-mask-from-alpha` `0007`. Upstream also deleted `ffx_fsr2_force16_{begin,end}.h`; nothing here referenced them.
 - **Two fixes the sync forced.** `RenderingDeviceDriver` gained a pure virtual, `texture_get_nearest_supported_samples()`:
@@ -6400,15 +6398,15 @@ camera-sim, which is trap 113's whole failure mode.
   number each declare `DOCTEST_ANON_VAR_<line>` twice, so **every web template with `tests=yes` failed to compile** while
   the GCC editor stayed green. `tests/test_macros.h` pins `DOCTEST_COUNTER` to `__COUNTER__` (trap 116).
 - **Verified**, all from this branch's own builds: compile gate `dev_mode=yes` (wgsl_cli, editor, both nothreads web
-  templates); WGSL precompile 323/323; converter smoke against the stored references — interfaces 323/323 identical, text
+  templates); WGSL precompile 323/323; converter smoke against the stored references. Interfaces 323/323 identical, text
   scans 646/646, Chrome 323 modules 0 invalid on the 4080, so upstream's six engine `.glsl` changes moved no binding;
   shader corpus 14/14; driver 379; preprocessing 291; unit tests 1466/1467 (`[IP] resolve_hostname` again, this machine's
   `/etc/hosts`, as in §4.98); `local_ci.sh --dev-mode --no-safari` 33 passed, 2 failed, 2 skipped, **both failures
-  environment, each re-verified** — Forward+ `compositor_effect` timed out waiting for READY under load but passes 3/3 in
+  environment, each re-verified**: Forward+ `compositor_effect` timed out waiting for READY under load but passes 3/3 in
   isolation with an identical delta (20.954) and the full matrix passed 100/100 on a quieter run, and the Firefox fog
   check failed on an Xvfb non-render that slipped its byte-exact uniform guard, where the real display gives a clear PASS
   (p99 |laplacian| 3.07 against a limit of 10, flat 49.1% against 70%). Forward+ `--parity` against native Vulkan passed.
-- **Not run**: playbook step 8 — a full `build-linux.sh` in the worktree and camera-sim native and web against it. The
+- **Not run**: playbook step 8. A full `build-linux.sh` in the worktree and camera-sim native and web against it. The
   sync went to `webgpu-4.8` and on to `main` on the user's instruction without it.
 
 ### 4.114 Box3D two-sided trimeshes (December 2026) *(work task 99, from §2.34's spatial-audio ray bench)*
@@ -6426,10 +6424,10 @@ ball resting on the floor from behind (y −4.495; Jolt −4.514); a `CharacterB
 at the same position as both other engines; and a ball rolling over a 60x60-quad trimesh floor moving identically
 with the flag on and off (no new edge bumps). The pre-fix editor fails 5 of its 10 checks.
 
-## 5. References — retired docs
+## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
-for ordinary work; recover one only to re-read a round-by-round trail this file summarizes.
+for ordinary work; recover one only to re-read a round-by-round trail this file summarises.
 
 ```bash
 git log --diff-filter=D --name-only -- 'webgpu_notes/*'   # the deleting commit
@@ -6447,17 +6445,17 @@ git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it wa
 | `webgpu_notes/stubs/` (9 files) | a September 2026 snapshot of the driver sources | superseded by `drivers/webgpu/` |
 | `naga_to_tint.md`, `naga_to_tint_debugging.md`, `naga_to_tint_commit_message.md`, `remove_rust.md` | the naga→Tint migration and why Rust had to go | §4.16 |
 | `precompile_naga_spirv_to_wgsl.md`, `precompile_specialized_to_wgsl.md`, `finish_async_shader_comp.md` | build-time WGSL precompilation, `override` constants, the Tint Web Worker | §4.9, §4.21 |
-| `IPC_OPTIMIZATION_SUMMARY.md`, `COMMAND_BUFFERING_WASM_TO_JS.md`, `COMMAND_STREAM_RECORDER_PERF_OPTIM.md`, `perf_optimization_may3_2026.md` | the IPC/per-draw optimization arc and the unimplemented recorder design | §4.21 |
+| `IPC_OPTIMIZATION_SUMMARY.md`, `COMMAND_BUFFERING_WASM_TO_JS.md`, `COMMAND_STREAM_RECORDER_PERF_OPTIM.md`, `perf_optimization_may3_2026.md` | the IPC/per-draw optimisation arc and the unimplemented recorder design | §4.21 |
 | `BUFFER_UNMAP_32MB_FLUSH_ROOT_CAUSE.md`, `SLOW_WINDOW_OR_TEXTURE_CREATION.md`, `batched_images_to_vram.md` | the upload/creation stall root causes | §4.21 |
 | `ASYNC_WEBGPU.md` | the ASYNCIFY experiment and why it was abandoned | §4.21 |
 | `STARTUP_PROFILING.md` | May 2026 startup profile | superseded by §2.4's numbers |
 | `benchmark_vs_threejs.md`, `native_vs_web_benchmarks.md`, `manualy_run_benchmark_scenes.md` | benchmark results and fairness analysis | §4.21, §2.17 |
 | `emsdk-upgrade.md` | the 4.0.11 → 6.0.9 upgrade plan and verification | §4.21, §2.21 |
 | `FIX_2D_PLATFORMER.md`, `FIX_CONSOLE_ERRORS.md`, `FIX_PHASE7.md`, `push_constant_ring_buffer.md` | individual early fixes and the ring-buffer design | §4.1, §4.2 |
-| `SYNC_4.7.3_PLAN.md` | a 4.7.3 merge that was never started | obsolete — superseded by the 4.8 sync (§4.17) |
+| `SYNC_4.7.3_PLAN.md` | a 4.7.3 merge that was never started | obsolete: superseded by the 4.8 sync (§4.17) |
 | `PR_DESCRIPTION.md` | draft upstream PR description | §2.24 |
 | `geckos_dedicated_server.md`, `geckos_backend_schedule.md` | Node dedicated-server evaluation + week-by-week schedule | §2.25 |
-| `Braced GDScript (.gdb) — Implementation Plan.md` | the `.gdb` language plan | §2.26 — **this one file was left on disk**: it is explicitly gitignored (`.gitignore:408`), so it is not in git history and deleting it would lose it |
+| `Braced GDScript (.gdb) — Implementation Plan.md` | the `.gdb` language plan | §2.26: **this one file was left on disk**: it is explicitly gitignored (`.gitignore:408`), so it is not in git history and deleting it would lose it |
 
 **Still live, and not duplicated here**: `CLAUDE.md` (build/test commands, architecture, conventions),
 `drivers/webgpu/README.md` (driver-local notes), `webgpu_tests/README.md` (how to run every tier),
