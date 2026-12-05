@@ -1941,7 +1941,8 @@ through `Box3DDiagnostics::report_unsupported()` — soft bodies (`SoftBody3D` i
 joints (approximated when the locked axes allow), joint motors/springs beyond hinge motors — and
 closing any of them is open-ended work, not a task. Remember the approximations when comparing
 against another engine: cylinders are 32-sided prisms, `WorldBoundaryShape3D` is a 2000 m box, height
-maps are triangle meshes, and damping uses Box3D's formula rather than Godot's.
+maps are triangle meshes, and damping uses Box3D's formula rather than Godot's. Two-sided trimeshes
+(`backface_collision`) are no longer a gap since December 2026 (§4.114).
 
 ### 2.24 Upstream contribution of the driver `OPEN` — human
 
@@ -6355,6 +6356,21 @@ camera-sim, which is trap 113's whole failure mode.
   (p99 |laplacian| 3.07 against a limit of 10, flat 49.1% against 70%). Forward+ `--parity` against native Vulkan passed.
 - **Not run**: playbook step 8 — a full `build-linux.sh` in the worktree and camera-sim native and web against it. The
   sync went to `webgpu-4.8` and on to `main` on the user's instruction without it.
+
+### 4.114 Box3D two-sided trimeshes (December 2026) *(work task 99, from §2.34's spatial-audio ray bench)*
+
+`ConcavePolygonShape3D.backface_collision` was ignored on Box3D: its triangle meshes are one-sided, so rays cast
+from inside a closed room passed through the walls (the task 98 ray bench hit 100869 of 200k rays, Jolt and
+GodotPhysics3D all of them), and bodies inside such a room fell out. Now a shape with the flag on gets a second Box3D
+mesh shape built from the same triangles with `clockWiseWinding` flipped (`Box3DMeshShape3D::_has_back_faces()`,
+`shared_back_mesh`). Not one mesh holding both windings: every edge would then be shared by four triangles, which
+`b3IdentifyEdges()` leaves unflagged as non-manifold, and contacts would catch on internal edges.
+
+`webgpu_tests/box3d_backface/run.sh` runs a closed trimesh room (identity, offset and mirrored shape transforms) on
+all three engines: rays from inside 20000/20000 with the flag on and 0 with it off, as on Jolt and GodotPhysics3D; a
+ball resting on the floor from behind (y −4.495; Jolt −4.514); a `CharacterBody3D` landing and stopping at the wall
+at the same position as both other engines; and a ball rolling over a 60x60-quad trimesh floor moving identically
+with the flag on and off (no new edge bumps). The pre-fix editor fails 5 of its 10 checks.
 
 ## 5. References — retired docs
 

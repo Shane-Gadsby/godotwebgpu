@@ -121,6 +121,9 @@ node gpu_time.mjs --dir <export> --uncapped [--passes]
 # (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
 node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
 
+# Box3D two-sided trimeshes (backface_collision) against Jolt and GodotPhysics3D, headless (needs the editor):
+webgpu_tests/box3d_backface/run.sh
+
 # Load-ramp benchmark -- the source of README.md's performance table: each ramp adds content until 20 fps, on native
 # Vulkan/Compatibility, stock WebGL 4.7.2, WebGPU Mobile/Forward+ and Firefox (~63 min, needs an idle real GPU), then
 # regenerate the table between README.md's perf-table markers (never hand-edit it):
