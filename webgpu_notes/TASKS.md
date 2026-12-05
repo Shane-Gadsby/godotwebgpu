@@ -2985,7 +2985,7 @@ guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
   (`engine_update_leftovers.txt` in the editor data folder; only `.update-old` paths are ever removed from it). The
   Project Manager then restarts with the path taken *before* the swap: on Linux `/proc/self/exe` afterwards names
   `<path>.update-old (deleted)`, so `create_instance()` would start nothing. A release with no editor for this
-  platform keeps the old behavior (the label opens the release page); one with no templates while some are installed
+  platform keeps the old behaviour (the label opens the release page); one with no templates while some are installed
   is refused, with only **Release Page** offered. macOS unpacks with `ditto` beside the `.app` and swaps the whole
   bundle; Windows renames the running `.exe` and DLLs. Neither has been run.
 - **Tests:** three more `*EngineUpdateLabel*` cases (8 in all): the editor asset per platform, which zip entry is the
