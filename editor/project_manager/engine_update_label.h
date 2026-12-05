@@ -32,6 +32,7 @@
 
 #include "scene/gui/link_button.h"
 
+class EngineUpdateDialog;
 class HTTPRequest;
 
 class EngineUpdateLabel : public LinkButton {
@@ -113,6 +114,8 @@ private:
 	String fork_release_name;
 	String fork_release_commit;
 	String fork_release_url;
+	Dictionary fork_release;
+	EngineUpdateDialog *update_dialog = nullptr;
 
 	void _request_fork_releases();
 	void _fork_releases_received(const Variant &p_result);

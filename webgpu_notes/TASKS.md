@@ -2973,11 +2973,31 @@ guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
   posing as `21016864dd`, the Web and Web Single-Threaded pairs downloaded intact (`unzip -t`, release hash inside),
   headless export warns with the stale template and not with a matching one.
 
-**Next: the in-app updater.** Download the new release's editor zip for this OS plus the new release's copies of every
-template the user has installed (range-fetched as above), install nothing until all have arrived, then install the
-templates, replace the editor (Linux binary; macOS `.app`; Windows renames the running `.exe` first) and restart.
-A failed download leaves both untouched. Switch templates are not in the template manager's list yet (§2.67 is
-unmerged).
+- **The in-app updater** (`editor/project_manager/engine_update_dialog.{h,cpp}`). Clicking **Update available** in
+  the Project Manager opens **Update to <release>?**, which lists the editor's size and the templates installed for
+  this version. **Update and Restart** downloads the release's editor zip for this OS (`linux-double` for a
+  double-precision Linux editor) and the release's copies of those templates, range-fetched as above, into the
+  editor's temp folder. Nothing is replaced until all of it has arrived. Then each new file is unpacked beside the one
+  it replaces as `<file>.update-new`, and all of them are renamed into place in one pass: if any rename fails, the
+  ones before it are undone and the dialog says nothing was changed. The editor keeps whatever name its user gave it,
+  the converter beside it is replaced too, and a template the release doesn't ship (a local Switch build) is left as
+  it is. Old copies (`.update-old`) are deleted at once, or at the next start when still in use
+  (`engine_update_leftovers.txt` in the editor data folder; only `.update-old` paths are ever removed from it). The
+  Project Manager then restarts with the path taken *before* the swap: on Linux `/proc/self/exe` afterwards names
+  `<path>.update-old (deleted)`, so `create_instance()` would start nothing. A release with no editor for this
+  platform keeps the old behavior (the label opens the release page); one with no templates while some are installed
+  is refused, with only **Release Page** offered. macOS unpacks with `ditto` beside the `.app` and swaps the whole
+  bundle; Windows renames the running `.exe` and DLLs. Neither has been run.
+- **Tests:** three more `*EngineUpdateLabel*` cases (8 in all): the editor asset per platform, which zip entry is the
+  editor, and staging plus swapping on generated files (all applied, a failed swap undoing the rest, a zip with no
+  editor or a `../` path staging nothing). Breaking the undo makes the rollback case fail. By hand under Xvfb: a
+  self-contained copy of the dev editor posing as 1.5.4 (`GODOT_UPDATE_CHECK_AS`) with a stale
+  `web_nothreads_release.zip` and a fake Switch template updated itself from the live 4.8.beta release in about 8 s
+  (80 MB editor, 13 MB template), restarted as `v4.8.beta.gh.21016864d`, kept the Switch file, and left no
+  `.update-*` files or temp folder behind.
+
+Left: Switch templates are not in the template manager's list yet (§2.67 is unmerged); the macOS and Windows install
+paths need a run on those systems.
 
 ## 3. Traps and lessons — read before debugging
 

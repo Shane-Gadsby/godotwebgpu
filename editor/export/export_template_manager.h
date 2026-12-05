@@ -77,6 +77,7 @@ class TemplateDownloader : public HTTPRequest {
 	int64_t request_start_partial_size = 0;
 	int retry_count = 0;
 	bool range_restart_attempted = false;
+	bool missing_from_archive = false;
 
 	int _find_sequence_backwards(const PackedByteArray &p_source, const PackedByteArray &p_target) const;
 	String _get_download_error(int p_result, int p_response_code) const;
@@ -102,6 +103,8 @@ public:
 	void cancel_download();
 
 	bool is_downloading() const { return current_step != Step::WAITING; }
+	// WebGPU fork: whether the last download failed because the archive has no such template.
+	bool is_missing_from_archive() const { return missing_from_archive; }
 	float get_download_progress() const;
 
 	TemplateDownloader(const String &p_template_directory) :

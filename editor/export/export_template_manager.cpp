@@ -1997,6 +1997,7 @@ void TemplateDownloader::_request_completed(int p_result, int p_response_code, c
 			}
 
 			if (file_info.name.is_empty()) {
+				missing_from_archive = true; // WebGPU fork: the in-app updater skips these.
 				_download_failed(TTR("Requested template not found in the archive."));
 				return;
 			}
@@ -2318,6 +2319,7 @@ void TemplateDownloader::_bind_methods() {
 Error TemplateDownloader::download_template(const String &p_file_name, const String &p_source) {
 	url = p_source;
 	filename = p_file_name;
+	missing_from_archive = false;
 	partial_download_path = EditorPaths::get_singleton()->get_temp_dir().path_join((filename + "-" + url).md5_text() + "-" + filename.validate_filename() + ".part");
 	_clear_partial_download();
 
