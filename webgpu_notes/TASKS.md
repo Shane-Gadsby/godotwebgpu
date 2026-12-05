@@ -537,7 +537,7 @@ whole tier SKIP (trap 3a); a baked re-export needs the editor rebuilt with the t
 | 2.52 | Web: `window_set_size()` never emits `size_changed` | `DONE` → §4.62 | — |
 | 2.53 | Web: fullscreen driven by the embedding page | `DONE` → §4.67 | — |
 | 2.54 | First GitHub run after the converter swap | `OPEN`: needs the user's push | ~15 min watching one CI run |
-| 2.68 | Editor update installs its matching templates (guard + template download done; in-app updater next) | `IN PROGRESS` | ~1-2 sessions for the updater |
+| 2.68 | Editor update installs its matching templates (guard, template download and in-app updater done; macOS/Windows install unrun) | `IN PROGRESS` | a run on each of macOS and Windows |
 
 ### 2.1 Bind-group layout mismatch: rare residual `CLOSED 2026-10-14`
 
@@ -2983,8 +2983,8 @@ guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
   editor's temp folder. Nothing is replaced until all of it has arrived. Then each new file is unpacked beside the one
   it replaces as `<file>.update-new`, and all of them are renamed into place in one pass: if any rename fails, the
   ones before it are undone and the dialog says nothing was changed. The editor keeps whatever name its user gave it,
-  the converter beside it is replaced too, and a template the release doesn't ship (a local Switch build) is left as
-  it is. Old copies (`.update-old`) are deleted at once, or at the next start when still in use
+  the converter beside it is replaced too, and a template the release doesn't ship (a local build for another
+  platform) is left as it is. Old copies (`.update-old`) are deleted at once, or at the next start when still in use
   (`engine_update_leftovers.txt` in the editor data folder; only `.update-old` paths are ever removed from it). The
   Project Manager then restarts with the path taken *before* the swap: on Linux `/proc/self/exe` afterwards names
   `<path>.update-old (deleted)`, so `create_instance()` would start nothing. A release with no editor for this
@@ -2995,12 +2995,11 @@ guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
   editor, and staging plus swapping on generated files (all applied, a failed swap undoing the rest, a zip with no
   editor or a `../` path staging nothing). Breaking the undo makes the rollback case fail. By hand under Xvfb: a
   self-contained copy of the dev editor posing as 1.5.4 (`GODOT_UPDATE_CHECK_AS`) with a stale
-  `web_nothreads_release.zip` and a fake Switch template updated itself from the live 4.8.beta release in about 8 s
-  (80 MB editor, 13 MB template), restarted as `v4.8.beta.gh.21016864d`, kept the Switch file, and left no
-  `.update-*` files or temp folder behind.
+  `web_nothreads_release.zip` and a template the release does not ship updated itself from the live 4.8.beta release
+  in about 8 s (80 MB editor, 13 MB template), restarted as `v4.8.beta.gh.21016864d`, kept the unshipped template, and
+  left no `.update-*` files or temp folder behind.
 
-Left: Switch templates are not in the template manager's list yet (§2.67 is unmerged); the macOS and Windows install
-paths need a run on those systems.
+Left: the macOS and Windows install paths need a run on those systems.
 
 ## 3. Traps and lessons: read before debugging
 
