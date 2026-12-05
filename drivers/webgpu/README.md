@@ -189,14 +189,17 @@ Three tiers, checked in order:
    and it is the only route for a shader that does not exist at export time
    (`Shader.new()` + `set_code()` at runtime).
 
-> **The editor and the export template must be built from the same commit.**
-> Shader cache hashes fold in `GODOT_VERSION_HASH` (`ShaderRD::setup()`), so if
-> the editor that exports and the template that runs come from different commits,
-> *every* hash differs and not one baked shader can be found: `baked: 0`, and
-> everything recompiles from GLSL on the main thread. It is silent and looks
-> exactly like a baking bug. Note that building *before* committing bakes the
-> pre-commit hash into the binary. Since Task 36 the runtime warns once when a
-> shipped cache is present but nothing matches.
+> **The editor and the export template must share a shader toolchain.** Shader
+> cache hashes fold in `GODOT_SHADER_TOOLCHAIN_ID` (`ShaderRD::setup()`), a
+> build-time hash of the files listed in `servers/rendering/shader_toolchain.py`
+> (glslang, ShaderRD, the containers, this converter, the baker). Until December
+> 2026 it was `GODOT_VERSION_HASH`, so any two commits disagreed; now an editor and
+> a template from different commits match unless one of those files changed. When
+> they do not match, *every* hash differs and not one baked shader can be found:
+> `baked: 0`, and everything recompiles from GLSL on the main thread. The export
+> dialog and log say so (`get_template_bake_match()`), and since Task 36 the
+> runtime warns once when a shipped cache is present but nothing matches. A new
+> file that shapes what a bake produces must join that list (TASKS.md §3 trap 118).
 
 ### What a container ships, and why the SPIR-V is usually not in it
 

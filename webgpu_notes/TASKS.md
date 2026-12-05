@@ -2973,6 +2973,9 @@ guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
   posing as `21016864dd`, the Web and Web Single-Threaded pairs downloaded intact (`unzip -t`, release hash inside),
   headless export warns with the stale template and not with a matching one.
 
+- **Since §4.117 the bake key is the shader toolchain, not the commit**, so the guard compares
+  `GODOT_SHADER_TOOLCHAIN_ID` (`get_template_bake_match()`), and an update whose shader toolchain did not change needs
+  no new templates at all. The updater still installs them, since any other template fix ships only that way.
 - **The in-app updater** (`editor/project_manager/engine_update_dialog.{h,cpp}`). Clicking **Update available** in
   the Project Manager opens **Update to <release>?**, which lists the editor's size and the templates installed for
   this version. **Update and Restart** downloads the release's editor zip for this OS (`linux-double` for a
@@ -3822,6 +3825,16 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
     97.9%`, `p99 |laplacian| 80` reads exactly like severe banding. The real display gives `fog 29%`, `p99 3.07`, `flat
     49.1%` and a clear PASS. Before believing either tier after a sync, re-run the single arm and check the fog one on a
     real display; a flat-field capture is not a render, whatever its metrics say.
+
+118. **A file that changes what a shader bake produces must be listed in `servers/rendering/shader_toolchain.py`**
+    (2026-12-05, §4.117). Baked shaders are keyed on their text and `GODOT_SHADER_TOOLCHAIN_ID`, a hash of that list,
+    no longer on the commit. Change an unlisted file that shapes the bake (a new conversion pass in a new file, a new
+    reflection helper, a new library the converter links) and an editor and a template from different commits share a
+    key with different bytes: the template loads a stale shader, which renders wrongly or fails pipeline creation, and
+    nothing else notices. When adding such a file, add it to `INPUTS` (when unsure, add it: an extra input costs only a
+    template rebuild). `webgpu_tests/bake_key/run.sh` (in `local_ci.sh`) fails when a key's bytes change against
+    `reference.txt` and reports STALE (exit 3) after a deliberate toolchain change: refresh it in that commit
+    (`WRITE_REFERENCE=1`). It only sees what the Forward+ fixture bakes.
 
 ### Measurement traps (found 2026-10-15)
 
@@ -6423,6 +6436,37 @@ all three engines: rays from inside 20000/20000 with the flag on and 0 with it o
 ball resting on the floor from behind (y −4.495; Jolt −4.514); a `CharacterBody3D` landing and stopping at the wall
 at the same position as both other engines; and a ball rolling over a 60x60-quad trimesh floor moving identically
 with the flag on and off (no new edge bumps). The pre-fix editor fails 5 of its 10 checks.
+
+### 4.117 Shader bake key from the shader toolchain, not the commit (December 2026) *(user request; board task, before §2.68's updater)*
+
+A baked shader's cache key (`ShaderRD::setup()`'s `base_sha256`, and the baker's customisation hash) mixed in
+`GODOT_VERSION_HASH`, so an export template built from any other commit loaded none of the shaders its editor baked,
+even when the commits between them only touched the editor: 60-100 s web loads, and a rebuild of every template for
+every editor build. The commit was standing in for "whatever the bake depends on besides the shader text". That is
+now listed: `servers/rendering/shader_toolchain.py` hashes glslang and the glslang module, ShaderIncludeDB, ShaderRD,
+the shader containers of every driver and their reflection (`rendering_device_commons.h`, spirv-reflect, SPIRV-Cross
+for Metal, Metal's device profile, the D3D12 SDK pin), the SPIR-V -> WGSL converter (the passes, the vendored
+SPIRV-Cross WGSL backend, SPIRV-Tools, SPIRV-Headers, `wgsl_text_scan`, `wgsl_cli/`) and the baker
+(`editor/export/shader_baker`, `editor/shader/shader_baker`), 639 files, CRLF read as LF so a Windows builder agrees.
+`servers/rendering/SCsub` writes the result into `shader_toolchain.gen.cpp` as `GODOT_SHADER_TOOLCHAIN_ID`
+(`"GodotShaderToolchain:" + 64 hex digits`, one string, so a template binary can be searched for it), recompiled only
+when the value changes. Variant defines and general defines were already in the group hash, and material code in the
+version hash, so renderer C++ that changes a define needs no listing. Per-key bytes are what matter, so what the
+exporter puts in which pack (variant pruning, separate packs) does not need listing either.
+
+The web exporter's template check (§2.68) now compares that id (`get_template_bake_match()`); a template without one
+predates this and mismatches. It reads `godot.side.wasm` before `godot.wasm`: the dlink templates keep the engine in
+the side module, and the commit-based check had reported every one of them as mismatched.
+
+Verified: an editor from `102f3b5c8b` baked the Forward+ fixture and a nothreads template from `6d85e93b3c` (another
+commit, the same toolchain) loaded 451 shaders from it (`run_forward_plus.mjs --baked --feature ambient_light`: PASS,
+`baked 451`). The control, the same editor with the installed template from before the change: the export warns, `baked
+0`, FAIL. Reformatting one line of `shader_rd.cpp` moved the id (`c8b8dfc0` -> `792202b0`), as it should. Two bakes of
+the fixture are byte-identical and contain no commit hash, which is what makes `webgpu_tests/bake_key/run.sh` possible:
+it bakes the fixture and fails when any cache key shared with `reference.txt` holds different bytes, i.e. when an
+input is missing from the list (proved failing with one altered reference hash; STALE, exit 3, when no key is shared).
+Unit tests: `*EngineUpdateLabel*` 5 cases, 53 assertions. Not done: the Linux exporter has no template
+check (its templates are not zips; `get_template_bake_match()` reads a bare binary with no members given).
 
 ## 5. References: retired docs
 

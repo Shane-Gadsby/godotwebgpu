@@ -27,6 +27,7 @@ Automated tests for the Godot WebGPU rendering backend. Validates the full shade
 | [Forward+ Matrix Self-Test](forward_plus/self_test_forward_plus.mjs) | That the matrix's own verdict logic and feature table are sound | <1s | No (standalone) |
 | [DOF NaN Containment](dof_nan/) (`run.sh`) | One NaN pixel stays one pixel through every bokeh DOF mode, glow, SSR and auto exposure, natively on Forward+ and Mobile (§13) | a few minutes | Yes (native editor; a display or `xvfb-run`) |
 | [Shader-Bake Isolation](bake_isolation/) (`run.sh`) | A Web export's shader bake leaves the editor's own frames alone and bakes FSR 2 for WebGPU (§14) | ~1min | Yes (native editor + web template; Xvfb + Vulkan) |
+| [Shader Bake Key](bake_key/) (`run.sh`) | The same baked-shader cache key always holds the same bytes, so the toolchain list behind the key misses nothing (§16) | ~1min | Yes (native editor built from this tree + web template; Xvfb + Vulkan) |
 | [MetaHuman Importer](metahuman/) (`run.sh`) | A MetaHuman export imports, rigs and renders; groom strands write no NaN (`nan_check.gd`); `--shots` renders frames ([README](metahuman/README.md)) | minutes | Yes (native editor; a MetaHuman export of your own) |
 | [Software Ray Tracing Probe](raytracing_probe/) | A WGSL BVH traversal agrees with a brute-force CPU trace, and how many rays per second it reaches on the adapter (primary, shadow, incoherent bounce): the ceiling for any ray or path tracing on WebGPU, which has no hardware RT; feeds TASKS.md §2.34 | ~60s | No (standalone; `--software` for the correctness checks, a real GPU for numbers that mean anything) |
 | [Android Profiling](perf_guard/android/) | What a WebGPU export does on a real phone over USB: fps/frame-time per export variant, GPU timestamp queries per pass, WGSL dump/substitute for shader bisection | ~75s/variant | No (profiles any existing export; needs an Android phone with USB debugging) |
@@ -521,6 +522,19 @@ the data is right natively and on the web, a first synchronous read on the web i
 data. `run_web.mjs` also counts the debug-only warnings (exactly once per synchronously read texture, buffer and for
 mesh arrays in a debug export, never in release) and fails on any WebGPU validation message or unprovoked console
 error; `run_native.sh` fails on any such warning natively. TASKS.md §4.82, §4.84, §4.88, §4.92, §4.96.
+
+### 16. Shader bake key (native, Xvfb + Vulkan, no browser)
+
+```bash
+webgpu_tests/bake_key/run.sh            # EDITOR_BIN / TEMPLATE override the binaries; KEEP=1 keeps the scratch dir
+WRITE_REFERENCE=1 webgpu_tests/bake_key/run.sh   # after a deliberate shader toolchain change, then commit reference.txt
+```
+
+Baked shaders are keyed on their source and `GODOT_SHADER_TOOLCHAIN_ID` (`servers/rendering/shader_toolchain.py`), not
+the commit, so templates from another commit load an editor's bake. Bakes the Forward+ fixture with the converter
+cache off and fails if a cache key it shares with `reference.txt` holds different bytes: a file that shapes the bake is
+missing from the toolchain list. Exit 3 (STALE) when no key is shared: the toolchain changed and the reference needs
+refreshing in the same commit. The editor must be built from this tree (it checks). ~1 min. TASKS.md §4.117, §3 trap 118.
 
 ## CI Pipeline
 
