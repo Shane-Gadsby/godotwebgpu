@@ -867,8 +867,8 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 			if (path.is_empty()) {
 				path = find_export_template(_get_template_name(extensions, thread_support, debug));
 			}
-			if (get_template_build_match(path, "godot.wasm") == TEMPLATE_BUILD_MISMATCH) {
-				err += vformat(TTR("%s is from another build than this editor: its baked shaders will not load (slow first start)."), path.get_file()) + "\n";
+			if (get_template_bake_match(path, { "godot.side.wasm", "godot.wasm" }) == TEMPLATE_BAKE_MISMATCH) {
+				err += vformat(TTR("%s was built with another shader toolchain than this editor: its baked shaders will not load (slow first start)."), path.get_file()) + "\n";
 				r_missing_templates = true;
 			}
 		}
@@ -1213,8 +1213,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 
 	// WebGPU fork: the same check as has_valid_export_configuration(), in the export log too, which is all a
 	// command-line export shows.
-	if (bool(p_preset->get("shader_baker/enabled")) && get_template_build_match(template_path, "godot.wasm") == TEMPLATE_BUILD_MISMATCH) {
-		add_message(EXPORT_MESSAGE_WARNING, TTR("Prepare Templates"), vformat(TTR("The template \"%s\" was built from a different commit than this editor (%s), so none of the shaders this editor bakes will match it and the game will compile every shader on first launch. Install the templates from this editor's own release (Editor > Manage Export Templates), or build them from the same commit."), template_path, String(GODOT_VERSION_HASH).left(10)));
+	// A dlink template carries the engine in its side module.
+	if (bool(p_preset->get("shader_baker/enabled")) && get_template_bake_match(template_path, { "godot.side.wasm", "godot.wasm" }) == TEMPLATE_BAKE_MISMATCH) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Prepare Templates"), vformat(TTR("The template \"%s\" was built with a different shader toolchain (shader compiler, converter or cache format) than this editor, so none of the shaders this editor bakes will match it and the game will compile every shader on first launch. Install the templates from this editor's own release (Editor > Manage Export Templates), or build them from the same commit."), template_path));
 	}
 
 	// A template built before the shell learned to preload the shader pack

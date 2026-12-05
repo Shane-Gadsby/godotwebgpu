@@ -39,6 +39,7 @@ TEST_FORCE_LINK(test_engine_update_label)
 #include "core/io/zip_io.h"
 #include "core/os/os.h"
 #include "core/os/time.h"
+#include "core/templates/pair.h"
 #include "editor/export/editor_export_platform.h"
 #include "editor/export/export_template_manager.h"
 #include "editor/project_manager/engine_update_dialog.h"
@@ -170,41 +171,75 @@ TEST_CASE("[EngineUpdateLabel] Template mirrors from this editor's fork release"
 	CHECK(ExportTemplateManager::get_fork_release_mirrors(Dictionary(), "4.8.beta").is_empty());
 }
 
-static void write_template_zip(const String &p_path, const String &p_member, const String &p_content) {
+static void write_template_zip(const String &p_path, const Vector<Pair<String, String>> &p_members) {
 	Ref<FileAccess> io_fa;
 	zlib_filefunc_def io = zipio_create_io(&io_fa);
 	zipFile zip = zipOpen2(p_path.utf8().get_data(), APPEND_STATUS_CREATE, nullptr, &io);
 	REQUIRE(zip != nullptr);
-	zipOpenNewFileInZip(zip, p_member.utf8().get_data(), nullptr, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, Z_DEFAULT_COMPRESSION);
-	const CharString content = p_content.utf8();
-	zipWriteInFileInZip(zip, content.get_data(), content.length());
-	zipCloseFileInZip(zip);
+	for (const Pair<String, String> &member : p_members) {
+		zipOpenNewFileInZip(zip, member.first.utf8().get_data(), nullptr, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, Z_DEFAULT_COMPRESSION);
+		const CharString content = member.second.utf8();
+		zipWriteInFileInZip(zip, content.get_data(), content.length());
+		zipCloseFileInZip(zip);
+	}
 	zipClose(zip, nullptr);
 }
 
-// WebGPU fork: the web exporter warns when a template was built from another commit than the editor.
-TEST_CASE("[EngineUpdateLabel] Export template built from the editor's commit or another") {
-	const String own = "57a9f1be3cd73ed45aaf5ecdfb4da22beafd730a";
-	const String other = "ff9381774dc99fea81a932ad276677aad6a3d4dd";
-	const String dir = OS::get_singleton()->get_cache_path().path_join("godot_test_template_build_match");
+// WebGPU fork: the web exporter warns when a template was built with another shader toolchain than the editor, so
+// that the shaders it bakes cannot load there.
+TEST_CASE("[EngineUpdateLabel] Export template built with the editor's shader toolchain or another") {
+	// This build's own id: the prefix and a 64-digit hash, which the exporter finds in a template binary.
+	const String own_id = GODOT_SHADER_TOOLCHAIN_ID;
+	REQUIRE(own_id.begins_with(GODOT_SHADER_TOOLCHAIN_PREFIX));
+	CHECK(own_id.length() == String(GODOT_SHADER_TOOLCHAIN_PREFIX).length() + GODOT_SHADER_TOOLCHAIN_HASH_LENGTH);
+	CHECK(EditorExportPlatform::find_shader_toolchain_id(("padding " + own_id + " padding").to_utf8_buffer()) == own_id);
+
+	const String own = String(GODOT_SHADER_TOOLCHAIN_PREFIX) + String("0123456789abcdef").repeat(4);
+	const String other = String(GODOT_SHADER_TOOLCHAIN_PREFIX) + String("fedcba9876543210").repeat(4);
+	// The prefix alone, as an editor's own code holds it, is not an id.
+	CHECK(EditorExportPlatform::find_shader_toolchain_id((String(GODOT_SHADER_TOOLCHAIN_PREFIX) + " not a hash " + own).to_utf8_buffer()) == own);
+	CHECK(EditorExportPlatform::find_shader_toolchain_id(String(GODOT_SHADER_TOOLCHAIN_PREFIX).to_utf8_buffer()).is_empty());
+
+	const String dir = OS::get_singleton()->get_cache_path().path_join("godot_test_template_bake_match");
 	DirAccess::make_dir_recursive_absolute(dir);
+	const Vector<String> web_members = { "godot.side.wasm", "godot.wasm" };
 
 	// Each case gets its own file: results are cached per path, size and modification time.
 	const String matching = dir.path_join("matching.zip");
-	write_template_zip(matching, "godot.wasm", "wasm padding " + own + " more padding");
-	CHECK(EditorExportPlatform::get_template_build_match(matching, "godot.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MATCH);
+	write_template_zip(matching, { { "godot.wasm", "wasm padding " + own + " more padding" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(matching, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH);
 
 	const String stale = dir.path_join("stale.zip");
-	write_template_zip(stale, "godot.wasm", "wasm padding " + other + " more padding");
-	CHECK(EditorExportPlatform::get_template_build_match(stale, "godot.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MISMATCH);
+	write_template_zip(stale, { { "godot.wasm", "wasm padding " + other + " more padding" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(stale, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MISMATCH);
 
-	// Cannot tell: no such member, no such file, or an editor built without git.
-	CHECK(EditorExportPlatform::get_template_build_match(stale, "other.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MATCH_UNKNOWN);
-	CHECK(EditorExportPlatform::get_template_build_match(dir.path_join("missing.zip"), "godot.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MATCH_UNKNOWN);
-	CHECK(EditorExportPlatform::get_template_build_match(stale, "godot.wasm", "") == EditorExportPlatform::TEMPLATE_BUILD_MATCH_UNKNOWN);
+	// A dlink template: the main module carries no engine code, the side module does.
+	const String dlink = dir.path_join("dlink.zip");
+	write_template_zip(dlink, { { "godot.wasm", "loader only" }, { "godot.side.wasm", "engine " + own + " engine" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(dlink, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH);
 
-	DirAccess::remove_absolute(matching);
-	DirAccess::remove_absolute(stale);
+	// A template from before the toolchain key carries no id; its bake key was the commit, so nothing matches.
+	const String old = dir.path_join("old.zip");
+	write_template_zip(old, { { "godot.wasm", "wasm padding 57a9f1be3cd73ed45aaf5ecdfb4da22beafd730a" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(old, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MISMATCH);
+
+	// A bare binary (a native template) when no members are given.
+	const String bare = dir.path_join("bare.bin");
+	{
+		Ref<FileAccess> f = FileAccess::open(bare, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("elf " + own + " elf");
+	}
+	CHECK(EditorExportPlatform::get_template_bake_match(bare, Vector<String>(), own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH);
+	CHECK(EditorExportPlatform::get_template_bake_match(bare, Vector<String>(), other) == EditorExportPlatform::TEMPLATE_BAKE_MISMATCH);
+
+	// Cannot tell: no such member, or no such file.
+	CHECK(EditorExportPlatform::get_template_bake_match(stale, { "other.wasm" }, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH_UNKNOWN);
+	CHECK(EditorExportPlatform::get_template_bake_match(dir.path_join("missing.zip"), web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH_UNKNOWN);
+
+	for (const String &file : { matching, stale, dlink, old, bare }) {
+		DirAccess::remove_absolute(file);
+	}
 	DirAccess::remove_absolute(dir);
 }
 

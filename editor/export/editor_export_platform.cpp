@@ -611,53 +611,81 @@ String EditorExportPlatform::find_export_template(const String &template_file_na
 	return String();
 }
 
-EditorExportPlatform::TemplateBuildMatch EditorExportPlatform::get_template_build_match(const String &p_template, const String &p_member, const String &p_build_hash) {
-	if (p_build_hash.length() != 40) {
-		return TEMPLATE_BUILD_MATCH_UNKNOWN;
+String EditorExportPlatform::find_shader_toolchain_id(const Vector<uint8_t> &p_binary) {
+	static const char prefix[] = GODOT_SHADER_TOOLCHAIN_PREFIX;
+	const int64_t prefix_length = sizeof(prefix) - 1;
+	const int64_t id_length = prefix_length + GODOT_SHADER_TOOLCHAIN_HASH_LENGTH;
+	const uint8_t *bytes = p_binary.ptr();
+	const int64_t last = int64_t(p_binary.size()) - id_length;
+	for (int64_t i = 0; i <= last; i++) {
+		if (bytes[i] != uint8_t(prefix[0]) || memcmp(bytes + i, prefix, prefix_length) != 0) {
+			continue;
+		}
+		// The prefix alone (in an editor's own code, say) is not an id: it must be followed by the full hash.
+		bool hex = true;
+		for (int64_t k = i + prefix_length; k < i + id_length && hex; k++) {
+			hex = is_hex_digit(bytes[k]);
+		}
+		if (hex) {
+			return String::ascii(Span<char>((const char *)bytes + i, id_length));
+		}
 	}
+	return String();
+}
+
+EditorExportPlatform::TemplateBakeMatch EditorExportPlatform::get_template_bake_match(const String &p_template, const Vector<String> &p_members, const String &p_toolchain_id) {
 	Ref<FileAccess> stat = FileAccess::open(p_template, FileAccess::READ);
 	if (stat.is_null()) {
-		return TEMPLATE_BUILD_MATCH_UNKNOWN;
+		return TEMPLATE_BAKE_MATCH_UNKNOWN;
 	}
-	const String cache_key = vformat("%s|%s|%s|%d|%d", p_template, p_member, p_build_hash, stat->get_length(), FileAccess::get_modified_time(p_template));
-	stat.unref();
+	const String cache_key = vformat("%s|%s|%s|%d|%d", p_template, String(",").join(p_members), p_toolchain_id, stat->get_length(), FileAccess::get_modified_time(p_template));
 
 	static Mutex cache_mutex;
-	static HashMap<String, TemplateBuildMatch> cache;
+	static HashMap<String, TemplateBakeMatch> cache;
 	{
 		MutexLock lock(cache_mutex);
-		if (const TemplateBuildMatch *cached = cache.getptr(cache_key)) {
+		if (const TemplateBakeMatch *cached = cache.getptr(cache_key)) {
 			return *cached;
 		}
 	}
 
-	TemplateBuildMatch result = TEMPLATE_BUILD_MATCH_UNKNOWN;
-	Ref<FileAccess> io_fa;
-	zlib_filefunc_def io = zipio_create_io(&io_fa);
-	unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
-	if (pkg) {
-		if (unzLocateFile(pkg, p_member.utf8().get_data(), 1) == UNZ_OK) {
-			unz_file_info info;
-			if (unzGetCurrentFileInfo(pkg, &info, nullptr, 0, nullptr, 0, nullptr, 0) == UNZ_OK && info.uncompressed_size > 0 && unzOpenCurrentFile(pkg) == UNZ_OK) {
+	bool read_any = false;
+	String found_id;
+	if (p_members.is_empty()) {
+		Vector<uint8_t> data = stat->get_buffer(stat->get_length());
+		read_any = data.size() == int64_t(stat->get_length());
+		found_id = find_shader_toolchain_id(data);
+	} else {
+		Ref<FileAccess> io_fa;
+		zlib_filefunc_def io = zipio_create_io(&io_fa);
+		unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
+		if (pkg) {
+			for (const String &member : p_members) {
+				if (unzLocateFile(pkg, member.utf8().get_data(), 1) != UNZ_OK) {
+					continue;
+				}
+				unz_file_info info;
+				if (unzGetCurrentFileInfo(pkg, &info, nullptr, 0, nullptr, 0, nullptr, 0) != UNZ_OK || info.uncompressed_size == 0 || unzOpenCurrentFile(pkg) != UNZ_OK) {
+					continue;
+				}
 				Vector<uint8_t> data;
 				data.resize(info.uncompressed_size);
 				const int read = unzReadCurrentFile(pkg, data.ptrw(), data.size());
 				unzCloseCurrentFile(pkg);
 				if (read == data.size()) {
-					const CharString needle = p_build_hash.to_lower().ascii();
-					const uint8_t *bytes = data.ptr();
-					const int64_t last = int64_t(data.size()) - needle.length();
-					result = TEMPLATE_BUILD_MISMATCH;
-					for (int64_t i = 0; i <= last; i++) {
-						if (bytes[i] == uint8_t(needle[0]) && memcmp(bytes + i, needle.get_data(), needle.length()) == 0) {
-							result = TEMPLATE_BUILD_MATCH;
-							break;
-						}
-					}
+					read_any = true;
+					found_id = find_shader_toolchain_id(data);
+					break;
 				}
 			}
+			unzClose(pkg);
 		}
-		unzClose(pkg);
+	}
+	stat.unref();
+
+	TemplateBakeMatch result = TEMPLATE_BAKE_MATCH_UNKNOWN;
+	if (read_any) {
+		result = found_id == p_toolchain_id ? TEMPLATE_BAKE_MATCH : TEMPLATE_BAKE_MISMATCH;
 	}
 
 	MutexLock lock(cache_mutex);

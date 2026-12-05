@@ -41,6 +41,7 @@
 #include "core/version.h"
 #include "servers/rendering/rendering_shader_container.h"
 #include "servers/rendering/shader_include_db.h"
+#include "servers/rendering/shader_toolchain.h"
 
 #include "modules/modules_enabled.gen.h" // For MODULE_GLSLANG_ENABLED.
 
@@ -184,8 +185,10 @@ void ShaderRD::setup(const char *p_vertex_code, const char *p_fragment_code, con
 	StringBuilder tohash;
 	tohash.append("[GodotVersionNumber]");
 	tohash.append(GODOT_VERSION_NUMBER);
-	tohash.append("[GodotVersionHash]");
-	tohash.append(GODOT_VERSION_HASH);
+	// Not the commit (GODOT_VERSION_HASH): what the compiled code depends on besides this text, so a template from
+	// another commit still finds the editor's baked shaders (shader_toolchain.h).
+	tohash.append("[ShaderToolchain]");
+	tohash.append(GODOT_SHADER_TOOLCHAIN_ID);
 	tohash.append("[Vertex]");
 	tohash.append(p_vertex_code ? p_vertex_code : "");
 	tohash.append("[Fragment]");
@@ -221,8 +224,10 @@ void ShaderRD::setup_raytracing(const char *p_raygen_code, const char *p_any_hit
 	StringBuilder tohash;
 	tohash.append("[GodotVersionNumber]");
 	tohash.append(GODOT_VERSION_NUMBER);
-	tohash.append("[GodotVersionHash]");
-	tohash.append(GODOT_VERSION_HASH);
+	// Not the commit (GODOT_VERSION_HASH): what the compiled code depends on besides this text, so a template from
+	// another commit still finds the editor's baked shaders (shader_toolchain.h).
+	tohash.append("[ShaderToolchain]");
+	tohash.append(GODOT_SHADER_TOOLCHAIN_ID);
 	tohash.append("[Raygen]");
 	tohash.append(p_raygen_code ? p_raygen_code : "");
 	tohash.append("[AnyHit]");
@@ -751,9 +756,11 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 		// A shipped cache that never matches anything is the single most
 		// expensive silent failure here, and it looks exactly like "baking is
 		// broken". Its usual cause is not baking at all: base_sha256 mixes in
-		// GODOT_VERSION_HASH (see setup()), so an editor and an export template
-		// built from *different commits* produce different hashes for every
-		// shader, and not one entry of the shipped cache can ever be found.
+		// GODOT_SHADER_TOOLCHAIN_ID (see setup()), so an editor and an export
+		// template built with *different shader toolchains* (the compiler,
+		// converter, containers or ShaderRD changed between their commits)
+		// produce different hashes for every shader, and not one entry of the
+		// shipped cache can ever be found.
 		// Everything then recompiles from GLSL on the main thread, and the only
 		// visible symptom is a slow start. Say it once, plainly.
 		//
@@ -769,7 +776,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 			res_misses++;
 			if (is_export && !warned_res_cache_unusable && res_hits == 0 && res_misses >= 16) {
 				warned_res_cache_unusable = true;
-				WARN_PRINT("This export ships a baked shader cache, but none of it matches what this build asks for, so every shader is being compiled from source at load. Shader hashes include the engine version hash, so the editor that exported the project and this build must come from the same commit. Rebuild both from the same commit and export again.");
+				WARN_PRINT("This export ships a baked shader cache, but none of it matches what this build asks for, so every shader is being compiled from source at load. Shader hashes include the shader toolchain (the shader compiler, converter and cache format), and the editor that exported the project was built with a different one. Export again from an editor whose shader toolchain matches these templates, such as the editor from the same release or commit.");
 			}
 		} else {
 			res_hits++;
@@ -1316,9 +1323,10 @@ void ShaderRD::_initialize_cache() {
 	}
 
 	// Every group directory under this shader's name that this build will never
-	// ask for. The group hash folds in GODOT_VERSION_HASH (base_sha256, see
-	// setup()), so each engine build writes into directories of its own and
-	// the previous build's become unreachable the moment it is replaced: an
+	// ask for. The group hash folds in GODOT_SHADER_TOOLCHAIN_ID (base_sha256,
+	// see setup(); until December 2026 the commit hash), so a build with another
+	// shader toolchain writes into directories of its own and the previous
+	// build's become unreachable the moment it is replaced: an
 	// editor used across a month of local builds had 1,021 group directories
 	// (84 MB) under one project, 81 of them for the clustered scene shader
 	// alone, and an exported web game grows its IndexedDB-backed user:// the
