@@ -34,7 +34,12 @@ TEST_FORCE_LINK(test_engine_update_label)
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/dir_access.h"
+#include "core/io/zip_io.h"
+#include "core/os/os.h"
 #include "core/os/time.h"
+#include "editor/export/editor_export_platform.h"
+#include "editor/export/export_template_manager.h"
 #include "editor/project_manager/engine_update_label.h"
 
 // WebGPU fork: the parsing and comparison steps of the update check against this fork's GitHub releases.
@@ -132,6 +137,73 @@ TEST_CASE("[EngineUpdateLabel] Whether a fork release is newer than this build")
 	CHECK_FALSE(EngineUpdateLabel::is_fork_release_newer(SHA_151, -1, SHA_150, 1792300000));
 	// A hash too short to mean anything is not taken as a match.
 	CHECK(EngineUpdateLabel::is_fork_release_newer(SHA_151, release_time, "f18", 1792300000));
+}
+
+// WebGPU fork: Manage Export Templates downloads from the release built from this editor's own commit.
+TEST_CASE("[EngineUpdateLabel] Template mirrors from this editor's fork release") {
+	Dictionary release = make_release("Godot WebGPU 4.8.beta", "main-21016864dd4872788e88bfe6e4a0088323902151", "2026-12-03T04:21:53Z", "");
+	Array assets;
+	const char *names[] = { "godot-webgpu-editor-4.8.beta-linux.zip", "godot-webgpu-export-templates-4.8.beta.tpz", "godot-webgpu-export-templates-4.8.dev.tpz" };
+	for (const char *name : names) {
+		Dictionary asset;
+		asset["name"] = name;
+		asset["browser_download_url"] = String("https://github.com/Shane-Gadsby/godotwebgpu/releases/download/main-21016864dd4872788e88bfe6e4a0088323902151/") + name;
+		assets.push_back(asset);
+	}
+	release["assets"] = assets;
+
+	const Array mirrors = ExportTemplateManager::get_fork_release_mirrors(release, "4.8.beta");
+	REQUIRE(mirrors.size() == 1);
+	const Dictionary mirror = mirrors[0];
+	CHECK(String(mirror["url"]).ends_with("/godot-webgpu-export-templates-4.8.beta.tpz"));
+	CHECK(String(mirror["name"]) == "GitHub: Godot WebGPU 4.8.beta");
+
+	// Another version's templates are never offered: they would not match this editor.
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(release, "4.8.stable").is_empty());
+
+	// A non-HTTPS or missing URL is ignored rather than handed to the downloader.
+	Dictionary insecure = assets[1];
+	insecure["browser_download_url"] = "http://example.com/godot-webgpu-export-templates-4.8.beta.tpz";
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(release, "4.8.beta").is_empty());
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(Dictionary(), "4.8.beta").is_empty());
+}
+
+static void write_template_zip(const String &p_path, const String &p_member, const String &p_content) {
+	Ref<FileAccess> io_fa;
+	zlib_filefunc_def io = zipio_create_io(&io_fa);
+	zipFile zip = zipOpen2(p_path.utf8().get_data(), APPEND_STATUS_CREATE, nullptr, &io);
+	REQUIRE(zip != nullptr);
+	zipOpenNewFileInZip(zip, p_member.utf8().get_data(), nullptr, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, Z_DEFAULT_COMPRESSION);
+	const CharString content = p_content.utf8();
+	zipWriteInFileInZip(zip, content.get_data(), content.length());
+	zipCloseFileInZip(zip);
+	zipClose(zip, nullptr);
+}
+
+// WebGPU fork: the web exporter warns when a template was built from another commit than the editor.
+TEST_CASE("[EngineUpdateLabel] Export template built from the editor's commit or another") {
+	const String own = "57a9f1be3cd73ed45aaf5ecdfb4da22beafd730a";
+	const String other = "ff9381774dc99fea81a932ad276677aad6a3d4dd";
+	const String dir = OS::get_singleton()->get_cache_path().path_join("godot_test_template_build_match");
+	DirAccess::make_dir_recursive_absolute(dir);
+
+	// Each case gets its own file: results are cached per path, size and modification time.
+	const String matching = dir.path_join("matching.zip");
+	write_template_zip(matching, "godot.wasm", "wasm padding " + own + " more padding");
+	CHECK(EditorExportPlatform::get_template_build_match(matching, "godot.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MATCH);
+
+	const String stale = dir.path_join("stale.zip");
+	write_template_zip(stale, "godot.wasm", "wasm padding " + other + " more padding");
+	CHECK(EditorExportPlatform::get_template_build_match(stale, "godot.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MISMATCH);
+
+	// Cannot tell: no such member, no such file, or an editor built without git.
+	CHECK(EditorExportPlatform::get_template_build_match(stale, "other.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MATCH_UNKNOWN);
+	CHECK(EditorExportPlatform::get_template_build_match(dir.path_join("missing.zip"), "godot.wasm", own) == EditorExportPlatform::TEMPLATE_BUILD_MATCH_UNKNOWN);
+	CHECK(EditorExportPlatform::get_template_build_match(stale, "godot.wasm", "") == EditorExportPlatform::TEMPLATE_BUILD_MATCH_UNKNOWN);
+
+	DirAccess::remove_absolute(matching);
+	DirAccess::remove_absolute(stale);
+	DirAccess::remove_absolute(dir);
 }
 
 } // namespace TestEngineUpdateLabel

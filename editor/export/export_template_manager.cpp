@@ -48,6 +48,7 @@
 #include "editor/gui/editor_bottom_panel.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/progress_dialog.h"
+#include "editor/project_manager/engine_update_label.h" // WebGPU fork: FORK_RELEASES_REPO.
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
@@ -67,7 +68,35 @@
 void ExportTemplateManager::_request_mirrors() {
 	mirrors_list->clear();
 	mirrors_empty = true;
+	fork_release_page_url = String();
 	_update_install_button();
+
+	// WebGPU fork: stock Godot's templates have no WebGPU driver and bake no WGSL, so this fork's editor
+	// downloads only the templates of its own release: the one tagged main-<this editor's commit>. A
+	// template built from any other commit carries a baked shader table that matches nothing this editor
+	// bakes (webgpu_notes/TASKS.md §3), so a newer or older release is no substitute.
+	if (EngineUpdateLabel::FORK_RELEASES_REPO[0] != '\0') {
+		String own_hash;
+		int64_t own_timestamp = 0;
+		EngineUpdateLabel::get_own_build(own_hash, own_timestamp);
+		_set_empty_mirror_list();
+#ifdef REAL_T_IS_DOUBLE
+		mirrors_list->set_tooltip_text(TTRC("This fork's releases have no double-precision export templates."));
+		return;
+#endif
+		if (!_is_online()) {
+			mirrors_list->set_tooltip_text(TTRC("Template downloading is disabled in offline mode."));
+		} else if (own_hash.length() != 40) {
+			mirrors_list->set_tooltip_text(TTRC("This editor was built without its git commit, so its release cannot be found."));
+		} else {
+			mirrors_list->set_tooltip_text(TTRC("Looking for this editor's release..."));
+			PackedStringArray headers;
+			headers.push_back("Accept: application/vnd.github+json");
+			headers.push_back("X-GitHub-Api-Version: 2022-11-28");
+			mirrors_requester->request(vformat("https://api.github.com/repos/%s/releases/tags/main-%s", EngineUpdateLabel::FORK_RELEASES_REPO, own_hash.to_lower()), headers);
+		}
+		return;
+	}
 
 	// Downloadable export templates are only available for stable and official alpha/beta/RC builds
 	// (which always have a number following their status, e.g. "alpha1").
@@ -93,7 +122,80 @@ void ExportTemplateManager::_request_mirrors() {
 	}
 }
 
+Array ExportTemplateManager::get_fork_release_mirrors(const Dictionary &p_release, const String &p_version) {
+	Array mirrors;
+	const String wanted = vformat("godot-webgpu-export-templates-%s.tpz", p_version);
+	const Array assets = p_release.get("assets", Array());
+	for (const Variant &asset_variant : assets) {
+		if (asset_variant.get_type() != Variant::DICTIONARY) {
+			continue;
+		}
+		const Dictionary asset = asset_variant;
+		const String url = asset.get("browser_download_url", "");
+		if (String(asset.get("name", "")) != wanted || !url.begins_with("https://")) {
+			continue;
+		}
+		String release_name = String(p_release.get("name", "")).strip_edges();
+		if (release_name.is_empty()) {
+			release_name = p_release.get("tag_name", "");
+		}
+		Dictionary mirror;
+		mirror["name"] = vformat("GitHub: %s", release_name);
+		mirror["url"] = url;
+		mirrors.push_back(mirror);
+	}
+	return mirrors;
+}
+
+void ExportTemplateManager::_fork_release_request_completed(int p_result, int p_response_code, const PackedByteArray &p_body) {
+	mirrors_list->clear();
+	_set_empty_mirror_list();
+
+	if (p_result == HTTPRequest::RESULT_SUCCESS && p_response_code == HTTPClient::RESPONSE_NOT_FOUND) {
+		// The usual case for a local build: no release was made from its commit. Not worth a popup.
+		mirrors_list->set_tooltip_text(TTRC("No release of this fork was built from this editor's commit, so there are no matching templates to download. Build them from the same commit (build-linux.sh) or install a release's editor and templates together."));
+		return;
+	}
+	if (p_result != HTTPRequest::RESULT_SUCCESS || p_response_code != HTTPClient::RESPONSE_OK) {
+		mirrors_list->set_tooltip_text(vformat(TTR("Could not reach GitHub for this editor's release.\nResult: %d\nResponse code: %d"), p_result, p_response_code));
+		return;
+	}
+
+	JSON json;
+	if (json.parse(String::utf8((const char *)p_body.ptr(), p_body.size())) != OK || json.get_data().get_type() != Variant::DICTIONARY) {
+		mirrors_list->set_tooltip_text(TTRC("GitHub's answer about this editor's release could not be read."));
+		return;
+	}
+	const Dictionary release = json.get_data();
+	const Array mirrors = get_fork_release_mirrors(release, GODOT_VERSION_FULL_CONFIG);
+	if (mirrors.is_empty()) {
+		mirrors_list->set_tooltip_text(vformat(TTR("This editor's release has no export templates for %s."), GODOT_VERSION_FULL_CONFIG));
+		return;
+	}
+
+	mirrors_list->clear();
+	for (const Variant &mirror_variant : mirrors) {
+		const Dictionary mirror = mirror_variant;
+		mirrors_list->add_item(mirror["name"]);
+		mirrors_list->set_item_metadata(-1, mirror["url"]);
+	}
+	fork_release_page_url = release.get("html_url", "");
+	mirrors_list->set_tooltip_text(String());
+	mirrors_list->set_disabled(false);
+	open_mirror->set_disabled(false);
+	mirrors_empty = false;
+
+	_update_install_button();
+	if (!is_downloading()) {
+		_update_template_tree();
+	}
+}
+
 void ExportTemplateManager::_mirrors_request_completed(int p_result, int p_response_code, const PackedStringArray &p_headers, const PackedByteArray &p_body) {
+	if (EngineUpdateLabel::FORK_RELEASES_REPO[0] != '\0') {
+		_fork_release_request_completed(p_result, p_response_code, p_body);
+		return;
+	}
 	mirrors_list->clear();
 
 	if (p_result != HTTPRequest::RESULT_SUCCESS || p_response_code != HTTPClient::RESPONSE_OK) {
@@ -188,6 +290,11 @@ void ExportTemplateManager::_force_online_mode() {
 }
 
 void ExportTemplateManager::_open_mirror() {
+	if (!fork_release_page_url.is_empty()) {
+		// WebGPU fork: the release's page, not its 760 MB template archive.
+		OS::get_singleton()->shell_open(fork_release_page_url);
+		return;
+	}
 	OS::get_singleton()->shell_open(_get_current_mirror_url());
 }
 

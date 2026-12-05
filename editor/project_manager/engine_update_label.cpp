@@ -74,7 +74,7 @@ void EngineUpdateLabel::_request_fork_releases() {
 	http->request(vformat("https://api.github.com/repos/%s/releases?per_page=30", FORK_RELEASES_REPO), _github_api_headers());
 }
 
-void EngineUpdateLabel::_get_own_build(String &r_hash, int64_t &r_timestamp) const {
+void EngineUpdateLabel::get_own_build(String &r_hash, int64_t &r_timestamp) {
 	r_hash = GODOT_VERSION_HASH;
 	r_timestamp = int64_t(GODOT_VERSION_TIMESTAMP);
 #ifdef DEV_ENABLED
@@ -114,7 +114,7 @@ void EngineUpdateLabel::_fork_releases_received(const Variant &p_result) {
 
 	String own_hash;
 	int64_t own_timestamp;
-	_get_own_build(own_hash, own_timestamp);
+	get_own_build(own_hash, own_timestamp);
 	if (own_hash.length() >= 7 && fork_release_commit.begins_with(own_hash.to_lower())) {
 		// This build is the release itself; no need for the commit's date.
 		_set_status(UpdateStatus::UP_TO_DATE);
@@ -141,7 +141,7 @@ void EngineUpdateLabel::_fork_commit_received(const Variant &p_result) {
 
 	String own_hash;
 	int64_t own_timestamp;
-	_get_own_build(own_hash, own_timestamp);
+	get_own_build(own_hash, own_timestamp);
 	if (is_fork_release_newer(fork_release_commit, release_time, own_hash, own_timestamp)) {
 		available_newer_version = fork_release_name;
 		_set_status(UpdateStatus::UPDATE_AVAILABLE);

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/os/process_id.h"
+#include "core/version.h"
 #include "editor/export/editor_export_preset.h"
 
 class DirAccess;
@@ -202,6 +203,21 @@ protected:
 
 	bool exists_export_template(const String &p_template_file_name, String *r_err) const;
 	String find_export_template(const String &p_template_file_name, String *r_err = nullptr) const;
+
+public:
+	// WebGPU fork: whether the binary p_member (e.g. "godot.wasm") inside the template archive p_template was built
+	// from p_build_hash, found by the 40-character commit hash every engine binary carries (GODOT_VERSION_HASH).
+	// A template from another commit cannot use what this editor's shader baker bakes, since the baked cache is
+	// keyed on that hash. MATCH_UNKNOWN when it cannot tell: no hash (a build without git), an unreadable archive
+	// or no such member. Results are cached per file, size and modification time.
+	enum TemplateBuildMatch {
+		TEMPLATE_BUILD_MATCH,
+		TEMPLATE_BUILD_MISMATCH,
+		TEMPLATE_BUILD_MATCH_UNKNOWN,
+	};
+	static TemplateBuildMatch get_template_build_match(const String &p_template, const String &p_member, const String &p_build_hash = GODOT_VERSION_HASH);
+
+protected:
 	Vector<String> gen_export_flags(BitField<EditorExportPlatform::DebugFlags> p_flags);
 
 	virtual void zip_folder_recursive(zipFile &p_zip, const String &p_root_path, const String &p_folder, const String &p_pkg_name);

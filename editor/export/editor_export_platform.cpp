@@ -47,6 +47,7 @@
 #include "core/io/zip_io.h"
 #include "core/math/random_pcg.h"
 #include "core/object/class_db.h"
+#include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
 #include "core/string/translation.h"
@@ -608,6 +609,60 @@ String EditorExportPlatform::find_export_template(const String &template_file_na
 		*err += TTR("No export template found at the expected path:") + "\n" + template_path + "\n";
 	}
 	return String();
+}
+
+EditorExportPlatform::TemplateBuildMatch EditorExportPlatform::get_template_build_match(const String &p_template, const String &p_member, const String &p_build_hash) {
+	if (p_build_hash.length() != 40) {
+		return TEMPLATE_BUILD_MATCH_UNKNOWN;
+	}
+	Ref<FileAccess> stat = FileAccess::open(p_template, FileAccess::READ);
+	if (stat.is_null()) {
+		return TEMPLATE_BUILD_MATCH_UNKNOWN;
+	}
+	const String cache_key = vformat("%s|%s|%s|%d|%d", p_template, p_member, p_build_hash, stat->get_length(), FileAccess::get_modified_time(p_template));
+	stat.unref();
+
+	static Mutex cache_mutex;
+	static HashMap<String, TemplateBuildMatch> cache;
+	{
+		MutexLock lock(cache_mutex);
+		if (const TemplateBuildMatch *cached = cache.getptr(cache_key)) {
+			return *cached;
+		}
+	}
+
+	TemplateBuildMatch result = TEMPLATE_BUILD_MATCH_UNKNOWN;
+	Ref<FileAccess> io_fa;
+	zlib_filefunc_def io = zipio_create_io(&io_fa);
+	unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
+	if (pkg) {
+		if (unzLocateFile(pkg, p_member.utf8().get_data(), 1) == UNZ_OK) {
+			unz_file_info info;
+			if (unzGetCurrentFileInfo(pkg, &info, nullptr, 0, nullptr, 0, nullptr, 0) == UNZ_OK && info.uncompressed_size > 0 && unzOpenCurrentFile(pkg) == UNZ_OK) {
+				Vector<uint8_t> data;
+				data.resize(info.uncompressed_size);
+				const int read = unzReadCurrentFile(pkg, data.ptrw(), data.size());
+				unzCloseCurrentFile(pkg);
+				if (read == data.size()) {
+					const CharString needle = p_build_hash.to_lower().ascii();
+					const uint8_t *bytes = data.ptr();
+					const int64_t last = int64_t(data.size()) - needle.length();
+					result = TEMPLATE_BUILD_MISMATCH;
+					for (int64_t i = 0; i <= last; i++) {
+						if (bytes[i] == uint8_t(needle[0]) && memcmp(bytes + i, needle.get_data(), needle.length()) == 0) {
+							result = TEMPLATE_BUILD_MATCH;
+							break;
+						}
+					}
+				}
+			}
+		}
+		unzClose(pkg);
+	}
+
+	MutexLock lock(cache_mutex);
+	cache[cache_key] = result;
+	return result;
 }
 
 bool EditorExportPlatform::exists_export_template(const String &template_file_name, String *err) const {

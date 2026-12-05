@@ -537,6 +537,7 @@ whole tier SKIP (trap 3a); a baked re-export needs the editor rebuilt with the t
 | 2.52 | Web: `window_set_size()` never emits `size_changed` | `DONE` → §4.62 | — |
 | 2.53 | Web: fullscreen driven by the embedding page | `DONE` → §4.67 | — |
 | 2.54 | First GitHub run after the converter swap | `OPEN` — needs the user's push | ~15 min watching one CI run |
+| 2.68 | Editor update installs its matching templates (guard + template download done; in-app updater next) | `IN PROGRESS` | ~1-2 sessions for the updater |
 
 ### 2.1 Bind-group layout mismatch — rare residual `CLOSED 2026-10-14`
 
@@ -2944,6 +2945,39 @@ Method (compare like with like, Forward+ on the RTX 4080 and the Razr 60, Chrome
    branch, a UBO write only on change, a pass not dispatched), each with before/after numbers.
 Deliverable: a table per feature group (CPU ms, GPU ms, calls, bytes, shader size; off vs baseline), fixes, and a
 perf_guard budget that would catch a new always-on cost. Effort: ~1-2 days.
+
+### 2.68 An editor update installs its matching export templates `IN PROGRESS` *(user request 2026-11-16; board task 100)*
+
+The update link (§4.45) only opens the release page, and each release ships one 760 MB `.tpz` whose templates install
+into a folder named after the version (`4.8.beta`), which every release of the fork shares. An editor updated without
+its templates therefore finds a folder of templates from another commit, whose baked shader table matches nothing it
+bakes: 60-100 s loads instead of ~4 s. The user chose (hand-off `update-installs-templates`, 2026-12-05) **both** a
+guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
+
+- **Template download from the editor's own release.** *Manage Export Templates* asks
+  `api.github.com/repos/<FORK_RELEASES_REPO>/releases/tags/main-<GODOT_VERSION_HASH>` instead of godotengine.org's
+  mirror list (which it never asked for beta builds anyway) and offers that release's
+  `godot-webgpu-export-templates-<version>.tpz`. Stock 4.8's downloader then range-fetches single templates out of it
+  (central directory from the last 64 KB, then one entry): the web pair is 27 MB and ~4 s, not 760 MB. GitHub's CDN
+  answers explicit ranges with 206 but rejects suffix ranges (`bytes=-N`, 501), which the downloader never sends. A
+  local build has no release: the mirror list stays empty with a tooltip saying so, no popup. The browser button opens
+  the release page, not the archive. `GODOT_UPDATE_CHECK_AS` (dev builds) poses for this lookup too.
+- **The guard.** `EditorExportPlatform::get_template_build_match()` reads the binary out of a template archive and looks
+  for the editor's 40-character `GODOT_VERSION_HASH`, which every engine binary carries once (cached per path, size,
+  mtime; ~42 MB of wasm decompressed once). The web exporter calls it when `shader_baker/enabled` is on: the export
+  dialog lists each template "from another build than this editor" and shows the *Manage Export Templates* link
+  beside it (r_missing_templates on a valid configuration), and the export log warns too, for command-line exports.
+  It never blocks an export. Seen firing on the user's own `4.8.beta` folder (web templates from `ff938177`, 31 Oct).
+- **Tests:** `--test --test-case="*EngineUpdateLabel*"` (5 cases, two new: release-to-mirror parsing, and match /
+  mismatch / unknown on generated zips). By hand under Xvfb: the mirror list reads "GitHub: Godot WebGPU 4.8.beta"
+  posing as `21016864dd`, the Web and Web Single-Threaded pairs downloaded intact (`unzip -t`, release hash inside),
+  headless export warns with the stale template and not with a matching one.
+
+**Next: the in-app updater.** Download the new release's editor zip for this OS plus the new release's copies of every
+template the user has installed (range-fetched as above), install nothing until all have arrived, then install the
+templates, replace the editor (Linux binary; macOS `.app`; Windows renames the running `.exe` first) and restart.
+A failed download leaves both untouched. Switch templates are not in the template manager's list yet (§2.67 is
+unmerged).
 
 ## 3. Traps and lessons — read before debugging
 

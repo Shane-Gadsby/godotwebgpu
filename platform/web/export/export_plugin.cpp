@@ -852,6 +852,28 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 	valid = dvalid || rvalid;
 	r_missing_templates = !valid;
 
+	// WebGPU fork: the shader baker keys its cache on the editor's commit, so a template from any other commit
+	// (an editor updated without its templates, or templates from another local build) finds none of the baked
+	// shaders and compiles every one at load: 60-100 s instead of a few. Exporting still works, so this is a
+	// warning, and the export dialog offers the template manager beside it (r_missing_templates on a valid
+	// configuration). Only the editor's own hash is searched for, so a build without git is never warned.
+	if (valid && bool(p_preset->get("shader_baker/enabled"))) {
+		for (int i = 0; i < 2; i++) {
+			const bool debug = i == 0;
+			if (!(debug ? dvalid : rvalid)) {
+				continue;
+			}
+			String path = String(p_preset->get(debug ? "custom_template/debug" : "custom_template/release")).strip_edges();
+			if (path.is_empty()) {
+				path = find_export_template(_get_template_name(extensions, thread_support, debug));
+			}
+			if (get_template_build_match(path, "godot.wasm") == TEMPLATE_BUILD_MISMATCH) {
+				err += vformat(TTR("%s is from another build than this editor: its baked shaders will not load (slow first start)."), path.get_file()) + "\n";
+				r_missing_templates = true;
+			}
+		}
+	}
+
 	if (!err.is_empty()) {
 		r_error = err;
 	}
@@ -1187,6 +1209,12 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	if (error) {
 		// Message is supplied by the subroutine method.
 		return error;
+	}
+
+	// WebGPU fork: the same check as has_valid_export_configuration(), in the export log too, which is all a
+	// command-line export shows.
+	if (bool(p_preset->get("shader_baker/enabled")) && get_template_build_match(template_path, "godot.wasm") == TEMPLATE_BUILD_MISMATCH) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Prepare Templates"), vformat(TTR("The template \"%s\" was built from a different commit than this editor (%s), so none of the shaders this editor bakes will match it and the game will compile every shader on first launch. Install the templates from this editor's own release (Editor > Manage Export Templates), or build them from the same commit."), template_path, String(GODOT_VERSION_HASH).left(10)));
 	}
 
 	// A template built before the shell learned to preload the shader pack
