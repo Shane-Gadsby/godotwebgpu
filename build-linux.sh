@@ -108,6 +108,13 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The checkout the user works from. A run from a git worktree (.claude/worktrees/<name>) installs into the
+# main checkout's builds/ and shares its ccache, so a build handed over for testing lands in the same
+# builds/<version>/editor and templates folders as every other run, not in a builds/ inside the worktree.
+MAIN_ROOT="$REPO_ROOT"
+case "$REPO_ROOT" in
+*/.claude/worktrees/*) MAIN_ROOT="${REPO_ROOT%%/.claude/worktrees/*}" ;;
+esac
 cd "$REPO_ROOT"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
@@ -515,7 +522,7 @@ PYEOF
 }
 
 VERSION="$(get_version)"
-OUT_DIR="$REPO_ROOT/builds/$VERSION"
+OUT_DIR="$MAIN_ROOT/builds/$VERSION"
 
 # Packages whatever template dirs currently exist under $OUT_DIR
 # (templates/, templates_linux/, templates_windows/, templates_macos/ --
@@ -741,7 +748,7 @@ setup_ccache() {
 	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-50G}"
 	# Kept inside the checkout so the objects live on the project drive, not in
 	# ~/.cache on the system disk.
-	export CCACHE_DIR="${CCACHE_DIR:-$REPO_ROOT/.ccache}"
+	export CCACHE_DIR="${CCACHE_DIR:-$MAIN_ROOT/.ccache}"
 	CCACHE_ACTIVE=1
 	return 0
 }
