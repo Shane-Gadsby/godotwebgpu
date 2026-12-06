@@ -2635,6 +2635,12 @@
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
 			</description>
 		</method>
+		<method name="is_raytracing_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+			Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries and the renderer is Forward+ on Vulkan. See [method Viewport.is_raytracing_supported].
+			</description>
+		</method>
 		<method name="light_area_set_normalize_energy">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />
@@ -4985,6 +4991,15 @@
 				[b]Note:[/b] If this is set to [code]0[/code], no positional shadows will be visible at all. This can improve performance significantly on low-end systems by reducing both the CPU and GPU load (as fewer draw calls are needed to draw the scene without shadows).
 			</description>
 		</method>
+		<method name="viewport_set_raytracing_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="feature" type="int" enum="RenderingServer.ViewportRaytracingFeature" />
+			<param index="2" name="quality" type="int" enum="RenderingServer.ViewportRaytracingQuality" />
+			<description>
+			Sets the quality of the ray tracing [param feature] for [param viewport]. See [method Viewport.set_raytracing_quality].
+			</description>
+		</method>
 		<method name="viewport_set_render_direct_to_screen">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
@@ -6221,6 +6236,39 @@
 		</constant>
 		<constant name="VIEWPORT_SCREEN_SPACE_AA_MAX" value="3" enum="ViewportScreenSpaceAA">
 			Represents the size of the [enum ViewportScreenSpaceAA] enum.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_SHADOWS" value="0" enum="ViewportRaytracingFeature">
+			Ray traced shadows.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION" value="1" enum="ViewportRaytracingFeature">
+			Ray traced ambient occlusion.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_REFLECTIONS" value="2" enum="ViewportRaytracingFeature">
+			Ray traced reflections.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION" value="3" enum="ViewportRaytracingFeature">
+			Ray traced global illumination.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_FEATURE_MAX" value="4" enum="ViewportRaytracingFeature">
+			Represents the size of the [enum ViewportRaytracingFeature] enum.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_OFF" value="0" enum="ViewportRaytracingQuality">
+			The feature is off.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_LOW" value="1" enum="ViewportRaytracingQuality">
+			Lowest ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_MEDIUM" value="2" enum="ViewportRaytracingQuality">
+			Medium ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_HIGH" value="3" enum="ViewportRaytracingQuality">
+			High ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_ULTRA" value="4" enum="ViewportRaytracingQuality">
+			Highest ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_MAX" value="5" enum="ViewportRaytracingQuality">
+			Represents the size of the [enum ViewportRaytracingQuality] enum.
 		</constant>
 		<constant name="VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW" value="0" enum="ViewportOcclusionCullingBuildQuality">
 			Low occlusion culling BVH build quality (as defined by Embree). Results in the lowest CPU usage, but least effective culling.
