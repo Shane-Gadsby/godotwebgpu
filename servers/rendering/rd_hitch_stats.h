@@ -96,4 +96,6 @@ public:
 	};
 };
 
-#define RD_HITCH_SCOPE(m_slot) RDHitchStats::Scope _rd_hitch_scope(RDHitchStats::m_slot)
+#define RD_HITCH_CONCAT_INNER(m_a, m_b) m_a##m_b
+#define RD_HITCH_CONCAT(m_a, m_b) RD_HITCH_CONCAT_INNER(m_a, m_b)
+#define RD_HITCH_SCOPE(m_slot) RDHitchStats::Scope RD_HITCH_CONCAT(_rd_hitch_scope_, __LINE__)(RDHitchStats::m_slot)
