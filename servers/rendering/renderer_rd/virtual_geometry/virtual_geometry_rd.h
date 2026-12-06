@@ -68,7 +68,17 @@ public:
 		uint32_t index_count = 0;
 		uint32_t level_count = 0;
 		uint32_t source_triangle_count = 0;
-		float radius = 0.0f; // Around the surface's origin, in object space.
+		float radius = 0.0f; // Around the surface's origin, in object space, of every sphere the clusters carry.
+
+		// The clusters of a level sit together in the array (the builder appends level by level). What a level's
+		// errors span tells, for an instance and a view, which levels can hold a cluster that is drawn at all.
+		struct LevelRange {
+			uint32_t first = 0;
+			uint32_t count = 0;
+			float min_self_error = 0.0f;
+			float max_parent_error = 0.0f; // FLT_MAX for a level that has a cluster nothing replaces.
+		};
+		LocalVector<LevelRange> levels;
 	};
 
 	struct CullInstance {
@@ -128,7 +138,8 @@ private:
 		uint32_t region_capacity;
 		uint32_t count_slot;
 		uint32_t view_index;
-		uint32_t pad[2];
+		uint32_t cluster_first; // The clusters this instance tests: those of the levels that can be drawn in its view.
+		uint32_t cluster_count;
 	};
 	static_assert(sizeof(InstanceGPU) == 80, "Must match the shader.");
 
@@ -229,6 +240,8 @@ private:
 	// How many commands an instance's region holds: all a cut can need in the camera's view, an estimate from the
 	// instance's size on the shadow map for a shadow view (memory would be wasted on the many small ones).
 	uint32_t _region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view) const;
+	// The clusters worth testing for an instance in a view: a run of levels (empty when nothing of it can be drawn).
+	static void _cluster_range(const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, uint32_t &r_first, uint32_t &r_count);
 	static void _grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_element_size, bool p_indirect);
 
 public:

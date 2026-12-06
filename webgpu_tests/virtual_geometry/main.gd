@@ -157,17 +157,6 @@ func _process(_d: float) -> void:
 	last_t = now
 	if args.has("seq") and frame >= 60 and frame < 60 + int(args.get("seqn", "120")):
 		get_viewport().get_texture().get_image().save_png("%s/f%04d.png" % [args["seq"], frame - 60])
-	if args.get("ts", "0") == "1" and frame == 100:
-		# GPU time between the stamps the renderer leaves around the cull passes.
-		var rd := RenderingServer.get_rendering_device()
-		var n := rd.get_captured_timestamps_count()
-		var prev := 0
-		for i in n:
-			var label := rd.get_captured_timestamp_name(i)
-			var t := rd.get_captured_timestamp_gpu_time(i)
-			if label.ends_with("Done") and label.begins_with("Virtual Geometry"):
-				print("TS %s: %.3f ms" % [label.trim_suffix(" Done"), (t - prev) / 1.0e6])
-			prev = t
 	if args.has("shot") and frame == 70:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args["shot"])

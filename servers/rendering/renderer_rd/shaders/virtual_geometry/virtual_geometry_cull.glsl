@@ -36,8 +36,8 @@ struct Instance {
 	uint region_capacity;
 	uint count_slot;
 	uint view_index;
-	uint pad1;
-	uint pad2;
+	uint cluster_first; // the clusters this instance tests: the levels that can be drawn in its view
+	uint cluster_count;
 };
 
 struct View {
@@ -129,17 +129,8 @@ bool occluded(vec3 center, float radius) {
 	return nearest * 1.002 < farthest;
 }
 
-void main() {
-	uint cluster_index = gl_GlobalInvocationID.x;
-	uint instance_local = gl_GlobalInvocationID.y;
-	if (cluster_index >= params.cluster_count || instance_local >= params.instance_count) {
-		return;
-	}
-
-	Instance inst = instances.data[params.instance_first + instance_local];
-	Cluster c = clusters.data[cluster_index];
-	view = views.data[inst.view_index];
-
+// Whether the cluster is drawn in the instance's view.
+bool cluster_drawn(Instance inst, Cluster c) {
 	float scale = inst.max_scale;
 
 	vec3 center = c.bounds.xyz;
@@ -149,7 +140,7 @@ void main() {
 	// The view.
 	for (int i = 0; i < 6; i++) {
 		if (dot(view.planes[i].xyz, world_center) + view.planes[i].w > radius) {
-			return;
+			return false;
 		}
 	}
 
@@ -158,31 +149,83 @@ void main() {
 	vec3 lod_world = vec3(dot(inst.xform_x.xyz, lod_center) + inst.xform_x.w, dot(inst.xform_y.xyz, lod_center) + inst.xform_y.w, dot(inst.xform_z.xyz, lod_center) + inst.xform_z.w);
 	float self_px = projected_error(c.lod, c.self_error, lod_world, scale);
 	if (self_px > view.params.y) {
-		return;
+		return false;
 	}
 
 	vec3 parent_center = c.parent.xyz;
 	vec3 parent_world = vec3(dot(inst.xform_x.xyz, parent_center) + inst.xform_x.w, dot(inst.xform_y.xyz, parent_center) + inst.xform_y.w, dot(inst.xform_z.xyz, parent_center) + inst.xform_z.w);
 	float parent_px = projected_error(c.parent, c.parent_error, parent_world, scale);
 	if (parent_px <= view.params.y) {
-		return;
+		return false;
 	}
 
 	if (view.hzb.x > 0.5 && occluded(world_center, radius)) {
+		return false;
+	}
+	return true;
+}
+
+// A workgroup is 64 clusters of one instance. The ones that are drawn take their places in the instance's region and
+// add to the counts through shared counters, so the global atomics (one address for all of a workgroup, and for the
+// whole dispatch in the statistics) are touched once per workgroup instead of once per cluster.
+shared uint wg_survivors;
+shared uint wg_base;
+shared uint wg_drawn;
+shared uint wg_triangles;
+
+void main() {
+	uint cluster_local = gl_GlobalInvocationID.x;
+	uint instance_local = gl_GlobalInvocationID.y; // The same for the whole workgroup.
+	if (instance_local >= params.instance_count) {
 		return;
 	}
 
-	uint slot = atomicAdd(counts.data[inst.count_slot], 1u);
-	if (slot < inst.region_capacity) {
-		uint at = (inst.region_offset + slot) * 5u;
-		commands.data[at + 0u] = (c.triangle_count_and_level & 0xffffu) * 3u;
-		commands.data[at + 1u] = 1u;
-		commands.data[at + 2u] = c.first_index;
-		commands.data[at + 3u] = 0u;
-		commands.data[at + 4u] = params.debug == 1u ? cluster_index : inst.base_index;
-		atomicAdd(stats.data[1], 1u);
-		atomicAdd(stats.data[2], c.triangle_count_and_level & 0xffffu);
-	} else {
-		atomicAdd(stats.data[3], 1u);
+	if (gl_LocalInvocationIndex == 0u) {
+		wg_survivors = 0u;
+		wg_drawn = 0u;
+		wg_triangles = 0u;
+	}
+	barrier();
+
+	Instance inst = instances.data[params.instance_first + instance_local];
+	view = views.data[inst.view_index];
+	uint cluster_index = inst.cluster_first + cluster_local;
+	Cluster c;
+	bool drawn = false;
+	uint local_slot = 0u;
+	if (cluster_local < inst.cluster_count) {
+		c = clusters.data[cluster_index];
+		drawn = cluster_drawn(inst, c);
+		if (drawn) {
+			local_slot = atomicAdd(wg_survivors, 1u);
+		}
+	}
+	barrier();
+
+	if (gl_LocalInvocationIndex == 0u && wg_survivors > 0u) {
+		wg_base = atomicAdd(counts.data[inst.count_slot], wg_survivors);
+	}
+	barrier();
+
+	if (drawn) {
+		uint slot = wg_base + local_slot;
+		if (slot < inst.region_capacity) {
+			uint at = (inst.region_offset + slot) * 5u;
+			commands.data[at + 0u] = (c.triangle_count_and_level & 0xffffu) * 3u;
+			commands.data[at + 1u] = 1u;
+			commands.data[at + 2u] = c.first_index;
+			commands.data[at + 3u] = 0u;
+			commands.data[at + 4u] = params.debug == 1u ? cluster_index : inst.base_index;
+			atomicAdd(wg_drawn, 1u);
+			atomicAdd(wg_triangles, c.triangle_count_and_level & 0xffffu);
+		} else {
+			atomicAdd(stats.data[3], 1u);
+		}
+	}
+	barrier();
+
+	if (gl_LocalInvocationIndex == 0u && wg_drawn > 0u) {
+		atomicAdd(stats.data[1], wg_drawn);
+		atomicAdd(stats.data[2], wg_triangles);
 	}
 }

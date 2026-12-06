@@ -39,6 +39,8 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
+#include <float.h>
+
 using namespace RendererRD;
 
 VirtualGeometryRD *VirtualGeometryRD::singleton = nullptr;
@@ -157,9 +159,40 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	gpu->index_count = view.header.index_count;
 	gpu->level_count = view.header.level_count;
 	gpu->source_triangle_count = view.header.source_triangle_count;
-	for (uint32_t i = 0; i < view.header.cluster_count; i++) {
-		const VirtualGeometry::Cluster &c = view.clusters[i];
-		gpu->radius = MAX(gpu->radius, Vector3(c.bounds_center[0], c.bounds_center[1], c.bounds_center[2]).length() + c.bounds_radius);
+	{
+		bool ordered = true;
+		for (uint32_t i = 0; i < view.header.cluster_count; i++) {
+			const VirtualGeometry::Cluster &c = view.clusters[i];
+			gpu->radius = MAX(gpu->radius, Vector3(c.bounds_center[0], c.bounds_center[1], c.bounds_center[2]).length() + c.bounds_radius);
+			gpu->radius = MAX(gpu->radius, Vector3(c.lod_center[0], c.lod_center[1], c.lod_center[2]).length() + c.lod_radius);
+			if (c.parent_error < FLT_MAX) {
+				gpu->radius = MAX(gpu->radius, Vector3(c.parent_center[0], c.parent_center[1], c.parent_center[2]).length() + c.parent_radius);
+			}
+
+			const uint32_t level = c.get_level();
+			if (level + 1 < gpu->levels.size()) {
+				ordered = false;
+				break;
+			}
+			if (level > view.header.level_count) {
+				ordered = false;
+				break;
+			}
+			while (level >= gpu->levels.size()) {
+				SurfaceGPU::LevelRange fresh;
+				fresh.first = i;
+				fresh.min_self_error = FLT_MAX;
+				gpu->levels.push_back(fresh);
+			}
+			SurfaceGPU::LevelRange &range = gpu->levels[level];
+			range.count++;
+			range.min_self_error = MIN(range.min_self_error, c.self_error);
+			range.max_parent_error = MAX(range.max_parent_error, c.parent_error);
+		}
+		if (!ordered) {
+			// Not what the builder writes; test every cluster.
+			gpu->levels.clear();
+		}
 	}
 	gpu->clusters = rd->storage_buffer_create(view.header.cluster_count * sizeof(VirtualGeometry::Cluster), Span<uint8_t>((const uint8_t *)view.clusters, view.header.cluster_count * sizeof(VirtualGeometry::Cluster)));
 	gpu->index_buffer = rd->index_buffer_create(view.header.index_count, RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>((const uint8_t *)view.indices, view.header.index_count * sizeof(uint32_t)));
@@ -292,6 +325,46 @@ uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU
 	return MAX(capacity, 1u);
 }
 
+void VirtualGeometryRD::_cluster_range(const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, uint32_t &r_first, uint32_t &r_count) {
+	r_first = 0;
+	r_count = p_surface->cluster_count;
+	if (p_surface->levels.is_empty()) {
+		return;
+	}
+	// How far the instance's clusters can be from the camera, and how much one unit of error is in pixels there.
+	const float radius = p_surface->radius * p_max_scale;
+	const float distance = (p_instance.transform.origin - p_view.camera_position).length();
+	const float far_distance = distance + radius;
+	const float near_distance = MAX(distance - radius, p_view.near);
+	const float pixels = p_max_scale * p_view.pixel_scale;
+	// A hair of room each way for the float differences between here and the shader.
+	const float threshold = p_view.error_threshold;
+	const float below = threshold * 1.002f;
+	const float above = threshold * 0.998f;
+
+	int first_level = -1;
+	int last_level = -1;
+	for (uint32_t l = 0; l < p_surface->levels.size(); l++) {
+		const SurfaceGPU::LevelRange &level = p_surface->levels[l];
+		// A cluster is drawn when its error is within the threshold (the least any of this level's can have, from the
+		// farthest) and its parent's is not (the most any of them has, from the nearest).
+		const float self_pixels = level.min_self_error * pixels / (p_view.orthogonal ? 1.0f : far_distance);
+		const float parent_pixels = level.max_parent_error >= FLT_MAX ? FLT_MAX : level.max_parent_error * pixels / (p_view.orthogonal ? 1.0f : near_distance);
+		if (self_pixels <= below && parent_pixels > above) {
+			if (first_level < 0) {
+				first_level = l;
+			}
+			last_level = l;
+		}
+	}
+	if (first_level < 0) {
+		r_count = 0;
+		return;
+	}
+	r_first = p_surface->levels[first_level].first;
+	r_count = p_surface->levels[last_level].first + p_surface->levels[last_level].count - r_first;
+}
+
 void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int64_t p_key, int64_t p_context, int64_t p_frame, int64_t p_instances) {
 	if (!singleton || p_data.size() < (int64_t)(4 * sizeof(uint32_t)) || p_context < 0 || p_context >= CONTEXT_MAX) {
 		return;
@@ -378,6 +451,8 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	LocalVector<InstanceGPU> gpu_instances;
 	gpu_instances.resize(items.size());
 	uint32_t total_commands = 0;
+	uint64_t tested = 0; // The clusters the instances test, against all they have.
+	uint64_t possible = 0;
 	for (uint32_t k = 0; k < items.size(); k++) {
 		const CullInstance &ci = p_instances[items[k].instance];
 		const SurfaceGPU *s = items[k].surface;
@@ -401,11 +476,14 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		g.base_index = ci.base_index;
 		g.region_offset = total_commands;
 		// A draw's offset must be known on the CPU, so each instance owns a fixed-size region.
-		g.region_capacity = _region_capacity(p_context, s, ci, g.max_scale, p_views[ci.view_index]);
+		_cluster_range(s, ci, g.max_scale, p_views[ci.view_index], g.cluster_first, g.cluster_count);
+		// A cut holds no more clusters than the levels it can come from do.
+		g.region_capacity = MAX(1u, MIN(_region_capacity(p_context, s, ci, g.max_scale, p_views[ci.view_index]), g.cluster_count));
 		g.count_slot = k;
 		g.view_index = ci.view_index;
-		g.pad[0] = g.pad[1] = 0;
 		total_commands += g.region_capacity;
+		tested += g.cluster_count;
+		possible += s->cluster_count;
 
 		Draw d;
 		d.index_array = s->index_array;
@@ -503,10 +581,18 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 			PushConstant pc;
 			pc.instance_first = first;
 			pc.instance_count = MIN(group_end - first, 65535u);
-			pc.cluster_count = s->cluster_count;
+			// Each instance tests its own run of clusters; the grid is as wide as the longest.
+			uint32_t widest = 0;
+			for (uint32_t k = first; k < first + pc.instance_count; k++) {
+				widest = MAX(widest, gpu_instances[k].cluster_count);
+			}
+			pc.cluster_count = widest;
 			pc.debug = p_debug ? 1 : 0;
+			if (widest == 0) {
+				continue;
+			}
 			rd->compute_list_set_push_constant(list, &pc, sizeof(PushConstant));
-			rd->compute_list_dispatch(list, (s->cluster_count + 63) / 64, pc.instance_count, 1);
+			rd->compute_list_dispatch(list, (widest + 63) / 64, pc.instance_count, 1);
 		}
 		group_start = group_end;
 	}
@@ -516,6 +602,9 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	rd->buffer_get_data_async(buffer.stats_buffer, callable_mp_static(&VirtualGeometryRD::_stats_readback_done).bind((int64_t)p_stats_key, (int64_t)p_context, (int64_t)frame, (int64_t)items.size()), 0, 4 * sizeof(uint32_t));
 	frame_counter++;
+	if (print_statistics && frame_counter % 120 == 0) {
+		print_line(vformat("VG cull %d: %d instances in %d views test %d of %d clusters, %d command slots", (int)p_context, (int)items.size(), (int)p_views.size(), (int)tested, (int)possible, (int)total_commands));
+	}
 }
 
 void VirtualGeometryRD::draw_debug(RD::DrawListID p_list, RD::FramebufferFormatID p_framebuffer_format, const Result &p_result, const Projection &p_view_projection, uint32_t p_mode) {
