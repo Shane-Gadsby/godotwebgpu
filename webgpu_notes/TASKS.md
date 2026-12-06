@@ -3292,7 +3292,11 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
     `RaytracingEffects::passthrough()` copies it to the texture the scene shader reads in place of `denoise()` (colour
     signals get the same firefly clamp as before, so one stray bright ray does not become a detail the network keeps). Every
     pixel is traced every frame: the interleaved quality levels (a quarter of the pixels per frame, history carries the
-    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5).
+    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5). Reflections are the one
+    signal that does not go through `passthrough()` unchanged: they are denoised by our filter first, and
+    `RaytracingEffects::mix_noisy_by_roughness()` (`MODE_MIX_RAW` in `rt_denoise.glsl`) mixes the noisy trace back in only
+    where roughness is under 0.2 (all of it below 0.05), because a rough surface's hit-or-probe reflection biases the network
+    (trap 2.70-o). Shadows, ambient occlusion and global illumination still go straight through.
   - *Depth, motion vectors, jitter*: the ones Super Resolution already used. Jitter phases are at least 32 with it on (guide 3.6).
   - *Normals and roughness*: `rt_guides.glsl` turns the depth pass's best-fit view space normals into world space normals
     with the roughness in alpha (`NVSDK_NGX_DLSS_Roughness_Mode_Packed`), sky 0.
@@ -3316,11 +3320,21 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
   `rr-look-1` and onward). Reflections hold their detail and sharpness in motion where our filter smears them, and the
   speckles are gone; the hit distance guide made no difference I could see in the orbit video, so the matrix convention
   (view and clip, depth correction as the frame generation inputs) is passed on trust and not proven.
+- **Rough reflections darkened or brightened by Ray Reconstruction (board task 125, fixed 2026-12-07).** The racing game's
+  road under the craft at the start line came out up to a quarter darker with it on (97k pixels more than 12/255 darker in
+  the crop, mean 8.8/255, against 2.9k and 0.5 now); see trap 2.70-o. Shadows, ambient occlusion and global illumination
+  at medium measured the same as two runs with it off (within the 1 to 1.6/255 and 2.5 to 6k pixel noise of the race's
+  autopilot), so only reflections needed it.
 - **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
   motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
-  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default; no XR; Ray Reconstruction with VoxelGI
-  falls back to Super Resolution; the reflection and global illumination rays read last frame's colour, which is the
-  noisy lit image here (a short feedback loop the network copes with, not measured against a clean one).
+  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default (preset D, the first transformer model,
+  settled the road 3 times faster than the default model in the unfixed state, 5.0 against 1.7/255 over the first 100 frames,
+  and has not been looked at for anything else); no XR; Ray Reconstruction with VoxelGI falls back to Super Resolution;
+  the global illumination passthrough has the same hit-or-probe shape as reflections had and was not seen to bias (its
+  rays do not mix two sources the way a reflection ray and the probe do), but only the race scene was measured; the
+  reflection and global illumination rays read last frame's colour, which is the noisy lit image here (a short feedback
+  loop the network copes with; switching it off for reflections removed the whole bias in the race, but only because it
+  removes the reflections).
 
 **Frame Generation 2x (built 2026-12-06).** The engine renders a frame, NGX invents the one before it, and the Vulkan
 driver presents the invented frame at once and the real one half a real frame later. The SDK does not pace, so the work
@@ -4800,6 +4814,25 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   literals, or a `String`, fails with "cannot convert to Span<char>"; use an `if`.
 - **Trap 2.70-n: Ray Reconstruction wants independent samples in every pixel of every frame.** So the "trace a quarter of the pixels, let the history fill the rest"
   quality levels must be off with it. They are, in `render_forward_clustered_raytracing.cpp`.
+- **Trap 2.70-o: Ray Reconstruction biases a rough reflection that is hit-or-probe per pixel; it is not a guide, the firefly
+  clamp or the feedback.** The reflection signal is a ray's hit colour where a ray hits something the last frame showed and
+  the probe's smooth lobe where it does not (alpha 1 or 0 per pixel, composited in the scene shader). On a rough surface
+  those two alternate pixel to pixel, which is not noise around one value, and the network keeps the outliers: the racing
+  game's road lost up to a quarter of its brightness for the first 3 seconds (it creeps back over about 190 frames; with
+  SDFGI off, the game's ramping GI, there was no gap at all), and a scratch floor under a bright slab gained a smeared
+  blob and speckles (plane mean 41.7 against 39.5/255 with it off, rough 0.5; at 0.05 the gap was 0.1, at 0.15 0.4, at 0.25
+  1.1, at 0.5 3.3). What was ruled out, one change at a time on the race's 60 fps fixed-step movie (mean of off minus on over
+  frames 20 to 110, 5.0 is the bug, about 0 is fixed): specular albedo set to 0, 0.3 or 1 (4.7 to 5.3), diffuse albedo
+  0, 0.3 or 1, both guides as 16-bit float instead of 8-bit (4.5), no hit distance (4.8) or hit distance forced to a miss
+  (4.7), pre-exposure 0.25, 4 or 16 and the exposure scale (4.4 to 4.8), the firefly clamp off or the hit clamp 1, 4 or
+  16 (4.7), the bias-current-colour mask (4.9), 4 samples per pixel with closest hit (4.1 against 5.0 for 1), only the
+  noisy copy feeding the scene shader without the network (1.3 on the single 3 s shot, where the bug read 8.8, so the signal itself is fine). What worked: reflections
+  rays reading no last frame (the signal gone, -0.3); NGX preset D (1.7); and, the one kept, feeding the network our
+  denoiser's reflections (0.5; the other roughness ends agree to 0.03 in the scratch scene). **How to check it again:**
+  the scene shader only uses ray traced reflections when the environment has `ssr_enabled` on (they take SSR's place), so a
+  scratch scene without it traces nothing and shows no difference at all (the first scratch scene here did exactly that).
+  `--fixed-fps 60 --write-movie` makes the race deterministic; the autopilot at real speed is not (it ran 8 to 17 fps on a
+  shared GPU, and the craft was in a different place at "3 s" in each run).
 
 ## 4. Archive: completed work
 

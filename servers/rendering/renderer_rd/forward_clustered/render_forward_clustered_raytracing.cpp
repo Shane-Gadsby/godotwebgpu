@@ -763,10 +763,17 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
+	const RID final_texture = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections());
+	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, final_texture, false);
 	if (rt.ray_reconstruction) {
-		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false, Rect2i(), denoise_settings.firefly);
-	} else {
-		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false);
+		// Ray Reconstruction wants a noisy estimate of one radiance, and a rough surface's reflection is not that: where a ray
+		// finds a surface the pixel holds that surface's colour, and where it finds none it holds the probe's smooth lobe, so
+		// the pixels alternate between two sources instead of scattering around one value. The network over-weights the
+		// outliers: the road under the racing game's craft came out up to a quarter darker for seconds, and a scratch
+		// scene's rough floor brighter, more the rougher the surface (TASKS.md trap 2.70-o). So the reflections go through
+		// our denoiser first (above), and the noisy signal is mixed back in only near a mirror, whose rays all agree and
+		// which the network keeps sharper than the filter does.
+		rt.effects->mix_noisy_by_roughness(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, final_texture, 0.05f, 0.2f, denoise_settings.firefly);
 	}
 
 	RD::get_singleton()->draw_command_end_label();
