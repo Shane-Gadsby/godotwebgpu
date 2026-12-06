@@ -63,7 +63,7 @@ and sensor width). It matches the thin-lens blur at f/1.4 to f/16. Use it as a r
 
 1. **Opt-in, so existing projects don't change** (the fork's rule for new options): a
    `CameraAttributesPhysical` property such as `dof_physical_blur_size` (bool, default `false`). When true, the
-   blur radius is the formula above. When false, the current `/ 5` behavior stays bit-identical. Document both
+   blur radius is the formula above. When false, the current `/ 5` behaviour stays bit-identical. Document both
    ("the default matches upstream Godot").
 2. **The 32 px cap.** In `BokehDOFRD`, physical mode caps the gather reach at 32 px:
    `blur_size = (dof_near_size < 0.0 && dof_far_size < 0.0) ? 32 : bokeh_size`. With correct sizes, a portrait

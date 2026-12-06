@@ -11,8 +11,8 @@ Branch `work/64`, commit `d86f09e86c`, on top of task 64's shared helper (`9f7b0
     changes with temperature. Stored sRGB-encoded in `correlated_color` like before and multiplied with
     `light_color` in linear space, exactly as the physical-light-units path always did.
   - **Off:** unchanged. Without physical light units the temperature is ignored (correlated colour white); with
-    them the old brightest-channel normalization stays.
-  - **With physical light units and the opt-in on**, the light switches to constant-luminance normalization (my
+    them the old brightest-channel normalisation stays.
+  - **With physical light units and the opt-in on**, the light switches to constant-luminance normalisation (my
     choice; question `c65-plu-interaction` below). Documented in Light3D.xml.
 - `_validate_property()` shows `light_temperature` when the opt-in is on (and, as before, with physical light units).
 - `get_correlated_color()`, the gizmo (already multiplies by it) and **LightmapGI's bake** (now multiplies the tint in
@@ -65,6 +65,6 @@ in the scripts point at my scratch directory).
 
 ## Risks
 
-- A light with the opt-in under physical light units changes brightness vs the old normalization (by design, opt-in).
+- A light with the opt-in under physical light units changes brightness vs the old normalisation (by design, opt-in).
 - `correlated_color` can now hold sRGB-encoded values above 1 (documented in `get_correlated_color()`). Code reading
   it with `srgb_to_linear()` (gizmo, LightmapGI) handles that; the gizmo re-normalises V to 1 anyway.

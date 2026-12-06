@@ -19,7 +19,7 @@ ERROR: servers/rendering/renderer_rd/uniform_set_cache_rd.h:119 - Condition "rid
 ERROR: servers/rendering/rendering_device.cpp:7273 - Parameter "uniform_set" is null.
 ERROR: Uniforms were never supplied for set (1) at the time of drawing, which are required by the pipeline.
 (the same for Fsr2ReconstructPreviousDepthPassShaderRD:1 binding 5 Image, Fsr2DepthClipPassShaderRD:1 binding 0
- Texture, Fsr2LockPassShaderRD:1 binding 2 Image — repeated every frame)
+ Texture, Fsr2LockPassShaderRD:1 binding 2 Image, repeated every frame)
 Shader baker: left out 4455 shader group(s) this export cannot use (shader_baker/variant_pruning).
 ```
 
@@ -30,7 +30,7 @@ git repo: **never modify it**, scratch copy per LIVE_REPRO_METHODOLOGY.md); ask 
 Unverified lead from a glance (check it, don't assume it): on WebGPU, `fsr2.cpp` puts the resources FSR 2 updates
 atomically into storage buffers instead of images (`create_resource_rd()`, the `SUPPORTS_IMAGE_ATOMIC_32_BIT` variant,
 amd-fsr2 patch 0004), and binds them as `UNIFORM_TYPE_STORAGE_BUFFER` (~lines 487/504). A shader that expects an image
-there was compiled without that variant — e.g. the export-time baker (`ShaderBakerExportPlugin`, the advanced group
+there was compiled without that variant, e.g. the export-time baker (`ShaderBakerExportPlugin`, the advanced group
 TAA pulls in, `shaders_extra.bin`, variant pruning, TASKS.md §2.27 / §4.23) baking FSR 2 with the editor's own
 capabilities/defines instead of WebGPU's, so the baked module and the runtime's binding plan disagree. The Forward+
 matrix's FSR 2 arm passes 82/82, so find what that export does differently (TAA on, pruning, dlink template, the
@@ -39,8 +39,8 @@ already changed anything here.
 
 ## Goal
 
-1. Reproduce in a web export, find the cause with evidence (which shader module, from which source — baked, extra
-   pack, runtime conversion — reflects which type, and why).
+1. Reproduce in a web export, find the cause with evidence (which shader module, from which source (baked, extra
+   pack, runtime conversion) reflects which type, and why).
 2. Fix it at the cause so baked and runtime FSR 2 agree on every backend, and no other shader the baker builds with
    capability-dependent defines has the same split (look for the pattern, list what you checked).
 3. A regression check that would have caught it: an export shaped like the user's (TAA + FSR 2, pruning on, the

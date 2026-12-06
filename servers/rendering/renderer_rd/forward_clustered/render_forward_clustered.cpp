@@ -5628,6 +5628,21 @@ RenderForwardClustered::RenderForwardClustered() {
 			defines += "\n#define USE_VERTEX_LIGHTING\n";
 		}
 
+		{
+			// Mesa NVK on NVIDIA GPUs before Volta (Kepler, Maxwell, Pascal; the Switch's Tegra X1 is a GM20B): its compiler
+			// (NAK) turns the subgroup min/max that make each cluster loop's range uniform into code that costs far more
+			// than the loop it saves, 24 ms against 10 ms of opaque pass in an empty 1080p scene and 52 against 31 in a
+			// small real one. Each invocation then walks its own range; the pixels are identical.
+			const String device_name = RD::get_singleton()->get_device_name();
+			const int nvk = device_name.find("(NVK G");
+			if (nvk >= 0) {
+				const String family = device_name.substr(nvk + 5, 2);
+				if (family == "GK" || family == "GM" || family == "GP") {
+					defines += "\n#define CLUSTER_RANGE_PER_INVOCATION\n";
+				}
+			}
+		}
+
 		bool multi_bounce_occlusion = GLOBAL_GET("rendering/lights_and_shadows/multi_bounce_occlusion/enabled");
 		if (multi_bounce_occlusion) {
 			defines += "\n#define MULTI_BOUNCE_OCCLUSION_ENABLED\n";

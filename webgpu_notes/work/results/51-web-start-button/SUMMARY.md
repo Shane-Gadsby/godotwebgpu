@@ -10,13 +10,13 @@ kept apart as `for-task-53-startup-hold-prototype.patch` (see for-tasks.md); not
   `update_visibility`), and, shown only while it is ticked: `text` ("Start"), `background_color` (`#3a3a3a`),
   `text_color` (white), `custom_state_colors` (off, `update_visibility`) with `hover_color` / `pressed_color` (shown only
   while that is ticked), `border_color` (white), `border_width` (0 px), `border_radius` (8 px), `font_family` (the
-  loading label's Noto Sans stack), `font_size` (24 px), `padding` (Vector2i, 48 x 12 px). Without custom state colors the
+  loading label's Noto Sans stack), `font_size` (24 px), `padding` (Vector2i, 48 x 12 px). Without custom state colours the
   export darkens the background 15% (hover) and 30% (pressed). `_fix_html()` writes them as `config["startButton"]` in
   `$GODOT_CONFIG` (no new placeholder). The config JSON now escapes `<` as `<`, so a text with `</script>` cannot end
   the script (a no-op for every config without `<`).
 - `misc/dist/html/full-size.html` (the template's shell) and `webgpu-full-size.html`: a `<button id="status-start">`, a
   `'start'` status mode, styles through `--start-*` custom properties (`cursor: pointer`, `:hover`, `:active`,
-  `:focus-visible` 2 px ring in the text color). The old startup branch is now `startEngine()`; with the option on, the
+  `:focus-visible` 2 px ring in the text colour). The old startup branch is now `startEngine()`; with the option on, the
   page shows the start screen and calls it on the press (button disabled first). The missing-features check stays at
   page load. The button is never focused by script. With the option off, `startEngine()` runs at once, as before.
 - `platform/web/js/engine/config.js`: `EngineConfig.startButton` parsed and documented (the engine itself ignores it).
@@ -49,12 +49,12 @@ kept apart as `for-task-53-startup-hold-prototype.patch` (see for-tasks.md); not
     parent's iframe does not allow it; unrelated).
   - styles, computed: idle `rgb(58,58,58)`, hover `rgb(49,49,49)`, pressed `rgb(41,41,41)`, `cursor: pointer`;
     custom export: green `#1a8033`, 4 px red border, 20 px radius, 40 px Georgia, padding 20 x 60, yellow text, text
-    `Play </script> é` intact; custom state colors: hover `#0000ff`, pressed `#ff00ff80`.
+    `Play </script> é` intact; custom state colours: hover `#0000ff`, pressed `#ff00ff80`.
   - keyboard: Tab reaches the button in one press and shows `outline: solid 2px <text color>`; Enter (custom export,
     iframe) and Space (custom-state export, direct) start the game in both browsers.
   - Result: 15/16 PASS. **Firefox, Space held**: the button does not take `:active` while Space is held (Chrome does),
     so the "pressed" shade does not show for Space in Firefox; mouse press does show it in Firefox, and Space still
-    starts the game. Browser behavior, left as is (a keydown class could add it; see for-tasks.md).
+    starts the game. Browser behaviour, left as is (a keydown class could add it; see for-tasks.md).
   - One Chrome run was redone: my first script took an element screenshot while the mouse button was held, which
     scrolled the page and swallowed the click (the game only started 110 s later). Fixed the script (no screenshot while
     held, and it now asserts the press reached the button); the rerun passed. No page change.

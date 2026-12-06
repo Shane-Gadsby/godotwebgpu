@@ -77,6 +77,7 @@ class TemplateDownloader : public HTTPRequest {
 	int64_t request_start_partial_size = 0;
 	int retry_count = 0;
 	bool range_restart_attempted = false;
+	bool missing_from_archive = false;
 
 	int _find_sequence_backwards(const PackedByteArray &p_source, const PackedByteArray &p_target) const;
 	String _get_download_error(int p_result, int p_response_code) const;
@@ -102,6 +103,8 @@ public:
 	void cancel_download();
 
 	bool is_downloading() const { return current_step != Step::WAITING; }
+	// WebGPU fork: whether the last download failed because the archive has no such template.
+	bool is_missing_from_archive() const { return missing_from_archive; }
 	float get_download_progress() const;
 
 	TemplateDownloader(const String &p_template_directory) :
@@ -223,6 +226,10 @@ class ExportTemplateManager : public AcceptDialog {
 	ConfirmationDialog *confirm_delete = nullptr;
 	EditorFileDialog *tpz_selection_dialog = nullptr;
 
+	// WebGPU fork: templates come from this fork's GitHub release built from this editor's own commit.
+	String fork_release_page_url;
+	void _fork_release_request_completed(int p_result, int p_response_code, const PackedByteArray &p_body);
+
 	void _request_mirrors();
 	void _mirrors_request_completed(int p_result, int p_response_code, const PackedStringArray &p_headers, const PackedByteArray &p_body);
 	void _set_empty_mirror_list();
@@ -298,6 +305,11 @@ protected:
 	void _notification(int p_what);
 
 public:
+	// WebGPU fork: the template mirrors a GitHub release (a "get release" response) offers for p_version: its
+	// godot-webgpu-export-templates-<p_version>.tpz, as { name, url } dictionaries like godotengine.org's mirror list.
+	// Empty when the release has no templates for that version.
+	static Array get_fork_release_mirrors(const Dictionary &p_release, const String &p_version);
+
 	static String get_android_build_directory(const Ref<EditorExportPreset> &p_preset);
 	static String get_android_source_zip(const Ref<EditorExportPreset> &p_preset);
 	static String get_android_template_identifier(const Ref<EditorExportPreset> &p_preset);

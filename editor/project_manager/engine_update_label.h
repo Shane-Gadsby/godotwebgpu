@@ -32,6 +32,7 @@
 
 #include "scene/gui/link_button.h"
 
+class EngineUpdateDialog;
 class HTTPRequest;
 
 class EngineUpdateLabel : public LinkButton {
@@ -69,6 +70,9 @@ public:
 	// is newer than a build of p_own_hash committed at p_own_timestamp. False when either time is unknown
 	// (0 or less): an unknown build is never told to update.
 	static bool is_fork_release_newer(const String &p_release_commit, int64_t p_release_commit_time, const String &p_own_hash, int64_t p_own_timestamp);
+	// This build's commit and its committer time (UNIX seconds). A dev build can pose as another build with
+	// GODOT_UPDATE_CHECK_AS=<hash>:<commit UNIX time>; the export template manager reads the same pair.
+	static void get_own_build(String &r_hash, int64_t &r_timestamp);
 
 private:
 	static constexpr int DEV_VERSION = 9999; // Version index for unnumbered builds (assumed to always be newest).
@@ -110,11 +114,12 @@ private:
 	String fork_release_name;
 	String fork_release_commit;
 	String fork_release_url;
+	Dictionary fork_release;
+	EngineUpdateDialog *update_dialog = nullptr;
 
 	void _request_fork_releases();
 	void _fork_releases_received(const Variant &p_result);
 	void _fork_commit_received(const Variant &p_result);
-	void _get_own_build(String &r_hash, int64_t &r_timestamp) const;
 
 	String current_message;
 	Variant message_argument;

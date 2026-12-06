@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 from misc.utility.scons_hints import *
 
+import importlib.util
+
+import methods
+
 Import("env")
 
 env.add_source_files(env.servers_sources, "instance_uniforms.cpp")
@@ -25,6 +29,27 @@ env.add_source_files(env.servers_sources, "shader_language.cpp")
 env.add_source_files(env.servers_sources, "shader_preprocessor.cpp")
 env.add_source_files(env.servers_sources, "shader_types.cpp")
 env.add_source_files(env.servers_sources, "shader_warnings.cpp")
+
+# The shader toolchain fingerprint, part of every baked shader's cache key (shader_toolchain.h).
+_toolchain_spec = importlib.util.spec_from_file_location(
+    "shader_toolchain", File("shader_toolchain.py").srcnode().abspath
+)
+_toolchain = importlib.util.module_from_spec(_toolchain_spec)
+_toolchain_spec.loader.exec_module(_toolchain)
+
+
+def shader_toolchain_builder(target, source, env):
+    with methods.generated_wrapper(str(target[0])) as file:
+        file.write(
+            '#include "servers/rendering/shader_toolchain.h"\n\n'
+            f'const char *const GODOT_SHADER_TOOLCHAIN_ID = GODOT_SHADER_TOOLCHAIN_PREFIX "{source[0].read()}";\n'
+        )
+
+
+_toolchain_gen = env.CommandNoCache(
+    "shader_toolchain.gen.cpp", env.Value(_toolchain.fingerprint(Dir("#").abspath)), env.Run(shader_toolchain_builder)
+)
+env.add_source_files(env.servers_sources, _toolchain_gen)
 
 if env["rendering_device"]:
     env.add_source_files(env.servers_sources, "rendering_device.cpp")

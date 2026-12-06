@@ -143,7 +143,7 @@ column is the Compatibility renderer, from Godot's
 | LightmapGI | ✔ | ◐ (rendering only) | ✔ (rendering; bake in the editor) |
 | **Environment** | | | |
 | Ambient and sky light, procedural sky | ✔ | ✔ | ✔ |
-| Tonemapping, exposure, adjustments, color correction LUT | ✔ | ✔ | ✔ |
+| Tonemapping, exposure, adjustments, colour correction LUT | ✔ | ✔ | ✔ |
 | Depth fog, height fog, aerial perspective | ✔ | ✔ | ✔ |
 | Volumetric fog, FogVolume nodes and fog shaders | ✔ | ✘ | ✔ |
 | Glow, glow map | ✔ | ✔ | ✔ |
@@ -178,7 +178,7 @@ column is the Compatibility renderer, from Godot's
 
 The matrix leaves out only what WebGPU itself lacks: multiview (XR), variable rate shading, and MSAA 2x and 8x. It
 also covers this fork's camera white balance, and a single NaN pixel fed through depth of field, glow, SSR and auto
-exposure: in this fork each of those effects counts a non-finite color as black, natively and on the web, where stock
+exposure: in this fork each of those effects counts a non-finite colour as black, natively and on the web, where stock
 Godot spreads one bad pixel into a black bokeh shape, a glow blob or a blank frame.
 
 ## Performance
@@ -212,12 +212,12 @@ Threaded exports move rendering off the main thread, which then does 82% less wo
 On a mid-range phone (Razr 60, Mali-G615), a full Forward+ scene with DOF and soft shadows runs at about 20 fps at
 1080p. Rendering at a lower internal resolution, with the project's own Android settings, brings it to 55 fps.
 
-Full numbers and methods: [Performance and optimization](webgpu_site/PERFORMANCE_AND_OPTIMIZATION.md).
+Full numbers and methods: [Performance and optimisation](webgpu_site/PERFORMANCE_AND_OPTIMIZATION.md).
 
 ## Web audio
 
 Web exports play sounds through Web Audio by default (**Sample** playback): the engine renders each sound once and the
-browser plays it. Sample playback bypasses Godot's mixer, so the fork reimplements the mixer's behavior in the web
+browser plays it. Sample playback bypasses Godot's mixer, so the fork reimplements the mixer's behaviour in the web
 driver. Tests compare it sample by sample with ports of the native code, and end to end with a native run.
 
 | Feature | Native | Web, Stream playback | Web, Sample playback (default) |
@@ -270,9 +270,9 @@ These work in every export, not only on the web. Full documentation is on the
   inside the baker, so the editor's own viewport keeps rendering normally (FSR 2 included) while it exports.
 - **Update check against this fork's releases:** the project manager's "Update available" link checks Godot WebGPU's
   GitHub releases instead of godotengine.org, and opens the release page.
-- **Camera white balance:** `CameraAttributes` has a color temperature in Kelvin and a green-magenta tint, with a real
+- **Camera white balance:** `CameraAttributes` has a colour temperature in Kelvin and a green-magenta tint, with a real
   camera's meaning (3200 K makes a tungsten-lit scene neutral), in Forward+, Mobile and Compatibility, web included.
-- **Camera grain:** `CameraAttributes` can add color film, black-and-white film or digital sensor noise, modeled from
+- **Camera grain:** `CameraAttributes` can add colour film, black-and-white film or digital sensor noise, modelled from
   the camera's ISO (Kodak's published film granularity; photon shot and read noise of a full-frame sensor) and scaled
   by Selwyn's law so it looks the same at every resolution, with intensity and size controls, in every renderer.
 - **Camera LUTs:** `CameraAttributes` applies a look-up table before the Environment's grading, either a display

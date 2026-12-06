@@ -16,7 +16,7 @@ balance (documented, warned).
   `current`, so the tonemapper, glow and everything else that reads the exposure texture is unchanged. Center-weighted =
   Nikon's 75% in a 12 mm circle of a 24 mm frame height; spot default 2.5% of the frame; highlight places the
   percentile at 1.0 at the default `auto_exposure_scale` 0.4 (`AUTO_EXPOSURE_HIGHLIGHT_KEY`).
-- **Auto white balance** (`white_balance_auto`, `_speed`, `_min_temperature`, `_max_temperature`): gray world over
+- **Auto white balance** (`white_balance_auto`, `_speed`, `_min_temperature`, `_max_temperature`): grey world over
   near-gray pixels (Gaussian weight sigma 0.25 on ln(R/G), ln(B/G) after the current correction; Huo et al. 2006
   iterated by the frame loop; pixels the tonemapper would clip are rejected), the estimate clamped as CCT/Duv on the
   Krystek locus, adapted in CIE 1960 uv (time constant 1/speed), gains to display white (R = G = B) in the white
@@ -29,13 +29,13 @@ balance (documented, warned).
   post pass.
 - Verified (worker): defaults pixel-identical to the pre-change editor in 18/18 renders (3 renderers x 6 scenes,
   including Average AE and manual white balance); metering within 0.0005 EV of a Python reference (weighted modes) and
-  0.03 EV (histogram) at 1080p and 720p; AWB converges a 3200 K-lit gray card from r/g 1.94 to 1.0000 (b/g 1.0002,
+  0.03 EV (histogram) at 1080p and 720p; AWB converges a 3200 K-lit grey card from r/g 1.94 to 1.0000 (b/g 1.0002,
   |duv| 1e-5), matching an independent Python estimator; clamp and bias match predictions; WebGPU vs native in SUMMARY.
 - Interface references: the AWB texture in the four tonemap fragment variants, 7 new camera_metering modules.
 
 ## README engine additions line
 
-- **Camera exposure automation** (CameraAttributes): auto exposure metering modes (center-weighted, spot,
+- **Camera exposure automation** (CameraAttributes): auto exposure metering modes (centre-weighted, spot,
   highlight-weighted) and auto white balance that follows the light, on the GPU without readback, Forward+ and the web.
 
 ## §2 follow-ups (not done here)
@@ -68,6 +68,6 @@ balance (documented, warned).
 3. **What auto white balance makes neutral.** Display white (R = G = B), as a camera does, or the manual model's own
    6500 K Planckian white (slightly magenta of display white, Duv -0.003), which is what a 6500 K light looks like at
    the default manual setting.
-   - **Display white (default, built)**: a gray card comes out exactly gray; a white (1, 1, 1) light is left alone.
+   - **Display white (default, built)**: a grey card comes out exactly grey; a white (1, 1, 1) light is left alone.
    - The manual model's 6500 K white: consistent with "a light set to T under white balance T looks like the default
-     6500 K light", but a gray card under a plain white light gets a faint magenta cast when AWB is turned on.
+     6500 K light", but a grey card under a plain white light gets a faint magenta cast when AWB is turned on.

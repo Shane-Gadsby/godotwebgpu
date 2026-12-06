@@ -10,7 +10,7 @@ renders of the "before" cheek close-up differ by a mean of 0.0008 luma levels ou
 Evidence (Ava, `~/Downloads/Ava.zip`):
 - **The map is a generic, seamless micro-skin tile, not Ava's own.** `Head_DetailNormal.png` and
   `Body_DetailNormal.png` are byte-identical (same md5), 1024². Its wrap seam differs by 8.7 levels against 4.1
-  between neighboring pixels, so it tiles. It holds ~406 strong pore marks (3σ divergence peaks) and ~1,273 weaker
+  between neighbouring pixels, so it tiles. It holds ~406 strong pore marks (3σ divergence peaks) and ~1,273 weaker
   ones per repeat. `ExportPlan.json` lists Unreal's `Micro Skin Tiling` / `Micro Skin Normal Strength` parameters
   for `M_skin_unified_baked` by name only, with **no values**, and Epic's docs give none. So the tiling has to
   come from the mesh and from skin, not from the export.

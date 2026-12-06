@@ -17,8 +17,8 @@
 - *Export option:* `html/orientation` (Project Setting / Landscape / Portrait / Reverse Landscape / Reverse Portrait /
   Sensor Landscape / Sensor Portrait / Sensor), default Project Setting. Anything else is written into the exported
   `project.binary` as `display/window/handheld/orientation` (`get_custom_project_settings()`, as iOS does), so the
-  engine applies it — no GODOT_CONFIG key, works with custom shells. The PWA manifest follows the same resolved
-  orientation; `progressive_web_app/orientation` is hidden and only honored for old presets (Landscape/Portrait →
+  engine applies it: no GODOT_CONFIG key, works with custom shells. The PWA manifest follows the same resolved
+  orientation; `progressive_web_app/orientation` is hidden and only honoured for old presets (Landscape/Portrait →
   Sensor Landscape/Portrait) while `html/orientation` is Project Setting. The manifest's `display` CLAMP read past
   its 4-entry array (clamped to 4) and is fixed (0..3).
 - *Performance:* every adapter request already asked for `powerPreference: 'high-performance'` except the
@@ -34,7 +34,7 @@ setting (or `html/orientation`) to Sensor for the old free rotation.
 
 - *Fullscreen on the first tap (user decision 2026-10-25):* export option `html/fullscreen_on_first_tap` (default
   on; Engine config `fullscreenOnFirstTap`, default off for hand-written shells). Where the **primary** pointer is a
-  touchscreen (`(pointer: coarse)`), the canvas enters fullscreen on the `touchend` of the first tap — the end of a
+  touchscreen (`(pointer: coarse)`), the canvas enters fullscreen on the `touchend` of the first tap: the end of a
   touch is user activation, its start is not, so a request made on touchstart (or on a Godot touch *press*) is
   refused by Chrome. Retried on later taps until it succeeds, never again once the page has been in fullscreen (the
   player may have left on purpose). Lives in `library_godot_display.js`, so custom shells get it too. Entering

@@ -30,7 +30,7 @@
     context only.
   - **sc19:** SPIRV-Cross with **patch 0019**, built in the detached worktree `../godotwebgpu-11-sc` at d1e5a67476 with
     `thirdparty/spirv-cross-wgsl/{spirv_glsl.cpp,spirv_glsl.hpp,spirv_wgsl.cpp}` and the patch file checked out from
-    42d08cc11a — the only engine-relevant changes in that range — so it is the 42d08cc11a engine with the editor's
+    42d08cc11a (the only engine-relevant changes in that range) so it is the 42d08cc11a engine with the editor's
     version hash (otherwise `baked: 0`).
   - 0019 took effect: across 300 corpus stages the old converter emits 1233 `for (` statements and sc19 emits 0.
 - **Exports:** `BAKE=1 WEBGPU_BAKE_CACHE=0`: the fp fixture, `scene_i_forward_plus_heavy`, and all 22 smoketest exports.
@@ -39,7 +39,7 @@
   - `perf_guard/frame_time.mjs`: rAF interval, uninstrumented, 12 s settle, 10 s window, uncapped through
     `layout.frame_rate=0`.
   - `gpu_time.mjs --browser firefox`: GPU busy time per frame from timestamp queries.
-  - Prechecks: no SCons, load < 4, VRAM, GPU utilization < 45%, no game or LM Studio on the GPU. The utilization limit is
+  - Prechecks: no SCons, load < 4, VRAM, GPU utilisation < 45%, no game or LM Studio on the GPU. The utilisation limit is
     45% rather than 25% because the user's desktop holds the GPU at 30–40%, the same for both configs.
   - Oblivion Remastered started twice during the session; one launch was marked CONTAMINATED, discarded and re-measured.
 
@@ -92,7 +92,7 @@ Median over launches, min..max in brackets; 3 launches per config (6 for benchma
 
 ## What changed on work/11 (harness only, no engine or converter change)
 - `webgpu_tests/scene_smoketest/webgpu_audit.{js,mjs}`: `WEBGPU_AUDIT=<file.jsonl>` records every module's
-  `getCompilationInfo()` errors and every pipeline's validation error, labeled; hooked into `run_scenes.mjs`,
+  `getCompilationInfo()` errors and every pipeline's validation error, labelled; hooked into `run_scenes.mjs`,
   `run_forward_plus.mjs` and `frame_time.mjs`.
 - `webgpu_tests/scene_smoketest/firefox_prefs.mjs`: one set of Firefox prefs for every runner.
 - `webgpu_tests/perf_guard/frame_time.mjs` (new), `gpu_time.mjs --browser firefox`, `run_forward_plus.mjs --dir`,

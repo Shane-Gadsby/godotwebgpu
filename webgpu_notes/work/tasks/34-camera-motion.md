@@ -18,7 +18,7 @@ Read `webgpu_notes/work/camera-batch.md` first.
    Per-pixel velocity from the motion vector buffer Forward+ already renders for TAA/FSR2 (force it on when motion blur
    is active), with camera motion included. Technique: a well-known reconstruction filter (McGuire et al. 2012
    "A Reconstruction Filter for Plausible Motion Blur" with tile max/neighbor max velocity, or Jimenez's next-gen
-   approach) — scene-linear, before tonemapping and after DOF. Sample counts per project (ProjectSettings, like DOF
+   approach): scene-linear, before tonemapping and after DOF. Sample counts per project (ProjectSettings, like DOF
    quality). Resolution correct (velocity in UV units).
 2. **Rolling shutter**: readout time (ms, typical CMOS 5-30 ms; global shutter = 0): rows are exposed at different
    times, so each row is displaced by velocity * (row time offset). Screen-space approximation from the same velocity

@@ -59,7 +59,9 @@ enable-colors = true
 write-changes = true
 check-hidden = true
 quiet-level = 3
-builtin = ["clear", "rare", "en-GB_to_en-US"]
+# WebGPU fork: no en-GB_to_en-US, which rewrote British spellings in this fork's own prose (notes, docs, UI text)
+# to American. Upstream text is American already and stays so; British is the house spelling here.
+builtin = ["clear", "rare"]
 skip = [
 	".mailmap",
 	"*.desktop",

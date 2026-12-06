@@ -12,7 +12,7 @@ commits.
 
 | Feature | Source | Wiki page | Stale facts / action |
 |---|---|---|---|
-| WebGPU web export itself (Forward+/Mobile in the browser, setup, browsers, limits, async readback) | README "Browser support", "Compatibility", "Rendering features"; TASKS §2.31, §4.4, §4.12; FAQ §5 | **was missing** → Engine-Additions-WebGPU-Export (new) | New page: setup, `rendering_method.web`, browser table, 48-texture Forward+ → Mobile fallback, differences table (MSAA 4x, wireframe, HDR, XR/VRS, lost device, border color, alpha_to_one, stencil masks, texture budget, 16-bit unorm), readback polling |
+| WebGPU web export itself (Forward+/Mobile in the browser, setup, browsers, limits, async readback) | README "Browser support", "Compatibility", "Rendering features"; TASKS §2.31, §4.4, §4.12; FAQ §5 | **was missing** → Engine-Additions-WebGPU-Export (new) | New page: setup, `rendering_method.web`, browser table, 48-texture Forward+ → Mobile fallback, differences table (MSAA 4x, wireframe, HDR, XR/VRS, lost device, border colour, alpha_to_one, stencil masks, texture budget, 16-bit unorm), readback polling |
 | Release downloads: double-precision Linux editor, macOS Gatekeeper | TASKS §4.35, `linux_builds.yml` | Home (partial) | Added install step, double editor, macOS first-launch note |
 | WebRTC web/native parity fixes (F1-F5, F7, F8, F10; 50 ms `unreliable_lifetime`) | TASKS §4.20, commits 4e7919e241, 5398356e71, 15c7a1ccc3, 5a00ef9df3, d0fe1460eb | **was missing** → Notable Fixes, new WebRTC section | Added |
 | Shader baking, separate pack, variant pruning, WGSL cache, prunes | README; TASKS §4.10, §4.23, §2.27 | Shader-Baking | "Two caches..." list had the bake-isolation item as a misplaced first bullet; moved to its own section |

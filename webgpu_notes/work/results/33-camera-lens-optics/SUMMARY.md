@@ -19,7 +19,7 @@ Branch `work/33` on 2d1865d69c. Worker-33, 2026-10-28.
 - Bound at: Forward+ `tonemap.glsl` **set 1 binding 1** (beside the exposure texture; set 3 is shared with
   push-constant emulation on WebGPU), Mobile `tonemap_mobile.glsl` **set 0 binding 5**, Compatibility `post.glsl`
   UBO binding **16** (`CAMERA_EFFECTS_UNIFORM_LOCATION`, used by nothing else) behind the `USE_CAMERA_EFFECTS`
-  specialization (so its default shader is unchanged).
+  specialisation (so its default shader is unchanged).
 - Filled on the CPU per tonemap pass by `RendererCameraAttributes::camera_attributes_fill_effects_buffer(rid,
   CameraEffectsContext, CameraEffectsUBO&)`: one entry point that calls `_fill_effects_lens()`,
   `_fill_effects_glare()` and `_fill_effects_exposure()` (the last two are empty stubs). It returns false (buffer
@@ -75,7 +75,7 @@ interface references (`compare_interface.py --write`, `WRITE_REFERENCE=1 run_tes
 
 ## Verification (numbers in `numbers.txt`, FOV in `fov.json`, scripts in `tools/`)
 
-References are computed independently in Python from the optics formulas in sensor millimeters
+References are computed independently in Python from the optics formulas in sensor millimetres
 (`tools/analyze.py`), not from the shader's frame units. Native: xvfb, RTX 4080 SUPER, Vulkan. 8-bit sRGB output,
 linear tonemapper, decoded with the sRGB EOTF.
 

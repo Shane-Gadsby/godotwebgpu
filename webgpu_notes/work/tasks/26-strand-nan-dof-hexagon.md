@@ -23,7 +23,7 @@ What the user found:
 - Why a hexagon: in `bokeh_dof.glsl` `weighted_filter_dir()`, `accum += mix(color, sample_color, m)` keeps a NaN sample
   even when `m == 0` (NaN × 0 is NaN), so every pixel within `blur_size` goes black, in the default hexagon shape.
   Physical DOF (negative transitions) always uses the 32 px cap, so the blob is larger there; non-physical, ~23 px.
-- Fixes it: `ALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * ...` — clean at all 42 positions of a sweep
+- Fixes it: `ALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * ...`. Clean at all 42 positions of a sweep
   (distance 4.70–4.90 m, height 1.55–1.75 m, 1 cm steps) where the unpatched shader failed at 3.
 - Doesn't fix it: vertex-only changes (raising the `side_length > 1e-5` threshold, guarding `width` / `drawn`). Note the
   vertex stage already clamps `v_coverage = clamp(width / drawn, 0.0, 1.0)`, so a negative value would have to come
@@ -32,7 +32,7 @@ What the user found:
   isnan/isinf/< 0 marker ever fired, so the exact bad value is unproven. Leading theory: perspective interpolation
   gives a slightly negative or −0 `v_coverage` at a triangle edge; `pow(x < 0, y)` is undefined in GLSL and NVIDIA lowers
   it to `exp2(y * log2(x))` = NaN. Alternative to rule out: a NaN from the anisotropic lighting on lashes pointing
-  almost straight at the camera. To confirm: the compiled SPIR-V (and SASS if reachable), or a readback of the HDR color
+  almost straight at the camera. To confirm: the compiled SPIR-V (and SASS if reachable), or a readback of the HDR colour
   buffer at that pixel (a probe in the shader perturbs it; a readback does not).
 - The eyebrows (and fuzz) use the same `HAIR_STRANDS` shader and are likely exposed too.
 
@@ -47,10 +47,10 @@ shaders so the merge stays clean.
 ## Goal
 
 1. Find the actual NaN source in `HAIR_STRANDS`, with evidence, and check the other MetaHuman shaders for the same
-   pattern (`pow` of an interpolated value, normalizing a possibly zero vector, anisotropy on a degenerate tangent).
+   pattern (`pow` of an interpolated value, normalising a possibly zero vector, anisotropy on a degenerate tangent).
    Fix it at the source, at minimum by clamping the interpolated coverage before `pow`.
-2. Make the bokeh DOF passes robust to non-finite input, so one NaN pixel cannot blank a 32 px region: sanitize in
-   `MODE_GEN_BLUR_SIZE`, or skip non-finite samples — pick the cheaper one that covers every DOF mode (bokeh hexagon and
+2. Make the bokeh DOF passes robust to non-finite input, so one NaN pixel cannot blank a 32 px region: sanitise in
+   `MODE_GEN_BLUR_SIZE`, or skip non-finite samples. Pick the cheaper one that covers every DOF mode (bokeh hexagon and
    circle, box, physical and non-physical, Forward+ and Mobile's raster variant), and say what it costs.
 3. Regression checks for both: a strand pointing straight at the camera (in `webgpu_tests/metahuman` or a standalone
    scene that needs no MetaHuman export), and a NaN pixel fed through the DOF passes (natively, and a Forward+ matrix
@@ -62,5 +62,5 @@ shaders so the merge stays clean.
 ## Verification
 
 - The sweep's numbers before and after, native and web, in SUMMARY.md; frame pairs in `looks/`.
-- The DOF arms of `run_forward_plus.mjs --parity` still pass (the sanitization must not change a finite image);
+- The DOF arms of `run_forward_plus.mjs --parity` still pass (the sanitisation must not change a finite image);
   `webgpu_notes/work/smoke.sh` passes; `webgpu_tests/metahuman/run.sh` passes.

@@ -7,33 +7,34 @@ Automated tests for the Godot WebGPU rendering backend. Validates the full shade
 | Test | What it validates | Runtime | Needs engine build? |
 |------|------------------|---------|---------------------|
 | [Shader Corpus](shader_corpus/) | SPIR-V → WGSL conversion via wgsl_convert_cli | ~1s | No (needs wgsl_convert_cli) |
-| [SPIR-V Preprocessing](preprocessing_tests/) | Each SPIR-V pass in isolation, including the IR passes (`spirv-val` on their output) — 291 assertions | ~10s | No (needs wgsl_convert_cli) |
-| [Driver Unit Tests](driver_unit_tests/) | Bind-group layout, format and pipeline-state logic, the expanded-array binding layout — 379 assertions | ~2s | No (standalone) |
+| [SPIR-V Preprocessing](preprocessing_tests/) | Each SPIR-V pass in isolation, including the IR passes (`spirv-val` on their output): 291 assertions | ~10s | No (needs wgsl_convert_cli) |
+| [Driver Unit Tests](driver_unit_tests/) | Bind-group layout, format and pipeline-state logic, the expanded-array binding layout: 379 assertions | ~2s | No (standalone) |
 | [SPIR-V Validation](shader_corpus/validate_spirv_dump.mjs) | ALL engine-compiled SPIR-V through wgsl_convert_cli | ~5s | Yes (editor) |
-| [Converter Smoke](converter_smoke/) (`run.sh`) | Every engine variant `wgsl_precompile.py` builds converts, keeps the bindings, kinds and override ids of the stored reference and the driver's text-scan facts, and compiles in Chrome — the only check short of rendering that bind-group layouts and pipeline constants still line up | ~10s (+~40s for a clean converter build) | No (builds wgsl_convert_cli; Chrome and a real adapter) |
-| [Spec-Constant Overrides](spec_constant_overrides/) | Specialization constants survive as `@id(N) override`, and WebGPU pipeline constants set them | ~5s | No (needs wgsl_convert_cli) |
-| [Smoke Test](test_project/smoke_test.mjs) | Full runtime in headless Chrome — no shader errors, no device lost | ~60s | Yes (editor + web template) |
+| [Converter Smoke](converter_smoke/) (`run.sh`) | Every engine variant `wgsl_precompile.py` builds converts, keeps the bindings, kinds and override ids of the stored reference and the driver's text-scan facts, and compiles in Chrome: the only check short of rendering that bind-group layouts and pipeline constants still line up | ~10s (+~40s for a clean converter build) | No (builds wgsl_convert_cli; Chrome and a real adapter) |
+| [Spec-Constant Overrides](spec_constant_overrides/) | Specialisation constants survive as `@id(N) override`, and WebGPU pipeline constants set them | ~5s | No (needs wgsl_convert_cli) |
+| [Smoke Test](test_project/smoke_test.mjs) | Full runtime in headless Chrome: no shader errors, no device lost | ~60s | Yes (editor + web template) |
 | [Scene Smoketest](scene_smoketest/) | 23 scenes (demos, benchmarks, a self-checking audio suite and a braced GDScript project) across Chrome, Firefox, and Safari | ~8min | Yes (pre-exported) |
 | [Perf Guard](perf_guard/) | WebGPU calls per frame stay within budget (command encoders, submits, `writeBuffer` calls and bytes) on the post-fx/shadows/instances/PBR scenes; adapter-independent | ~90s | Yes (pre-exported scenes) |
-| [Web Audio Parity](web_audio/) | Sample playback (the web default) does what `AudioServer` does — loop modes sample for sample, volume ramps/fades, buses, positions, 3D filter — 40 checks; plus native vs web end to end | ~10s (+~2min e2e) | No (e2e: editor + web templates) |
+| [Web Audio Parity](web_audio/) | Sample playback (the web default) does what `AudioServer` does (loop modes sample for sample, volume ramps/fades, buses, positions, 3D filter) 40 checks; plus native vs web end to end | ~10s (+~2min e2e) | No (e2e: editor + web templates) |
 | [Resource Lifecycle](resource_lifecycle/) | Rapid create/destroy of buffers, textures, pipelines | ~30s | No (standalone) |
 | [Screenshot Comparison](screenshot_comparison/) | Visual regression across Chrome and Firefox | ~60s | No (standalone) |
-| [Font Rendering](scene_smoketest/test_font_visual.mjs) | Text renders in the colors it was asked to — guards the glyph-modulate regression | ~20s | Yes (pre-exported) |
+| [Font Rendering](scene_smoketest/test_font_visual.mjs) | Text renders in the colours it was asked to: guards the glyph-modulate regression | ~20s | Yes (pre-exported) |
 | [Font Assertion Self-Test](scene_smoketest/self_test_font_visual.mjs) | That the font test's own thresholds can still fail | <1s | No (standalone) |
 | [Fog Smoothness](scene_smoketest/test_fog_visual.mjs) | Volumetric fog's froxel volume is still sampled smoothly, not banded | ~25s | Yes (pre-exported, needs a real GPU) |
 | [Fog Assertion Self-Test](scene_smoketest/self_test_fog_visual.mjs) | That the fog test's own thresholds can still fail | <1s | No (standalone) |
-| [Forward+ Feature Matrix](forward_plus/) | Every Forward+ feature still changes the frame — 97 arms | ~12min | Yes (own export, **needs a real GPU**) |
+| [Forward+ Feature Matrix](forward_plus/) | Every Forward+ feature still changes the frame: 97 arms | ~12min | Yes (own export, **needs a real GPU**) |
 | [Forward+ Parity](forward_plus/) (`--parity`) | Every matrix frame matches a native Vulkan render of the same configuration | ~15min | Yes (own export, a real GPU, and a native Vulkan device + display for the reference) |
 | [Forward+ Matrix Self-Test](forward_plus/self_test_forward_plus.mjs) | That the matrix's own verdict logic and feature table are sound | <1s | No (standalone) |
 | [DOF NaN Containment](dof_nan/) (`run.sh`) | One NaN pixel stays one pixel through every bokeh DOF mode, glow, SSR and auto exposure, natively on Forward+ and Mobile (§13) | a few minutes | Yes (native editor; a display or `xvfb-run`) |
 | [Shader-Bake Isolation](bake_isolation/) (`run.sh`) | A Web export's shader bake leaves the editor's own frames alone and bakes FSR 2 for WebGPU (§14) | ~1min | Yes (native editor + web template; Xvfb + Vulkan) |
+| [Shader Bake Key](bake_key/) (`run.sh`) | The same baked-shader cache key always holds the same bytes, so the toolchain list behind the key misses nothing (§16) | ~1min | Yes (native editor built from this tree + web template; Xvfb + Vulkan) |
 | [MetaHuman Importer](metahuman/) (`run.sh`) | A MetaHuman export imports, rigs and renders; groom strands write no NaN (`nan_check.gd`); `--shots` renders frames ([README](metahuman/README.md)) | minutes | Yes (native editor; a MetaHuman export of your own) |
-| [Software Ray Tracing Probe](raytracing_probe/) | A WGSL BVH traversal agrees with a brute-force CPU trace, and how many rays per second it reaches on the adapter (primary, shadow, incoherent bounce) — the ceiling for any ray or path tracing on WebGPU, which has no hardware RT; feeds TASKS.md §2.34 | ~60s | No (standalone; `--software` for the correctness checks, a real GPU for numbers that mean anything) |
-| [Android Profiling](perf_guard/android/) | What a WebGPU export does on a real phone over USB — fps/frame-time per export variant, GPU timestamp queries per pass, WGSL dump/substitute for shader bisection | ~75s/variant | No (profiles any existing export; needs an Android phone with USB debugging) |
+| [Software Ray Tracing Probe](raytracing_probe/) | A WGSL BVH traversal agrees with a brute-force CPU trace, and how many rays per second it reaches on the adapter (primary, shadow, incoherent bounce): the ceiling for any ray or path tracing on WebGPU, which has no hardware RT; feeds TASKS.md §2.34 | ~60s | No (standalone; `--software` for the correctness checks, a real GPU for numbers that mean anything) |
+| [Android Profiling](perf_guard/android/) | What a WebGPU export does on a real phone over USB: fps/frame-time per export variant, GPU timestamp queries per pass, WGSL dump/substitute for shader bisection | ~75s/variant | No (profiles any existing export; needs an Android phone with USB debugging) |
 | [Startup Phases](startup_phases/) | Where a real export's load time actually goes, phase by phase | ~60s/run | No (profiles any existing export) |
-| [WebRTC Parity](webrtc_parity/) | WebRTC behaves the same in a web export as it does on desktop — 9 fixtures x 4 export variants x Chrome/Firefox | ~12min (one browser) | Yes (editor + web template) |
-| [WebRTC Congestion](webrtc_congestion/) | What WebRTC does when the link is the bottleneck — two processes either side of a `netem`-shaped link. Found F9 and F10 | ~15min (full sweep) | Yes (editor + web template) |
-| [Occlusion Culling Benchmark](occlusion_bench/run.mjs) | What occlusion culling costs and saves on the web: a 24x24-block city, street view (mostly occluded) and top view (nothing to cull), culling off and on — main-thread ms per frame, GPU ms, draws, objects, heap, load time. Needs a template with the raycast module, in every web template by default since 2026-10-26 (TASKS.md §4.38) | ~2min per export | Yes (`occlusion_bench/export.sh`; a real GPU) |
+| [WebRTC Parity](webrtc_parity/) | WebRTC behaves the same in a web export as it does on desktop: 9 fixtures x 4 export variants x Chrome/Firefox | ~12min (one browser) | Yes (editor + web template) |
+| [WebRTC Congestion](webrtc_congestion/) | What WebRTC does when the link is the bottleneck: two processes either side of a `netem`-shaped link. Found F9 and F10 | ~15min (full sweep) | Yes (editor + web template) |
+| [Occlusion Culling Benchmark](occlusion_bench/run.mjs) | What occlusion culling costs and saves on the web: a 24x24-block city, street view (mostly occluded) and top view (nothing to cull), culling off and on. Main-thread ms per frame, GPU ms, draws, objects, heap, load time. Needs a template with the raycast module, in every web template by default since 2026-10-26 (TASKS.md §4.38) | ~2min per export | Yes (`occlusion_bench/export.sh`; a real GPU) |
 | [Load-Ramp Benchmark](benchmark/) (`run_ramp.sh`) | How much content each leg (native Vulkan and Compatibility, stock WebGL, WebGPU Mobile and Forward+, Firefox WebGPU) carries before falling to 20 fps, per ramp (draw calls, moving nodes, fill, shadowed PBR, particles). The source of the README's performance table | ~5min per leg and run (~1 h for all six legs x 2) | Yes (editor + WebGPU template; official 4.7.2 template for WebGL; **an idle real GPU**) |
 
 ## How It Works
@@ -59,11 +60,11 @@ SPIRV-Tools' IR -- `lower_wgsl_unsupported_ops`, `apply_sampler_lod_bias`, `expa
 
 ### Prerequisites
 
-- **Node.js 20+** — All test runners
-- **glslangValidator** — Shader corpus fixture compilation (`brew install glslang` / `apt install glslang-tools`)
-- **Playwright** — Browser-based tests (`npm install playwright`)
-- **Emscripten 6.0.12** — Web template build (`~/emsdk`)
-- **SCons + Python** — Godot build system
+- **Node.js 20+**: All test runners
+- **glslangValidator**: Shader corpus fixture compilation (`brew install glslang` / `apt install glslang-tools`)
+- **Playwright**: Browser-based tests (`npm install playwright`)
+- **Emscripten 6.0.12**: Web template build (`~/emsdk`)
+- **SCons + Python**: Godot build system
 
 ### 1. Shader Corpus (fast, no build needed)
 
@@ -100,9 +101,9 @@ work board ran, forwards here.
 
 ### Font Rendering (needs the `font_rendering` scene exported)
 
-Renders text in deliberately non-white colors and asserts the pixels that reach
+Renders text in deliberately non-white colours and asserts the pixels that reach
 the canvas. It exists because a previous regression made **all** text render
-white, and was missed by a check done against white text — where broken and
+white, and was missed by a check done against white text, where broken and
 working look identical.
 
 ```bash
@@ -120,12 +121,12 @@ cd webgpu_tests/scene_smoketest && node self_test_font_visual.mjs
 ```
 
 If you ever need to regenerate the references, render
-`webgpu_tests/font_rendering/godot/font_check` and save the viewport — but do not
-relax the colors: the test's whole value is that the text is not white.
+`webgpu_tests/font_rendering/godot/font_check` and save the viewport, but do not
+relax the colours: the test's whole value is that the text is not white.
 
 ### Fog Smoothness (needs the `volumetric_fog` scene exported, and a real GPU)
 
-Guards the froxel-sampling regression from TASKS.md Task 12.1 — fog banding if
+Guards the froxel-sampling regression from TASKS.md Task 12.1: fog banding if
 the volume is ever sampled without trilinear filtering, or its resolution drops.
 It asserts on shape rather than an exact image: the share of hard edges
 (`p99 |laplacian|`) and of flat plateaus in the lit fog, both measured at a
@@ -142,8 +143,8 @@ node test_fog_visual.mjs --browser firefox             # needs a display, not he
 two such cases, both measured rather than assumed: the default Chrome launch
 forces the swiftshader adapter, under which this scene renders no volumetric fog
 at all; and headless Firefox cannot composite here, returning a black canvas.
-Volumetric fog is also Forward+-only — `render_forward_mobile.cpp` has no fog
-code whatsoever — so the test skips if the adapter fell back to Forward Mobile.
+Volumetric fog is also Forward+-only (`render_forward_mobile.cpp` has no fog
+code whatsoever) so the test skips if the adapter fell back to Forward Mobile.
 
 As with the font test the thresholds are themselves tested, against committed
 images: a correct render, the same frame resampled through a 64-wide grid with
@@ -155,7 +156,7 @@ rejected by the liveness guard rather than pass for having no edges:
 cd webgpu_tests/scene_smoketest && node self_test_fog_visual.mjs
 ```
 
-Do not lower the scene's fog density or light energies when regenerating — a dim
+Do not lower the scene's fog density or light energies when regenerating: a dim
 fog makes the artifact unmeasurable, which is the failure this test exists to
 avoid.
 
@@ -164,7 +165,7 @@ avoid.
 The per-feature regression suite: for each of 97 Forward+ arms, render the
 fixture with it off and on and assert the frame actually changed, with no driver
 errors. It exists because the failure this port keeps producing is a feature
-**silently doing nothing** — which logs nothing and looks fine unless compared
+**silently doing nothing**, which logs nothing and looks fine unless compared
 against the same frame without it. SSAO and SDFGI both shipped broken through a
 fully green suite in the 4.8 port for exactly that reason.
 
@@ -192,16 +193,16 @@ native SDFGI by 7 points once (TASKS.md §3 trap 68).
 The delta test only proves a feature *does something*; `--parity` proves it does
 what native Vulkan does, within a per-feature tolerance. It was what found
 `DEPTH_TEXTURE` reading zeros, volumetric fog without shadows and SDFGI corrupted
-by camera movement — all of which passed the delta test (`webgpu_notes/TASKS.md`
+by camera movement: all of which passed the delta test (`webgpu_notes/TASKS.md`
 §4.29).
 
-**Any feature added to the renderer — including code merged from upstream Godot
-— must get an entry in this matrix, or an entry in `features.mjs`'s `UNCOVERED`
+**Any feature added to the renderer (including code merged from upstream Godot)
+must get an entry in this matrix, or an entry in `features.mjs`'s `UNCOVERED`
 list saying why not.** This is enforced: the fixture publishes its feature list
 at boot and the harness fails the run, naming the offender, if that list and
 `features.mjs` disagree in either direction.
 
-**It requires a real GPU** and skips (exit 2) rather than passing without one —
+**It requires a real GPU** and skips (exit 2) rather than passing without one:
 a software adapter falls back to Forward Mobile, where a third of the matrix
 does not exist. Thresholds are calibrated against native Vulkan, never against
 WebGPU. See [`forward_plus/README.md`](forward_plus/README.md) for the full
@@ -224,7 +225,7 @@ GODOT_DUMP_SPIRV=/tmp/spirv_dump bin/godot.macos.editor.dev.arm64 \
 node webgpu_tests/shader_corpus/validate_spirv_dump.mjs /tmp/spirv_dump/
 ```
 
-The validator uses an **expected failures baseline** (`shader_corpus/expected_failures.json`) — shader variants compiled by the Vulkan editor that the WebGPU runtime never uses (different code paths). CI fails only on **regressions** (new failures beyond the baseline).
+The validator uses an **expected failures baseline** (`shader_corpus/expected_failures.json`): shader variants compiled by the Vulkan editor that the WebGPU runtime never uses (different code paths). CI fails only on **regressions** (new failures beyond the baseline).
 
 To update the baseline after intentional changes:
 ```bash
@@ -240,7 +241,7 @@ End-to-end validation: exports the test project, serves it in headless Chrome, v
 source ~/emsdk/emsdk_env.sh
 scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=no threads=no -j$(sysctl -n hw.ncpu)
 
-# Install template (macOS — adjust path for Linux)
+# Install template (macOS: adjust path for Linux)
 mkdir -p ~/Library/Application\ Support/Godot/export_templates/4.6.2.stable
 cp bin/godot.web.template_release.wasm32.nothreads.dlink.zip \
    ~/Library/Application\ Support/Godot/export_templates/4.6.2.stable/web_nothreads_release.zip
@@ -257,7 +258,7 @@ node smoke_test.mjs ./export/
 
 **Pass criteria:** Engine starts, all shaders compile (no `[SHADER]` errors), no device-lost, GDScript reports `[ShaderCoverage] PASS`.
 
-### 4. Scene Smoketest — Multi-Browser (requires pre-exported scenes)
+### 4. Scene Smoketest: Multi-Browser (requires pre-exported scenes)
 
 Runs 19 demo and benchmark scenes across Chrome, Firefox, and Safari:
 
@@ -280,7 +281,7 @@ node run_scenes.mjs --scene benchmark_pbr # Single scene, default browser
 node run_scenes.mjs --export --browser chrome
 ```
 
-**Diagnosing a failing scene** — `run_scenes.mjs` truncates each console message to 200 characters
+**Diagnosing a failing scene**: `run_scenes.mjs` truncates each console message to 200 characters
 and prints ~100, which cuts off the `While validating … / While encoding … / While calling …` chain
 where Dawn puts the actual information. `capture_errors.mjs` runs one already-exported scene and
 prints every distinct message in full, deduplicated with a repeat count and ordered cause-first
@@ -324,13 +325,13 @@ read those first (§4.97).
 cd webgpu_tests/webrtc_parity
 npm install && npx playwright install chromium firefox --with-deps
 ./export.sh                                      # nothreads, threads and dlink
-node run_tests.mjs                               # web half — the CI entry point
+node run_tests.mjs                               # web half: the CI entry point
 RTC_BROWSERS=chromium,firefox node run_tests.mjs
 ```
 
 `run_tests.mjs` asserts what each fixture is supposed to *prove*. The real
 parity check is `./compare.sh <fixture>`, which diffs the same GDScript run
-natively against the browser — it needs the `webrtc-native` reference
+natively against the browser: it needs the `webrtc-native` reference
 extension, a separate clone a fresh checkout does not have, which is why CI
 runs the web half. See [`webrtc_parity/README.md`](webrtc_parity/README.md),
 and `webgpu_notes/TASKS.md` §4.20 for the eight findings it produced.
@@ -345,7 +346,7 @@ cd webgpu_tests/webrtc_congestion
 ```
 
 Shapes the link with `netem` inside an `unshare -rnm` namespace, so it needs
-**no root** and touches nothing outside the test — do not use the
+**no root** and touches nothing outside the test: do not use the
 `sudo tc qdisc ... dev lo` approach, which rate-limits all loopback traffic on
 the machine until removed. **Local only, not in CI**: it needs unprivileged
 user namespaces and ~15 minutes, and its verdicts are measurements rather than
@@ -381,7 +382,7 @@ node gpu_time.mjs   --dir <export> --passes --replace-pair D/<orig>.wgsl=<edited
 
 Each script serves the export with COOP/COEP on 127.0.0.1:8099, force-stops Chrome on the phone, opens a blank
 tab, closes every other tab, installs its instrumentation with `Page.addScriptToEvaluateOnNewDocument` and then
-navigates — raw CDP through `adb forward tcp:9222 localabstract:chrome_devtools_remote`, no Playwright. Export
+navigates: raw CDP through `adb forward tcp:9222 localabstract:chrome_devtools_remote`, no Playwright. Export
 with `variant/separate_render_thread=false`: with the separate render thread the engine's WebGPU calls happen in a
 pthread worker that never answers `Runtime.evaluate`, so the page-side tools see nothing. First results and the
 traps are in `webgpu_notes/TASKS.md` §2.9 and §3; the directory's README has the full recipe.
@@ -400,7 +401,7 @@ A CPU-built binned-SAH BVH over a procedural scene, traversed by a compute shade
 primary camera rays, any-hit shadow rays to a point light and cosine-weighted bounce rays from each hit,
 each timed with GPU timestamp queries. A grid of primary rays is re-traced on the CPU by brute force and must
 agree with the GPU; hit, occlusion and bounce fractions must be the fixed camera's; the BVH depth must fit the
-traversal stack — exit 1 on any failure, 2 if a real-GPU run landed on the fallback adapter. Prints Mrays/s per
+traversal stack: exit 1 on any failure, 2 if a real-GPU run landed on the fallback adapter. Prints Mrays/s per
 kernel, the adapter's limits and features, BVH build time and traversal steps, and draws the result so a wrong
 traversal is visible. The directory's README explains how to read the numbers and the phone recipe; the
 investigation they feed is `webgpu_notes/TASKS.md` §2.34, and §1 "Experiments in flight" says what to run next.
@@ -462,7 +463,7 @@ Fairness rules that cost a run to learn (2026-10-26):
   heap at 44k units on WebGPU.
 
 The script checks its prerequisites (binaries, the official template, Playwright, a display) and that the GPU
-is idle (no other process over 1 GB, utilization at most 25%) before it starts and before every leg; it stops
+is idle (no other process over 1 GB, utilisation at most 25%) before it starts and before every leg; it stops
 rather than record a contaminated leg (`--force` overrides, and says so in the summary). It exports fresh from
 this tree every run, takes and drops the `gpu` lease when `webgpu_notes/work/lease.sh` exists, and writes
 `results_ramp/<date>/`: `env.txt` (machine, GPU and driver, browser and engine versions), `logs/<leg>__r<k>.log`
@@ -504,7 +505,7 @@ webgpu_tests/bake_isolation/run.sh      # EDITOR_BIN / TEMPLATE override the bin
 ```
 
 An interactive Web export from a windowed editor whose 3D viewport runs FSR 2 + TAA. Fails on any "Mismatch uniform
-type" / "Uniforms were never supplied" in the editor's own log, on an FSR 2 pass baked in the editor's flavor, or as
+type" / "Uniforms were never supplied" in the editor's own log, on an FSR 2 pass baked in the editor's flavour, or as
 inconclusive when the editor drew no frame during the bake. ~1 min. TASKS.md §4.43, §3 trap 73.
 
 ### 15. Async readback (needs the editor; the web half needs the nothreads web templates)
@@ -521,6 +522,19 @@ the data is right natively and on the web, a first synchronous read on the web i
 data. `run_web.mjs` also counts the debug-only warnings (exactly once per synchronously read texture, buffer and for
 mesh arrays in a debug export, never in release) and fails on any WebGPU validation message or unprovoked console
 error; `run_native.sh` fails on any such warning natively. TASKS.md §4.82, §4.84, §4.88, §4.92, §4.96.
+
+### 16. Shader bake key (native, Xvfb + Vulkan, no browser)
+
+```bash
+webgpu_tests/bake_key/run.sh            # EDITOR_BIN / TEMPLATE override the binaries; KEEP=1 keeps the scratch dir
+WRITE_REFERENCE=1 webgpu_tests/bake_key/run.sh   # after a deliberate shader toolchain change, then commit reference.txt
+```
+
+Baked shaders are keyed on their source and `GODOT_SHADER_TOOLCHAIN_ID` (`servers/rendering/shader_toolchain.py`), not
+the commit, so templates from another commit load an editor's bake. Bakes the Forward+ fixture with the converter
+cache off and fails if a cache key it shares with `reference.txt` holds different bytes: a file that shapes the bake is
+missing from the toolchain list. Exit 3 (STALE) when no key is shared: the toolchain changed and the reference needs
+refreshing in the same commit. The editor must be built from this tree (it checks). ~1 min. TASKS.md §4.117, §3 trap 118.
 
 ## CI Pipeline
 
@@ -581,9 +595,9 @@ Defined in `.github/workflows/webgpu_tests.yml`. Runs on push/PR to `webgpu-4.7.
 | `screenshot-comparison` | — | 20 min | No (warning only) |
 | `test-summary` | all above | — | — |
 
-**`scene-smoketest` used to be a fake gate, and no longer is.** It once ran with the default `--skip-export` against exports that were never produced, so all 21 scenes came back `SKIP` and the job passed having tested nothing. Three things fixed it, and all three are load-bearing — removing any one of them puts the fake gate back: `build-webgpu` exports the scenes itself (`run_scenes.mjs --export-only`) and uploads them as the `scene-exports` artifact; `scene-smoketest` `needs: build-webgpu`, downloads that artifact and restores the deduped side modules; and it runs with **`--require-exports`**, which turns "no export on disk" from a skip into a failure. The old `export_presets.cfg` trap is gone too — `run_scenes.mjs` now rewrites both the template path and `variant/extensions_support` per export (deriving the latter from whether the template filename says `.dlink.`), instead of trusting a checked-in absolute path that pointed at one contributor's machine and silently resolved to the *non*-WebGPU template.
+**`scene-smoketest` used to be a fake gate, and no longer is.** It once ran with the default `--skip-export` against exports that were never produced, so all 21 scenes came back `SKIP` and the job passed having tested nothing. Three things fixed it, and all three are load-bearing: removing any one of them puts the fake gate back: `build-webgpu` exports the scenes itself (`run_scenes.mjs --export-only`) and uploads them as the `scene-exports` artifact; `scene-smoketest` `needs: build-webgpu`, downloads that artifact and restores the deduped side modules; and it runs with **`--require-exports`**, which turns "no export on disk" from a skip into a failure. The old `export_presets.cfg` trap is gone too: `run_scenes.mjs` now rewrites both the template path and `variant/extensions_support` per export (deriving the latter from whether the template filename says `.dlink.`), instead of trusting a checked-in absolute path that pointed at one contributor's machine and silently resolved to the *non*-WebGPU template.
 
-**The general lesson, worth applying to any tier added here**: a test tier that skips is indistinguishable from one that passes unless it is built not to be. Every browser-driven tier in this suite now either fails or reports a distinct exit status when its inputs are missing — `--require-exports` for the scene smoketest, exit 2 plus a `SKIP --` line for `webrtc-parity` and the tiers `local_ci.sh` drives.
+**The general lesson, worth applying to any tier added here**: a test tier that skips is indistinguishable from one that passes unless it is built not to be. Every browser-driven tier in this suite now either fails or reports a distinct exit status when its inputs are missing: `--require-exports` for the scene smoketest, exit 2 plus a `SKIP --` line for `webrtc-parity` and the tiers `local_ci.sh` drives.
 
 ### Trigger Paths
 
@@ -643,22 +657,22 @@ node webgpu_tests/shader_corpus/validate_spirv_dump.mjs /tmp/spirv_dump/ --updat
 
 ## Troubleshooting
 
-**"No .spv files found"** — You ran with `--headless`. Use `--quit-after 10` instead (shaders need rendering to compile).
+**"No .spv files found"**: You ran with `--headless`. Use `--quit-after 10` instead (shaders need rendering to compile).
 
-**"wgsl_convert_cli not found"** — The shader corpus and SPIR-V dump validator use a standalone converter (`bin/wgsl_convert_cli`, `./drivers/webgpu/wgsl_cli/build.sh`) for offline validation. If it's not available, the tests skip — the runtime converter (linked into the engine WASM) handles all conversion.
+**"wgsl_convert_cli not found"**: The shader corpus and SPIR-V dump validator use a standalone converter (`bin/wgsl_convert_cli`, `./drivers/webgpu/wgsl_cli/build.sh`) for offline validation. If it's not available, the tests skip: the runtime converter (linked into the engine WASM) handles all conversion.
 
-**New shader failures after engine changes** — Run validation, review the new errors. If they're Vulkan-only variants, update the baseline. If they affect WebGPU runtime, fix the GLSL or SPIR-V preprocessing.
+**New shader failures after engine changes**: Run validation, review the new errors. If they're Vulkan-only variants, update the baseline. If they affect WebGPU runtime, fix the GLSL or SPIR-V preprocessing.
 
-**Smoke test timeout** — The engine has 2 minutes to start and report PASS. If it hangs, check Chrome console output with `VERBOSE=1 node smoke_test.mjs ./export/`.
+**Smoke test timeout**: The engine has 2 minutes to start and report PASS. If it hangs, check Chrome console output with `VERBOSE=1 node smoke_test.mjs ./export/`.
 
-**A `threads=yes` export hangs forever under one of these harnesses** — the page is almost certainly not cross-origin isolated. Threaded builds need `SharedArrayBuffer`, which needs the server to send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Several harnesses here spin up their own `http.createServer` and **do not send them**: `startup_phases/features.mjs`, `resource_lifecycle/run_tests.mjs`, `spec_constant_overrides/run_tests.mjs` and all five `sdfgi_race_repro/run_*.mjs`. `benchmark/run_benchmark.sh:220-221` is the pattern to copy. Check from the page with `window.crossOriginIsolated`.
+**A `threads=yes` export hangs forever under one of these harnesses**: the page is almost certainly not cross-origin isolated. Threaded builds need `SharedArrayBuffer`, which needs the server to send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Several harnesses here spin up their own `http.createServer` and **do not send them**: `startup_phases/features.mjs`, `resource_lifecycle/run_tests.mjs`, `spec_constant_overrides/run_tests.mjs` and all five `sdfgi_race_repro/run_*.mjs`. `benchmark/run_benchmark.sh:220-221` is the pattern to copy. Check from the page with `window.crossOriginIsolated`.
 
-**A threaded export wedges with repeated `net::ERR_ABORTED` on the worker script** — check the export preset's `threads/emscripten_pool_size`. It must be `8` (the engine default); the link flag is `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||8"` and `-1 || 8` evaluates to `-1`, which wedges every threaded build. See `webgpu_notes/TASKS.md`
+**A threaded export wedges with repeated `net::ERR_ABORTED` on the worker script**: check the export preset's `threads/emscripten_pool_size`. It must be `8` (the engine default); the link flag is `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||8"` and `-1 || 8` evaluates to `-1`, which wedges every threaded build. See `webgpu_notes/TASKS.md`
 
-**A threaded + GDExtension export never finishes loading** — if a worker throws `Cannot set properties of undefined (setting '<addr>')` and the module never loads, the race retired patch `0001` fixed is back: see "Retired patches" in `misc/emsdk_patches/README.md`. `--status` describes the *toolchain*, not what is in `bin/` — grep the linked output when it matters (`misc/emsdk_patches/README.md` has the commands). A booting threaded dlink export should now log **zero** errors; the ~11 `growMemViews` "Cannot read properties of undefined (reading 'buffer')" errors that used to be expected noise were `0002`, now fixed.
+**A threaded + GDExtension export never finishes loading**: if a worker throws `Cannot set properties of undefined (setting '<addr>')` and the module never loads, the race retired patch `0001` fixed is back: see "Retired patches" in `misc/emsdk_patches/README.md`. `--status` describes the *toolchain*, not what is in `bin/`: grep the linked output when it matters (`misc/emsdk_patches/README.md` has the commands). A booting threaded dlink export should now log **zero** errors; the ~11 `growMemViews` "Cannot read properties of undefined (reading 'buffer')" errors that used to be expected noise were `0002`, now fixed.
 
-**Worker errors are invisible in Playwright** — `page.on('console')` does not forward worker-target output, and threaded failures are raised on workers. Use `page.on('pageerror')`, which does see them.
+**Worker errors are invisible in Playwright**: `page.on('console')` does not forward worker-target output, and threaded failures are raised on workers. Use `page.on('pageerror')`, which does see them.
 
-**Screenshots during a web startup land at the wrong time** — `page.screenshot()` stalls while the main thread is blocked, so a wall-clock capture schedule produces mislabelled images (one taken at "3 s" can show a frame from 11 s). Trigger captures on DOM state with `waitForFunction` instead.
+**Screenshots during a web startup land at the wrong time**: `page.screenshot()` stalls while the main thread is blocked, so a wall-clock capture schedule produces mislabelled images (one taken at "3 s" can show a frame from 11 s). Trigger captures on DOM state with `waitForFunction` instead.
 
-**Export fails with "No export template found"** — Template must be installed at the path matching the editor's version string. Check `bin/godot --version` and install to the corresponding `export_templates/<version>/` directory.
+**Export fails with "No export template found"**: Template must be installed at the path matching the editor's version string. Check `bin/godot --version` and install to the corresponding `export_templates/<version>/` directory.

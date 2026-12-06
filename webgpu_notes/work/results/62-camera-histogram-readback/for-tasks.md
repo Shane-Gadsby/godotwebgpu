@@ -68,7 +68,7 @@ The engine's histogram can now be read from a script (work task 62). In `scenes/
   before zebras/false colour/peaking, so no clean view is needed). Re-bin into the panel's 64: `histogram_bins[i / 4]
   += luma[i]`. Clipping border: `highlights_clipping` = any count in bins 250..255 (0.98 x 255 = 249.9),
   `shadows_clipping` = any count in bins 0..5 (0.02 x 255 = 5.1). The total is width x height of the camera's
-  SubViewport render (the sum of the 256 counts), so normalize by it, not by 9,216.
+  SubViewport render (the sum of the 256 counts), so normalise by it, not by 9,216.
 - On the web the first two or three readbacks are not there yet: the array is empty until the first signal.
 - `main.make_clean_view` is then used only by Download Image (the clean-frame question above).
 - Compatibility renderer: the array stays empty (no compute), as the overlay is unsupported there.

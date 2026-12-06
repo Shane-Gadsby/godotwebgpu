@@ -34,7 +34,15 @@ TEST_FORCE_LINK(test_engine_update_label)
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/zip_io.h"
+#include "core/os/os.h"
 #include "core/os/time.h"
+#include "core/templates/pair.h"
+#include "editor/export/editor_export_platform.h"
+#include "editor/export/export_template_manager.h"
+#include "editor/project_manager/engine_update_dialog.h"
 #include "editor/project_manager/engine_update_label.h"
 
 // WebGPU fork: the parsing and comparison steps of the update check against this fork's GitHub releases.
@@ -132,6 +140,281 @@ TEST_CASE("[EngineUpdateLabel] Whether a fork release is newer than this build")
 	CHECK_FALSE(EngineUpdateLabel::is_fork_release_newer(SHA_151, -1, SHA_150, 1792300000));
 	// A hash too short to mean anything is not taken as a match.
 	CHECK(EngineUpdateLabel::is_fork_release_newer(SHA_151, release_time, "f18", 1792300000));
+}
+
+// WebGPU fork: Manage Export Templates downloads from the release built from this editor's own commit.
+TEST_CASE("[EngineUpdateLabel] Template mirrors from this editor's fork release") {
+	Dictionary release = make_release("Godot WebGPU 4.8.beta", "main-21016864dd4872788e88bfe6e4a0088323902151", "2026-12-03T04:21:53Z", "");
+	Array assets;
+	const char *names[] = { "godot-webgpu-editor-4.8.beta-linux.zip", "godot-webgpu-export-templates-4.8.beta.tpz", "godot-webgpu-export-templates-4.8.dev.tpz" };
+	for (const char *name : names) {
+		Dictionary asset;
+		asset["name"] = name;
+		asset["browser_download_url"] = String("https://github.com/Shane-Gadsby/godotwebgpu/releases/download/main-21016864dd4872788e88bfe6e4a0088323902151/") + name;
+		assets.push_back(asset);
+	}
+	release["assets"] = assets;
+
+	const Array mirrors = ExportTemplateManager::get_fork_release_mirrors(release, "4.8.beta");
+	REQUIRE(mirrors.size() == 1);
+	const Dictionary mirror = mirrors[0];
+	CHECK(String(mirror["url"]).ends_with("/godot-webgpu-export-templates-4.8.beta.tpz"));
+	CHECK(String(mirror["name"]) == "GitHub: Godot WebGPU 4.8.beta");
+
+	// Another version's templates are never offered: they would not match this editor.
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(release, "4.8.stable").is_empty());
+
+	// A non-HTTPS or missing URL is ignored rather than handed to the downloader.
+	Dictionary insecure = assets[1];
+	insecure["browser_download_url"] = "http://example.com/godot-webgpu-export-templates-4.8.beta.tpz";
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(release, "4.8.beta").is_empty());
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(Dictionary(), "4.8.beta").is_empty());
+}
+
+static void write_template_zip(const String &p_path, const Vector<Pair<String, String>> &p_members) {
+	Ref<FileAccess> io_fa;
+	zlib_filefunc_def io = zipio_create_io(&io_fa);
+	zipFile zip = zipOpen2(p_path.utf8().get_data(), APPEND_STATUS_CREATE, nullptr, &io);
+	REQUIRE(zip != nullptr);
+	for (const Pair<String, String> &member : p_members) {
+		zipOpenNewFileInZip(zip, member.first.utf8().get_data(), nullptr, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, Z_DEFAULT_COMPRESSION);
+		const CharString content = member.second.utf8();
+		zipWriteInFileInZip(zip, content.get_data(), content.length());
+		zipCloseFileInZip(zip);
+	}
+	zipClose(zip, nullptr);
+}
+
+// WebGPU fork: the web exporter warns when a template was built with another shader toolchain than the editor, so
+// that the shaders it bakes cannot load there.
+TEST_CASE("[EngineUpdateLabel] Export template built with the editor's shader toolchain or another") {
+	// This build's own id: the prefix and a 64-digit hash, which the exporter finds in a template binary.
+	const String own_id = GODOT_SHADER_TOOLCHAIN_ID;
+	REQUIRE(own_id.begins_with(GODOT_SHADER_TOOLCHAIN_PREFIX));
+	CHECK(own_id.length() == String(GODOT_SHADER_TOOLCHAIN_PREFIX).length() + GODOT_SHADER_TOOLCHAIN_HASH_LENGTH);
+	CHECK(EditorExportPlatform::find_shader_toolchain_id(("padding " + own_id + " padding").to_utf8_buffer()) == own_id);
+
+	const String own = String(GODOT_SHADER_TOOLCHAIN_PREFIX) + String("0123456789abcdef").repeat(4);
+	const String other = String(GODOT_SHADER_TOOLCHAIN_PREFIX) + String("fedcba9876543210").repeat(4);
+	// The prefix alone, as an editor's own code holds it, is not an id.
+	CHECK(EditorExportPlatform::find_shader_toolchain_id((String(GODOT_SHADER_TOOLCHAIN_PREFIX) + " not a hash " + own).to_utf8_buffer()) == own);
+	CHECK(EditorExportPlatform::find_shader_toolchain_id(String(GODOT_SHADER_TOOLCHAIN_PREFIX).to_utf8_buffer()).is_empty());
+
+	const String dir = OS::get_singleton()->get_cache_path().path_join("godot_test_template_bake_match");
+	DirAccess::make_dir_recursive_absolute(dir);
+	const Vector<String> web_members = { "godot.side.wasm", "godot.wasm" };
+
+	// Each case gets its own file: results are cached per path, size and modification time.
+	const String matching = dir.path_join("matching.zip");
+	write_template_zip(matching, { { "godot.wasm", "wasm padding " + own + " more padding" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(matching, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH);
+
+	const String stale = dir.path_join("stale.zip");
+	write_template_zip(stale, { { "godot.wasm", "wasm padding " + other + " more padding" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(stale, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MISMATCH);
+
+	// A dlink template: the main module carries no engine code, the side module does.
+	const String dlink = dir.path_join("dlink.zip");
+	write_template_zip(dlink, { { "godot.wasm", "loader only" }, { "godot.side.wasm", "engine " + own + " engine" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(dlink, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH);
+
+	// A template from before the toolchain key carries no id; its bake key was the commit, so nothing matches.
+	const String old = dir.path_join("old.zip");
+	write_template_zip(old, { { "godot.wasm", "wasm padding 57a9f1be3cd73ed45aaf5ecdfb4da22beafd730a" } });
+	CHECK(EditorExportPlatform::get_template_bake_match(old, web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MISMATCH);
+
+	// A bare binary (a native template) when no members are given.
+	const String bare = dir.path_join("bare.bin");
+	{
+		Ref<FileAccess> f = FileAccess::open(bare, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("elf " + own + " elf");
+	}
+	CHECK(EditorExportPlatform::get_template_bake_match(bare, Vector<String>(), own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH);
+	CHECK(EditorExportPlatform::get_template_bake_match(bare, Vector<String>(), other) == EditorExportPlatform::TEMPLATE_BAKE_MISMATCH);
+
+	// Cannot tell: no such member, or no such file.
+	CHECK(EditorExportPlatform::get_template_bake_match(stale, { "other.wasm" }, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH_UNKNOWN);
+	CHECK(EditorExportPlatform::get_template_bake_match(dir.path_join("missing.zip"), web_members, own) == EditorExportPlatform::TEMPLATE_BAKE_MATCH_UNKNOWN);
+
+	for (const String &file : { matching, stale, dlink, old, bare }) {
+		DirAccess::remove_absolute(file);
+	}
+	DirAccess::remove_absolute(dir);
+}
+
+// WebGPU fork: the in-app updater (EngineUpdateDialog), which installs a release's editor and templates together.
+TEST_CASE("[EngineUpdateLabel] The release's editor for this platform") {
+	Dictionary release = make_release("Godot WebGPU 4.8.beta", "main-" + SHA_151, "2026-12-03T04:21:53Z", "");
+	Array assets;
+	for (const String &platform : PackedStringArray({ "linux-double", "linux", "macos", "windows" })) {
+		Dictionary asset;
+		asset["name"] = "godot-webgpu-editor-4.8.beta-" + platform + ".zip";
+		asset["browser_download_url"] = "https://github.com/Shane-Gadsby/godotwebgpu/releases/download/main-" + SHA_151 + "/" + String(asset["name"]);
+		asset["size"] = platform.length();
+		assets.push_back(asset);
+	}
+	release["assets"] = assets;
+
+	CHECK(String(EngineUpdateDialog::get_editor_asset(release, "linux").get("name", "")) == "godot-webgpu-editor-4.8.beta-linux.zip");
+	CHECK(String(EngineUpdateDialog::get_editor_asset(release, "linux-double").get("name", "")) == "godot-webgpu-editor-4.8.beta-linux-double.zip");
+	CHECK(int64_t(EngineUpdateDialog::get_editor_asset(release, "windows").get("size", 0)) == 7);
+	CHECK(EngineUpdateDialog::get_editor_asset(release, "").is_empty());
+	CHECK(EngineUpdateDialog::get_editor_asset(release, "android").is_empty());
+
+	Dictionary insecure = assets[2];
+	insecure["browser_download_url"] = "http://example.com/godot-webgpu-editor-4.8.beta-macos.zip";
+	CHECK(EngineUpdateDialog::get_editor_asset(release, "macos").is_empty());
+
+	// The build running these tests: an x86_64 Linux or Windows editor, or any macOS one, has a platform.
+	const String own = EngineUpdateDialog::get_editor_platform();
+	if (!own.is_empty()) {
+		CHECK(EngineUpdateDialog::can_install(release));
+	}
+	CHECK_FALSE(EngineUpdateDialog::can_install(Dictionary()));
+}
+
+TEST_CASE("[EngineUpdateLabel] Which file in an editor zip is the editor") {
+	CHECK(EngineUpdateDialog::is_editor_binary_entry("godot.linuxbsd.editor.x86_64", false));
+	CHECK(EngineUpdateDialog::is_editor_binary_entry("godot.linuxbsd.editor.double.x86_64", false));
+	CHECK_FALSE(EngineUpdateDialog::is_editor_binary_entry("wgsl_convert_cli", false));
+	CHECK_FALSE(EngineUpdateDialog::is_editor_binary_entry("sub/godot.linuxbsd.editor.x86_64", false));
+	CHECK(EngineUpdateDialog::is_editor_binary_entry("godot.windows.editor.x86_64.exe", true));
+	CHECK_FALSE(EngineUpdateDialog::is_editor_binary_entry("godot.windows.editor.x86_64.console.exe", true));
+	CHECK_FALSE(EngineUpdateDialog::is_editor_binary_entry("wgsl_convert_cli.exe", true));
+	CHECK_FALSE(EngineUpdateDialog::is_editor_binary_entry("D3D12Core.dll", true));
+}
+
+static void write_file(const String &p_path, const String &p_content) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_content);
+}
+
+static String read_file(const String &p_path) {
+	return FileAccess::get_file_as_string(p_path);
+}
+
+static void write_editor_zip(const String &p_path, const Vector<Pair<String, String>> &p_members, uint32_t p_mode) {
+	Ref<FileAccess> io_fa;
+	zlib_filefunc_def io = zipio_create_io(&io_fa);
+	zipFile zip = zipOpen2(p_path.utf8().get_data(), APPEND_STATUS_CREATE, nullptr, &io);
+	REQUIRE(zip != nullptr);
+	for (const Pair<String, String> &member : p_members) {
+		zip_fileinfo info = {};
+		info.external_fa = p_mode << 16;
+		zipOpenNewFileInZip(zip, member.first.utf8().get_data(), &info, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, Z_DEFAULT_COMPRESSION);
+		const CharString content = member.second.utf8();
+		zipWriteInFileInZip(zip, content.get_data(), content.length());
+		zipCloseFileInZip(zip);
+	}
+	zipClose(zip, nullptr);
+}
+
+static void remove_dir(const String &p_dir) {
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	if (da.is_valid()) {
+		da->erase_contents_recursive();
+		DirAccess::remove_absolute(p_dir);
+	}
+}
+
+TEST_CASE("[EngineUpdateLabel] Installing an update replaces the editor and its templates together") {
+	const String dir = OS::get_singleton()->get_cache_path().path_join("godot_test_engine_update");
+	remove_dir(dir);
+	const String editor_dir = dir.path_join("editor");
+	const String download_dir = dir.path_join("download");
+	const String templates_dir = dir.path_join("templates");
+	DirAccess::make_dir_recursive_absolute(editor_dir);
+	DirAccess::make_dir_recursive_absolute(download_dir);
+	DirAccess::make_dir_recursive_absolute(templates_dir);
+
+	// The running editor, renamed by its user, and the converter next to it.
+	const String executable = editor_dir.path_join("my-godot");
+	write_file(executable, "old editor");
+	write_file(editor_dir.path_join("wgsl_convert_cli"), "old converter");
+	write_file(templates_dir.path_join("web_release.zip"), "old web");
+	write_file(templates_dir.path_join("switch_release.arm64.nro"), "local switch");
+
+	// What the installed-template list offers to download: not hidden files or leftovers of an update.
+	write_file(templates_dir.path_join(".hidden"), "");
+	write_file(templates_dir.path_join("web_debug.zip.update-old"), "");
+	CHECK(EngineUpdateDialog::get_installed_template_files(templates_dir) == PackedStringArray({ "switch_release.arm64.nro", "web_release.zip" }));
+	CHECK(EngineUpdateDialog::get_installed_template_files(dir.path_join("none")).is_empty());
+	DirAccess::remove_absolute(templates_dir.path_join(".hidden"));
+	DirAccess::remove_absolute(templates_dir.path_join("web_debug.zip.update-old"));
+
+	const String zip = download_dir.path_join("editor.zip");
+	write_editor_zip(zip, { { "wgsl_convert_cli", "new converter" }, { "godot.linuxbsd.editor.x86_64", "new editor" } }, 0755);
+	write_file(download_dir.path_join("web_release.zip"), "new web");
+
+	SUBCASE("All of it, or none of it") {
+		Vector<EngineUpdateDialog::Swap> swaps;
+		String error;
+		REQUIRE(EngineUpdateDialog::stage_flat_editor_zip(zip, executable, swaps, error) == OK);
+		REQUIRE(EngineUpdateDialog::stage_templates(download_dir, { "web_release.zip" }, templates_dir, swaps, error) == OK);
+		CHECK(swaps.size() == 3);
+		// Staged, nothing replaced yet.
+		CHECK(read_file(executable) == "old editor");
+		CHECK(read_file(executable + ".update-new") == "new editor");
+
+		// A swap that cannot be applied, last: the ones before it are undone.
+		EngineUpdateDialog::Swap broken;
+		broken.dest = templates_dir.path_join("web_debug.zip");
+		broken.staged = broken.dest + ".update-new"; // Never written.
+		broken.backup = broken.dest + ".update-old";
+		swaps.push_back(broken);
+		CHECK(EngineUpdateDialog::apply_swaps(swaps, error) != OK);
+		CHECK_FALSE(error.is_empty());
+		CHECK(read_file(executable) == "old editor");
+		CHECK(read_file(editor_dir.path_join("wgsl_convert_cli")) == "old converter");
+		CHECK(read_file(templates_dir.path_join("web_release.zip")) == "old web");
+		CHECK_FALSE(FileAccess::exists(executable + ".update-new"));
+		CHECK_FALSE(FileAccess::exists(executable + ".update-old"));
+		CHECK_FALSE(FileAccess::exists(templates_dir.path_join("web_release.zip.update-new")));
+		CHECK_FALSE(FileAccess::exists(templates_dir.path_join("web_debug.zip")));
+	}
+
+	SUBCASE("Everything arrives") {
+		Vector<EngineUpdateDialog::Swap> swaps;
+		String error;
+		REQUIRE(EngineUpdateDialog::stage_flat_editor_zip(zip, executable, swaps, error) == OK);
+		REQUIRE(EngineUpdateDialog::stage_templates(download_dir, { "web_release.zip" }, templates_dir, swaps, error) == OK);
+		REQUIRE(EngineUpdateDialog::apply_swaps(swaps, error) == OK);
+		EngineUpdateDialog::finish_swaps(swaps);
+
+		// The editor keeps its user's name for it.
+		CHECK(read_file(executable) == "new editor");
+		CHECK_FALSE(FileAccess::exists(editor_dir.path_join("godot.linuxbsd.editor.x86_64")));
+		CHECK(read_file(editor_dir.path_join("wgsl_convert_cli")) == "new converter");
+		CHECK(read_file(templates_dir.path_join("web_release.zip")) == "new web");
+		// A template the release does not ship is left alone.
+		CHECK(read_file(templates_dir.path_join("switch_release.arm64.nro")) == "local switch");
+		CHECK_FALSE(FileAccess::exists(executable + ".update-old"));
+		CHECK_FALSE(FileAccess::exists(templates_dir.path_join("web_release.zip.update-old")));
+#ifdef UNIX_ENABLED
+		CHECK((FileAccess::get_unix_permissions(executable) & 0777) == 0755);
+#endif
+	}
+
+	SUBCASE("A damaged editor zip stages nothing") {
+		const String bad = download_dir.path_join("bad.zip");
+		write_editor_zip(bad, { { "wgsl_convert_cli", "new converter" } }, 0755); // No editor in it.
+		Vector<EngineUpdateDialog::Swap> swaps;
+		String error;
+		CHECK(EngineUpdateDialog::stage_flat_editor_zip(bad, executable, swaps, error) != OK);
+		CHECK(swaps.is_empty());
+		CHECK_FALSE(FileAccess::exists(editor_dir.path_join("wgsl_convert_cli.update-new")));
+
+		const String unsafe = download_dir.path_join("unsafe.zip");
+		write_editor_zip(unsafe, { { "godot.linuxbsd.editor.x86_64", "new editor" }, { "../escape", "x" } }, 0644);
+		CHECK(EngineUpdateDialog::stage_flat_editor_zip(unsafe, executable, swaps, error) != OK);
+		CHECK(swaps.is_empty());
+		CHECK_FALSE(FileAccess::exists(executable + ".update-new"));
+		CHECK_FALSE(FileAccess::exists(dir.path_join("escape.update-new")));
+	}
+
+	remove_dir(dir);
 }
 
 } // namespace TestEngineUpdateLabel

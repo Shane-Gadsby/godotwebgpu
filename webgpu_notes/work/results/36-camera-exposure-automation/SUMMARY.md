@@ -21,8 +21,8 @@ Branch `work/36` on a51fa557fb (webgpu-4.8 with task 33 merged). Worker-36, 2026
   (Canon 1.3-4%, Nikon 1.5%). Highlight-weighted = the P-th percentile placed at 1.0 by the default scale 0.4 (scale
   stays the exposure compensation). The weighted modes take the arithmetic weighted mean, not a log-average (a meter
   integrates light linearly, ISO 2720; question 1).
-- AWB: gray world (Buchsbaum 1980) over near-gray pixels: Gaussian weight (sigma 0.25) on ln(R/G), ln(B/G) after the
-  current correction (Huo et al. 2006's gray-pixel selection, iterated by the frame loop), rejecting pixels the
+- AWB: grey world (Buchsbaum 1980) over near-gray pixels: Gaussian weight (sigma 0.25) on ln(R/G), ln(B/G) after the
+  current correction (Huo et al. 2006's grey-pixel selection, iterated by the frame loop), rejecting pixels the
   tonemapper would clip (exposure computed as the tonemapper does, auto exposure included). The estimate becomes a
   CCT/Duv on the Krystek locus (golden-section search for the nearest point; the locus the manual white balance and
   Light3D use), clamped to the range and +-0.05 Duv, adapted in CIE 1960 uv by 1 - exp(-speed dt), and turned into von
@@ -62,17 +62,17 @@ Python from the AE-off frame following the definitions (pixel-center circles, Ni
   AWB room with auto exposure) x Forward+/Mobile/Compatibility: **max diff 0, 0 differing pixels, 18/18**.
 - **Metering** (dark interior 0.01-0.06, window 2-12 at the upper right, subject 0.1-0.3 in the middle, four lamps
   40-200), metered value vs reference at 1920x1080 / 1280x720:
-  - Center-weighted 0.46902 vs 0.46885 / 0.46714 vs 0.46698; spot at the center 0.17553 vs 0.17547 (both); spot (1%)
+  - Center-weighted 0.46902 vs 0.46885 / 0.46714 vs 0.46698; spot at the centre 0.17553 vs 0.17547 (both); spot (1%)
     at (0.75, 0.3), inside the window, 5.9137 vs 5.9117 (both): **+0.0005 EV everywhere**, the RGBA16F quantum of the
     gain readout. The off-center spot also proves the UV orientation.
   - Highlight 99th 4.3420 vs 4.3375 (+0.0015 EV) / +0.0001 EV; 90th +0.0014 / -0.0050 EV; 99.9th at scale 0.8 (on the
     lamps' steep gradient) +0.020 / -0.029 EV: within a quarter of the 1/8 EV bin.
   - Average matches a Python model of the original reduction within +0.0005 EV (unchanged path; see risks).
-- **AWB** (room lit by a 3200 K blackbody, gray card, white walls, red/green/blue/yellow objects, manual 6500 K,
-  speed 1): gray card r/g 1.939 b/g 0.376 (|duv| 0.0565 from white) -> 1.705/0.436 at 0.23 s -> 1.162/0.754 at
+- **AWB** (room lit by a 3200 K blackbody, grey card, white walls, red/green/blue/yellow objects, manual 6500 K,
+  speed 1): grey card r/g 1.939 b/g 0.376 (|duv| 0.0565 from white) -> 1.705/0.436 at 0.23 s -> 1.162/0.754 at
   1.53 s -> 1.028/0.946 at 3.24 s -> **1.0000/1.0002, |duv| 0.00001** converged (speed 3, 5.4 s and 7.4 s). The
   independent Python estimator finds the light at 3200 K, Duv 0.0000, and predicts that card to |duv| 0.00000. |duv|
-  decays at 0.86-0.94/s for speed 1 (expected 1/s; the gray selection sharpens as it converges).
+  decays at 0.86-0.94/s for speed 1 (expected 1/s; the grey selection sharpens as it converges).
   - Clamp (min 4000 K): card 1.3251/0.6801 vs predicted (corrected for a 4000 K blackbody) 1.3272/0.6827.
   - Bias (manual 5000 K, tint 20 on top): 0.9147/1.5151 vs the manual model's prediction 0.9147/1.5146.
   - White (1,1,1) light: card stays 0.9994/1.0003 (|duv| 0.00003), whole frame within 0.001 (RGBA16F) of AWB off;
@@ -82,7 +82,7 @@ Python from the AE-off frame following the definitions (pixel-center circles, Ni
   **pixel-identical** (max diff 0); AWB on/clamp/bias max diff 1/255, 0 pixels above 2, card ratios equal to 4 digits
   (on: 1.0002/1.0001 web vs 1.0002/1.0002); default scenes max 1.
 - **Cost** (viewport GPU time, median, 1920x1080, AWB room on the 4080 SUPER): none 0.174 ms, Average AE 0.215,
-  center/spot 0.218, highlight 0.197 (one pass), AWB 0.225, center + AWB 0.267: about +0.05 ms per feature.
+  center/spot 0.218, highlight 0.197 (one pass), AWB 0.225, centre + AWB 0.267: about +0.05 ms per feature.
 - **Fallbacks**: Mobile and Compatibility with AWB + highlight metering render without errors and warn once.
 - **Smoke** (final code; only docs and results changed after it):
   ```
@@ -111,7 +111,7 @@ Android (no float32-filterable: see risks), a `dev_mode=yes` (werror) build.
 - **Pre-existing, upstream**: Average metering drops the right and bottom edge blocks (`floor(size / 8)` levels): the
   right 20% of a 1080p frame, the right 20% and bottom 27% of a 720p one. Left as is to stay bit-identical; question 2
   in `for-tasks.md`.
-- AWB is a gray-world method: a frame dominated by one color is partly corrected toward gray (documented; the
+- AWB is a grey-world method: a frame dominated by one colour is partly corrected toward grey (documented; the
   temperature range is the control).
 - Devices without `float32-filterable` (some Android Chrome): the driver substitutes its fallback for the RGBA32F state
   texture exactly as it already does for the R32F auto exposure texture there, so AWB reads no gains there (and auto
