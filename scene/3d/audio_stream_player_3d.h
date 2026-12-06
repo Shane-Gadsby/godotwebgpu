@@ -123,6 +123,10 @@ private:
 	float _get_attenuation_db(float p_distance) const;
 
 	float panning_strength = 1.0f;
+	bool use_hrtf = true;
+	// What the last _update_panning() decided, for a playback that starts after it.
+	bool hrtf_applied = false;
+	Vector3 hrtf_direction;
 	float cached_global_panning_strength = 0.5f;
 
 	/// Hash map storing the bus volumes during the panning update.
@@ -208,6 +212,9 @@ public:
 
 	void set_panning_strength(float p_panning_strength);
 	float get_panning_strength() const;
+
+	void set_use_hrtf(bool p_enable);
+	bool is_using_hrtf() const;
 
 	bool has_stream_playback();
 	Ref<AudioStreamPlayback> get_stream_playback();

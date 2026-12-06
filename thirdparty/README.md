@@ -1102,6 +1102,32 @@ and solve conflicts and also enrich the feature set originally
 proposed by these libraries and better integrate them with Godot.
 
 
+## sadie_ii
+
+- Upstream: https://www.york.ac.uk/sadie-project/database.html
+- Version: SADIE II V2-2 (2024-06-18), https://zenodo.org/records/12092466 (DOI 10.5281/zenodo.12092466), subject D1
+  (Neumann KU100 dummy head), `D1_48K_24bit_256tap_FIR_SOFA.sofa` from `D1_HRIR_SOFA.zip`
+  (SHA-256 `9af7cb19531e52fb7ae8ec92621e6ab62b1d5fe584b3742be36699a0ddb0ccd4`)
+- License: Apache 2.0
+
+Notice that goes with every copy of the data (also in `COPYRIGHT.txt` and `NOTICE.txt`):
+
+> SADIE Database Copyright 2018 The University of York
+> This product includes data developed at The Audio Lab, University of York, UK (Cal Armstrong, Lewis Thresh, Gavin Kearney)
+> as part of the SADIE Project.
+
+**The data was modified.** `sadie_d1_hrtf.h` is not the measurement: `misc/scripts/build_hrtf_table.py` turned
+the 8802 measured head-related impulse responses into minimum-phase filters with separate interaural delays, resampled
+them onto a 412-direction grid, cut them to 128 taps, rescaled and quantised them to 16 bits. The script lists every
+step and rebuilds the file from the downloaded SOFA file (`python3 misc/scripts/build_hrtf_table.py <file>.sofa`).
+
+Files extracted from upstream source:
+
+- Nothing is copied: `sadie_d1_hrtf.h` is generated from the SOFA file as above, `LICENSE.txt` is the Apache
+  License 2.0 text from https://www.apache.org/licenses/LICENSE-2.0.txt and `NOTICE.txt` is the notice above
+  (the download carries no separate `NOTICE` file; the SOFA file's own `License` attribute is the licence text above).
+
+
 ## sdl
 
 - Upstream: https://github.com/libsdl-org/SDL

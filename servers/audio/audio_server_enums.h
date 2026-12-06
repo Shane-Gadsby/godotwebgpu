@@ -47,6 +47,15 @@ enum PlaybackType {
 	PLAYBACK_TYPE_MAX
 };
 
+// How much work HRTF panning does for each 3D voice: the filter length and whether the filters of the nearby
+// directions are blended.
+enum HRTFQuality {
+	HRTF_QUALITY_LOW,
+	HRTF_QUALITY_MEDIUM,
+	HRTF_QUALITY_HIGH,
+	HRTF_QUALITY_MAX
+};
+
 #ifndef DISABLE_DEPRECATED
 // Graveyard.
 #endif

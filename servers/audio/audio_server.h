@@ -37,6 +37,7 @@
 #include "servers/audio/audio_effect.h"
 #include "servers/audio/audio_filter_sw.h"
 #include "servers/audio/audio_frame.h"
+#include "servers/audio/audio_hrtf.h"
 #include "servers/audio/audio_server_constants.h"
 #include "servers/audio/audio_server_enums.h"
 #include "servers/audio/audio_server_types.h" // IWYU pragma: keep. Included to have a dedicated file to move stuff over.
@@ -145,6 +146,12 @@ private:
 		SafeNumeric<float> pitch_scale;
 		SafeNumeric<float> highshelf_gain;
 		SafeNumeric<float> attenuation_filter_cutoff_hz; // This isn't used unless highshelf_gain is nonzero.
+		// HRTF panning (stereo output only). The direction is set from the main thread, the voice is the audio thread's.
+		SafeFlag hrtf_enabled;
+		SafeNumeric<float> hrtf_direction_x;
+		SafeNumeric<float> hrtf_direction_y;
+		SafeNumeric<float> hrtf_direction_z;
+		AudioHRTFVoice hrtf_voice;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
 		Ref<AudioStreamPlayback> stream_playback;
@@ -205,6 +212,13 @@ private:
 	void _driver_process(int p_frames, int32_t *p_buffer);
 
 	LocalVector<Ref<AudioSamplePlayback>> sample_playback_list;
+
+	SafeFlag hrtf_enabled;
+	SafeNumeric<int> hrtf_quality;
+	// Made on the main thread the first time HRTF is enabled and never replaced; the audio thread reads the pointer.
+	Ref<AudioHRTFSet> hrtf_set_ref;
+	std::atomic<AudioHRTFSet *> hrtf_set{ nullptr };
+	void _ensure_hrtf_set();
 	// _warn_sample_bus_effects(): buses warned about (once each, ever), and buses found to have no effects down their
 	// send chain, which any change to the bus graph or its effects forgets.
 	HashSet<StringName> sample_effects_warned_buses;
@@ -304,6 +318,16 @@ public:
 	void set_playback_pitch_scale(Ref<AudioStreamPlayback> p_playback, float p_pitch_scale);
 	void set_playback_paused(Ref<AudioStreamPlayback> p_playback, bool p_paused);
 	void set_playback_highshelf_params(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_attenuation_cutoff_hz);
+	// p_direction is the direction to the source in the listener's frame. Only stereo output uses it (see is_hrtf_active()).
+	void set_playback_hrtf(Ref<AudioStreamPlayback> p_playback, bool p_enabled, const Vector3 &p_direction);
+
+	void set_hrtf_enabled(bool p_enabled);
+	bool is_hrtf_enabled() const;
+	void set_hrtf_quality(AuSE::HRTFQuality p_quality);
+	AuSE::HRTFQuality get_hrtf_quality() const;
+	bool is_hrtf_supported() const;
+	// HRTF panning reaches the speakers when it is enabled and supported and the output is stereo.
+	bool is_hrtf_active() const;
 
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);
@@ -389,3 +413,4 @@ public:
 
 VARIANT_ENUM_CAST_EXT(AuSE::SpeakerMode, AudioServer::SpeakerMode);
 VARIANT_ENUM_CAST_EXT(AuSE::PlaybackType, AudioServer::PlaybackType);
+VARIANT_ENUM_CAST_EXT(AuSE::HRTFQuality, AudioServer::HRTFQuality);

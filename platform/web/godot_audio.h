@@ -57,6 +57,12 @@ extern void godot_audio_sample_set_volumes_linear(int p_playback_id, int *p_buse
 extern void godot_audio_sample_set_highshelf(int p_playback_id, float p_gain, float p_cutoff_hz);
 extern void godot_audio_sample_set_finished_callback(void (*p_callback)(int));
 
+// HRTF panning of samples (AudioHRTFSet, servers/audio/audio_hrtf.h): the worklet's table, its quality, and one playback's direction.
+extern int godot_audio_sample_has_hrtf();
+extern void godot_audio_sample_hrtf_set_table(int p_rate, int p_taps, float p_ring_step_deg, int p_ring_count, const int32_t *p_ring_azimuths, const float *p_filters, int p_filter_count, const float *p_delays, int p_delay_count);
+extern void godot_audio_sample_hrtf_set_quality(int p_taps, bool p_interpolate);
+extern void godot_audio_sample_set_hrtf(int p_playback_id, bool p_enabled, float p_x, float p_y, float p_z);
+
 extern void godot_audio_sample_bus_set_count(int p_count);
 extern void godot_audio_sample_bus_remove(int p_index);
 extern void godot_audio_sample_bus_add(int p_at_pos = -1);

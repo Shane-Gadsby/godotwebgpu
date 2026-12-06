@@ -117,6 +117,9 @@
 		<member name="unit_size" type="float" setter="set_unit_size" getter="get_unit_size" default="10.0">
 			The factor for the attenuation effect. Higher values make the sound audible over a larger distance.
 		</member>
+		<member name="use_hrtf" type="bool" setter="set_use_hrtf" getter="is_using_hrtf" default="true">
+			If [code]true[/code], this node is panned with HRTF filters while [member AudioServer.hrtf_enabled] is on and the output is stereo. Set it to [code]false[/code] for sounds that should keep the plain stereo pan, such as ambience that is not meant to have a place in the world. Does nothing while HRTF is off.
+		</member>
 		<member name="volume_db" type="float" setter="set_volume_db" getter="get_volume_db" default="0.0">
 			The base sound level before attenuation, in decibels.
 		</member>

@@ -391,6 +391,7 @@ void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_pla
 	playback->pitch_scale = p_playback->pitch_scale;
 	playback->highshelf_gain = 0.0;
 	playback->highshelf_cutoff_hz = 0.0;
+	playback->hrtf_enabled = false;
 	playback->buses.resize(1);
 	playback->buses[0] = bus;
 	playback->volumes.resize(real_max_channels);
@@ -486,6 +487,54 @@ void AudioDriverWeb::set_sample_playback_highshelf_params(const Ref<AudioSampleP
 	playback->highshelf_gain = p_gain;
 	playback->highshelf_cutoff_hz = p_attenuation_cutoff_hz;
 	godot_audio_sample_set_highshelf(playback->id, p_gain, p_attenuation_cutoff_hz);
+}
+
+bool AudioDriverWeb::is_hrtf_supported() const {
+	return godot_audio_sample_has_hrtf();
+}
+
+void AudioDriverWeb::set_sample_hrtf_set(const Ref<AudioHRTFSet> &p_set) {
+	ERR_FAIL_COND(p_set.is_null());
+	hrtf_set = p_set;
+	const AudioHRTFSet::Grid &grid = p_set->get_grid();
+	LocalVector<int32_t> ring_azimuths;
+	ring_azimuths.resize(grid.ring_azimuths.size());
+	for (uint32_t i = 0; i < grid.ring_azimuths.size(); i++) {
+		ring_azimuths[i] = grid.ring_azimuths[i];
+	}
+	godot_audio_sample_hrtf_set_table(grid.rate, grid.taps, grid.ring_step_deg, (int)ring_azimuths.size(), ring_azimuths.ptr(), grid.filters.ptr(), (int)grid.filters.size(), grid.delays.ptr(), (int)grid.delays.size());
+}
+
+void AudioDriverWeb::set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) {
+	if (hrtf_set.is_null()) {
+		return;
+	}
+	godot_audio_sample_hrtf_set_quality(AudioHRTFSet::get_quality_taps(p_quality, hrtf_set->get_rate()), AudioHRTFSet::get_quality_settings(p_quality).interpolate);
+}
+
+void AudioDriverWeb::set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	if (!playback) {
+		return;
+	}
+	// Only a change crosses into JS: the worklet turns a new direction into a crossfade, so the threshold is the one
+	// AudioHRTFVoice uses.
+	if (!p_enabled) {
+		if (!playback->hrtf_enabled) {
+			return;
+		}
+	} else if (playback->hrtf_enabled) {
+		const Vector3 diff = p_direction - playback->hrtf_direction;
+		if (Math::abs(diff.x) <= AudioHRTFVoice::DIRECTION_EPSILON && Math::abs(diff.y) <= AudioHRTFVoice::DIRECTION_EPSILON && Math::abs(diff.z) <= AudioHRTFVoice::DIRECTION_EPSILON) {
+			return;
+		}
+	}
+	playback->hrtf_enabled = p_enabled;
+	if (p_enabled) {
+		playback->hrtf_direction = p_direction;
+	}
+	godot_audio_sample_set_hrtf(playback->id, p_enabled, p_direction.x, p_direction.y, p_direction.z);
 }
 
 void AudioDriverWeb::set_sample_bus_count(int p_count) {
