@@ -421,6 +421,9 @@ public:
 	FUNC1RC(RSE::BlendShapeMode, mesh_get_blend_shape_mode, RID)
 
 	FUNC4(mesh_surface_update_vertex_region, RID, int, int, const Vector<uint8_t> &)
+	FUNC3(mesh_surface_set_virtual_geometry, RID, int, const Vector<uint8_t> &)
+	FUNC2RC(Vector<uint8_t>, mesh_surface_get_virtual_geometry, RID, int)
+	FUNC0RC(bool, is_virtual_geometry_supported)
 	FUNC4(mesh_surface_update_attribute_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_skin_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_index_region, RID, int, int, const Vector<uint8_t> &)
@@ -808,6 +811,8 @@ public:
 	virtual RSE::ViewportScaling3DDynamicState viewport_get_scaling_3d_dynamic_state(RID p_viewport) const override { return RSG::viewport->viewport_get_scaling_3d_dynamic_state(p_viewport); }
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const override { return RSG::viewport->viewport_get_scaling_3d_dynamic_source(p_viewport); }
 	FUNC2(viewport_set_fsr_sharpness, RID, float)
+	FUNC2(viewport_set_dlss_quality, RID, RSE::ViewportDLSSQuality)
+	FUNC1(viewport_reset_temporal_history, RID)
 	FUNC2(viewport_set_texture_mipmap_bias, RID, float)
 	FUNC2(viewport_set_anisotropic_filtering_level, RID, RSE::ViewportAnisotropicFiltering)
 
@@ -854,6 +859,7 @@ public:
 	FUNC1(viewport_set_occlusion_rays_per_thread, int)
 	FUNC1(viewport_set_occlusion_culling_build_quality, RSE::ViewportOcclusionCullingBuildQuality)
 	FUNC2(viewport_set_mesh_lod_threshold, RID, float)
+	FUNC3(viewport_set_virtual_geometry, RID, bool, float)
 
 	FUNC3R(int, viewport_get_render_info, RID, RSE::ViewportRenderInfoType, RSE::ViewportRenderInfo)
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
@@ -1351,6 +1357,7 @@ public:
 	virtual void set_debug_generate_wireframes(bool p_generate) override;
 
 	virtual bool is_low_end() const override;
+	virtual bool is_dlss_supported() const override;
 	virtual bool is_raytracing_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;

@@ -1,0 +1,38 @@
+extends SceneTree
+# Runs the importer's path: ImporterMesh with virtual geometry on, then a save and load round trip.
+
+func _init() -> void:
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = 128
+	sphere.rings = 64
+	var arrays := sphere.get_mesh_arrays()
+
+	var im := ImporterMesh.new()
+	im.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	im.set_virtual_geometry(true)
+	var mesh: ArrayMesh = im.get_mesh()
+	print("importer mesh has VG: ", mesh.surface_has_virtual_geometry(0), " ", mesh.surface_get_virtual_geometry_info(0))
+
+	var no_vg := ImporterMesh.new()
+	no_vg.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	print("importer mesh without the option has VG: ", no_vg.get_mesh().surface_has_virtual_geometry(0))
+
+	# Skinned and blend shaped surfaces must be left alone.
+	var skinned := ImporterMesh.new()
+	var sk := arrays.duplicate()
+	var bones := PackedInt32Array()
+	bones.resize(sk[Mesh.ARRAY_VERTEX].size() * 4)
+	var weights := PackedFloat32Array()
+	weights.resize(bones.size())
+	sk[Mesh.ARRAY_BONES] = bones
+	sk[Mesh.ARRAY_WEIGHTS] = weights
+	skinned.add_surface(Mesh.PRIMITIVE_TRIANGLES, sk)
+	skinned.set_virtual_geometry(true)
+	print("skinned mesh has VG: ", skinned.get_mesh().surface_has_virtual_geometry(0))
+
+	ResourceSaver.save(mesh, "user://imp_test.res")
+	var loaded: ArrayMesh = load("user://imp_test.res")
+	print("after save and load: ", loaded.surface_has_virtual_geometry(0), " ", loaded.surface_get_virtual_geometry_info(0))
+	loaded.clear_virtual_geometry()
+	print("after clear: ", loaded.surface_has_virtual_geometry(0))
+	quit()

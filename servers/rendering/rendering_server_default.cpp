@@ -420,6 +420,11 @@ bool RenderingServerDefault::is_low_end() const {
 	return RendererCompositor::is_low_end();
 }
 
+bool RenderingServerDefault::is_dlss_supported() const {
+	// The renderer's Utilities answers; "dlss" is a feature tag beside "s3tc", "bptc" and the other texture formats.
+	return has_os_feature("dlss");
+}
+
 bool RenderingServerDefault::is_raytracing_supported() const {
 	return RSG::scene != nullptr && RSG::scene->raytracing_is_supported();
 }

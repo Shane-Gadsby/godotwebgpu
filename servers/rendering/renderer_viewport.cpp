@@ -160,7 +160,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				WARN_PRINT_ONCE("MetalFX and FSR upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
 			}
 
-			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
+			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 				WARN_PRINT_ONCE("MetalFX temporal and FSR upscaling are not supported in the Mobile renderer. Falling back to bilinear scaling.");
@@ -174,6 +174,29 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			}
 
 			RenderingServerEnums::ViewportMSAA msaa_3d = p_viewport->msaa_3d;
+
+			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+#if defined(RD_ENABLED) && !defined(WEB_ENABLED)
+				// One view only: stereo (XR) falls back to FSR 2.
+				const bool dlss_supported = p_viewport->view_count == 1 && OS::get_singleton()->get_current_rendering_method() == "forward_plus" && RD::get_singleton() && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS);
+#else
+				const bool dlss_supported = false;
+#endif
+				if (!dlss_supported) {
+					// A game hides the option with RenderingServer.is_dlss_supported(); a saved project setting still lands on a working scaler.
+					scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_FSR2;
+					scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
+					scaling_3d_scale = RSE::dlss_quality_render_scale(p_viewport->dlss_quality);
+					WARN_PRINT_ONCE("DLSS is not supported by this renderer, GPU, driver or engine build. Falling back to FSR 2 scaling (RenderingServer.is_dlss_supported() tells you in advance).");
+				} else if (!dynamic_scale) {
+					// A quality level fixes the render resolution. With dynamic 3D resolution on, that controller picks it.
+					scaling_3d_scale = RSE::dlss_quality_render_scale(p_viewport->dlss_quality);
+				}
+				if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
+					WARN_PRINT_ONCE("DLSS does not support 3D MSAA. Disabling 3D MSAA internally.");
+					msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;
+				}
+			}
 
 #ifdef RD_ENABLED
 			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL && !RD::get_singleton()->has_feature(RD::SUPPORTS_METALFX_TEMPORAL)) {
@@ -261,6 +284,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
 				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
 				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
+				case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
 					target_width = p_viewport->size.width;
 					target_height = p_viewport->size.height;
 					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
@@ -299,7 +323,11 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 
 			// At resolution scales lower than 1.0, use negative texture mipmap bias
 			// to compensate for the loss of sharpness.
-			const float texture_mipmap_bias = std::log2(MIN(scaling_3d_scale, 1.0)) + p_viewport->texture_mipmap_bias;
+			float texture_mipmap_bias = std::log2(MIN(scaling_3d_scale, 1.0)) + p_viewport->texture_mipmap_bias;
+			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+				// NVIDIA's rule (DLSS Programming Guide 3.5): log2(render / display) - 1 + epsilon, the bias the model was trained with.
+				texture_mipmap_bias += -1.0f + 0.001f;
+			}
 
 			RenderSceneBuffersConfiguration rb_config;
 			rb_config.set_render_target(p_viewport->render_target);
@@ -310,11 +338,12 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_msaa_3d(msaa_3d);
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
 			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
+			rb_config.set_dlss_quality(p_viewport->dlss_quality);
 			rb_config.set_texture_mipmap_bias(texture_mipmap_bias);
 			rb_config.set_anisotropic_filtering_level(p_viewport->anisotropic_filtering_level);
 			rb_config.set_use_taa(use_taa);
 			rb_config.set_use_debanding(p_viewport->use_debanding);
-			if (dynamic_scale && scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2) {
+			if (dynamic_scale && (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS)) {
 				// FSR 2 accepts any render size up to the one its context was made with: make it at the dynamic maximum
 				// once, so no controller change has to grow it (task 74 keeps the context over a reconfigure).
 				const float max_scale = MIN(_dynamic_scale_max(p_viewport), 1.0f);
@@ -1354,6 +1383,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 				// render...
 				RSG::scene->set_debug_draw_mode(vp->debug_draw);
+				RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
 
 				// and draw viewport
 				_draw_viewport(vp);
@@ -1381,6 +1411,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 #endif // XR_DISABLED
 		{
 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
+			RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
 
 			// render standard mono camera
 			_draw_viewport(vp);
@@ -1526,6 +1557,33 @@ void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpn
 
 	viewport->fsr_sharpness = p_sharpness;
 	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	ERR_FAIL_INDEX(p_quality, RSE::VIEWPORT_DLSS_QUALITY_MAX);
+
+	if (viewport->dlss_quality == p_quality) {
+		return;
+	}
+	viewport->dlss_quality = p_quality;
+	if (viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+		// The quality level sets the render resolution.
+		if (viewport->dynamic.enabled) {
+			_dynamic_scale_restart(viewport, false);
+		}
+		_configure_3d_render_buffers(viewport);
+	}
+}
+
+void RendererViewport::viewport_reset_temporal_history(RID p_viewport) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	if (viewport->render_buffers.is_valid()) {
+		viewport->render_buffers->request_temporal_reset();
+	}
 }
 
 void RendererViewport::viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias) {
@@ -2119,6 +2177,14 @@ void RendererViewport::viewport_set_occlusion_rays_per_thread(int p_rays_per_thr
 
 void RendererViewport::viewport_set_occlusion_culling_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality) {
 	RendererSceneOcclusionCull::get_singleton()->set_build_quality(p_quality);
+}
+
+void RendererViewport::viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	viewport->virtual_geometry_enabled = p_enabled;
+	viewport->virtual_geometry_error_threshold = p_error_threshold;
 }
 
 void RendererViewport::viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels) {

@@ -475,6 +475,7 @@ enum ViewportScaling3DMode {
 	VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL,
 	VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL,
 	VIEWPORT_SCALING_3D_MODE_NEAREST,
+	VIEWPORT_SCALING_3D_MODE_DLSS,
 	VIEWPORT_SCALING_3D_MODE_MAX,
 	VIEWPORT_SCALING_3D_MODE_OFF = 255, // for internal use only
 };
@@ -485,6 +486,35 @@ enum ViewportScaling3DType {
 	VIEWPORT_SCALING_3D_TYPE_SPATIAL,
 	VIEWPORT_SCALING_3D_TYPE_MAX,
 };
+
+// The quality levels of VIEWPORT_SCALING_3D_MODE_DLSS. Each one fixes the render resolution (DLAA 1.0, Quality 2/3,
+// Balanced 0.58, Performance 0.5, Ultra Performance 1/3) and the model NVIDIA picks for it.
+enum ViewportDLSSQuality {
+	VIEWPORT_DLSS_QUALITY_DLAA,
+	VIEWPORT_DLSS_QUALITY_QUALITY,
+	VIEWPORT_DLSS_QUALITY_BALANCED,
+	VIEWPORT_DLSS_QUALITY_PERFORMANCE,
+	VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE,
+	VIEWPORT_DLSS_QUALITY_MAX,
+};
+
+// The share of the display size DLSS renders at, per quality level (NVIDIA's ratios, DLSS Programming Guide §3.7.1.1).
+inline float dlss_quality_render_scale(ViewportDLSSQuality p_quality) {
+	switch (p_quality) {
+		case VIEWPORT_DLSS_QUALITY_DLAA:
+			return 1.0f;
+		case VIEWPORT_DLSS_QUALITY_QUALITY:
+			return 1.0f / 1.5f;
+		case VIEWPORT_DLSS_QUALITY_BALANCED:
+			return 1.0f / 1.724f;
+		case VIEWPORT_DLSS_QUALITY_PERFORMANCE:
+			return 0.5f;
+		case VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE:
+			return 1.0f / 3.0f;
+		default:
+			return 1.0f;
+	}
+}
 
 // What the dynamic 3D resolution controller is doing (RendererViewport, viewport_set_scaling_3d_dynamic()).
 enum ViewportScaling3DDynamicState {
@@ -508,7 +538,7 @@ enum ViewportScaling3DDynamicSource {
 inline ViewportScaling3DType scaling_3d_mode_type(ViewportScaling3DMode p_mode) {
 	if (p_mode == VIEWPORT_SCALING_3D_MODE_NEAREST || p_mode == VIEWPORT_SCALING_3D_MODE_BILINEAR || p_mode == VIEWPORT_SCALING_3D_MODE_FSR || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
 		return VIEWPORT_SCALING_3D_TYPE_SPATIAL;
-	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
+	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || p_mode == VIEWPORT_SCALING_3D_MODE_DLSS) {
 		return VIEWPORT_SCALING_3D_TYPE_TEMPORAL;
 	}
 	return VIEWPORT_SCALING_3D_TYPE_NONE;
@@ -642,6 +672,8 @@ enum ViewportDebugDraw {
 	VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER,
 	VIEWPORT_DEBUG_DRAW_CLUSTER_AREA_LIGHTS,
 	VIEWPORT_DEBUG_DRAW_AREA_LIGHT_ATLAS,
+	VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS,
+	VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS,
 };
 
 enum ViewportVRSMode {

@@ -34,6 +34,9 @@
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
+#ifdef DLSS_ENABLED
+#include "drivers/vulkan/dlss_vulkan.h"
+#endif
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_effects.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
@@ -43,6 +46,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
+#include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 
 #ifdef METAL_ENABLED
 #include "servers/rendering/renderer_rd/effects/metal_fx.h"
@@ -98,6 +102,9 @@ public:
 	private:
 		RenderSceneBuffersRD *render_buffers = nullptr;
 		RendererRD::FSR2Context *fsr2_context = nullptr;
+#ifdef DLSS_ENABLED
+		DLSSVulkan::Context *dlss_context = nullptr;
+#endif
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		RendererRD::MFXTemporalContext *mfx_temporal_context = nullptr;
 #endif
@@ -148,6 +155,12 @@ public:
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
+
+#ifdef DLSS_ENABLED
+		// Makes (or keeps) the DLSS context for the buffers' sizes and quality. True when it is new: its first frame resets the history.
+		bool ensure_dlss();
+		DLSSVulkan::Context *get_dlss_context() const { return dlss_context; }
+#endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);
@@ -244,6 +257,8 @@ private:
 		bool use_directional_soft_shadow = false;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		bool use_material_feedback = false;
+		// Set on the opaque list's passes: what virtualized geometry decided to draw for its elements.
+		const RendererRD::VirtualGeometryRD::Result *virtual_geometry = nullptr;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -986,6 +1001,13 @@ public:
 
 	// Cached API_TRAIT_FIRST_INSTANCE_INDEX (see _render_list_template).
 	bool use_first_instance = false;
+
+	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
+	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
+	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.
+	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers);
+	bool _virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
 	// Order the opaque list by mesh before material (see RenderList::SortByKeyGeometryFirst); tied to API_TRAIT_BATCH_INSTANCE_DRAWS for now.
 	bool geometry_first_sort = false;
 

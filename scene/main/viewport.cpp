@@ -3950,6 +3950,28 @@ bool Viewport::is_using_debanding() const {
 	return use_debanding;
 }
 
+void Viewport::set_virtual_geometry_enabled(bool p_enabled) {
+	ERR_MAIN_THREAD_GUARD;
+	virtual_geometry_enabled = p_enabled;
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold);
+}
+
+bool Viewport::is_virtual_geometry_enabled() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return virtual_geometry_enabled;
+}
+
+void Viewport::set_virtual_geometry_error_threshold(float p_pixels) {
+	ERR_MAIN_THREAD_GUARD;
+	virtual_geometry_error_threshold = MAX(p_pixels, 0.0f);
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold);
+}
+
+float Viewport::get_virtual_geometry_error_threshold() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return virtual_geometry_error_threshold;
+}
+
 void Viewport::set_mesh_lod_threshold(float p_pixels) {
 	ERR_MAIN_THREAD_GUARD;
 	mesh_lod_threshold = p_pixels;
@@ -5432,6 +5454,27 @@ float Viewport::get_fsr_sharpness() const {
 	return fsr_sharpness;
 }
 
+void Viewport::set_dlss_quality(DLSSQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, DLSS_QUALITY_MAX);
+	if (dlss_quality == p_quality) {
+		return;
+	}
+
+	dlss_quality = p_quality;
+	RS::get_singleton()->viewport_set_dlss_quality(viewport, (RSE::ViewportDLSSQuality)(int)p_quality);
+}
+
+Viewport::DLSSQuality Viewport::get_dlss_quality() const {
+	ERR_READ_THREAD_GUARD_V(DLSS_QUALITY_QUALITY);
+	return dlss_quality;
+}
+
+void Viewport::reset_temporal_history() {
+	ERR_MAIN_THREAD_GUARD;
+	RS::get_singleton()->viewport_reset_temporal_history(viewport);
+}
+
 void Viewport::set_texture_mipmap_bias(float p_texture_mipmap_bias) {
 	ERR_MAIN_THREAD_GUARD;
 	if (texture_mipmap_bias == p_texture_mipmap_bias) {
@@ -5627,6 +5670,10 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_sdf_scale"), &Viewport::get_sdf_scale);
 
 	ClassDB::bind_method(D_METHOD("set_mesh_lod_threshold", "pixels"), &Viewport::set_mesh_lod_threshold);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry_enabled", "enabled"), &Viewport::set_virtual_geometry_enabled);
+	ClassDB::bind_method(D_METHOD("is_virtual_geometry_enabled"), &Viewport::is_virtual_geometry_enabled);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry_error_threshold", "pixels"), &Viewport::set_virtual_geometry_error_threshold);
+	ClassDB::bind_method(D_METHOD("get_virtual_geometry_error_threshold"), &Viewport::get_virtual_geometry_error_threshold);
 	ClassDB::bind_method(D_METHOD("get_mesh_lod_threshold"), &Viewport::get_mesh_lod_threshold);
 
 #if !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
@@ -5685,6 +5732,9 @@ void Viewport::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_fsr_sharpness", "fsr_sharpness"), &Viewport::set_fsr_sharpness);
 	ClassDB::bind_method(D_METHOD("get_fsr_sharpness"), &Viewport::get_fsr_sharpness);
+	ClassDB::bind_method(D_METHOD("set_dlss_quality", "quality"), &Viewport::set_dlss_quality);
+	ClassDB::bind_method(D_METHOD("get_dlss_quality"), &Viewport::get_dlss_quality);
+	ClassDB::bind_method(D_METHOD("reset_temporal_history"), &Viewport::reset_temporal_history);
 
 	ClassDB::bind_method(D_METHOD("set_texture_mipmap_bias", "texture_mipmap_bias"), &Viewport::set_texture_mipmap_bias);
 	ClassDB::bind_method(D_METHOD("get_texture_mipmap_bias"), &Viewport::get_texture_mipmap_bias);
@@ -5727,16 +5777,19 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_debanding"), "set_use_debanding", "is_using_debanding");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion_culling"), "set_use_occlusion_culling", "is_using_occlusion_culling");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mesh_lod_threshold", PROPERTY_HINT_RANGE, "0,1024,0.1"), "set_mesh_lod_threshold", "get_mesh_lod_threshold");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_geometry_enabled"), "set_virtual_geometry_enabled", "is_virtual_geometry_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_geometry_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), "set_virtual_geometry_error_threshold", "get_virtual_geometry_error_threshold");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "Disabled,Unshaded,Lighting,Overdraw,Wireframe,Normal Buffer,VoxelGI Albedo,VoxelGI Lighting,VoxelGI Emission,Shadow Atlas,Directional Shadow Map,Scene Luminance,SSAO,SSIL,Directional Shadow Splits,Decal Atlas,SDFGI Cascades,SDFGI Probes,VoxelGI/SDFGI Buffer,Disable Mesh LOD,OmniLight3D Cluster,SpotLight3D Cluster,Decal Cluster,ReflectionProbe Cluster,Occlusion Culling Buffer,Motion Vectors,Internal Buffer,AreaLight3D Cluster,AreaLight3D Atlas"), "set_debug_draw", "get_debug_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hdr_2d"), "set_use_hdr_2d", "is_using_hdr_2d");
 
 #ifndef _3D_DISABLED
 	ADD_GROUP("Scaling 3D", "");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4"), "set_scaling_3d_mode", "get_scaling_3d_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4,DLSS (NVIDIA - Slow):6"), "set_scaling_3d_mode", "get_scaling_3d_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), "set_scaling_3d_scale", "get_scaling_3d_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_texture_mipmap_bias", "get_texture_mipmap_bias");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropic_filtering_level", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Faster),4× (Fast),8× (Average),16x (Slow)")), "set_anisotropic_filtering_level", "get_anisotropic_filtering_level");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_fsr_sharpness", "get_fsr_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dlss_quality", PROPERTY_HINT_ENUM, "DLAA,Quality,Balanced,Performance,Ultra Performance"), "set_dlss_quality", "get_dlss_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "scaling_3d_dynamic"), "set_scaling_3d_dynamic", "is_scaling_3d_dynamic");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_target_fps", PROPERTY_HINT_RANGE, "10,360,1,or_greater,suffix:FPS"), "set_scaling_3d_dynamic_target_fps", "get_scaling_3d_dynamic_target_fps");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_min_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.01"), "set_scaling_3d_dynamic_min_scale", "get_scaling_3d_dynamic_min_scale");
@@ -5805,7 +5858,15 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_SPATIAL);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_NEAREST);
+	BIND_ENUM_CONSTANT(SCALING_3D_MODE_DLSS);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_DLAA);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_OFF);
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_STARTING);
@@ -5890,6 +5951,8 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_INTERNAL_BUFFER);
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_CLUSTER_AREA_LIGHTS);
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_AREA_LIGHT_ATLAS);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS);
 
 	BIND_ENUM_CONSTANT(DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
 	BIND_ENUM_CONSTANT(DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR);
@@ -5962,6 +6025,9 @@ Viewport::Viewport() {
 	set_positional_shadow_atlas_quadrant_subdiv(3, SHADOW_ATLAS_QUADRANT_SUBDIV_64);
 
 	set_mesh_lod_threshold(mesh_lod_threshold);
+	virtual_geometry_enabled = GLOBAL_GET("rendering/virtual_geometry/enabled");
+	virtual_geometry_error_threshold = GLOBAL_GET("rendering/virtual_geometry/error_threshold");
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold);
 
 	String id = itos(get_instance_id());
 	input_group = "_vp_input" + id;
@@ -5976,6 +6042,7 @@ Viewport::Viewport() {
 	set_scaling_3d_mode((Viewport::Scaling3DMode)(int)GLOBAL_GET("rendering/scaling_3d/mode"));
 	set_scaling_3d_scale(GLOBAL_GET("rendering/scaling_3d/scale"));
 	set_fsr_sharpness((float)GLOBAL_GET("rendering/scaling_3d/fsr_sharpness"));
+	set_dlss_quality((DLSSQuality)(int)GLOBAL_GET("rendering/scaling_3d/dlss_quality"));
 	set_texture_mipmap_bias((float)GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias"));
 	set_anisotropic_filtering_level((Viewport::AnisotropicFiltering)(int)GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"));
 #endif // _3D_DISABLED

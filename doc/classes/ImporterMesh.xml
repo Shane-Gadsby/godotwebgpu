@@ -168,6 +168,12 @@
 				Returns the primitive type of the requested surface (see [method add_surface]).
 			</description>
 		</method>
+		<method name="get_virtual_geometry" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if virtual geometry data is built for this mesh when [method get_mesh] makes the [ArrayMesh].
+			</description>
+		</method>
 		<method name="merge_importer_meshes" qualifiers="static">
 			<return type="ImporterMesh" />
 			<param index="0" name="importer_meshes" type="ImporterMesh[]" />
@@ -207,6 +213,13 @@
 			<param index="1" name="name" type="String" />
 			<description>
 				Sets a name for a given surface.
+			</description>
+		</method>
+		<method name="set_virtual_geometry">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				If [code]true[/code], [method get_mesh] builds virtual geometry data for every static triangle surface, as [method ArrayMesh.generate_virtual_geometry] does. The scene importer sets it from the mesh option [b]Generate > Virtual Geometry[/b].
 			</description>
 		</method>
 	</methods>

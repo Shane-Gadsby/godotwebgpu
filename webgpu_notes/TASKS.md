@@ -3020,6 +3020,150 @@ Next: step 3, HRTF panning (no rays). Open for the user: how a collider gets its
 (its licence ships in every export). Follow-ups: Box3D rays cost 1.7–1.8x Jolt's; profile the threaded contention once
 the C++ tracer exists.
 
+### 2.70 NVIDIA DLSS on native Vulkan: Super Resolution, Ray Reconstruction (design), Frame Generation (work task 106)
+
+Requested by the racing-game session, approved by the user, 2026-12-06. Native Linux, Vulkan, Forward+, RTX 4080 SUPER
+(driver 620.73). Not WebGPU: the web build must keep compiling and baking, and does (nothing here is built without
+`dlss=yes`, and `drivers/webgpu` never sees it).
+
+**Licence, and where the code lives (decision).** The SDK is the NGX SDK in `github.com/NVIDIA/DLSS`, under the
+"NVIDIA RTX SDKs LICENSE" (v. March 14, 2024; the file is `LICENSE.txt` there, mirrored beside the libraries by
+`install_dlss.py`). Clauses the decision rests on:
+- 1c: the SDK may be distributed only "as incorporated in object code format into a software application", and 2a says
+  that application must have "material additional functionality, beyond the included portions of the SDK". So the
+  headers (source) cannot be republished at all, and the libraries only inside an application.
+- 4b: "you may not copy, sell, rent, sublicense, transfer, distribute, modify, or create derivative works of any portion
+  of the SDK" except as the licence says, and not as a stand-alone product. A vendored `thirdparty/nvidia-ngx/` in this
+  public repository would be exactly that.
+- 4e: the SDK may not be used "in any manner that would cause it to become subject to an open source software
+  license", for example one that makes it "redistributable at no charge". A GitHub release of this fork (MIT) with the
+  SDK linked in would have to carry NVIDIA's terms over the whole binary (2c asks terms "at least as protective").
+- Supplement 1: for NVIDIA GPUs only. Supplement 4: tell NVIDIA before the commercial release of an application that
+  uses it (https://developer.nvidia.com/sw-notification). 8.2: the code that calls it is the user's own.
+Consequences: (1) **no NVIDIA file is committed or shipped by the fork, and no GitHub release contains DLSS.** (2) The
+integration code is our own (calls into NGX through its public API, no copied sample code) and lives in this repository:
+`drivers/vulkan/dlss_vulkan.{h,cpp}`, behind `#ifdef DLSS_ENABLED`. (3) `scons dlss=yes` needs the SDK, fetched from
+NVIDIA's own repository by `misc/scripts/install_dlss.py --accept-nvidia-license` into `bin/build_deps/dlss` (same place
+as AccessKit; only what is needed, every file against a pinned SHA-256; it refuses to run without the flag, which is the
+user accepting NVIDIA's licence). A private overlay repository is therefore **not** needed: the fork carries no
+restricted file. (4) Whoever ships a game with DLSS builds an export template with `dlss=yes` themselves, ships
+`libnvidia-ngx-dlss.so.<ver>` (the `rel` one, from `bin/build_deps/dlss/lib/rel`) beside the executable, tells NVIDIA, and
+puts NVIDIA's terms in their EULA (2c). The public engine side is vendor-neutral and exists without the SDK: the
+`Viewport.SCALING_3D_MODE_DLSS` mode, `dlss_quality`, `RenderingServer.is_dlss_supported()` and
+`RenderingDevice.SUPPORTS_DLSS`; with no SDK `is_dlss_supported()` is false and a viewport that asks for DLSS renders
+with FSR 2 (one warning).
+Streamline (`NVIDIAGameWorks/Streamline`, MIT headers) was looked at and is **not** used: it ships Windows binaries only
+(its releases and `external/ngx-sdk/lib` hold `Windows_x86_64` and nothing for Linux), so it cannot reach this platform.
+
+**Frame Generation on Linux Vulkan: available, through NGX directly (not Streamline).** Evidence (a standalone probe
+against the 620.73 driver, not the engine; the `libnvidia-ngx.so` core ships with the driver, the model libraries come
+with the SDK): `NVSDK_NGX_VULKAN_GetFeatureRequirements` answers `FeatureSupported = 0` (supported) with
+`MinHWArchitecture` 0x190 (Ada) for `NVSDK_NGX_Feature_FrameGeneration`; the capability map has
+`FrameGeneration.Available = 1`, `FrameGeneration.FeatureInitResult = 1`, `DLSSG.MultiFrameCountMax = 1` (2x only: the
+4080 SUPER has no multi frame generation, as expected), `SuperSampling.Available = 1`,
+`SuperSamplingDenoising.Available = 1` (Ray Reconstruction); and `NGX_VK_CREATE_DLSSG` and `NGX_VULKAN_CREATE_DLSS_EXT1`
+both return success on a real command buffer that submits and idles cleanly, and two `NGX_VK_EVALUATE_DLSSG` calls on
+real 1920x1080 images (a reset frame, then a normal one) return success and the queue submits and idles with no error.
+That shows the call chain runs on this driver; whether the interpolated image is any good is not judged yet. The SDK's own guide still lists
+Windows 10 as the OS, and puts the presenting on the application (the SDK does not pace: the game presents the
+interpolated frame between two real ones, with consistent spacing). So the plan below is real work, not a switch.
+
+**API (all of it exists in a build without the SDK; only `is_dlss_supported()` changes).**
+- `Viewport.SCALING_3D_MODE_DLSS` (= `RenderingServer.VIEWPORT_SCALING_3D_MODE_DLSS`, value 6, after NEAREST so no
+  existing value moves; also in `rendering/scaling_3d/mode`, whose editor list shows it only in a `dlss=yes` build).
+- `Viewport.dlss_quality` / `RenderingServer.viewport_set_dlss_quality()` and `Viewport.DLSSQuality`
+  (`DLSS_QUALITY_DLAA, _QUALITY, _BALANCED, _PERFORMANCE, _ULTRA_PERFORMANCE`; project setting
+  `rendering/scaling_3d/dlss_quality`). The level fixes the render scale (1, 1/1.5, 1/1.724, 0.5, 1/3, NVIDIA's table),
+  so `scaling_3d_scale` is ignored by DLSS; dynamic 3D resolution still picks the scale when it is on (the context is
+  made at the dynamic maximum, as FSR 2's is).
+- `RenderingServer.is_dlss_supported()`: build has it, Forward+ on Vulkan, the library was found, NGX reports
+  `SuperSampling.Available`. Backed by `RD::SUPPORTS_DLSS` (false on every other driver) through
+  `Utilities::has_os_feature("dlss")`.
+- `Viewport.reset_temporal_history()` / `RenderingServer.viewport_reset_temporal_history()`: the cut. A camera switch (or
+  the first frame) resets by itself, from `RenderSceneDataRD::camera_cut`; a context made new resets too.
+- A viewport that asks for DLSS where it is unsupported renders with FSR 2 at the quality's scale, one warning. If NGX
+  fails at run time the viewport takes FSR 2 from the next frame. 3D MSAA is switched off, as for MetalFX.
+
+**How it is wired.** `RenderForwardClustered` gets `SCALE_DLSS`, which follows MetalFX's path: `MotionVectorsStore` fills
+the velocity buffer for every pixel from depth (FSR 2 derives invalid vectors in its own shader; DLSS needs them
+dense), then dynamic objects draw theirs. The frame's graph gets a driver callback (`RD::driver_callback_add`, the
+same hook MetalFX uses) that records NGX's evaluate into the Vulkan command buffer, with the resources' barriers
+declared (inputs sampled, output storage). Colour is the pre-tonemap `RGBA16F` internal texture, exactly where FSR 2
+takes it, so everything after the upscaler (post stack, custom tonemapper, grading, glow, light shafts, motion blur,
+Panini) sees the DLSS output as it does FSR 2's. The NGX feature is made inside the first callback (it needs a command
+buffer), kept over a reconfigure like FSR 2's context, and released after `vkDeviceWaitIdle`. Instance/device
+extensions come from NGX itself (`NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements`: `VK_NVX_binary_import`,
+`VK_NVX_image_view_handle`, `VK_KHR_push_descriptor`, and buffer device address, which the driver already enables); the
+driver registers them as optional. The DLSS model library is `libnvidia-ngx-dlss.so.<ver>` and is searched in
+`GODOT_DLSS_PATH`, the executable's folder, and its `dlss/` folder; the build copies the `dev` one (on-screen indicator,
+logs) next to every `dlss=yes` binary (`rel` for template_release).
+
+**Inputs, and what was measured** (scratch scene `dlss-test`: textured ground, thin pickets and wires, a passing car, a
+spinning prop; 1280x720, Quality; metric = PSNR/MAE against a 2x supersampled reference, plus a frame-to-frame error
+flicker; the camera path is a function of the frame index so every mode renders the same frames):
+- **Jitter**: Godot's `taa_jitter` is NDC over the viewport, so pixels = `taa_jitter * render_size / 2` (inside +-0.5),
+  y down like the motion vectors. Flipping x, y or both was worse in every case (static scene 27.25 dB as is; 25.5, 24.9,
+  24.0 flipped).
+- **Motion vectors**: the velocity buffer holds previous minus current in UV; scale `(render_w, render_h)` positive gives
+  DLSS's pixels. A negated scale is worse. The store builds them from the *unjittered* cameras, so
+  `NVSDK_NGX_DLSS_Feature_Flags_MVJittered` must be **off**: with it on a static frame is visibly soft (25.1 dB, error
+  flicker 0.0167) and with it off it is as clean as FSR 2 (27.25 dB, flicker 0.0008, FSR 2's is 0.0012).
+- **Depth**: reversed Z, `DepthInverted`. **Exposure**: `AutoExposure` (the model estimates it), not the tonemapper's
+  value: the game's custom tonemapper, grading and local exposure make a single exposure number unknowable in the
+  renderer, and the colour is linear pre-exposure radiance. A true 1x1 exposure texture is a follow-up (below).
+- **Mip bias**: `log2(scale) - 1 + 0.001` for DLSS (NVIDIA's rule), added on top of the viewport's own bias.
+- **Reset**: first frame / new context / camera change / `reset_temporal_history()`.
+
+**Results (2026-12-06, after merging webgpu-4.8).** Against the 2x supersampled reference in the scratch scene (Quality,
+1280x720, 60 frames each): static camera FSR 2 32.8 dB / DLSS 27.3 dB / DLAA 27.6 dB, mean absolute error 0.0093 / 0.0093 /
+0.0070, error flicker 0.0011 / 0.0007 / 0.0005; 8 m/s 29.7 / 25.5 / 25.8 dB; 150 m/s 28.0 / 24.7 / 25.5 dB with error flicker
+0.0233 / 0.0219 / 0.0165. So on this scene DLSS is steadier than FSR 2 but scores lower on PSNR, i.e. it resolves the
+fine ground grid softer (worth a look at a texture-bias or sharpening setting, not done). In the racing game (full post
+stack, 1100 km/h) the difference is the other way and large: FSR 2 Quality smears the roadside and ghosts the craft and
+its trails, DLSS Quality and DLAA stay as clean as native TAA (stills and a 15 s video went to the user as look hand-offs
+`dlss-vs-fsr-2-at-1100-km-h-in-the-racing-game-gh`, `dlss-vs-fsr-2-vs-taa-over-time-the-first-15-s-of`,
+`dlss-quality-levels-on-thin-detail-scratch-fly-o`; the AI craft differ a little between runs, so judge the smear).
+GPU time was not measured cleanly: the GPU was shared with other workers (the same shot varied 7 to 49 ms); the lowest of
+four samples per mode in the racing scene was TAA 9.3 ms, FSR 2 7.1, DLSS Quality 9.2, Performance 8.9, DLAA 9.1, which
+says only that DLSS costs about what native TAA does there. A runtime mix of mode, quality, scale and window size changes
+every 20 frames, and a camera cut with `reset_temporal_history()`, run clean. A `dlss=no` build (dev_mode, werror) and a
+`dlss=yes webgpu=yes` build (dev_mode, werror) both compile; the former reports `is_dlss_supported() == false` and falls back.
+
+**Still open on Super Resolution.** A true exposure texture (the tonemapper's multiplier, auto exposure included) for
+presets J/K; HDR output (the display path is untouched); XR (a viewport with more than one view falls back to FSR 2, so nothing is lost, but there is no stereo DLSS); Windows (`dlss_sdk_path` and the
+Windows libs are not wired, Linux x86_64 only); `NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_*` choice (default presets
+now); an export plugin that ships `libnvidia-ngx-dlss.so` with a game (today: copy it by hand).
+
+**Ray Reconstruction: design, not built (waits for task 107's branch).** NGX offers it here
+(`SuperSamplingDenoising.Available = 1`; the driver ships `libnvidia-ngx-builtin-dlssd.so`; the SDK's
+`libnvidia-ngx-dlssd.so` is fetched by `install_dlss.py --with-rr`). RR replaces the SR evaluation in the same slot
+(same render sizes, no dynamic resolution) and wants, at render resolution: the noisy ray-traced colour, diffuse albedo,
+specular albedo, normals (+ roughness, packed in alpha or separate), motion vectors, depth, and specular motion
+vectors (or specular hit distance plus two matrices). Godot's Forward+ has none of the guide buffers today: they would
+come from extra attachments of the colour pass (albedo and specular albedo from the material, normal+roughness already
+exists for SSR/SSAO in `PASS_MODE_DEPTH_NORMAL_ROUGHNESS`; the specular albedo is the split-sum environment BRDF term),
+sky pixels cleared to the guide's defaults (albedo 0.5, specular 0, normal 0, roughness 0). What RR denoises is whatever
+task 107 leaves noisy in the colour buffer: hybrid RT shadows/AO are separate buffers, so only a noisy RT reflection or
+GI term in the colour feeds RR; SR stays the right tool for the rest. Plumbing to add after that merge:
+`Viewport.dlss_ray_reconstruction` (bool, only with `dlss_quality` and the RT feature on), `DLSSVulkan::EvalParams`
+gaining the guide RIDs, a second NGX feature (`NVSDK_NGX_VULKAN_CreateFeature` with `NVSDK_NGX_Feature_RayReconstruction`,
+`nvsdk_ngx_helpers_dlssd_vk.h`), and a guide-buffer pass that exists only while it is on.
+
+**Frame Generation: plan (feasible, not built).** Because the SDK does not pace, the work is in the presenting, not in
+NGX (feature create/evaluate are two helper calls, `NGX_VK_CREATE_DLSSG` / `NGX_VK_EVALUATE_DLSSG`, 2x only on this
+GPU). Needed, in order: (1) a second `DLSSVulkan` context for the `FrameGeneration` feature, created at the display
+size with the swapchain's native format; (2) the inputs: the final colour *with* the UI (backbuffer) as it would be
+presented, the hudless colour (the frame after post, before the 2D canvas), depth and motion vectors (the same
+resources SR used; the guide says to halve a motion-blur effect for 2x), camera matrices without jitter and the reset
+flag; (3) an interpolated-frame image plus a ring of "real frame" copies, so frame N-1 is still there when N is done;
+(4) a presenting change in the Vulkan driver: after a frame is rendered, present the previous real frame, then the
+interpolated one half a frame time later, then hold the new real one for the next round (one rendered frame of extra
+latency, which Reflex-style markers would hide; `VK_NV_low_latency2` is worth checking on this driver); (5) frame
+pacing from `VK_KHR_present_wait` / `present_id` or the timing the loop already has, because `vkQueuePresent` returns
+at queue time; (6) a game-facing switch `Viewport.dlss_frame_generation` plus `is_dlss_frame_generation_supported()`,
+and the frame-rate figures `Engine.get_frames_per_second()` and `OS` frame time have to say what they count. UI that
+is drawn at the display rate should go through `pUI`/`pHudless` when available. Effort: about 1-2 weeks, mostly (3)-(5);
+(4) touches `RenderingDevice::swap_buffers` and the swapchain code, so it is the part to do on its own branch.
 ### 2.71 Hardware ray tracing on native Vulkan: shadows, ambient occlusion, reflections, global illumination `IN PROGRESS` *(request from the racing game, approved by the user; board task 107)*
 
 Native Vulkan, Forward+, `VK_KHR_ray_query` (the RTX 4080 SUPER here). Nothing here runs on the web: the web build compiles
@@ -3103,6 +3247,173 @@ ultra the nearest.
 4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
 5. A mesh surface edited in place (`surface_update_vertex_region`) keeps its old BLAS; the key is the vertex buffer.
 6. XR (multiview) is skipped with a warning.
+
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 1 DONE 2026-12-06` *(user request, lowest priority of three; work task 108)*
+
+Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
+per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
+Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only when the driver reports
+`SUPPORTS_VIRTUAL_GEOMETRY`, which only the Vulkan driver does; the shader is not in `wgsl_precompile.py`'s list).
+
+**Design (phase 1, as built).**
+
+- **The data is a cluster DAG, stored beside the surface.** At import, the surface's triangles are cut into clusters of
+  up to 128 triangles (`meshopt_buildMeshlets`). Then, level by level, the clusters are grouped four at a time
+  (`meshopt_partitionClusters`), each group is merged, simplified to half (`meshopt_simplifyWithAttributes`, vertices
+  shared with other groups locked so the groups' borders never move, which is what keeps the cut crack-free) and cut into
+  new clusters, until one is left. Every cluster keeps: its own bounding sphere (frustum and occlusion tests), the
+  **LOD sphere and error** of the group that made it (`self`) and of the group that consumed it (`parent`), both
+  monotonic up the DAG, plus its triangle range. A cluster is drawn when its projected `self` error is under the
+  threshold and its `parent`'s is not, so every cluster of a group decides the same way and the drawn set is always a
+  consistent cut. Simplification only ever picks existing vertices, so **every level indexes the surface's own vertex
+  buffer**: nothing is duplicated except an index buffer (32-bit, all levels, all clusters) and a 64-byte record per
+  cluster. Format: `servers/rendering/virtual_geometry_data.h` (a header, the cluster array, the index array, in one
+  `PackedByteArray`, stored in the surface under `virtual_geometry`, so it survives save/load and import like LODs do).
+- **Where it is built.** `modules/meshoptimizer/virtual_geometry_builder.cpp` (the module that already links the
+  library; the vendored meshoptimizer is 1.3 and has everything needed, so no update). Entry points: the scene
+  import option **Generate > Virtual Geometry** on a mesh (per mesh, default off, in Advanced Import), and
+  `ArrayMesh.generate_virtual_geometry()` for scripts and procedural meshes. Only static triangle surfaces are
+  eligible (no skin, no blend shapes, no custom primitive types).
+- **Where it draws.** A separate path in new files (`servers/rendering/renderer_rd/virtual_geometry/`,
+  `shaders/virtual_geometry/`). The surface stays in the scene as an ordinary element of the opaque render list, so its
+  material, shader variants, lighting and the depth prepass all work unchanged. `RenderForwardClustered` makes three
+  small edits: before the depth prepass it asks `VirtualGeometryRD` to cull the opaque list's VG elements; the render
+  list parameters carry the result; and in the draw loop a VG element binds the cluster index buffer and issues
+  `draw_list_draw_indexed_indirect_count` (new in `RenderingDevice`, with a graph instruction, behind
+  `SUPPORTS_DRAW_INDIRECT_COUNT`, which Vulkan answers from `VK_KHR_draw_indirect_count`) instead of its normal draw.
+  The scene shader isn't touched. The element's instance-data index reaches it the way it does for any element: in the
+  push constant on Vulkan (the `firstInstance` trick is WebGPU-only, see trap 2.72-a), in each command's `firstInstance`
+  where that path is on. VG elements are never batched with their neighbors (`cant_repeat`), as each is culled
+  on its own.
+- **Culling.** One compute pass per VG surface, over every (element x cluster) pair, no tree walk (phase 1 pays for
+  the whole DAG per instance; a cluster BVH is the next step for very large DAGs). Per pair: the LOD test above (a
+  pixel error from the instance scale, the camera distance to the LOD sphere and the projection; orthographic uses a
+  fixed pixels-per-unit), a frustum test on the cluster sphere, and a hierarchical-Z test against the **previous
+  frame's depth**: at the start of the frame the depth buffer still holds the last frame's depth, so a compute pass
+  turns it into a power-of-two min-reduced pyramid (R32F, one per viewport, a named texture of its render buffers) and
+  the cull projects each cluster's bounding box through last frame's matrices into it. It is skipped (no test, so
+  never wrong) on the first frame, after a resize, with MSAA, in multiview, or when the viewport did not render
+  last frame. Fast motion can therefore pop a cluster in a frame late; the test is conservative otherwise (identical
+  pixels with and without it on a static camera, 0.04% RMSE while the camera sweeps).
+  Survivors append an indexed-indirect command to the element's own region of one shared buffer
+  (`atomicAdd` on that element's count); the draw reads the count from the count buffer. The region size is a
+  per-element cap (project setting, default 4096 clusters) because an indirect draw's offset must be known on the CPU.
+- **API.** `Viewport.virtual_geometry_enabled`, `Viewport.virtual_geometry_error_threshold` (pixels, default 1;
+  larger is coarser and faster), `RenderingServer.viewport_set_virtual_geometry()`,
+  `RenderingServer.is_virtual_geometry_supported()`, `RenderingServer.mesh_surface_set/get_virtual_geometry()`,
+  `ArrayMesh.generate_virtual_geometry()` / `clear_virtual_geometry()` / `surface_has_virtual_geometry()` /
+  `surface_get_virtual_geometry_info()`, `ImporterMesh.set/get_virtual_geometry()`, the scene import option
+  **Generate > Virtual Geometry** (per mesh, default off), two `Viewport.DebugDraw` values
+  (`DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS`, `_LEVELS`, also in the editor's 3D viewport Display menu), project settings
+  `rendering/virtual_geometry/enabled`, `error_threshold`, `max_clusters_per_instance`.
+- **Shadows, skinned meshes, transparency (phase 1).** Anything not in the camera's opaque list draws the normal full
+  mesh: shadow maps, transparent and alpha-blended surfaces, skinned or blend-shaped meshes (not built), multimesh and
+  particles. A VG surface therefore costs its full triangle count in shadow maps until phase 2 (the same cull pass, run
+  once per shadow view with the light's matrices and no HZB). Motion vectors for TAA/FSR 2 work as the element is an
+  ordinary one (previous transform is in the instance data).
+- **Debug views.** Cluster colour and LOD-level colour, through a small dedicated pipeline: in the debug modes the
+  opaque passes skip VG elements, the cull writes each cluster's index as the draw's `firstInstance`, and one extra
+  draw list on the colour-only framebuffer (the pattern the VoxelGI debug view uses) draws them flat-shaded.
+- **Keeping WebGPU out.** The `VirtualGeometryRD` object, its three shaders and its pipelines exist only when the
+  device answers `SUPPORTS_DRAW_INDIRECT_COUNT` (never on WebGPU); the shaders carry the new bake requirement
+  `GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT`, which the export baker marks unmet for a target without it, so a web export
+  from a Vulkan editor does not bake them; they are not in `wgsl_precompile.py`'s list either. A mesh carrying VG data
+  loaded on the web draws normally (the data just rides along in the surface; leave the import option off for web-only
+  projects).
+- **Later phases (written down, not built).** Phase 2: shadow culling; cluster BVH so culling is O(visible). Phase 3:
+  streaming: pages of clusters (a group and its parents together) loaded on demand by a feedback buffer of requested
+  pages, with the coarsest levels resident, so a mesh needs only its screen-visible detail in VRAM; the index data
+  moves to 8-bit meshlet-local triangles plus a vertex table, which also shrinks the blob about 3x. Phase 4: a compute
+  software rasteriser for clusters whose triangles are under about 8 pixels, writing a visibility buffer, because a
+  hardware raster is wasteful on pixel-sized triangles.
+
+**Status 2026-12-06 (phase 1, native Vulkan, RTX 4080 SUPER).**
+
+Built and working: the builder (`modules/meshoptimizer/virtual_geometry_builder.cpp`, meshoptimizer 1.3 as vendored:
+`meshopt_buildMeshlets`, `meshopt_partitionClusters`, `meshopt_simplifyWithAttributes` with locked group borders; a
+361,000-triangle surface takes 1.3 s and becomes 9,735 clusters over 13 levels, 9.3 MB), the data in the surface (saves,
+loads and imports like LODs; import option and `ArrayMesh.generate_virtual_geometry()` both tested), the GPU cull and
+the indirect draw through the ordinary material and lighting path, the previous-frame depth pyramid culling, both debug
+views, the viewport API and the class reference. Files: `servers/rendering/virtual_geometry_data.h`,
+`modules/meshoptimizer/virtual_geometry_builder.*`, `servers/rendering/renderer_rd/virtual_geometry/`,
+`servers/rendering/renderer_rd/shaders/virtual_geometry/` (`_cull`, `_hzb`, `_debug`), and small edits in
+`render_forward_clustered.*`, `mesh_storage.*`, `rendering_device.*`/`_graph.*`, `rendering_device_driver_vulkan.*`,
+`viewport.*`, `renderer_viewport.*`, `importer_mesh.*`, `resource_importer_scene.cpp`.
+
+Scratch project (rocks of 361,000 triangles, 1280x720, forward+, one directional light, no shadows, best of three
+because the GPU was shared; GPU ms is the viewport's measured render time, which includes the cull and pyramid
+passes; frame time is not quoted as the hidden Xvfb display caps presentation at about 20 ms):
+
+| Grid | Instances | Triangles, normal path | Triangles drawn, VG | GPU ms, normal | GPU ms, VG |
+|---|---|---|---|---|---|
+| 10 x 10 | 100 | 36.1 M | 1.43 M | 3.76 | 0.71 |
+| 20 x 20 | 380 in view | 137.3 M | 3.59 M | 16.6 | 1.67 |
+| 30 x 30 | 817 in view | 295.1 M | 5.97 M | 27.7 | 5.96 |
+| 20 x 20, shadows on | 380 in view | 137.3 M + shadow maps | 3.59 M + the full mesh in the shadow maps | 26.3 | 15.4 |
+
+(The "triangles drawn" column for VG is the GPU's own count of what the cull chose, read back with `GODOT_VG_STATS=1`;
+the engine's `RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME` still reports the normal path's number for these surfaces, as
+the CPU cannot know the cut.) Picture check: the same frame with the occlusion test off and on is identical (RMSE 0);
+virtual geometry at 1 pixel against the normal path differs by about 2 to 4% RMSE, fine shading noise spread over the
+rocks, no silhouette change; at 24 pixels (very coarse) there are no cracks between clusters of different detail.
+The look hand-off `vg-look-1` has stills and clips of each variant.
+
+Known limits of phase 1 (each is a deliberate cut, listed so the next phase starts from them):
+- **Shadow maps draw the full mesh.** With shadows on, a VG mesh costs what it does today in the shadow passes (the 15.4
+  ms above is mostly that). Phase 2: run the same cull once per shadow view (the light's matrices, the shadow map's texels
+  as the pixel size, no pyramid).
+- Transparent, alpha-blended, skinned and blend-shaped surfaces, MultiMesh, particles, the motion-vector list (TAA/FSR 2
+  scenes put moving surfaces there), XR and reflection probes draw the full mesh.
+- The cull tests every cluster of the DAG for every instance (no BVH): fine to a few thousand clusters times a few hundred
+  instances, wasteful beyond. The draw's buffer region is a fixed `max_clusters_per_instance` (default 4096) per
+  instance, so a huge mesh seen very closely at a tiny threshold can lose clusters (holes): raise the setting.
+- The index data is 32-bit global indices for every level (about 2x the source indices, 20 bytes a draw command): phase 3
+  compresses it. No streaming yet: the whole DAG is resident.
+- Occlusion is against last frame's depth, no second pass to repair what it culled wrongly, so disocclusion can lag a
+  frame. No cone (backface cluster) culling yet; the cluster cones are not stored.
+- Precision: single-precision scenes only (`precision=double` is not handled), and LOD error ignores vertex shader
+  displacement (wind, displacement maps) and non-uniform scale beyond its largest axis.
+Tested by `webgpu_tests/virtual_geometry/run.sh` (the importer path, then three renders of the rock field: normal, virtual
+geometry, virtual geometry with the occlusion test off; all pass on the 4080 under Xvfb) and by a `dev_mode=yes` native
+editor build (`warnings=extra werror=yes`, clean) on 2026-12-06.
+
+- The bake-key and web templates were not rebuilt for this change (the shader baker only gained the one requirement
+  bit); run `webgpu_tests/bake_key/run.sh` and a web template build before merging to `webgpu-4.8`.
+
+**Traps found in 2.72 (numbered inside the section; the coordinator renumbers on merge).**
+
+- **Trap 2.72-a: Vulkan does not use the firstInstance path.** `API_TRAIT_FIRST_INSTANCE_INDEX` is 0 in the base
+  driver and only the WebGPU driver sets it, so on Vulkan the scene shader gets its instance index from the push constant,
+  and an indirect command that puts it in `firstInstance` draws the wrong instance data. The cull writes `firstInstance`
+  only when the path is on (and the cluster's index in the debug view, which needs `drawIndirectFirstInstance`, enabled
+  on the device already). Found by "virtual geometry supported: false" after gating on the trait.
+- **Trap 2.72-b: a default sampler has no mips.** `sampler_rd_get_default(NEAREST, ...)` has `maxLod` 0, so
+  `textureLod(hzb, uv, 4.0)` quietly reads level 0, the four-corner depth test sees only the corners of a box, and
+  visible clusters are culled as occluded (rock silhouettes lost chunks, and stayed lost, because the hole then shows
+  nothing nearer). Use `CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS`. Check a culling change by comparing the frame
+  with the test off and on: they must be identical on a static camera.
+- **Trap 2.72-c: a depth pyramid of a non-power-of-two size drifts.** Halving and rounding 1280x720 down to 1x1 makes a
+  texel of a high mip cover a different part of the screen than a normalized coordinate says, so a lookup is not
+  conservative. The pyramid is sized to powers of two and mip 0 takes the farthest depth of every depth texel it touches.
+- **Trap 2.72-d: measuring on a shared GPU.** Other work on the machine made one run of a pair ten times slower than the
+  next (GPU 126 ms against 16 ms for the same frame). Quote best of several runs, GPU time rather than frame time, and look
+  at `nvidia-smi` first. Frame time on the hidden Xvfb display is about 20 ms whatever the scene.
+- **Trap 2.72-e: `has_environment()` counts an empty variable.** `GODOT_VG_NO_HZB=` with nothing after the `=` still turns
+  the pyramid off, so an A/B loop over `1 ""` ran two identical arms.
+
+
+### 2.73 AAA gap list for native Vulkan Forward+ `OPEN` *(agreed with the user 2026-12-06; board tasks 109-122, tag `aaa`)*
+
+What a visually spectacular racer that runs well still needs from the engine, in the agreed order (the board tasks
+hold the briefs). The racing game (`ar-wing-racing`, 100-250 m/s) is the proving ground. Each item starts by confirming
+the gap in the 4.8 tree and checking upstream, then gets its own §2 section with the design.
+
+1. Hitch-free world streaming: sections and texture mips (109). 2. Shader and pipeline stutter: the baker removes the
+GLSL compile, not the driver's pipeline compile; 4.4's ubershaders may already hide that, so measure first (110).
+3. GPU-driven culling and indirect draws for all meshes (111). 4. Physically based atmosphere with aerial perspective
+(112). 5. Ocean and water (113). 6. A deeper GPU VFX system (114). 7. Low latency and frame pacing, NVIDIA Reflex (115).
+8. Volumetric clouds (116). 9. Terrain and foliage at scale (117). 10. Async compute (118). 11. FSR 3 and XeSS (119).
+12. Weather and wet surfaces (120). 13. Long-distance shadows (121). 14. HDR output on Linux (122).
 
 ## 3. Traps and lessons: read before debugging
 
@@ -3966,6 +4277,24 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   nothing (default is the macOS editor); an editor without `webgpu=yes` bakes nothing; a commit after the build mismatches the
   baked cache. Check `baked > 0` and the template/editor version before trusting a number.
 
+- **Trap 2.70-a (DLSS, 2026-12-06): a new temporal upscaler mode must also be added to `use_upscaled_texture` in
+  `RendererSceneRenderRD::_render_buffers_post_process_and_tonemap()`.** Without it the upscaler runs, the post stack reads the
+  low-resolution internal texture and the result is a bilinear-looking image that does not change at all when you change
+  the upscaler's parameters (identical bytes across jitter and motion-vector experiments; it cost an hour of "NGX
+  ignores my inputs"). When a parameter sweep gives identical frames, check the frame is the upscaler's output first.
+- **Trap 2.70-b: `MotionVectorsStore` was only created under `METAL_MFXTEMPORAL_ENABLED`.** Dense motion vectors for any
+  other vendor upscaler need it created too (null pointer inside `process()` otherwise, a crash on the first DLSS frame).
+- **Trap 2.70-c: `MVJittered` is off.** The vectors come from unjittered cameras; flagging them as jittered makes a static
+  frame soft. Test a parameter by rendering a static camera and a slow one against a 2x supersampled reference, not by
+  eye at speed, where every wrong setting looks like "ghosting".
+- **Trap 2.70-d: link the NGX static library through `LIBPATH` + `LIBS`, not `LINKFLAGS`.** Godot puts LINKFLAGS before
+  the objects, and a static archive listed before them resolves nothing (hundreds of `undefined reference` to
+  `NVSDK_NGX_*` that look like a missing library).
+- **Trap 2.70-e: workers share one scratchpad.** Name build logs and scratch outputs for the task (`dlss-build-A.log`), not
+  `build1.log`: another worker's `>` truncated mine and I read its compile errors as mine for twenty minutes.
+- **Trap 2.70-f: the `dev` NGX library prints and draws debugging aids; ship `rel`.** The build copies `dev` next to
+  `dev_build` binaries and `rel` next to `template_release`; the hotkeys and the on-screen indicator
+  (`__NGX_SHOW_INDICATOR=1`) exist only in `dev`.
 - **Trap 2.71-a: `rayQueryEXT` is undeclared under `#version 450`.** glslang only declares the ray query types from
   `#version 460`, whatever `#extension GL_EXT_ray_query : require` says, so a ray query compute shader starts
   `#version 460`. The error ("'rayQueryEXT' : undeclared identifier") reads like a missing extension. spirv-reflect also

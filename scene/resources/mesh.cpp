@@ -35,6 +35,7 @@
 #include "core/templates/pair.h"
 #include "scene/resources/surface_tool.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/virtual_geometry_data.h"
 
 #ifndef PHYSICS_3D_DISABLED
 #include "scene/resources/3d/concave_polygon_shape_3d.h"
@@ -1586,6 +1587,10 @@ Array ArrayMesh::_get_surfaces() const {
 			data["blend_shapes"] = surface.blend_shape_data;
 		}
 
+		if (surface.virtual_geometry.size()) {
+			data["virtual_geometry"] = surface.virtual_geometry;
+		}
+
 		if (surfaces[i].material.is_valid()) {
 			data["material"] = surfaces[i].material;
 		}
@@ -1658,6 +1663,10 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 				lod.index_data = lods[j + 1];
 				surface.lods.push_back(lod);
 			}
+		}
+
+		if (d.has("virtual_geometry")) {
+			surface.virtual_geometry = d["virtual_geometry"];
 		}
 
 		if (d.has("bone_aabbs")) {
@@ -2044,6 +2053,80 @@ AABB ArrayMesh::get_aabb() const {
 	return aabb;
 }
 
+ArrayMesh::BuildVirtualGeometryFunc ArrayMesh::build_virtual_geometry_func = nullptr;
+
+Vector<uint8_t> ArrayMesh::build_virtual_geometry_from_arrays(const Array &p_arrays) {
+	ERR_FAIL_NULL_V_MSG(build_virtual_geometry_func, Vector<uint8_t>(), "Virtual geometry cannot be built: the meshoptimizer module is not available.");
+	ERR_FAIL_COND_V(p_arrays.size() != ARRAY_MAX, Vector<uint8_t>());
+
+	Vector<Vector3> positions = p_arrays[ARRAY_VERTEX];
+	Vector<Vector3> normals = p_arrays[ARRAY_NORMAL];
+	Vector<Vector2> uvs = p_arrays[ARRAY_TEX_UV];
+	Vector<int32_t> indices = p_arrays[ARRAY_INDEX];
+	ERR_FAIL_COND_V(positions.is_empty(), Vector<uint8_t>());
+
+	if (indices.is_empty()) {
+		indices.resize(positions.size());
+		for (int i = 0; i < positions.size(); i++) {
+			indices.write[i] = i;
+		}
+	}
+	if (indices.size() % 3 != 0) {
+		return Vector<uint8_t>();
+	}
+	return build_virtual_geometry_func(positions.ptr(), positions.size(), normals.size() == positions.size() ? normals.ptr() : nullptr, uvs.size() == positions.size() ? uvs.ptr() : nullptr, (const uint32_t *)indices.ptr(), indices.size());
+}
+
+Error ArrayMesh::generate_virtual_geometry() {
+	ERR_FAIL_NULL_V_MSG(build_virtual_geometry_func, ERR_UNAVAILABLE, "Virtual geometry cannot be built: the meshoptimizer module is not available.");
+	if (mesh.is_null()) {
+		return ERR_UNCONFIGURED;
+	}
+	for (int i = 0; i < surfaces.size(); i++) {
+		// Static triangle surfaces only: skinned and blend-shaped meshes change shape, and the cluster DAG cannot follow.
+		const uint64_t format = surfaces[i].format;
+		if (surfaces[i].primitive != PRIMITIVE_TRIANGLES || (format & (ARRAY_FORMAT_BONES | ARRAY_FORMAT_WEIGHTS)) || blend_shapes.size() > 0 || surfaces[i].is_2d) {
+			continue;
+		}
+		Vector<uint8_t> data = build_virtual_geometry_from_arrays(surface_get_arrays(i));
+		RS::get_singleton()->mesh_surface_set_virtual_geometry(mesh, i, data);
+	}
+	emit_changed();
+	return OK;
+}
+
+void ArrayMesh::clear_virtual_geometry() {
+	if (mesh.is_null()) {
+		return;
+	}
+	for (int i = 0; i < surfaces.size(); i++) {
+		RS::get_singleton()->mesh_surface_set_virtual_geometry(mesh, i, Vector<uint8_t>());
+	}
+	emit_changed();
+}
+
+bool ArrayMesh::surface_has_virtual_geometry(int p_surface) const {
+	ERR_FAIL_INDEX_V(p_surface, surfaces.size(), false);
+	return RS::get_singleton()->mesh_surface_get_virtual_geometry(mesh, p_surface).size() > 0;
+}
+
+Dictionary ArrayMesh::surface_get_virtual_geometry_info(int p_surface) const {
+	ERR_FAIL_INDEX_V(p_surface, surfaces.size(), Dictionary());
+	Vector<uint8_t> data = RS::get_singleton()->mesh_surface_get_virtual_geometry(mesh, p_surface);
+	VirtualGeometry::View view;
+	Dictionary d;
+	if (!VirtualGeometry::parse(data, view)) {
+		return d;
+	}
+	d["cluster_count"] = (int64_t)view.header.cluster_count;
+	d["leaf_cluster_count"] = (int64_t)view.header.leaf_cluster_count;
+	d["level_count"] = (int64_t)view.header.level_count;
+	d["source_triangle_count"] = (int64_t)view.header.source_triangle_count;
+	d["stored_triangle_count"] = (int64_t)(view.header.index_count / 3);
+	d["size_in_bytes"] = (int64_t)data.size();
+	return d;
+}
+
 void ArrayMesh::clear_surfaces() {
 	if (!mesh.is_valid()) {
 		return;
@@ -2328,6 +2411,10 @@ void ArrayMesh::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("add_surface_from_arrays", "primitive", "arrays", "blend_shapes", "lods", "flags"), &ArrayMesh::add_surface_from_arrays, DEFVAL(Array()), DEFVAL(Dictionary()), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("clear_surfaces"), &ArrayMesh::clear_surfaces);
+	ClassDB::bind_method(D_METHOD("generate_virtual_geometry"), &ArrayMesh::generate_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("clear_virtual_geometry"), &ArrayMesh::clear_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("surface_has_virtual_geometry", "surf_idx"), &ArrayMesh::surface_has_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("surface_get_virtual_geometry_info", "surf_idx"), &ArrayMesh::surface_get_virtual_geometry_info);
 	ClassDB::bind_method(D_METHOD("surface_remove", "surf_idx"), &ArrayMesh::surface_remove);
 	ClassDB::bind_method(D_METHOD("surface_update_vertex_region", "surf_idx", "offset", "data"), &ArrayMesh::surface_update_vertex_region);
 	ClassDB::bind_method(D_METHOD("surface_update_attribute_region", "surf_idx", "offset", "data"), &ArrayMesh::surface_update_attribute_region);
