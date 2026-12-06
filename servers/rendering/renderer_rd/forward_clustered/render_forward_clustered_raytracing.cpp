@@ -440,6 +440,8 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 	params.alpha = rt.scene->get_alpha();
 	params.projection = p_render_data->scene_data->view_projection[0];
 	params.prev_projection = p_render_data->scene_data->prev_view_projection[0];
+	params.jitter = p_render_data->scene_data->taa_jitter;
+	params.prev_jitter = p_render_data->scene_data->prev_taa_jitter;
 	params.camera_transform = p_render_data->scene_data->cam_transform;
 	params.prev_camera_transform = p_render_data->scene_data->prev_cam_transform;
 	params.size = rb->get_internal_size();
