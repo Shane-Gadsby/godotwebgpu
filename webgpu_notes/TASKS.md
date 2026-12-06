@@ -4102,6 +4102,123 @@ plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
 
+### 2.78 Low latency: NVIDIA Reflex and a vendor-neutral limiter on native Vulkan `BUILT 2026-12-07; no gain measurable on the one test setup` *(AAA list item 7, board task 115)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here is built for the web: `drivers/webgpu`
+never sees it, and `RenderingDevice` answers "not supported" on every driver but Vulkan.
+
+**Facts, with where they came from.**
+- **Reflex on Linux Vulkan is `VK_NV_low_latency2`, and the installed driver has it.** `vulkaninfo` lists
+  `VK_NV_low_latency2` revision 3 (and `VK_NV_low_latency` revision 2) on 620.73.04. The extension is in the Khronos
+  registry (https://registry.khronos.org/vulkan/specs/latest/man/html/VK_NV_low_latency2.html), so its types are already in
+  `thirdparty/vulkan` and volk; **no NVIDIA SDK is needed and nothing proprietary comes into the tree**: no fetch script, no
+  build flag, no overlay. It needs `VK_KHR_present_id` (feature `presentId`) and a timeline semaphore (Vulkan 1.2 core).
+- **The Reflex SDK (`NvLowLatencyVk`) and Streamline are not usable here, and not needed.** Research through Antigravity
+  (not checked by me against the repositories): `NvLowLatencyVk` is a Windows DLL under the NVIDIA RTX SDK licence
+  (https://github.com/NVIDIA-RTX/REFLEX), so it could not be bundled in an open-source engine anyway; Streamline is Windows
+  only; on Linux native apps call the Vulkan extension directly, which is what DXVK-NVAPI and vkd3d-proton do under Proton.
+  The same research says driver 615.71.09 fixed `VK_NV_low_latency2` on Wayland swap chains; 620.73 is newer.
+- **The shape of the API** (read from the registry text and the headers, confirmed by running it): the swap chain is
+  created with `VkSwapchainLatencyCreateInfoNV{latencyModeEnable}` in its `pNext`; `vkSetLatencySleepModeNV` turns the
+  mode (and Boost, and a minimum interval) on; `vkLatencySleepNV` **returns at once** and signals a timeline semaphore when
+  input should be sampled, so the app waits on it with `vkWaitSemaphores`; `vkSetLatencyMarkerNV` stamps simulation,
+  render submit, present and input sample against a present id; `VkLatencySubmissionPresentIdNV` on the submit and
+  `VkPresentIdKHR` on the present tie the GPU work to that id; `vkGetLatencyTimingsNV` hands back the stamps.
+- **Frame generation and Reflex.** NVIDIA's DLSS-FG programming guide (`DLSS-FG Programming Guide.pdf`, in the SDK
+  `doc/` folder `install_dlss.py` fetches) says the real frame is held back to make room for the generated one, which adds
+  latency, and that "DLSS-FG works with NVIDIA Reflex" to keep the game responsive. **The NGX API itself takes no latency
+  markers**: no header in `include/` mentions Reflex, latency or present ids. So FG needs nothing from Reflex to run; Reflex
+  is the app's way to claw the delay back. Our FG presenter is the app, so it carries the frame's present id and the present
+  markers on the real frame's present (on its own thread); the generated frame is presented without an id.
+
+**API (all of it exists on every driver; only the answers change).**
+- `RenderingServer.set_low_latency_mode(mode)`, `get_low_latency_mode()`, enum `LowLatencyMode`: `LOW_LATENCY_DISABLED`,
+  `LOW_LATENCY_ON`, `LOW_LATENCY_ON_BOOST`. Project setting `rendering/low_latency/mode` (default off).
+- `RenderingServer.is_low_latency_supported()` (a rendering device is there, so at least the limiter works),
+  `is_reflex_supported()` (`VK_NV_low_latency2` is), `get_low_latency_backend()`, enum `LowLatencyBackend`:
+  `LOW_LATENCY_BACKEND_NONE`, `_LIMITER`, `_NVIDIA_REFLEX`.
+- `RenderingServer.get_low_latency_statistics()`: the last 240 frames' interval, its standard deviation and maximum, CPU
+  work, time blocked, time slept, frame start to present; with Reflex also the driver's `reflex_*` stamps.
+- Project setting `rendering/low_latency/use_vendor_path` (default true): false keeps the limiter on NVIDIA, to compare.
+- Global, not per viewport: the sleep belongs to a swap chain, so it applies to the main window.
+
+**Where the code is.** `servers/rendering/rendering_low_latency.{h,cpp}` (`RenderingLowLatency`, owned by
+`RenderingServer`), called from `Main::iteration()`: `frame_begin()` first (input sample and simulation-start markers),
+`simulation_end()`, `render_submit_begin()/end()` around the draw, then `work_end()` and `frame_wait()` after
+`OS::add_frame_delay()`, i.e. right before the next frame's input is polled. `RenderingDevice::screen_low_latency_*` and
+`take_blocked_usec()` (fence waits, swap chain acquire, plus the driver's time inside the present call) reach the Vulkan
+driver (`swap_chain_low_latency_*`, `low_latency` struct, present ids on `command_queue_execute_and_present()`). The sleep
+wait happens outside the device lock. `DLSSVulkan::PresentRequest` carries the id and marker function for the real frame.
+
+**The limiter.** On anything but Reflex, the CPU's blocked time each frame (frame fences, acquire, present) is how far
+ahead of the GPU and the display it is. It sleeps before the next frame's input for that much minus a margin (0.6 ms plus
+three times the CPU frame time's deviation; 0.25 ms in boost, which also spins the last 300 us of the sleep). **A wait is
+only slack if it shrinks when the delay grows**, so the delay is raised in probes of six frames and a probe that did not
+shrink the wait by at least 40% of its step is undone and not retried for 16, 32, ... windows; a frame that blocked less
+than the margin backs the delay off at once. A first version that just chased the blocked time ran away to its 50 ms cap on
+the test setup (below), because most of the wait there is not slack.
+
+**Measured, and what it does and does not show.** The racing game (a scratch rsync copy, `.godot` imported there, game
+settings as shipped: DLSS Quality, V-Sync on) at 1920x1080 in a private headless GNOME Shell on a 120 Hz virtual monitor
+(`GODOT_DLSS_FG_LOG`; the engine's own `GODOT_DLSS_FG_LOG` gives frame start, GPU done and real present per frame). Latency
+here is engine frame start (input polled just before it) to the GPU finishing the frame, or, with frame generation, to the
+real frame's present call; **not photons**: the virtual monitor has no scan-out. The machine was shared (load average 20
+to 25 on 24 cores, other builds, other GPU users), so single runs differ by 5 ms; the table is the median of the per-run
+means.
+
+| Frame gen | Mode | Start to GPU done, ms | Start to real present, ms |
+|---|---|---|---|
+| off | off | 13.4 (5 runs; 9.5 to 14.6) | same |
+| off | Reflex on | 13.4 (8.6 to 14.2) | same |
+| off | limiter on | 13.3 (10.3 to 13.9) | same |
+| on | off | 11.6 | 20.8 |
+| on | Reflex on | 12.4 | 21.3 |
+| on | Reflex on + boost | 11.3 | 20.0 |
+| on | limiter on | 10.7 | 19.4 |
+| on | limiter on + boost | 11.6 | 20.9 |
+
+- **No mode changes latency by more than the noise (about 1 ms) on this setup.** The reason is in the numbers: the game
+  runs at the display's 120 Hz with the CPU idle about 4 ms a frame, and that 4 ms sits inside `vkQueuePresentKHR`, constant,
+  whatever the delay (`GODOT_LOW_LATENCY_FIXED_DELAY_US` sleeps a fixed time: 1, 2, 3.5, 5 ms of delay left the blocked time
+  at 4.2, 4.3, 5.4, 7.8 ms against 4.3 with none, and made the frame slower, not faster). It is the headless compositor taking the frame, not a
+  queue of frames ahead, so there is no slack for either backend to take. Start to GPU done is already about one frame in
+  every mode. A deeper queue (`frame_queue_size` 4, 5 swap chain images) did not make one form either.
+- **Frame generation adds about 9 ms** between GPU done and the real present in every mode (the half real frame the
+  presenter holds the real frame back for). Neither Reflex nor the limiter removed it, because the hold is the presenter's
+  and the frames are not queued ahead of it.
+- **Pacing at 120 Hz.** Frame interval spread with FG off: standard deviation 1.4 to 1.7 ms in the quiet runs of every mode,
+  5 to 8 ms in the busy ones, with no consistent difference between modes. The existing pacing was not uneven in a way a
+  mode fixes, so no pacing change was made and there is no frame-time graph.
+- **Not shown, so not claimed:** a gain on a real X11 or Wayland desktop with a display that queues frames. That is the case
+  Reflex is built for, and checking it needs a run on the user's own
+  display with a photodiode or a high-speed camera, which I could not do without touching the desktop. The code paths
+  (sleep, markers, ids, timings, limiter probe) are exercised and behave: with Reflex on, `vkGetLatencyTimingsNV` returns
+  64 finished frames with every stamp filled.
+- **The driver's stamps do not match the fence measure and I have not found out why.** `reflex_input_to_gpu_end_ms` is
+  23 to 35 ms where the fence says the GPU was done 7 to 13 ms after frame start; the per-frame dump (run with
+  `GODOT_LOW_LATENCY_LOG=1`) puts the driver start of the frame about 10 ms after the present ends and the GPU 4 ms later
+  again. Possibly the driver's stamps include the compositor hand-off on Wayland, or a clock offset; until that is
+  understood, treat `reflex_*` as the driver's own view, not as input to photon.
+
+**Debug switches** (environment variables, none needed in use): `GODOT_LOW_LATENCY_LOG=1` (limiter windows and the
+driver's last frames' stamps), `GODOT_LOW_LATENCY_FIXED_DELAY_US=<n>` (sleep exactly that, controller off).
+
+**Not done.** Per-viewport or per-window mode; Direct3D 12 and Metal; `vkQueueNotifyOutOfBandNV` for work outside the frame
+loop (the transfer workers' submits are not tagged); a Reflex "flash" marker for a latency analyser; `present_wait`
+based pacing; syncing the limiter with variable refresh rate; running it on the real desktop display.
+
+**Trap 2.78-a: a delay is not free.** Sleeping lets the CPU and GPU clocks fall: with a fixed delay the CPU's own work
+grew from 4.6 ms (1 ms of delay) to 7.9 ms (5 ms) and the frame got slower, not faster. That is why Boost exists, and why the limiter takes only the
+slack it can prove (probe and undo).
+
+**Trap 2.78-b: the headless test display throttles in `vkQueuePresentKHR`.** About 4 ms of every frame, constant. A
+controller that treats every blocked millisecond as slack ratchets its delay up for ever. Test any change to the limiter
+with `GODOT_LOW_LATENCY_FIXED_DELAY_US` first: if the blocked time does not shrink as the delay grows, it is not slack.
+
+**Files.** `servers/rendering/rendering_low_latency.{h,cpp}`, `main/main.cpp`; `rendering_device{,_driver}.{h,cpp}`,
+`rendering_server{,_enums}.{h,cpp}`; `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}`, `dlss_vulkan.{h,cpp}`; docs
+in `RenderingServer.xml`, `ProjectSettings.xml`.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
