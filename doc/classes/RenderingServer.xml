@@ -2635,6 +2635,12 @@
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
 			</description>
 		</method>
+		<method name="is_virtual_geometry_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can draw virtual geometry: the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], meshes with virtual geometry data draw as ordinary meshes.
+			</description>
+		</method>
 		<method name="light_area_set_normalize_energy">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />
@@ -3227,6 +3233,14 @@
 				Returns an invalid [RID] if the surface has no vertex buffer or if the rendering backend does not expose [RenderingDevice] [RID]s (such as the OpenGL backend).
 			</description>
 		</method>
+		<method name="mesh_surface_get_virtual_geometry" qualifiers="const">
+			<return type="PackedByteArray" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<description>
+				Returns the virtual geometry data of the surface, or an empty array if it has none. The bytes are an engine-internal format.
+			</description>
+		</method>
 		<method name="mesh_surface_remove">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />
@@ -3242,6 +3256,15 @@
 			<param index="2" name="material" type="RID" />
 			<description>
 				Sets a mesh's surface's material.
+			</description>
+		</method>
+		<method name="mesh_surface_set_virtual_geometry">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<param index="2" name="data" type="PackedByteArray" />
+			<description>
+				Sets the virtual geometry data of the surface (what [method mesh_surface_get_virtual_geometry] returned, or an empty array to remove it). It must have been built for exactly this surface's vertices. See [method ArrayMesh.generate_virtual_geometry].
 			</description>
 		</method>
 		<method name="mesh_surface_update_attribute_region">
@@ -5168,6 +5191,15 @@
 				If [code]true[/code], the viewport uses augmented or virtual reality technologies. See [XRInterface].
 			</description>
 		</method>
+		<method name="viewport_set_virtual_geometry">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="error_threshold" type="float" />
+			<description>
+				Equivalent to setting [member Viewport.virtual_geometry_enabled] and [member Viewport.virtual_geometry_error_threshold].
+			</description>
+		</method>
 		<method name="viewport_set_vrs_mode">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
@@ -6361,6 +6393,12 @@
 		<constant name="VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER" value="26" enum="ViewportDebugDraw">
 			Internal buffer is drawn instead of regular scene so you can see the per-pixel output that will be used by post-processing effects.
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS" value="29" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per cluster, so you can see how the surface is cut up and which clusters were chosen.
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS" value="30" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per level of detail, from blue (the full detail level) to red (the coarsest).
 		</constant>
 		<constant name="VIEWPORT_VRS_DISABLED" value="0" enum="ViewportVRSMode">
 			Variable rate shading is disabled.

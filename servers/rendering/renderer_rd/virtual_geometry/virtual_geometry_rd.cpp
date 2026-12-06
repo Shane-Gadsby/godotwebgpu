@@ -32,7 +32,10 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 #include <algorithm>
 
@@ -46,13 +49,25 @@ VirtualGeometryRD::VirtualGeometryRD() {
 	Vector<String> shader_modes;
 	shader_modes.push_back("");
 	shader.initialize(shader_modes);
+	// Only a device that can read a draw count from a buffer runs these, so a web export never bakes them.
+	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
 	shader_version = shader.version_create();
 	pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 0));
+
+	{
+		Vector<String> hzb_modes;
+		hzb_modes.push_back("");
+		hzb_shader.initialize(hzb_modes);
+		hzb_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
+		hzb_shader_version = hzb_shader.version_create();
+		hzb_pipeline = RD::get_singleton()->compute_pipeline_create(hzb_shader.version_get_shader(hzb_shader_version, 0));
+	}
 
 	{
 		Vector<String> debug_modes;
 		debug_modes.push_back("");
 		debug_shader.initialize(debug_modes);
+		debug_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
 		debug_shader_version = debug_shader.version_create();
 
 		RD::PipelineRasterizationState rs;
@@ -66,6 +81,7 @@ VirtualGeometryRD::VirtualGeometryRD() {
 
 	max_clusters_per_instance = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_instance"));
 	print_statistics = OS::get_singleton()->has_environment("GODOT_VG_STATS");
+	occlusion_enabled = !OS::get_singleton()->has_environment("GODOT_VG_NO_HZB");
 
 	view_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(ViewGPU));
 	stats_buffer = RD::get_singleton()->storage_buffer_create(4 * sizeof(uint32_t));
@@ -85,6 +101,7 @@ VirtualGeometryRD::~VirtualGeometryRD() {
 	}
 	shader.version_free(shader_version);
 	debug_pipeline.clear();
+	hzb_shader.version_free(hzb_shader_version);
 	debug_shader.version_free(debug_shader_version);
 	singleton = nullptr;
 }
@@ -163,7 +180,99 @@ void VirtualGeometryRD::_grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_ne
 	r_buffer = RD::get_singleton()->storage_buffer_create(r_capacity * p_element_size, Span<uint8_t>(), p_indirect ? RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT : 0);
 }
 
-void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, Result &r_result) {
+RID VirtualGeometryRD::_build_hzb(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size) {
+	static const StringName context = SNAME("virtual_geometry");
+	static const StringName hzb_name = SNAME("hzb");
+
+	RenderSceneBuffersRD *rb = p_render_buffers.ptr();
+	const Size2i size = rb->get_internal_size();
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+
+	HZBState &state = hzb_states[rb->get_instance_id()];
+	// Usable when this viewport culled last frame at this size (so its depth buffer is that frame's), and the depth
+	// buffer is a plain one (multisampled depth is only resolved when something else needs it).
+	const bool usable = state.frame + 1 == frame && state.size == size && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && rb->get_view_count() == 1 && size.x > 1 && size.y > 1;
+	const bool had_texture = rb->has_texture(context, hzb_name);
+
+	RID result;
+	if (usable && had_texture) {
+		memcpy(r_prev_viewproj, state.viewproj, sizeof(float) * 16);
+		const Size2i pyramid = Size2i(Math::next_power_of_2((uint32_t)size.x), Math::next_power_of_2((uint32_t)size.y));
+		r_size = pyramid;
+		uint32_t mips = 1;
+		while ((pyramid.x >> mips) > 0 || (pyramid.y >> mips) > 0) {
+			mips++;
+		}
+		r_mips = mips;
+
+		RenderingDevice *rd = RD::get_singleton();
+		UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+		RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		RID shader_rid = hzb_shader.version_get_shader(hzb_shader_version, 0);
+		RID depth = rb->get_depth_texture();
+
+		rd->draw_command_begin_label("Virtual Geometry Depth Pyramid");
+		RD::ComputeListID list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, hzb_pipeline);
+		for (uint32_t m = 0; m < mips; m++) {
+			const Size2i dest_size = Size2i(MAX(pyramid.x >> m, 1), MAX(pyramid.y >> m, 1));
+			const Size2i source_size = m == 0 ? size : Size2i(MAX(pyramid.x >> (m - 1), 1), MAX(pyramid.y >> (m - 1), 1));
+			RID source = m == 0 ? depth : rb->get_texture_slice(context, hzb_name, 0, m - 1, 1, 1);
+			RID dest = rb->get_texture_slice(context, hzb_name, 0, m, 1, 1);
+
+			RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, source }));
+			RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, dest);
+			rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_source), 0);
+			rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 1, u_dest), 1);
+
+			HZBPushConstant pc;
+			pc.dest_size[0] = dest_size.x;
+			pc.dest_size[1] = dest_size.y;
+			pc.source_size[0] = source_size.x;
+			pc.source_size[1] = source_size.y;
+			pc.copy = m == 0 ? 1 : 0;
+			pc.pad[0] = pc.pad[1] = pc.pad[2] = 0;
+			rd->compute_list_set_push_constant(list, &pc, sizeof(HZBPushConstant));
+			rd->compute_list_dispatch_threads(list, dest_size.x, dest_size.y, 1);
+			rd->compute_list_add_barrier(list);
+		}
+		rd->compute_list_end();
+		rd->draw_command_end_label();
+		result = rb->get_texture(context, hzb_name);
+	} else if (!had_texture && size.x > 1 && size.y > 1) {
+		const Size2i pyramid = Size2i(Math::next_power_of_2((uint32_t)size.x), Math::next_power_of_2((uint32_t)size.y));
+		uint32_t mips = 1;
+		while ((pyramid.x >> mips) > 0 || (pyramid.y >> mips) > 0) {
+			mips++;
+		}
+		rb->create_texture(context, hzb_name, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, pyramid, 1, mips);
+	}
+
+	// Whatever happens, this frame's depth is what the next one finds.
+	state.frame = frame;
+	state.size = size;
+	for (int i = 0; i < 4; i++) {
+		for (int j = 0; j < 4; j++) {
+			state.viewproj[i * 4 + j] = p_view_projection.columns[i][j];
+		}
+	}
+
+	// Entries of viewports that went away stay small, but do not let them pile up.
+	if (hzb_states.size() > 64) {
+		LocalVector<ObjectID> stale;
+		for (const KeyValue<ObjectID, HZBState> &kv : hzb_states) {
+			if (kv.value.frame + 600 < frame) {
+				stale.push_back(kv.key);
+			}
+		}
+		for (const ObjectID &id : stale) {
+			hzb_states.erase(id);
+		}
+	}
+	return result;
+}
+
+void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, Result &r_result) {
 	r_result.draws.clear();
 	r_result.draw_for_element.resize(p_list_count);
 	for (uint32_t i = 0; i < p_list_count; i++) {
@@ -248,11 +357,27 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 		d.count_buffer = count_buffer;
 	}
 
+	// Last frame's depth, if there is a usable one.
+	RID hzb_texture;
+	uint32_t hzb_mips = 1;
+	Size2i hzb_size;
+	ViewGPU v;
+	memset(&v, 0, sizeof(ViewGPU));
+	if (p_render_buffers.is_valid() && occlusion_enabled) {
+		hzb_texture = _build_hzb(p_render_buffers, p_view_projection, v.prev_viewproj, hzb_mips, hzb_size);
+	}
+	v.hzb[0] = hzb_texture.is_valid() ? 1.0f : 0.0f;
+	v.hzb[1] = hzb_mips;
+	v.hzb[2] = hzb_size.x;
+	v.hzb[3] = hzb_size.y;
+	if (hzb_texture.is_null()) {
+		hzb_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+
 	rd->buffer_update(instance_buffer, 0, items.size() * sizeof(InstanceGPU), gpu_instances.ptr());
 	rd->buffer_clear(count_buffer, 0, items.size() * sizeof(uint32_t));
 	rd->buffer_clear(stats_buffer, 0, 4 * sizeof(uint32_t));
 
-	ViewGPU v;
 	for (int i = 0; i < 6; i++) {
 		// The shader's convention is dot(n, p) + w > radius when outside; Plane's is dot(n, p) - d.
 		v.planes[i][0] = p_view.planes[i].normal.x;
@@ -272,6 +397,8 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	RID shader_rid = shader.version_get_shader(shader_version, 0);
+	// Nearest, but with the mips: a sampler without them reads level 0 whatever the shader asks for.
+	RID hzb_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, pipeline);
@@ -290,7 +417,8 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 		RD::Uniform u_counts(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, count_buffer);
 		RD::Uniform u_view(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 4, view_buffer);
 		RD::Uniform u_stats(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, stats_buffer);
-		rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats), 0);
+		RD::Uniform u_hzb(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>({ hzb_sampler, hzb_texture }));
+		rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats, u_hzb), 0);
 
 		// The y dimension of a dispatch is capped at 65535 groups.
 		for (uint32_t first = group_start; first < group_end; first += 65535) {

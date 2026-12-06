@@ -36,6 +36,8 @@
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_cull.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_debug.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_hzb.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/virtual_geometry_data.h"
 
@@ -118,7 +120,32 @@ private:
 		float planes[6][4];
 		float camera_near[4];
 		float params[4];
+		float prev_viewproj[16];
+		float hzb[4];
 	};
+
+	struct HZBPushConstant {
+		int32_t dest_size[2];
+		int32_t source_size[2];
+		uint32_t copy;
+		uint32_t pad[3];
+	};
+
+	// What the culling of a viewport left for the next frame: the depth buffer it renders holds this frame's depth
+	// at the next frame's start, seen through this matrix.
+	struct HZBState {
+		uint64_t frame = 0;
+		float viewproj[16];
+		Size2i size;
+	};
+	HashMap<ObjectID, HZBState> hzb_states;
+	VirtualGeometryHzbShaderRD hzb_shader;
+	RID hzb_shader_version;
+	RID hzb_pipeline;
+	bool occlusion_enabled = true;
+
+	// Builds last frame's depth pyramid for this viewport if it is usable and returns its texture (all mips).
+	RID _build_hzb(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size);
 
 	struct PushConstant {
 		uint32_t instance_first;
@@ -177,6 +204,8 @@ public:
 		enabled = p_enabled;
 		error_threshold = p_error_threshold;
 	}
+	// Occlusion culling against the previous frame's depth (on by default).
+	void set_occlusion_enabled(bool p_enabled) { occlusion_enabled = p_enabled; }
 	bool is_enabled() const { return enabled; }
 	float get_error_threshold() const { return error_threshold; }
 
@@ -185,7 +214,9 @@ public:
 
 	// Chooses the clusters to draw for these instances in this view.
 	// p_debug makes the commands carry cluster indices for draw_debug(), which then replaces the normal draw.
-	void cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, Result &r_result);
+	// p_render_buffers and p_view_projection (the depth corrected projection times the camera's inverse transform) let
+	// it cull against the previous frame's depth; leave the buffers empty to skip occlusion culling.
+	void cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, Result &r_result);
 
 	// The debug view: every culled element drawn with a flat colour per cluster (p_mode 0) or per level (1).
 	// p_view_projection is the depth corrected projection times the camera's inverse transform.

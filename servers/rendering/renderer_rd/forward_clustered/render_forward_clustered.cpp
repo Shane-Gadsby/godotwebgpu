@@ -1933,7 +1933,7 @@ bool RenderForwardClustered::_virtual_geometry_candidate(const GeometryInstanceS
 	return RendererRD::MeshStorage::get_singleton()->mesh_surface_has_virtual_geometry(p_surface->surface);
 }
 
-void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render_data, const Size2i &p_internal_size) {
+void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers) {
 	if (!virtual_geometry->is_enabled()) {
 		return;
 	}
@@ -1969,11 +1969,14 @@ void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render
 	view.camera_position = transform.origin;
 	view.near = projection.get_z_near();
 	view.orthogonal = projection.is_orthogonal();
-	view.pixel_scale = 0.5f * p_internal_size.y * Math::abs(projection.columns[1][1]);
+	view.pixel_scale = 0.5f * p_render_buffers->get_internal_size().y * Math::abs(projection.columns[1][1]);
 	view.error_threshold = virtual_geometry->get_error_threshold();
 
 	RD::get_singleton()->draw_command_begin_label("Virtual Geometry Cull");
-	virtual_geometry->cull(view, instances, list.elements.size(), virtual_geometry_debug_mode >= 0, virtual_geometry_result);
+	Projection depth_correction;
+	depth_correction.set_depth_correction(true);
+	const Projection view_projection = (depth_correction * projection) * Projection(transform.affine_inverse());
+	virtual_geometry->cull(view, instances, list.elements.size(), virtual_geometry_debug_mode >= 0, p_render_buffers, view_projection, virtual_geometry_result);
 	RD::get_singleton()->draw_command_end_label();
 }
 
@@ -2252,7 +2255,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	virtual_geometry_result.draw_for_element.clear();
 	virtual_geometry_debug_mode = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS ? 0 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS ? 1 : -1);
 	if (virtual_geometry != nullptr && !is_reflection_probe && !is_multiview) {
-		_virtual_geometry_cull(p_render_data, rb->get_internal_size());
+		_virtual_geometry_cull(p_render_data, rb);
 	}
 
 	RD::get_singleton()->draw_command_end_label();

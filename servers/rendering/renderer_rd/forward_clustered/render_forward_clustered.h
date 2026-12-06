@@ -956,7 +956,7 @@ public:
 	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
 	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.
-	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Size2i &p_internal_size);
+	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers);
 	bool _virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
 	// Order the opaque list by mesh before material (see RenderList::SortByKeyGeometryFirst); tied to API_TRAIT_BATCH_INSTANCE_DRAWS for now.
 	bool geometry_first_sort = false;

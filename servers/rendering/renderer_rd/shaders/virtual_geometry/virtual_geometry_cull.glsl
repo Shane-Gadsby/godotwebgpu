@@ -61,8 +61,12 @@ layout(set = 0, binding = 4, std140) uniform View {
 	vec4 planes[6]; // outward normals: a point is outside when dot(n, p) + d > 0
 	vec4 camera_near; // xyz position, w near plane distance
 	vec4 params; // x pixels per unit at distance 1 (or per unit when orthographic), y error threshold in pixels, z 1 when orthographic
+	mat4 prev_viewproj; // last frame's view and projection, to look up where things were in its depth
+	vec4 hzb; // x 1 when there is a depth pyramid from last frame, y its mip count, zw its size
 }
 view;
+
+layout(set = 0, binding = 6) uniform sampler2D hzb;
 
 layout(set = 0, binding = 5, std430) restrict buffer Stats {
 	uint data[]; // 0: clusters tested, 1: clusters drawn, 2: triangles drawn
@@ -84,6 +88,35 @@ float projected_error(vec4 sphere, float error, vec3 world_center, float scale) 
 	float radius = sphere.w * scale;
 	float dist = max(length(world_center - view.camera_near.xyz) - radius, view.camera_near.w);
 	return error * scale * view.params.x / dist;
+}
+
+// Whether a sphere was entirely behind what last frame's depth showed. Looks at the farthest depth of every pixel the
+// sphere's bounding box covers; a sphere that touches or crosses the camera plane is never culled.
+bool occluded(vec3 center, float radius) {
+	vec2 lo = vec2(1e9);
+	vec2 hi = vec2(-1e9);
+	float nearest = -1e9;
+	for (int i = 0; i < 8; i++) {
+		vec3 corner = center + radius * vec3(float(i & 1) * 2.0 - 1.0, float((i >> 1) & 1) * 2.0 - 1.0, float((i >> 2) & 1) * 2.0 - 1.0);
+		vec4 clip = view.prev_viewproj * vec4(corner, 1.0);
+		if (clip.w <= 0.0001) {
+			return false;
+		}
+		vec3 ndc = clip.xyz / clip.w;
+		lo = min(lo, ndc.xy);
+		hi = max(hi, ndc.xy);
+		nearest = max(nearest, ndc.z);
+	}
+	vec2 uv_lo = clamp(lo * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+	vec2 uv_hi = clamp(hi * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+	if (uv_hi.x <= uv_lo.x || uv_hi.y <= uv_lo.y) {
+		return false; // Off screen last frame: nothing to say.
+	}
+	// A texel of margin each way, for the jitter of anti-aliasing and rounding.
+	vec2 extent = (uv_hi - uv_lo) * view.hzb.zw + 2.0;
+	float mip = clamp(ceil(log2(max(extent.x, extent.y))), 0.0, view.hzb.y - 1.0);
+	float farthest = min(min(textureLod(hzb, uv_lo, mip).x, textureLod(hzb, vec2(uv_hi.x, uv_lo.y), mip).x), min(textureLod(hzb, vec2(uv_lo.x, uv_hi.y), mip).x, textureLod(hzb, uv_hi, mip).x));
+	return nearest * 1.002 < farthest;
 }
 
 void main() {
@@ -121,6 +154,10 @@ void main() {
 	vec3 parent_world = vec3(dot(inst.xform_x.xyz, parent_center) + inst.xform_x.w, dot(inst.xform_y.xyz, parent_center) + inst.xform_y.w, dot(inst.xform_z.xyz, parent_center) + inst.xform_z.w);
 	float parent_px = projected_error(c.parent, c.parent_error, parent_world, scale);
 	if (parent_px <= view.params.y) {
+		return;
+	}
+
+	if (view.hzb.x > 0.5 && occluded(world_center, radius)) {
 		return;
 	}
 
