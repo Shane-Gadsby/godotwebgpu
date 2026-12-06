@@ -1,4 +1,4 @@
-# Task 48: GTAO as an alternative ambient occlusion method — summary
+# Task 48: GTAO as an alternative ambient occlusion method. Summary
 
 ## What changed
 

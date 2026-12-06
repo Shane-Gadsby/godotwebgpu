@@ -10,7 +10,7 @@
 viewport path.") with:
 
 > It goes in `user://scaling_3d_dynamic.cfg`, keyed by renderer, GPU, viewport path and window mode. Windowed (also
-> maximized), fullscreen and exclusive fullscreen each keep their own scale, because they are different pixel counts
+> maximised), fullscreen and exclusive fullscreen each keep their own scale, because they are different pixel counts
 > and often different refresh rates. The mode is that of the window the viewport is shown in; for a SubViewport, its
 > window's. When the mode changes while the game runs, the scale saved for the new mode is put back.
 >

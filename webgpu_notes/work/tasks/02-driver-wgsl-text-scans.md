@@ -17,13 +17,13 @@ scans in `drivers/webgpu/rendering_device_driver_webgpu.cpp` (~lines 89-140, 445
 `@group(0u) @binding(1u)` (SPIRV-Cross writes `@group(0)`), "Tint format: `@group(G) @binding(B) var NAME: texture_...`",
 Tint's names for things, the order of declarations, `diagnostic(...)` / `enable` lines, struct layout spelling.
 A scan that silently finds nothing degrades to a fallback (a blank texture, a wrong sample type, a missing override)
-instead of failing — exactly the class of bug the parity matrix then has to find by eye.
+instead of failing: exactly the class of bug the parity matrix then has to find by eye.
 
 ## Goal
 
 1. Inventory every WGSL text consumer (C++ and JS) with what it extracts and how it fails.
 2. A test that runs each extraction over both backends' WGSL for the whole engine corpus (`smoke.sh` leaves
-   `<scratch>/<run>/ref` = Tint and `<run>/wgsl` = SPIRV-Cross) and asserts identical results — ideally by moving
+   `<scratch>/<run>/ref` = Tint and `<run>/wgsl` = SPIRV-Cross) and asserts identical results: ideally by moving
    the parsers into a small standalone-compilable unit the test and the driver share (as `spirv_lite_reflect` is), or
    with a faithful port in `webgpu_tests/driver_unit_tests` if not.
 3. Fix every scan that differs so it accepts both formats (it must keep working for Tint until task 09 removes it).

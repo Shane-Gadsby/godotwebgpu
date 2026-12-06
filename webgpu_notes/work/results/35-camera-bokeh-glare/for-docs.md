@@ -1,7 +1,7 @@
 # Wiki text: Engine Additions → Bokeh, tilt-shift and glare (task 35)
 
 Proposed page: **Engine Additions / Camera bokeh, tilt-shift and glare**. Images in `images/` (native Vulkan
-Forward+ unless labeled).
+Forward+ unless labelled).
 
 ---
 
@@ -57,7 +57,7 @@ hexagon passes.
 ### Cat's eye bokeh
 
 **What it does:** toward the frame's edges the lens barrel cuts off part of the aperture, so bokeh become lemon shaped,
-squeezed along the line to the center. It is strongest wide open and disappears about two stops down, as on a real fast
+squeezed along the line to the centre. It is strongest wide open and disappears about two stops down, as on a real fast
 lens. With `CameraAttributesPhysical` it follows the aperture and `lens_max_aperture` (the same model as the physical
 vignetting); with `CameraAttributesPractical` it is drawn as a lens wide open.
 
@@ -109,7 +109,7 @@ game lights usually want 10-50.
 
 **What it does:** the red-orange glow film shows around highlights: light reflects off the back of the film base and
 exposes the emulsion again around the highlight, mostly its red layer. The halo's size is physical (about 0.2 mm on the
-film), so it is tighter on larger formats. Light is moved into the halo, not added: flat areas keep their color.
+film), so it is tighter on larger formats. Light is moved into the halo, not added: flat areas keep their colour.
 
 **How to use it:** enable **Halation**; **Strength** 1 is film without its anti-halation backing (CineStill-like),
 **Radius** scales the halo. Pairs well with **Grain** (type Film) for a film look.
@@ -120,7 +120,7 @@ about twice its physical size (Mobile about 0.4%).
 ### Lens flare
 
 **What it does:** bright light makes ghosts: reflections between lens surfaces that land mirrored through the frame's
-center, each scaled, defocused and tinted by its coating, and a halo ring. They follow every bright thing in the frame
+centre, each scaled, defocused and tinted by its coating, and a halo ring. They follow every bright thing in the frame
 (lights, emissive materials, the sky's sun) because they are computed from the image.
 
 **How to use it:** on the `Environment`, enable **Lens Flare**. **Threshold** is the brightness (1 = display white)

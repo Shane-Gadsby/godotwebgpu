@@ -5,7 +5,7 @@
 ### 4.xx Local exposure (October 2026) *(work task 57; survey §2.48, `pp-local-exposure`)*
 
 A **Local Exposure** group on `CameraAttributes` (both kinds; `local_exposure_*`, off by default): highlight contrast
-(0.6), shadow contrast (0.8), detail strength (1.0), middle gray bias (EV, 0), blurred luminance blend (0.6) and
+(0.6), shadow contrast (0.8), detail strength (1.0), middle grey bias (EV, 0), blurred luminance blend (0.6) and
 kernel size (% of frame width, 50). RS `camera_attributes_set_local_exposure()` and
 `_set_local_exposure_blurred_luminance()`. Unreal's Bilateral method: the exposed log2 luminance (Rec. 709 Y,
 relative to 0.18) is split into a base, a bilateral grid (Chen, Paris and Durand 2007: 16 square cells down the
@@ -16,7 +16,7 @@ build + blur compute, after DOF/motion blur/glare, with the tonemapper's exposur
 workgroup atomics in fixed point since WGSL has no float atomics) writes an RGBA16F 3D grid of 33 slices (the last
 is the blurred luminance), sampled by the Forward+ tonemapper at **set 1 binding 3** right after exposure and FXAA,
 before glow/glare/vignetting/white balance/grain. **CameraEffectsUBO: `header.w` bit 0 and `local_exposure[2]`
-(the former `reserved[0..1]`; `reserved` is now `[13]`)**: [0] = highlight, shadow, detail, blend; [1] = middle gray
+(the former `reserved[0..1]`; `reserved` is now `[13]`)**: [0] = highlight, shadow, detail, blend; [1] = middle grey
 log2, grid UV scale x, y, unused. Mobile, Compatibility and multiview: not applied, documented (a one-time editor
 warning in Mobile/Compatibility). Matrix arm `local_exposure`.
 Verified (worker): defaults pixel-identical to the pre-change editor in 12/12 renders (3 renderers x filmic+glow,
@@ -46,7 +46,7 @@ vs native Forward+ in 8 cases at 720p, away from edge pixels where the two alrea
 ## §2 follow-ups (optional)
 
 - The blur pass is a single 5x5x5 pass (125 loads per cell), 0.12 ms of the 0.17 ms; separable would cut it to ~15
-  loads (3 dispatches). The build pass serializes on workgroup atomics when a cell is flat (one bin); per-thread
+  loads (3 dispatches). The build pass serialises on workgroup atomics when a cell is flat (one bin); per-thread
   pre-binning would help. Worth it only if a phone profile shows the cost.
 - **Exposure Fusion** (Mertens et al. 2007, Unreal's second method) fits later without a new binding: its result is a
   low-resolution log-exposure map, which can go in the grid texture's last slice with a `header.w` mode bit; cost
@@ -55,7 +55,7 @@ vs native Forward+ in 8 cases at 720p, away from edge pixels where the two alrea
 ## Questions for the user
 
 - `local-exposure-defaults` (choice): default contrasts when the group is turned on.
-  - **Highlight 0.6, shadow 0.8, blend 0.6 (current, default)**: a gentle lift; a window 8.6 EV over middle gray
+  - **Highlight 0.6, shadow 0.8, blend 0.6 (current, default)**: a gentle lift; a window 8.6 EV over middle grey
     comes down 1.4 EV, the darkest tenth of the room comes up 0.86 EV.
   - Unreal's own (1.0 / 1.0 / 0.6): turning it on does nothing until a contrast is lowered.
   - Stronger (0.4 / 0.7, blend 0.3): windows come down ~3 EV out of the box; more visible halo at strong edges.

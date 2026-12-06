@@ -140,6 +140,13 @@ float _ray_callback(b3ShapeId p_shape, b3Pos p_point, b3Vec3 p_normal, float p_f
 		return -1.0f;
 	}
 
+	// Box3D reports a ray that starts inside a convex shape as a hit at its origin with no normal. Without
+	// hit_from_inside, Godot ignores that shape and finds what lies beyond it, as Jolt and GodotPhysics3D do.
+	// (With it, intersect_ray() has already answered from an overlap test before casting.)
+	if (!context.hit_from_inside && p_fraction == 0.0f && b3LengthSquared(p_normal) == 0.0f) {
+		return -1.0f;
+	}
+
 	if (p_fraction < context.fraction) {
 		context.hit = true;
 		context.fraction = p_fraction;
@@ -854,6 +861,8 @@ bool Box3DPhysicsDirectSpaceState3D::_body_motion_collide(const Box3DBody3D &p_b
 
 			RayContext context;
 			context.filter = &filter;
+			// A separation ray that starts buried in a shape keeps that hit: its full length becomes the depth.
+			context.hit_from_inside = true;
 			b3World_CastRay(space->get_world(), to_b3_pos(p_transform.origin + ray_start), to_b3(ray_vector), Box3DFilter::make_query(p_body.get_collision_mask()), _ray_callback, &context);
 
 			if (context.hit) {

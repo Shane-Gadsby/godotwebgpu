@@ -17,7 +17,7 @@ below, because it needs a push.
 
 ## §2 entry to add (the CI half of the old §2.38)
 
-### 2.xx First GitHub run after the converter swap `OPEN` — needs the user's push *(from §2.38, §4.36)*
+### 2.xx First GitHub run after the converter swap `OPEN`: needs the user's push *(from §2.38, §4.36)*
 
 Work task 09 renamed CI's matrix key (`wgsl-cli`), the converter artifact (`wgsl-convert-cli`) and the cache keys of
 every workflow that builds it, and no workflow has run on GitHub since: the lead and workers never push. **For the user:**

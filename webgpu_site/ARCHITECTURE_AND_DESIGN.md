@@ -1,4 +1,4 @@
-# Godot WebGPU Backend — Architecture & Design
+# Godot WebGPU Backend: Architecture & Design
 
 ## Executive Summary
 
@@ -78,7 +78,7 @@ The implementation spans ~11,000 lines of driver-specific code across 8 files un
 | Object Wrappers | `webgpu_objects.h` | 430 | GPU object wrapper structs |
 | Shader Container | `rendering_shader_container_webgpu.h/cpp` | ~210 | SPIR-V storage + push constant metadata |
 | SPIR-V Preprocessing | `spirv_preprocess.cpp/h` | ~5,100 | Binary-level SPIR-V rewriting passes, and `run_pipeline()`, the one pass order every converter uses |
-| SPIR-V IR passes | `spirv_opt_passes.cpp/h`, `spirv_binding_layout.h` | ~1,150 | Passes on SPIRV-Tools' optimizer IR: texture-array expansion, sampler LOD bias, lowering of ops WGSL has no direct form for; the expanded-array binding layout shared with the driver |
+| SPIR-V IR passes | `spirv_opt_passes.cpp/h`, `spirv_binding_layout.h` | ~1,150 | Passes on SPIRV-Tools' optimiser IR: texture-array expansion, sampler LOD bias, lowering of ops WGSL has no direct form for; the expanded-array binding layout shared with the driver |
 | Converter wrapper | `spirv_cross_wrapper.cpp/h`, `spirv_to_wgsl.cpp/h` | ~180 | Runs SPIRV-Cross's WGSL backend on preprocessed SPIR-V (the only code built with wasm exceptions; a throw becomes a failed conversion); `spirv_to_wgsl` is the runtime entry point |
 | WGSL text scans | `wgsl_text_scan.cpp/h` | ~1,430 | Everything the driver reads out of the converted WGSL (bind-group layout facts, override ids) and its text rewrites, parsed structurally |
 | SPIRV-Cross WGSL (vendored) | `thirdparty/spirv-cross-wgsl/` | (vendored, 34 files, 1.8 MB) | Ludicon/spirv-cross-wgsl: SPIRV-Cross plus a WGSL backend, four local patches |
@@ -90,7 +90,7 @@ The implementation spans ~11,000 lines of driver-specific code across 8 files un
 
 ## 2. Key Design Decisions
 
-### 2.1 JS-First Device Initialization
+### 2.1 JS-First Device Initialisation
 
 **Decision**: The WebGPU device is created by JavaScript *before* WASM loads, then imported into C++ via `Module["preinitializedWebGPUDevice"]`.
 
@@ -101,7 +101,7 @@ The implementation spans ~11,000 lines of driver-specific code across 8 files un
 2. Device is ready before `Godot(moduleConfig)` is called
 3. C++ imports the device via `WebGPU.importJsDevice(Module.preinitializedWebGPUDevice)`
 
-With the separate render thread (the default for thread-enabled exports, `variant/separate_render_thread`; or `rendering/driver/threads/thread_model=2`) the render thread is a worker and repeats the same dance for itself: it requests its own adapter/device asynchronously on its event loop right after `Main::setup()` (the main thread waits a frame at a time — Chrome only resolves a worker's device request while the page's main thread is free), stores it in that worker's `Module.preinitializedWebGPUDevice`, and creates the context and `RenderingDevice` on its first command-queue wake. `engine.js` first probes that WebGPU works in a worker at all (`Engine.probeWebGPUWorker`); without it the engine stays on the Safe model. See `webgpu_notes/TASKS.md` §2.5.
+With the separate render thread (the default for thread-enabled exports, `variant/separate_render_thread`; or `rendering/driver/threads/thread_model=2`) the render thread is a worker and repeats the same dance for itself: it requests its own adapter/device asynchronously on its event loop right after `Main::setup()` (the main thread waits a frame at a time: Chrome only resolves a worker's device request while the page's main thread is free), stores it in that worker's `Module.preinitializedWebGPUDevice`, and creates the context and `RenderingDevice` on its first command-queue wake. `engine.js` first probes that WebGPU works in a worker at all (`Engine.probeWebGPUWorker`); without it the engine stays on the Safe model. See `webgpu_notes/TASKS.md` §2.5.
 4. From that point, all C++ code has synchronous access to the GPU device
 
 ### 2.2 Runtime SPIR-V to WGSL Conversion
@@ -110,11 +110,11 @@ With the separate render thread (the default for thread-enabled exports, `varian
 
 **Why**:
 - emdawnwebgpu only accepts WGSL, not SPIR-V
-- Build-time conversion would lose runtime specialization constant support
+- Build-time conversion would lose runtime specialisation constant support
 - SPIRV-Cross's WGSL backend (Ludicon/spirv-cross-wgsl) is C++, Apache-2.0/MIT, and small (1.8 MB vendored). It replaced Tint in October 2026 (`webgpu_notes/TASKS.md` §4.36): after our passes it converts all 276 engine variants with bindings and override ids identical to Tint's, about 5-10× faster per module; its WGSL is 6-9% larger but the baked `index.shaders.pck` compresses 17% smaller (3.70 vs 4.43 MB gzip). Forward+ stayed at parity with native Vulkan (71/71), and the Razr 60 and Firefox run as fast or faster. The swap deleted ~204k lines of vendored source
 - Caching prevents redundant conversions (~40ms/shader)
 
-**Trade-off**: ~15s startup cost for first-time conversion of ~383 unique shader stages. Acceptable for initial release; pre-compilation at export time is a future optimization.
+**Trade-off**: ~15s startup cost for first-time conversion of ~383 unique shader stages. Acceptable for initial release; pre-compilation at export time is a future optimisation.
 
 ### 2.3 Push Constant Emulation via Ring Buffer
 
@@ -150,7 +150,7 @@ CPU Shadow Buffer (256KB):
 
 **Binding convention**: Original binding N → sampler at N*2, image at N*2+1. All other bindings are also doubled to avoid collision.
 
-**Why SPIR-V-level**: Operating at the binary level (rather than post-conversion text patching) is robust and handles edge cases — function parameters, multi-level call chains, access chain expressions.
+**Why SPIR-V-level**: Operating at the binary level (rather than post-conversion text patching) is robust and handles edge cases. Function parameters, multi-level call chains, access chain expressions.
 
 ### 2.5 Subpass Flattening
 
@@ -158,7 +158,7 @@ CPU Shadow Buffer (256KB):
 
 **Why**: WebGPU has no subpass concept. Input attachments from previous subpasses are read as regular textures (same underlying WGPUTexture, bound as TextureBinding instead of RenderAttachment).
 
-**Impact**: The Metal backend uses the same pattern. Performance impact is minimal — Godot's Mobile renderer typically uses 1-2 subpasses per render pass. Subpass-based post-processing (tone mapping) is disabled on WebGPU.
+**Impact**: The Metal backend uses the same pattern. Performance impact is minimal: Godot's Mobile renderer typically uses 1-2 subpasses per render pass. Subpass-based post-processing (tone mapping) is disabled on WebGPU.
 
 ### 2.6 No-Op Barriers
 
@@ -187,14 +187,14 @@ CPU Shadow Buffer (256KB):
 |-------|---------|
 | `TEXTURE_GET_DATA_VIA_DRIVER` | Routes readback through async driver path |
 | `TEXTURE_INITIALIZE_DIRECT_WRITE` | Skips staging for texture uploads |
-| `BUFFER_CREATE_MAPPED_AT_CREATION` | Uses `mappedAtCreation` optimization |
+| `BUFFER_CREATE_MAPPED_AT_CREATION` | Uses `mappedAtCreation` optimisation |
 | `STAGING_BUFFER_MAX_SIZE_MB` | Caps staging pool at 16MB |
 | `SKELETON_BUFFER_DIRECT_WRITE` | Direct queue write for bone data |
 | `FORCE_OMNI_DUAL_PARABOLOID` | **0 since 2026-10-17** (was: reduce shadow pass count). Omni lights use the mode they ask for, for parity with native |
-| `BATCH_INSTANCE_DRAWS` | Instance batching for shadows + color |
+| `BATCH_INSTANCE_DRAWS` | Instance batching for shadows + colour |
 | `FIRST_INSTANCE_INDEX` | Eliminates per-draw push constant overhead |
 
-All traits default to 0 in the base class — non-WebGPU backends are unaffected.
+All traits default to 0 in the base class: non-WebGPU backends are unaffected.
 
 ---
 
@@ -273,7 +273,7 @@ WebGPU on the web runs inside a browser sandbox. Every GPU API call crosses an I
 
 ### The Strategy
 
-**Reduce the number of IPC messages** rather than optimizing GPU utilization:
+**Reduce the number of IPC messages** rather than optimising GPU utilisation:
 
 ```
 Layer 0: Staging fixes + Direct Write     -> eliminate loading/per-frame overhead
@@ -286,7 +286,7 @@ Layer 3: firstInstance + PC dedup         -> eliminate per-draw SetBindGroup
 
 | Phase | Frame Time | vs Native |
 |-------|-----------|-----------|
-| Baseline (no optimization) | 133 ms | 3.25x slower |
+| Baseline (no optimisation) | 133 ms | 3.25x slower |
 | +Staging fixes | ~120 ms | ~2.9x |
 | +Dual-paraboloid + pass merging | 76 ms | ~1.86x |
 | +Shadow instance batching | 57 ms | ~1.39x |
@@ -298,7 +298,7 @@ Layer 3: firstInstance + PC dedup         -> eliminate per-draw SetBindGroup
 
 ## 6. Platform Integration
 
-### Initialization Sequence
+### Initialisation Sequence
 
 ```
 [Browser]                  [Engine JS]                    [WASM/C++]
@@ -333,7 +333,7 @@ Sample:  AudioStream rendered once at the mix rate -> AudioBuffer (shared by eve
 
 Stream is the native mixer, unchanged. Sample (`GodotSampleDriver` in `platform/web/js/libs/library_godot_audio.js`,
 fed by `AudioDriverWeb` in `platform/web/audio_driver_web.cpp`) exists so that a single-threaded export does not mix
-on the main thread, and it re-implements `AudioServer`'s behavior on a Web Audio graph: per-channel volume vectors,
+on the main thread, and it re-implements `AudioServer`'s behaviour on a Web Audio graph: per-channel volume vectors,
 volume ramps and fade-outs over one 512-frame mix block, loop modes (ping-pong and backward unrolled into the buffer),
 the bus routing rules (sends to earlier buses go to Master, solo chains, mute), the 3D attenuation filter, and
 playback positions computed from the context clock. The C++ side hands JS small integer handles and skips calls whose
@@ -346,7 +346,7 @@ options are `webgpu_notes/TASKS.md` §4.30 and §2.32.
 
 - SCons with `webgpu=yes` flag, `--use-port=emdawnwebgpu` for Emscripten
 - SPIRV-Cross's WGSL backend and SPIRV-Tools compiled directly into the engine WASM (no separate sidecar binary); the SPIRV-Cross TUs alone get `-fwasm-exceptions`
-- No Rust toolchain needed — all C++ dependencies built with SCons
+- No Rust toolchain needed: all C++ dependencies built with SCons
 - Standard Godot build dependencies only (SCons, Python, C++ compiler, Emscripten)
 
 ---
@@ -362,7 +362,7 @@ options are `webgpu_notes/TASKS.md` §4.30 and §2.32.
 - Hardware point/line size control (the scene shaders emulate point size by drawing each point as a quad, `sc_emulate_point_size`)
 
 ### Implemented with Trade-offs
-- Omni shadows: until 2026-10-17 forced to dual-paraboloid (the 43% gain was measured together with shadow-pass merging). Now each light's own `omni_shadow_mode` is honored -- cube by default, as on native; set dual-paraboloid per light to get the cheaper shadows back
+- Omni shadows: until 2026-10-17 forced to dual-paraboloid (the 43% gain was measured together with shadow-pass merging). Now each light's own `omni_shadow_mode` is honoured -- cube by default, as on native; set dual-paraboloid per light to get the cheaper shadows back
 - Texture readback: async with 1-frame delay
 - Storage textures: limited formats requiring promotion
 - Multi-draw indirect: loop emulation
@@ -417,4 +417,4 @@ options are `webgpu_notes/TASKS.md` §4.30 and §2.32.
 
 ### Overall Grade: B+
 
-The architecture is sound, pragmatic, and production-ready for its target use case. It correctly identifies and addresses the 9 major gaps between WebGPU and Vulkan with well-designed emulation. The main risks are maintainability and upstream acceptability — both addressable with incremental refactoring that doesn't change the fundamental design.
+The architecture is sound, pragmatic, and production-ready for its target use case. It correctly identifies and addresses the 9 major gaps between WebGPU and Vulkan with well-designed emulation. The main risks are maintainability and upstream acceptability: both addressable with incremental refactoring that doesn't change the fundamental design.

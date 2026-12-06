@@ -740,11 +740,16 @@ Box3DMeshShape3D::~Box3DMeshShape3D() {
 	if (shared_mesh != nullptr) {
 		b3DestroyMesh(shared_mesh);
 	}
+	if (shared_back_mesh != nullptr) {
+		b3DestroyMesh(shared_back_mesh);
+	}
 }
 
 void Box3DMeshShape3D::_reset_mesh() {
 	b3MeshData *old_mesh = shared_mesh;
+	b3MeshData *old_back_mesh = shared_back_mesh;
 	shared_mesh = nullptr;
+	shared_back_mesh = nullptr;
 
 	// The owners have to rebuild their shapes before the old mesh goes away, as Box3D shapes only reference it.
 	destroy();
@@ -752,6 +757,38 @@ void Box3DMeshShape3D::_reset_mesh() {
 	if (old_mesh != nullptr) {
 		b3DestroyMesh(old_mesh);
 	}
+	if (old_back_mesh != nullptr) {
+		b3DestroyMesh(old_back_mesh);
+	}
+}
+
+bool Box3DMeshShape3D::_build_one_mesh(Box3DShapeInstance &p_instance, b3BodyId p_body, const b3ShapeDef &p_def, const Transform3D &p_xform, bool p_back_faces) const {
+	b3MeshData *mesh = nullptr;
+	bool is_shared = false;
+
+	if (p_xform.is_equal_approx(Transform3D())) {
+		b3MeshData *&shared = p_back_faces ? shared_back_mesh : shared_mesh;
+		if (shared == nullptr) {
+			shared = _create_mesh(Transform3D(), p_back_faces);
+		}
+
+		mesh = shared;
+		is_shared = true;
+	} else {
+		mesh = _create_mesh(p_xform, p_back_faces);
+	}
+
+	if (mesh == nullptr) {
+		return true;
+	}
+
+	const b3ShapeId id = b3CreateMeshShape(p_body, &p_def, mesh, b3Vec3{ 1.0f, 1.0f, 1.0f });
+
+	if (!is_shared) {
+		p_instance.owned_data.push_back({ Box3DOwnedData::MESH, mesh });
+	}
+
+	return _register_shape(p_instance, id);
 }
 
 bool Box3DMeshShape3D::build(Box3DShapeInstance &p_instance, b3BodyId p_body, const b3ShapeDef &p_def, const Transform3D &p_xform, bool p_body_is_static) const {
@@ -763,36 +800,20 @@ bool Box3DMeshShape3D::build(Box3DShapeInstance &p_instance, b3BodyId p_body, co
 				"mesh_on_moving_body");
 	}
 
-	b3MeshData *mesh = nullptr;
-	Vector3 mesh_scale(1, 1, 1);
-
-	if (p_xform.is_equal_approx(Transform3D())) {
-		if (shared_mesh == nullptr) {
-			shared_mesh = _create_mesh(Transform3D());
-		}
-
-		mesh = shared_mesh;
-	} else {
-		mesh = _create_mesh(p_xform);
+	if (!_build_one_mesh(p_instance, p_body, p_def, p_xform, false)) {
+		return false;
 	}
 
-	if (mesh == nullptr) {
-		return true;
+	if (_has_back_faces()) {
+		return _build_one_mesh(p_instance, p_body, p_def, p_xform, true);
 	}
 
-	const bool is_shared = mesh == shared_mesh;
-	const b3ShapeId id = b3CreateMeshShape(p_body, &p_def, mesh, to_b3(mesh_scale));
-
-	if (!is_shared) {
-		p_instance.owned_data.push_back({ Box3DOwnedData::MESH, mesh });
-	}
-
-	return _register_shape(p_instance, id);
+	return true;
 }
 
 /* Concave polygon */
 
-b3MeshData *Box3DConcavePolygonShape3D::_create_mesh(const Transform3D &p_xform) const {
+b3MeshData *Box3DConcavePolygonShape3D::_create_mesh(const Transform3D &p_xform, bool p_back_faces) const {
 	const int vertex_count = faces.size();
 
 	if (unlikely(vertex_count == 0)) {
@@ -820,8 +841,9 @@ b3MeshData *Box3DConcavePolygonShape3D::_create_mesh(const Transform3D &p_xform)
 	def.weldVertices = true;
 	def.weldTolerance = 0.0001f;
 	def.identifyEdges = true;
-	// Godot's front faces wind clockwise, and mirroring flips that.
-	def.clockWiseWinding = p_xform.basis.determinant() >= 0.0f;
+	// Godot's front faces wind clockwise, and mirroring flips that. The back faces are the same triangles read the
+	// other way round.
+	def.clockWiseWinding = (p_xform.basis.determinant() >= 0.0f) != p_back_faces;
 
 	b3MeshData *mesh = b3CreateMesh(&def, nullptr, 0);
 
@@ -866,14 +888,6 @@ void Box3DConcavePolygonShape3D::set_data(const Variant &p_data) {
 		}
 	}
 
-	if (back_face_collision) {
-		BOX3D_UNSUPPORTED_KEYED("Back-face collision on concave polygon shapes",
-				"A ConcavePolygonShape3D was created with backface_collision enabled.",
-				"Box3D triangle meshes are one-sided and have no way to collide with the back of a triangle. Only the front faces will collide.",
-				vformat("shape=%s", to_string()),
-				"concave_backface_collision");
-	}
-
 	_reset_mesh();
 }
 
@@ -912,7 +926,9 @@ AABB Box3DHeightMapShape3D::_calculate_aabb() const {
 	return result;
 }
 
-b3MeshData *Box3DHeightMapShape3D::_create_mesh(const Transform3D &p_xform) const {
+b3MeshData *Box3DHeightMapShape3D::_create_mesh(const Transform3D &p_xform, bool p_back_faces) const {
+	DEV_ASSERT(!p_back_faces);
+
 	const int height_count = heights.size();
 	if (unlikely(height_count == 0)) {
 		return nullptr;

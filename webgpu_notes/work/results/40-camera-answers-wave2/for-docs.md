@@ -6,11 +6,11 @@ Written against the wiki pages as they are now (`/mnt/109313D2109313D2/godot-edi
 
 **Intro, second paragraph**: replace
 
-> Both default to the old behavior (Average metering, auto white balance off), so existing projects render exactly as before.
+> Both default to the old behaviour (Average metering, auto white balance off), so existing projects render exactly as before.
 
 with
 
-> Both default to the old behavior (Average metering, auto white balance off). One deliberate exception: Average now
+> Both default to the old behaviour (Average metering, auto white balance off). One deliberate exception: Average now
 > really meters the whole frame (see the note under the modes table), so an auto-exposed scene can come out slightly
 > brighter or darker than before.
 
@@ -41,7 +41,7 @@ with
 > it. The difference shows in contrasty frames: a lamp, the sun or a window raises the mean a lot but the log-average
 > very little, so with the log-average the frame is exposed brighter and the mid-tones stay put when a bright light
 > enters the picture. In the test scene (a dark room, a window, four lamps) the log-average reads 4 stops below the
-> mean for the whole frame and 2 stops below it center-weighted; for a spot on an evenly lit subject the two agree.
+> mean for the whole frame and 2 stops below it centre-weighted; for a spot on an evenly lit subject the two agree.
 > Large black areas pull the log-average down hard; the max sensitivity (Practical) or max exposure value (Physical)
 > limits how far that brightens the frame.
 >

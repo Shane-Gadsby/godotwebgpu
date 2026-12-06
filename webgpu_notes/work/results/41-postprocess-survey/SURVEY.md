@@ -11,7 +11,7 @@ in-camera NR and sharpening, monitoring overlays, grain and camera LUTs.
 | area | where in this tree | renderers |
 |---|---|---|
 | Tonemappers: Linear, Reinhard, Filmic (fixed Hable constants), ACES (fitted), AgX (contrast, white) | `shaders/effects/tonemap.glsl:154-300`, `Environment.tonemap_*` | all |
-| Brightness/contrast/saturation; 1D (per channel) or 3D color correction LUT | `Environment.adjustment_*`, `apply_color_correction()` `tonemap.glsl:512` | all (`drivers/gles3/shaders/effects/post.glsl` `USE_BCS`, `USE_COLOR_CORRECTION`) |
+| Brightness/contrast/saturation; 1D (per channel) or 3D colour correction LUT | `Environment.adjustment_*`, `apply_color_correction()` `tonemap.glsl:512` | all (`drivers/gles3/shaders/effects/post.glsl` `USE_BCS`, `USE_COLOR_CORRECTION`) |
 | Glow, glow map (works as a lens-dirt mask: Unreal "Dirt Mask", Unity Bloom "Dirt") | `Environment.glow_*` | all (reduced in Compatibility) |
 | SSAO (Intel ASSAO, `shaders/effects/ssao.glsl` header), SSIL, SSR, SDFGI, volumetric fog | `Environment.ss*`, `sdfgi_*`, `volumetric_fog_*` | SSAO Forward+ and Compatibility; the rest Forward+ only (Environment.xml notes) |
 | Screen-space contact shadows (upstream, 4.7/4.8) | `effects/screen_space_contact_shadows.glsl`, `rendering/lights_and_shadows/contact_shadow/*`, `Light3D.shadow_contact_shadows_*` | Forward+ only (web too, §4.29) |
@@ -26,7 +26,7 @@ in-camera NR and sharpening, monitoring overlays, grain and camera LUTs.
 - **Forward+ tonemap push constant is full** (128 bytes, `effects/tone_mapper.h:126-152`); camera LUT bits live in
   `flags` 8-23. Mobile's has `pad[2]` (8 bytes) left. Compatibility uses a UBO (room).
 - **Forward+ tonemap already uses all four descriptor sets** (`tonemap.glsl:47-59`: 0 source, 1 auto exposure +
-  CameraEffects + AWB, 2 glow + glow map + glare, 3 color correction + camera LUT). On WebGPU group 3 also carries the
+  CameraEffects + AWB, 2 glow + glow map + glare, 3 colour correction + camera LUT). On WebGPU group 3 also carries the
   push-constant ring (binding 120). A new tonemap input therefore goes **into an existing set** (set 3 binding 2 is the
   natural slot), never a fifth group. Mobile's tonemap is one set (bindings 0-6).
 - **CameraEffects UBO** (`camera_effects_inc.glsl`, §4.52): `header.w` and `reserved[15]` free, plus `lens[7].zw`.
@@ -42,26 +42,26 @@ in-camera NR and sharpening, monitoring overlays, grain and camera LUTs.
 Effort is in sessions (one worker session as in the camera batch, verification included). "Web" is WebGPU Forward+
 unless stated.
 
-### 1. Color grading controls (lift/gamma/gain, shadows-midtones-highlights, channel mixer, split toning, color filter / hue shift / vibrance, curves including hue-vs curves)
+### 1. Color grading controls (lift/gamma/gain, shadows-midtones-highlights, channel mixer, split toning, colour filter / hue shift / vibrance, curves including hue-vs curves)
 
 - **Others:** URP has all of them as volume overrides: Lift Gamma Gain, Shadows Midtones Highlights, Channel Mixer,
-  Split Toning, Color Adjustments (post exposure, contrast, color filter, hue shift, saturation), Color Curves (master,
+  Split Toning, Color Adjustments (post exposure, contrast, colour filter, hue shift, saturation), Color Curves (master,
   R, G, B, Hue vs Hue, Hue vs Sat, Sat vs Sat, Lum vs Sat), https://docs.unity3d.com/6000.0/Documentation/Manual/urp/EffectList.html
   (HDRP has the same set). Unreal: Color Grading with Global/Shadows/Midtones/Highlights × saturation/contrast/gamma/
-  gain/offset, plus scene color tint and blue correction,
+  gain/offset, plus scene colour tint and blue correction,
   https://dev.epicgames.com/documentation/en-us/unreal-engine/color-grading-and-the-filmic-tonemapper-in-unreal-engine.
   Blender compositor: Color Balance (Lift/Gamma/Gain and ASC CDL Offset/Power/Slope), Color Correction (master/
   shadows/midtones/highlights), Hue Correct, RGB Curves,
   https://docs.blender.org/manual/en/latest/compositing/types/color/adjust/color_balance.html.
 - **This tree:** absent (`lift_gamma_gain`, `channel_mixer`, `split_ton`, `shadows_midtones`, `hue_vs`, `vibrance`,
   `hue_shift`, `color_filter`: 0 hits). Only BCS and a user LUT; per-channel curves are possible today only by hand-
-  painting a `GradientTexture1D` as the 1D color correction.
+  painting a `GradientTexture1D` as the 1D colour correction.
 - **Usefulness:** highest of the list. Every other engine ships these; today a Godot user must grade in an external
   tool and export a LUT, and cannot animate a grade (a hit flash, a mood shift by area).
 - **How (recommended):** bake the whole grade into an internal 33³ 3D LUT whenever a grading property changes, the
   way URP and HDRP bake their grading LUT (URP Asset "Grading Mode" and "LUT Size",
   https://docs.unity3d.com/6000.0/Documentation/Manual/urp/universalrp-asset.html). The bake composes BCS, the new
-  controls and the user's own color correction (1D or 3D) on the GPU (33 small draws or one compute dispatch, only on
+  controls and the user's own colour correction (1D or 3D) on the GPU (33 small draws or one compute dispatch, only on
   change), and the result is bound **in the existing color correction slot** with the existing 3D-LUT variant.
   Curves are Godot `Curve` resources sampled into the bake.
 - **Per renderer:** Forward+, Mobile, Compatibility, web: all. Display-referred (after the tonemapper, where Godot's
@@ -110,10 +110,10 @@ unless stated.
   alternative.
 - **How:** GPU Gems 3 ch. 13 (Mitchell): quarter-resolution mask (sky/bright pixels from depth), 2-3 radial blur
   passes toward the sun's screen position, additive composite.
-- **Per renderer:** Forward+, Mobile, Compatibility (on its display-referred color, thresholded near white), web.
+- **Per renderer:** Forward+, Mobile, Compatibility (on its display-referred colour, thresholded near white), web.
   Mobile needs the depth copy it already makes for `hint_depth_texture`.
 - **Web cost:** 3-4 small raster passes at quarter resolution (~0.5 MB each at 1080p), composite as an additive blend
-  pass into the HDR color before tonemapping: **no new tonemap binding**, no push constant or CameraEffects change.
+  pass into the HDR colour before tonemapping: **no new tonemap binding**, no push constant or CameraEffects change.
 - **Belongs:** Environment (`light_shafts_*`: intensity, threshold, decay, tint) with a `DirectionalLight3D` opt-in
   flag (Unreal's per-light choice), first opted-in light wins.
 - **Effort:** 1.5-2 sessions.
@@ -227,14 +227,14 @@ unless stated.
 
 | # | effect | belongs | Forward+ | Mobile | Compat | web | new passes | new bindings | push constant / CameraEffects | effort |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | color grading (LDR, baked LUT) | Environment | yes | yes | yes | yes | bake on change | 0 | none | 2 |
+| 1 | colour grading (LDR, baked LUT) | Environment | yes | yes | yes | yes | bake on change | 0 | none | 2 |
 | 2 | local exposure | CameraAttributes | yes | no | no | yes | 2-3 compute | 1 (set 1) | CameraEffects `exposure`/`reserved` | 2-3 |
 | 3 | light shafts | Environment + DirectionalLight3D | yes | yes | yes | yes | 3-4 quarter-res | 0 in tonemap | none | 1.5-2 |
 | 4 | custom tonemap curve | Environment | yes | yes | yes | yes | 0 | 1 (set 3 b2) | push constant full → buffer | 1-1.5 |
 | 5 | Panini projection | CameraAttributes (+Camera3D mapping) | yes | yes | yes | yes | 0 | 0 | `lens[7].zw` + `header.x` bit | 1-1.5 |
 | 6 | GTAO | project setting | yes | no | no | yes | 2-3 compute (replacing ASSAO's) | 0 | none | 2-3 |
 | 7 | web HDR output | platform | n/a | n/a | n/a | yes | 0 | 0 | none | 1-1.5 |
-| 8 | color vision deficiency | project settings + Window | yes | yes | yes* | yes | 0 | 0 | blit `pad` | 0.5-1 |
+| 8 | colour vision deficiency | project settings + Window | yes | yes | yes* | yes | 0 | 0 | blit `pad` | 0.5-1 |
 | 9 | micro shadows | Environment | yes | yes | yes | yes | 0 | 0 | scene UBO flag | 0.5-1 |
 
 \* Compatibility through its own final copy.
