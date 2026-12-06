@@ -43,6 +43,9 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_method.h"
 #include "servers/rendering/rendering_server_globals.h"
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+#include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
+#endif
 #include "servers/rendering/storage/texture_storage.h"
 
 #ifndef XR_DISABLED
@@ -1124,6 +1127,32 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			scenario_draw_canvas_bg = false;
 		}
 
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		// DLSS Frame Generation wants the 2D on its own, as colour and opacity: drawn a second time, over nothing, into a
+		// render target of its own. The image the window shows is still the one drawn over the 3D.
+		const bool frame_generation_ui = !scenario_draw_canvas_bg && RendererRD::DLSSFrameGeneration::is_requested(p_viewport->render_target);
+		RID canvas_ui_target;
+		if (frame_generation_ui) {
+			if (p_viewport->dlss_frame_generation_ui_target.is_null()) {
+				p_viewport->dlss_frame_generation_ui_target = RSG::texture_storage->render_target_create();
+				RSG::texture_storage->render_target_set_transparent(p_viewport->dlss_frame_generation_ui_target, true);
+			}
+			canvas_ui_target = p_viewport->dlss_frame_generation_ui_target;
+			RSG::texture_storage->render_target_set_size(canvas_ui_target, p_viewport->size.x, p_viewport->size.y, 1);
+			RSG::texture_storage->render_target_request_clear(canvas_ui_target, Color(0, 0, 0, 0));
+		}
+		const int canvas_passes = frame_generation_ui ? 2 : 1;
+#else
+		const int canvas_passes = 1;
+#endif
+
+		for (int canvas_pass = 0; canvas_pass < canvas_passes; canvas_pass++) {
+		RID canvas_target = p_viewport->render_target;
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		if (canvas_pass == 1) {
+			canvas_target = canvas_ui_target;
+		}
+#endif
 		int canvas_idx = 0;
 		for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
 			RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
@@ -1153,7 +1182,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 
 			RENDER_TIMESTAMP("> Render Canvas " + itos(canvas_idx));
 
-			RSG::canvas->render_canvas(p_viewport->render_target, canvas, xform, canvas_lights, canvas_directional_lights, clip_rect, p_viewport->texture_filter, p_viewport->texture_repeat, p_viewport->snap_2d_transforms_to_pixel, p_viewport->snap_2d_vertices_to_pixel, p_viewport->canvas_cull_mask, &p_viewport->render_info);
+			RSG::canvas->render_canvas(canvas_target, canvas, xform, canvas_lights, canvas_directional_lights, clip_rect, p_viewport->texture_filter, p_viewport->texture_repeat, p_viewport->snap_2d_transforms_to_pixel, p_viewport->snap_2d_vertices_to_pixel, p_viewport->canvas_cull_mask, &p_viewport->render_info);
 
 			RENDER_TIMESTAMP("< Render Canvas " + itos(canvas_idx));
 
@@ -1175,6 +1204,15 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			}
 
 			canvas_idx++;
+		}
+
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		if (canvas_pass == 1) {
+			// An empty canvas never cleared it.
+			RSG::texture_storage->render_target_do_clear_request(canvas_ui_target);
+			RendererRD::DLSSFrameGeneration::set_ui_render_target(p_viewport->render_target, canvas_ui_target);
+		}
+#endif
 		}
 
 		if (scenario_draw_canvas_bg) {
@@ -1411,8 +1449,20 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		{
 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
 
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+			const bool frame_generation = _dlss_frame_generation_wanted(vp);
+			RendererRD::DLSSFrameGeneration::set_requested(vp->render_target, vp->viewport_to_screen, frame_generation);
+#endif
+
 			// render standard mono camera
 			_draw_viewport(vp);
+
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+			if (frame_generation && p_swap_buffers) {
+				// 3D and 2D are drawn: this is the real frame, and the one NGX invents the frame before it from.
+				RendererRD::DLSSFrameGeneration::finish_viewport(vp->render_target, vp->viewport_to_screen, Engine::get_singleton()->get_frame_ticks());
+			}
+#endif
 
 			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && (!vp->viewport_render_direct_to_screen || !RSG::rasterizer->is_low_end())) {
 				//copy to screen if set as such
@@ -1572,6 +1622,29 @@ void RendererViewport::viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDL
 			_dynamic_scale_restart(viewport, false);
 		}
 		_configure_3d_render_buffers(viewport);
+	}
+}
+
+bool RendererViewport::_dlss_frame_generation_wanted(const Viewport *p_viewport) const {
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+	// A viewport that is shown on a window and renders with DLSS: the dense motion vectors come from there.
+	return p_viewport->dlss_frame_generation != RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED && p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && p_viewport->view_count == 1 && !p_viewport->disable_3d && RSG::utilities->has_os_feature("dlss_frame_generation");
+#else
+	return false;
+#endif
+}
+
+void RendererViewport::viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	ERR_FAIL_INDEX(p_mode, RSE::VIEWPORT_DLSS_FRAME_GENERATION_MAX);
+
+	if (viewport->dlss_frame_generation == p_mode) {
+		return;
+	}
+	viewport->dlss_frame_generation = p_mode;
+	if (p_mode != RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED && !RSG::utilities->has_os_feature("dlss_frame_generation")) {
+		WARN_PRINT_ONCE("DLSS Frame Generation is not supported by this renderer, GPU, driver or engine build. Check RenderingServer.is_dlss_frame_generation_supported() and hide the option.");
 	}
 }
 
@@ -2289,6 +2362,12 @@ bool RendererViewport::free(RID p_rid) {
 	if (viewport_owner.owns(p_rid)) {
 		Viewport *viewport = viewport_owner.get_or_null(p_rid);
 
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		RendererRD::DLSSFrameGeneration::set_requested(viewport->render_target, viewport->viewport_to_screen, false);
+		if (viewport->dlss_frame_generation_ui_target.is_valid()) {
+			RSG::texture_storage->render_target_free(viewport->dlss_frame_generation_ui_target);
+		}
+#endif
 		RSG::texture_storage->render_target_free(viewport->render_target);
 		RSG::light_storage->shadow_atlas_free(viewport->shadow_atlas);
 		if (viewport->render_buffers.is_valid()) {

@@ -266,6 +266,10 @@ bool Utilities::has_os_feature(const String &p_feature) const {
 		return false;
 	}
 
+	if (p_feature == "dlss_frame_generation") {
+		return RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS_FRAME_GENERATION) && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+	}
+
 	if (p_feature == "dlss") {
 		return RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
 	}

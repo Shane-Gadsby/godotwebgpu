@@ -597,6 +597,7 @@ public:
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const = 0;
 	virtual void viewport_set_fsr_sharpness(RID p_viewport, float p_fsr_sharpness) = 0;
 	virtual void viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality) = 0;
+	virtual void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode) = 0;
 	virtual void viewport_reset_temporal_history(RID p_viewport) = 0;
 	virtual void viewport_set_texture_mipmap_bias(RID p_viewport, float p_texture_mipmap_bias) = 0;
 	virtual void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) = 0;
@@ -1134,6 +1135,11 @@ public:
 
 	// Whether DLSS Super Resolution can run: this build has NVIDIA's SDK, its runtime library was found, and the GPU and driver offer it (Vulkan, Forward+).
 	virtual bool is_dlss_supported() const = 0;
+	// Whether DLSS Frame Generation can run: DLSS is supported and the frame generation library was found.
+	virtual bool is_dlss_frame_generation_supported() const = 0;
+	// What the last second of presenting looked like: "presented_fps", "real_fps" (frames the engine rendered) and
+	// "latency_ms" (the engine starting a frame until its real image is presented). Empty when frame generation is off.
+	virtual Dictionary get_dlss_frame_generation_statistics() const = 0;
 
 	virtual void set_print_gpu_profile(bool p_enable) = 0;
 
@@ -1228,6 +1234,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ParticlesCollisionHeightfieldResolution, RenderingSer
 VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportUpdateMode, RenderingServer::ViewportUpdateMode);

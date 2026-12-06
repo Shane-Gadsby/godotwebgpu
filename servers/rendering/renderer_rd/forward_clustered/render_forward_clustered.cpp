@@ -33,6 +33,7 @@
 #include "core/os/os.h"
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -2874,6 +2875,24 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				DLSSVulkan::evaluate(dlss_context, params);
 			}
 
+			if (dlss_context != nullptr && rb->get_view_count() == 1 && RendererRD::DLSSFrameGeneration::is_requested(rb->get_render_target())) {
+				// Frame generation interpolates what the post stack and the 2D draw from the same depth, motion vectors and cameras.
+				RendererRD::DLSSFrameGeneration::SceneInputs fg;
+				fg.depth = rb->get_depth_texture(0);
+				fg.motion_vectors = rb->get_velocity_buffer(false, 0);
+				fg.render_size = internal_size;
+				fg.projection = p_render_data->scene_data->cam_projection;
+				fg.previous_projection = p_render_data->scene_data->prev_cam_projection;
+				fg.transform = p_render_data->scene_data->cam_transform;
+				fg.previous_transform = p_render_data->scene_data->prev_cam_transform;
+				fg.z_near = p_render_data->scene_data->z_near;
+				fg.z_far = p_render_data->scene_data->z_far;
+				fg.jitter = p_render_data->scene_data->taa_jitter;
+				fg.reset = reset;
+				fg.orthogonal = p_render_data->scene_data->cam_orthogonal;
+				RendererRD::DLSSFrameGeneration::set_scene_inputs(rb->get_render_target(), fg);
+			}
+
 			RD::get_singleton()->draw_command_end_label();
 #endif
 		} else if (scale_type == SCALE_MFX) {
@@ -2923,6 +2942,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (rb_data.is_valid()) {
 		_render_buffers_debug_draw(p_render_data);
+#ifdef DLSS_ENABLED
+		// The 3D image is final here, and no 2D has been drawn over it.
+		RendererRD::DLSSFrameGeneration::capture_hudless(rb->get_render_target());
+#endif
 
 		if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI && rb->has_custom_data(RB_SCOPE_SDFGI)) {
 			Ref<RendererRD::GI::SDFGI> sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);

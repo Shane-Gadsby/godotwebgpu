@@ -32,14 +32,36 @@
 
 #include "rendering_context_driver_vulkan_x11.h"
 
+#include "core/os/os.h"
+
 #include <drivers/vulkan/godot_vulkan.h>
 
+// GODOT_VULKAN_HEADLESS_SURFACE=1 presents to VK_EXT_headless_surface instead of the window: for testing swap chain work
+// (frame generation, pacing) on a display that cannot present, such as Xvfb (no DRI3). Nothing is shown anywhere.
+static bool use_headless_surface() {
+	static const bool headless = OS::get_singleton()->get_environment("GODOT_VULKAN_HEADLESS_SURFACE") == "1";
+	return headless;
+}
+
 const char *RenderingContextDriverVulkanX11::_get_platform_surface_extension() const {
-	return VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
+	return use_headless_surface() ? VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME : VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
 }
 
 RenderingContextDriver::SurfaceID RenderingContextDriverVulkanX11::surface_create(const void *p_platform_data) {
 	const WindowPlatformData *wpd = (const WindowPlatformData *)(p_platform_data);
+
+	if (use_headless_surface()) {
+		VkHeadlessSurfaceCreateInfoEXT headless_info = {};
+		headless_info.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT;
+		VkSurfaceKHR headless_surface = VK_NULL_HANDLE;
+		PFN_vkCreateHeadlessSurfaceEXT create_headless = (PFN_vkCreateHeadlessSurfaceEXT)vkGetInstanceProcAddr(instance_get(), "vkCreateHeadlessSurfaceEXT");
+		ERR_FAIL_NULL_V(create_headless, SurfaceID());
+		VkResult headless_err = create_headless(instance_get(), &headless_info, get_allocation_callbacks(VK_OBJECT_TYPE_SURFACE_KHR), &headless_surface);
+		ERR_FAIL_COND_V(headless_err != VK_SUCCESS, SurfaceID());
+		Surface *headless = memnew(Surface);
+		headless->vk_surface = headless_surface;
+		return SurfaceID(headless);
+	}
 
 	VkXlibSurfaceCreateInfoKHR create_info = {};
 	create_info.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
