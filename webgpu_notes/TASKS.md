@@ -3249,8 +3249,28 @@ range, because an instance traced only through ray queries has none (the same id
 - `effects/raytracing_scene.*`: one BLAS per mesh surface (positions and indices copied once, on the GPU, into buffers made
   with the build input usage, so ray tracing is a pure run time switch and costs nothing at mesh creation), one TLAS per
   scenario rebuilt each frame from the instances the scene cull hands over. Instance mask: bit 7 is "visible to every ray",
-  bits 0 to 6 are the 20+ render layers folded onto 7 bits and only set when the instance casts shadows, so a shadow ray
-  uses the light's folded shadow caster mask and every other ray uses 0x80. Unused structures are freed after 300 frames.
+  bit 6 is "visible, alpha tested" (see below), bits 0 to 5 are the 20+ render layers folded onto 6 bits and only set when
+  the instance casts shadows, so a shadow ray uses the light's folded shadow caster mask, ambient occlusion rays use 0xC0
+  and the other rays 0x80. Unused structures are freed after 300 frames.
+- **MultiMesh** (`RaytracingScene::_update_with_multimeshes()`, `shaders/effects/rt_multimesh.glsl`): a multimesh's
+  transforms never leave its GPU buffer. When the scene has multimesh surfaces, the plain instances are written from the
+  CPU into a storage buffer (one per frame in flight), one compute dispatch per multimesh surface writes a
+  `VkAccelerationStructureInstanceKHR` for each of its transforms (node transform x instance transform x the AABB scale of a
+  compressed surface; an instance farther than the quality's distance from the camera gets a null structure reference, so
+  it is inactive), and the structure is built from that buffer. New RD calls for it: `tlas_build_from_buffer()`,
+  `tlas_instances_write()`, `tlas_instance_size()`, `blas_get_device_address()` (and the driver's
+  `acceleration_structure_get_device_address()`, which only Vulkan answers). The highest quality of the four features sets
+  the budget: 32768, 98304, 262144 and 524288 instances at low to ultra, 120, 250, 500 and 1000 m, whole multimeshes only,
+  nearest first. A scene with no multimesh takes the old CPU path unchanged.
+- **Alpha tested surfaces** (`effects/raytracing_alpha.*`, `shaders/effects/rt_alpha_inc.glsl`): a surface whose shader uses
+  `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` and a texture named like StandardMaterial3D's albedo goes in with the
+  instance flag `FORCE_NO_OPAQUE` and mask bit 6 (`MASK_ALPHA`), so a ray query stops at each of its triangles and the shader
+  tests it (`RT_ALPHA_TRACE`, a macro: glslang refuses a ray query as an `inout` parameter, trap 2.71-i). The instance's custom
+  index is its entry in a table (one per mesh surface and material): where its indices and first UV set sit in a pool buffer
+  (the mesh's index buffer and attribute buffer, copied as they are once), the material's UV scale and offset, the threshold
+  (`alpha_scissor_threshold`, 0.5 otherwise) and the albedo alpha, and a layer of a 512x512 R8 mask array holding the albedo
+  texture's alpha (resampled by a compute pass once per distinct texture, 63 at most). Only the shadow and ambient occlusion
+  passes test alpha (set 1 of their shaders); reflections and global illumination use 0x80 and never see these surfaces.
 - `renderer_scene_cull.cpp`: `_gather_raytracing_instances()` lists every visible mesh of the scenario (not only the
   culled ones: an off screen caster matters), only when the viewport has a feature on and the renderer says it wants them
   (`RendererSceneRender::raytracing_wants_scene()` / `raytracing_set_scene()`, default no-ops for the other renderers).
@@ -3306,13 +3326,27 @@ ultra the nearest.
   interleaved runs, the card shared): raster 8.5, reflections medium 8.3, reflections high 9.1 to 10, global illumination
   medium 8.1 to 9.3, global illumination high 9.9 to 10.5, so high now costs about +1 to +2 ms in the game.
 
+- Foliage (follow-up 2, measured one mode per process, minimum over 120+ frames or 40 held shots, trap 2.71-j). Scratch scene
+  at 1600x900, high quality, 20000 alpha tested leaf cards in a MultiMesh: raster 0.66 ms, ray traced shadows 1.68 against
+  1.38 with the foliage left out (about +0.3), ambient occlusion 1.32 against 1.03 (about +0.3); the structure for 100000
+  instances costs about 1 ms (2.05 against 1.1) and 250000 about 1.9 ms. The racing game (the copy with `--hold`, a view
+  of the esplanade palms, 2560x1440, medium): raster 4.37 to 4.69, shadows 6.02, ambient occlusion 5.71 to 5.84; its 2235
+  multimesh instances (10 surfaces) cost nothing the noise shows (6.12 without them). Every alpha tested leaf in the scratch
+  scene passes through the alpha test; the game's palms are opaque, so only the multimesh path is in that number.
+
 **Known limits, in the order they should be closed:**
-1. MultiMesh and particles are not in the scene. A MultiMesh keeps its transforms in a GPU buffer and `tlas_build()` takes
-   them from the CPU, so each instance would need a CPU copy or a compute pass that writes the instance buffer; not cheap,
-   left out. (Skinned and blend shape meshes are in since the follow-up: the structure is built from the instance's own
-   deformed vertex buffer and rebuilt only on frames it is deformed.)
-2. Alpha tested (scissor, hash, discard) and translucent surfaces are left out; the first would need an any-hit alpha
-   test with the material's texture, which means binding per instance textures.
+1. Particles are not in the scene (MultiMesh is, see above; skinned and blend shape meshes are, since the follow-up). GPU
+   particles keep their instances in a buffer of the same layout as a multimesh with colour and custom data (stride 5 vec4s,
+   zero transforms for the dead ones), so the compute pass would take them as they are; what is missing is the draw passes
+   (each has its own mesh, and a surface cache does not say which) and trails. Most particles are translucent quads, which
+   stay out anyway. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
+   out whole, and one more than 524288 instances never gets in at any quality.
+2. Alpha testing covers shaders that cut with `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` (StandardMaterial3D's scissor and
+   hash) and name their albedo texture like it (`texture_albedo`, anything with "albedo", or their one source colour texture).
+   Hash is tested as a threshold of 0.5, vertex colour alpha and triplanar mapping are ignored, a texture whose content changes
+   after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out. Only
+   shadows and ambient occlusion see these surfaces; making reflections and global illumination test alpha is the same macro
+   in their shaders plus mask 0xC0, left out because a reflected leaf card needs its hit colour right, which is limit 3.
 3. Reflections and global illumination take their colour from the last frame where the hit is on screen. A surface the
    camera cannot see (behind the camera, or hidden) falls back to the probe or sky for reflections and adds nothing for
    global illumination. **Decision (follow-up): kept as it is.** Shading an off-screen hit from the surface's average
@@ -4410,6 +4444,17 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   from the centre's, so one very bright pixel (a ray that hit a lamp's bulb) ignores all its neighbours and stays as it
   is, and the temporal pass then keeps feeding it. The fix is in the temporal pass: a reflection or global illumination
   sample may be at most twice its brightest 3x3 neighbour (`DenoiseSettings::firefly`), and a reflected hit is capped at 16.
+- **Trap 2.71-i: glslang refuses a ray query passed to a function.** `void f(inout rayQueryEXT q)` fails with "samplers and
+  atomic_uints cannot be output parameters" at the line of the call, in every shader that includes the helper. A ray query
+  loop that several shaders share is a macro (`RT_ALPHA_TRACE` in `rt_alpha_inc.glsl`); read the pieces it needs out of the
+  query in the macro and pass those to an ordinary function.
+- **Trap 2.71-j: GPU times on the shared card come in two sizes.** Within one run, frames of the same pass alternated between
+  1.4 ms and 10 to 14 ms (another process time slicing the card), and a mode that happened to start in a slow stretch read
+  10 ms for its whole minimum over 120 frames, five times in a row on a pass that costs 1.4. It looked like "tracing is
+  slow after switching modes" and cost an afternoon. Measure one mode per process, 120 frames or more, and repeat it: the
+  true cost is the value that comes back unchanged (1.37, 1.38, 1.39), not the smallest of one run.
+- **Trap 2.71-k: a new `.glsl` is not seen by a scons run already going.** The run that was building when
+  `rt_alpha_mask.glsl` appeared died at a missing `rt_alpha_mask.glsl.gen.h`; the next run globbed it and built.
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
