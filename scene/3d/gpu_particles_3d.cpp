@@ -198,6 +198,65 @@ double GPUParticles3D::get_lifetime() const {
 	return lifetime;
 }
 
+void GPUParticles3D::set_interpolate_emission(bool p_enabled) {
+	interpolate_emission = p_enabled;
+	RS::get_singleton()->particles_set_emission_interpolation(particles, p_enabled);
+}
+
+bool GPUParticles3D::get_interpolate_emission() const {
+	return interpolate_emission;
+}
+
+void GPUParticles3D::_update_particle_lights() {
+	RS::get_singleton()->particles_set_lights(particles, particle_lights_enabled ? particle_lights_count : 0, particle_lights_range, particle_lights_energy, particle_lights_color);
+}
+
+void GPUParticles3D::set_particle_lights_enabled(bool p_enabled) {
+	particle_lights_enabled = p_enabled;
+	_update_particle_lights();
+}
+
+bool GPUParticles3D::is_particle_lights_enabled() const {
+	return particle_lights_enabled;
+}
+
+void GPUParticles3D::set_particle_lights_count(int p_count) {
+	ERR_FAIL_COND_MSG(p_count < 1, "The number of particle lights must be at least 1.");
+	particle_lights_count = MIN(p_count, 256);
+	_update_particle_lights();
+}
+
+int GPUParticles3D::get_particle_lights_count() const {
+	return particle_lights_count;
+}
+
+void GPUParticles3D::set_particle_lights_range(float p_range) {
+	particle_lights_range = MAX(p_range, 0.01f);
+	_update_particle_lights();
+}
+
+float GPUParticles3D::get_particle_lights_range() const {
+	return particle_lights_range;
+}
+
+void GPUParticles3D::set_particle_lights_energy(float p_energy) {
+	particle_lights_energy = MAX(p_energy, 0.0f);
+	_update_particle_lights();
+}
+
+float GPUParticles3D::get_particle_lights_energy() const {
+	return particle_lights_energy;
+}
+
+void GPUParticles3D::set_particle_lights_color(const Color &p_color) {
+	particle_lights_color = p_color;
+	_update_particle_lights();
+}
+
+Color GPUParticles3D::get_particle_lights_color() const {
+	return particle_lights_color;
+}
+
 float GPUParticles3D::get_interp_to_end() const {
 	return interp_to_end_factor;
 }
@@ -797,6 +856,18 @@ void GPUParticles3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_speed_scale", "scale"), &GPUParticles3D::set_speed_scale);
 	ClassDB::bind_method(D_METHOD("set_collision_base_size", "size"), &GPUParticles3D::set_collision_base_size);
 	ClassDB::bind_method(D_METHOD("set_interp_to_end", "interp"), &GPUParticles3D::set_interp_to_end);
+	ClassDB::bind_method(D_METHOD("set_interpolate_emission", "enabled"), &GPUParticles3D::set_interpolate_emission);
+	ClassDB::bind_method(D_METHOD("get_interpolate_emission"), &GPUParticles3D::get_interpolate_emission);
+	ClassDB::bind_method(D_METHOD("set_particle_lights_enabled", "enabled"), &GPUParticles3D::set_particle_lights_enabled);
+	ClassDB::bind_method(D_METHOD("is_particle_lights_enabled"), &GPUParticles3D::is_particle_lights_enabled);
+	ClassDB::bind_method(D_METHOD("set_particle_lights_count", "count"), &GPUParticles3D::set_particle_lights_count);
+	ClassDB::bind_method(D_METHOD("get_particle_lights_count"), &GPUParticles3D::get_particle_lights_count);
+	ClassDB::bind_method(D_METHOD("set_particle_lights_range", "range"), &GPUParticles3D::set_particle_lights_range);
+	ClassDB::bind_method(D_METHOD("get_particle_lights_range"), &GPUParticles3D::get_particle_lights_range);
+	ClassDB::bind_method(D_METHOD("set_particle_lights_energy", "energy"), &GPUParticles3D::set_particle_lights_energy);
+	ClassDB::bind_method(D_METHOD("get_particle_lights_energy"), &GPUParticles3D::get_particle_lights_energy);
+	ClassDB::bind_method(D_METHOD("set_particle_lights_color", "color"), &GPUParticles3D::set_particle_lights_color);
+	ClassDB::bind_method(D_METHOD("get_particle_lights_color"), &GPUParticles3D::get_particle_lights_color);
 
 	ClassDB::bind_method(D_METHOD("is_emitting"), &GPUParticles3D::is_emitting);
 	ClassDB::bind_method(D_METHOD("get_amount"), &GPUParticles3D::get_amount);
@@ -884,6 +955,14 @@ void GPUParticles3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "fixed_fps", PROPERTY_HINT_RANGE, "0,1000,1,suffix:FPS"), "set_fixed_fps", "get_fixed_fps");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "interpolate"), "set_interpolate", "get_interpolate");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fract_delta"), "set_fractional_delta", "get_fractional_delta");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "interpolate_emission"), "set_interpolate_emission", "get_interpolate_emission");
+
+	ADD_GROUP("Particle Lights", "particle_lights_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "particle_lights_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_particle_lights_enabled", "is_particle_lights_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "particle_lights_count", PROPERTY_HINT_RANGE, "1,256,1"), "set_particle_lights_count", "get_particle_lights_count");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "particle_lights_range", PROPERTY_HINT_RANGE, "0.01,100,0.01,or_greater,suffix:m"), "set_particle_lights_range", "get_particle_lights_range");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "particle_lights_energy", PROPERTY_HINT_RANGE, "0,64,0.01,or_greater"), "set_particle_lights_energy", "get_particle_lights_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "particle_lights_color"), "set_particle_lights_color", "get_particle_lights_color");
 
 	ADD_GROUP("Collision", "collision_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "collision_base_size", PROPERTY_HINT_RANGE, "0,128,0.01,or_greater,suffix:m"), "set_collision_base_size", "get_collision_base_size");

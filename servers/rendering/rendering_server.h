@@ -508,6 +508,12 @@ public:
 	virtual void particles_set_emission_transform(RID p_particles, const Transform3D &p_transform) = 0; // This is only used for 2D, in 3D it's automatic.
 	virtual void particles_set_emitter_velocity(RID p_particles, const Vector3 &p_velocity) = 0;
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp) = 0;
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) = 0;
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) = 0;
+
+	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) = 0;
+	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const = 0;
+	virtual bool is_particle_lights_supported() const = 0;
 
 	/* PARTICLES COLLISION API */
 
@@ -1322,6 +1328,7 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesLUTInput, RenderingServer::CameraAttr
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::CameraAttributesMotionBlurQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ParticleLightsQuality, RenderingServer::ParticleLightsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

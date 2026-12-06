@@ -224,6 +224,7 @@ public:
 	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
 	RendererEnvironmentStorage::Atmosphere environment_get_atmosphere(RID p_env) const;
 	virtual bool atmosphere_is_supported() const { return false; }
+	virtual bool particle_lights_is_supported() const { return false; }
 
 	virtual void environment_glow_set_use_bicubic_upscale(bool p_enable) = 0;
 

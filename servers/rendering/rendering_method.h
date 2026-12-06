@@ -279,6 +279,7 @@ public:
 	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
 	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;
 	virtual bool atmosphere_is_supported() const { return false; }
+	virtual bool particle_lights_is_supported() const { return false; }
 	virtual Vector<float> environment_get_glow_levels(RID p_env) const = 0;
 	virtual float environment_get_glow_intensity(RID p_env) const = 0;
 	virtual float environment_get_glow_strength(RID p_env) const = 0;

@@ -44,6 +44,7 @@
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
+#include "servers/rendering/renderer_rd/particle_lights_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
@@ -1000,6 +1001,7 @@ public:
 
 	virtual bool raytracing_is_supported() const override;
 	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
+	virtual bool particle_lights_is_supported() const override { return particle_lights != nullptr; }
 	virtual bool raytracing_wants_scene(RID p_viewport) override;
 	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) override;
 
@@ -1041,6 +1043,7 @@ public:
 	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
 	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
 	RendererRD::Atmosphere *atmosphere = nullptr; // Native devices only.
+	RendererRD::ParticleLightsRD *particle_lights = nullptr; // Native devices only (TASKS.md 2.78).
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_motion_result; // The motion list's.
 	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.

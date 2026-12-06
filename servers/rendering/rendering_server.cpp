@@ -2781,6 +2781,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("particles_set_explosiveness_ratio", "particles", "ratio"), &RenderingServer::particles_set_explosiveness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_randomness_ratio", "particles", "ratio"), &RenderingServer::particles_set_randomness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_interp_to_end", "particles", "factor"), &RenderingServer::particles_set_interp_to_end);
+	ClassDB::bind_method(D_METHOD("particles_set_emission_interpolation", "particles", "enabled"), &RenderingServer::particles_set_emission_interpolation);
+	ClassDB::bind_method(D_METHOD("particles_set_lights", "particles", "count", "range", "energy", "color"), &RenderingServer::particles_set_lights);
+	ClassDB::bind_method(D_METHOD("particle_lights_set_quality", "quality"), &RenderingServer::particle_lights_set_quality);
+	ClassDB::bind_method(D_METHOD("particle_lights_get_quality"), &RenderingServer::particle_lights_get_quality);
+	ClassDB::bind_method(D_METHOD("is_particle_lights_supported"), &RenderingServer::is_particle_lights_supported);
 	ClassDB::bind_method(D_METHOD("particles_set_emitter_velocity", "particles", "velocity"), &RenderingServer::particles_set_emitter_velocity);
 	ClassDB::bind_method(D_METHOD("particles_set_custom_aabb", "particles", "aabb"), &RenderingServer::particles_set_custom_aabb);
 	ClassDB::bind_method(D_METHOD("particles_set_speed_scale", "particles", "scale"), &RenderingServer::particles_set_speed_scale);
@@ -3332,6 +3337,12 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
@@ -4072,6 +4083,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/particle_lights/quality", PROPERTY_HINT_ENUM, "Off,Low (16 lights),Medium (48 lights),High (96 lights),Ultra (192 lights)"), 3);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.
 	GLOBAL_DEF_BASIC("rendering/viewport/hdr_2d", false);

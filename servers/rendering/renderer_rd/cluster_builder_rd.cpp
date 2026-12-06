@@ -436,9 +436,43 @@ void ClusterBuilderRD::begin(const Transform3D &p_view_transform, const Projecti
 
 	// Reset counts.
 	render_element_count = 0;
+	gpu_element_count = 0;
 	for (uint32_t i = 0; i < ELEMENT_TYPE_MAX; i++) {
 		cluster_count_by_type[i] = 0;
 	}
+}
+
+ClusterBuilderRD::GPUElementRange ClusterBuilderRD::reserve_gpu_omni_lights(uint32_t p_count, uint32_t p_max_lights) {
+	GPUElementRange range;
+	const uint32_t first_light = cluster_count_by_type[ELEMENT_TYPE_OMNI_LIGHT];
+	uint32_t light_room = MIN(max_elements_by_type, p_max_lights);
+	light_room = light_room > first_light ? light_room - first_light : 0;
+	const uint32_t element_room = render_element_max > render_element_count ? render_element_max - render_element_count : 0;
+	const uint32_t count = MIN(p_count, MIN(light_room, element_room));
+	if (count == 0) {
+		return range;
+	}
+
+	range.first_element = render_element_count;
+	range.first_light = first_light;
+	range.count = count;
+
+	// The CPU copy only has to say what to draw: the draw loop picks the sphere mesh from the type.
+	for (uint32_t i = 0; i < count; i++) {
+		RenderElementData &e = render_elements[render_element_count + i];
+		e = RenderElementData();
+		e.type = ELEMENT_TYPE_OMNI_LIGHT;
+		e.original_index = first_light + i;
+	}
+
+	render_element_count += count;
+	gpu_element_count += count;
+	cluster_count_by_type[ELEMENT_TYPE_OMNI_LIGHT] += count;
+	return range;
+}
+
+float ClusterBuilderRD::get_sphere_overfit() const {
+	return shared->sphere_overfit;
 }
 
 void ClusterBuilderRD::bake_cluster() {
@@ -471,7 +505,10 @@ void ClusterBuilderRD::bake_cluster() {
 
 		// Update instances.
 
-		RD::get_singleton()->buffer_update(element_buffer, 0, sizeof(RenderElementData) * render_element_count, render_elements);
+		// The elements a compute pass wrote (at the end of the list) are already there.
+		if (render_element_count > gpu_element_count) {
+			RD::get_singleton()->buffer_update(element_buffer, 0, sizeof(RenderElementData) * (render_element_count - gpu_element_count), render_elements);
+		}
 
 		RENDER_TIMESTAMP("Render 3D Cluster Elements");
 

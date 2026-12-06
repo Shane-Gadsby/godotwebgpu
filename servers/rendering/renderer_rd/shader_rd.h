@@ -298,6 +298,8 @@ public:
 		GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT = 1 << 9, // Virtual geometry (native Vulkan only).
 		GROUP_BAKE_REQUIRES_RAY_QUERY = 1 << 10, // Hardware ray queries (VK_KHR_ray_query): the native Vulkan ray tracing effects.
 		GROUP_BAKE_REQUIRES_ATMOSPHERE = 1 << 11, // The physically based atmosphere (native drivers only, never a web target).
+		// 1 << 12 is the water worker's.
+		GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS = 1 << 13, // GPUParticles3D lights (native Vulkan Forward+ only, never a web target).
 	};
 	void set_group_bake_requirements(int p_group, uint32_t p_requirements);
 	uint32_t get_group_bake_requirements(int p_group) const;

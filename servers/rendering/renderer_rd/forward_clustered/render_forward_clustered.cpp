@@ -2027,6 +2027,14 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	p_render_data->directional_light_count = directional_light_count;
 
 	if (current_cluster_builder) {
+		if (particle_lights != nullptr && !p_render_data->reflection_probe.is_valid()) {
+			// Lights from particles take the cluster's last omni light slots: after every real light and decal.
+			float exposure_normalization = 1.0;
+			if (p_render_data->camera_attributes.is_valid()) {
+				exposure_normalization = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
+			}
+			particle_lights->add_to_cluster(current_cluster_builder, light_storage->get_omni_light_buffer(), light_storage->get_max_cluster_elements(), exposure_normalization, is_using_physical_light_units());
+		}
 		current_cluster_builder->bake_cluster();
 	}
 
@@ -6110,6 +6118,11 @@ RenderForwardClustered::RenderForwardClustered() {
 		atmosphere = memnew(RendererRD::Atmosphere);
 	}
 
+	// Lights from GPUParticles3D: native devices only too.
+	if (RendererRD::ParticleLightsRD::device_supported()) {
+		particle_lights = memnew(RendererRD::ParticleLightsRD);
+	}
+
 	/* SCENE SHADER */
 
 	{
@@ -6291,6 +6304,10 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (atmosphere != nullptr) {
 		memdelete(atmosphere);
 		atmosphere = nullptr;
+	}
+	if (particle_lights != nullptr) {
+		memdelete(particle_lights);
+		particle_lights = nullptr;
 	}
 	if (virtual_geometry != nullptr) {
 		memdelete(virtual_geometry);

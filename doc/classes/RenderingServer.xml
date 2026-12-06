@@ -2710,6 +2710,12 @@
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
 			</description>
 		</method>
+		<method name="is_particle_lights_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+			Returns [code]true[/code] if [GPUParticles3D] can make lights ([member GPUParticles3D.particle_lights_enabled]): the Forward+ renderer on a native desktop driver. Use it to hide the option from a graphics menu where it would do nothing. [code]false[/code] on Mobile, Compatibility and the web.
+			</description>
+		</method>
 		<method name="is_pipeline_precompile_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -3680,6 +3686,19 @@
 				[b]Note:[/b] The equivalent node is [OmniLight3D].
 			</description>
 		</method>
+		<method name="particle_lights_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.ParticleLightsQuality" />
+			<description>
+			Returns the particle lights quality set by [method particle_lights_set_quality].
+			</description>
+		</method>
+		<method name="particle_lights_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.ParticleLightsQuality" />
+			<description>
+			Sets how many lights the [GPUParticles3D] nodes with [member GPUParticles3D.particle_lights_enabled] may make in a frame, all together, and how far from the camera an emitter may be and still make them. [constant PARTICLE_LIGHTS_QUALITY_OFF] turns them off without touching the nodes. Cheap to change at run time. See [member ProjectSettings.rendering/lights_and_shadows/particle_lights/quality].
+			</description>
+		</method>
 		<method name="particles_collision_create">
 			<return type="RID" />
 			<description>
@@ -3898,6 +3917,14 @@
 				Sets the number of draw passes to use. Equivalent to [member GPUParticles3D.draw_passes].
 			</description>
 		</method>
+		<method name="particles_set_emission_interpolation">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+			Sets whether a particle born part way through a step starts where the emitter was at that moment. Equivalent to [member GPUParticles3D.interpolate_emission].
+			</description>
+		</method>
 		<method name="particles_set_emission_transform">
 			<return type="void" />
 			<param index="0" name="particles" type="RID" />
@@ -3968,6 +3995,17 @@
 			<param index="1" name="lifetime" type="float" />
 			<description>
 				Sets the lifetime of each particle in the system. Equivalent to [member GPUParticles3D.lifetime].
+			</description>
+		</method>
+		<method name="particles_set_lights">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="count" type="int" />
+			<param index="2" name="range" type="float" />
+			<param index="3" name="energy" type="float" />
+			<param index="4" name="color" type="Color" />
+			<description>
+			Sets how many lights the particles make ([param count], 0 for none), their range in metres, their energy and their colour. Equivalent to the [code]particle_lights_*[/code] properties of [GPUParticles3D].
 			</description>
 		</method>
 		<method name="particles_set_mode">
@@ -6898,6 +6936,21 @@
 		</constant>
 		<constant name="ENV_LIGHT_SHAFTS_QUALITY_HIGH" value="2" enum="EnvironmentLightShaftsQuality">
 			64 samples per light shaft.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_OFF" value="0" enum="ParticleLightsQuality">
+		Particles make no lights.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_LOW" value="1" enum="ParticleLightsQuality">
+		At most 16 lights a frame, from emitters up to 60 m from the camera.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_MEDIUM" value="2" enum="ParticleLightsQuality">
+		At most 48 lights a frame, from emitters up to 150 m from the camera.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_HIGH" value="3" enum="ParticleLightsQuality">
+		At most 96 lights a frame, from emitters up to 300 m from the camera. The default.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_ULTRA" value="4" enum="ParticleLightsQuality">
+		At most 192 lights a frame, from emitters up to 600 m from the camera.
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_LOW" value="0" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 128 x 72 with 12 steps, aerial perspective volume of 32 x 32 x 16 with 1 step per slice.

@@ -692,6 +692,10 @@ public:
 	FUNC2(particles_set_emission_transform, RID, const Transform3D &)
 	FUNC2(particles_set_emitter_velocity, RID, const Vector3 &)
 	FUNC2(particles_set_interp_to_end, RID, float)
+	FUNC2(particles_set_emission_interpolation, RID, bool)
+	FUNC5(particles_set_lights, RID, int, float, float, const Color &)
+	FUNC1(particle_lights_set_quality, RSE::ParticleLightsQuality)
+	FUNC0RC(RSE::ParticleLightsQuality, particle_lights_get_quality)
 
 	/* PARTICLES COLLISION */
 
@@ -1378,6 +1382,7 @@ public:
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
 	virtual bool is_atmosphere_supported() const override;
+	virtual bool is_particle_lights_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;
 

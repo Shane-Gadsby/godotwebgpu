@@ -2284,6 +2284,7 @@ void RendererSceneRenderRD::init() {
 	RSG::camera_attributes->camera_attributes_set_motion_blur_quality(RSE::CameraAttributesMotionBlurQuality(int(GLOBAL_GET("rendering/camera/motion_blur/motion_blur_quality"))));
 	environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality(int(GLOBAL_GET("rendering/environment/light_shafts/quality"))));
 	environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality(int(GLOBAL_GET("rendering/environment/atmosphere/quality"))));
+	RendererRD::ParticlesStorage::get_singleton()->particle_lights_set_quality(RSE::ParticleLightsQuality(int(GLOBAL_GET("rendering/lights_and_shadows/particle_lights/quality"))));
 	use_physical_light_units = GLOBAL_GET("rendering/lights_and_shadows/use_physical_light_units");
 
 	screen_space_roughness_limiter = GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/enabled");

@@ -475,6 +475,10 @@ bool RenderingServerDefault::is_atmosphere_supported() const {
 	return RSG::scene != nullptr && RSG::scene->atmosphere_is_supported();
 }
 
+bool RenderingServerDefault::is_particle_lights_supported() const {
+	return RSG::scene != nullptr && RSG::scene->particle_lights_is_supported();
+}
+
 bool RenderingServerDefault::is_raytracing_supported() const {
 	return RSG::scene != nullptr && RSG::scene->raytracing_is_supported();
 }

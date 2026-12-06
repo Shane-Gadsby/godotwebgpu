@@ -3415,6 +3415,10 @@
 			If [code]true[/code], approximates local multi-bounce global illumination in ambient occlusion by integrating albedo information.
 			[b]Note:[/b] Multi-bounce occlusion is only supported in the Forward+ rendering method.
 		</member>
+		<member name="rendering/lights_and_shadows/particle_lights/quality" type="int" setter="" getter="" default="3">
+			How many lights [GPUParticles3D] may make in a frame, all emitters together, and how far from the camera an emitter may be and still make them: 0 is Off, 1 Low (16 lights, 60 m), 2 Medium (48 lights, 150 m), 3 High (96 lights, 300 m), 4 Ultra (192 lights, 600 m); see [enum RenderingServer.ParticleLightsQuality]. Change it at run time with [method RenderingServer.particle_lights_set_quality]. An emitter only makes lights when its [member GPUParticles3D.particle_lights_enabled] is [code]true[/code].
+			[b]Note:[/b] Only the Forward+ renderer on a native desktop driver has particle lights; see [method RenderingServer.is_particle_lights_supported].
+		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the omni/spot shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
