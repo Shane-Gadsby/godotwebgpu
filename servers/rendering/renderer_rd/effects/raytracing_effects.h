@@ -1,0 +1,185 @@
+/**************************************************************************/
+/*  raytracing_effects.h                                                  */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/math/projection.h"
+#include "core/math/transform_3d.h"
+#include "core/templates/hash_map.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+#include "servers/rendering/rendering_server_enums.h"
+
+#include "servers/rendering/renderer_rd/shaders/effects/rt_denoise.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/rt_shadows.glsl.gen.h"
+
+namespace RendererRD {
+
+// Ray traced passes on top of the scene's acceleration structures (RaytracingScene): the compute shaders that trace, and
+// the denoiser they share. Only ever created on a device with ray queries.
+//
+// Every feature writes into a texture the raster path already reads (the contact shadow array for shadows, the SSAO
+// texture for ambient occlusion, the SSR and SSIL textures for reflections and global illumination), so the scene
+// shaders need no new bindings and switching a feature off falls straight back to the raster effect.
+//
+// Hand-off for an external denoiser (a learned one such as DLSS Ray Reconstruction): each feature's context keeps its
+// noisy signal in RB_RT_NOISY (rgb signal, a feature specific extra such as hit distance), next to the guide buffers the
+// renderer already has: depth (Forward+'s depth texture), normal and roughness (RB_SCOPE_SSR/RB_NORMAL_ROUGHNESS or the
+// forward clustered normal roughness buffer) and motion vectors.
+class RaytracingEffects {
+public:
+	// Per-feature contexts in the render buffers.
+	static const StringName &context_shadows();
+	static const StringName &context_ao();
+	static const StringName &context_reflections();
+	static const StringName &context_gi();
+
+	struct FrameParams {
+		RID tlas;
+		Projection projection; // The view's projection, as the renderer gives it.
+		Projection prev_projection;
+		Transform3D camera_transform;
+		Transform3D prev_camera_transform;
+		Size2i size;
+		uint32_t frame = 0;
+	};
+
+	struct DenoiseSettings {
+		float max_history = 32.0;
+		float depth_tolerance = 0.05;
+		bool clamp_history = true;
+		int atrous_iterations = 3; // 0 turns the spatial filter off.
+		float depth_sigma = 0.02;
+		float normal_power = 32.0;
+		float signal_sigma = 0.0;
+		float young_history = 4.0;
+	};
+
+	struct ShadowLight {
+		bool directional = true;
+		Vector3 vector; // Directional: the direction towards the light in world space. Positional: its position.
+		float size = 0.0; // Directional: tangent of the half angle. Positional: radius of the light's disk.
+		float max_distance = 1000.0; // Directional: ray length. Positional: the light's range.
+		uint32_t cull_mask = 0xFF;
+		uint32_t samples = 1;
+		Rect2i rect; // Positional: the pixels the light can reach; empty for the whole screen.
+	};
+
+private:
+	enum ShadowMode {
+		SHADOW_MODE_DIRECTIONAL,
+		SHADOW_MODE_POSITIONAL,
+		SHADOW_MODE_MAX,
+	};
+
+	enum DenoiseMode {
+		DENOISE_MODE_TEMPORAL,
+		DENOISE_MODE_ATROUS,
+		DENOISE_MODE_ATROUS_R8,
+		DENOISE_MODE_MAX,
+	};
+
+	struct SceneDataUBO {
+		float projection[16];
+		float inv_projection[16];
+		float view_to_world[16];
+		float world_to_view[16];
+		float prev_world_to_clip[16];
+		float prev_world_to_view[16];
+		float camera_world[4];
+		float prev_camera_world[4];
+		float size[4];
+	};
+
+	struct ShadowPushConstant {
+		float light[4];
+		float bias;
+		float normal_bias;
+		float max_distance;
+		uint32_t cull_mask;
+		uint32_t samples;
+		uint32_t frame;
+		int32_t rect_offset[2];
+	};
+
+	struct TemporalPushConstant {
+		float max_history;
+		float depth_tolerance;
+		uint32_t history_valid;
+		uint32_t clamp_history;
+	};
+
+	struct AtrousPushConstant {
+		int32_t step_size;
+		float depth_sigma;
+		float normal_power;
+		float signal_sigma;
+		float young_history;
+		float pad[3];
+	};
+
+	RtShadowsShaderRD shadows_shader;
+	RID shadows_shader_version;
+	RID shadows_pipelines[SHADOW_MODE_MAX];
+
+	RtDenoiseShaderRD denoise_shader;
+	RID denoise_shader_version;
+	RID denoise_pipelines[DENOISE_MODE_MAX];
+
+	RID scene_ubo;
+	RID nearest_sampler;
+	FrameParams frame_params;
+
+	// The frame a feature's history was last written in, by render buffers and context, to tell stale history from fresh.
+	HashMap<uint64_t, uint32_t> history_frames;
+
+	void _write_scene_ubo(const FrameParams &p_params);
+	RID _scene_set(RID p_shader, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness);
+
+public:
+	RaytracingEffects();
+	~RaytracingEffects();
+
+	// Resources of the denoiser for one feature: a noisy signal texture, two accumulation textures with the depth they are
+	// valid at, and two scratch textures for the spatial filter, each with p_layers layers.
+	void allocate_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layers);
+	bool has_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) const;
+	RID get_noisy_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer);
+
+	void begin_frame(const FrameParams &p_params);
+
+	// Traces shadow rays for one light into the noisy texture's p_layer of the shadows context.
+	void trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const ShadowLight &p_light, uint32_t p_layer);
+
+	// Accumulates the noisy texture of p_layer over time and filters it spatially into p_target (a 2D image: R8 when
+	// p_target_is_r8, RGBA16F otherwise).
+	void denoise(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8);
+};
+
+} // namespace RendererRD

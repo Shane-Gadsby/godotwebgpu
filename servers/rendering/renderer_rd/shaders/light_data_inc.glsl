@@ -77,7 +77,7 @@ struct DirectionalLightData {
 	float fade_from;
 	float fade_to;
 	uint sscs_index;
-	uint pad;
+	uint rt_shadow; // 1 when the screen space shadow texture holds a ray traced shadow, which replaces the shadow map's.
 	uint bake_mode;
 	float volumetric_fog_energy;
 	vec4 shadow_bias;

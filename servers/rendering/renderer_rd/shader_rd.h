@@ -295,6 +295,7 @@ public:
 		GROUP_BAKE_REQUIRES_NO_IMAGE_ATOMICS = 1 << 6,
 		GROUP_BAKE_REQUIRES_VULKAN_MEMORY_MODEL = 1 << 7,
 		GROUP_BAKE_REQUIRES_NO_VULKAN_MEMORY_MODEL = 1 << 8,
+		GROUP_BAKE_REQUIRES_RAY_QUERY = 1 << 9, // Hardware ray queries (VK_KHR_ray_query): the native Vulkan ray tracing effects.
 	};
 	void set_group_bake_requirements(int p_group, uint32_t p_requirements);
 	uint32_t get_group_bake_requirements(int p_group) const;

@@ -414,6 +414,20 @@ public:
 	virtual void render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) = 0;
 	virtual void render_particle_collider_heightfield(RID p_collider, const Transform3D &p_transform, const PagedArray<RenderGeometryInstance *> &p_instances) = 0;
 
+	/* HARDWARE RAY TRACING (Vulkan ray queries, Forward+ only; every other renderer ignores it) */
+
+	struct RaytracingInstance {
+		RenderGeometryInstance *geometry_instance = nullptr;
+		bool casts_shadows = true;
+		bool shadows_only = false; // Invisible to everything but shadow rays.
+	};
+
+	virtual bool raytracing_is_supported() const { return false; }
+	// Asked by the scene cull before it gathers the scenario's geometry: does p_viewport use any ray tracing feature this frame?
+	virtual bool raytracing_wants_scene(RID p_viewport) { return false; }
+	// Hands over the scenario's meshes for the render_scene() call that follows. Consumed by that one call.
+	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) {}
+
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;

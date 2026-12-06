@@ -1,0 +1,321 @@
+/**************************************************************************/
+/*  raytracing_effects.cpp                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "raytracing_effects.h"
+
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
+using namespace RendererRD;
+
+#define RB_RT_NOISY SNAME("rt_noisy")
+#define RB_RT_HISTORY_0 SNAME("rt_history_0")
+#define RB_RT_HISTORY_1 SNAME("rt_history_1")
+#define RB_RT_HISTORY_DEPTH_0 SNAME("rt_history_depth_0")
+#define RB_RT_HISTORY_DEPTH_1 SNAME("rt_history_depth_1")
+#define RB_RT_SCRATCH_0 SNAME("rt_scratch_0")
+#define RB_RT_SCRATCH_1 SNAME("rt_scratch_1")
+
+const StringName &RaytracingEffects::context_shadows() {
+	static const StringName name = "rb_rt_shadows";
+	return name;
+}
+
+const StringName &RaytracingEffects::context_ao() {
+	static const StringName name = "rb_rt_ao";
+	return name;
+}
+
+const StringName &RaytracingEffects::context_reflections() {
+	static const StringName name = "rb_rt_reflections";
+	return name;
+}
+
+const StringName &RaytracingEffects::context_gi() {
+	static const StringName name = "rb_rt_gi";
+	return name;
+}
+
+static void _store_matrix(const Projection &p_mtx, float *p_array) {
+	for (int i = 0; i < 4; i++) {
+		for (int j = 0; j < 4; j++) {
+			p_array[i * 4 + j] = p_mtx.columns[i][j];
+		}
+	}
+}
+
+RaytracingEffects::RaytracingEffects() {
+	RD *rd = RD::get_singleton();
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+
+	// Every variant sits in one group that carries the ray query bake requirement, so the WebGPU shader baker (and any
+	// device without ray queries) never compiles them.
+	{
+		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DIRECTIONAL\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_POSITIONAL\n", false));
+		shadows_shader.initialize(modes);
+		shadows_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+		shadows_shader.enable_group(0);
+		shadows_shader_version = shadows_shader.version_create();
+		for (int i = 0; i < SHADOW_MODE_MAX; i++) {
+			shadows_pipelines[i] = rd->compute_pipeline_create(shadows_shader.version_get_shader(shadows_shader_version, i));
+		}
+	}
+
+	{
+		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_TEMPORAL\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_ATROUS\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_ATROUS_R8\n", false));
+		denoise_shader.initialize(modes);
+		denoise_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+		denoise_shader.enable_group(0);
+		denoise_shader_version = denoise_shader.version_create();
+		for (int i = 0; i < DENOISE_MODE_MAX; i++) {
+			denoise_pipelines[i] = rd->compute_pipeline_create(denoise_shader.version_get_shader(denoise_shader_version, i));
+		}
+	}
+
+	scene_ubo = rd->uniform_buffer_create(sizeof(SceneDataUBO));
+	nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+}
+
+RaytracingEffects::~RaytracingEffects() {
+	RD *rd = RD::get_singleton();
+	shadows_shader.version_free(shadows_shader_version);
+	denoise_shader.version_free(denoise_shader_version);
+	if (scene_ubo.is_valid()) {
+		rd->free_rid(scene_ubo);
+	}
+}
+
+void RaytracingEffects::_write_scene_ubo(const FrameParams &p_params) {
+	SceneDataUBO ubo = {};
+
+	Projection correction;
+	correction.set_depth_correction(true);
+	Projection projection = correction * p_params.projection;
+	Projection prev_projection = correction * p_params.prev_projection;
+
+	Projection view_to_world = Projection(p_params.camera_transform);
+	Projection world_to_view = Projection(p_params.camera_transform.affine_inverse());
+	Projection prev_world_to_view = Projection(p_params.prev_camera_transform.affine_inverse());
+
+	_store_matrix(projection, ubo.projection);
+	_store_matrix(projection.inverse(), ubo.inv_projection);
+	_store_matrix(view_to_world, ubo.view_to_world);
+	_store_matrix(world_to_view, ubo.world_to_view);
+	_store_matrix(prev_projection * prev_world_to_view, ubo.prev_world_to_clip);
+	_store_matrix(prev_world_to_view, ubo.prev_world_to_view);
+
+	ubo.camera_world[0] = p_params.camera_transform.origin.x;
+	ubo.camera_world[1] = p_params.camera_transform.origin.y;
+	ubo.camera_world[2] = p_params.camera_transform.origin.z;
+	ubo.camera_world[3] = float(p_params.frame);
+	ubo.prev_camera_world[0] = p_params.prev_camera_transform.origin.x;
+	ubo.prev_camera_world[1] = p_params.prev_camera_transform.origin.y;
+	ubo.prev_camera_world[2] = p_params.prev_camera_transform.origin.z;
+	ubo.size[0] = float(p_params.size.x);
+	ubo.size[1] = float(p_params.size.y);
+	ubo.size[2] = 1.0f / float(MAX(p_params.size.x, 1));
+	ubo.size[3] = 1.0f / float(MAX(p_params.size.y, 1));
+
+	RD::get_singleton()->buffer_update(scene_ubo, 0, sizeof(SceneDataUBO), &ubo);
+}
+
+void RaytracingEffects::begin_frame(const FrameParams &p_params) {
+	frame_params = p_params;
+	_write_scene_ubo(p_params);
+}
+
+bool RaytracingEffects::has_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) const {
+	return p_render_buffers->has_texture(p_context, RB_RT_NOISY);
+}
+
+void RaytracingEffects::allocate_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layers) {
+	p_layers = MAX(p_layers, 1u);
+
+	if (p_render_buffers->has_texture(p_context, RB_RT_NOISY)) {
+		RD::TextureFormat format = RD::get_singleton()->texture_get_format(p_render_buffers->get_texture(p_context, RB_RT_NOISY));
+		if (format.array_layers == p_layers && Size2i(format.width, format.height) == p_render_buffers->get_internal_size()) {
+			return;
+		}
+		p_render_buffers->clear_context(p_context);
+	}
+
+	const Size2i size = p_render_buffers->get_internal_size();
+	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+
+	for (const StringName &name : { RB_RT_NOISY, RB_RT_HISTORY_0, RB_RT_HISTORY_1, RB_RT_SCRATCH_0, RB_RT_SCRATCH_1 }) {
+		p_render_buffers->create_texture(p_context, name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, p_layers);
+	}
+	for (const StringName &name : { RB_RT_HISTORY_DEPTH_0, RB_RT_HISTORY_DEPTH_1 }) {
+		p_render_buffers->create_texture(p_context, name, RD::DATA_FORMAT_R32_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, p_layers);
+	}
+
+	for (const StringName &name : { RB_RT_NOISY, RB_RT_HISTORY_0, RB_RT_HISTORY_1, RB_RT_SCRATCH_0, RB_RT_SCRATCH_1, RB_RT_HISTORY_DEPTH_0, RB_RT_HISTORY_DEPTH_1 }) {
+		RD::get_singleton()->texture_clear(p_render_buffers->get_texture(p_context, name), Color(0, 0, 0, 0), 0, 1, 0, p_layers);
+	}
+}
+
+RID RaytracingEffects::get_noisy_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer) {
+	return p_render_buffers->get_texture_slice(p_context, RB_RT_NOISY, p_layer, 0);
+}
+
+void RaytracingEffects::trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const ShadowLight &p_light, uint32_t p_layer) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	ERR_FAIL_COND(frame_params.tlas.is_null());
+
+	const ShadowMode mode = p_light.directional ? SHADOW_MODE_DIRECTIONAL : SHADOW_MODE_POSITIONAL;
+	RID shader = shadows_shader.version_get_shader(shadows_shader_version, mode);
+	RID noisy = p_render_buffers->get_texture_slice(context_shadows(), RB_RT_NOISY, p_layer, 0);
+
+	ShadowPushConstant push_constant = {};
+	push_constant.light[0] = p_light.vector.x;
+	push_constant.light[1] = p_light.vector.y;
+	push_constant.light[2] = p_light.vector.z;
+	push_constant.light[3] = p_light.size;
+	push_constant.bias = 0.02f;
+	push_constant.normal_bias = 0.02f;
+	push_constant.max_distance = p_light.max_distance;
+	push_constant.cull_mask = p_light.cull_mask;
+	push_constant.samples = MAX(p_light.samples, 1u);
+	push_constant.frame = frame_params.frame;
+
+	Rect2i rect = p_light.rect;
+	if (rect.size.x <= 0 || rect.size.y <= 0) {
+		rect = Rect2i(Vector2i(), frame_params.size);
+	}
+	push_constant.rect_offset[0] = rect.position.x;
+	push_constant.rect_offset[1] = rect.position.y;
+
+	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
+	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_depth }));
+	RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest_sampler, p_normal_roughness }));
+	RD::Uniform u_noisy(RD::UNIFORM_TYPE_IMAGE, 4, noisy);
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, shadows_pipelines[mode]);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy), 0);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, rect.size.x, rect.size.y, 1);
+	RD::get_singleton()->compute_list_end();
+}
+
+void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+
+	const uint64_t history_key = uint64_t(p_render_buffers->get_instance_id()) ^ (uint64_t(p_context.hash()) << 1) ^ (uint64_t(p_layer) << 40);
+	uint32_t *last_frame = history_frames.getptr(history_key);
+	const bool history_valid = last_frame != nullptr && frame_params.frame - *last_frame == 1;
+	history_frames[history_key] = frame_params.frame;
+
+	const bool parity = (frame_params.frame & 1) != 0;
+	const StringName &history_in_name = parity ? RB_RT_HISTORY_1 : RB_RT_HISTORY_0;
+	const StringName &history_out_name = parity ? RB_RT_HISTORY_0 : RB_RT_HISTORY_1;
+	const StringName &depth_in_name = parity ? RB_RT_HISTORY_DEPTH_1 : RB_RT_HISTORY_DEPTH_0;
+	const StringName &depth_out_name = parity ? RB_RT_HISTORY_DEPTH_0 : RB_RT_HISTORY_DEPTH_1;
+
+	RID noisy = p_render_buffers->get_texture_slice(p_context, RB_RT_NOISY, p_layer, 0);
+	RID history_in = p_render_buffers->get_texture_slice(p_context, history_in_name, p_layer, 0);
+	RID history_out = p_render_buffers->get_texture_slice(p_context, history_out_name, p_layer, 0);
+	RID depth_in = p_render_buffers->get_texture_slice(p_context, depth_in_name, p_layer, 0);
+	RID depth_out = p_render_buffers->get_texture_slice(p_context, depth_out_name, p_layer, 0);
+
+	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_depth }));
+	RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_normal_roughness }));
+
+	const Size2i size = frame_params.size;
+
+	// Temporal accumulation.
+	{
+		RID shader = denoise_shader.version_get_shader(denoise_shader_version, DENOISE_MODE_TEMPORAL);
+
+		TemporalPushConstant push_constant = {};
+		push_constant.max_history = p_settings.max_history;
+		push_constant.depth_tolerance = p_settings.depth_tolerance;
+		push_constant.history_valid = history_valid ? 1 : 0;
+		push_constant.clamp_history = p_settings.clamp_history ? 1 : 0;
+
+		RD::Uniform u_noisy(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, noisy }));
+		RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, history_in }));
+		RD::Uniform u_history_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, depth_in }));
+		RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 3, history_out);
+		RD::Uniform u_out_depth(RD::UNIFORM_TYPE_IMAGE, 4, depth_out);
+
+		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[DENOISE_MODE_TEMPORAL]);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_depth, u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_noisy, u_history, u_history_depth, u_out, u_out_depth), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
+		RD::get_singleton()->compute_list_end();
+	}
+
+	// Spatial filter: the last iteration writes the target.
+	const int iterations = MAX(p_settings.atrous_iterations, 1);
+	RID source = history_out;
+	for (int i = 0; i < iterations; i++) {
+		const bool last = i == iterations - 1;
+		const DenoiseMode mode = last && p_target_is_r8 ? DENOISE_MODE_ATROUS_R8 : DENOISE_MODE_ATROUS;
+		RID shader = denoise_shader.version_get_shader(denoise_shader_version, mode);
+
+		RID destination = p_target;
+		if (!last) {
+			destination = p_render_buffers->get_texture_slice(p_context, (i & 1) ? RB_RT_SCRATCH_1 : RB_RT_SCRATCH_0, p_layer, 0);
+		}
+
+		AtrousPushConstant push_constant = {};
+		push_constant.step_size = 1 << i;
+		push_constant.depth_sigma = p_settings.depth_sigma;
+		push_constant.normal_power = p_settings.normal_power;
+		push_constant.signal_sigma = p_settings.signal_sigma;
+		push_constant.young_history = p_settings.young_history;
+
+		RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, source }));
+		RD::Uniform u_input_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, depth_out }));
+		RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, destination);
+
+		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[mode]);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_depth, u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_input, u_input_depth, u_out), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
+		RD::get_singleton()->compute_list_end();
+
+		source = destination;
+	}
+}

@@ -142,6 +142,10 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_GTAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_SSCS);
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_shadows());
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_ao());
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_reflections());
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_gi());
 	}
 
 	if (cluster_builder) {
@@ -853,6 +857,11 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		scene_state.ubo.ss_effects_flags = ss_flags;
 	} else {
 		scene_state.ubo.ss_effects_flags = 0;
+	}
+
+	if (p_opaque_render_buffers && p_render_data->reflection_probe.is_null() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && _raytracing_shadows_active()) {
+		// Works without an Environment, unlike the screen space effects above.
+		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS;
 	}
 
 	if (uniform_buffer_index >= scene_state.implementation_uniform_buffers.size()) {
@@ -1718,7 +1727,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 				if (rb_data.is_valid() && ss_effects) {
 					// Add contact shadows to be processed
-					if (p_render_data->render_shadows[i].pass == 0 && light_storage->light_get_allow_contact_shadows(base)) {
+					if (p_render_data->render_shadows[i].pass == 0 && (_raytracing_shadows_active() || light_storage->light_get_allow_contact_shadows(base))) {
 						// Contact shadows only need one pass
 						p_render_data->contact_shadows.push_back(i);
 					}
@@ -1818,7 +1827,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			}
 		}
 
-		if (p_use_sscs) {
+		if (p_use_sscs && _raytracing_shadows_active()) {
+			_raytracing_process_shadows(p_render_data, p_render_data->contact_shadows);
+		} else if (p_use_sscs) {
 			_process_sscs(rb, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, p_render_data->contact_shadows, p_render_data->render_shadows, p_render_data->scene_data->taa_frame_count);
 		}
 
@@ -1851,6 +1862,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	uint32_t directional_light_count = 0;
 	uint32_t positional_light_count = 0;
+	light_storage->set_raytraced_directional_shadows(_raytracing_shadows_active());
 	light_storage->update_light_buffers(p_render_data, *p_render_data->lights, p_render_data->scene_data->cam_transform, p_render_data->shadow_atlas, using_shadows, directional_light_count, positional_light_count, p_render_data->directional_light_soft_shadows);
 	texture_storage->update_decal_buffer(*p_render_data->decals, p_render_data->scene_data->cam_transform);
 
@@ -1904,6 +1916,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
 	bool is_multiview = rb->get_view_count() > 1;
+
+	_raytracing_begin(p_render_data, is_reflection_probe);
 
 	// Clamped against the driver's real API-level sample-count cap (e.g. WebGPU only
 	// ever accepts 1 or 4, never 2x/8x -- see API_TRAIT_MAX_SUPPORTED_TEXTURE_SAMPLES's
@@ -2115,6 +2129,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 
 		if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) {
+			using_sscs = true;
+		}
+
+		if (_raytracing_shadows_active()) {
+			// Ray traced shadows reach the scene shader through the contact shadow texture.
 			using_sscs = true;
 		}
 
@@ -5654,6 +5673,15 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (rt.effects != nullptr) {
+		memdelete(rt.effects);
+		rt.effects = nullptr;
+	}
+	if (rt.scene != nullptr) {
+		memdelete(rt.scene);
+		rt.scene = nullptr;
+	}
+
 	if (ss_effects != nullptr) {
 		memdelete(ss_effects);
 		ss_effects = nullptr;

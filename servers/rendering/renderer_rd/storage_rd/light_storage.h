@@ -227,7 +227,7 @@ private:
 		float fade_from;
 		float fade_to;
 		uint32_t sscs_index;
-		uint32_t pad;
+		uint32_t rt_shadow; // 1 when the screen space shadow texture holds a ray traced shadow, which replaces the shadow map's.
 		uint32_t bake_mode;
 		float volumetric_fog_energy;
 		float shadow_bias[4];
@@ -242,6 +242,8 @@ private:
 		float uv_scale3[2];
 		float uv_scale4[2];
 	};
+
+	bool raytraced_directional_shadows = false;
 
 	uint32_t max_directional_lights;
 	DirectionalLightData *directional_lights = nullptr;
@@ -534,6 +536,10 @@ public:
 	virtual uint32_t light_get_shadow_caster_mask(RID p_light) const override;
 	virtual void light_set_bake_mode(RID p_light, RSE::LightBakeMode p_bake_mode) override;
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) override;
+	// Set before update_light_buffers(): every shadowed directional light then takes a layer of the screen space shadow
+	// texture for its ray traced shadow, whether or not it allows contact shadows.
+	void set_raytraced_directional_shadows(bool p_enable) { raytraced_directional_shadows = p_enable; }
+
 	virtual void light_set_allow_contact_shadows(RID p_light, bool p_enable) override;
 	virtual bool light_get_allow_contact_shadows(RID p_light) const override;
 

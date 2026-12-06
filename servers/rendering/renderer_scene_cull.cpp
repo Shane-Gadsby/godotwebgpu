@@ -3843,6 +3843,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		prev_camera_data = RSG::viewport->viewport_get_prev_camera_data(p_viewport);
 	}
 
+	if (p_viewport.is_valid() && p_reflection_probe.is_null() && scene_render->raytracing_wants_scene(p_viewport)) {
+		_gather_raytracing_instances(scenario);
+		scene_render->raytracing_set_scene(p_scenario, p_viewport, raytracing_instances_scratch.ptr(), raytracing_instances_scratch.size());
+	}
+
 	RENDER_TIMESTAMP("Render 3D Scene");
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
 
@@ -3913,6 +3918,26 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 
 	scene_render->render_scene(p_render_buffers, &camera_data, &camera_data, PagedArray<RenderGeometryInstance *>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), environment, RID(), compositor, p_shadow_atlas, RID(), scenario->reflection_atlas, RID(), 0, 0, nullptr, 0, nullptr, 0, p_window_output_max_value, nullptr);
 #endif
+}
+
+// Every mesh of the scenario, not only the ones the camera sees: a ray tracing shadow caster or reflected object is often off screen.
+void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario) {
+	raytracing_instances_scratch.clear();
+	for (SelfList<Instance> *E = p_scenario->instances.first(); E; E = E->next()) {
+		Instance *instance = E->self();
+		if (!instance->visible || instance->base_type != RSE::INSTANCE_MESH || instance->base_data == nullptr) {
+			continue;
+		}
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+		if (geom->geometry_instance == nullptr) {
+			continue;
+		}
+		RendererSceneRender::RaytracingInstance rt_instance;
+		rt_instance.geometry_instance = geom->geometry_instance;
+		rt_instance.casts_shadows = geom->can_cast_shadows;
+		rt_instance.shadows_only = instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_SHADOWS_ONLY;
+		raytracing_instances_scratch.push_back(rt_instance);
+	}
 }
 
 bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int p_step) {
