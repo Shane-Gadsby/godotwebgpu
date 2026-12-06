@@ -3020,6 +3020,75 @@ Next: step 3, HRTF panning (no rays). Open for the user: how a collider gets its
 (its licence ships in every export). Follow-ups: Box3D rays cost 1.7–1.8x Jolt's; profile the threaded contention once
 the C++ tracer exists.
 
+### 2.71 Hardware ray tracing on native Vulkan: shadows, ambient occlusion, reflections, global illumination `IN PROGRESS` *(request from the racing game, approved by the user; board task 107)*
+
+Native Vulkan, Forward+, `VK_KHR_ray_query` (the RTX 4080 SUPER here). Nothing here runs on the web: the web build compiles
+the new code but never creates it, and no ray query shader is baked for WebGPU (below).
+
+**What upstream gives us.** `RenderingDevice` has the plumbing since upstream's "Vulkan raytracing plumbing" (#99119):
+`blas_create()`/`blas_build()`, `tlas_create()`/`tlas_build()`, `UNIFORM_TYPE_ACCELERATION_STRUCTURE`, raytracing
+pipelines and shader binding tables, and `SUPPORTS_RAY_QUERY`. Nothing at the scene level is in flight upstream (#117166
+is non-uniform texture indexing for raytracing pipelines; #122999 and #119869 are GI work in screen and SDF space), so this
+builds on the RD layer only. One RD change: `tlas_build()` no longer refuses an instance with no hit shader binding table
+range, because an instance traced only through ray queries has none (the same idea as the closed #123093).
+
+**How it is built** (`servers/rendering/renderer_rd/`):
+- `effects/raytracing_scene.*`: one BLAS per mesh surface (positions and indices copied once, on the GPU, into buffers made
+  with the build input usage, so ray tracing is a pure run time switch and costs nothing at mesh creation), one TLAS per
+  scenario rebuilt each frame from the instances the scene cull hands over. Instance mask: bit 7 is "visible to every ray",
+  bits 0 to 6 are the 20+ render layers folded onto 7 bits and only set when the instance casts shadows, so a shadow ray
+  uses the light's folded shadow caster mask and every other ray uses 0x80. Unused structures are freed after 300 frames.
+- `renderer_scene_cull.cpp`: `_gather_raytracing_instances()` lists every visible mesh of the scenario (not only the
+  culled ones: an off screen caster matters), only when the viewport has a feature on and the renderer says it wants them
+  (`RendererSceneRender::raytracing_wants_scene()` / `raytracing_set_scene()`, default no-ops for the other renderers).
+- `forward_clustered/render_forward_clustered_raytracing.cpp`: the glue. Which surfaces are traceable (opaque, not alpha
+  tested, not skinned), the quality tables, and one small call per effect from `_pre_opaque_render()`.
+- `effects/raytracing_effects.*` and `shaders/effects/rt_*.glsl`: the trace passes (`rt_shadows`, `rt_ao`,
+  `rt_reflections`, `rt_gi`) and a shared denoiser (`rt_denoise`: temporal accumulation with depth validated
+  reprojection, then an edge stopping a trous filter whose signal term tightens as the history grows).
+- **Every feature writes the texture its raster twin already writes, so the scene shader needs no new binding**: shadows
+  go into the contact shadow texture array (`sscs_buffer`, binding 37: directional lights take the first layers, ray
+  traced omni and spot lights the layers after them), ambient occlusion into the SSAO texture, reflections and global
+  illumination into their own textures bound in place of the SSR and SSIL ones. Switching a feature off falls straight
+  back to the raster effect. WebGPU's 48 sampled textures per stage are not touched.
+
+**API.** `Viewport.set_raytracing_quality(feature, quality)` / `get_raytracing_quality(feature)`, properties
+`raytracing_shadows`, `raytracing_ambient_occlusion`, `raytracing_reflections`, `raytracing_global_illumination` (enum
+`Viewport.RaytracingQuality`: Off, Low, Medium, High, Ultra), `Viewport.is_raytracing_supported()`,
+`RenderingServer.viewport_set_raytracing_quality()` and `RenderingServer.is_raytracing_supported()`, project settings
+`rendering/raytracing/<feature>/quality` for the main viewport at startup. Ambient occlusion, reflections and global
+illumination replace the backend of SSAO, SSR and SSIL, so the Environment's switch and settings for that effect still
+apply (radius, intensity, power; SSIL radius and intensity); shadows need no Environment.
+
+**Bake safety.** The scene shader's two ray tracing blocks sit behind `RT_SHADOWS_SUPPORTED`, a general define set from
+`has_feature(SUPPORTS_RAY_QUERY)` and refreshed through `add_general_defines_refresh_callback()`, so the bake answers as
+the WebGPU target (no ray queries) and the shipped WGSL is unchanged. The `rt_*` shaders each sit in a group with the new
+bake requirement `GROUP_BAKE_REQUIRES_RAY_QUERY` (unmet for WebGPU in `ShaderBakerExportPlugin`), and are listed in no
+precompile table. `shader_rd.h` and the baker changed, so the shader toolchain id changed: refresh
+`webgpu_tests/bake_key/reference.txt` (`WRITE_REFERENCE=1`) with the web templates built, which this branch did not do.
+
+**Denoiser hand-off for DLSS Ray Reconstruction (task 106).** Each feature keeps a context in the render buffers
+(`rb_rt_shadows`, `rb_rt_ao`, `rb_rt_reflections`, `rb_rt_gi`) whose `rt_noisy` texture (RGBA16F, one layer per light for
+shadows) is the unfiltered signal, written by the trace pass and read by `RaytracingEffects::denoise()`; to bypass our
+filter, skip that call and read `rt_noisy`. Its channels: shadows r = visibility, g = mean occluder distance;
+ambient occlusion r = ambient light, g = mean hit distance; reflections rgb = premultiplied colour, a = coverage;
+global illumination rgb = bounce light, a = ambient replaced. The guide buffers are the renderer's own: depth
+(`RenderSceneBuffersRD::get_depth_texture()`), view space normal and roughness (`RenderBufferDataForwardClustered::
+get_normal_roughness()`, roughness decoded as `rt_decode_roughness()` in `rt_common_inc.glsl`), and the camera matrices
+(`RTSceneData`, current and previous frame). Motion vectors are not used by our filter (it reprojects from depth), so
+task 106 would turn them on for the viewport itself.
+
+**Known limits, in the order they should be closed:**
+1. Skinned and blend shape meshes are not in the scene (no per-frame BLAS refit yet); MultiMesh and particles neither.
+2. Alpha tested (scissor, hash, discard) and translucent surfaces are left out; the first would need an any-hit alpha
+   test with the material's texture, which means binding per instance textures.
+3. Reflections and global illumination take their colour from the last frame where the hit is on screen. A surface the
+   camera cannot see (behind the camera, or hidden) falls back to the probe or sky for reflections and adds nothing for
+   global illumination. Shading hits properly needs a per instance material proxy or a surface cache.
+4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
+5. A mesh surface edited in place (`surface_update_vertex_region`) keeps its old BLAS; the key is the vertex buffer.
+6. XR (multiview) is skipped with a warning.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
