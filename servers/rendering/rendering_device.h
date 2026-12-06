@@ -1996,7 +1996,8 @@ public:
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:
-	void _free_pending_resources(int p_frame);
+	void _free_pending_resources(int p_frame, bool p_force = false);
+	bool _pace_upload(uint64_t p_bytes);
 
 	SafeNumeric<uint64_t> texture_memory;
 	SafeNumeric<uint64_t> buffer_memory;

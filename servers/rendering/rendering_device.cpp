@@ -39,9 +39,11 @@
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "core/templates/fixed_vector.h"
+#include "servers/rendering/rd_hitch_stats.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_shader_container.h"
+#include "servers/rendering/rendering_streaming_budget.h"
 #include "servers/rendering/shader_include_db.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -920,6 +922,22 @@ RenderingDevice::Buffer *RenderingDevice::_get_buffer_from_owner(RID p_buffer) {
 	return buffer;
 }
 
+// Streaming: a loader thread (not the main thread, not the render thread) that creates a resource with initial data
+// waits for the frame's upload allowance, then finishes the copy itself: it submits its transfer worker and waits for
+// the fence, so the main thread finds the resource ready when it first draws it. Returns true when the caller must do
+// that. See RenderingStreamingBudget and webgpu_notes/TASKS.md section 2.74.
+bool RenderingDevice::_pace_upload(uint64_t p_bytes) {
+	if (!is_main_instance || Thread::is_main_thread() || Thread::get_caller_id() == render_thread_id) {
+		return false;
+	}
+	RenderingStreamingBudget *budget = RenderingStreamingBudget::get_singleton();
+	if (!budget || !budget->is_upload_pacing_active()) {
+		return false;
+	}
+	budget->wait_for_upload(p_bytes);
+	return true;
+}
+
 Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align) {
 	if (p_buffer->alloc_type == RDD::MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE) {
 		// Copy directly to the buffer if available.
@@ -931,6 +949,7 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 		driver->buffer_unmap(p_buffer->driver_id);
 	} else {
 		// Otherwise, use a transfer worker.
+		const bool paced = p_data.size() >= 16384 && _pace_upload(p_data.size());
 		uint32_t transfer_worker_offset;
 		TransferWorker *transfer_worker = _acquire_transfer_worker(p_data.size(), p_required_align, transfer_worker_offset);
 		p_buffer->transfer_worker_index = transfer_worker->index;
@@ -953,6 +972,12 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 		region.dst_offset = 0;
 		region.size = p_data.size();
 		driver->command_copy_buffer(transfer_worker->command_buffer, transfer_worker->staging_buffer, p_buffer->driver_id, region);
+
+		if (paced) {
+			_end_transfer_worker(transfer_worker);
+			_submit_transfer_worker(transfer_worker);
+			_wait_for_transfer_worker(transfer_worker);
+		}
 
 		_release_transfer_worker(transfer_worker);
 	}
@@ -1295,6 +1320,7 @@ uint32_t RenderingDevice::get_max_supported_texture_samples() {
 }
 
 Error RenderingDevice::buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data, bool p_skip_check) {
+	RD_HITCH_SCOPE(SLOT_BUFFER_UPDATE);
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
 	ERR_FAIL_COND_V_MSG(draw_list.active && !p_skip_check, ERR_INVALID_PARAMETER,
@@ -1718,6 +1744,7 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat 
 /*****************/
 
 RID RenderingDevice::texture_create(const TextureFormat &p_format, const TextureView &p_view, const Vector<Vector<uint8_t>> &p_data) {
+	RD_HITCH_SCOPE(SLOT_TEXTURE_CREATE);
 	// Some adjustments will happen.
 	TextureFormat format = p_format;
 
@@ -2305,6 +2332,7 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 	uint32_t tight_mip_size = get_image_format_required_size(texture->format, texture->width, texture->height, texture->depth, texture->mipmaps, &width, &height);
 	uint32_t required_size = tight_mip_size;
 	uint32_t required_align = _texture_alignment(texture);
+	const bool paced = _pace_upload(required_size);
 
 	ERR_FAIL_COND_V_MSG(required_size != (uint32_t)p_data.size(), ERR_INVALID_PARAMETER,
 			"Required size for texture update (" + itos(required_size) + ") does not match data supplied size (" + itos(p_data.size()) + ").");
@@ -2433,7 +2461,7 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 				transfer_worker->texture_barriers.push_back(tb);
 			}
 
-			if (p_immediate_flush) {
+			if (p_immediate_flush || paced) {
 				_end_transfer_worker(transfer_worker);
 				_submit_transfer_worker(transfer_worker);
 				_wait_for_transfer_worker(transfer_worker);
@@ -2472,6 +2500,7 @@ Error RenderingDevice::_texture_initialize_layered(RID p_texture, const Vector<V
 	uint32_t tight_mip_size = get_image_format_required_size(texture->format, texture->width, texture->height, texture->depth, texture->mipmaps, &width, &height);
 	uint32_t per_layer_required_size = tight_mip_size;
 	uint32_t required_align = _texture_alignment(texture);
+	const bool paced = _pace_upload(uint64_t(per_layer_required_size) * layer_count);
 
 	for (uint32_t i = 0; i < layer_count; i++) {
 		ERR_FAIL_COND_V_MSG((uint32_t)p_layers[i].size() != per_layer_required_size, ERR_INVALID_PARAMETER,
@@ -2626,7 +2655,7 @@ Error RenderingDevice::_texture_initialize_layered(RID p_texture, const Vector<V
 		transfer_worker->texture_barriers.push_back(tb);
 	}
 
-	if (p_immediate_flush) {
+	if (p_immediate_flush || paced) {
 		_end_transfer_worker(transfer_worker);
 		_submit_transfer_worker(transfer_worker);
 		_wait_for_transfer_worker(transfer_worker);
@@ -2638,6 +2667,7 @@ Error RenderingDevice::_texture_initialize_layered(RID p_texture, const Vector<V
 }
 
 Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vector<uint8_t> &p_data) {
+	RD_HITCH_SCOPE(SLOT_TEXTURE_UPDATE);
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
 	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Updating textures is forbidden during creation of a draw list.");
@@ -4707,6 +4737,7 @@ RID RenderingDevice::shader_create_from_bytecode(const Vector<uint8_t> &p_shader
 }
 
 RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint8_t> &p_shader_binary, RID p_placeholder, const Vector<PipelineImmutableSampler> &p_immutable_samplers) {
+	RD_HITCH_SCOPE(SLOT_SHADER);
 	Ref<RenderingShaderContainer> shader_container = driver->get_shader_container_format().create_container();
 	ERR_FAIL_COND_V(shader_container.is_null(), RID());
 
@@ -4909,6 +4940,7 @@ void RenderingDevice::_uniform_set_update_clears(UniformSet *p_uniform_set) {
 }
 
 RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool) {
+	RD_HITCH_SCOPE(SLOT_UNIFORM_SET);
 	_THREAD_SAFE_METHOD_
 
 	ERR_FAIL_COND_V(p_uniforms.size() == 0, RID());
@@ -5391,6 +5423,7 @@ bool RenderingDevice::uniform_sets_have_linear_pools() const {
 /*******************/
 
 RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_framebuffer_format, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, const PipelineRasterizationState &p_rasterization_state, const PipelineMultisampleState &p_multisample_state, const PipelineDepthStencilState &p_depth_stencil_state, const PipelineColorBlendState &p_blend_state, BitField<PipelineDynamicStateFlags> p_dynamic_state_flags, uint32_t p_for_render_pass, const Vector<PipelineSpecializationConstant> &p_specialization_constants) {
+	RD_HITCH_SCOPE(SLOT_RENDER_PIPELINE);
 	// Needs a shader.
 	Shader *shader = shader_owner.get_or_null(p_shader);
 	ERR_FAIL_NULL_V(shader, RID());
@@ -5607,6 +5640,7 @@ bool RenderingDevice::render_pipeline_is_ready(RID p_pipeline) {
 }
 
 RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<PipelineSpecializationConstant> &p_specialization_constants) {
+	RD_HITCH_SCOPE(SLOT_COMPUTE_PIPELINE);
 	Shader *shader;
 
 	{
@@ -7913,6 +7947,7 @@ void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker,
 }
 
 void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
+	RD_HITCH_SCOPE(SLOT_TRANSFER_WAIT);
 	driver->fence_wait(p_transfer_worker->command_fence);
 	driver->command_pool_reset(p_transfer_worker->command_pool);
 	p_transfer_worker->staging_buffer_size_in_use = 0;
@@ -7978,6 +8013,7 @@ void RenderingDevice::_check_transfer_worker_index_array(IndexArray *p_index_arr
 }
 
 void RenderingDevice::_submit_transfer_workers(RDD::CommandBufferID p_draw_command_buffer) {
+	RD_HITCH_SCOPE(SLOT_SUBMIT_TRANSFER);
 	MutexLock transfer_worker_lock(transfer_worker_pool_mutex);
 	for (uint32_t i = 0; i < transfer_worker_pool_size; i++) {
 		TransferWorker *worker = transfer_worker_pool[i];
@@ -8609,6 +8645,9 @@ RenderingDevice::DriverWorkarounds RenderingDevice::get_driver_workarounds() con
 }
 
 void RenderingDevice::swap_buffers(bool p_present) {
+	if (is_main_instance && RenderingStreamingBudget::get_singleton()) {
+		RenderingStreamingBudget::get_singleton()->begin_frame();
+	}
 	ERR_RENDER_THREAD_GUARD();
 
 	GodotProfileZoneGroupedFirst(_profile_zone, "_end_frame");
@@ -8643,10 +8682,27 @@ void RenderingDevice::sync() {
 	local_device_processing = false;
 }
 
-void RenderingDevice::_free_pending_resources(int p_frame) {
+void RenderingDevice::_free_pending_resources(int p_frame, bool p_force) {
+	RD_HITCH_SCOPE(SLOT_FREE_PENDING);
+	// Streaming: spend at most the free budget per visit; what is left stays queued in this frame's slot and goes on the
+	// next time the slot comes round. Anything still waiting is only freed later than it had to be.
+	const RenderingStreamingBudget *free_budget_owner = RenderingStreamingBudget::get_singleton();
+	const uint64_t free_budget_usec = (p_force || !is_main_instance || !free_budget_owner) ? 0 : free_budget_owner->get_free_budget_usec();
+	const uint64_t free_begin_usec = free_budget_usec ? OS::get_singleton()->get_ticks_usec() : 0;
+	auto defer_if_over_budget = [&]() {
+		if (free_budget_usec && OS::get_singleton()->get_ticks_usec() - free_begin_usec > free_budget_usec) {
+			frames_pending_resources_for_processing = uint32_t(frames.size());
+			RenderingStreamingBudget::get_singleton()->note_free_deferred();
+			return true;
+		}
+		return false;
+	};
 	// Free in dependency usage order, so nothing weird happens.
 	// Pipelines.
 	while (frames[p_frame].render_pipelines_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		RenderPipeline *pipeline = &frames[p_frame].render_pipelines_to_dispose_of.front()->get();
 
 		driver->pipeline_free(pipeline->driver_id);
@@ -8655,6 +8711,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 	}
 
 	while (frames[p_frame].compute_pipelines_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		ComputePipeline *pipeline = &frames[p_frame].compute_pipelines_to_dispose_of.front()->get();
 
 		driver->pipeline_free(pipeline->driver_id);
@@ -8663,6 +8722,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 	}
 
 	while (frames[p_frame].raytracing_pipelines_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		RaytracingPipeline *pipeline = &frames[p_frame].raytracing_pipelines_to_dispose_of.front()->get();
 
 		driver->buffer_free(pipeline->sbt_buffer.driver_id);
@@ -8675,6 +8737,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Acceleration structures.
 	while (frames[p_frame].acceleration_structures_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		AccelerationStructure &acceleration_structure = frames[p_frame].acceleration_structures_to_dispose_of.front()->get();
 
 		driver->acceleration_structure_free(acceleration_structure.driver_id);
@@ -8699,6 +8764,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Uniform sets.
 	while (frames[p_frame].uniform_sets_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		UniformSet *uniform_set = &frames[p_frame].uniform_sets_to_dispose_of.front()->get();
 
 		driver->uniform_set_free(uniform_set->driver_id);
@@ -8708,6 +8776,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Shaders.
 	while (frames[p_frame].shaders_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		Shader *shader = &frames[p_frame].shaders_to_dispose_of.front()->get();
 
 		driver->shader_free(shader->driver_id);
@@ -8717,6 +8788,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Samplers.
 	while (frames[p_frame].samplers_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		RDD::SamplerID sampler = frames[p_frame].samplers_to_dispose_of.front()->get();
 
 		driver->sampler_free(sampler);
@@ -8726,6 +8800,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Framebuffers.
 	while (frames[p_frame].framebuffers_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		Framebuffer *framebuffer = &frames[p_frame].framebuffers_to_dispose_of.front()->get();
 		draw_graph.framebuffer_cache_free(driver, framebuffer->framebuffer_cache);
 		frames[p_frame].framebuffers_to_dispose_of.pop_front();
@@ -8733,6 +8810,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Textures.
 	while (frames[p_frame].textures_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		Texture *texture = &frames[p_frame].textures_to_dispose_of.front()->get();
 		if (texture->bound) {
 			WARN_PRINT("Deleted a texture while it was bound.");
@@ -8748,6 +8828,9 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Buffers.
 	while (frames[p_frame].buffers_to_dispose_of.front()) {
+		if (defer_if_over_budget()) {
+			return;
+		}
 		Buffer &buffer = frames[p_frame].buffers_to_dispose_of.front()->get();
 		driver->buffer_free(buffer.driver_id);
 		buffer_memory.sub(buffer.size);
@@ -8783,6 +8866,7 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 }
 
 void RenderingDevice::_begin_frame(bool p_presented) {
+	RD_HITCH_SCOPE(SLOT_BEGIN_FRAME);
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
 	_stall_for_frame(frame);
@@ -8837,6 +8921,7 @@ void RenderingDevice::_begin_frame(bool p_presented) {
 }
 
 void RenderingDevice::_end_frame() {
+	RD_HITCH_SCOPE(SLOT_END_FRAME);
 	if (draw_list.active) {
 		ERR_PRINT("Found open draw list at the end of the frame, this should never happen (further drawing will likely not work).");
 	}
@@ -8892,7 +8977,10 @@ void RenderingDevice::_end_frame() {
 #endif
 
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.end");
-	draw_graph.end(reorder_commands, full_barriers, command_buffer, frames[frame].command_buffer_pool);
+	{
+		RD_HITCH_SCOPE(SLOT_DRAW_GRAPH_END);
+		draw_graph.end(reorder_commands, full_barriers, command_buffer, frames[frame].command_buffer_pool);
+	}
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
 	driver->command_buffer_end(command_buffer);
 	GodotProfileZoneGrouped(_profile_zone, "driver->end_segment");
@@ -8901,6 +8989,7 @@ void RenderingDevice::_end_frame() {
 
 void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
 		RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal) {
+	RD_HITCH_SCOPE(SLOT_CHAINED_EXEC);
 	// Execute command buffers and use semaphores to wait on the execution of the previous one.
 	// Normally there's only one command buffer, but driver workarounds can force situations where
 	// there'll be more.
@@ -8957,6 +9046,7 @@ void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingD
 }
 
 void RenderingDevice::_execute_frame(bool p_present) {
+	RD_HITCH_SCOPE(SLOT_EXECUTE_FRAME);
 	// Check whether this frame should present the swap chains and in which queue.
 	const bool frame_can_present = p_present && !frames[frame].swap_chains_to_present.is_empty();
 	const bool separate_present_queue = main_queue != present_queue;
@@ -9227,6 +9317,7 @@ void RenderingDevice::_stall_for_previous_frames() {
 }
 
 void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
+	RD_HITCH_SCOPE(SLOT_FLUSH_AND_STALL);
 	_stall_for_previous_frames();
 	_end_frame();
 	_execute_frame(false);
@@ -9343,6 +9434,12 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	// Create the transfer queue.
 	transfer_queue = driver->command_queue_create(transfer_queue_family);
 	ERR_FAIL_COND_V(!transfer_queue, FAILED);
+
+	if (is_main_instance && RenderingStreamingBudget::get_singleton()) {
+		// Paced uploads finish a transfer worker on the loader thread. WebGPU has no transfer workers to speak of
+		// (buffer_map() is a shadow copy), so it keeps the stock path and reports streaming as unsupported.
+		RenderingStreamingBudget::get_singleton()->set_supported(!driver->api_trait_get(RDD::API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY));
+	}
 
 	if (present_queue_family) {
 		// Create the present queue.
@@ -9875,7 +9972,7 @@ void RenderingDevice::finalize() {
 	// Free everything pending.
 	for (uint32_t i = 0; i < frames.size(); i++) {
 		int f = (frame + i) % frames.size();
-		_free_pending_resources(f);
+		_free_pending_resources(f, true);
 		driver->command_pool_free(frames[i].command_pool);
 		driver->timestamp_query_pool_free(frames[i].timestamp_pool);
 		driver->semaphore_free(frames[i].semaphore);

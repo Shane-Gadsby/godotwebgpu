@@ -3494,6 +3494,87 @@ GLSL compile, not the driver's pipeline compile; 4.4's ubershaders may already h
 8. Volumetric clouds (116). 9. Terrain and foliage at scale (117). 10. Async compute (118). 11. FSR 3 and XeSS (119).
 12. Weather and wet surfaces (120). 13. Long-distance shadows (121). 14. HDR output on Linux (122).
 
+### 2.74 Hitch-free world streaming: section loading and upload pacing on native Vulkan `IN PROGRESS` *(AAA item 1, board task 109)*
+
+The brief was "Godot loads a scene whole and keeps every texture resident". Checked against this tree (4.8 base), that
+is half out of date, so the section is mostly about what is *still* missing.
+
+**What upstream already has (confirmed in the tree and with `gh search`, 2026-12-07).**
+
+| Piece | State |
+|---|---|
+| Texture mip streaming: `modules/texture_streaming` (`TextureStreaming` singleton), `StreamedTexture2D`, the "Texture2D Streamed" importer, shader feedback buffers in Forward+ and Mobile, `rendering/textures/streaming/*` (enabled, budget, min/max LOD, ops per second), `flush_texture_streaming()` | merged, godot#113429 (2026-08-27), fixes in #123656, #123662, #125910; experimental, off by default |
+| Async `ResourceLoader` (`load_threaded_request/get`), textures and meshes created from loader threads through `RenderingDevice` transfer workers (`RendererRD::can_create_resources_async()`) | in the engine; open follow-ups #109036 (non-blocking `load_threaded`), #120336 (loader deadlock), #104008 (token leak) |
+| Mesh streaming (godot-proposals#6109), level/world streaming (#1197, #2889, #7144, #11728 world partition), virtual/sparse textures (#1834) | proposals only, nothing merged |
+
+So there is no gap in texture mip streaming itself; what the brief called a gap is a gap in how the *rest* of a section
+reaches the screen.
+
+**Measured, 2026-12-07** (`stream/proj` in the scratchpad: 24 generated sections of 250 m, each 6 DXT 4096 textures
+with mips (67 MB), 80 meshes, a 20k triangle trimesh body and 3 lights, flown at 250 m/s, 1920x1080 in a SubViewport on
+Xvfb so the present path does not throttle, RTX 4080 SUPER, dev editor). Per-frame times are the main thread's own
+`Main::iteration()`, split by `GODOT_HITCH_LOG` (new, below), not wall time, because Xvfb adds its own jitter.
+
+| Mode (stock engine) | median | p99 | p99.9 | max | frames over 4 ms | over 8.3 ms (120 Hz) |
+|---|---|---|---|---|---|---|
+| `load()` on the main thread, one section ahead | 1.6 ms | 5.1 | 68.9 | 132.7 | 156 | 28 |
+| `load_threaded_request`, instantiate when ready | 1.8 ms | 2.5 | 7.2 | 11.5 | 32 | 1 |
+
+What the 32 threaded spikes were made of (the `[hitch]` line lists the main thread's time in each piece):
+
+| Cause | Where | Size |
+|---|---|---|
+| `PackedScene.instantiate()` + `add_child()` of 87 nodes in one frame | script process phase | 1.1 to 2.5 ms, 9.0 ms on a frame that also freed a section |
+| First draw of a section submits all its transfer-worker copies and waits for them on the GPU | `_execute_frame` / `command_queue_execute_and_present` | 0.8 to 1.1 ms at 17 MB, 1.4 to 5.3 ms at 67 MB: scales with bytes |
+| Instance, material and light creation for the new nodes | `RenderingServer::draw`, outside RenderingDevice | about 2 ms |
+| Freeing a section's textures and buffers in one go | `RenderingDevice::_free_pending_resources` in `_begin_frame` | 2.5 to 6.0 ms |
+| Anything first used: pipelines, shaders | `render_pipeline_create` | 14 pipelines = 10.7 ms in the first frame only (item 2 of §2.73) |
+| Naive synchronous `load()` | main thread | 16 ms (17 MB) to 130 ms (67 MB) a section |
+
+The racing game (`ar-wing-racing`) builds its whole track procedurally at start, so it has no streaming spikes to
+attribute apart from that start-up; the numbers above are from the synthetic section track, which is what its
+streamed worlds will look like.
+
+**Design.** Three small, separable pieces, each with a switch, a supported query and a fallback to the stock path:
+
+1. **Upload pacing** (`RenderingDevice`, new `servers/rendering/rendering_streaming_budget.{h,cpp}`). Textures and
+   buffers created from a loader thread are throttled to a per-frame byte budget and finished *on the loader thread*:
+   the transfer worker is submitted straight away and fenced there, so by the time the main thread first draws the
+   resource its copy is long done and `_submit_transfer_workers()` has nothing to wait for. The wait for an allowance
+   is bounded (a loader that the main thread is blocking on can never deadlock) and a single resource bigger than the
+   budget still passes once per frame. Not used on the web (WebGPU's `buffer_map()` is a shadow copy, no transfer
+   workers worth the name), where the setting reports unsupported.
+2. **Budgeted resource frees** (`RenderingDevice::_free_pending_resources`): stops after a time budget and finishes on
+   later visits to the slot, so freeing a section's GPU memory is spread over frames. Safe because anything left over is
+   just freed later than strictly needed.
+3. **`SectionStreamer`** (new `scene/main/section_streamer.{h,cpp}`, a `Node`): loads a scene with the threaded loader,
+   instantiates it on a worker thread, and adds its children to the tree a few at a time under a per-frame main-thread
+   time budget; unloading removes and frees them the same way. This is the missing half of "background section
+   loading": the threaded loader alone leaves `instantiate()` and `add_child()` as one main-thread lump.
+
+Texture mip streaming stays upstream's; the three pieces above sit beside it and share its project-settings group
+(`rendering/streaming/`). What the fork adds to it is only the on/off, quality and supported-query surface on
+`RenderingServer` so a game's graphics menu can drive both.
+
+**API (house style, runtime switch plus project settings plus supported query).**
+
+- `RenderingServer.streaming_is_supported() -> bool`, `streaming_set_quality(StreamingQuality)`,
+  `streaming_get_quality()`, `streaming_set_upload_budget_mb(float)`, `streaming_get_upload_budget_mb()`,
+  `streaming_set_free_budget_ms(float)`, `streaming_get_free_budget_ms()`, `streaming_get_stats() -> Dictionary`.
+  `StreamingQuality`: `STREAMING_QUALITY_OFF` (stock behaviour), `_RELAXED` (32 MB and 2 ms a frame), `_BALANCED`
+  (12 MB, 1 ms), `_STRICT` (4 MB, 0.5 ms), `_CUSTOM` (what the two setters leave behind).
+- Project settings `rendering/streaming/quality`, `rendering/streaming/upload_budget_mb`,
+  `rendering/streaming/free_budget_ms`, `rendering/streaming/section_attach_budget_ms`.
+- `SectionStreamer`: `load_section(path, parent = null, transform = Transform3D()) -> int`, `unload_section(id)`,
+  `is_section_ready(id)`, `get_section_node(id)`, `get_pending_count()`, `attach_budget_ms`, signals
+  `section_ready(id, node)` and `section_unloaded(id)`, `static is_supported()`.
+- Virtual geometry phase 3 hook (§2.72): its page loader asks `RenderingServer.streaming_*` through
+  `RenderingStreamingBudget::wait_for_upload(bytes)` before it uploads a page, so geometry pages obey the same
+  per-frame byte budget as textures and meshes, and `streaming_get_stats()` counts them.
+- `GODOT_HITCH_LOG=<ms>` (environment): prints `[hitch]` and `[gap]` lines for frames over the threshold with the
+  physics, process, sync and draw split and the main thread's time in each RenderingDevice call that can stall
+  (`servers/rendering/rd_hitch_stats.h`). This is how the table above was made.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure

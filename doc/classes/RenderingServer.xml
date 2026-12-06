@@ -4412,6 +4412,76 @@
 				To place in a scene, attach this spot light to an instance using [method instance_set_base] using the returned RID.
 			</description>
 		</method>
+		<method name="streaming_get_attach_budget_ms" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how many milliseconds a [SectionStreamer] may spend per frame adding and removing nodes, when its own [member SectionStreamer.attach_budget_ms] is negative. See [method streaming_set_quality].
+			</description>
+		</method>
+		<method name="streaming_get_free_budget_ms" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the per-frame time budget, in milliseconds, for freeing GPU resources. [code]0[/code] means no limit. See [method streaming_set_free_budget_ms].
+			</description>
+		</method>
+		<method name="streaming_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.StreamingQuality" />
+			<description>
+				Returns the streaming quality last set with [method streaming_set_quality], or [constant STREAMING_QUALITY_CUSTOM] if a budget was set on its own afterwards.
+			</description>
+		</method>
+		<method name="streaming_get_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns counters for the streaming budgets since the engine started, to show in a debug overlay or to check that a setting does anything. Keys: [code]"frames"[/code] (frames presented), [code]"uploads_paced"[/code] and [code]"upload_bytes_paced"[/code] (resources created by loader threads that were held to the upload budget, and their size), [code]"loader_wait_ms"[/code] and [code]"loader_max_wait_ms"[/code] (time loader threads spent waiting for the budget: total and longest single wait), [code]"wait_timeouts"[/code] (waits given up after 30 ms so a blocked main thread cannot deadlock the loader), [code]"max_frame_upload_bytes"[/code] (the most bytes let through in one frame), [code]"frees_deferred"[/code] (times freeing GPU resources stopped at the budget and carried on later), and [code]"page_uploads"[/code] and [code]"page_upload_bytes"[/code] (page-in work that asked for an allowance, such as virtual geometry pages).
+			</description>
+		</method>
+		<method name="streaming_get_upload_budget_mb" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the per-frame upload budget in megabytes. [code]0[/code] means no limit. See [method streaming_set_upload_budget_mb].
+			</description>
+		</method>
+		<method name="streaming_is_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the streaming budgets do something on this renderer. They need the Vulkan, Direct3D 12 or Metal driver; on a web export (WebGPU) and with the Compatibility renderer they have no effect and this returns [code]false[/code]. Use it to hide the option in a graphics menu.
+				[b]Note:[/b] It is only known once the rendering device exists, so ask after the first frame.
+			</description>
+		</method>
+		<method name="streaming_set_attach_budget_ms">
+			<return type="void" />
+			<param index="0" name="milliseconds" type="float" />
+			<description>
+				Sets how many milliseconds a [SectionStreamer] may spend per frame adding and removing nodes, for streamers that follow the engine setting. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
+		<method name="streaming_set_free_budget_ms">
+			<return type="void" />
+			<param index="0" name="milliseconds" type="float" />
+			<description>
+				Sets how many milliseconds per frame the renderer may spend freeing GPU resources (the textures and buffers of a section that has just been removed). Whatever is left over is freed on later frames. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
+		<method name="streaming_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.StreamingQuality" />
+			<description>
+				Turns the streaming budgets on, off, or to one of three presets (see [enum StreamingQuality]). They keep a world that loads in the background, with [method ResourceLoader.load_threaded_request] or a [SectionStreamer], from making a long frame when a section arrives or leaves:
+				- Resources that loader threads create (textures, mesh buffers) are held to an upload budget per frame, and each is finished on the loader thread, so the main thread never waits for a section's GPU copies.
+				- Freeing the GPU resources of a removed section is spread over frames.
+				- [SectionStreamer] attaches and removes nodes within a time budget per frame.
+				Loading a section takes a little longer in return: at the balanced preset a loader may finish 12 MB of GPU uploads a frame, and a loader that the main thread is blocking on never waits more than 30 ms for it. Streaming of texture mipmaps ([member ProjectSettings.rendering/textures/streaming/enabled]) is separate and works with or without this.
+				The default comes from [member ProjectSettings.rendering/streaming/quality]. Falls back to the stock behaviour where [method streaming_is_supported] is [code]false[/code].
+			</description>
+		</method>
+		<method name="streaming_set_upload_budget_mb">
+			<return type="void" />
+			<param index="0" name="megabytes" type="float" />
+			<description>
+				Sets how many megabytes of resource uploads made by loader threads may finish in one frame. A single resource larger than the budget still goes through, once per frame. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
 		<method name="sub_surface_scattering_set_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.SubSurfaceScatteringQuality" />
@@ -6152,6 +6222,21 @@
 		</constant>
 		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
+		</constant>
+		<constant name="STREAMING_QUALITY_OFF" value="0" enum="StreamingQuality">
+			No budgets: loader threads upload as fast as they can, resources are freed all at once, and a [SectionStreamer] attaches up to 2 ms of nodes a frame. The stock behaviour.
+		</constant>
+		<constant name="STREAMING_QUALITY_RELAXED" value="1" enum="StreamingQuality">
+			32 MB of uploads and 2 ms of freeing a frame. Smooths the worst hitches and loads sections fastest.
+		</constant>
+		<constant name="STREAMING_QUALITY_BALANCED" value="2" enum="StreamingQuality">
+			12 MB of uploads and 1 ms of freeing and of attaching nodes a frame.
+		</constant>
+		<constant name="STREAMING_QUALITY_STRICT" value="3" enum="StreamingQuality">
+			4 MB of uploads and 0.5 ms of freeing and of attaching nodes a frame. For a game running at 120 Hz or more; sections take the longest to arrive.
+		</constant>
+		<constant name="STREAMING_QUALITY_CUSTOM" value="4" enum="StreamingQuality">
+			The budgets were set one by one, with [method streaming_set_upload_budget_mb], [method streaming_set_free_budget_ms] or [method streaming_set_attach_budget_ms].
 		</constant>
 		<constant name="VIEWPORT_DLSS_QUALITY_DLAA" value="0" enum="ViewportDLSSQuality">
 			DLAA: DLSS at the native resolution, as an anti-aliasing pass (render scale 1.0).

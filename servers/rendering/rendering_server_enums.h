@@ -1081,6 +1081,16 @@ enum SplashStretchMode {
 
 /* MISC */
 
+// How hard streaming (loading a world in the background) is held to a per-frame budget. See RenderingStreamingBudget.
+enum StreamingQuality {
+	STREAMING_QUALITY_OFF, // Stock behaviour: nothing is paced.
+	STREAMING_QUALITY_RELAXED,
+	STREAMING_QUALITY_BALANCED,
+	STREAMING_QUALITY_STRICT,
+	STREAMING_QUALITY_CUSTOM, // Whatever the individual budgets were last set to.
+	STREAMING_QUALITY_MAX,
+};
+
 #ifndef DISABLE_DEPRECATED
 // Never actually used, should be removed when we can break compatibility.
 enum Features {

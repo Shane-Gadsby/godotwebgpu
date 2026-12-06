@@ -62,11 +62,13 @@ struct MeshData;
 #endif
 
 class RenderingDevice;
+class RenderingStreamingBudget;
 
 class RenderingServer : public Object {
 	GDCLASS(RenderingServer, Object);
 
 	static RenderingServer *singleton;
+	RenderingStreamingBudget *streaming_budget = nullptr;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -1144,6 +1146,19 @@ public:
 	// viewport_set_raytracing_quality() can have an effect.
 	virtual bool is_raytracing_supported() const = 0;
 
+	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
+	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
+	bool streaming_is_supported() const;
+	void streaming_set_quality(RSE::StreamingQuality p_quality);
+	RSE::StreamingQuality streaming_get_quality() const;
+	void streaming_set_upload_budget_mb(float p_megabytes);
+	float streaming_get_upload_budget_mb() const;
+	void streaming_set_free_budget_ms(float p_milliseconds);
+	float streaming_get_free_budget_ms() const;
+	void streaming_set_attach_budget_ms(float p_milliseconds);
+	float streaming_get_attach_budget_ms() const;
+	Dictionary streaming_get_stats() const;
+
 	virtual void set_print_gpu_profile(bool p_enable) = 0;
 
 	virtual Size2i get_maximum_viewport_size() const = 0;
@@ -1237,6 +1252,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ParticlesCollisionHeightfieldResolution, RenderingSer
 VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
+VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportUpdateMode, RenderingServer::ViewportUpdateMode);
