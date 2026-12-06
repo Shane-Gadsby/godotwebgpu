@@ -94,6 +94,16 @@ RaytracingEffects::RaytracingEffects() {
 	{
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		gi_shader.initialize(modes);
+		gi_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+		gi_shader.enable_group(0);
+		gi_shader_version = gi_shader.version_create();
+		gi_pipeline = rd->compute_pipeline_create(gi_shader.version_get_shader(gi_shader_version, 0));
+	}
+
+	{
+		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
 		reflections_shader.initialize(modes);
 		reflections_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		reflections_shader.enable_group(0);
@@ -135,6 +145,7 @@ RaytracingEffects::~RaytracingEffects() {
 	denoise_shader.version_free(denoise_shader_version);
 	ao_shader.version_free(ao_shader_version);
 	reflections_shader.version_free(reflections_shader_version);
+	gi_shader.version_free(gi_shader_version);
 	if (scene_ubo.is_valid()) {
 		rd->free_rid(scene_ubo);
 	}
@@ -330,6 +341,42 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, reflections_pipeline);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last), 0);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
+	RD::get_singleton()->compute_list_end();
+}
+
+void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const GISettings &p_settings) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	ERR_FAIL_COND(frame_params.tlas.is_null());
+
+	RID shader = gi_shader.version_get_shader(gi_shader_version, 0);
+	RID noisy = p_render_buffers->get_texture_slice(context_gi(), RB_RT_NOISY, 0, 0);
+
+	GIPushConstant push_constant = {};
+	push_constant.max_distance = p_settings.max_distance;
+	push_constant.bias = 0.02f;
+	push_constant.intensity = p_settings.intensity;
+	push_constant.depth_tolerance = 0.02f;
+	push_constant.samples = MAX(p_settings.samples, 1u);
+	push_constant.frame = frame_params.frame;
+	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
+
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID last_frame = p_last_frame.is_valid() ? p_last_frame : p_depth;
+
+	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
+	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_depth }));
+	RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest_sampler, p_normal_roughness }));
+	RD::Uniform u_noisy(RD::UNIFORM_TYPE_IMAGE, 4, noisy);
+	RD::Uniform u_last(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ linear_sampler, last_frame }));
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi_pipeline);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last), 0);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);

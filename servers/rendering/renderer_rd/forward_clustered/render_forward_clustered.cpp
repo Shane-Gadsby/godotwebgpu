@@ -1816,7 +1816,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
 		}
 
-		if ((p_use_ssao && !use_gtao && !use_rt_ao) || p_use_ssil) {
+		// Ray traced global illumination takes the place of SSIL, and like it needs the Environment's SSIL switch on.
+		const bool use_rt_gi = p_use_ssil && _raytracing_gi_active();
+		if ((p_use_ssao && !use_gtao && !use_rt_ao) || (p_use_ssil && !use_rt_gi)) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
@@ -1827,9 +1829,13 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 				_process_ssao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection);
 			}
 
-			if (p_use_ssil) {
+			if (p_use_ssil && !use_rt_gi) {
 				_process_ssil(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform);
 			}
+		}
+
+		if (use_rt_gi) {
+			_raytracing_process_gi(p_render_data, p_normal_roughness_slices[0]);
 		}
 
 		if (p_use_sscs && _raytracing_shadows_active()) {
@@ -2897,8 +2903,8 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, true);
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSIL && rb->has_texture(RB_SCOPE_SSIL, RB_FINAL)) {
-		RID final = rb->get_texture_slice(RB_SCOPE_SSIL, RB_FINAL, 0, 0);
+	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSIL && (rb->has_texture(RB_SCOPE_SSIL, RB_FINAL) || (_raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi())))) {
+		RID final = _raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi()) ? RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()) : rb->get_texture_slice(RB_SCOPE_SSIL, RB_FINAL, 0, 0);
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false);
 	}
@@ -4068,6 +4074,9 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.binding = 34;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID ssil = rb.is_valid() && rb->has_texture(RB_SCOPE_SSIL, RB_FINAL) ? rb->get_texture(RB_SCOPE_SSIL, RB_FINAL) : RID();
+		if (rb.is_valid() && _raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi())) {
+			ssil = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi());
+		}
 		RID texture = ssil.is_valid() ? ssil : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 		u.append_id(texture);
 		uniforms.push_back(u);

@@ -38,6 +38,7 @@
 
 #include "servers/rendering/renderer_rd/shaders/effects/rt_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_denoise.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/rt_gi.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_shadows.glsl.gen.h"
 
@@ -152,6 +153,17 @@ private:
 		float pad;
 	};
 
+	struct GIPushConstant {
+		float max_distance;
+		float bias;
+		float intensity;
+		float depth_tolerance;
+		uint32_t samples;
+		uint32_t frame;
+		uint32_t last_frame_valid;
+		float pad;
+	};
+
 	struct TemporalPushConstant {
 		float max_history;
 		float depth_tolerance;
@@ -178,6 +190,10 @@ private:
 	RtAoShaderRD ao_shader;
 	RID ao_shader_version;
 	RID ao_pipeline;
+
+	RtGiShaderRD gi_shader;
+	RID gi_shader_version;
+	RID gi_pipeline;
 
 	RtReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
@@ -236,6 +252,15 @@ public:
 	// Traces reflection rays into the noisy texture of the reflections context. p_last_frame is the previous frame's
 	// colour (invalid when there is none yet): what the rays see is read from it.
 	void trace_reflections(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const ReflectionSettings &p_settings);
+
+	struct GISettings {
+		float max_distance = 20.0; // Metres a bounce ray looks for a surface.
+		float intensity = 1.0; // The Environment's SSIL intensity.
+		uint32_t samples = 1;
+	};
+
+	// Traces diffuse bounce rays into the noisy texture of the global illumination context.
+	void trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const GISettings &p_settings);
 
 	// Accumulates the noisy texture of p_layer over time and filters it spatially into p_target (a 2D image: R8 when
 	// p_target_is_r8, RGBA16F otherwise).
