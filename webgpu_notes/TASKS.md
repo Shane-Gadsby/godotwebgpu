@@ -2944,6 +2944,68 @@ Method (compare like with like, Forward+ on the RTX 4080 and the Razr 60, Chrome
 Deliverable: a table per feature group (CPU ms, GPU ms, calls, bytes, shader size; off vs baseline), fixes, and a
 perf_guard budget that would catch a new always-on cost. Effort: ~1-2 days.
 
+### 2.72 Virtualised geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `IN PROGRESS 2026-12-06` *(user request, lowest priority of three; work task 108)*
+
+Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
+per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
+Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only when the driver reports
+`SUPPORTS_VIRTUAL_GEOMETRY`, which only the Vulkan driver does; the shader is not in `wgsl_precompile.py`'s list).
+
+**Design (phase 1, as built).**
+
+- **The data is a cluster DAG, stored beside the surface.** At import, the surface's triangles are cut into clusters of
+  up to 128 triangles (`meshopt_buildMeshlets`). Then, level by level, the clusters are grouped four at a time
+  (`meshopt_partitionClusters`), each group is merged, simplified to half (`meshopt_simplifyWithAttributes`, vertices
+  shared with other groups locked so the groups' borders never move, which is what keeps the cut crack-free) and cut into
+  new clusters, until one is left. Every cluster keeps: its own bounding sphere (frustum and occlusion tests), the
+  **LOD sphere and error** of the group that made it (`self`) and of the group that consumed it (`parent`), both
+  monotonic up the DAG, plus its triangle range. A cluster is drawn when its projected `self` error is under the
+  threshold and its `parent`'s is not, so every cluster of a group decides the same way and the drawn set is always a
+  consistent cut. Simplification only ever picks existing vertices, so **every level indexes the surface's own vertex
+  buffer**: nothing is duplicated except an index buffer (32-bit, all levels, all clusters) and a 64-byte record per
+  cluster. Format: `servers/rendering/virtual_geometry_data.h` (a header, the cluster array, the index array, in one
+  `PackedByteArray`, stored in the surface under `virtual_geometry`, so it survives save/load and import like LODs do).
+- **Where it is built.** `modules/meshoptimizer/virtual_geometry_builder.cpp` (the module that already links the
+  library; the vendored meshoptimizer is 1.3 and has everything needed, so no update). Entry points: the scene
+  import option **Generate > Virtual Geometry** on a mesh (per mesh, default off, in Advanced Import), and
+  `ArrayMesh.generate_virtual_geometry()` for scripts and procedural meshes. Only static triangle surfaces are
+  eligible (no skin, no blend shapes, no custom primitive types).
+- **Where it draws.** A separate path in new files (`servers/rendering/renderer_rd/virtual_geometry/`,
+  `shaders/virtual_geometry/`). The surface stays in the scene as an ordinary element of the opaque render list, so its
+  material, shader variants, lighting and the depth prepass all work unchanged. `RenderForwardClustered` makes three
+  small edits: before the depth prepass it asks `VirtualGeometryRD` to cull the opaque list's VG elements; the render
+  list parameters carry the result; and in the draw loop a VG element binds the cluster index buffer and issues
+  `draw_list_draw_indexed_indirect_count` instead of its normal draw. The scene shader isn't touched: each indirect
+  command carries the element's instance-data index in `firstInstance`, which is exactly what the existing
+  `firstInstance` path already does.
+- **Culling.** One compute pass per VG surface, over every (element x cluster) pair, no tree walk (phase 1 pays for
+  the whole DAG per instance; a cluster BVH is the next step for very large DAGs). Per pair: the LOD test above (a
+  pixel error from the instance scale, the camera distance to the LOD sphere and the projection; orthographic uses a
+  fixed pixels-per-unit), a frustum test on the cluster sphere, and (phase 1c) a hierarchical-Z test against the
+  **previous frame's depth** (reprojected with last frame's matrices, so fast motion can pop a cluster in a frame late).
+  Survivors append an indexed-indirect command to the element's own region of one shared buffer
+  (`atomicAdd` on that element's count); the draw reads the count from the count buffer. The region size is a
+  per-element cap (project setting, default 4096 clusters) because an indirect draw's offset must be known on the CPU.
+- **API.** `Viewport.virtual_geometry_enabled`, `Viewport.virtual_geometry_error_threshold` (pixels, 0.25 to 16, default
+  1; larger is coarser and faster), `RenderingServer.viewport_set_virtual_geometry()`,
+  `RenderingServer.is_virtual_geometry_supported()`, two new `Viewport.DebugDraw` values (clusters, LOD levels), project
+  settings `rendering/virtual_geometry/*` for the defaults.
+- **Shadows, skinned meshes, transparency (phase 1).** Anything not in the camera's opaque list draws the normal full
+  mesh: shadow maps, transparent and alpha-blended surfaces, skinned or blend-shaped meshes (not built), multimesh and
+  particles. A VG surface therefore costs its full triangle count in shadow maps until phase 2 (the same cull pass, run
+  once per shadow view with the light's matrices and no HZB). Motion vectors for TAA/FSR 2 work as the element is an
+  ordinary one (previous transform is in the instance data).
+- **Debug views.** Cluster colour and LOD-level colour, through a small dedicated pipeline used in place of the
+  material while the debug draw mode is on.
+- **Later phases (written down, not built).** Phase 2: shadow culling; cluster BVH so culling is O(visible). Phase 3:
+  streaming: pages of clusters (a group and its parents together) loaded on demand by a feedback buffer of requested
+  pages, with the coarsest levels resident, so a mesh needs only its screen-visible detail in VRAM; the index data
+  moves to 8-bit meshlet-local triangles plus a vertex table, which also shrinks the blob about 3x. Phase 4: a compute
+  software rasteriser for clusters whose triangles are under about 8 pixels, writing a visibility buffer, because a
+  hardware raster is wasteful on pixel-sized triangles.
+
+Status and measurements are kept below as the work lands.
+
 ## 3. Traps and lessons — read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
