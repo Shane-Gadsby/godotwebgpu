@@ -223,6 +223,8 @@ public:
 		DEBUG_DRAW_INTERNAL_BUFFER,
 		DEBUG_DRAW_CLUSTER_AREA_LIGHTS,
 		DEBUG_DRAW_AREA_LIGHT_ATLAS,
+		DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS,
+		DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS,
 	};
 
 	enum DefaultCanvasItemTextureFilter {
@@ -378,6 +380,8 @@ private:
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
 	bool use_debanding = false;
 	float mesh_lod_threshold = 1.0;
+	bool virtual_geometry_enabled = true;
+	float virtual_geometry_error_threshold = 1.0;
 	bool use_occlusion_culling = false;
 
 	Ref<ViewportTexture> default_texture;
@@ -701,6 +705,10 @@ public:
 	bool is_using_debanding() const;
 
 	void set_mesh_lod_threshold(float p_pixels);
+	void set_virtual_geometry_enabled(bool p_enabled);
+	bool is_virtual_geometry_enabled() const;
+	void set_virtual_geometry_error_threshold(float p_pixels);
+	float get_virtual_geometry_error_threshold() const;
 	float get_mesh_lod_threshold() const;
 
 	void set_use_occlusion_culling(bool p_us_occlusion_culling);

@@ -1144,6 +1144,14 @@ install_app() {
 	if [[ -f bin/wgsl_convert_cli ]]; then
 		install_binary bin/wgsl_convert_cli "$APP_DIR" || die "Could not install wgsl_convert_cli into $APP_DIR."
 	fi
+	# A DLSS editor looks for NVIDIA's runtime libraries beside its executable (SCons copies them into bin/); without
+	# them it reports DLSS unsupported. Old copies go first, so a removed library never lingers after a --no-dlss run.
+	rm -f "$APP_DIR"/libnvidia-ngx-dlss*.so.*
+	if [[ "$DLSS_ARG" == "dlss=yes" ]]; then
+		for lib in bin/libnvidia-ngx-dlss*.so.*; do
+			[[ -f "$lib" ]] && cp "$lib" "$APP_DIR/"
+		done
+	fi
 	cp misc/logo/icon.svg "$APP_DIR/godot-webgpu.svg"
 
 	local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"

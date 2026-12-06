@@ -1,0 +1,131 @@
+extends Node3D
+# Args after "--": mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  shadows=0|1
+
+var args := {}
+const MESH_PATH := "user://rock.res"
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv: PackedStringArray = a.split("=")
+		if kv.size() == 2:
+			args[kv[0]] = kv[1]
+	var mode: String = args.get("mode", "vg")
+	var side: int = int(args.get("n", "20"))
+	var detail: int = int(args.get("detail", "400"))
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	print("virtual geometry supported: ", RenderingServer.is_virtual_geometry_supported())
+
+	var mesh: ArrayMesh
+	if ResourceLoader.exists(MESH_PATH) and args.get("rebuild", "0") == "0":
+		mesh = load(MESH_PATH)
+		print("loaded mesh from disk, has VG: ", mesh.surface_has_virtual_geometry(0))
+	else:
+		mesh = build_rock(detail)
+		var t0 := Time.get_ticks_msec()
+		var err := mesh.generate_virtual_geometry()
+		print("generate_virtual_geometry: ", err, " in ", Time.get_ticks_msec() - t0, " ms")
+		ResourceSaver.save(mesh, MESH_PATH)
+	print("VG info: ", mesh.surface_get_virtual_geometry_info(0))
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.75, 0.62, 0.5)
+	mat.roughness = 0.6
+	mesh.surface_set_material(0, mat)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for ix in side:
+		for iz in side:
+			var mi := MeshInstance3D.new()
+			mi.mesh = mesh
+			mi.transform = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.8, 1.2)), Vector3((ix - side * 0.5) * 3.0, 0.0, -iz * 3.0))
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if args.get("shadows", "0") == "1" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+
+	var ground := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(400, 400)
+	ground.mesh = plane
+	ground.position = Vector3(0, -1.1, -side * 1.5)
+	add_child(ground)
+
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-50, 30, 0)
+	light.shadow_enabled = args.get("shadows", "0") == "1"
+	add_child(light)
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color(0.45, 0.55, 0.7)
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color(0.5, 0.55, 0.6)
+	add_child(env)
+
+	var cam := Camera3D.new()
+	cam.position = Vector3(0, 6, 8)
+	cam.rotation_degrees = Vector3(-14, 0, 0)
+	cam.far = 2000
+	add_child(cam)
+	camera = cam
+
+	var vp := get_viewport()
+	vp.virtual_geometry_error_threshold = float(args.get("thr", "1.0"))
+	vp.virtual_geometry_enabled = mode != "normal"
+	match mode:
+		"clusters": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS
+		"levels": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS
+	RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
+	frames_target = int(args.get("frames", "300"))
+
+var camera: Camera3D
+var frames_target := 300
+var frame := 0
+var cpu_ms := 0.0
+var gpu_ms := 0.0
+var prims := 0
+var last_t := 0
+
+func _process(_d: float) -> void:
+	var now := Time.get_ticks_usec()
+	frame += 1
+	if args.get("move", "0") == "1" and camera:
+		camera.position = Vector3(sin(frame * 0.04) * 9.0, 6.0, 8.0)
+		camera.rotation_degrees = Vector3(-14, -sin(frame * 0.04) * 12.0, 0)
+	if frame > 60:
+		cpu_ms += (now - last_t) / 1000.0
+		gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		prims += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+	last_t = now
+	if args.has("seq") and frame >= 60 and frame < 60 + int(args.get("seqn", "120")):
+		get_viewport().get_texture().get_image().save_png("%s/f%04d.png" % [args["seq"], frame - 60])
+	if args.has("shot") and frame == 70:
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(args["shot"])
+		print("saved ", args["shot"])
+	if frame >= 60 + frames_target:
+		var n := float(frames_target)
+		print("RESULT mode=%s n=%s frame_ms=%.3f gpu_ms=%.3f primitives_reported=%d" % [args.get("mode", "vg"), args.get("n", "20"), cpu_ms / n, gpu_ms / n, prims / frames_target])
+		get_tree().quit()
+
+func build_rock(detail: int) -> ArrayMesh:
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = detail * 2
+	sphere.rings = detail
+	var arrays := sphere.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.9
+	noise.fractal_octaves = 6
+	var out := PackedVector3Array()
+	out.resize(verts.size())
+	for i in verts.size():
+		var d := verts[i].normalized()
+		out[i] = d * (1.0 + 0.18 * noise.get_noise_3dv(d * 2.0) + 0.02 * noise.get_noise_3dv(d * 11.0))
+	arrays[Mesh.ARRAY_VERTEX] = out
+	# Normals from the displaced surface.
+	var st := SurfaceTool.new()
+	st.create_from_arrays(arrays)
+	st.generate_normals()
+	var mesh := st.commit()
+	print("rock: ", mesh.surface_get_array_len(0), " vertices, ", mesh.surface_get_array_index_len(0) / 3, " triangles")
+	return mesh

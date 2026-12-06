@@ -755,6 +755,9 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	if (!rd->has_feature(RD::SUPPORTS_ATTACHMENT_VRS)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VRS;
 	}
+	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT;
+	}
 
 	if (!bool(p_preset->get_project_setting("xr/shaders/enabled"))) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_XR;

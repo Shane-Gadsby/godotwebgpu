@@ -78,6 +78,7 @@ class ImporterMesh : public Resource {
 	Ref<ImporterMesh> shadow_mesh;
 
 	Size2i lightmap_size_hint;
+	bool virtual_geometry = false;
 
 protected:
 	void _set_data(const Dictionary &p_data);
@@ -130,6 +131,9 @@ public:
 #endif // PHYSICS_3D_DISABLED
 	Ref<NavigationMesh> create_navigation_mesh();
 	Error lightmap_unwrap_cached(const Transform3D &p_base_transform, float p_texel_size, const Vector<uint8_t> &p_src_cache, Vector<uint8_t> &r_dst_cache);
+
+	void set_virtual_geometry(bool p_enabled);
+	bool get_virtual_geometry() const;
 
 	void set_lightmap_size_hint(const Size2i &p_size);
 	Size2i get_lightmap_size_hint() const;

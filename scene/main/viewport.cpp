@@ -3929,6 +3929,28 @@ bool Viewport::is_using_debanding() const {
 	return use_debanding;
 }
 
+void Viewport::set_virtual_geometry_enabled(bool p_enabled) {
+	ERR_MAIN_THREAD_GUARD;
+	virtual_geometry_enabled = p_enabled;
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold);
+}
+
+bool Viewport::is_virtual_geometry_enabled() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return virtual_geometry_enabled;
+}
+
+void Viewport::set_virtual_geometry_error_threshold(float p_pixels) {
+	ERR_MAIN_THREAD_GUARD;
+	virtual_geometry_error_threshold = MAX(p_pixels, 0.0f);
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold);
+}
+
+float Viewport::get_virtual_geometry_error_threshold() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return virtual_geometry_error_threshold;
+}
+
 void Viewport::set_mesh_lod_threshold(float p_pixels) {
 	ERR_MAIN_THREAD_GUARD;
 	mesh_lod_threshold = p_pixels;
@@ -5640,6 +5662,10 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_sdf_scale"), &Viewport::get_sdf_scale);
 
 	ClassDB::bind_method(D_METHOD("set_mesh_lod_threshold", "pixels"), &Viewport::set_mesh_lod_threshold);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry_enabled", "enabled"), &Viewport::set_virtual_geometry_enabled);
+	ClassDB::bind_method(D_METHOD("is_virtual_geometry_enabled"), &Viewport::is_virtual_geometry_enabled);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry_error_threshold", "pixels"), &Viewport::set_virtual_geometry_error_threshold);
+	ClassDB::bind_method(D_METHOD("get_virtual_geometry_error_threshold"), &Viewport::get_virtual_geometry_error_threshold);
 	ClassDB::bind_method(D_METHOD("get_mesh_lod_threshold"), &Viewport::get_mesh_lod_threshold);
 
 #if !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
@@ -5739,6 +5765,8 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_debanding"), "set_use_debanding", "is_using_debanding");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion_culling"), "set_use_occlusion_culling", "is_using_occlusion_culling");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mesh_lod_threshold", PROPERTY_HINT_RANGE, "0,1024,0.1"), "set_mesh_lod_threshold", "get_mesh_lod_threshold");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_geometry_enabled"), "set_virtual_geometry_enabled", "is_virtual_geometry_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_geometry_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), "set_virtual_geometry_error_threshold", "get_virtual_geometry_error_threshold");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "Disabled,Unshaded,Lighting,Overdraw,Wireframe,Normal Buffer,VoxelGI Albedo,VoxelGI Lighting,VoxelGI Emission,Shadow Atlas,Directional Shadow Map,Scene Luminance,SSAO,SSIL,Directional Shadow Splits,Decal Atlas,SDFGI Cascades,SDFGI Probes,VoxelGI/SDFGI Buffer,Disable Mesh LOD,OmniLight3D Cluster,SpotLight3D Cluster,Decal Cluster,ReflectionProbe Cluster,Occlusion Culling Buffer,Motion Vectors,Internal Buffer,AreaLight3D Cluster,AreaLight3D Atlas"), "set_debug_draw", "get_debug_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hdr_2d"), "set_use_hdr_2d", "is_using_hdr_2d");
 
@@ -5903,6 +5931,8 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_INTERNAL_BUFFER);
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_CLUSTER_AREA_LIGHTS);
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_AREA_LIGHT_ATLAS);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS);
 
 	BIND_ENUM_CONSTANT(DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
 	BIND_ENUM_CONSTANT(DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR);
@@ -5975,6 +6005,9 @@ Viewport::Viewport() {
 	set_positional_shadow_atlas_quadrant_subdiv(3, SHADOW_ATLAS_QUADRANT_SUBDIV_64);
 
 	set_mesh_lod_threshold(mesh_lod_threshold);
+	virtual_geometry_enabled = GLOBAL_GET("rendering/virtual_geometry/enabled");
+	virtual_geometry_error_threshold = GLOBAL_GET("rendering/virtual_geometry/error_threshold");
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold);
 
 	String id = itos(get_instance_id());
 	input_group = "_vp_input" + id;
