@@ -118,11 +118,11 @@
 		<member name="random_seed" type="int" setter="set_random_seed" getter="get_random_seed" default="0">
 			Chooses which of the many possible seas of this wind and fetch you get. The same seed gives the same waves on every device and on every quality setting for the long waves, which is what the height queries use.
 		</member>
-		<member name="reflection_strength" type="float" setter="set_reflection_strength" getter="get_reflection_strength" default="1.0">
-			How much of the screen the surface reflects, found by following the reflected ray through the depth buffer. [code]0[/code] turns it off and leaves the sky and reflection probes only.
-		</member>
 		<member name="receive_fog" type="bool" setter="set_receive_fog" getter="get_receive_fog" default="true">
 			If [code]true[/code], the water is hazed by the [Environment]'s fog like everything else. Turn it off when the fog's colour, which depth fog takes from the sky below the horizon, washes the far sea out; the water then keeps its own colour to the horizon.
+		</member>
+		<member name="reflection_strength" type="float" setter="set_reflection_strength" getter="get_reflection_strength" default="1.0">
+			How much of the screen the surface reflects, found by following the reflected ray through the depth buffer. [code]0[/code] turns it off and leaves the sky and reflection probes only.
 		</member>
 		<member name="refraction_strength" type="float" setter="set_refraction_strength" getter="get_refraction_strength" default="0.05">
 			How far the surface bends what lies under it.
