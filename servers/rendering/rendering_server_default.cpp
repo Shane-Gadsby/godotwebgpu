@@ -33,12 +33,11 @@
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #endif
 
-#include "servers/rendering/rd_hitch_stats.h"
-
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "servers/display/display_server.h"
+#include "servers/rendering/rd_hitch_stats.h"
 #include "servers/rendering/renderer_canvas_cull.h"
 #include "servers/rendering/renderer_scene_cull.h"
 #include "servers/rendering/rendering_device.h"
