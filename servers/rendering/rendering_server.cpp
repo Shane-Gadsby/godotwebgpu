@@ -39,6 +39,7 @@
 #include "core/variant/typed_array.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/rendering_streaming_budget.h"
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/shader_warnings.h"
 
@@ -2960,6 +2961,16 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
 	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
+	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
+	ClassDB::bind_method(D_METHOD("streaming_get_quality"), &RenderingServer::streaming_get_quality);
+	ClassDB::bind_method(D_METHOD("streaming_set_upload_budget_mb", "megabytes"), &RenderingServer::streaming_set_upload_budget_mb);
+	ClassDB::bind_method(D_METHOD("streaming_get_upload_budget_mb"), &RenderingServer::streaming_get_upload_budget_mb);
+	ClassDB::bind_method(D_METHOD("streaming_set_free_budget_ms", "milliseconds"), &RenderingServer::streaming_set_free_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_get_free_budget_ms"), &RenderingServer::streaming_get_free_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_set_attach_budget_ms", "milliseconds"), &RenderingServer::streaming_set_attach_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_get_attach_budget_ms"), &RenderingServer::streaming_get_attach_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_get_stats"), &RenderingServer::streaming_get_stats);
 	ClassDB::bind_method(D_METHOD("is_dlss_frame_generation_supported"), &RenderingServer::is_dlss_frame_generation_supported);
 	ClassDB::bind_method(D_METHOD("is_dlss_ray_reconstruction_supported"), &RenderingServer::is_dlss_ray_reconstruction_supported);
 	ClassDB::bind_method(D_METHOD("get_dlss_frame_generation_statistics"), &RenderingServer::get_dlss_frame_generation_statistics);
@@ -3025,6 +3036,12 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_DLSS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_RELAXED);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_STRICT);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_CUSTOM);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_DLAA);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
@@ -3218,6 +3235,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_diffusion_filter", "env", "enable", "strength", "black"), &RenderingServer::environment_set_diffusion_filter);
 	ClassDB::bind_method(D_METHOD("environment_set_light_shafts", "env", "enable", "intensity", "threshold", "decay", "tint"), &RenderingServer::environment_set_light_shafts);
 	ClassDB::bind_method(D_METHOD("environment_set_light_shafts_quality", "quality"), &RenderingServer::environment_set_light_shafts_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere", "env", "enable", "planet_radius", "atmosphere_height", "ground_altitude", "ground_albedo", "intensity", "sun_disc_intensity"), &RenderingServer::environment_set_atmosphere);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
+	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom", "env", "slope", "toe", "shoulder", "black_clip", "white_clip"), &RenderingServer::environment_set_tonemap_custom);
@@ -3310,6 +3332,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_75_PERCENT);
@@ -3876,6 +3903,47 @@ RenderingServer::RenderingServer() {
 	//ERR_FAIL_COND(singleton);
 
 	singleton = this;
+	streaming_budget = memnew(RenderingStreamingBudget);
+}
+
+bool RenderingServer::streaming_is_supported() const {
+	return streaming_budget->is_supported();
+}
+
+void RenderingServer::streaming_set_quality(RSE::StreamingQuality p_quality) {
+	streaming_budget->set_quality(p_quality);
+}
+
+RSE::StreamingQuality RenderingServer::streaming_get_quality() const {
+	return streaming_budget->get_quality();
+}
+
+void RenderingServer::streaming_set_upload_budget_mb(float p_megabytes) {
+	streaming_budget->set_upload_budget_mb(p_megabytes);
+}
+
+float RenderingServer::streaming_get_upload_budget_mb() const {
+	return streaming_budget->get_upload_budget_mb();
+}
+
+void RenderingServer::streaming_set_free_budget_ms(float p_milliseconds) {
+	streaming_budget->set_free_budget_ms(p_milliseconds);
+}
+
+float RenderingServer::streaming_get_free_budget_ms() const {
+	return streaming_budget->get_free_budget_ms();
+}
+
+void RenderingServer::streaming_set_attach_budget_ms(float p_milliseconds) {
+	streaming_budget->set_attach_budget_ms(p_milliseconds);
+}
+
+float RenderingServer::streaming_get_attach_budget_ms() const {
+	return streaming_budget->get_attach_budget_ms();
+}
+
+Dictionary RenderingServer::streaming_get_stats() const {
+	return streaming_budget->get_stats();
 }
 
 TypedArray<StringName> RenderingServer::_global_shader_parameter_get_list() const {
@@ -3889,6 +3957,26 @@ TypedArray<StringName> RenderingServer::_global_shader_parameter_get_list() cons
 }
 
 void RenderingServer::init() {
+	// Streaming budgets (RenderingStreamingBudget). Off by default, so a project opts in like it does for DLSS.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/streaming/quality", PROPERTY_HINT_ENUM, "Off,Relaxed,Balanced,Strict,Custom"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/upload_budget_mb", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:MB"), 12.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/free_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/section_attach_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
+#ifdef RD_ENABLED
+	// The display server creates the rendering device before this server exists, so ask it now.
+	streaming_budget->set_supported(RenderingDevice::get_singleton() && RenderingDevice::get_singleton()->supports_streaming_pacing());
+#endif
+	{
+		const int quality = GLOBAL_GET("rendering/streaming/quality");
+		if (quality == RSE::STREAMING_QUALITY_CUSTOM) {
+			streaming_budget->set_upload_budget_mb(GLOBAL_GET("rendering/streaming/upload_budget_mb"));
+			streaming_budget->set_free_budget_ms(GLOBAL_GET("rendering/streaming/free_budget_ms"));
+			streaming_budget->set_attach_budget_ms(GLOBAL_GET("rendering/streaming/section_attach_budget_ms"));
+		} else {
+			streaming_budget->set_quality(RSE::StreamingQuality(CLAMP(quality, 0, int(RSE::STREAMING_QUALITY_STRICT))));
+		}
+	}
+
 	// These are overrides, even if they are false Godot will still
 	// import the texture formats that the host platform needs.
 	// See `const bool can_s3tc_bptc` in the resource importer.
@@ -3983,6 +4071,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssil/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.
 	GLOBAL_DEF_BASIC("rendering/viewport/hdr_2d", false);
@@ -4092,5 +4181,6 @@ void RenderingServer::init() {
 }
 
 RenderingServer::~RenderingServer() {
+	memdelete(streaming_budget);
 	singleton = nullptr;
 }

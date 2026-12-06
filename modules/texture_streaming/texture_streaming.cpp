@@ -108,7 +108,18 @@ uint64_t TextureStreaming::get_memory_budget_bytes_used() {
 	return texture_streaming_total_memory.load(std::memory_order_relaxed);
 }
 
+bool TextureStreaming::is_supported() const {
+	return RD::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() != "gl_compatibility";
+}
+
+bool TextureStreaming::is_enabled() const {
+	return feedback_buffer_thread.is_started();
+}
+
 void TextureStreaming::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("is_supported"), &TextureStreaming::is_supported);
+	ClassDB::bind_method(D_METHOD("is_enabled"), &TextureStreaming::is_enabled);
+
 	ClassDB::bind_method(D_METHOD("get_min_lod_override"), &TextureStreaming::get_min_lod_override);
 	ClassDB::bind_method(D_METHOD("set_min_lod_override", "min_lod"), &TextureStreaming::set_min_lod_override);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "min_lod_override", PROPERTY_HINT_RANGE, "-1,13,1"), "set_min_lod_override", "get_min_lod_override");

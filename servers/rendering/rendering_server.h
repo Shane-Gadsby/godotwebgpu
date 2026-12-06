@@ -62,11 +62,13 @@ struct MeshData;
 #endif
 
 class RenderingDevice;
+class RenderingStreamingBudget;
 
 class RenderingServer : public Object {
 	GDCLASS(RenderingServer, Object);
 
 	static RenderingServer *singleton;
+	RenderingStreamingBudget *streaming_budget = nullptr;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -722,6 +724,11 @@ public:
 	virtual void environment_set_light_shafts(RID p_env, bool p_enable, float p_intensity, float p_threshold, float p_decay, const Color &p_tint) = 0;
 	virtual void environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality p_quality) = 0;
 
+	virtual void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) = 0;
+	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
+	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
+	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;
+
 	virtual void environment_set_tonemap(RID p_env, RSE::EnvironmentToneMapper p_tone_mapper, float p_exposure, float p_white) = 0;
 	virtual void environment_set_tonemap_agx_contrast(RID p_env, float p_agx_contrast) = 0;
 	virtual void environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip) = 0;
@@ -1156,6 +1163,22 @@ public:
 	// True when the device has hardware ray tracing (ray queries) and the active renderer is Forward+, i.e. when
 	// viewport_set_raytracing_quality() can have an effect.
 	virtual bool is_raytracing_supported() const = 0;
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when an Environment's atmosphere can
+	// draw. When it returns false the sky and fog the Environment already has are used instead.
+	virtual bool is_atmosphere_supported() const = 0;
+
+	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
+	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
+	bool streaming_is_supported() const;
+	void streaming_set_quality(RSE::StreamingQuality p_quality);
+	RSE::StreamingQuality streaming_get_quality() const;
+	void streaming_set_upload_budget_mb(float p_megabytes);
+	float streaming_get_upload_budget_mb() const;
+	void streaming_set_free_budget_ms(float p_milliseconds);
+	float streaming_get_free_budget_ms() const;
+	void streaming_set_attach_budget_ms(float p_milliseconds);
+	float streaming_get_attach_budget_ms() const;
+	Dictionary streaming_get_stats() const;
 
 	virtual void set_print_gpu_profile(bool p_enable) = 0;
 
@@ -1251,6 +1274,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ParticlesCollisionHeightfieldResolution, RenderingSer
 VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
+VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
@@ -1297,6 +1321,7 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesGrainType, RenderingServer::CameraAtt
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesLUTInput, RenderingServer::CameraAttributesLUTInput);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::CameraAttributesMotionBlurQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

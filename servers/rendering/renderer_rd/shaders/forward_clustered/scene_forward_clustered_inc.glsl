@@ -364,6 +364,17 @@ struct ImplementationData {
 	float volumetric_fog_inv_length;
 	float volumetric_fog_detail_spread;
 	uint volumetric_fog_pad;
+
+	// The physically based atmosphere's aerial perspective (environment/atmosphere.cpp).
+	bool atmosphere_enabled;
+	float atmosphere_inv_length;
+	float atmosphere_depth_exponent;
+	float atmosphere_strength;
+
+	vec3 atmosphere_illumination;
+	float atmosphere_pad;
+
+	vec4 atmosphere_aerial_color; // rgb: a hue of luminance 1, a: how far the inscatter is mixed towards it.
 };
 
 layout(set = 1, binding = 1, std140) uniform ImplementationDataBlock {
@@ -504,6 +515,10 @@ layout(set = 1, binding = 32, std140) uniform VoxelGIs {
 voxel_gi_instances;
 
 layout(set = 1, binding = 33) uniform texture3D volumetric_fog_texture;
+
+#ifdef ATMOSPHERE_ENABLED
+layout(set = 1, binding = 39) uniform texture3D atmosphere_aerial_texture;
+#endif
 
 #ifdef USE_MULTIVIEW
 layout(set = 1, binding = 34) uniform texture2DArray ssil_buffer;
