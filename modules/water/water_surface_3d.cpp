@@ -30,8 +30,11 @@
 
 #include "water_surface_3d.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/3d/camera_3d.h"
+#include "scene/main/viewport.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -41,6 +44,8 @@
 Ref<Shader> WaterSurface3D::surface_shader;
 Ref<Shader> WaterSurface3D::fallback_shader;
 Ref<Shader> WaterSurface3D::surface_shader_no_fog;
+Ref<Shader> WaterSurface3D::underwater_shader;
+Ref<Shader> WaterSurface3D::underwater_add_shader;
 HashMap<uint64_t, Ref<ArrayMesh>> WaterSurface3D::mesh_cache;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -342,6 +347,7 @@ void WaterSurface3D::_update_state(float p_delta) {
 	if (params_dirty) {
 		_update_material_params();
 	}
+	_update_underwater();
 	if (gpu_ok) {
 		const double wrapped = Math::fmod(wave_time, (double)OceanSpectrum::LOOP_PERIOD);
 		PackedFloat32Array params;
@@ -357,6 +363,88 @@ void WaterSurface3D::_update_state(float p_delta) {
 		}
 		rs->call_on_render_thread(callable_mp_static(&_water_rt_update).bind(gpu, params));
 	}
+}
+
+static bool _underwater_setting_enabled() {
+	return GLOBAL_GET("rendering/water/underwater_effect");
+}
+
+bool WaterSurface3D::is_underwater_effect_supported() {
+	RS *rs = RS::get_singleton();
+	return rs && rs->is_water_supported();
+}
+
+bool WaterSurface3D::is_underwater_effect_active() const {
+	return underwater_quad && underwater_quad->is_visible();
+}
+
+bool WaterSurface3D::is_camera_underwater() const {
+	return camera_underwater;
+}
+
+float WaterSurface3D::get_camera_depth() const {
+	return camera_depth;
+}
+
+void WaterSurface3D::_update_underwater_params() {
+	const float wrapped = (float)Math::fmod(wave_time, (double)OceanSpectrum::LOOP_PERIOD);
+	Ref<ShaderMaterial> mats[2] = { underwater_material, underwater_add_material };
+	for (int i = 0; i < 2; i++) {
+		ShaderMaterial *m = mats[i].ptr();
+		m->set_shader_parameter("absorption", absorption);
+		m->set_shader_parameter("visibility", underwater_visibility);
+		m->set_shader_parameter("scatter_rate", scatter_rate);
+		m->set_shader_parameter("shallow_color", shallow_color);
+		m->set_shader_parameter("deep_color", deep_color);
+		m->set_shader_parameter("glow", ambient_glow);
+		m->set_shader_parameter("caustic_strength", caustics_strength);
+		m->set_shader_parameter("caustic_scale", caustics_scale);
+		m->set_shader_parameter("light_dir", caustics_light_direction.normalized());
+		m->set_shader_parameter("water_time", wrapped * caustics_speed);
+	}
+}
+
+void WaterSurface3D::_update_underwater() {
+	Viewport *vp = get_viewport();
+	Camera3D *cam = vp ? vp->get_camera_3d() : nullptr;
+	bool under = false;
+	float surface = 0.0f;
+	float depth = 0.0f;
+	Vector3 cp;
+	if (cam && is_visible_in_tree()) {
+		cp = cam->get_global_position();
+		surface = get_height_at(cp);
+		depth = surface - cp.y;
+		under = depth > 0.0f;
+	}
+	if (under != camera_underwater) {
+		camera_underwater = under;
+		emit_signal(SNAME("camera_submerged_changed"), under);
+	}
+	camera_depth = MAX(depth, 0.0f);
+
+	RS *rs = RS::get_singleton();
+	// Active a little before the camera is under: the near plane reaches into the water first.
+	const bool active = cam && underwater_effect && is_visible_in_tree() && rs->is_water_supported() && rs->water_is_enabled() && _underwater_setting_enabled() && depth > -0.5f;
+	if (!active) {
+		if (underwater_quad->is_visible()) {
+			underwater_quad->set_visible(false);
+		}
+		return;
+	}
+	if (!underwater_quad->is_visible()) {
+		underwater_quad->set_visible(true);
+	}
+	underwater_quad->set_global_position(cp);
+	const Vector3 normal = get_normal_at(cp);
+	_update_underwater_params();
+	// The CPU waves match the GPU's to a few percent of the wave height; a lens that close to the surface is under the
+	// mesh as often as the query says, so the plane is lifted by that much and the waterline favours the water.
+	const float plane_y = surface + 0.04f + 0.04f * wave_height;
+	underwater_material->set_shader_parameter("surf_y", plane_y);
+	underwater_material->set_shader_parameter("surf_n", normal);
+	underwater_add_material->set_shader_parameter("surf_y", plane_y);
+	underwater_add_material->set_shader_parameter("surf_n", normal);
 }
 
 void WaterSurface3D::_notification(int p_what) {
@@ -527,6 +615,56 @@ float WaterSurface3D::get_view_distance() const {
 	return view_distance;
 }
 
+void WaterSurface3D::set_underwater_effect(bool p_enabled) {
+	underwater_effect = p_enabled;
+}
+
+bool WaterSurface3D::get_underwater_effect() const {
+	return underwater_effect;
+}
+
+void WaterSurface3D::set_underwater_visibility(float p_scale) {
+	underwater_visibility = MAX(p_scale, 0.0f);
+}
+
+float WaterSurface3D::get_underwater_visibility() const {
+	return underwater_visibility;
+}
+
+void WaterSurface3D::set_caustics_strength(float p_strength) {
+	caustics_strength = MAX(p_strength, 0.0f);
+}
+
+float WaterSurface3D::get_caustics_strength() const {
+	return caustics_strength;
+}
+
+void WaterSurface3D::set_caustics_scale(float p_scale) {
+	caustics_scale = MAX(p_scale, 0.001f);
+}
+
+float WaterSurface3D::get_caustics_scale() const {
+	return caustics_scale;
+}
+
+void WaterSurface3D::set_caustics_speed(float p_speed) {
+	caustics_speed = p_speed;
+}
+
+float WaterSurface3D::get_caustics_speed() const {
+	return caustics_speed;
+}
+
+void WaterSurface3D::set_caustics_light_direction(const Vector3 &p_direction) {
+	if (p_direction.length_squared() > 1e-6f) {
+		caustics_light_direction = p_direction.normalized();
+	}
+}
+
+Vector3 WaterSurface3D::get_caustics_light_direction() const {
+	return caustics_light_direction;
+}
+
 void WaterSurface3D::set_wave_time(double p_seconds) {
 	wave_time = p_seconds;
 }
@@ -615,6 +753,8 @@ void WaterSurface3D::cleanup_statics() {
 	surface_shader.unref();
 	surface_shader_no_fog.unref();
 	fallback_shader.unref();
+	underwater_shader.unref();
+	underwater_add_shader.unref();
 	mesh_cache.clear();
 }
 
@@ -623,9 +763,13 @@ WaterSurface3D::WaterSurface3D() {
 		surface_shader.instantiate();
 		surface_shader->set_code(water_get_surface_shader_code());
 		surface_shader_no_fog.instantiate();
-		surface_shader_no_fog->set_code(String(water_get_surface_shader_code()).replace("cull_back;", "cull_back, fog_disabled;"));
+		surface_shader_no_fog->set_code(String(water_get_surface_shader_code()).replace("cull_disabled;", "cull_disabled, fog_disabled;"));
 		fallback_shader.instantiate();
 		fallback_shader->set_code(water_get_fallback_shader_code());
+		underwater_shader.instantiate();
+		underwater_shader->set_code(water_get_underwater_shader_code(false));
+		underwater_add_shader.instantiate();
+		underwater_add_shader->set_code(water_get_underwater_shader_code(true));
 	}
 	material.instantiate();
 	material->set_shader(surface_shader);
@@ -640,6 +784,26 @@ WaterSurface3D::WaterSurface3D() {
 	mesh_instance->set_ignore_occlusion_culling(true);
 	add_child(mesh_instance, false, INTERNAL_MODE_FRONT);
 	_show_fallback(true);
+
+	underwater_material.instantiate();
+	underwater_material->set_shader(underwater_shader);
+	underwater_material->set_render_priority(100);
+	underwater_add_material.instantiate();
+	underwater_add_material->set_shader(underwater_add_shader);
+	underwater_add_material->set_render_priority(101);
+	underwater_material->set_next_pass(underwater_add_material);
+	Ref<QuadMesh> quad;
+	quad.instantiate();
+	quad->set_size(Size2(2.0f, 2.0f));
+	quad->set_custom_aabb(AABB(Vector3(-1000.0f, -1000.0f, -1000.0f), Vector3(2000.0f, 2000.0f, 2000.0f)));
+	underwater_quad = memnew(MeshInstance3D);
+	underwater_quad->set_as_top_level(true);
+	underwater_quad->set_mesh(quad);
+	underwater_quad->set_material_override(underwater_material);
+	underwater_quad->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	underwater_quad->set_ignore_occlusion_culling(true);
+	underwater_quad->set_visible(false);
+	add_child(underwater_quad, false, INTERNAL_MODE_FRONT);
 }
 
 WaterSurface3D::~WaterSurface3D() {
@@ -712,6 +876,22 @@ void WaterSurface3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_water_level"), &WaterSurface3D::get_water_level);
 	ClassDB::bind_method(D_METHOD("is_simulation_active"), &WaterSurface3D::is_simulation_active);
 	ClassDB::bind_method(D_METHOD("get_query_accuracy"), &WaterSurface3D::get_query_accuracy);
+	ClassDB::bind_static_method("WaterSurface3D", D_METHOD("is_underwater_effect_supported"), &WaterSurface3D::is_underwater_effect_supported);
+	ClassDB::bind_method(D_METHOD("is_underwater_effect_active"), &WaterSurface3D::is_underwater_effect_active);
+	ClassDB::bind_method(D_METHOD("is_camera_underwater"), &WaterSurface3D::is_camera_underwater);
+	ClassDB::bind_method(D_METHOD("get_camera_depth"), &WaterSurface3D::get_camera_depth);
+	ClassDB::bind_method(D_METHOD("set_underwater_effect", "enabled"), &WaterSurface3D::set_underwater_effect);
+	ClassDB::bind_method(D_METHOD("get_underwater_effect"), &WaterSurface3D::get_underwater_effect);
+	ClassDB::bind_method(D_METHOD("set_underwater_visibility", "scale"), &WaterSurface3D::set_underwater_visibility);
+	ClassDB::bind_method(D_METHOD("get_underwater_visibility"), &WaterSurface3D::get_underwater_visibility);
+	ClassDB::bind_method(D_METHOD("set_caustics_strength", "strength"), &WaterSurface3D::set_caustics_strength);
+	ClassDB::bind_method(D_METHOD("get_caustics_strength"), &WaterSurface3D::get_caustics_strength);
+	ClassDB::bind_method(D_METHOD("set_caustics_scale", "scale"), &WaterSurface3D::set_caustics_scale);
+	ClassDB::bind_method(D_METHOD("get_caustics_scale"), &WaterSurface3D::get_caustics_scale);
+	ClassDB::bind_method(D_METHOD("set_caustics_speed", "speed"), &WaterSurface3D::set_caustics_speed);
+	ClassDB::bind_method(D_METHOD("get_caustics_speed"), &WaterSurface3D::get_caustics_speed);
+	ClassDB::bind_method(D_METHOD("set_caustics_light_direction", "direction"), &WaterSurface3D::set_caustics_light_direction);
+	ClassDB::bind_method(D_METHOD("get_caustics_light_direction"), &WaterSurface3D::get_caustics_light_direction);
 	ClassDB::bind_method(D_METHOD("get_displacement_texture"), &WaterSurface3D::get_displacement_texture);
 	ClassDB::bind_method(D_METHOD("get_normal_texture"), &WaterSurface3D::get_normal_texture);
 
@@ -747,12 +927,22 @@ void WaterSurface3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_foam", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_shore_foam", "get_shore_foam");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_foam_distance", PROPERTY_HINT_RANGE, "0.1,20,0.1,or_greater,suffix:m"), "set_shore_foam_distance", "get_shore_foam_distance");
 
+	ADD_GROUP("Underwater", "");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "underwater_effect"), "set_underwater_effect", "get_underwater_effect");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "underwater_visibility", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater"), "set_underwater_visibility", "get_underwater_visibility");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "caustics_strength", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_caustics_strength", "get_caustics_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "caustics_scale", PROPERTY_HINT_RANGE, "0.02,4,0.01,or_greater"), "set_caustics_scale", "get_caustics_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "caustics_speed", PROPERTY_HINT_RANGE, "0,8,0.01,or_greater"), "set_caustics_speed", "get_caustics_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "caustics_light_direction"), "set_caustics_light_direction", "get_caustics_light_direction");
+
 	ADD_GROUP("Mesh", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "view_distance", PROPERTY_HINT_RANGE, "500,100000,1,or_greater,suffix:m"), "set_view_distance", "get_view_distance");
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "wave_time", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_wave_time", "get_wave_time");
 
 	ADD_PROPERTY_DEFAULT("sea_state", SEA_STATE_CHOPPY);
+
+	ADD_SIGNAL(MethodInfo("camera_submerged_changed", PropertyInfo(Variant::BOOL, "submerged")));
 
 	BIND_ENUM_CONSTANT(SEA_STATE_CALM);
 	BIND_ENUM_CONSTANT(SEA_STATE_CHOPPY);

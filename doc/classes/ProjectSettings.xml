@@ -3917,6 +3917,9 @@
 		<member name="rendering/water/quality" type="int" setter="" getter="" default="1">
 			The quality of the simulated ocean of a [WaterSurface3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.WaterQuality]. Change it at run time with [method RenderingServer.water_set_quality].
 		</member>
+		<member name="rendering/water/underwater_effect" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a [WaterSurface3D] draws fog, absorption and caustics when the camera is under the surface, where [method WaterSurface3D.is_underwater_effect_supported]. Each node can also switch it off with [member WaterSurface3D.underwater_effect].
+		</member>
 		<member name="threading/worker_pool/low_priority_thread_ratio" type="float" setter="" getter="" default="0.3">
 			The ratio of [WorkerThreadPool]'s threads that will be reserved for low-priority tasks. For example, if 10 threads are available and this value is set to [code]0.3[/code], 3 of the worker threads will be reserved for low-priority tasks. The actual value won't exceed the number of CPU cores minus one, and if possible, at least one worker thread will be dedicated to low-priority tasks.
 		</member>

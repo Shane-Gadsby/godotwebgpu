@@ -38,8 +38,8 @@
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
 #include "servers/rendering/rendering_device.h"
-#include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/rendering_low_latency.h"
+#include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/rendering_streaming_budget.h"
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/shader_warnings.h"
@@ -4059,6 +4059,7 @@ void RenderingServer::init() {
 
 	// Streaming budgets (RenderingStreamingBudget). Off by default, so a project opts in like it does for DLSS.
 	GLOBAL_DEF("rendering/water/enabled", true);
+	GLOBAL_DEF("rendering/water/underwater_effect", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/water/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
 	water_enabled = GLOBAL_GET("rendering/water/enabled");
 	water_quality = RSE::WaterQuality(CLAMP(int(GLOBAL_GET("rendering/water/quality")), 0, int(RSE::WATER_QUALITY_ULTRA)));

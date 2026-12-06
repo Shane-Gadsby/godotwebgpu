@@ -4804,6 +4804,164 @@ with `GODOT_LOW_LATENCY_FIXED_DELAY_US` first: if the blocked time does not shri
 `rendering_server{,_enums}.{h,cpp}`; `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}`, `dlss_vulkan.{h,cpp}`; docs
 in `RenderingServer.xml`, `ProjectSettings.xml`.
 
+### 2.85 Buoyancy, ships and swimming on the water module `PHASE 1 DONE 2026-12-07 (native; Box3D, Jolt and GodotPhysics3D)` *(AAA list follow-up to 2.79, board task 128, tag `aaa`)*
+
+2.79 gave the sea a height query and nothing that uses it: a boat in the racing game would have to do its own sums. This
+is the general answer, not one game's: a node that floats a `RigidBody3D`, a propeller and rudder, a swimmer, and what
+the camera sees under the surface. Every force goes through the generic physics API (`apply_central_force`,
+`apply_torque`, the body's own mass, inertia and centre of mass), so the same scene behaves the same on all three
+engines; the engines' own buoyancy is not used (Jolt has one in its C++ API, the server interface does not expose it,
+and Box3D and GodotPhysics3D have none).
+
+**Where it lives.** `modules/water/`, next to `WaterSurface3D`. The physics nodes sit behind `PHYSICS_3D_DISABLED`; the
+swimmer and the underwater pass do not need physics. Nothing under `servers/rendering/` changed but one project setting,
+so no shader toolchain file changed and the bake key (`webgpu_tests/bake_key`) is untouched; no ShaderRD bit was needed
+(the underwater pass is a spatial shader of the module, not a renderer variant, so `1<<17` stays free).
+
+**The API.**
+
+- `Buoyancy3D` (Node3D, child of a `RigidBody3D`). `mode` is `MODE_HULL` or `MODE_VOLUME`; `body_path`, `water_path` (empty
+  is the first `WaterSurface3D` in the scene; a path that names nothing is the flat plane), `fallback_water_level`,
+  `fluid_density` (1025), `gravity` (0 is the project's), `buoyancy_scale`, `water_velocity` (a current), `keep_awake`,
+  `enabled`. Hull: `hull_mesh`, `viscous_drag`, `pressure_drag_linear/quadratic`, `suction_drag_linear/quadratic`,
+  `pressure_falloff`, `suction_falloff`, `reference_speed`, `reference_length`, `slam_strength`, `slam_time`. Volume:
+  `volume_size`, `volume_resolution`, `sample_points`, `sample_volume`, `sample_height`, `linear_drag`, `quadratic_drag`.
+  Queries: `is_supported()`, `get_water_height_at()`, `is_in_water()`, `get_submerged_volume()`,
+  `get_submerged_fraction()`, `get_total_volume()`, `get_buoyancy_force()`, `get_drag_force()`,
+  `get_hull_triangle_count()`, `get_update_time_usec()`, `get_average_update_time_usec()`, `rebuild()`.
+- `ShipPropulsion3D` (Node3D at the propeller, child of the same body). `throttle`, `rudder` (-1..1; positive turns to
+  starboard), `max_thrust`, `reverse_ratio`, `free_speed`, `engine_response`, `propeller_diameter`, `rudder_offset`,
+  `rudder_area`, `rudder_max_angle`, `rudder_rate`, `rudder_aspect`, `rudder_stall_angle`, `prop_wash`; queries
+  `get_speed()`, `get_forward_speed()`, `get_yaw_rate()`, `get_thrust()`, `get_engine_state()`, `get_rudder_angle()`,
+  `get_propeller_submersion()`.
+- `Swimmer3D` (Node3D at a character's feet). `get_state()` (`STATE_DRY/WADING/SWIMMING/SUBMERGED`), `is_in_water()`,
+  `is_head_underwater()`, `get_surface_height()`, `get_surface_normal()`, `get_submerged_depth()`,
+  `get_submersion_ratio()`, `get_eye_depth()`, `get_wade_speed_scale()`, `compute_swim_velocity(velocity, wish, delta)`,
+  signal `state_changed`. The class reference has a full `CharacterBody3D` movement example.
+- `WaterSurface3D` gained `underwater_effect`, `underwater_visibility`, `caustics_strength/scale/speed/light_direction`,
+  `WaterSurface3D.is_underwater_effect_supported()` (static), `is_underwater_effect_active()`, `is_camera_underwater()`,
+  `get_camera_depth()` and the signal `camera_submerged_changed`; project setting `rendering/water/underwater_effect`.
+
+**The hull model** (Kerner's boat model for Just Cause 3, in `Buoyancy3D::_tick_hull`). The simulation hull is any closed
+low polygon mesh; it is welded, and its winding is judged from the signed volume it encloses (Godot's clockwise front
+faces arrive inside out for a cross product, so a plain `BoxMesh` works either way round). Each tick the vertices are
+moved to world space, the water height is asked once per welded vertex, and every triangle is cut at the waterline (the
+depth is linear over a triangle, so an edge crossing it is cut where it is zero). On every wet piece:
+
+- **Hydrostatic pressure**: `F = -n * rho * g * mean_depth * area`, applied at the pressure centre of the piece, each
+  corner weighted by `(S + d) / 4S` with `S` the sum of the three depths (exact for a linear depth, where the centroid
+  is not). That is buoyancy, and a heeled hull's righting moment comes with it. For a closed hull in still water the
+  force is exactly `rho g V`.
+- **Skin friction**: `-0.5 rho Cf A |v_t| v_t` along the face, `Cf` the ITTC 1957 line at the Reynolds number of the
+  hull's length.
+- **Pressure and suction drag**: faces moving into the water take `q_ref (c1 s + c2 s^2) A cos^f` against their normal,
+  faces moving away from it the suction on the other side, `s` the speed over `reference_speed`, `q_ref` the dynamic
+  pressure at that speed. The coefficients are therefore dimensionless.
+- **Slamming**: a face that went from dry to wet this tick, moving into the water, loses `slam_strength` times its share
+  of the body's momentum along its normal, scaled by how fast it went under (`slam_time`); bounded by the momentum the body
+  has, so it cannot reverse a motion.
+- Before applying, drag is limited so it can take a body's linear and angular velocity to zero in one tick but never
+  past it (an explicit step with a stiff drag would otherwise ring); the engine's inverse inertia tensor does the
+  angular half.
+
+Volume mode puts the body's volume on a grid of cells (`volume_size`, `volume_resolution` or your own
+`sample_points`), floats each with `clamp(0.5 + (h - y) / cell_height, 0, 1)` of its volume, the cell height being
+the vertical extent of the cell whichever way it is turned, and damps each cell's motion by its submerged share. It
+is exact for an upright box in flat water and costs about a tenth of a hull.
+
+**The propeller and rudder** (`ShipPropulsion3D`). Thrust `T = Tmax (n^2 - n v / v_free)`, `n` the engine's setting after
+its lag, `v` the speed along the shaft: an advance-ratio curve that falls to zero at `v_free * n`, times how much of the
+propeller disc is under the water, reverse at `reverse_ratio`. The rudder is a flat foil at `rudder_offset`: lift
+`2 pi AR / (AR + 2) * alpha` to the stall angle and a stalled fall after it, drag `0.02 + CL^2 / (pi AR 0.8)`, the
+water that reaches it being the ship's own motion plus the propeller's wash from momentum theory
+(`sqrt(T / 2 rho A_disc) * prop_wash`), so a boat turns with the engine running at a standstill and a drifting boat
+with the engine off barely turns. The angle of attack wraps at half a turn because a flat plate is symmetric, so
+reversing steers backwards without a special case.
+
+**The underwater pass** (native Vulkan Forward+ only; `WaterSurface3D`). The surface is now drawn from both sides
+(`cull_disabled`): from below it is a window onto what is above, squeezed into the cone where light can leave the water
+(Snell, 1.33), a mirror of the water beyond it (total internal reflection), with a Schlick fresnel between. A screen
+filling quad follows the camera while it is at or under the surface and draws two passes with `next_pass`: a multiply
+pass that takes the absorption out of everything seen through the water and lights the sea floor with caustics, and an
+add pass that puts back the light the water scatters (tinted by the depth of the camera). Both rebuild each pixel's ray
+and the flat plane of the surface under the camera from uniforms, work out how much of the ray is under it (to the
+depth buffer or to where it leaves the water), and leave pixels whose near plane point is in air alone, which is what
+puts the waterline across the screen when the lens is half in. Caustics are a procedural ridged pattern projected along
+`caustics_light_direction`, faded with depth and by the angle of the floor to the light (the normal comes from the
+screen derivatives of the depth). Off, or where `is_underwater_effect_supported()` is false, the quad is hidden and the
+water is simply culled from below as before; `is_camera_underwater()` and `camera_submerged_changed` still work for a
+game's own fog and audio.
+
+**The switches.** `Buoyancy3D.enabled`; `WaterSurface3D.underwater_effect`; `rendering/water/underwater_effect`;
+`RenderingServer.water_set_enabled()` (the existing switch: off, no underwater pass); `WaterSurface3D.is_underwater_effect_supported()`.
+The physics nodes have no renderer dependence and nothing to fall back from: with no `WaterSurface3D` they float on a
+flat plane.
+
+**Checks** (`webgpu_tests/buoyancy/run.sh [binary]`, headless, Box3D, Jolt and GodotPhysics3D, 28 checks each; the
+dev build 15 minutes, the optimised editor 3):
+
+| Check | Result (all three engines) |
+| --- | --- |
+| A box floats at `height * density / 1025` (200, 500, 800 kg/m3), hull and volume mode, water node and flat plane | worst error 0.04% of the height on Box3D (hull mode at 800 kg/m3), 0.02% on Jolt and GodotPhysics3D |
+| A 6 m hull heeled 30 degrees on a flat sea | passes through upright, last 10 s within 0.26 deg (Box3D), 0.05 deg (Jolt, GodotPhysics3D) |
+| The same hull level on a flat sea | pitch std 0.000 deg, heave std 0.0013 m (Box3D), 0.0005 m (others) |
+| A 12 m hull on a choppy sea (12 triangles) | pitch std 3.9 deg (Box3D), 4.4 deg (others), roll std 7.9 / 8.6 deg, heave std 0.71 / 0.73 m |
+| Full throttle, 4000 N, a 4.8 tonne box hull | 2.155 m/s steady, no change over 5 s, the same on all three engines |
+| Rudder 0.6 to starboard, then to port | yaw rate -11.4 and +11.3 deg/s (Box3D), -11.4 and +11.2 (others); straight with no rudder |
+| A swimmer from 4 m down | floats with the waterline at `float_height` (feet at -1.350 m), swims at 2.975 m/s, dives to its head under, surfaces again to -1.357 m |
+| `Swimmer3D` state by depth, submersion ratio, the surface height and normal against the water node | exact |
+
+**Each check can fail** (`MUTATE=1 run.sh`, a property break per check; and three breaks of the code, below). The
+swimmer check caught a real defect during the work: the first `compute_swim_velocity()` pulled the velocity toward the
+wish with `move_toward` before adding the buoyancy, so with no input the pull to zero beat the buoyancy and the
+character never surfaced (it rose 0.5 m in 12 s); four checks failed, the fix moved the buoyancy to the no-input branch.
+Three breaks of the code, each rebuilt and run on Box3D (`webgpu_tests/buoyancy/run.sh` runs the property versions):
+taking out the hull winding flip fails the six hull Archimedes checks (the body sinks 114 to 139 m, the pressure points
+inwards); reversing the sign of the rudder's lift fails `rudder_starboard_turns_right` and `rudder_port_turns_left`
+(+12.4 and -12.8 deg/s: it turns the wrong way); reversing the surface spring of the swimmer fails the three checks
+that need it to float (feet at -1.649 m, not -1.350 m).
+
+**CPU cost.** One tick of one `Buoyancy3D` on a choppy sea (`perf.gd`, an optimised editor build, `speed_trace`, not `dev_build`;
+a dev build is 50 to 100 times slower on the water query, trap 2.85-g): a `get_height_at()` is **about 20 us**, and a tick
+is that times the points it asks about, plus 0.15 ms once a frame for the water node to move its 4000 modes to the new
+time (charged to whichever node asks first). The hull asks once per welded vertex up to 8, and on a grid beyond that
+(`height_sample_spacing` 1.5 m, at most `max_height_samples` 36 points, widened for a big hull, then interpolated):
+a 12 m hull of 12 triangles **0.17 ms**, a 2 m sphere hull of 24 to 768 triangles **0.19 to 0.23 ms** (the grid is 9
+points whatever the triangle count), a 40 m hull of 672 triangles **0.65 ms** (7.3 ms when every one of its 340 vertices
+is asked, `height_sample_spacing` 0). Volume mode: 8 to 512 cells **0.08 to 0.17 ms** (the same grid; 0.17 to 10.7 ms
+without it). The arithmetic of the clipping and the forces is the small part: a 672 triangle hull with a flat sea (no
+queries) is a few tens of microseconds. So a hero ship under a millisecond, a dozen pieces of debris about 1 ms between
+them; the cost of the waves is the query, and `get_heights_at()` would not change that. The water node's CPU
+query itself got a quarter cheaper with this work: the fixed point iterations that undo the sideways push of the crests
+no longer sum the height, which they never use (`OceanSpectrum::_evaluate()`, results identical).
+
+**Evidence.** Hand-off videos (board): a boat on choppy waves, the same boat in a turn, debris dropped into the sea, and the
+camera diving through the surface to the sea floor and up to the waterline; `webgpu_tests/buoyancy/demo.sh` renders
+them on a hidden Xvfb with the engine's own movie writer, and `FRAMES=n demo.sh` writes stills.
+
+**Not done in phase 1, and why.**
+
+- **The wave's own velocity.** The water is still, apart from `water_velocity`; the orbital velocity of the waves and
+  breaking-wave impulses are not in the drag, so a boat in a storm is pushed by the surface's slope but not carried by it.
+- **Wakes, spray and bow waves** from a hull: the cascades are read-only to the scene (see 2.79).
+- **Water inside a hull, flooding, compartments.** A hull is a closed shell with no inside.
+- **Submerged-only buoyancy for concave hulls above the surface**: a hull that curls over and dips a second part of
+  itself under a crest is cut correctly triangle by triangle, but a trapped air pocket is not modelled.
+- **The query cost** is the whole cost (about 20 us a point). A hull asks on a grid, not at every vertex, so very
+  short waves are averaged out of the forces; a batched, SIMD or GPU-readback query would cut it further.
+- **The underwater pass follows one camera**, the active camera of the node's viewport, and uses the flat plane of the
+  water under it, lifted by `0.04 + 0.04 * wave_height` metres so a lens at the waterline favours the water. Waves
+  taller than a few metres smear the waterline a little. No god rays, no underwater particulate, no depth-dependent
+  fog colour from the environment, and nothing seen from above the surface gets caustics.
+- **The wiki** has no page for the water module yet (`WaterSurface3D`, 2.79, either).
+
+**Files.** `modules/water/buoyancy_3d.{h,cpp}`, `ship_propulsion_3d.{h,cpp}`, `swimmer_3d.{h,cpp}`,
+`buoyancy_common.{h,cpp}` (finding the water, the centre of mass for any engine), `water_surface_3d.{h,cpp}`,
+`water_shaders.{h,cpp}` (the double sided surface and the underwater passes), `register_types.cpp`, `config.py`;
+`servers/rendering/rendering_server.cpp` (`rendering/water/underwater_effect`); docs in `modules/water/doc_classes/`
+(`Buoyancy3D`, `ShipPropulsion3D`, `Swimmer3D` and the new members of `WaterSurface3D`) and `ProjectSettings.xml`; tests
+and demo in `webgpu_tests/buoyancy/`.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -5871,6 +6029,32 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.79-f: bake the random numbers into the mode, not into a stream.** The first spectrum drew its noise from a
   seeded generator laid out over the grid, so changing the quality changed every wave. A hash of (seed, cascade,
   lattice index) gives the same phase at any grid size; gameplay's buoyancy no longer depends on the graphics menu.
+
+- **Trap 2.85-a: two passes of one material draw in no promised order.** The underwater pass is a multiply pass and an add
+  pass (`next_pass`), both with `depth_test_disabled` and the quad at the camera, so they sort at the same distance. With
+  the same `render_priority` the add pass ran first and its scattered light was multiplied by a transmittance near zero:
+  the horizon was black, not teal. Give the later pass the higher priority (100, 101).
+- **Trap 2.85-b: `return` is not allowed in a `fragment()`.** The shader compiler says so only at run time, and the dummy
+  renderer of a headless run prints it too (`SHADER ERROR: Using 'return' in the 'fragment' processor function`), so
+  every headless test of the water module shows it when the surface shader is wrong. Use `if/else`.
+- **Trap 2.85-c: the waterline is where the CPU and the GPU disagree.** `get_height_at()` matches the waves on screen to a
+  few percent of the wave height; a lens within that of the surface is under the mesh as often as the query says it is
+  over it, and then rays that go down through the water reached the sea floor with no water drawn and no fog. The pass
+  lifts its plane by `0.04 + 0.04 * wave_height` m, so the doubtful band counts as water.
+- **Trap 2.85-d: Box3D rings where Jolt and GodotPhysics3D settle.** A light body (200 kg/m3) bobbing in and out of the
+  water with `linear_drag` 0 grew its amplitude on Box3D (0.35 to 0.65 m in 10 s) and decayed on the other two: the same
+  explicit force, a different integrator (Box3D's substeps feed energy into the spring). The drag is the only damping in
+  volume mode, so it defaults to 3 per second; at 1 the box was still hopping after 25 s on Box3D (range 0.28 m, down
+  from 0.31 m) and the Archimedes check read 0.98% off, a mean over a bounce; Jolt had settled to 0.02 m.
+- **Trap 2.85-e: sampling the drop of a bobbing body once a second shows a slow wave that is not there.** A 1 Hz buoyancy
+  spring read at 60 ticks aliased into a 12 second "period" and a decay that looked ten times too slow. Take the range
+  over a window (`max - min` every 120 ticks), never single samples.
+- **Trap 2.85-f: `root.add_child()` in a `SceneTree` script's `_initialize()` does not put the node in the tree yet.**
+  `get_global_transform()` on it is an error and returns identity; `get_total_volume()` of a hull in a body built there
+  used it. Use the local transform when `is_inside_tree()` is false.
+- **Trap 2.85-g: a dev build is 50 to 100 times slower than a release one on the water queries.** One `get_height_at()` is
+  about 100 us at `-O0` against 2.5 us optimised, so a 100 vertex hull costs 10 ms in the editor's dev build and the
+  numbers of `webgpu_tests/buoyancy/perf.gd` mean nothing from it; time hulls in an optimised build.
 
 120. **Two engine builds running one project deleted each other's shader caches** (2026-12-07, board task 123).
   `ShaderRD::initialize()` removed every cache group directory the running build would never ask for, so two worker

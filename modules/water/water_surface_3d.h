@@ -96,6 +96,14 @@ private:
 	float reflection_strength = 1.0f;
 	float view_distance = 12000.0f;
 
+	// Under the surface: fog and absorption on everything the camera sees through water, and caustics on what lies below.
+	bool underwater_effect = true;
+	float underwater_visibility = 1.0f;
+	float caustics_strength = 0.8f;
+	float caustics_scale = 0.4f;
+	float caustics_speed = 1.0f;
+	Vector3 caustics_light_direction = Vector3(0.35f, -1.0f, 0.25f);
+
 	// State.
 	OceanSpectrum spectrum;
 	bool spectrum_dirty = true;
@@ -108,6 +116,14 @@ private:
 	Ref<ShaderMaterial> fallback_material;
 	Ref<Texture2DArrayRD> displacement_texture;
 	Ref<Texture2DArrayRD> normal_texture;
+
+	// The underwater pass: a screen filling quad drawn after the surface, twice (a multiply pass for the absorption and
+	// the caustics, an add pass for the light the water scatters), only while the camera is at or under the surface.
+	MeshInstance3D *underwater_quad = nullptr;
+	Ref<ShaderMaterial> underwater_material;
+	Ref<ShaderMaterial> underwater_add_material;
+	bool camera_underwater = false;
+	float camera_depth = 0.0f;
 
 	Ref<WaterGPUHandle> gpu;
 	int gpu_quality = -1;
@@ -126,6 +142,8 @@ private:
 	static Ref<Shader> surface_shader;
 	static Ref<Shader> fallback_shader;
 	static Ref<Shader> surface_shader_no_fog;
+	static Ref<Shader> underwater_shader;
+	static Ref<Shader> underwater_add_shader;
 	static HashMap<uint64_t, Ref<ArrayMesh>> mesh_cache;
 	static Ref<ArrayMesh> _build_mesh(const QualityLevel &p_level, float p_view_distance);
 
@@ -136,6 +154,8 @@ private:
 	void _update_material_params();
 	void _update_transform();
 	void _show_fallback(bool p_fallback);
+	void _update_underwater();
+	void _update_underwater_params();
 	void _set_custom();
 	OceanSettings _make_settings(int p_resolution, int p_cascades) const;
 
@@ -198,6 +218,19 @@ public:
 	void set_view_distance(float p_meters);
 	float get_view_distance() const;
 
+	void set_underwater_effect(bool p_enabled);
+	bool get_underwater_effect() const;
+	void set_underwater_visibility(float p_scale);
+	float get_underwater_visibility() const;
+	void set_caustics_strength(float p_strength);
+	float get_caustics_strength() const;
+	void set_caustics_scale(float p_scale);
+	float get_caustics_scale() const;
+	void set_caustics_speed(float p_speed);
+	float get_caustics_speed() const;
+	void set_caustics_light_direction(const Vector3 &p_direction);
+	Vector3 get_caustics_light_direction() const;
+
 	void set_wave_time(double p_seconds);
 	double get_wave_time() const;
 
@@ -212,6 +245,10 @@ public:
 	Ref<Texture2DArrayRD> get_displacement_texture() const;
 	Ref<Texture2DArrayRD> get_normal_texture() const;
 	float get_query_accuracy();
+	static bool is_underwater_effect_supported();
+	bool is_underwater_effect_active() const;
+	bool is_camera_underwater() const;
+	float get_camera_depth() const;
 
 	static void cleanup_statics();
 

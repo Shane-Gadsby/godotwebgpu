@@ -30,6 +30,9 @@
 
 #include "register_types.h"
 
+#include "buoyancy_3d.h"
+#include "ship_propulsion_3d.h"
+#include "swimmer_3d.h"
 #include "water_surface_3d.h"
 
 #include "core/object/class_db.h"
@@ -37,6 +40,11 @@
 void initialize_water_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(WaterSurface3D);
+		GDREGISTER_CLASS(Swimmer3D);
+#ifndef PHYSICS_3D_DISABLED
+		GDREGISTER_CLASS(Buoyancy3D);
+		GDREGISTER_CLASS(ShipPropulsion3D);
+#endif // PHYSICS_3D_DISABLED
 	}
 }
 

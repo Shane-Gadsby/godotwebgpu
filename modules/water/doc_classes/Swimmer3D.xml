@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Swimmer3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		What a character in the water needs to know, and a velocity step for swimming.
+	</brief_description>
+	<description>
+		Put it under a [CharacterBody3D] with its origin at the character's feet. It reads the water through the height queries of a [WaterSurface3D] (or a flat plane when the scene has none), so it never touches the physics engine and behaves the same on all of them. It answers where the water is, how deep the character stands in it, whether its head is under, and in which of four [enum State]s it is, and it works out a velocity for swimming.
+		[codeblock]
+		extends CharacterBody3D
+
+		@onready var swimmer: Swimmer3D = $Swimmer3D
+
+		func _physics_process(delta):
+		    var input = Input.get_vector("left", "right", "forward", "back")
+		    var wish = (global_basis * Vector3(input.x, 0, input.y)).normalized()
+		    wish.y = Input.get_axis("dive", "surface")      # -1 dives, +1 climbs
+		    match swimmer.get_state():
+		        Swimmer3D.STATE_DRY:
+		            velocity.y -= 9.8 * delta
+		            velocity.x = wish.x * 6.0
+		            velocity.z = wish.z * 6.0
+		        Swimmer3D.STATE_WADING:
+		            velocity.y -= 9.8 * delta
+		            var slow = swimmer.get_wade_speed_scale()
+		            velocity.x = wish.x * 6.0 * slow
+		            velocity.z = wish.z * 6.0 * slow
+		        _:
+		            # Swimming at the surface, or under it: floats up on its own, dives on command.
+		            velocity = swimmer.compute_swim_velocity(velocity, wish, delta)
+		    move_and_slide()
+		[/codeblock]
+		At the surface the character floats with the waterline [member float_height] above its feet, held there by a critically damped spring, and swims at [member swim_speed]. Under the surface it moves in all three axes at [member dive_speed] and, with no input, drifts up at [member buoyancy_acceleration] until it breaks the surface. Wading, with the water at the knees, only slows the character.
+		The node updates its state each physics tick. [signal state_changed] fires when it changes, which is the place for splash sounds and a change of animation. [method WaterSurface3D.is_camera_underwater] and [signal WaterSurface3D.camera_submerged_changed] are the same question for the camera.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="compute_swim_velocity">
+			<return type="Vector3" />
+			<param index="0" name="velocity" type="Vector3" />
+			<param index="1" name="wish_direction" type="Vector3" />
+			<param index="2" name="delta" type="float" />
+			<description>
+				One step of swimming. Pass the character's [member CharacterBody3D.velocity], the input in world space (a length of one or less; its Y component dives or climbs) and the frame time, and assign the result back before [method CharacterBody3D.move_and_slide]. It returns [param velocity] unchanged while the character is dry or wading.
+			</description>
+		</method>
+		<method name="get_eye_depth">
+			<return type="float" />
+			<description>
+				How far the eyes are below the surface, in metres; negative when they are above it.
+			</description>
+		</method>
+		<method name="get_state" qualifiers="const">
+			<return type="int" enum="Swimmer3D.State" />
+			<description>
+				The state the character was in at the last update: see [enum State].
+			</description>
+		</method>
+		<method name="get_submerged_depth">
+			<return type="float" />
+			<description>
+				How much of the character's height is under water, in metres, from 0 to [member body_height].
+			</description>
+		</method>
+		<method name="get_submersion_ratio">
+			<return type="float" />
+			<description>
+				[method get_submerged_depth] over [member body_height], from 0 to 1.
+			</description>
+		</method>
+		<method name="get_surface_height">
+			<return type="float" />
+			<description>
+				The height of the water surface at the character, in world space.
+			</description>
+		</method>
+		<method name="get_surface_normal">
+			<return type="Vector3" />
+			<description>
+				The normal of the water surface at the character. It is straight up without a [WaterSurface3D].
+			</description>
+		</method>
+		<method name="get_wade_speed_scale">
+			<return type="float" />
+			<description>
+				A speed multiplier for wading, from 1 in the dry down to 0.5 as the water reaches swimming depth. It is 1 in every other state.
+			</description>
+		</method>
+		<method name="is_head_underwater" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] when the state is [constant STATE_SUBMERGED]: the eyes, [member eye_height] above the feet, are below the surface.
+			</description>
+		</method>
+		<method name="is_in_water" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] unless the state is [constant STATE_DRY].
+			</description>
+		</method>
+		<method name="update_state">
+			<return type="void" />
+			<description>
+				Recomputes the state now, emitting [signal state_changed] if it changed. This happens every physics tick on its own.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="acceleration" type="float" setter="set_acceleration" getter="get_acceleration" default="10.0">
+			How fast the swimmer reaches the speed it asks for, in metres per second squared.
+		</member>
+		<member name="body_height" type="float" setter="set_body_height" getter="get_body_height" default="1.8">
+			The height of the character, for the submersion ratio.
+		</member>
+		<member name="buoyancy_acceleration" type="float" setter="set_buoyancy_acceleration" getter="get_buoyancy_acceleration" default="2.5">
+			How fast a swimmer with no input rises under the surface, in metres per second squared.
+		</member>
+		<member name="dive_speed" type="float" setter="set_dive_speed" getter="get_dive_speed" default="2.5">
+			The speed of swimming under water, in metres per second.
+		</member>
+		<member name="eye_height" type="float" setter="set_eye_height" getter="get_eye_height" default="1.6">
+			The height of the eyes above the feet. The head is under water when the eyes are.
+		</member>
+		<member name="fallback_water_level" type="float" setter="set_fallback_water_level" getter="get_fallback_water_level" default="0.0">
+			The height of the flat water used when there is no [WaterSurface3D].
+		</member>
+		<member name="float_height" type="float" setter="set_float_height" getter="get_float_height" default="1.35">
+			How high the waterline is above the feet when swimming at the surface: a chest-deep swimmer.
+		</member>
+		<member name="max_rise_speed" type="float" setter="set_max_rise_speed" getter="get_max_rise_speed" default="1.5">
+			The fastest the water carries a swimmer up on its own, in metres per second.
+		</member>
+		<member name="surface_stiffness" type="float" setter="set_surface_stiffness" getter="get_surface_stiffness" default="20.0">
+			The stiffness of the spring that holds a surface swimmer at [member float_height]. It is critically damped.
+		</member>
+		<member name="swim_depth" type="float" setter="set_swim_depth" getter="get_swim_depth" default="1.1">
+			How deep the water must be at the feet before the character swims instead of wading.
+		</member>
+		<member name="swim_speed" type="float" setter="set_swim_speed" getter="get_swim_speed" default="3.0">
+			The speed of swimming at the surface, in metres per second.
+		</member>
+		<member name="wade_depth" type="float" setter="set_wade_depth" getter="get_wade_depth" default="0.15">
+			How deep the water must be at the feet before the character counts as wading.
+		</member>
+		<member name="water_drag" type="float" setter="set_water_drag" getter="get_water_drag" default="2.0">
+			The drag of the water on a swimmer under the surface, per second.
+		</member>
+		<member name="water_path" type="NodePath" setter="set_water_path" getter="get_water_path" default="NodePath(&quot;&quot;)">
+			The [WaterSurface3D] to swim in. Empty means the first one in the scene, or the flat plane at [member fallback_water_level].
+		</member>
+	</members>
+	<signals>
+		<signal name="state_changed">
+			<param index="0" name="old_state" type="int" />
+			<param index="1" name="new_state" type="int" />
+			<description>
+				Emitted when the [enum State] changes.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="STATE_DRY" value="0" enum="State">
+			Not in the water (or in it no deeper than [member wade_depth]).
+		</constant>
+		<constant name="STATE_WADING" value="1" enum="State">
+			Standing in water that comes up to [member swim_depth].
+		</constant>
+		<constant name="STATE_SWIMMING" value="2" enum="State">
+			Deep enough to swim, with the head above the surface.
+		</constant>
+		<constant name="STATE_SUBMERGED" value="3" enum="State">
+			The head is under the surface.
+		</constant>
+	</constants>
+</class>

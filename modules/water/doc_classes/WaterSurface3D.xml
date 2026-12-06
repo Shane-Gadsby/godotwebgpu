@@ -14,13 +14,21 @@
 		    if depth &gt; 0.0:
 		        apply_central_force(Vector3.UP * depth * 600.0)
 		[/codeblock]
+		For anything more than that, [Buoyancy3D] does the work: it floats a [RigidBody3D] on this node with the pressure of the water integrated over a hull, or over a grid of points.
 		Only the node's height is used; its rotation and scale are ignored. The waves are in world space, so moving the node sideways does not move them.
 		The ocean's quality is a global setting, not a property of the node: see [method RenderingServer.water_set_quality] and [member ProjectSettings.rendering/water/quality].
-		[b]Note:[/b] The surface bends and reflects the screen, so it is drawn with the transparent objects. Reflections of the screen only show what is on screen; off screen, the sky and reflection probes are reflected. Wakes, spray, caustics and breaking shore waves are not part of the node yet.
+		[b]Note:[/b] The surface bends and reflects the screen, so it is drawn with the transparent objects. Reflections of the screen only show what is on screen; off screen, the sky and reflection probes are reflected. Wakes, spray and breaking shore waves are not part of the node yet.
+		Under the surface the node draws fog, absorption and caustics, and a waterline split when the camera is half in the water; see [member underwater_effect]. To float things on the sea, see [Buoyancy3D], [ShipPropulsion3D] and [Swimmer3D].
 	</description>
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_camera_depth" qualifiers="const">
+			<return type="float" />
+			<description>
+				How far below the surface the camera of this node's viewport is, in metres; [code]0[/code] when it is above it. Like [method is_camera_underwater], it works whether or not the underwater effect is drawn, so a game can drive its own fog or sound from it.
+			</description>
+		</method>
 		<method name="get_displacement_texture" qualifiers="const">
 			<return type="Texture2DArrayRD" />
 			<description>
@@ -73,6 +81,12 @@
 				The height of calm water in world space: the node's global y.
 			</description>
 		</method>
+		<method name="is_camera_underwater" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] when the active [Camera3D] of this node's viewport is below the waves. Updated every frame; see also [signal camera_submerged_changed].
+			</description>
+		</method>
 		<method name="is_simulation_active" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -86,6 +100,18 @@
 				[code]true[/code] if [param world_position] is below the water surface.
 			</description>
 		</method>
+		<method name="is_underwater_effect_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] while the underwater pass is being drawn: the effect is on, supported, and the camera is at or under the surface.
+			</description>
+		</method>
+		<method name="is_underwater_effect_supported" qualifiers="static">
+			<return type="bool" />
+			<description>
+				[code]true[/code] where the underwater pass can be drawn: the same renderers as [method RenderingServer.is_water_supported] (native Vulkan with the Forward+ renderer). Where it is [code]false[/code] the surface is simply not drawn from below, and [method is_camera_underwater] and [signal camera_submerged_changed] are still there to drive a fog of your own.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="absorption" type="Vector3" setter="set_absorption" getter="get_absorption" default="Vector3(0.3, 0.055, 0.035)">
@@ -93,6 +119,18 @@
 		</member>
 		<member name="ambient_glow" type="float" setter="set_ambient_glow" getter="get_ambient_glow" default="0.12">
 			How much of the water's own colour it gives off whatever the light, so it keeps its hue under a bright or dim sun instead of going grey. [code]0[/code] is lit by the scene only.
+		</member>
+		<member name="caustics_light_direction" type="Vector3" setter="set_caustics_light_direction" getter="get_caustics_light_direction" default="Vector3(0.35, -1, 0.25)">
+			The direction the light travels in under the water, which sets where the caustics fall on the sea floor and how they stretch on slopes. Point it along your sun's direction.
+		</member>
+		<member name="caustics_scale" type="float" setter="set_caustics_scale" getter="get_caustics_scale" default="0.4">
+			How large the caustic pattern is: its size in cells per metre. Smaller values make larger cells.
+		</member>
+		<member name="caustics_speed" type="float" setter="set_caustics_speed" getter="get_caustics_speed" default="1.0">
+			How fast the caustics move. [code]0[/code] freezes them.
+		</member>
+		<member name="caustics_strength" type="float" setter="set_caustics_strength" getter="get_caustics_strength" default="0.8">
+			How strongly the sea floor and everything else under water is lit and shadowed by caustics. [code]0[/code] switches them off.
 		</member>
 		<member name="choppiness" type="float" setter="set_choppiness" getter="get_choppiness" default="1.0">
 			How far the crests are pushed together and the troughs spread out. [code]0[/code] is rolling sine-like swells, higher values give sharp crests that fold over and foam. Changing it changes [member sea_state] to [constant SEA_STATE_CUSTOM].
@@ -154,6 +192,12 @@
 		<member name="time_scale" type="float" setter="set_time_scale" getter="get_time_scale" default="1.0">
 			A multiplier for how fast the waves move. [code]0[/code] freezes them.
 		</member>
+		<member name="underwater_effect" type="bool" setter="set_underwater_effect" getter="get_underwater_effect" default="true">
+			If [code]true[/code], and [method is_underwater_effect_supported], a screen filling pass draws fog and absorption over everything the camera sees through water, draws caustics on what lies below the surface, and splits the screen along the waterline when the lens is half under. The surface seen from below is drawn as a window onto the sky in the middle of the screen and a mirror towards the edges (total internal reflection). It can be switched off for every node with [member ProjectSettings.rendering/water/underwater_effect]. The pass follows the active camera of the node's viewport only, and uses the water level under the camera as a flat plane, so waves taller than a few metres smear the waterline a little.
+		</member>
+		<member name="underwater_visibility" type="float" setter="set_underwater_visibility" getter="get_underwater_visibility" default="1.0">
+			Scales how fast the light of each colour fades under water: [code]1[/code] uses [member absorption], [code]0[/code] makes the water clear, [code]2[/code] murky.
+		</member>
 		<member name="view_distance" type="float" setter="set_view_distance" getter="get_view_distance" default="12000.0">
 			How far from the camera the surface mesh reaches, in metres. Past it there is no water, so keep it beyond the fog or the camera's far plane.
 		</member>
@@ -170,6 +214,14 @@
 			The wind speed in metres per second, ten metres above the water. About 3 is a light breeze, 10 a fresh wind and 20 or more a gale.
 		</member>
 	</members>
+	<signals>
+		<signal name="camera_submerged_changed">
+			<param index="0" name="submerged" type="bool" />
+			<description>
+				Emitted when the camera goes below the waves or comes back out. [param submerged] is [code]true[/code] when it went under. Use it to change the audio bus, the environment fog or the HUD; it is emitted whether or not the underwater effect is drawn.
+			</description>
+		</signal>
+	</signals>
 	<constants>
 		<constant name="SEA_STATE_CALM" value="0" enum="SeaState">
 			A light breeze and small waves, with a little swell.
