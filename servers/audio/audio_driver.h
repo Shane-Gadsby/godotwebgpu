@@ -150,6 +150,11 @@ public:
 	virtual void set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) {}
 	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) {}
 
+	// Dynamic occlusion of Sample playbacks (the web's): the gain and low-pass cutoff the tracer measured, applied as
+	// AudioOcclusionFilter does. A cutoff of 0 takes the playback out of occlusion.
+	virtual bool is_occlusion_supported() const { return true; }
+	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {}
+
 	virtual void set_sample_bus_count(int p_count) {}
 	virtual void remove_sample_bus(int p_bus) {}
 	virtual void add_sample_bus(int p_at_pos = -1) {}

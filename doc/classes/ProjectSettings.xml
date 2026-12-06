@@ -438,6 +438,108 @@
 			[b]Note:[/b] This setting does not affect the editor itself, although it affects projects being run from the editor.
 			[b]Note:[/b] This setting is available only on Linux.
 		</member>
+		<member name="audio/acoustics/collision_mask" type="int" setter="" getter="" default="4294967295">
+			The physics layers that sound is blocked by. A collider on a layer outside this mask is transparent to occlusion rays. It is read every physics frame, so [method ProjectSettings.set_setting] changes it at run time. Use it to keep characters, pickups and triggers from muffling sound.
+		</member>
+		<member name="audio/acoustics/default_material" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to an [AcousticMaterial] resource that colliders use when their physics layer has no entry in the table and they have no [AcousticSurface3D]. Empty uses a built-in material (transmission [code]0.3[/code], cutoff [code]1500[/code] Hz). See [member AudioServer.occlusion_default_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_1" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 1 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_2" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 2 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_3" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 3 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_4" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 4 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_5" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 5 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_6" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 6 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_7" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 7 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_8" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 8 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_9" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 9 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_10" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 10 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_11" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 11 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_12" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 12 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_13" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 13 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_14" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 14 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_15" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 15 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_16" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 16 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_17" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 17 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_18" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 18 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_19" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 19 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_20" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 20 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_21" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 21 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_22" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 22 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_23" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 23 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_24" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 24 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_25" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 25 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_26" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 26 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_27" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 27 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_28" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 28 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_29" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 29 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_30" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 30 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_31" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 31 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_32" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 32 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
 		<member name="audio/buses/channel_disable_threshold_db" type="float" setter="" getter="" default="-60.0">
 			Audio buses will disable automatically when sound goes below a given dB threshold for a given time. This saves CPU as effects assigned to that bus will no longer do any processing.
 		</member>
@@ -488,6 +590,12 @@
 		</member>
 		<member name="audio/general/3d_hrtf_quality" type="int" setter="" getter="" default="1">
 			The starting value of [member AudioServer.hrtf_quality]: [code]0[/code] is [constant AudioServer.HRTF_QUALITY_LOW], [code]1[/code] [constant AudioServer.HRTF_QUALITY_MEDIUM] and [code]2[/code] [constant AudioServer.HRTF_QUALITY_HIGH].
+		</member>
+		<member name="audio/general/3d_occlusion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], 3D sounds are made quieter and duller by the colliders between them and the listener when the game starts. See [member AudioServer.occlusion_enabled], which changes it at run time.
+		</member>
+		<member name="audio/general/3d_occlusion_quality" type="int" setter="" getter="" default="1">
+			The starting value of [member AudioServer.occlusion_quality]: [code]0[/code] is Low, [code]1[/code] Medium, [code]2[/code] High.
 		</member>
 		<member name="audio/general/3d_panning_strength" type="float" setter="" getter="" default="0.5">
 			The base strength of the panning effect for all [AudioStreamPlayer3D] nodes. The panning strength can be further scaled on each Node using [member AudioStreamPlayer3D.panning_strength]. A value of [code]0.0[/code] disables stereo panning entirely, leaving only volume attenuation in place. A value of [code]1.0[/code] completely mutes one of the channels if the sound is located exactly to the left (or right) of the listener.
