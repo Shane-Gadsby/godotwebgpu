@@ -38,6 +38,7 @@
 #ifdef DLSS_ENABLED
 
 #include "core/math/vector2.h"
+#include "core/os/mutex.h"
 #include "core/templates/rid.h"
 #include "core/math/vector2i.h"
 #include "core/string/ustring.h"
@@ -81,6 +82,9 @@ struct EvalParams {
 	Vector2 motion_vector_scale; // Takes the motion vectors to render pixels.
 	bool reset = false; // Drop the history (camera cut, new level).
 	float delta_time = 0.0f; // Seconds.
+	// The value that multiplies the colour on its way to the tonemapper (the environment's exposure). Used when the
+	// context was made without auto exposure: it goes to NGX as a 1x1 texture.
+	float exposure = 1.0f;
 };
 
 Context *context_create(const CreateParams &p_params);
@@ -88,12 +92,114 @@ Context *context_create(const CreateParams &p_params);
 void context_free(Context *p_context);
 Size2i context_get_max_render_size(const Context *p_context);
 Size2i context_get_display_size(const Context *p_context);
+bool context_get_auto_exposure(const Context *p_context);
 RSE::ViewportDLSSQuality context_get_quality(const Context *p_context);
 // NGX refused to create or evaluate the feature: the renderer takes FSR 2 from then on.
 bool context_has_failed(const Context *p_context);
 
 // Records the upscale as a driver callback of the current frame's graph.
 Error evaluate(Context *p_context, const EvalParams &p_params);
+
+/*************************/
+/**** FRAME GENERATION ****/
+/*************************/
+
+// NGX started, its model library (libnvidia-ngx-dlssg.so) was found and the driver reports Frame Generation available
+// (2x: this GPU has no multi frame generation).
+bool is_frame_generation_available();
+
+// One Frame Generation feature: the size of the finished frame it interpolates and the size the depth and motion
+// vectors have.
+struct FGContext;
+
+struct FGCreateParams {
+	Size2i display_size; // The finished frame (after the post stack and the UI).
+	Size2i render_size; // The largest depth and motion vector size it will see.
+	uint32_t backbuffer_format = 0; // A VkFormat.
+	bool dynamic_resolution = false;
+	bool ui_recomposition = false; // The evaluates will carry `hudless` and `ui`.
+};
+
+struct FGEvalParams {
+	RID backbuffer; // The finished frame, with the UI.
+	RID depth;
+	RID motion_vectors; // UV units (previous - current).
+	RID hudless; // Optional: the 3D image before the 2D canvas, same format as the backbuffer.
+	RID ui; // Optional, with `hudless`: the canvas as premultiplied colour and alpha.
+	RID output; // A storage image like the backbuffer: the interpolated frame.
+	Size2i render_size; // This frame's depth and motion vector size.
+	Vector2 motion_vector_scale; // Takes the motion vectors to pixels.
+	// Row-major, post-multiplication, without jitter (NGX's layout; Godot's column-major `Projection::columns` as they are).
+	float camera_view_to_clip[16] = {};
+	float clip_to_camera_view[16] = {};
+	float clip_to_prev_clip[16] = {};
+	float prev_clip_to_clip[16] = {};
+	float camera_position[3] = {};
+	float camera_up[3] = {};
+	float camera_right[3] = {};
+	float camera_forward[3] = {};
+	float z_near = 0.05f;
+	float z_far = 4000.0f;
+	float fov_y = 1.0f; // Radians.
+	float aspect = 1.0f;
+	Vector2 jitter; // Clip space.
+	bool depth_inverted = true;
+	bool reset = false; // A camera cut: the next generated frame is a copy of this one.
+	bool orthogonal = false;
+};
+
+FGContext *fg_context_create(const FGCreateParams &p_params);
+void fg_context_free(FGContext *p_context);
+bool fg_context_has_failed(const FGContext *p_context);
+// The last evaluate recorded into a command buffer that has run through the driver's present: its output holds a frame.
+bool fg_context_output_valid(const FGContext *p_context);
+Size2i fg_context_get_display_size(const FGContext *p_context);
+Size2i fg_context_get_render_size(const FGContext *p_context);
+Error fg_evaluate(FGContext *p_context, const FGEvalParams &p_params);
+
+// Presenting. A swap chain with frame generation on owns one FramePresenter: after the frame's commands have been
+// submitted it presents the generated frame at once, then the real frame half a frame time later from its own thread.
+struct FramePresenter;
+
+FramePresenter *presenter_create(VkDevice p_device, uint32_t p_queue_family);
+void presenter_destroy(FramePresenter *p_presenter);
+// Waits until every real frame it holds back has been presented (before the swap chain is resized or another frame
+// is presented some other way).
+void presenter_flush(FramePresenter *p_presenter);
+// Frees what depends on the swap chain's images (before they are destroyed). Flushes first.
+void presenter_reset(FramePresenter *p_presenter);
+
+struct PresentRequest {
+	VkQueue queue = VK_NULL_HANDLE;
+	BinaryMutex *queue_mutex = nullptr; // The driver's submit mutex for that queue.
+	PFN_vkQueuePresentKHR present_function = nullptr;
+	PFN_vkAcquireNextImageKHR acquire_function = nullptr;
+	VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+	const VkImage *swapchain_images = nullptr;
+	uint32_t swapchain_image_count = 0;
+	VkExtent2D swapchain_extent = {};
+	uint32_t real_image_index = 0; // The image the frame was rendered to.
+	const VkSemaphore *real_wait_semaphores = nullptr; // What the real frame's present waits on (its commands finishing).
+	uint32_t real_wait_semaphore_count = 0;
+	VkImage generated_image = VK_NULL_HANDLE; // In GENERAL layout, all its writes done by the frame's commands.
+	VkExtent2D generated_extent = {};
+	uint64_t frame_start_usec = 0;
+};
+
+// Returns false when the swap chain is out of date.
+bool presenter_present_with_generated_frame(FramePresenter *p_presenter, const PresentRequest &p_request);
+// The same bookkeeping for a frame that is presented as usual, so a latency comparison has a baseline
+// (GODOT_DLSS_FG_LOG only).
+void presenter_note_plain_frame(FramePresenter *p_presenter, VkQueue p_queue, BinaryMutex *p_queue_mutex, uint64_t p_frame_start_usec);
+// A present failed on the presenter's thread with out of date: the swap chain needs a resize.
+bool presenter_take_out_of_date(FramePresenter *p_presenter);
+
+struct FrameGenerationStats {
+	float presented_fps = 0.0f; // All presented frames, generated and real, over the last second.
+	float real_fps = 0.0f; // Real frames only.
+	float real_frame_latency_ms = 0.0f; // Average, engine frame start to the real frame being presented.
+};
+FrameGenerationStats get_frame_generation_stats();
 
 } // namespace DLSSVulkan
 

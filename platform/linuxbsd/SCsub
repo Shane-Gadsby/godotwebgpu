@@ -57,5 +57,10 @@ if env["dlss"]:
     for dlss_lib in glob.glob(os.path.join(env["dlss_sdk_path"], "lib", dlss_flavour, "libnvidia-ngx-dlss*.so.*")):
         env.Depends(prog, env.Command("#bin/" + os.path.basename(dlss_lib), dlss_lib, Copy("$TARGET", "$SOURCE")))
 
+    if env.editor_build:
+        # The editor's export ships the "rel" libraries (no overlay, no watermark): they sit in dlss/rel beside it.
+        for dlss_lib in glob.glob(os.path.join(env["dlss_sdk_path"], "lib", "rel", "libnvidia-ngx-dlss*.so.*")):
+            env.Depends(prog, env.Command("#bin/dlss/rel/" + os.path.basename(dlss_lib), dlss_lib, Copy("$TARGET", "$SOURCE")))
+
 if env["debug_symbols"] and env["separate_debug_symbols"]:
     env.AddPostAction(prog, env.Run(platform_linuxbsd_builders.make_debug_linuxbsd))

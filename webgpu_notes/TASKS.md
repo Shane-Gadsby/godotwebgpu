@@ -3198,10 +3198,29 @@ says only that DLSS costs about what native TAA does there. A runtime mix of mod
 every 20 frames, and a camera cut with `reset_temporal_history()`, run clean. A `dlss=no` build (dev_mode, werror) and a
 `dlss=yes webgpu=yes` build (dev_mode, werror) both compile; the former reports `is_dlss_supported() == false` and falls back.
 
-**Still open on Super Resolution.** A true exposure texture (the tonemapper's multiplier, auto exposure included) for
-presets J/K; HDR output (the display path is untouched); XR (a viewport with more than one view falls back to FSR 2, so nothing is lost, but there is no stereo DLSS); Windows (`dlss_sdk_path` and the
-Windows libs are not wired, Linux x86_64 only); `NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_*` choice (default presets
-now); an export plugin that ships `libnvidia-ngx-dlss.so` with a game (today: copy it by hand).
+**Super Resolution follow-ups (2026-12-06).** The exposure texture: a context made without auto exposure (the camera does
+not use it) gets the environment's exposure as a 1x1 float texture each frame (`EvalParams::exposure`, written by the
+CPU, four bytes); a camera with auto exposure keeps NGX's own estimate, because the luminance is metered after the
+upscale, from its output, and turning that into a multiplier needs a GPU pass the engine does not have there.
+`GODOT_DLSS_AUTO_EXPOSURE=1` forces the estimate, for comparing. Scratch scene, 1280x720, Quality, 60 frames against the
+2x supersampled reference: static camera exposure texture 35.36 dB / auto 35.28 dB / FSR 2 33.01 dB / DLAA 38.53 dB;
+150 m/s 28.56 / 28.63 / 28.07 dB. So the texture is neutral to a hair better, and **the softness the first worker
+measured (27.3 dB static, 24.7 at 150 m/s, worse than FSR 2) was the `dev` library's on-screen indicator in the frame, not
+the model**: with the `rel` libraries DLSS Quality beats FSR 2 at every speed tried, and DLAA is 3 dB above Quality. The
+texture mip bias was swept with the viewport's own `texture_mipmap_bias` on top of NVIDIA's rule: -1 / -0.5 / +0.5 / +1
+give 28.48 / 28.52 / 28.54 / 28.41 dB at speed, all within noise of the default, so the bias stays as it is. There is no
+sharpening to tune: the SDK dropped it (`NVSDK_NGX_DLSS_Feature_Flags_DoSharpening` is deprecated). Preset hints are not
+set (K is the default for DLAA, Balanced and Quality). Still open: HDR output, XR (falls back to FSR 2), Windows
+(`dlss_sdk_path` and its libs are not wired, Linux x86_64 only), auto exposure from the engine's own value.
+
+**Shipping the libraries.** `DLSSExportPlugin` (`editor/export/dlss_export_plugin.*`, built only with `dlss=yes`)
+adds the `rel` libraries (`libnvidia-ngx-dlss.so.*`, and `libnvidia-ngx-dlssg.so.*` for Frame Generation) beside a Linux
+x86_64 export when the project uses DLSS (`rendering/scaling_3d/mode` is DLSS or frame generation is on; the export option
+`dlss/runtime_libraries` is Automatic, Always or Never). They come from `GODOT_DLSS_PATH/rel` or `dlss/rel` beside the
+editor (SCons copies them there; `build-linux.sh` installs them beside the app editor), else from the `dev` ones beside
+the editor, with a warning that those draw an indicator and a watermark. The export log says the template must be built
+with `dlss=yes`, and what NVIDIA asks: tell them before a commercial release (https://developer.nvidia.com/sw-notification)
+and carry their terms into your end user licence agreement. Not run end to end here (no export template was built).
 
 **Ray Reconstruction: design, not built (waits for task 107's branch).** NGX offers it here
 (`SuperSamplingDenoising.Available = 1`; the driver ships `libnvidia-ngx-builtin-dlssd.so`; the SDK's
@@ -3218,21 +3237,56 @@ GI term in the colour feeds RR; SR stays the right tool for the rest. Plumbing t
 gaining the guide RIDs, a second NGX feature (`NVSDK_NGX_VULKAN_CreateFeature` with `NVSDK_NGX_Feature_RayReconstruction`,
 `nvsdk_ngx_helpers_dlssd_vk.h`), and a guide-buffer pass that exists only while it is on.
 
-**Frame Generation: plan (feasible, not built).** Because the SDK does not pace, the work is in the presenting, not in
-NGX (feature create/evaluate are two helper calls, `NGX_VK_CREATE_DLSSG` / `NGX_VK_EVALUATE_DLSSG`, 2x only on this
-GPU). Needed, in order: (1) a second `DLSSVulkan` context for the `FrameGeneration` feature, created at the display
-size with the swapchain's native format; (2) the inputs: the final colour *with* the UI (backbuffer) as it would be
-presented, the hudless colour (the frame after post, before the 2D canvas), depth and motion vectors (the same
-resources SR used; the guide says to halve a motion-blur effect for 2x), camera matrices without jitter and the reset
-flag; (3) an interpolated-frame image plus a ring of "real frame" copies, so frame N-1 is still there when N is done;
-(4) a presenting change in the Vulkan driver: after a frame is rendered, present the previous real frame, then the
-interpolated one half a frame time later, then hold the new real one for the next round (one rendered frame of extra
-latency, which Reflex-style markers would hide; `VK_NV_low_latency2` is worth checking on this driver); (5) frame
-pacing from `VK_KHR_present_wait` / `present_id` or the timing the loop already has, because `vkQueuePresent` returns
-at queue time; (6) a game-facing switch `Viewport.dlss_frame_generation` plus `is_dlss_frame_generation_supported()`,
-and the frame-rate figures `Engine.get_frames_per_second()` and `OS` frame time have to say what they count. UI that
-is drawn at the display rate should go through `pUI`/`pHudless` when available. Effort: about 1-2 weeks, mostly (3)-(5);
-(4) touches `RenderingDevice::swap_buffers` and the swapchain code, so it is the part to do on its own branch.
+**Frame Generation 2x (built 2026-12-06).** The engine renders a frame, NGX invents the one before it, and the Vulkan
+driver presents the invented frame at once and the real one half a real frame later. The SDK does not pace, so the work
+is in the presenting.
+- **API.** `Viewport.dlss_frame_generation` (`Viewport.DLSSFrameGeneration`: `DLSS_FRAME_GENERATION_DISABLED`, `_2X`;
+  project setting `rendering/scaling_3d/dlss_frame_generation`), `RenderingServer.viewport_set_dlss_frame_generation()`,
+  `RenderingServer.is_dlss_frame_generation_supported()`, `RenderingServer.get_dlss_frame_generation_statistics()`
+  (`presented_fps`, `real_fps`, `latency_ms`; empty when it is off). It takes effect on a viewport that is shown on a
+  window and renders with DLSS (DLAA for native resolution): the dense motion vectors the interpolation follows come from
+  the DLSS path. Unsupported or unable (window size differs from the viewport's, HDR or 10-bit output): nothing happens,
+  one warning. `Engine.get_frames_per_second()` and `_process` keep counting real frames.
+- **Where the code is.** `RendererRD::DLSSFrameGeneration` (`servers/rendering/renderer_rd/effects/dlss_frame_generation.*`)
+  holds the per-viewport textures (two finished-frame copies in a ring, a hudless copy, the interpolated frame) and the
+  NGX context; `RenderForwardClustered` hands it depth, dense motion vectors and both cameras after the DLSS upscale and
+  asks for the hudless copy once the post stack is done; `RendererViewport::_draw_viewport` draws the canvas a second time
+  into its own transparent render target (premultiplied colour and opacity, NGX's `pUI`) and calls `finish_viewport()`
+  when 3D and 2D are done. `RenderingDevice::screen_set_generated_frame()` passes the interpolated texture to the swap
+  chain (`RDD::swap_chain_set_generated_frame()`, a no-op on every driver but Vulkan). `DLSSVulkan::FGContext` and
+  `DLSSVulkan::FramePresenter` (`drivers/vulkan/dlss_vulkan.*`) are the NGX feature and the presenter.
+- **Presenting.** In `command_queue_execute_and_present()`, after the frame's commands are submitted: acquire a second
+  swap chain image, blit the interpolated texture into it in a small command buffer of the presenter's own, present it;
+  the real image's present is handed to the presenter's thread, which waits for the GPU to finish the copy, then until
+  half the smoothed real frame interval has passed, then presents it. The main thread never sleeps, so a CPU-bound game
+  still gains. A swap chain with frame generation on is made with two extra images; the image count is recreated when
+  the setting changes. A frame without a valid interpolated partner (first frame, NGX failure, a window resize) flushes
+  the presenter and presents as usual.
+- **Interface.** `hudless` (the 3D image after post, before any 2D) and `ui` go to NGX with the feature created for user
+  interface recomposition, so the HUD is drawn once per real frame and not smeared by the interpolation. A canvas item
+  that reads `SCREEN_TEXTURE` sees an empty target in the second pass.
+- **Cameras.** Row-major NGX layout is Godot's column-major `Projection::columns` copied as they are; the depth
+  correction is the one FSR 2 uses; matrices are without jitter and the jitter goes in on its own. `reset` comes from the
+  same place as DLSS's (first frame, `reset_temporal_history()`, a camera switch, a gap of frames), so a cut does not
+  blend. NGX's `mvecScale` is the render size in pixels (the guide's pixel units, not the header comment's normalised
+  ones): the interpolated frames follow the motion, which a wrong scale would not.
+- **Not done.** Multi frame generation (the 4080 SUPER has 2x only), HDR, a window whose size is not the viewport's, a
+  motion blur halved for generated frames (the guide asks it; set the camera's blur lower yourself), Reflex or
+  `VK_NV_low_latency2` to claw the extra half frame back, `present_wait` pacing (the pacing is from the GPU finishing
+  the copy), VRR-aware pacing.
+
+**How it was measured.** Xvfb cannot present a Vulkan swap chain (no DRI3), so the work runs in a private headless GNOME
+Shell (`dlss-fg/wl.sh` in the scratchpad: `gnome-shell --headless --wayland --virtual-monitor 1920x1080` on its own
+socket and dbus session, Godot `--display-driver wayland`); the user's desktop is never touched. That compositor offers
+FIFO only (`--disable-vsync` falls back to V-Sync enabled), is not locked to a refresh rate, and has no real display
+behind it, so frame pacing against a vblank is NOT verified; what is measured is real vs presented frame counts, the GPU
+completing each copy, and the engine frame start to the real frame's present call (`GODOT_DLSS_FG_LOG`, below).
+Debug switches (all environment variables, none of them needed in use): `GODOT_DLSS_FG_LOG=<file>` writes one line per
+frame (`fg|plain frame_start_us gpu_done_us presented_us`), frame generation off included; `GODOT_DLSS_FG_PASSTHROUGH=1`
+runs everything but the extra present (the cost of the NGX work alone); `GODOT_DLSS_FG_DUMP=<dir>` with
+`GODOT_DLSS_FG_DUMP_RANGE=a-b,c-d` writes the real and the generated frames as PNGs; `GODOT_VULKAN_HEADLESS_SURFACE=1`
+presents to `VK_EXT_headless_surface` (X11 build only; it crashed inside the NVIDIA driver at
+`vkGetPhysicalDeviceSurfaceSupportKHR`, so it is useless here; the Wayland route works).
 ### 2.71 Hardware ray tracing on native Vulkan: shadows, ambient occlusion, reflections, global illumination `IN PROGRESS` *(request from the racing game, approved by the user; board task 107)*
 
 Native Vulkan, Forward+, `VK_KHR_ray_query` (the RTX 4080 SUPER here). Nothing here runs on the web: the web build compiles
@@ -3326,6 +3380,23 @@ ultra the nearest.
 5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
+
+**Frame Generation results (2026-12-06, RTX 4080 SUPER, driver 620.73; the GPU was at 100% from other workers the whole
+time, so every figure is the best of three runs and the spread is large).**
+- Presented frames are 2.0 times the real ones, every second. Racing game, 1280x720, DLSS Quality, best of 3: off 51 fps
+  (engine frame start to the GPU finishing it, lowest run 14.5 ms); on 43 real / 86 presented fps (frame start to the real
+  frame's present, lowest run 30.9 ms). Light scratch scene, same settings, best of 3: off 329 fps, on 268 real / 611
+  presented (the NGX work alone, `GODOT_DLSS_FG_PASSTHROUGH=1`: 352 fps, so the evaluate, copies and the second 2D pass
+  are cheap there; the rest is the presenter and the compositor), latency median off 2.4 ms, on 5.5 ms at the best run.
+  The extra latency is the half real frame the real image waits, plus a little; it is not hidden by Reflex.
+- Image: the scratch scene is deterministic, so a run at 120 fps is the truth for a run at 60 fps with the generated
+  frames. Against it the generated frame is 23.4 dB, the previous real frame 20.9, the next 20.9 and a 50/50 blend 22.7:
+  NGX beats copying and blending. In the racing game the generated frames at the start straight and in the corkscrew are
+  the in-between pictures; the HUD stays sharp (user answered the look hand-off `dlss-fg-look-1`: looks good). A lap
+  timer digit that changes between two frames doubles up in the generated one.
+- A runtime mix (modes, quality levels, window sizes every 20 frames) with frame generation on, and switching it off and
+  on every second with a camera reset in between, ran with no error. V-Sync off could not be tried (the private
+  compositor only offers FIFO).
 
 ### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 2 DONE 2026-12-07` *(user request, lowest priority of three; work task 108)*
 
@@ -4479,6 +4550,20 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
+- **Trap 2.70-g: Xvfb cannot present a Vulkan swap chain** (`vulkan: No DRI3 support detected - required for
+  presentation`), so nothing that depends on presenting (frame generation, pacing) can be tested on the hidden display
+  the other tiers use; `VK_EXT_headless_surface` crashes inside the NVIDIA driver. A private headless GNOME Shell does
+  work: `dbus-run-session -- gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --wayland-display
+  wayland-fg` with its own `XDG_RUNTIME_DIR`, then Godot with `--display-driver wayland` and the same environment. It
+  offers FIFO only.
+- **Trap 2.70-h: the `dev` dlssg library stamps "DLSSG SDK - DO NOT DISTRIBUTE" on every generated frame, and the `dev`
+  dlss one draws its indicator into the upscaled frame.** Both wrecked a quality comparison (a 23.8 dB "difference" that
+  was one white banner; DLSS 3 to 8 dB below FSR 2 that was the overlay). Measure with `GODOT_DLSS_PATH` on the `rel` folder.
+- **Trap 2.70-i: a dumped real frame has alpha around 0.15** (the render target's alpha is not 1 under the 3D). Viewers that
+  composite on a background show black or white; drop the alpha (`convert -alpha off`) before judging a still. The screen
+  ignores it, and NGX read the colour fine.
+- **Trap 2.70-j: `pgrep -f`/`pkill -f` with the pattern inside a `bash -c` wait loop matches the loop itself** and never
+  ends; wait on a log line instead.
 
 ## 4. Archive: completed work
 

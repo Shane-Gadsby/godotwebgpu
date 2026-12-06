@@ -498,6 +498,14 @@ enum ViewportDLSSQuality {
 	VIEWPORT_DLSS_QUALITY_MAX,
 };
 
+// DLSS Frame Generation: how many frames are presented for each one rendered. 2x is all the GPUs the engine supports
+// offer (multi frame generation is for the RTX 50 series and is not driven).
+enum ViewportDLSSFrameGeneration {
+	VIEWPORT_DLSS_FRAME_GENERATION_DISABLED,
+	VIEWPORT_DLSS_FRAME_GENERATION_2X,
+	VIEWPORT_DLSS_FRAME_GENERATION_MAX,
+};
+
 // The share of the display size DLSS renders at, per quality level (NVIDIA's ratios, DLSS Programming Guide §3.7.1.1).
 inline float dlss_quality_render_scale(ViewportDLSSQuality p_quality) {
 	switch (p_quality) {

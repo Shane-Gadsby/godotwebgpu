@@ -158,7 +158,7 @@ public:
 
 #ifdef DLSS_ENABLED
 		// Makes (or keeps) the DLSS context for the buffers' sizes and quality. True when it is new: its first frame resets the history.
-		bool ensure_dlss();
+		bool ensure_dlss(bool p_auto_exposure);
 		DLSSVulkan::Context *get_dlss_context() const { return dlss_context; }
 #endif
 
