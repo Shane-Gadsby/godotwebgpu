@@ -18,7 +18,9 @@ godot --headless --path . -s gen.gd -- sections=24 size=4096 dir=sections4k_hv n
 REPS=1 python3 summarise.py /tmp/stock="stock" /tmp/balanced="SectionStreamer + Balanced"   # prefixes of the _<n>.err files
 python3 chart.py graph.png "stock=/tmp/stock_1.err" "balanced=/tmp/balanced_1.err"
 
-# SectionStreamer's own behaviour (signals, order, owners, unload while loading), headless:
+# SectionStreamer's own behaviour (signals, order, owners, unload while loading), headless; it loads res://sections,
+# so generate a small set there first (any sizes):
+godot --headless --path . -s gen.gd -- sections=6 size=512 dir=sections noshadow
 godot --headless --path . -s test_streamer.gd
 ```
 

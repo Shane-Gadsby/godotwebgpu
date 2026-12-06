@@ -1,4 +1,5 @@
 extends SceneTree
+# godot --headless --path . -s gen.gd -- sections=6 size=512 dir=sections noshadow   (once; it loads res://sections)
 # godot --headless --path . -s test_streamer.gd
 var streamer: SectionStreamer
 var host: Node3D
@@ -36,7 +37,11 @@ func _process(_dt: float) -> bool:
 		check(failed.size() == 1, "bad path reports section_failed")
 		var na := streamer.get_section_node(a)
 		check(na != null and na.get_parent() == host, "root parented to host")
-		check(na.get_child_count() == 85, "all 85 children attached: %d" % na.get_child_count())
+		# As many children as the generated section has, whatever gen.gd was run with.
+		var reference := (load("res://sections/section_1.scn") as PackedScene).instantiate()
+		var expected := reference.get_child_count()
+		reference.free()
+		check(na.get_child_count() == expected, "all %d children attached: %d" % [expected, na.get_child_count()])
 		check(na is Node3D and (na as Node3D).position.is_equal_approx(Vector3(5, 6, 7)), "transform applied")
 		var first := na.get_child(0)
 		check(first.name == "Ground" and first.owner == na, "order and owner kept (%s)" % first.name)
