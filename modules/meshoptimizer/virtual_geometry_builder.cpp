@@ -37,6 +37,7 @@
 
 #include <thirdparty/meshoptimizer/meshoptimizer.h>
 
+#include <algorithm>
 #include <float.h>
 
 #include <vector>
