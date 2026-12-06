@@ -67,6 +67,9 @@ public:
 		float ozone_density = 1.0;
 		float aerial_perspective = 1.0;
 		float aerial_distance_scale = 1.0;
+		bool affects_sky = true; // false: a custom sky shader draws the sky untouched; only geometry haze and sun tint remain.
+		Color aerial_color = Color(1, 1, 1); // Linear, scaled to luminance 1. Inscatter is mixed towards it by aerial_color_mix.
+		float aerial_color_mix = 0.0;
 		uint32_t quality = 1; // The storage's, from the project quality.
 	};
 
@@ -394,6 +397,7 @@ public:
 	// Atmosphere
 	void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity);
 	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
+	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
 	void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality);
 	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
 	Atmosphere environment_get_atmosphere(RID p_env) const;

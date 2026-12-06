@@ -373,6 +373,8 @@ struct ImplementationData {
 
 	vec3 atmosphere_illumination;
 	float atmosphere_pad;
+
+	vec4 atmosphere_aerial_color; // rgb: a hue of luminance 1, a: how far the inscatter is mixed towards it.
 };
 
 layout(set = 1, binding = 1, std140) uniform ImplementationDataBlock {

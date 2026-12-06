@@ -863,6 +863,22 @@ void RendererEnvironmentStorage::environment_set_atmosphere_scattering(RID p_env
 	env->atmosphere.aerial_distance_scale = MAX(p_aerial_distance_scale, 0.0f);
 }
 
+void RendererEnvironmentStorage::environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.affects_sky = p_affects_sky;
+	// Only the hue is used: the inscatter keeps its own brightness.
+	Color linear = p_aerial_color.srgb_to_linear();
+	float luminance = linear.r * 0.2126f + linear.g * 0.7152f + linear.b * 0.0722f;
+	if (luminance > 1e-4f) {
+		env->atmosphere.aerial_color = Color(linear.r / luminance, linear.g / luminance, linear.b / luminance);
+		env->atmosphere.aerial_color_mix = CLAMP(p_aerial_color_mix, 0.0f, 1.0f);
+	} else {
+		env->atmosphere.aerial_color = Color(1, 1, 1);
+		env->atmosphere.aerial_color_mix = 0.0f; // Black has no hue to mix towards.
+	}
+}
+
 void RendererEnvironmentStorage::environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) {
 	atmosphere_quality = CLAMP(int(p_quality), 0, int(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA));
 }

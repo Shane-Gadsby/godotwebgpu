@@ -1031,7 +1031,8 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	Ref<Atmosphere::RenderBuffersAtmosphere> atmosphere_data;
 	if (Atmosphere::device_supported() && p_render_data->render_buffers->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
 		atmosphere_data = p_render_data->render_buffers->get_custom_data(RB_SCOPE_ATMOSPHERE);
-		if (atmosphere_data.is_valid() && !atmosphere_data->active) {
+		// affects_sky off: a custom sky shader's output (background and radiance) is left as it drew it.
+		if (atmosphere_data.is_valid() && (!atmosphere_data->active || !atmosphere_data->affects_sky)) {
 			atmosphere_data = Ref<Atmosphere::RenderBuffersAtmosphere>();
 		}
 	}

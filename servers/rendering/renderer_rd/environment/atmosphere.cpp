@@ -394,6 +394,11 @@ void Atmosphere::prepare(RenderDataRD *p_render_data) {
 	data->aerial_inv_length = 1.0f / aerial_length;
 	data->aerial_depth_exponent = AERIAL_DEPTH_EXPONENT;
 	data->aerial_strength = aerial ? settings.aerial_perspective : 0.0f;
+	data->aerial_color[0] = settings.aerial_color.r;
+	data->aerial_color[1] = settings.aerial_color.g;
+	data->aerial_color[2] = settings.aerial_color.b;
+	data->aerial_color[3] = settings.aerial_color_mix;
+	data->affects_sky = settings.affects_sky;
 
 	p_render_data->atmosphere_sun = attenuation;
 }

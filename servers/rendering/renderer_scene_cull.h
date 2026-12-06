@@ -1335,6 +1335,7 @@ public:
 
 	PASS8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
 	PASS8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
+	PASS4(environment_set_atmosphere_look, RID, bool, const Color &, float)
 	PASS1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 	virtual bool atmosphere_is_supported() const override { return scene_render != nullptr && scene_render->atmosphere_is_supported(); }
 	PASS1RC(Vector<float>, environment_get_glow_levels, RID)

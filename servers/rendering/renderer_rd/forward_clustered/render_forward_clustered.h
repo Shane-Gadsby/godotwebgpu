@@ -378,6 +378,8 @@ private:
 
 			float atmosphere_illumination[3];
 			float atmosphere_pad;
+
+			float atmosphere_aerial_color[4];
 		};
 
 		struct PushConstantUbershader {

@@ -1092,9 +1092,37 @@ float Environment::get_atmosphere_aerial_distance_scale() const {
 	return atmosphere_aerial_distance_scale;
 }
 
+void Environment::set_atmosphere_affects_sky(bool p_affects_sky) {
+	atmosphere_affects_sky = p_affects_sky;
+	_update_atmosphere();
+}
+
+bool Environment::is_atmosphere_affecting_sky() const {
+	return atmosphere_affects_sky;
+}
+
+void Environment::set_atmosphere_aerial_color(const Color &p_aerial_color) {
+	atmosphere_aerial_color = p_aerial_color;
+	_update_atmosphere();
+}
+
+Color Environment::get_atmosphere_aerial_color() const {
+	return atmosphere_aerial_color;
+}
+
+void Environment::set_atmosphere_aerial_color_mix(float p_aerial_color_mix) {
+	atmosphere_aerial_color_mix = p_aerial_color_mix;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_aerial_color_mix() const {
+	return atmosphere_aerial_color_mix;
+}
+
 void Environment::_update_atmosphere() {
 	RS::get_singleton()->environment_set_atmosphere(environment, atmosphere_enabled, atmosphere_planet_radius, atmosphere_height, atmosphere_ground_altitude, atmosphere_ground_albedo, atmosphere_intensity, atmosphere_sun_disc_intensity);
 	RS::get_singleton()->environment_set_atmosphere_scattering(environment, atmosphere_rayleigh_scattering, atmosphere_rayleigh_density, atmosphere_mie_density, atmosphere_mie_anisotropy, atmosphere_ozone_density, atmosphere_aerial_perspective, atmosphere_aerial_distance_scale);
+	RS::get_singleton()->environment_set_atmosphere_look(environment, atmosphere_affects_sky, atmosphere_aerial_color, atmosphere_aerial_color_mix);
 }
 
 void Environment::_update_glow() {
@@ -2288,6 +2316,12 @@ void Environment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_perspective"), &Environment::get_atmosphere_aerial_perspective);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_distance_scale", "aerial_distance_scale"), &Environment::set_atmosphere_aerial_distance_scale);
 	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_distance_scale"), &Environment::get_atmosphere_aerial_distance_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_affects_sky", "enabled"), &Environment::set_atmosphere_affects_sky);
+	ClassDB::bind_method(D_METHOD("is_atmosphere_affecting_sky"), &Environment::is_atmosphere_affecting_sky);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_color", "color"), &Environment::set_atmosphere_aerial_color);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_color"), &Environment::get_atmosphere_aerial_color);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_color_mix", "amount"), &Environment::set_atmosphere_aerial_color_mix);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_color_mix"), &Environment::get_atmosphere_aerial_color_mix);
 
 	ADD_GROUP("Lens Flare", "lens_flare_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lens_flare_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_lens_flare_enabled", "is_lens_flare_enabled");
@@ -2328,6 +2362,9 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_ozone_density", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_ozone_density", "get_atmosphere_ozone_density");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_aerial_perspective", "get_atmosphere_aerial_perspective");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_distance_scale", PROPERTY_HINT_RANGE, "0,64,0.01,or_greater"), "set_atmosphere_aerial_distance_scale", "get_atmosphere_aerial_distance_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "atmosphere_affects_sky"), "set_atmosphere_affects_sky", "is_atmosphere_affecting_sky");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_aerial_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_aerial_color", "get_atmosphere_aerial_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_color_mix", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_aerial_color_mix", "get_atmosphere_aerial_color_mix");
 
 	ADD_GROUP("Fog", "fog_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_fog_enabled", "is_fog_enabled");
