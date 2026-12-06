@@ -2944,7 +2944,7 @@ Method (compare like with like, Forward+ on the RTX 4080 and the Razr 60, Chrome
 Deliverable: a table per feature group (CPU ms, GPU ms, calls, bytes, shader size; off vs baseline), fixes, and a
 perf_guard budget that would catch a new always-on cost. Effort: ~1-2 days.
 
-### 2.72 Virtualised geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `IN PROGRESS 2026-12-06` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 1 DONE 2026-12-06` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -2975,28 +2975,47 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   material, shader variants, lighting and the depth prepass all work unchanged. `RenderForwardClustered` makes three
   small edits: before the depth prepass it asks `VirtualGeometryRD` to cull the opaque list's VG elements; the render
   list parameters carry the result; and in the draw loop a VG element binds the cluster index buffer and issues
-  `draw_list_draw_indexed_indirect_count` instead of its normal draw. The scene shader isn't touched: each indirect
-  command carries the element's instance-data index in `firstInstance`, which is exactly what the existing
-  `firstInstance` path already does.
+  `draw_list_draw_indexed_indirect_count` (new in `RenderingDevice`, with a graph instruction, behind
+  `SUPPORTS_DRAW_INDIRECT_COUNT`, which Vulkan answers from `VK_KHR_draw_indirect_count`) instead of its normal draw.
+  The scene shader isn't touched. The element's instance-data index reaches it the way it does for any element: in the
+  push constant on Vulkan (the `firstInstance` trick is WebGPU-only, see trap 2.72-a), in each command's `firstInstance`
+  where that path is on. VG elements are never batched with their neighbors (`cant_repeat`), as each is culled
+  on its own.
 - **Culling.** One compute pass per VG surface, over every (element x cluster) pair, no tree walk (phase 1 pays for
   the whole DAG per instance; a cluster BVH is the next step for very large DAGs). Per pair: the LOD test above (a
   pixel error from the instance scale, the camera distance to the LOD sphere and the projection; orthographic uses a
-  fixed pixels-per-unit), a frustum test on the cluster sphere, and (phase 1c) a hierarchical-Z test against the
-  **previous frame's depth** (reprojected with last frame's matrices, so fast motion can pop a cluster in a frame late).
+  fixed pixels-per-unit), a frustum test on the cluster sphere, and a hierarchical-Z test against the **previous
+  frame's depth**: at the start of the frame the depth buffer still holds the last frame's depth, so a compute pass
+  turns it into a power-of-two min-reduced pyramid (R32F, one per viewport, a named texture of its render buffers) and
+  the cull projects each cluster's bounding box through last frame's matrices into it. It is skipped (no test, so
+  never wrong) on the first frame, after a resize, with MSAA, in multiview, or when the viewport did not render
+  last frame. Fast motion can therefore pop a cluster in a frame late; the test is conservative otherwise (identical
+  pixels with and without it on a static camera, 0.04% RMSE while the camera sweeps).
   Survivors append an indexed-indirect command to the element's own region of one shared buffer
   (`atomicAdd` on that element's count); the draw reads the count from the count buffer. The region size is a
   per-element cap (project setting, default 4096 clusters) because an indirect draw's offset must be known on the CPU.
-- **API.** `Viewport.virtual_geometry_enabled`, `Viewport.virtual_geometry_error_threshold` (pixels, 0.25 to 16, default
-  1; larger is coarser and faster), `RenderingServer.viewport_set_virtual_geometry()`,
-  `RenderingServer.is_virtual_geometry_supported()`, two new `Viewport.DebugDraw` values (clusters, LOD levels), project
-  settings `rendering/virtual_geometry/*` for the defaults.
+- **API.** `Viewport.virtual_geometry_enabled`, `Viewport.virtual_geometry_error_threshold` (pixels, default 1;
+  larger is coarser and faster), `RenderingServer.viewport_set_virtual_geometry()`,
+  `RenderingServer.is_virtual_geometry_supported()`, `RenderingServer.mesh_surface_set/get_virtual_geometry()`,
+  `ArrayMesh.generate_virtual_geometry()` / `clear_virtual_geometry()` / `surface_has_virtual_geometry()` /
+  `surface_get_virtual_geometry_info()`, `ImporterMesh.set/get_virtual_geometry()`, the scene import option
+  **Generate > Virtual Geometry** (per mesh, default off), two `Viewport.DebugDraw` values
+  (`DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS`, `_LEVELS`, also in the editor's 3D viewport Display menu), project settings
+  `rendering/virtual_geometry/enabled`, `error_threshold`, `max_clusters_per_instance`.
 - **Shadows, skinned meshes, transparency (phase 1).** Anything not in the camera's opaque list draws the normal full
   mesh: shadow maps, transparent and alpha-blended surfaces, skinned or blend-shaped meshes (not built), multimesh and
   particles. A VG surface therefore costs its full triangle count in shadow maps until phase 2 (the same cull pass, run
   once per shadow view with the light's matrices and no HZB). Motion vectors for TAA/FSR 2 work as the element is an
   ordinary one (previous transform is in the instance data).
-- **Debug views.** Cluster colour and LOD-level colour, through a small dedicated pipeline used in place of the
-  material while the debug draw mode is on.
+- **Debug views.** Cluster colour and LOD-level colour, through a small dedicated pipeline: in the debug modes the
+  opaque passes skip VG elements, the cull writes each cluster's index as the draw's `firstInstance`, and one extra
+  draw list on the colour-only framebuffer (the pattern the VoxelGI debug view uses) draws them flat-shaded.
+- **Keeping WebGPU out.** The `VirtualGeometryRD` object, its three shaders and its pipelines exist only when the
+  device answers `SUPPORTS_DRAW_INDIRECT_COUNT` (never on WebGPU); the shaders carry the new bake requirement
+  `GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT`, which the export baker marks unmet for a target without it, so a web export
+  from a Vulkan editor does not bake them; they are not in `wgsl_precompile.py`'s list either. A mesh carrying VG data
+  loaded on the web draws normally (the data just rides along in the surface; leave the import option off for web-only
+  projects).
 - **Later phases (written down, not built).** Phase 2: shadow culling; cluster BVH so culling is O(visible). Phase 3:
   streaming: pages of clusters (a group and its parents together) loaded on demand by a feedback buffer of requested
   pages, with the coarsest levels resident, so a mesh needs only its screen-visible detail in VRAM; the index data
@@ -3004,7 +3023,80 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   software rasteriser for clusters whose triangles are under about 8 pixels, writing a visibility buffer, because a
   hardware raster is wasteful on pixel-sized triangles.
 
-Status and measurements are kept below as the work lands.
+**Status 2026-12-06 (phase 1, native Vulkan, RTX 4080 SUPER).**
+
+Built and working: the builder (`modules/meshoptimizer/virtual_geometry_builder.cpp`, meshoptimizer 1.3 as vendored:
+`meshopt_buildMeshlets`, `meshopt_partitionClusters`, `meshopt_simplifyWithAttributes` with locked group borders; a
+361,000-triangle surface takes 1.3 s and becomes 9,735 clusters over 13 levels, 9.3 MB), the data in the surface (saves,
+loads and imports like LODs; import option and `ArrayMesh.generate_virtual_geometry()` both tested), the GPU cull and
+the indirect draw through the ordinary material and lighting path, the previous-frame depth pyramid culling, both debug
+views, the viewport API and the class reference. Files: `servers/rendering/virtual_geometry_data.h`,
+`modules/meshoptimizer/virtual_geometry_builder.*`, `servers/rendering/renderer_rd/virtual_geometry/`,
+`servers/rendering/renderer_rd/shaders/virtual_geometry/` (`_cull`, `_hzb`, `_debug`), and small edits in
+`render_forward_clustered.*`, `mesh_storage.*`, `rendering_device.*`/`_graph.*`, `rendering_device_driver_vulkan.*`,
+`viewport.*`, `renderer_viewport.*`, `importer_mesh.*`, `resource_importer_scene.cpp`.
+
+Scratch project (rocks of 361,000 triangles, 1280x720, forward+, one directional light, no shadows, best of three
+because the GPU was shared; GPU ms is the viewport's measured render time, which includes the cull and pyramid
+passes; frame time is not quoted as the hidden Xvfb display caps presentation at about 20 ms):
+
+| Grid | Instances | Triangles, normal path | Triangles drawn, VG | GPU ms, normal | GPU ms, VG |
+|---|---|---|---|---|---|
+| 10 x 10 | 100 | 36.1 M | 1.43 M | 3.76 | 0.71 |
+| 20 x 20 | 380 in view | 137.3 M | 3.59 M | 16.6 | 1.67 |
+| 30 x 30 | 817 in view | 295.1 M | 5.97 M | 27.7 | 5.96 |
+| 20 x 20, shadows on | 380 in view | 137.3 M + shadow maps | 3.59 M + the full mesh in the shadow maps | 26.3 | 15.4 |
+
+(The "triangles drawn" column for VG is the GPU's own count of what the cull chose, read back with `GODOT_VG_STATS=1`;
+the engine's `RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME` still reports the normal path's number for these surfaces, as
+the CPU cannot know the cut.) Picture check: the same frame with the occlusion test off and on is identical (RMSE 0);
+virtual geometry at 1 pixel against the normal path differs by about 2 to 4% RMSE, fine shading noise spread over the
+rocks, no silhouette change; at 24 pixels (very coarse) there are no cracks between clusters of different detail.
+The look hand-off `vg-look-1` has stills and clips of each variant.
+
+Known limits of phase 1 (each is a deliberate cut, listed so the next phase starts from them):
+- **Shadow maps draw the full mesh.** With shadows on, a VG mesh costs what it does today in the shadow passes (the 15.4
+  ms above is mostly that). Phase 2: run the same cull once per shadow view (the light's matrices, the shadow map's texels
+  as the pixel size, no pyramid).
+- Transparent, alpha-blended, skinned and blend-shaped surfaces, MultiMesh, particles, the motion-vector list (TAA/FSR 2
+  scenes put moving surfaces there), XR and reflection probes draw the full mesh.
+- The cull tests every cluster of the DAG for every instance (no BVH): fine to a few thousand clusters times a few hundred
+  instances, wasteful beyond. The draw's buffer region is a fixed `max_clusters_per_instance` (default 4096) per
+  instance, so a huge mesh seen very closely at a tiny threshold can lose clusters (holes): raise the setting.
+- The index data is 32-bit global indices for every level (about 2x the source indices, 20 bytes a draw command): phase 3
+  compresses it. No streaming yet: the whole DAG is resident.
+- Occlusion is against last frame's depth, no second pass to repair what it culled wrongly, so disocclusion can lag a
+  frame. No cone (backface cluster) culling yet; the cluster cones are not stored.
+- Precision: single-precision scenes only (`precision=double` is not handled), and LOD error ignores vertex shader
+  displacement (wind, displacement maps) and non-uniform scale beyond its largest axis.
+Tested by `webgpu_tests/virtual_geometry/run.sh` (the importer path, then three renders of the rock field: normal, virtual
+geometry, virtual geometry with the occlusion test off; all pass on the 4080 under Xvfb) and by a `dev_mode=yes` native
+editor build (`warnings=extra werror=yes`, clean) on 2026-12-06.
+
+- The bake-key and web templates were not rebuilt for this change (the shader baker only gained the one requirement
+  bit); run `webgpu_tests/bake_key/run.sh` and a web template build before merging to `webgpu-4.8`.
+
+**Traps found in 2.72 (numbered inside the section; the coordinator renumbers on merge).**
+
+- **Trap 2.72-a: Vulkan does not use the firstInstance path.** `API_TRAIT_FIRST_INSTANCE_INDEX` is 0 in the base
+  driver and only the WebGPU driver sets it, so on Vulkan the scene shader gets its instance index from the push constant,
+  and an indirect command that puts it in `firstInstance` draws the wrong instance data. The cull writes `firstInstance`
+  only when the path is on (and the cluster's index in the debug view, which needs `drawIndirectFirstInstance`, enabled
+  on the device already). Found by "virtual geometry supported: false" after gating on the trait.
+- **Trap 2.72-b: a default sampler has no mips.** `sampler_rd_get_default(NEAREST, ...)` has `maxLod` 0, so
+  `textureLod(hzb, uv, 4.0)` quietly reads level 0, the four-corner depth test sees only the corners of a box, and
+  visible clusters are culled as occluded (rock silhouettes lost chunks, and stayed lost, because the hole then shows
+  nothing nearer). Use `CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS`. Check a culling change by comparing the frame
+  with the test off and on: they must be identical on a static camera.
+- **Trap 2.72-c: a depth pyramid of a non-power-of-two size drifts.** Halving and rounding 1280x720 down to 1x1 makes a
+  texel of a high mip cover a different part of the screen than a normalized coordinate says, so a lookup is not
+  conservative. The pyramid is sized to powers of two and mip 0 takes the farthest depth of every depth texel it touches.
+- **Trap 2.72-d: measuring on a shared GPU.** Other work on the machine made one run of a pair ten times slower than the
+  next (GPU 126 ms against 16 ms for the same frame). Quote best of several runs, GPU time rather than frame time, and look
+  at `nvidia-smi` first. Frame time on the hidden Xvfb display is about 20 ms whatever the scene.
+- **Trap 2.72-e: `has_environment()` counts an empty variable.** `GODOT_VG_NO_HZB=` with nothing after the `=` still turns
+  the pyramid off, so an A/B loop over `1 ""` ran two identical arms.
+
 
 ## 3. Traps and lessons — read before debugging
 
