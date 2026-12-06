@@ -451,6 +451,10 @@ Dictionary RenderingServerDefault::get_dlss_frame_generation_statistics() const 
 	return stats;
 }
 
+bool RenderingServerDefault::is_atmosphere_supported() const {
+	return RSG::scene != nullptr && RSG::scene->atmosphere_is_supported();
+}
+
 bool RenderingServerDefault::is_raytracing_supported() const {
 	return RSG::scene != nullptr && RSG::scene->raytracing_is_supported();
 }

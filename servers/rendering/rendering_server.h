@@ -722,6 +722,10 @@ public:
 	virtual void environment_set_light_shafts(RID p_env, bool p_enable, float p_intensity, float p_threshold, float p_decay, const Color &p_tint) = 0;
 	virtual void environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality p_quality) = 0;
 
+	virtual void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) = 0;
+	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
+	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;
+
 	virtual void environment_set_tonemap(RID p_env, RSE::EnvironmentToneMapper p_tone_mapper, float p_exposure, float p_white) = 0;
 	virtual void environment_set_tonemap_agx_contrast(RID p_env, float p_agx_contrast) = 0;
 	virtual void environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip) = 0;
@@ -1152,6 +1156,9 @@ public:
 	// True when the device has hardware ray tracing (ray queries) and the active renderer is Forward+, i.e. when
 	// viewport_set_raytracing_quality() can have an effect.
 	virtual bool is_raytracing_supported() const = 0;
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when an Environment's atmosphere can
+	// draw. When it returns false the sky and fog the Environment already has are used instead.
+	virtual bool is_atmosphere_supported() const = 0;
 
 	virtual void set_print_gpu_profile(bool p_enable) = 0;
 
@@ -1292,6 +1299,7 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesGrainType, RenderingServer::CameraAtt
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesLUTInput, RenderingServer::CameraAttributesLUTInput);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::CameraAttributesMotionBlurQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

@@ -816,6 +816,13 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				}
 
 				Color linear_col = light->color.srgb_to_linear();
+				if (p_render_data->atmosphere_sun.active) {
+					// Sunlight through the atmosphere: redder and dimmer toward the horizon, none once the planet is in the way.
+					const Vector3 atmosphere_transmittance = p_render_data->atmosphere_sun.transmittance(light_transform.basis.xform(Vector3(0, 0, 1)).normalized());
+					linear_col.r *= atmosphere_transmittance.x;
+					linear_col.g *= atmosphere_transmittance.y;
+					linear_col.b *= atmosphere_transmittance.z;
+				}
 				light_data.color[0] = linear_col.r;
 				light_data.color[1] = linear_col.g;
 				light_data.color[2] = linear_col.b;

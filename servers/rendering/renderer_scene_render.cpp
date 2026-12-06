@@ -484,6 +484,26 @@ RendererEnvironmentStorage::LightShafts RendererSceneRender::environment_get_lig
 	return environment_storage.environment_get_light_shafts(p_env);
 }
 
+void RendererSceneRender::environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) {
+	environment_storage.environment_set_atmosphere(p_env, p_enable, p_planet_radius, p_atmosphere_height, p_ground_altitude, p_ground_albedo, p_intensity, p_sun_disc_intensity);
+}
+
+void RendererSceneRender::environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) {
+	environment_storage.environment_set_atmosphere_scattering(p_env, p_rayleigh_scattering, p_rayleigh_density, p_mie_density, p_mie_anisotropy, p_ozone_density, p_aerial_perspective, p_aerial_distance_scale);
+}
+
+void RendererSceneRender::environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) {
+	environment_storage.environment_set_atmosphere_quality(p_quality);
+}
+
+RSE::EnvironmentAtmosphereQuality RendererSceneRender::environment_get_atmosphere_quality() const {
+	return environment_storage.environment_get_atmosphere_quality();
+}
+
+RendererEnvironmentStorage::Atmosphere RendererSceneRender::environment_get_atmosphere(RID p_env) const {
+	return environment_storage.environment_get_atmosphere(p_env);
+}
+
 // SSR
 
 void RendererSceneRender::environment_set_ssr(RID p_env, bool p_enable, int p_max_steps, float p_fade_int, float p_fade_out, float p_depth_tolerance) {

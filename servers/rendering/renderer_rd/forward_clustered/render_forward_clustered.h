@@ -39,6 +39,7 @@
 #endif
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_effects.h"
+#include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
@@ -366,6 +367,14 @@ private:
 			float volumetric_fog_inv_length;
 			float volumetric_fog_detail_spread;
 			uint32_t volumetric_fog_pad;
+
+			uint32_t atmosphere_enabled;
+			float atmosphere_inv_length;
+			float atmosphere_depth_exponent;
+			float atmosphere_strength;
+
+			float atmosphere_illumination[3];
+			float atmosphere_pad;
 		};
 
 		struct PushConstantUbershader {
@@ -988,6 +997,7 @@ public:
 	/* HARDWARE RAY TRACING */
 
 	virtual bool raytracing_is_supported() const override;
+	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
 	virtual bool raytracing_wants_scene(RID p_viewport) override;
 	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) override;
 
@@ -1025,6 +1035,7 @@ public:
 
 	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
 	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
+	RendererRD::Atmosphere *atmosphere = nullptr; // Native devices only.
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_motion_result; // The motion list's.
 	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.

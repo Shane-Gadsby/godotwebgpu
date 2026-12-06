@@ -1,0 +1,489 @@
+/**************************************************************************/
+/*  atmosphere.cpp                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the       */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "atmosphere.h"
+
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/storage/utilities.h"
+#include "servers/rendering/storage/camera_attributes_storage.h"
+
+using namespace RendererRD;
+
+// Hillaire's Earth: coefficients per kilometer, scale heights in kilometers.
+static const float RAYLEIGH_SCATTERING_SCALE = 0.0331f; // The blue channel; the color property is relative to it.
+static const float RAYLEIGH_SCALE_HEIGHT = 8.0f;
+static const float MIE_SCATTERING = 0.003996f;
+static const float MIE_EXTINCTION = 0.00444f;
+static const float MIE_SCALE_HEIGHT = 1.2f;
+static const float OZONE_EXTINCTION[3] = { 0.000650f, 0.001881f, 0.000085f };
+
+// How far the aerial perspective volume reaches, in kilometers of atmosphere along a view ray. Environment's
+// aerial_distance_scale stretches the world into that.
+static const float AERIAL_LENGTH_KM = 32.0f;
+static const float AERIAL_DEPTH_EXPONENT = 0.5f;
+
+Atmosphere *Atmosphere::singleton = nullptr;
+
+bool Atmosphere::device_supported() {
+	// Not WebGPU: that driver reports no optional feature, and so does the shader baker's answer for a web target,
+	// which is what keeps the passes and the extra shader bindings out of an exported web build. Of the features every
+	// native driver reports and WebGPU cannot, this one has nothing to do with what the atmosphere does.
+	return RD::get_singleton() != nullptr && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+}
+
+String Atmosphere::shader_define() {
+	return device_supported() ? "\n#define ATMOSPHERE_ENABLED\n" : "";
+}
+
+Atmosphere::QualityLevel Atmosphere::get_quality_level(uint32_t p_quality) {
+	switch (p_quality) {
+		case RSE::ENV_ATMOSPHERE_QUALITY_LOW:
+			return { Size2i(128, 72), 12, Vector3i(32, 32, 16), 1 };
+		case RSE::ENV_ATMOSPHERE_QUALITY_HIGH:
+			return { Size2i(256, 144), 32, Vector3i(64, 64, 48), 2 };
+		case RSE::ENV_ATMOSPHERE_QUALITY_ULTRA:
+			return { Size2i(384, 216), 48, Vector3i(96, 96, 64), 3 };
+		default:
+			return { Size2i(192, 108), 20, Vector3i(48, 48, 32), 2 };
+	}
+}
+
+/* The camera's view of the sun, on the CPU */
+
+Vector3 AtmosphereSunAttenuation::transmittance(const Vector3 &p_direction_to_light) const {
+	const float r = camera_radius;
+	const float mu = CLAMP(p_direction_to_light.y, -1.0f, 1.0f);
+
+	// The planet's shadow: a soft edge as wide as the sun's disc, around the true horizon.
+	const float horizon_mu = -Math::sqrt(MAX(0.0f, 1.0f - (bottom_radius * bottom_radius) / (r * r)));
+	const float edge = 0.0047f;
+	const float lit = Math::smoothstep(horizon_mu - edge, horizon_mu + edge, mu);
+	if (lit <= 0.0f) {
+		return Vector3();
+	}
+
+	const float disc = r * r * (mu * mu - 1.0f) + top_radius * top_radius;
+	const float t_top = -r * mu + Math::sqrt(MAX(0.0f, disc));
+	const int steps = 64;
+	const float dt = MAX(t_top, 0.0f) / float(steps);
+	const float sin_theta = Math::sqrt(MAX(0.0f, 1.0f - mu * mu));
+
+	Vector3 optical_depth;
+	for (int i = 0; i < steps; i++) {
+		const float t = (float(i) + 0.5f) * dt;
+		// Position along the ray in the plane of the planet's center, the camera and the light.
+		const float px = sin_theta * t;
+		const float py = r + mu * t;
+		const float height = MAX(Math::sqrt(px * px + py * py) - bottom_radius, 0.0f);
+
+		const float density_rayleigh = Math::exp(rayleigh_exp_scale * height);
+		const float density_mie = Math::exp(mie_exp_scale * height);
+		const float density_ozone = CLAMP(height < 25.0f ? height / 15.0f - 2.0f / 3.0f : -height / 15.0f + 8.0f / 3.0f, 0.0f, 1.0f);
+		for (int c = 0; c < 3; c++) {
+			optical_depth[c] += (rayleigh_scattering[c] * density_rayleigh + mie_extinction[c] * density_mie + ozone_extinction[c] * density_ozone) * dt;
+		}
+	}
+	return Vector3(Math::exp(-optical_depth.x), Math::exp(-optical_depth.y), Math::exp(-optical_depth.z)) * lit;
+}
+
+/* Render buffers */
+
+void Atmosphere::RenderBuffersAtmosphere::free_textures() {
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return;
+	}
+	RID *rids[] = { &transmittance, &multiscatter, &sky_view, &aerial, &ubo };
+	for (RID *rid : rids) {
+		if (rid->is_valid()) {
+			rd->free_rid(*rid);
+			*rid = RID();
+		}
+	}
+	luts_valid = false;
+	sky_view_valid = false;
+	aerial_valid = false;
+	quality = UINT32_MAX;
+}
+
+void Atmosphere::RenderBuffersAtmosphere::free_data() {
+	free_textures();
+}
+
+Atmosphere::RenderBuffersAtmosphere::~RenderBuffersAtmosphere() {
+	free_textures();
+}
+
+void Atmosphere::RenderBuffersAtmosphere::ensure(uint32_t p_quality) {
+	if (quality == p_quality && transmittance.is_valid()) {
+		return;
+	}
+	free_textures();
+	quality = p_quality;
+	RD *rd = RD::get_singleton();
+	const QualityLevel level = get_quality_level(p_quality);
+	sky_view_size = level.sky_view_size;
+	aerial_size = level.aerial_size;
+
+	RD::TextureFormat tf;
+	tf.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	tf.texture_type = RD::TEXTURE_TYPE_2D;
+
+	tf.width = 256;
+	tf.height = 64;
+	transmittance = rd->texture_create(tf, RD::TextureView());
+	rd->set_resource_name(transmittance, "Atmosphere transmittance LUT");
+
+	tf.width = 32;
+	tf.height = 32;
+	multiscatter = rd->texture_create(tf, RD::TextureView());
+	rd->set_resource_name(multiscatter, "Atmosphere multiple scattering LUT");
+
+	tf.width = sky_view_size.x;
+	tf.height = sky_view_size.y;
+	sky_view = rd->texture_create(tf, RD::TextureView());
+	rd->set_resource_name(sky_view, "Atmosphere sky-view LUT");
+
+	tf.texture_type = RD::TEXTURE_TYPE_3D;
+	tf.width = aerial_size.x;
+	tf.height = aerial_size.y;
+	tf.depth = aerial_size.z;
+	aerial = rd->texture_create(tf, RD::TextureView());
+	rd->set_resource_name(aerial, "Atmosphere aerial perspective volume");
+
+	ubo = rd->uniform_buffer_create(sizeof(UBO));
+	rd->set_resource_name(ubo, "Atmosphere parameters");
+
+	// Everything stale: a fresh quality starts from nothing.
+	last_ubo = {};
+	luts_valid = false;
+	sky_view_valid = false;
+	sky_revision++;
+}
+
+/* The pass */
+
+Atmosphere::Atmosphere() {
+	singleton = this;
+
+	Vector<ShaderRD::VariantDefine> modes;
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_TRANSMITTANCE\n", true));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MULTISCATTER\n", true));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_SKYVIEW\n", true));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n", true));
+	shader.initialize(modes);
+	// Only ever created on a device where device_supported() is true, and the WebGPU shader baker has none: leave the
+	// group out of a web bake the same way a missing ray query does.
+	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE);
+	shader.enable_group(0);
+	shader_version = shader.version_create();
+	for (int i = 0; i < MODE_MAX; i++) {
+		pipelines[i] = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, i));
+	}
+
+	linear_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+}
+
+Atmosphere::~Atmosphere() {
+	shader.version_free(shader_version);
+	if (singleton == this) {
+		singleton = nullptr;
+	}
+}
+
+void Atmosphere::_fill_model(const RendererEnvironmentStorage::Atmosphere &p_settings, UBO &r_ubo, AtmosphereSunAttenuation &r_attenuation) const {
+	const float bottom = p_settings.planet_radius * 0.001f;
+	const float top = bottom + p_settings.atmosphere_height * 0.001f;
+
+	const Color rayleigh = p_settings.rayleigh_scattering;
+	const float rayleigh_density = p_settings.rayleigh_density * RAYLEIGH_SCATTERING_SCALE;
+	const float rayleigh_rgb[3] = { rayleigh.r * rayleigh_density, rayleigh.g * rayleigh_density, rayleigh.b * rayleigh_density };
+	const float mie_density = p_settings.mie_density;
+	const Color ground = p_settings.ground_albedo.srgb_to_linear();
+
+	for (int c = 0; c < 3; c++) {
+		r_ubo.rayleigh_scattering[c] = rayleigh_rgb[c];
+		r_ubo.mie_scattering[c] = MIE_SCATTERING * mie_density;
+		r_ubo.mie_extinction[c] = MIE_EXTINCTION * mie_density;
+		r_ubo.ozone_extinction[c] = OZONE_EXTINCTION[c] * p_settings.ozone_density;
+	}
+	r_ubo.rayleigh_scattering[3] = -1.0f / RAYLEIGH_SCALE_HEIGHT;
+	r_ubo.mie_scattering[3] = -1.0f / MIE_SCALE_HEIGHT;
+	r_ubo.mie_extinction[3] = p_settings.mie_anisotropy;
+	r_ubo.ozone_extinction[3] = bottom;
+	r_ubo.ground_albedo[0] = ground.r;
+	r_ubo.ground_albedo[1] = ground.g;
+	r_ubo.ground_albedo[2] = ground.b;
+	r_ubo.ground_albedo[3] = top;
+
+	for (int c = 0; c < 3; c++) {
+		r_attenuation.rayleigh_scattering[c] = rayleigh_rgb[c];
+		r_attenuation.mie_extinction[c] = MIE_EXTINCTION * mie_density;
+		r_attenuation.ozone_extinction[c] = OZONE_EXTINCTION[c] * p_settings.ozone_density;
+	}
+	r_attenuation.rayleigh_exp_scale = -1.0f / RAYLEIGH_SCALE_HEIGHT;
+	r_attenuation.mie_exp_scale = -1.0f / MIE_SCALE_HEIGHT;
+	r_attenuation.bottom_radius = bottom;
+	r_attenuation.top_radius = top;
+}
+
+void Atmosphere::prepare(RenderDataRD *p_render_data) {
+	p_render_data->atmosphere_sun = AtmosphereSunAttenuation();
+
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (rb.is_null()) {
+		return;
+	}
+
+	RendererSceneRenderRD *scene = RendererSceneRenderRD::get_singleton();
+	RendererEnvironmentStorage::Atmosphere settings;
+	bool wanted = false;
+	// Not for a stereo view or an orthogonal camera: the LUTs assume one perspective view. A reflection probe draws the
+	// sky (so it does not see black space) but gets no aerial perspective.
+	const bool is_probe = p_render_data->reflection_probe.is_valid();
+	if (scene->is_environment(p_render_data->environment) && p_render_data->scene_data->view_count == 1 && !p_render_data->scene_data->cam_orthogonal) {
+		settings = scene->environment_get_atmosphere(p_render_data->environment);
+		wanted = settings.enabled;
+	}
+
+	Ref<RenderBuffersAtmosphere> data;
+	if (rb->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+		data = rb->get_custom_data(RB_SCOPE_ATMOSPHERE);
+	}
+	if (!wanted) {
+		if (data.is_valid()) {
+			rb->set_custom_data(RB_SCOPE_ATMOSPHERE, Ref<RenderBufferCustomDataRD>());
+		}
+		return;
+	}
+	if (data.is_null()) {
+		data.instantiate();
+		rb->set_custom_data(RB_SCOPE_ATMOSPHERE, data);
+	}
+	data->ensure(settings.quality);
+
+	// The sun: the brightest directional light that shows in the sky.
+	LightStorage *light_storage = LightStorage::get_singleton();
+	Vector3 sun_direction(0, 1, 0);
+	Color sun_color(0, 0, 0);
+	float sun_energy = 0.0f;
+	float sun_size = 0.0f;
+	float best = 0.0f;
+	const float exposure = p_render_data->camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) : 1.0f;
+	if (p_render_data->lights) {
+		const PagedArray<RID> &lights = *p_render_data->lights;
+		for (int i = 0; i < (int)lights.size(); i++) {
+			if (!light_storage->owns_light_instance(lights[i])) {
+				continue;
+			}
+			RID base = light_storage->light_instance_get_base_light(lights[i]);
+			ERR_CONTINUE(base.is_null());
+			if (light_storage->light_get_type(base) != RSE::LIGHT_DIRECTIONAL || light_storage->light_directional_get_sky_mode(base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_ONLY || light_storage->light_is_negative(base)) {
+				continue;
+			}
+			float energy = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY);
+			// Energies as the light buffers upload them: pi unless the project uses physical light units.
+			energy *= scene->is_using_physical_light_units() ? light_storage->light_get_param(base, RSE::LIGHT_PARAM_INTENSITY) : Math::PI;
+			Color color = light_storage->light_get_color(base).srgb_to_linear();
+			const float score = energy * MAX(color.r, MAX(color.g, color.b));
+			if (score > best) {
+				best = score;
+				sun_energy = energy * exposure;
+				sun_color = color;
+				sun_size = Math::deg_to_rad(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SIZE));
+				sun_direction = light_storage->light_instance_get_base_transform(lights[i]).basis.xform(Vector3(0, 0, 1)).normalized();
+			}
+		}
+	}
+
+	// The camera: a flat patch of the world above a round planet, whose up is +Y.
+	const Transform3D &cam = p_render_data->scene_data->cam_transform;
+	const float bottom = settings.planet_radius * 0.001f;
+	const float top = bottom + settings.atmosphere_height * 0.001f;
+	const float altitude = MAX((cam.origin.y + settings.ground_altitude) * 0.001f, 0.0002f);
+	const float camera_radius = MIN(bottom + altitude, top - 0.001f);
+
+	UBO &ubo = data->frame_ubo;
+	memset(&ubo, 0, sizeof(UBO));
+	AtmosphereSunAttenuation attenuation;
+	_fill_model(settings, ubo, attenuation);
+	attenuation.camera_radius = camera_radius;
+	attenuation.active = true;
+
+	const Vector3 transmittance = attenuation.transmittance(sun_direction);
+
+	ubo.sun[0] = sun_direction.x;
+	ubo.sun[1] = sun_direction.y;
+	ubo.sun[2] = sun_direction.z;
+	ubo.sun[3] = camera_radius;
+
+	const Basis &basis = cam.basis;
+	const Vector3 right = basis.get_column(0);
+	const Vector3 up = basis.get_column(1);
+	const Vector3 back = basis.get_column(2);
+	const bool aerial = !is_probe && settings.aerial_perspective > 0.0f && settings.aerial_distance_scale > 0.0f;
+	const float aerial_length = AERIAL_LENGTH_KM * 1000.0f / MAX(settings.aerial_distance_scale, 0.001f);
+	for (int c = 0; c < 3; c++) {
+		ubo.cam_right[c] = right[c];
+		ubo.cam_up[c] = up[c];
+		ubo.cam_back[c] = back[c];
+	}
+	ubo.cam_right[3] = 0.001f * settings.aerial_distance_scale;
+	ubo.cam_up[3] = aerial_length;
+	ubo.cam_back[3] = AERIAL_DEPTH_EXPONENT;
+
+	const QualityLevel level = get_quality_level(settings.quality);
+	ubo.steps[0] = level.sky_view_steps;
+	ubo.steps[1] = level.aerial_steps_per_slice;
+
+	Projection correction;
+	correction.set_depth_correction(p_render_data->scene_data->flip_y, true);
+	const Projection view_inv_projection = (correction * p_render_data->scene_data->view_projection[0]).inverse();
+	MaterialStorage::store_camera(view_inv_projection, ubo.view_inv_projection);
+
+	data->active = true;
+	data->aerial_active = aerial;
+	data->bottom_radius = bottom;
+	data->camera_radius = camera_radius;
+	data->intensity = settings.intensity;
+	data->sun_direction[0] = sun_direction.x;
+	data->sun_direction[1] = sun_direction.y;
+	data->sun_direction[2] = sun_direction.z;
+	// The light's angular size, or the real sun's (0.53 degrees across) when it has none.
+	data->sun_angular_radius = sun_size > 0.0f ? sun_size * 0.5f : 0.00465f;
+	data->sun_illumination[0] = sun_color.r * sun_energy;
+	data->sun_illumination[1] = sun_color.g * sun_energy;
+	data->sun_illumination[2] = sun_color.b * sun_energy;
+	data->sun_disc_radiance[0] = data->sun_illumination[0] * transmittance.x * settings.sun_disc_intensity;
+	data->sun_disc_radiance[1] = data->sun_illumination[1] * transmittance.y * settings.sun_disc_intensity;
+	data->sun_disc_radiance[2] = data->sun_illumination[2] * transmittance.z * settings.sun_disc_intensity;
+	data->aerial_inv_length = 1.0f / aerial_length;
+	data->aerial_depth_exponent = AERIAL_DEPTH_EXPONENT;
+	data->aerial_strength = aerial ? settings.aerial_perspective : 0.0f;
+
+	p_render_data->atmosphere_sun = attenuation;
+}
+
+void Atmosphere::_dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector3i &p_size, RID p_transmittance, RID p_multiscatter) {
+	RD *rd = RD::get_singleton();
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	RID shader_rid = shader.version_get_shader(shader_version, p_mode);
+
+	RD::Uniform u_ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_ubo);
+	RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_dest);
+
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[p_mode]);
+	rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 0, u_ubo), 0);
+	rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 1, u_dest), 1);
+	if (p_transmittance.is_valid()) {
+		RD::Uniform u_transmittance(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { linear_sampler, p_transmittance });
+		if (p_multiscatter.is_valid()) {
+			RD::Uniform u_multiscatter(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, { linear_sampler, p_multiscatter });
+			rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 2, u_transmittance, u_multiscatter), 2);
+		} else {
+			rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 2, u_transmittance), 2);
+		}
+	}
+	rd->compute_list_dispatch(compute_list, (p_size.x + 7) / 8, (p_size.y + 7) / 8, 1);
+	rd->compute_list_end();
+}
+
+void Atmosphere::dispatch(RenderDataRD *p_render_data) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (rb.is_null() || !rb->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+		return;
+	}
+	Ref<RenderBuffersAtmosphere> data = rb->get_custom_data(RB_SCOPE_ATMOSPHERE);
+	if (data.is_null() || !data->active) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	RENDER_TIMESTAMP("Atmosphere");
+	RD::get_singleton()->draw_command_begin_label("Atmosphere");
+
+	const UBO &frame = data->frame_ubo;
+	UBO &last = data->last_ubo;
+
+	// The LUTs that do not depend on the sun: the medium and the planet.
+	const size_t model_size = sizeof(float) * 4 * 5;
+	const bool model_changed = !data->luts_valid || memcmp(&frame, &last, model_size) != 0;
+	const bool sun_changed = memcmp(frame.sun, last.sun, sizeof(float) * 4) != 0 || frame.steps[0] != last.steps[0];
+	const bool view_changed = memcmp(&frame, &last, sizeof(UBO)) != 0;
+
+	if (view_changed) {
+		rd->buffer_update(data->ubo, 0, sizeof(UBO), &frame);
+	}
+
+	// A measuring aid: GODOT_ATMOSPHERE_BENCH_REPEAT=N runs the sky-view and aerial perspective passes N times a frame,
+	// so their GPU cost is (frame time with N - frame time with 1) / (N - 1) however small the scene is.
+	static const int bench_repeat = OS::get_singleton()->get_environment("GODOT_ATMOSPHERE_BENCH_REPEAT").to_int();
+	for (int repeat = 1; repeat < bench_repeat; repeat++) {
+		_dispatch_pass(MODE_SKY_VIEW, data->ubo, data->sky_view, Vector3i(data->sky_view_size.x, data->sky_view_size.y, 1), data->transmittance, data->multiscatter);
+		if (data->aerial_active) {
+			_dispatch_pass(MODE_AERIAL, data->ubo, data->aerial, data->aerial_size, data->transmittance, data->multiscatter);
+		}
+	}
+
+	if (model_changed) {
+		_dispatch_pass(MODE_TRANSMITTANCE, data->ubo, data->transmittance, Vector3i(256, 64, 1), RID(), RID());
+		_dispatch_pass(MODE_MULTISCATTER, data->ubo, data->multiscatter, Vector3i(32, 32, 1), data->transmittance, RID());
+		data->luts_valid = true;
+	}
+
+	if (model_changed || sun_changed || !data->sky_view_valid) {
+		_dispatch_pass(MODE_SKY_VIEW, data->ubo, data->sky_view, Vector3i(data->sky_view_size.x, data->sky_view_size.y, 1), data->transmittance, data->multiscatter);
+		data->sky_view_valid = true;
+
+		// The radiance map is drawn from the sky-view LUT, which is costly: ask for a redraw only for a move the eye can see.
+		const Vector3 sun(frame.sun[0], frame.sun[1], frame.sun[2]);
+		if (model_changed || data->radiance_sun_direction.dot(sun) < 0.99995f || Math::abs(data->radiance_camera_radius - frame.sun[3]) > 0.05f) {
+			data->radiance_sun_direction = sun;
+			data->radiance_camera_radius = frame.sun[3];
+			data->sky_revision++;
+		}
+	}
+
+	if (data->aerial_active && (view_changed || !data->aerial_valid)) {
+		_dispatch_pass(MODE_AERIAL, data->ubo, data->aerial, data->aerial_size, data->transmittance, data->multiscatter);
+		data->aerial_valid = true;
+	}
+
+	last = frame;
+	rd->draw_command_end_label();
+	RENDER_TIMESTAMP("Atmosphere done");
+}
