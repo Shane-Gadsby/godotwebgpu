@@ -1692,6 +1692,41 @@
 				Sets the values to be used for ambient light rendering. See [Environment] for more details.
 			</description>
 		</method>
+		<method name="environment_set_atmosphere">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="planet_radius" type="float" />
+			<param index="3" name="atmosphere_height" type="float" />
+			<param index="4" name="ground_altitude" type="float" />
+			<param index="5" name="ground_albedo" type="Color" />
+			<param index="6" name="intensity" type="float" />
+			<param index="7" name="sun_disc_intensity" type="float" />
+			<description>
+				Sets the planet and the overall look of the physically based atmosphere of the environment. This is what [member Environment.atmosphere_enabled], [member Environment.atmosphere_planet_radius], [member Environment.atmosphere_height], [member Environment.atmosphere_ground_altitude], [member Environment.atmosphere_ground_albedo], [member Environment.atmosphere_intensity] and [member Environment.atmosphere_sun_disc_intensity] call. Radius, height and altitude are in meters.
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
+			<description>
+				Sets the quality of every physically based atmosphere: the resolution and step count of its look-up textures and of the aerial perspective volume. Cheap to change at run time. See [member ProjectSettings.rendering/environment/atmosphere/quality].
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_scattering">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="rayleigh_scattering" type="Color" />
+			<param index="2" name="rayleigh_density" type="float" />
+			<param index="3" name="mie_density" type="float" />
+			<param index="4" name="mie_anisotropy" type="float" />
+			<param index="5" name="ozone_density" type="float" />
+			<param index="6" name="aerial_perspective" type="float" />
+			<param index="7" name="aerial_distance_scale" type="float" />
+			<description>
+				Sets the air of the physically based atmosphere of the environment and how much haze it puts on the scene. This is what [member Environment.atmosphere_rayleigh_scattering], [member Environment.atmosphere_rayleigh_density], [member Environment.atmosphere_mie_density], [member Environment.atmosphere_mie_anisotropy], [member Environment.atmosphere_ozone_density], [member Environment.atmosphere_aerial_perspective] and [member Environment.atmosphere_aerial_distance_scale] call.
+			</description>
+		</method>
 		<method name="environment_set_background">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -1875,41 +1910,6 @@
 			<param index="5" name="tint" type="Color" />
 			<description>
 				Sets the screen-space light shafts of the environment. See [member Environment.light_shafts_enabled] for details.
-			</description>
-		</method>
-		<method name="environment_set_atmosphere">
-			<return type="void" />
-			<param index="0" name="env" type="RID" />
-			<param index="1" name="enable" type="bool" />
-			<param index="2" name="planet_radius" type="float" />
-			<param index="3" name="atmosphere_height" type="float" />
-			<param index="4" name="ground_altitude" type="float" />
-			<param index="5" name="ground_albedo" type="Color" />
-			<param index="6" name="intensity" type="float" />
-			<param index="7" name="sun_disc_intensity" type="float" />
-			<description>
-				Sets the planet and the overall look of the physically based atmosphere of the environment. This is what [member Environment.atmosphere_enabled], [member Environment.atmosphere_planet_radius], [member Environment.atmosphere_height], [member Environment.atmosphere_ground_altitude], [member Environment.atmosphere_ground_albedo], [member Environment.atmosphere_intensity] and [member Environment.atmosphere_sun_disc_intensity] call. Radius, height and altitude are in meters.
-			</description>
-		</method>
-		<method name="environment_set_atmosphere_quality">
-			<return type="void" />
-			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
-			<description>
-				Sets the quality of every physically based atmosphere: the resolution and step count of its look-up textures and of the aerial perspective volume. Cheap to change at run time. See [member ProjectSettings.rendering/environment/atmosphere/quality].
-			</description>
-		</method>
-		<method name="environment_set_atmosphere_scattering">
-			<return type="void" />
-			<param index="0" name="env" type="RID" />
-			<param index="1" name="rayleigh_scattering" type="Color" />
-			<param index="2" name="rayleigh_density" type="float" />
-			<param index="3" name="mie_density" type="float" />
-			<param index="4" name="mie_anisotropy" type="float" />
-			<param index="5" name="ozone_density" type="float" />
-			<param index="6" name="aerial_perspective" type="float" />
-			<param index="7" name="aerial_distance_scale" type="float" />
-			<description>
-				Sets the air of the physically based atmosphere of the environment and how much haze it puts on the scene. This is what [member Environment.atmosphere_rayleigh_scattering], [member Environment.atmosphere_rayleigh_density], [member Environment.atmosphere_mie_density], [member Environment.atmosphere_mie_anisotropy], [member Environment.atmosphere_ozone_density], [member Environment.atmosphere_aerial_perspective] and [member Environment.atmosphere_aerial_distance_scale] call.
 			</description>
 		</method>
 		<method name="environment_set_light_shafts_quality">
@@ -2670,6 +2670,12 @@
 				[b]Warning:[/b] This function is primarily intended for editor usage. For in-game use cases, prefer physics collision.
 			</description>
 		</method>
+		<method name="is_atmosphere_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ on a native desktop driver. Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
+			</description>
+		</method>
 		<method name="is_dlss_frame_generation_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -2694,10 +2700,6 @@
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
 			</description>
 		</method>
-		<method name="is_atmosphere_supported" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ on a native desktop driver. Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
 		<method name="is_pipeline_precompile_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -6878,6 +6880,15 @@
 		<constant name="ENV_SSIL_QUALITY_ULTRA" value="4" enum="EnvironmentSSILQuality">
 			Highest quality screen-space indirect lighting. Uses the adaptive target setting which can be dynamically adjusted to smoothly balance performance and visual quality.
 		</constant>
+		<constant name="ENV_LIGHT_SHAFTS_QUALITY_LOW" value="0" enum="EnvironmentLightShaftsQuality">
+			16 samples per light shaft.
+		</constant>
+		<constant name="ENV_LIGHT_SHAFTS_QUALITY_MEDIUM" value="1" enum="EnvironmentLightShaftsQuality">
+			32 samples per light shaft.
+		</constant>
+		<constant name="ENV_LIGHT_SHAFTS_QUALITY_HIGH" value="2" enum="EnvironmentLightShaftsQuality">
+			64 samples per light shaft.
+		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_LOW" value="0" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 128 x 72 with 12 steps, aerial perspective volume of 32 x 32 x 16 with 1 step per slice.
 		</constant>
@@ -6889,15 +6900,6 @@
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_ULTRA" value="3" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 384 x 216 with 48 steps, aerial perspective volume of 96 x 96 x 64 with 3 steps per slice.
-		</constant>
-		<constant name="ENV_LIGHT_SHAFTS_QUALITY_LOW" value="0" enum="EnvironmentLightShaftsQuality">
-			16 samples per light shaft.
-		</constant>
-		<constant name="ENV_LIGHT_SHAFTS_QUALITY_MEDIUM" value="1" enum="EnvironmentLightShaftsQuality">
-			32 samples per light shaft.
-		</constant>
-		<constant name="ENV_LIGHT_SHAFTS_QUALITY_HIGH" value="2" enum="EnvironmentLightShaftsQuality">
-			64 samples per light shaft.
 		</constant>
 		<constant name="ENV_SDFGI_Y_SCALE_50_PERCENT" value="0" enum="EnvironmentSDFGIYScale">
 			Use 50% scale for SDFGI on the Y (vertical) axis. SDFGI cells will be twice as short as they are wide. This allows providing increased GI detail and reduced light leaking with thin floors and ceilings. This is usually the best choice for scenes that don't feature much verticality.
