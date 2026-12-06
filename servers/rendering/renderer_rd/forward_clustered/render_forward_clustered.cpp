@@ -5974,6 +5974,63 @@ uint32_t RenderForwardClustered::get_pipeline_compilations(RSE::PipelineSource p
 	return scene_shader.get_pipeline_compilations(p_source);
 }
 
+bool RenderForwardClustered::is_pipeline_precompile_supported() const {
+	// Where pipelines compile on the thread that owns the device (WebGPU), a precompile would stall the frame it is called in instead of hiding behind it.
+	return !RD::get_singleton()->requires_synchronous_pipeline_compilation();
+}
+
+void RenderForwardClustered::precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {
+	if (!is_pipeline_precompile_supported() || p_features == 0) {
+		return;
+	}
+
+	// The same flags the renderer sets when it first finds a feature in use, set before anything draws with it.
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS)) {
+		global_pipeline_data_required.use_motion_vectors = true;
+	}
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_NORMAL_ROUGHNESS)) {
+		global_pipeline_data_required.use_normal_and_roughness = true;
+	}
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR)) {
+		global_pipeline_data_required.use_separate_specular = true;
+	}
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_LIGHTMAPS)) {
+		global_pipeline_data_required.use_lightmaps = true;
+	}
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_VOXELGI)) {
+		global_pipeline_data_required.use_voxelgi = true;
+	}
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_SDFGI)) {
+		global_pipeline_data_required.use_sdfgi = true;
+	}
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_REFLECTION_PROBES)) {
+		global_pipeline_data_required.use_reflection_probes = true;
+	}
+
+	// These variants live in the advanced shader group, which compiles when it is enabled and not before.
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS) || p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR) || p_features.has_flag(RSE::PIPELINE_FEATURE_LIGHTMAPS) || p_features.has_flag(RSE::PIPELINE_FEATURE_VOXELGI)) {
+		scene_shader.enable_advanced_shader_group();
+	}
+
+	// The effects create their pipelines in their constructors or with their first context, on the calling thread; do it here, where a loading screen hides it.
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_BLUR) && camera_motion_blur == nullptr) {
+		camera_motion_blur = memnew(RendererRD::CameraMotionBlur);
+	}
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_FSR2) && fsr2_effect != nullptr) {
+		RendererRD::FSR2Context *context = fsr2_effect->create_context(Size2i(64, 64), Size2i(128, 128));
+		if (context != nullptr) {
+			memdelete(context);
+		}
+	}
+
+	// Compiles every existing surface's pipelines for the new set now, in the background, and later surfaces' as they are created.
+	_update_dirty_geometry_pipelines();
+}
+
+uint32_t RenderForwardClustered::get_pipeline_compilations_pending() const {
+	return RD::get_singleton()->get_pipeline_compilations_pending();
+}
+
 void RenderForwardClustered::enable_features(BitField<FeatureBits> p_feature_bits) {
 	if (p_feature_bits.has_flag(FEATURE_MULTIVIEW_BIT)) {
 		scene_shader.enable_multiview_shader_group();

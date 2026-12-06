@@ -12,7 +12,7 @@ struct RTAlphaEntry {
 	uint attribute_offset; // Where its attribute buffer starts in the pool, in uints.
 	uint attribute_stride; // The size of one vertex's attributes in uints.
 	uint uv_offset; // Where the first UV set sits in a vertex's attributes, in uints.
-	uint uv_flags; // 1: two unorm16 values decoded with uv_decode, 0: two floats.
+	uint uv_flags; // 1: two unorm16 values decoded with uv_decode, 0: two floats. 2: clamp the mask UV to [0, 1].
 	uint layer; // The layer of the mask texture holding the albedo texture's alpha.
 	float threshold; // The alpha scissor threshold.
 	vec4 uv_decode; // Compressed UVs: (value - 0.5) * xy.
@@ -67,6 +67,10 @@ bool rt_alpha_pass(uint p_entry, uint p_primitive, vec2 p_barycentric) {
 	uv += rt_alpha_uv(entry, rt_alpha_index(entry, p_primitive, 1u)) * weights.y;
 	uv += rt_alpha_uv(entry, rt_alpha_index(entry, p_primitive, 2u)) * weights.z;
 	uv = uv * entry.uv_material.xy + entry.uv_material.zw;
+	if ((entry.uv_flags & 2u) != 0u) {
+		// Half a texel in from the edges, so the repeating sampler never blends in the opposite edge.
+		uv = clamp(uv, vec2(0.5 / 512.0), vec2(1.0 - 0.5 / 512.0));
+	}
 
 	float alpha = textureLod(rt_alpha_masks, vec3(uv, float(entry.layer)), 0.0).r * entry.albedo_alpha;
 	return alpha >= entry.threshold;

@@ -2698,6 +2698,10 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ on a native desktop driver. Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
+		<method name="is_pipeline_precompile_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method precompile_pipelines] does something: the renderer is Forward+ and the driver compiles pipelines on worker threads (Vulkan, Metal and Direct3D 12; not WebGPU, where a compile stalls the frame that asks for it). Use it to skip a "preparing graphics" step on other renderers. When it returns [code]false[/code], [method precompile_pipelines] does nothing.
 			</description>
 		</method>
 		<method name="is_raytracing_supported" qualifiers="const">
@@ -4067,6 +4071,16 @@
 				Sets the filter quality for omni and spot light shadows in 3D. See also [member ProjectSettings.rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. This parameter is global and cannot be set on a per-viewport basis.
 			</description>
 		</method>
+		<method name="precompile_pipelines">
+			<return type="void" />
+			<param index="0" name="features" type="int" enum="RenderingServer.PipelineFeature" is_bitfield="true" />
+			<description>
+				Starts compiling, on worker threads, the pipelines that every existing and future material needs once the given renderer [param features] are in use.
+				The Forward+ renderer only finds out that a feature is in use (temporal anti-aliasing, screen-space reflections, SDFGI...) when it first renders with it. At that moment every material needs pipelines it has not compiled, and the frame waits for them: the first time on a machine this takes seconds (the driver's compile), later runs find them in the pipeline cache and it takes milliseconds. Calling this early, while a loading screen shows or when the player opens the graphics menu, moves that cost out of gameplay.
+				Wait for it with [method get_rendering_info] and [constant RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING], which counts compilations still running and reaches [code]0[/code] when it is done. Pipelines already compiled are kept; calling this again with the same features does nothing. With the render thread (project setting [member ProjectSettings.rendering/driver/threads/thread_model] set to [code]Multi-Threaded[/code]) the call is queued, so check the count a frame later.
+				[b]Note:[/b] Costs shader compile time and memory for every feature you name, so name only what the game can turn on. Use [method is_pipeline_precompile_supported] to find out whether it does anything.
+			</description>
+		</method>
 		<method name="reflection_probe_create">
 			<return type="RID" />
 			<description>
@@ -4469,6 +4483,76 @@
 				Creates a spot light and adds it to the RenderingServer. It can be accessed with the RID that is returned. This RID can be used in most [code]light_*[/code] RenderingServer functions.
 				Once finished with your RID, you will want to free the RID using the RenderingServer's [method free_rid] method.
 				To place in a scene, attach this spot light to an instance using [method instance_set_base] using the returned RID.
+			</description>
+		</method>
+		<method name="streaming_get_attach_budget_ms" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how many milliseconds a [SectionStreamer] may spend per frame adding and removing nodes, when its own [member SectionStreamer.attach_budget_ms] is negative. See [method streaming_set_quality].
+			</description>
+		</method>
+		<method name="streaming_get_free_budget_ms" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the per-frame time budget, in milliseconds, for freeing GPU resources. [code]0[/code] means no limit. See [method streaming_set_free_budget_ms].
+			</description>
+		</method>
+		<method name="streaming_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.StreamingQuality" />
+			<description>
+				Returns the streaming quality last set with [method streaming_set_quality], or [constant STREAMING_QUALITY_CUSTOM] if a budget was set on its own afterwards.
+			</description>
+		</method>
+		<method name="streaming_get_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns counters for the streaming budgets since the engine started, to show in a debug overlay or to check that a setting does anything. Keys: [code]"frames"[/code] (frames presented), [code]"uploads_paced"[/code] and [code]"upload_bytes_paced"[/code] (resources created by loader threads that were held to the upload budget, and their size), [code]"loader_wait_ms"[/code] and [code]"loader_max_wait_ms"[/code] (time loader threads spent waiting for the budget: total and longest single wait), [code]"wait_timeouts"[/code] (waits given up after 30 ms so a blocked main thread cannot deadlock the loader), [code]"max_frame_upload_bytes"[/code] (the most bytes let through in one frame), [code]"frees_deferred"[/code] (times freeing GPU resources stopped at the budget and carried on later), and [code]"page_uploads"[/code] and [code]"page_upload_bytes"[/code] (page-in work that asked for an allowance, such as virtual geometry pages).
+			</description>
+		</method>
+		<method name="streaming_get_upload_budget_mb" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the per-frame upload budget in megabytes. [code]0[/code] means no limit. See [method streaming_set_upload_budget_mb].
+			</description>
+		</method>
+		<method name="streaming_is_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the streaming budgets do something on this renderer. They need the Vulkan, Direct3D 12 or Metal driver; on a web export (WebGPU) and with the Compatibility renderer they have no effect and this returns [code]false[/code]. Use it to hide the option in a graphics menu.
+				[b]Note:[/b] It is only known once the rendering device exists, so ask after the first frame.
+			</description>
+		</method>
+		<method name="streaming_set_attach_budget_ms">
+			<return type="void" />
+			<param index="0" name="milliseconds" type="float" />
+			<description>
+				Sets how many milliseconds a [SectionStreamer] may spend per frame adding and removing nodes, for streamers that follow the engine setting. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
+		<method name="streaming_set_free_budget_ms">
+			<return type="void" />
+			<param index="0" name="milliseconds" type="float" />
+			<description>
+				Sets how many milliseconds per frame the renderer may spend freeing GPU resources (the textures and buffers of a section that has just been removed). Whatever is left over is freed on later frames. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
+		<method name="streaming_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.StreamingQuality" />
+			<description>
+				Turns the streaming budgets on, off, or to one of three presets (see [enum StreamingQuality]). They keep a world that loads in the background, with [method ResourceLoader.load_threaded_request] or a [SectionStreamer], from making a long frame when a section arrives or leaves:
+				- Resources that loader threads create (textures, mesh buffers) are held to an upload budget per frame, and each is finished on the loader thread, so the main thread never waits for a section's GPU copies.
+				- Freeing the GPU resources of a removed section is spread over frames.
+				- [SectionStreamer] attaches and removes nodes within a time budget per frame.
+				Loading a section takes a little longer in return: at the balanced preset a loader may finish 12 MB of GPU uploads a frame, and a loader that the main thread is blocking on never waits more than 30 ms for it. Streaming of texture mipmaps ([member ProjectSettings.rendering/textures/streaming/enabled]) is separate and works with or without this.
+				The default comes from [member ProjectSettings.rendering/streaming/quality]. Falls back to the stock behaviour where [method streaming_is_supported] is [code]false[/code].
+			</description>
+		</method>
+		<method name="streaming_set_upload_budget_mb">
+			<return type="void" />
+			<param index="0" name="megabytes" type="float" />
+			<description>
+				Sets how many megabytes of resource uploads made by loader threads may finish in one frame. A single resource larger than the budget still goes through, once per frame. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
 			</description>
 		</method>
 		<method name="sub_surface_scattering_set_quality">
@@ -6229,6 +6313,21 @@
 		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
 		</constant>
+		<constant name="STREAMING_QUALITY_OFF" value="0" enum="StreamingQuality">
+			No budgets: loader threads upload as fast as they can, resources are freed all at once, and a [SectionStreamer] attaches up to 2 ms of nodes a frame. The stock behaviour.
+		</constant>
+		<constant name="STREAMING_QUALITY_RELAXED" value="1" enum="StreamingQuality">
+			32 MB of uploads and 2 ms of freeing a frame. Smooths the worst hitches and loads sections fastest.
+		</constant>
+		<constant name="STREAMING_QUALITY_BALANCED" value="2" enum="StreamingQuality">
+			12 MB of uploads and 1 ms of freeing and of attaching nodes a frame.
+		</constant>
+		<constant name="STREAMING_QUALITY_STRICT" value="3" enum="StreamingQuality">
+			4 MB of uploads and 0.5 ms of freeing and of attaching nodes a frame. For a game running at 120 Hz or more; sections take the longest to arrive.
+		</constant>
+		<constant name="STREAMING_QUALITY_CUSTOM" value="4" enum="StreamingQuality">
+			The budgets were set one by one, with [method streaming_set_upload_budget_mb], [method streaming_set_free_budget_ms] or [method streaming_set_attach_budget_ms].
+		</constant>
 		<constant name="VIEWPORT_DLSS_QUALITY_DLAA" value="0" enum="ViewportDLSSQuality">
 			DLAA: DLSS at the native resolution, as an anti-aliasing pass (render scale 1.0).
 		</constant>
@@ -7283,6 +7382,9 @@
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION" value="10" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered to optimize the current scene. These compilations are done in the background and should not cause any stutters whatsoever.
 		</constant>
+		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING" value="11" enum="RenderingInfo">
+			Number of pipeline compilations queued on worker threads that have not finished. [method precompile_pipelines] and loading a scene start them; a frame that needs one of them before it is done waits for it.
+		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
 		</constant>
@@ -7300,6 +7402,33 @@
 		</constant>
 		<constant name="PIPELINE_SOURCE_MAX" value="5" enum="PipelineSource">
 			Represents the size of the [enum PipelineSource] enum.
+		</constant>
+		<constant name="PIPELINE_FEATURE_MOTION_VECTORS" value="1" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for rendering motion vectors: temporal anti-aliasing ([member Viewport.use_taa]), FSR 2, DLSS, and motion blur.
+		</constant>
+		<constant name="PIPELINE_FEATURE_NORMAL_ROUGHNESS" value="2" enum="PipelineFeature" is_bitfield="true">
+			Pipelines that write the normal and roughness buffer: screen-space reflections, SSAO, SSIL, and the other effects that read it.
+		</constant>
+		<constant name="PIPELINE_FEATURE_SEPARATE_SPECULAR" value="4" enum="PipelineFeature" is_bitfield="true">
+			Pipelines that split diffuse and specular light: subsurface scattering.
+		</constant>
+		<constant name="PIPELINE_FEATURE_LIGHTMAPS" value="8" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for baked lightmaps ([LightmapGI]).
+		</constant>
+		<constant name="PIPELINE_FEATURE_VOXELGI" value="16" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for [VoxelGI].
+		</constant>
+		<constant name="PIPELINE_FEATURE_SDFGI" value="32" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for the signed distance field global illumination ([member Environment.sdfgi_enabled]).
+		</constant>
+		<constant name="PIPELINE_FEATURE_REFLECTION_PROBES" value="64" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for rendering into [ReflectionProbe]s.
+		</constant>
+		<constant name="PIPELINE_FEATURE_FSR2" value="128" enum="PipelineFeature" is_bitfield="true">
+			The FSR 2 upscaler's compute passes ([constant VIEWPORT_SCALING_3D_MODE_FSR2]). Unlike the material pipelines these are created during the [method precompile_pipelines] call itself, on the calling thread, so call it from a loading screen.
+		</constant>
+		<constant name="PIPELINE_FEATURE_MOTION_BLUR" value="256" enum="PipelineFeature" is_bitfield="true">
+			The camera motion blur's compute passes ([member CameraAttributes.motion_blur_enabled]). Created during the [method precompile_pipelines] call itself, like [constant PIPELINE_FEATURE_FSR2].
 		</constant>
 		<constant name="SPLASH_STRETCH_MODE_DISABLED" value="0" enum="SplashStretchMode">
 			No stretching is applied.

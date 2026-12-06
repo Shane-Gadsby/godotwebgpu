@@ -33,6 +33,8 @@
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #endif
 
+#include "servers/rendering/rd_hitch_stats.h"
+
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
@@ -78,7 +80,10 @@ void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_call
 
 void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
-	RSG::rasterizer->begin_frame(frame_step);
+	{
+		RD_HITCH_SCOPE(SLOT_RS_BEGIN_FRAME);
+		RSG::rasterizer->begin_frame(frame_step);
+	}
 
 	TIMESTAMP_BEGIN()
 
@@ -96,7 +101,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 #endif // XR_DISABLED
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
-	RSG::scene->update(); //update scenes stuff before updating instances
+	{
+		RD_HITCH_SCOPE(SLOT_RS_SCENE_UPDATE);
+		RSG::scene->update(); //update scenes stuff before updating instances
+	}
 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
 	RSG::canvas->update();
 
@@ -109,7 +117,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	RSG::scene->render_probes();
 
 	GodotProfileZoneGrouped(_profile_zone, "viewport->draw_viewports");
-	RSG::viewport->draw_viewports(p_swap_buffers);
+	{
+		RD_HITCH_SCOPE(SLOT_RS_VIEWPORTS);
+		RSG::viewport->draw_viewports(p_swap_buffers);
+	}
 
 	if (!texture_readbacks.is_empty()) {
 		// After the viewports, so a readback requested during this frame sees what this frame drew.
@@ -124,7 +135,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	RSG::canvas_render->update();
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
-	RSG::rasterizer->end_frame(p_swap_buffers);
+	{
+		RD_HITCH_SCOPE(SLOT_RS_END_FRAME);
+		RSG::rasterizer->end_frame(p_swap_buffers);
+	}
 
 #ifndef XR_DISABLED
 	if (xr_server != nullptr) {
@@ -353,6 +367,8 @@ uint64_t RenderingServerDefault::get_rendering_info(RSE::RenderingInfo p_info) {
 		return RSG::canvas_render->get_pipeline_compilations(RSE::PIPELINE_SOURCE_DRAW) + RSG::scene->get_pipeline_compilations(RSE::PIPELINE_SOURCE_DRAW);
 	} else if (p_info == RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION) {
 		return RSG::canvas_render->get_pipeline_compilations(RSE::PIPELINE_SOURCE_SPECIALIZATION) + RSG::scene->get_pipeline_compilations(RSE::PIPELINE_SOURCE_SPECIALIZATION);
+	} else if (p_info == RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING) {
+		return RSG::scene->get_pipeline_compilations_pending();
 	}
 	return RSG::utilities->get_rendering_info(p_info);
 }
@@ -421,6 +437,10 @@ void RenderingServerDefault::set_debug_generate_wireframes(bool p_generate) {
 
 bool RenderingServerDefault::is_low_end() const {
 	return RendererCompositor::is_low_end();
+}
+
+bool RenderingServerDefault::is_pipeline_precompile_supported() const {
+	return RSG::scene->is_pipeline_precompile_supported();
 }
 
 bool RenderingServerDefault::is_dlss_supported() const {

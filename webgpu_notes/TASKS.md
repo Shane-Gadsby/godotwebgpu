@@ -3410,6 +3410,14 @@ range, because an instance traced only through ray queries has none (the same id
   (`alpha_scissor_threshold`, 0.5 otherwise) and the albedo alpha, and a layer of a 512x512 R8 mask array holding the albedo
   texture's alpha (resampled by a compute pass once per distinct texture, 63 at most). Only the shadow and ambient occlusion
   passes test alpha (set 1 of their shaders); reflections and global illumination use 0x80 and never see these surfaces.
+- **Shaders that cut holes in code** (2026-12-07, for the racing game's foliage): a ray query cannot run a shader's
+  `discard`, so such a surface stays out of the scene unless it declares one of two uniforms. `uniform sampler2D
+  rt_alpha_mask;` (coverage in alpha, first UV set; optional `rt_alpha_threshold` and `rt_alpha_uv_transform`, UV * xy + zw;
+  `repeat_disable` on the mask clamps it half a texel in) makes it alpha tested against that mask while raster keeps its
+  `discard`. `uniform bool rt_treat_as_opaque = true;` puts it in as solid, for holes no UV mask holds (3D noise canopies, a
+  town shader whose only discard is a fence branch). Unset parameters take the shader's declared default, and an unset mask
+  with `hint_default_white` is full coverage. Checked on the foliage scratch scene: the masked shader's RT shadows match
+  StandardMaterial3D's except at leaf edges, opaque gives solid cards, neither uniform gives no leaf shadows (`rt-mask-look-1`).
 - `renderer_scene_cull.cpp`: `_gather_raytracing_instances()` lists every visible mesh of the scenario (not only the
   culled ones: an off screen caster matters), only when the viewport has a feature on and the renderer says it wants them
   (`RendererSceneRender::raytracing_wants_scene()` / `raytracing_set_scene()`, default no-ops for the other renderers).
@@ -3750,6 +3758,218 @@ GLSL compile, not the driver's pipeline compile; 4.4's ubershaders may already h
 8. Volumetric clouds (116). 9. Terrain and foliage at scale (117). 10. Async compute (118). 11. FSR 3 and XeSS (119).
 12. Weather and wet surfaces (120). 13. Long-distance shadows (121). 14. HDR output on Linux (122).
 
+### 2.74 Hitch-free world streaming: section loading and upload pacing on native Vulkan `BUILT 2026-12-07, release-build numbers still to take` *(AAA item 1, board task 109)*
+
+The brief was "Godot loads a scene whole and keeps every texture resident". Checked against this tree (4.8 base), that
+is half out of date, so the section is mostly about what is *still* missing.
+
+**What upstream already has (confirmed in the tree and with `gh search`, 2026-12-07).**
+
+| Piece | State |
+|---|---|
+| Texture mip streaming: `modules/texture_streaming` (`TextureStreaming` singleton), `StreamedTexture2D`, the "Texture2D Streamed" importer, shader feedback buffers in Forward+ and Mobile, `rendering/textures/streaming/*` (enabled, budget, min/max LOD, ops per second), `flush_texture_streaming()` | merged, godot#113429 (2026-08-27), fixes in #123656, #123662, #125910; experimental, off by default, turning it on needs a restart |
+| Async `ResourceLoader` (`load_threaded_request/get`), textures and meshes created from loader threads through `RenderingDevice` transfer workers (`RendererRD::can_create_resources_async()`) | in the engine; open follow-ups #109036 (non-blocking `load_threaded`), #120336 (loader deadlock), #104008 (token leak) |
+| Mesh streaming (godot-proposals#6109), level/world streaming (#1197, #2889, #7144, #11728 world partition), virtual/sparse textures (#1834) | proposals only, nothing merged |
+
+So there is no gap in texture mip streaming itself, and the first attempt at the brief's numbers showed the same for
+loading: a section loaded with `load_threaded_request` is already close to hitch-free. The work below is what the
+measurements still found.
+
+**Test rig** (scratchpad `stream/`, not in the repo): 24 generated sections of 250 m, each six DXT 4096 textures with
+mips (67 MB), a 20k triangle ground mesh and trimesh body, props and three lights, flown at 250 m/s through a 1920x1080
+SubViewport inside a 160x90 window on Xvfb, RTX 4080 SUPER, **dev build** (no optimisation, so absolute times are
+several times a release build's; the shape is what counts). The "light" set has 85 nodes a section, the "heavy" one 500
+(400 props, 100 box bodies). Per-frame times come from `GODOT_HITCH_LOG=0` (below), five or more interleaved runs per
+configuration, medians quoted.
+
+Two things about the rig cost most of the time, and are worth knowing before reading any number:
+
+- **Xvfb has no DRI3**, so `vkQueuePresentKHR` blocks until the GPU has finished the frame and copied it to the X
+  server: 1 to 10 ms of every section frame, on the main thread, that a real display does not charge. It is the
+  `vk_present` slot in the log, and the first tables here were wrong until it was split out (the 3 to 5 ms "submit
+  the uploads" spike was this).
+- **The machine was busy** (load average 25 to 35, other workers' builds), which moves wall-clock percentiles by
+  2x between identical runs. The main thread's own CPU time per frame (`cpu` in the log, `CLOCK_THREAD_CPUTIME_ID`)
+  does not care who else is running, so that is the number used. Blocking waits then show up only in the wall columns.
+
+**Where a frame spike came from, stock threaded loading** (the `[hitch]` line shows the main thread's time in each
+piece):
+
+| Cause | Where | Size (dev build) |
+|---|---|---|
+| `PackedScene.instantiate()` + `add_child()` of the section in one frame | script process phase | 1.1 to 2.5 ms (85 nodes), 2.5 to 4 ms (500) |
+| Freeing a section's textures and buffers in one go | `RenderingDevice::_free_pending_resources` in `_begin_frame` | 2.5 to 6 ms |
+| First draw of the new instances: instance updates | `RendererSceneCull::update` (`rs_scene_update`) | about 2.5 ms (500 nodes) |
+| First draw of the new instances: render lists, draw lists | `RendererViewport::draw_viewports` (`rs_viewports`) | 4 to 8 ms (500 nodes) on top of the steady 3 ms |
+| Anything first used: pipelines, shaders | `render_pipeline_create` | 14 pipelines = 10.7 ms in the first frame only (item 2 of §2.73) |
+| Naive synchronous `load()` | main thread | 16 ms (17 MB) to 130 ms (67 MB) a section |
+
+**Result** (heavy set, main thread CPU ms per frame, medians of five runs; the graph is the hand-off `hitch_graph.png`):
+
+| | p50 | p99 | p99.9 | max | frames over 8.3 ms (120 Hz), per 1000 |
+|---|---|---|---|---|---|
+| `load()` on the main thread (naive, one run) | 2.6 | 4.8 | 49.6 | 56.4 | 3.6 |
+| `load_threaded_request` (stock best practice) | 3.05 | 8.2 | 17.1 | 19.6 | 9.5 |
+| + upload pacing (`quality = Balanced`) | 2.9 | 7.1 | 20.0 | 22.0 | 9.1 |
+| `SectionStreamer`, no budgets | 3.7 | 10.5 | 15.5 | 17.0 | 15.7 |
+| `SectionStreamer` + `quality = Balanced` | 3.2 | 7.2 | 9.7 | 11.3 | 5.3 |
+
+The same configurations by wall time minus the present call (so including waits): stock p99.9 14.0 ms, max 22.8 ms,
+6.8 frames per 1000 over 8.3 ms; `SectionStreamer` + Balanced 8.1 ms, 9.5 ms, 0.8 per 1000. On the light set (before
+the pacing flag was fixed, so `SectionStreamer` with its attach budget only) the stock loader was at p99.9 8.6 ms,
+max 9.6 ms, 1.6 frames per 1000 over 8.3 ms, and `SectionStreamer` at 6.0 to 6.7 ms, max 7.3 to 7.9 ms, none over
+8.3 ms.
+
+What that says, honestly:
+
+- Each piece alone does little; **together they take about 40% off the worst frames** (p99.9 and max, CPU and wall)
+  and nearly all of the frames over a 120 Hz budget, in the dev build. Pacing alone does not help the CPU number
+  (it moves GPU copies off the main thread's submit, which this rig mostly hides); the attach budget alone spreads
+  the instance work but lets the uploads land together.
+- What is left (about 10 ms at the worst, 5 to 8 of it the renderer's own first-draw work for 500 new instances) is not
+  spread by the attach budget: it happens when the instances are first drawn, not when they are added, and
+  `attach_budget_ms` 0.2, 0.5 and 1.0 measure the same. Closing it needs the renderer to amortise its instance
+  set-up, which is not in this change. It is also where a release build will show the least, so the release-template
+  numbers are the open item.
+- The racing game builds its whole track at start, so it has no streaming spikes to attribute apart from that
+  start-up; the numbers are from the synthetic section track, which is what its streamed worlds will look like.
+- Texture mip streaming (upstream's) checked separately: six distant 4096 textures held 69.0 MB resident without it
+  and 6.0 MB with it, in the same project with `rendering/textures/streaming/enabled` flipped.
+
+**What was built.** Three small, separable pieces, each with a switch, a supported query and a fallback to the stock
+path:
+
+1. **Upload pacing** (`RenderingDevice`, `servers/rendering/rendering_streaming_budget.{h,cpp}`). Textures and buffers
+   (16 KB and up) created from a loader thread wait for a per-frame byte allowance and are then finished *on the
+   loader thread*: the transfer worker is submitted straight away and fenced there, so by the time the main thread
+   first draws the resource its copy is long done and `_submit_transfer_workers()` has nothing to wait for. The wait is
+   bounded (30 ms, so a loader the main thread is blocking on cannot deadlock) and one resource bigger than the budget
+   still passes once per frame. At Balanced the loader threads held 138 uploads (1.5 GB) to at most 11.2 MB a frame
+   and waited 1.7 s in total over a 22 s flight. Not used on the web: `RenderingDevice::supports_streaming_pacing()`
+   is false where `buffer_map()` is a shadow copy.
+2. **Budgeted resource frees** (`RenderingDevice::_free_pending_resources(frame, force)`): stops after a time budget and
+   goes on the next time the frame slot comes round; the teardown in `finalize()` forces it. Safe because anything left
+   is only freed later than strictly needed. In the runs above it never had to defer at 1 ms (`frees_deferred` 0): the
+   2.5 to 6 ms frees were the dev build under load; the code is there for sections with more resources.
+3. **`SectionStreamer`** (`scene/main/section_streamer.{h,cpp}`, a `Node`): loads with the threaded loader,
+   instantiates on a worker thread, adds the root empty and then the children a few at a time within the per-frame
+   budget; unloading removes and frees them the same way. A script on the root that wants its children in `_ready()`
+   gets them from `_section_ready()` instead (called once all are in).
+
+Texture mip streaming stays upstream's. What this adds to it is the surface a graphics menu needs:
+`TextureStreaming.is_supported()` (not the Compatibility renderer) and `is_enabled()`; a runtime "off" is
+`min_lod_override = max_lod_override = 0` plus `flush_texture_streaming()`, documented on `is_enabled()`. Turning it on
+stays a restart, because the shaders are built with the feedback writes at start.
+
+**API (house style: runtime switch, project settings, supported query).**
+
+- `RenderingServer.streaming_is_supported() -> bool`, `streaming_set_quality(StreamingQuality)`,
+  `streaming_get_quality()`, `streaming_set_upload_budget_mb(float)`, `streaming_get_upload_budget_mb()`,
+  `streaming_set_free_budget_ms(float)`, `streaming_get_free_budget_ms()`, `streaming_set_attach_budget_ms(float)`,
+  `streaming_get_attach_budget_ms()`, `streaming_get_stats() -> Dictionary`. `StreamingQuality`:
+  `STREAMING_QUALITY_OFF` (stock), `_RELAXED` (32 MB, 2 ms), `_BALANCED` (12 MB, 1 ms), `_STRICT` (4 MB, 0.5 ms),
+  `_CUSTOM` (what the setters leave behind). Off is the default.
+- Project settings `rendering/streaming/quality`, `upload_budget_mb`, `free_budget_ms`, `section_attach_budget_ms`
+  (the last three apply with quality Custom).
+- `SectionStreamer`: `load_section(path, parent = null, transform = Transform3D()) -> int`, `unload_section(id)`,
+  `has_section(id)`, `is_section_ready(id)`, `get_section_state(id)`, `get_section_node(id)`, `get_pending_count()`,
+  `get_section_ids()`, `attach_budget_ms` (negative follows the engine setting), signals `section_ready(id, node)`,
+  `section_unloaded(id)`, `section_failed(id, path)`, `static is_supported()`; docs in `doc/classes/SectionStreamer.xml`.
+- **Virtual geometry phase 3 hook (§2.72):** its page loader calls
+  `RenderingStreamingBudget::get_singleton()->try_consume_upload(bytes)` before it uploads a page (false means try next
+  frame), so geometry pages share the per-frame byte budget with textures and meshes and show in
+  `streaming_get_stats()` as `page_uploads` and `page_upload_bytes`. Nothing calls it yet.
+- `GODOT_HITCH_LOG=<ms>` (environment): prints `[hitch]` lines for frames over the threshold (0 = every frame) with
+  the physics, process, sync and draw split, the main thread's own CPU time, and its time in each call that can stall
+  (`servers/rendering/rd_hitch_stats.h`: RenderingDevice, Vulkan submit and present, the renderer's scene update and
+  viewport draws), plus `[gap]` lines for time spent outside `Main::iteration()`. This is how the tables above were made.
+
+**Not done, and why.** Release-template numbers (a long build, and the dev numbers are inflated); the renderer's own
+first-draw cost for a section's instances (above); a pop-in measure (how late a section arrives with pacing on: the
+bounded 30 ms wait means it never deadlocks, but a Strict budget on a slow disk can arrive after the camera); a
+`SectionStreamer` that decides which sections to load from a position (the game does that, with `load_section`); web
+(unsupported by design, and the web build was not rebuilt: `drivers/webgpu` sees none of it, but `rendering_device.cpp`
+is shared, so a web compile is the check to run before merging).
+
+### 2.75 Shader and pipeline stutter: measured, and the one hitch left is fixed `DONE` *(board task 110; native Vulkan Forward+)*
+
+**Verdict.** The ubershaders and Godot's pipeline cache already cover gameplay: flying the racing game for 90 s (TAA) and for
+a whole three-lap race with the finish screen (FSR 2, 200 s), on caches that were empty, never once made the thread that draws
+the frame compile a pipeline. What was left was two things, both the first time on a machine: a long first frame when a scene
+loads, and a 3 to 5 s freeze the first time the player turns a feature on mid-race (TAA, SDFGI) plus about half a second for
+FSR 2 and motion blur. The freeze is gone with `RenderingServer.precompile_pipelines()`; the load cost is what it was, and
+now a game can put it behind a loading screen on purpose.
+
+**How it was measured.** `GODOT_PIPELINE_LOG=<file>` (`servers/rendering/pipeline_compile_log.{h,cpp}`, a branch when off)
+times every `render_pipeline_create`, `compute_pipeline_create` and every wait for a background compile, says whether it ran
+on the thread that draws (`fg`, a hitch) or on a worker (`bg`, hidden), and writes every frame's duration. The harness is
+`webgpu_tests/pipeline_stutter/` (`run.sh` redirects Godot's pipeline cache and NVIDIA's `__GL_SHADER_DISK_CACHE_PATH` into a
+scratch folder, so the user's own caches are never touched; `analyze.py`, `toggles_report.py`, `plot.py`). Three cache states:
+**cold** (GLSL to SPIR-V, Godot's cache and NVIDIA's all empty), **pcold** (SPIR-V kept, both pipeline caches empty: a shipped
+game with baked shaders on its first launch) and **warm**. The game was the racing game (a scratch copy; braced GDScript),
+autopilot, 1920x1080, with a script that flips graphics settings every 12 s.
+
+| run | first frame (load) | foreground compiles/waits after it |
+|---|---|---|
+| TAA, cold, 90 s | 34.8 s; 79 foreground waits and compiles, 13.5 s of it | none |
+| FSR 2, cold, whole race and finish, 200 s | 25.8 s; 83, 9.2 s | none |
+| TAA, pcold | 16.9 s | none |
+| TAA, warm | 5.3 s; 53 (10 ms in total) | none |
+
+Gameplay is clean because the loader waits for every material's ubershader, and a specialised pipeline then compiles in the
+background while the ubershader draws (only 4 to 16 background compiles, 60 to 900 ms each, in the first minute after load).
+The cold load stall is mostly `wait_for_pipeline` (32 waits, 11.2 s): the first frame cannot draw a material without its
+ubershader, and the driver's compile of a Forward+ scene shader is 0.6 to 1.4 s each. Nothing but a warm cache shortens
+that, so the answer for it is to spend it where the player expects a wait.
+
+**The hitch that was left: first use of a feature.** `RenderForwardClustered` finds out which features are in use while it
+renders (`GlobalPipelineData`: motion vectors, normal and roughness, SDFGI, VoxelGI, lightmaps, separate specular,
+reflection probes). The first frame that needs one recompiles every surface's pipelines for it and waits for the ubershaders.
+Settings toggled mid-race, pcold, before the change:
+
+| toggle | foreground cost | worst frame |
+|---|---|---|
+| TAA on | 2 waits, 3.7 s (the `SceneForwardClusteredShaderRD:35` variant, 16 of them) | 4,987 ms |
+| SDFGI on | 2 waits, 253 ms | 589 ms |
+| motion blur on | 5 compute compiles, 54 ms | 502 ms |
+| FSR 2 on | 9 compute compiles, 485 ms (largest 136 ms) | 687 ms |
+| SSR, SSAO, volumetric fog, light shafts, grain | none | none |
+
+Warm, the same toggles cost 3.5, 1.1, 0.3 and 1.5 ms: the cache holds everything, so this is a first-run problem.
+
+**What was built.** `RenderingServer.precompile_pipelines(features)` names the features a game can turn on; the renderer sets
+the same flags it would have set on first use and compiles every existing and future surface's pipelines for them on worker
+threads. `RenderingServer.is_pipeline_precompile_supported()` is the query (Forward+ on a driver that compiles on workers; false
+on WebGPU, where a compile stalls the calling frame, and on Mobile and Compatibility). `get_rendering_info(RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING)`
+counts compiles still running, so a loading screen can wait for `0`. Flags (`PipelineFeature`, a bit field):
+`PIPELINE_FEATURE_MOTION_VECTORS`, `_NORMAL_ROUGHNESS`, `_SEPARATE_SPECULAR`, `_LIGHTMAPS`, `_VOXELGI`, `_SDFGI`,
+`_REFLECTION_PROBES`, and two that create their compute passes inside the call: `_FSR2` (a throwaway 64x64 context) and
+`_MOTION_BLUR`. The counter is `RenderingDevice::get_pipeline_compilations_pending()`, kept by `PipelineHashMapRD`'s task
+wrapper (a failed creation never reaches `add_compiled_pipeline()`, so counting there would leak).
+
+Same toggles, pcold, `precompile_pipelines(MOTION_VECTORS | NORMAL_ROUGHNESS | SDFGI | FSR2 | MOTION_BLUR)` at the start of
+the race scene (`webgpu_tests/pipeline_stutter/`, images in the board hand-off):
+
+| toggle | foreground cost before | after |
+|---|---|---|
+| TAA on | 3.7 s, frame 4,987 ms | 13 ms (a 2D blit pipeline), worst frame 304 ms |
+| SDFGI on | 253 ms | 0 |
+| motion blur on | 54 ms | 0 |
+| FSR 2 on | 485 ms | 0 |
+
+Pending drops to `0` about 10 s after the call on this loaded machine; the first frame is 12.8 s without the call and 16.2 and
+19.7 s with it (another run with no call measured 16.9 s, so that is inside the noise); warm it is 4.6 s against 5.3 s. The
+call costs a few seconds of background compile once per machine and nothing after.
+
+**Limits of the numbers.** The machine ran at a load average near 25 (the other AAA workers' builds), and Xvfb presents
+at 8 to 12 fps, so absolute frame times and compile times are about double what an idle machine gives. Which pipelines were
+compiled in the foreground, and how many, do not depend on that. DLSS and hardware ray tracing are on other branches and
+were not measured; their pipelines go through `compute_pipeline_create()` on first use, so the log shows them with no
+changes, and a `PIPELINE_FEATURE_DLSS` / `_RAYTRACING` flag belongs next to the FSR 2 one when those branches merge.
+**Not built:** a recorded playthrough replayed at load (a PSO precache file). The driver's cache already is that for a
+machine that has run the game once; replaying would only help the first run, which `precompile_pipelines()` already
+moves behind a loading screen without a file to gather, ship and keep in step with the shaders.
+
 ### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 4, board task 112, tag `aaa`)*
 
 Distant terrain and towers should haze and tint with distance and sun angle, and the sky, the sun's colour and the haze
@@ -3891,6 +4111,13 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 "trap [0-9]"` across this file and `CLAUDE.md`.
 
 **Measurement and environment**
+
+2.75-a. **A "stutter" log needs to say which thread compiled.** The same `render_pipeline_create` takes 0.6 to 1.4 s on a
+   worker (hidden, ubershaders draw meanwhile) and is a hitch on the drawing thread; counting compiles says nothing. Log the
+   thread, and log waits (`PipelineHashMapRD::wait_for_pipeline`) separately: the 3.3 s TAA freeze was a wait, not a compile
+   on the main thread. Also split the first frame (the whole scene load lands in it) from gameplay, or a cold run reads as
+   "everything stutters"; and do not read a toggle's frame from the frame that follows it, since the script's wall clock and
+   the log's differ by the load. Timestamp the toggles with `Time.get_ticks_usec()` and the log's `start_ticks_usec` header.
 
 1. **A software adapter is not this fork's renderer.** Under headless swiftshader every pixel-based
    assertion fails identically whatever the engine drew, because nothing presents to a capturable
@@ -4804,6 +5031,28 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
+- **Trap 2.74-a: Xvfb's present blocks, so a section frame looks like an upload stall.** With no DRI3, `vkQueuePresentKHR`
+  waits for the GPU and copies the frame to the X server, 1 to 10 ms of the frame the new section's content first
+  renders. It looked exactly like "the main thread waits for the transfer workers" (`execute_frame`) and cost hours of
+  tuning the wrong thing. `GODOT_HITCH_LOG` splits it out (`vk_present`); judge by the `cpu` column, or wall time minus
+  `vk_present`. Render into a SubViewport and keep the window tiny, or the present of a 1080p window caps the frame
+  rate at 16 fps.
+- **Trap 2.74-b: wall-clock percentiles on a shared machine are noise.** Load average 25 to 35 (other workers' builds)
+  moved identical runs from p99.9 7 ms to 30 ms. Use the main thread's own CPU time (`CLOCK_THREAD_CPUTIME_ID`),
+  interleave the configurations, run five each and quote medians.
+- **Trap 2.74-c: the display server creates the rendering device before the rendering server exists.** A flag set from
+  `RenderingDevice::initialize()` onto an object `RenderingServer`'s constructor makes is never set: the server
+  reported streaming unsupported and the pacing never ran, which showed as "pacing does nothing" in three matrices.
+  Ask the device from `RenderingServer::init()`, and print `streaming_get_stats()` at the end of any run that is meant
+  to exercise a feature, so a switch that never engaged shows as zeros.
+- **Trap 2.74-d: adding a child whose `owner` is its new parent warns in a dev build, and the warnings stall the
+  frame.** `Node::add_child()` checks that the owner is an ancestor of the child, which a child detached from its owner
+  never is, so re-adding the children of an instantiated scene one by one printed 85 warnings a section; with the
+  printing under load that was 0.1 to 3.5 s on the first `add_child`, seemingly at random. Unset the owner around the
+  add and set it back (`SectionStreamer` does).
+- **Trap 2.74-e: `pkill -f godot...` kills the other workers' runs.** Three workers' engines share the machine; stop a
+  benchmark by the pid of its own script and of the one process whose command line has your scratch path in it.
+
 - **Trap 2.70-g: Xvfb cannot present a Vulkan swap chain** (`vulkan: No DRI3 support detected - required for
   presentation`), so nothing that depends on presenting (frame generation, pacing) can be tested on the hidden display
   the other tiers use; `VK_EXT_headless_surface` crashes inside the NVIDIA driver. A private headless GNOME Shell does

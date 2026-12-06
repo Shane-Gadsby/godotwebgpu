@@ -66,6 +66,9 @@ public:
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) = 0;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) = 0;
+	virtual bool is_pipeline_precompile_supported() const { return false; }
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {}
+	virtual uint32_t get_pipeline_compilations_pending() const { return 0; }
 
 	/* SDFGI UPDATE */
 

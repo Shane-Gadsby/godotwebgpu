@@ -2001,6 +2001,7 @@ private:
 	int frame = 0;
 	TightLocalVector<Frame> frames;
 	uint64_t frames_drawn = 0;
+	SafeNumeric<uint32_t> pipeline_compilations_pending;
 
 	// Whenever logic/physics request a graphics operation (not just deleting a resource) that requires
 	// us to flush all graphics commands, we must set frames_pending_resources_for_processing = frames.size().
@@ -2010,10 +2011,14 @@ private:
 	uint32_t frames_pending_resources_for_processing = 0u;
 
 public:
+	// Whether uploads from loader threads can be paced (RenderingStreamingBudget): the main device, on a driver with transfer
+	// workers. WebGPU keeps the stock path.
+	bool supports_streaming_pacing() const { return is_main_instance && !driver->api_trait_get(RDD::API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY); }
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:
-	void _free_pending_resources(int p_frame);
+	void _free_pending_resources(int p_frame, bool p_force = false);
+	bool _pace_upload(uint64_t p_bytes);
 
 	SafeNumeric<uint64_t> texture_memory;
 	SafeNumeric<uint64_t> buffer_memory;
@@ -2104,6 +2109,11 @@ public:
 	DriverWorkarounds get_driver_workarounds() const;
 
 	uint64_t get_frames_drawn() const { return frames_drawn; }
+
+	// Pipelines queued on worker threads that have not finished compiling (PipelineHashMapRD maintains it).
+	void pipeline_compilation_queued() { pipeline_compilations_pending.increment(); }
+	void pipeline_compilation_finished() { pipeline_compilations_pending.decrement(); }
+	uint32_t get_pipeline_compilations_pending() const { return pipeline_compilations_pending.get(); }
 
 	bool is_composite_alpha_supported() const;
 
