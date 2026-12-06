@@ -115,6 +115,7 @@ public:
 		float mesh_lod_threshold = 1.0;
 		bool virtual_geometry_enabled = true;
 		float virtual_geometry_error_threshold = 1.0;
+		float virtual_geometry_shadow_error_threshold = 1.0;
 
 		uint64_t last_pass = 0;
 
@@ -379,7 +380,7 @@ public:
 	void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread);
 	void viewport_set_occlusion_culling_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality);
 	void viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels);
-	void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold);
+	void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold);
 
 	virtual int viewport_get_render_info(RID p_viewport, RSE::ViewportRenderInfoType p_type, RSE::ViewportRenderInfo p_info);
 	virtual void viewport_set_debug_draw(RID p_viewport, RSE::ViewportDebugDraw p_draw);

@@ -10,6 +10,9 @@
 // pixels, is within the threshold while its parent's is not (so exactly one cluster of every region of the surface
 // is drawn). Survivors append an indexed draw command to the instance's own region of the command buffer, and the
 // instance's count is what the draw call reads from the count buffer.
+//
+// Each instance names the view it is drawn in (the camera, or one shadow map's light), so one dispatch can serve the
+// camera and every shadow view of a frame.
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -32,9 +35,17 @@ struct Instance {
 	uint region_offset; // first command of this instance's region
 	uint region_capacity;
 	uint count_slot;
-	uint pad0;
+	uint view_index;
 	uint pad1;
 	uint pad2;
+};
+
+struct View {
+	vec4 planes[6]; // outward normals: a point is outside when dot(n, p) + d > 0
+	vec4 camera_near; // xyz position, w near plane distance
+	vec4 params; // x pixels per unit at distance 1 (or per unit when orthographic), y error threshold in pixels, z 1 when orthographic
+	mat4 prev_viewproj; // last frame's view and projection, to look up where things were in its depth
+	vec4 hzb; // x 1 when there is a depth pyramid from last frame, y its mip count, zw its size
 };
 
 layout(set = 0, binding = 0, std430) restrict readonly buffer Clusters {
@@ -57,19 +68,18 @@ layout(set = 0, binding = 3, std430) restrict buffer Counts {
 }
 counts;
 
-layout(set = 0, binding = 4, std140) uniform View {
-	vec4 planes[6]; // outward normals: a point is outside when dot(n, p) + d > 0
-	vec4 camera_near; // xyz position, w near plane distance
-	vec4 params; // x pixels per unit at distance 1 (or per unit when orthographic), y error threshold in pixels, z 1 when orthographic
-	mat4 prev_viewproj; // last frame's view and projection, to look up where things were in its depth
-	vec4 hzb; // x 1 when there is a depth pyramid from last frame, y its mip count, zw its size
+layout(set = 0, binding = 4, std430) restrict readonly buffer Views {
+	View data[];
 }
-view;
+views;
+
+// The view of the instance this thread works on (set first thing in main()).
+View view;
 
 layout(set = 0, binding = 6) uniform sampler2D hzb;
 
 layout(set = 0, binding = 5, std430) restrict buffer Stats {
-	uint data[]; // 0: clusters tested, 1: clusters drawn, 2: triangles drawn
+	uint data[]; // 0: unused, 1: clusters drawn, 2: triangles drawn, 3: clusters that did not fit their instance's region
 }
 stats;
 
@@ -128,6 +138,7 @@ void main() {
 
 	Instance inst = instances.data[params.instance_first + instance_local];
 	Cluster c = clusters.data[cluster_index];
+	view = views.data[inst.view_index];
 
 	float scale = inst.max_scale;
 
@@ -171,5 +182,7 @@ void main() {
 		commands.data[at + 4u] = params.debug == 1u ? cluster_index : inst.base_index;
 		atomicAdd(stats.data[1], 1u);
 		atomicAdd(stats.data[2], c.triangle_count_and_level & 0xffffu);
+	} else {
+		atomicAdd(stats.data[3], 1u);
 	}
 }

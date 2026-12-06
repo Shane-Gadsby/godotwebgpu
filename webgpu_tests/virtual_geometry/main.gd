@@ -1,5 +1,5 @@
 extends Node3D
-# Args after "--": mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  shadows=0|1
+# Args after "--": mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  animate=1 (nudge the light so a positional shadow map renders every frame)
 
 var args := {}
 const MESH_PATH := "user://rock.res"
@@ -49,10 +49,30 @@ func _ready() -> void:
 	ground.position = Vector3(0, -1.1, -side * 1.5)
 	add_child(ground)
 
+	var shadows: bool = args.get("shadows", "0") == "1"
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-50, 30, 0)
-	light.shadow_enabled = args.get("shadows", "0") == "1"
+	light.shadow_enabled = shadows and args.get("light", "dir") == "dir"
 	add_child(light)
+	# light=omni or light=spot: a positional light over the field, with the shadows on it instead of the sun's.
+	if args.get("light", "dir") == "omni":
+		var omni := OmniLight3D.new()
+		omni.position = Vector3(0, 7, -side * 1.5)
+		omni.omni_range = side * 2.5
+		omni.light_energy = 6.0
+		omni.shadow_enabled = shadows
+		add_child(omni)
+		moving_light = omni
+	elif args.get("light", "dir") == "spot":
+		var spot := SpotLight3D.new()
+		spot.position = Vector3(0, 14, -side * 1.5 + 4)
+		spot.rotation_degrees = Vector3(-90, 0, 0)
+		spot.spot_range = 40.0
+		spot.spot_angle = 55.0
+		spot.light_energy = 12.0
+		spot.shadow_enabled = shadows
+		add_child(spot)
+		moving_light = spot
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
@@ -70,6 +90,7 @@ func _ready() -> void:
 
 	var vp := get_viewport()
 	vp.virtual_geometry_error_threshold = float(args.get("thr", "1.0"))
+	vp.virtual_geometry_shadow_error_threshold = float(args.get("thrs", "1.0"))
 	vp.virtual_geometry_enabled = mode != "normal"
 	match mode:
 		"clusters": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS
@@ -78,6 +99,8 @@ func _ready() -> void:
 	frames_target = int(args.get("frames", "300"))
 
 var camera: Camera3D
+# Positional lights draw their shadow maps again only when something changed, so a measurement nudges the light each frame (animate=1).
+var moving_light: Light3D
 var frames_target := 300
 var frame := 0
 var cpu_ms := 0.0
@@ -88,6 +111,8 @@ var last_t := 0
 func _process(_d: float) -> void:
 	var now := Time.get_ticks_usec()
 	frame += 1
+	if args.get("animate", "0") == "1" and moving_light:
+		moving_light.position.x += sin(frame * 0.5) * 0.02
 	if args.get("move", "0") == "1" and camera:
 		camera.position = Vector3(sin(frame * 0.04) * 9.0, 6.0, 8.0)
 		camera.rotation_degrees = Vector3(-14, -sin(frame * 0.04) * 12.0, 0)

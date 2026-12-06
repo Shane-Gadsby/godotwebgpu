@@ -51,6 +51,10 @@ namespace RendererRD {
 // compute shader over every (instance, cluster) pair and writes the clusters to draw as indirect commands, one region
 // per instance, with a count the draw reads on the GPU. The scene renderer then draws that region instead of the
 // surface's normal index buffer, from the same vertex buffers.
+//
+// The same cull serves the shadow maps. Each instance names the view it is drawn in (the camera, or the light of one
+// shadow map), so every shadow view of a frame goes through a single call. The camera and the shadow views keep
+// separate buffers (CONTEXT_*), because the shadow passes draw between the camera's cull and the camera's draws.
 class VirtualGeometryRD {
 public:
 	// The GPU copy of one surface's DAG. Owned by the mesh surface (freed by free_surface_data()).
@@ -64,6 +68,7 @@ public:
 		uint32_t index_count = 0;
 		uint32_t level_count = 0;
 		uint32_t source_triangle_count = 0;
+		float radius = 0.0f; // Around the surface's origin, in object space.
 	};
 
 	struct CullInstance {
@@ -71,6 +76,14 @@ public:
 		Transform3D transform;
 		uint32_t list_index = 0; // The element's index in the render list.
 		uint32_t base_index = 0; // Its index in the scene's instance data (the draw's firstInstance).
+		uint32_t view_index = 0; // The view it is drawn in, in the array given to cull().
+	};
+
+	// Which set of buffers a cull works in.
+	enum Context {
+		CONTEXT_CAMERA,
+		CONTEXT_SHADOW,
+		CONTEXT_MAX,
 	};
 
 	struct View {
@@ -113,7 +126,8 @@ private:
 		uint32_t region_offset;
 		uint32_t region_capacity;
 		uint32_t count_slot;
-		uint32_t pad[3];
+		uint32_t view_index;
+		uint32_t pad[2];
 	};
 	static_assert(sizeof(InstanceGPU) == 80, "Must match the shader.");
 
@@ -124,6 +138,7 @@ private:
 		float prev_viewproj[16];
 		float hzb[4];
 	};
+	static_assert(sizeof(ViewGPU) == 208, "Must match the shader.");
 
 	struct HZBPushConstant {
 		int32_t dest_size[2];
@@ -174,23 +189,45 @@ private:
 	RID debug_shader_version;
 	PipelineCacheRD debug_pipeline;
 
-	RID instance_buffer;
-	uint32_t instance_buffer_capacity = 0; // In instances.
-	RID command_buffer;
-	uint32_t command_buffer_capacity = 0; // In commands.
-	RID count_buffer;
-	uint32_t count_buffer_capacity = 0; // In counts.
-	RID view_buffer;
-	RID stats_buffer;
+	struct Buffers {
+		RID instance_buffer;
+		uint32_t instance_buffer_capacity = 0; // In instances.
+		RID command_buffer;
+		uint32_t command_buffer_capacity = 0; // In commands.
+		RID count_buffer;
+		uint32_t count_buffer_capacity = 0; // In counts.
+		RID view_buffer;
+		uint32_t view_buffer_capacity = 0; // In views.
+		RID stats_buffer;
+	};
+	Buffers buffers[CONTEXT_MAX];
 
 	uint32_t max_clusters_per_instance = 4096;
+	uint32_t max_clusters_per_shadow_view = 2048;
 	bool print_statistics = false;
 	uint64_t frame_counter = 0;
 
 	bool enabled = true;
 	float error_threshold = 1.0f;
+	float shadow_error_threshold = 1.0f;
+
+	// What the GPU says it drew: the cull counts clusters and triangles into a small buffer, read back a few frames
+	// late. A viewport's key (its render info) finds the totals of its last frames.
+	struct StatsCounter {
+		uint64_t frame = 0; // The frame being summed.
+		uint64_t accum = 0; // Its triangles so far (a context can cull more than once in a frame).
+		uint64_t last = 0; // The frame before's.
+	};
+	struct ViewportStats {
+		StatsCounter counters[CONTEXT_MAX];
+	};
+	HashMap<uint64_t, ViewportStats> viewport_stats;
+	static void _stats_readback_done(const PackedByteArray &p_data, int64_t p_key, int64_t p_context, int64_t p_frame, int64_t p_instances);
 
 	SurfaceGPU *_get_surface(void *p_surface);
+	// How many commands an instance's region holds: all a cut can need in the camera's view, an estimate from the
+	// instance's size on the shadow map for a shadow view (memory would be wasted on the many small ones).
+	uint32_t _region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view) const;
 	static void _grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_element_size, bool p_indirect);
 
 public:
@@ -201,23 +238,31 @@ public:
 	static void free_surface_data(void *p_data);
 
 	// Per viewport settings, set before each viewport renders.
-	void set_settings(bool p_enabled, float p_error_threshold) {
+	void set_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {
 		enabled = p_enabled;
 		error_threshold = p_error_threshold;
+		shadow_error_threshold = p_shadow_error_threshold;
 	}
 	// Occlusion culling against the previous frame's depth (on by default).
 	void set_occlusion_enabled(bool p_enabled) { occlusion_enabled = p_enabled; }
 	bool is_enabled() const { return enabled; }
 	float get_error_threshold() const { return error_threshold; }
+	// In shadow map texels.
+	float get_shadow_error_threshold() const { return shadow_error_threshold; }
 
 	// Whether a surface can be drawn this way (a valid DAG for its current vertex count).
 	bool surface_is_usable(void *p_surface);
 
-	// Chooses the clusters to draw for these instances in this view.
+	// Chooses the clusters to draw for these instances, each in the view it names (an index into p_views).
 	// p_debug makes the commands carry cluster indices for draw_debug(), which then replaces the normal draw.
 	// p_render_buffers and p_view_projection (the depth corrected projection times the camera's inverse transform) let
-	// it cull against the previous frame's depth; leave the buffers empty to skip occlusion culling.
-	void cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, Result &r_result);
+	// it cull view 0 against the previous frame's depth; leave the buffers empty to skip occlusion culling.
+	// p_stats_key names the viewport the triangle counts are kept for (see get_triangles_drawn()).
+	void cull(Context p_context, const LocalVector<View> &p_views, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, uint64_t p_stats_key, Result &r_result);
+
+	// The triangles the GPU drew for a viewport in a context, as of a few frames ago (the counts come back
+	// asynchronously). 0 until the first one has.
+	uint64_t get_triangles_drawn(Context p_context, uint64_t p_stats_key) const;
 
 	// The debug view: every culled element drawn with a flat colour per cluster (p_mode 0) or per level (1).
 	// p_view_projection is the depth corrected projection times the camera's inverse transform.

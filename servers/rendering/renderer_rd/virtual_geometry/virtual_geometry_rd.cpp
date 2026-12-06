@@ -31,14 +31,13 @@
 #include "virtual_geometry_rd.h"
 
 #include "core/config/project_settings.h"
+#include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
-
-#include <algorithm>
 
 using namespace RendererRD;
 
@@ -81,24 +80,23 @@ VirtualGeometryRD::VirtualGeometryRD() {
 	}
 
 	max_clusters_per_instance = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_instance"));
+	max_clusters_per_shadow_view = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_shadow_view"));
 	print_statistics = OS::get_singleton()->has_environment("GODOT_VG_STATS");
 	occlusion_enabled = !OS::get_singleton()->has_environment("GODOT_VG_NO_HZB");
 
-	view_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(ViewGPU));
-	stats_buffer = RD::get_singleton()->storage_buffer_create(4 * sizeof(uint32_t));
+	for (int i = 0; i < CONTEXT_MAX; i++) {
+		buffers[i].stats_buffer = RD::get_singleton()->storage_buffer_create(4 * sizeof(uint32_t));
+	}
 }
 
 VirtualGeometryRD::~VirtualGeometryRD() {
-	RD::get_singleton()->free_rid(view_buffer);
-	RD::get_singleton()->free_rid(stats_buffer);
-	if (instance_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(instance_buffer);
-	}
-	if (command_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(command_buffer);
-	}
-	if (count_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(count_buffer);
+	for (int i = 0; i < CONTEXT_MAX; i++) {
+		const Buffers &b = buffers[i];
+		for (const RID &rid : { b.view_buffer, b.stats_buffer, b.instance_buffer, b.command_buffer, b.count_buffer }) {
+			if (rid.is_valid()) {
+				RD::get_singleton()->free_rid(rid);
+			}
+		}
 	}
 	shader.version_free(shader_version);
 	debug_pipeline.clear();
@@ -159,6 +157,10 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	gpu->index_count = view.header.index_count;
 	gpu->level_count = view.header.level_count;
 	gpu->source_triangle_count = view.header.source_triangle_count;
+	for (uint32_t i = 0; i < view.header.cluster_count; i++) {
+		const VirtualGeometry::Cluster &c = view.clusters[i];
+		gpu->radius = MAX(gpu->radius, Vector3(c.bounds_center[0], c.bounds_center[1], c.bounds_center[2]).length() + c.bounds_radius);
+	}
 	gpu->clusters = rd->storage_buffer_create(view.header.cluster_count * sizeof(VirtualGeometry::Cluster), Span<uint8_t>((const uint8_t *)view.clusters, view.header.cluster_count * sizeof(VirtualGeometry::Cluster)));
 	gpu->index_buffer = rd->index_buffer_create(view.header.index_count, RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>((const uint8_t *)view.indices, view.header.index_count * sizeof(uint32_t)));
 	gpu->index_array = rd->index_array_create(gpu->index_buffer, 0, view.header.index_count);
@@ -273,15 +275,84 @@ RID VirtualGeometryRD::_build_hzb(const Ref<RenderSceneBuffersRD> &p_render_buff
 	return result;
 }
 
-void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, Result &r_result) {
+uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view) const {
+	// The most clusters a cut can hold is the number at the finest level.
+	uint32_t capacity = MIN(p_surface->leaf_cluster_count, p_context == CONTEXT_SHADOW ? max_clusters_per_shadow_view : max_clusters_per_instance);
+	if (p_context == CONTEXT_SHADOW) {
+		// A shadow map sees an instance at the size it has there: clusters about a few texels across, so the cut holds
+		// about the instance's area in texels over a constant. Most instances are small in most views, and a region
+		// each at the full size would cost memory a frame's worth of shadow views cannot spare. Generous on purpose: a
+		// cut that outgrows its region loses clusters (counted by the cull and warned about).
+		const float radius = p_surface->radius * p_max_scale;
+		const float distance = p_view.orthogonal ? 1.0f : MAX((p_instance.transform.origin - p_view.camera_position).length() - radius, p_view.near);
+		const float diameter = 2.0f * radius * p_view.pixel_scale / distance / MAX(p_view.error_threshold, 0.1f);
+		const float estimate = 256.0f + diameter * diameter * 0.25f;
+		capacity = MIN(capacity, (uint32_t)MIN(estimate, 1.0e9f));
+	}
+	return MAX(capacity, 1u);
+}
+
+void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int64_t p_key, int64_t p_context, int64_t p_frame, int64_t p_instances) {
+	if (!singleton || p_data.size() < (int64_t)(4 * sizeof(uint32_t)) || p_context < 0 || p_context >= CONTEXT_MAX) {
+		return;
+	}
+	const uint32_t *st = reinterpret_cast<const uint32_t *>(p_data.ptr());
+	StatsCounter &counter = singleton->viewport_stats[(uint64_t)p_key].counters[p_context];
+	if (counter.frame != (uint64_t)p_frame) {
+		counter.last = counter.accum;
+		counter.accum = 0;
+		counter.frame = p_frame;
+	}
+	counter.accum += st[2];
+	if (st[3] > 0) {
+		WARN_PRINT_ONCE(vformat("Virtual geometry: %d clusters did not fit the buffer region of their instance and were not drawn (holes in the mesh). Raise the project setting rendering/virtual_geometry/%s.", (int)st[3], p_context == CONTEXT_SHADOW ? "max_clusters_per_shadow_view" : "max_clusters_per_instance"));
+	}
+	if (singleton->print_statistics) {
+		static uint32_t printed[CONTEXT_MAX] = {};
+		if (++printed[p_context] % 120 == 0) {
+			print_line(vformat("VG %sstats: %d instances, %d clusters drawn, %d triangles drawn", p_context == CONTEXT_SHADOW ? "shadow " : "", (int)p_instances, (int)st[1], (int)st[2]));
+		}
+	}
+
+	// Entries of viewports that went away stay small, but do not let them pile up.
+	if (singleton->viewport_stats.size() > 64) {
+		LocalVector<uint64_t> stale;
+		for (const KeyValue<uint64_t, ViewportStats> &kv : singleton->viewport_stats) {
+			bool old = true;
+			for (int i = 0; i < CONTEXT_MAX; i++) {
+				old = old && kv.value.counters[i].frame + 600 < (uint64_t)p_frame;
+			}
+			if (old) {
+				stale.push_back(kv.key);
+			}
+		}
+		for (const uint64_t &key : stale) {
+			singleton->viewport_stats.erase(key);
+		}
+	}
+}
+
+uint64_t VirtualGeometryRD::get_triangles_drawn(Context p_context, uint64_t p_stats_key) const {
+	const ViewportStats *stats = viewport_stats.getptr(p_stats_key);
+	if (!stats) {
+		return 0;
+	}
+	// The camera culls once a frame, so what has arrived of the latest frame is all of it. The shadow views come in
+	// several batches, and the latest frame is only partly here: take the one before.
+	const StatsCounter &counter = stats->counters[p_context];
+	return p_context == CONTEXT_CAMERA ? counter.accum : counter.last;
+}
+
+void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, uint64_t p_stats_key, Result &r_result) {
 	r_result.draws.clear();
 	r_result.draw_for_element.resize(p_list_count);
 	for (uint32_t i = 0; i < p_list_count; i++) {
 		r_result.draw_for_element[i] = -1;
 	}
-	if (p_instances.is_empty()) {
+	if (p_instances.is_empty() || p_views.is_empty()) {
 		return;
 	}
+	Buffers &buffer = buffers[p_context];
 
 	struct Item {
 		SurfaceGPU *surface;
@@ -290,7 +361,7 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 	LocalVector<Item> items;
 	for (uint32_t i = 0; i < p_instances.size(); i++) {
 		SurfaceGPU *s = _get_surface(p_instances[i].surface);
-		if (s) {
+		if (s && p_instances[i].view_index < p_views.size()) {
 			items.push_back({ s, i });
 		}
 	}
@@ -298,7 +369,10 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 		return;
 	}
 	// Instances of the same surface together: one dispatch each.
-	std::stable_sort(items.ptr(), items.ptr() + items.size(), [](const Item &a, const Item &b) { return a.surface < b.surface; });
+	struct ItemOrder {
+		bool operator()(const Item &a, const Item &b) const { return a.surface != b.surface ? a.surface < b.surface : a.instance < b.instance; }
+	};
+	items.sort_custom<ItemOrder>();
 
 	LocalVector<InstanceGPU> gpu_instances;
 	gpu_instances.resize(items.size());
@@ -325,11 +399,11 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 		g.max_scale = MAX(scale.x, MAX(scale.y, scale.z));
 		g.base_index = ci.base_index;
 		g.region_offset = total_commands;
-		// A draw's offset must be known on the CPU, so each instance owns a fixed-size region. The most clusters a
-		// cut can hold is the number at the finest level.
-		g.region_capacity = MIN(s->leaf_cluster_count, max_clusters_per_instance);
+		// A draw's offset must be known on the CPU, so each instance owns a fixed-size region.
+		g.region_capacity = _region_capacity(p_context, s, ci, g.max_scale, p_views[ci.view_index]);
 		g.count_slot = k;
-		g.pad[0] = g.pad[1] = g.pad[2] = 0;
+		g.view_index = ci.view_index;
+		g.pad[0] = g.pad[1] = 0;
 		total_commands += g.region_capacity;
 
 		Draw d;
@@ -345,56 +419,58 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 		r_result.draw_for_element[ci.list_index] = r_result.draws.size();
 		r_result.draws.push_back(d);
 	}
-	for (Draw &d : r_result.draws) {
-		d.command_buffer = RID(); // Filled in below, once the buffers have their final size.
-	}
 
 	RD *rd = RD::get_singleton();
-	_grow(instance_buffer, instance_buffer_capacity, items.size(), sizeof(InstanceGPU), false);
-	_grow(command_buffer, command_buffer_capacity, total_commands, COMMAND_STRIDE, true);
-	_grow(count_buffer, count_buffer_capacity, items.size(), sizeof(uint32_t), true);
+	_grow(buffer.instance_buffer, buffer.instance_buffer_capacity, items.size(), sizeof(InstanceGPU), false);
+	_grow(buffer.command_buffer, buffer.command_buffer_capacity, total_commands, COMMAND_STRIDE, true);
+	_grow(buffer.count_buffer, buffer.count_buffer_capacity, items.size(), sizeof(uint32_t), true);
+	_grow(buffer.view_buffer, buffer.view_buffer_capacity, p_views.size(), sizeof(ViewGPU), false);
 	for (Draw &d : r_result.draws) {
-		d.command_buffer = command_buffer;
-		d.count_buffer = count_buffer;
+		d.command_buffer = buffer.command_buffer;
+		d.count_buffer = buffer.count_buffer;
 	}
 
-	// Last frame's depth, if there is a usable one.
+	// The views. Only the first can be tested against last frame's depth, and only if there is a usable one.
+	LocalVector<ViewGPU> gpu_views;
+	gpu_views.resize(p_views.size());
 	RID hzb_texture;
 	uint32_t hzb_mips = 1;
 	Size2i hzb_size;
-	ViewGPU v;
-	memset(&v, 0, sizeof(ViewGPU));
-	if (p_render_buffers.is_valid() && occlusion_enabled) {
-		hzb_texture = _build_hzb(p_render_buffers, p_view_projection, v.prev_viewproj, hzb_mips, hzb_size);
+	for (uint32_t vi = 0; vi < p_views.size(); vi++) {
+		const View &view = p_views[vi];
+		ViewGPU &v = gpu_views[vi];
+		memset(&v, 0, sizeof(ViewGPU));
+		if (vi == 0 && p_render_buffers.is_valid() && occlusion_enabled) {
+			hzb_texture = _build_hzb(p_render_buffers, p_view_projection, v.prev_viewproj, hzb_mips, hzb_size);
+			v.hzb[0] = hzb_texture.is_valid() ? 1.0f : 0.0f;
+			v.hzb[1] = hzb_mips;
+			v.hzb[2] = hzb_size.x;
+			v.hzb[3] = hzb_size.y;
+		}
+		for (int i = 0; i < 6; i++) {
+			// The shader's convention is dot(n, p) + w > radius when outside; Plane's is dot(n, p) - d.
+			v.planes[i][0] = view.planes[i].normal.x;
+			v.planes[i][1] = view.planes[i].normal.y;
+			v.planes[i][2] = view.planes[i].normal.z;
+			v.planes[i][3] = -view.planes[i].d;
+		}
+		v.camera_near[0] = view.camera_position.x;
+		v.camera_near[1] = view.camera_position.y;
+		v.camera_near[2] = view.camera_position.z;
+		v.camera_near[3] = view.near;
+		v.params[0] = view.pixel_scale;
+		v.params[1] = view.error_threshold;
+		v.params[2] = view.orthogonal ? 1.0f : 0.0f;
+		v.params[3] = 0.0f;
 	}
-	v.hzb[0] = hzb_texture.is_valid() ? 1.0f : 0.0f;
-	v.hzb[1] = hzb_mips;
-	v.hzb[2] = hzb_size.x;
-	v.hzb[3] = hzb_size.y;
 	if (hzb_texture.is_null()) {
 		hzb_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	}
 
-	rd->buffer_update(instance_buffer, 0, items.size() * sizeof(InstanceGPU), gpu_instances.ptr());
-	rd->buffer_clear(count_buffer, 0, items.size() * sizeof(uint32_t));
-	rd->buffer_clear(stats_buffer, 0, 4 * sizeof(uint32_t));
-
-	for (int i = 0; i < 6; i++) {
-		// The shader's convention is dot(n, p) + w > radius when outside; Plane's is dot(n, p) - d.
-		v.planes[i][0] = p_view.planes[i].normal.x;
-		v.planes[i][1] = p_view.planes[i].normal.y;
-		v.planes[i][2] = p_view.planes[i].normal.z;
-		v.planes[i][3] = -p_view.planes[i].d;
-	}
-	v.camera_near[0] = p_view.camera_position.x;
-	v.camera_near[1] = p_view.camera_position.y;
-	v.camera_near[2] = p_view.camera_position.z;
-	v.camera_near[3] = p_view.near;
-	v.params[0] = p_view.pixel_scale;
-	v.params[1] = p_view.error_threshold;
-	v.params[2] = p_view.orthogonal ? 1.0f : 0.0f;
-	v.params[3] = 0.0f;
-	rd->buffer_update(view_buffer, 0, sizeof(ViewGPU), &v);
+	rd->buffer_update(buffer.instance_buffer, 0, items.size() * sizeof(InstanceGPU), gpu_instances.ptr());
+	rd->buffer_update(buffer.view_buffer, 0, gpu_views.size() * sizeof(ViewGPU), gpu_views.ptr());
+	rd->buffer_clear(buffer.count_buffer, 0, items.size() * sizeof(uint32_t));
+	rd->buffer_clear(buffer.stats_buffer, 0, 4 * sizeof(uint32_t));
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	RID shader_rid = shader.version_get_shader(shader_version, 0);
@@ -413,11 +489,11 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 		}
 
 		RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, s->clusters);
-		RD::Uniform u_instances(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer);
-		RD::Uniform u_commands(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, command_buffer);
-		RD::Uniform u_counts(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, count_buffer);
-		RD::Uniform u_view(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 4, view_buffer);
-		RD::Uniform u_stats(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, stats_buffer);
+		RD::Uniform u_instances(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, buffer.instance_buffer);
+		RD::Uniform u_commands(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, buffer.command_buffer);
+		RD::Uniform u_counts(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, buffer.count_buffer);
+		RD::Uniform u_view(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, buffer.view_buffer);
+		RD::Uniform u_stats(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, buffer.stats_buffer);
 		RD::Uniform u_hzb(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>({ hzb_sampler, hzb_texture }));
 		rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats, u_hzb), 0);
 
@@ -435,15 +511,10 @@ void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance>
 	}
 	rd->compute_list_end();
 
+	// What was drawn comes back a few frames later, for the rendering info and the statistics.
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	rd->buffer_get_data_async(buffer.stats_buffer, callable_mp_static(&VirtualGeometryRD::_stats_readback_done).bind((int64_t)p_stats_key, (int64_t)p_context, (int64_t)frame, (int64_t)items.size()), 0, 4 * sizeof(uint32_t));
 	frame_counter++;
-	if (print_statistics && frame_counter % 120 == 0) {
-		// Debug only: reading the buffer back stalls the frame.
-		Vector<uint8_t> data = rd->buffer_get_data(stats_buffer);
-		if (data.size() >= 12) {
-			const uint32_t *st = reinterpret_cast<const uint32_t *>(data.ptr());
-			print_line(vformat("VG stats: %d instances, %d clusters drawn, %d triangles drawn", (int)items.size(), (int)st[1], (int)st[2]));
-		}
-	}
 }
 
 void VirtualGeometryRD::draw_debug(RD::DrawListID p_list, RD::FramebufferFormatID p_framebuffer_format, const Result &p_result, const Projection &p_view_projection, uint32_t p_mode) {
