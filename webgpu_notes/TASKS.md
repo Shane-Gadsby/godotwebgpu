@@ -3325,6 +3325,11 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
   the crop, mean 8.8/255, against 2.9k and 0.5 now); see trap 2.70-o. Shadows, ambient occlusion and global illumination
   at medium measured the same as two runs with it off (within the 1 to 1.6/255 and 2.5 to 6k pixel noise of the race's
   autopilot), so only reflections needed it.
+- **Whole-frame flicker with ray traced ambient occlusion and DLSS (board task 125, fixed 2026-12-07).** The user saw a
+  flicker in both halves of the Super Resolution against Ray Reconstruction clips (rr-look-4, rr-look-5). The picture's
+  mean brightness dipped 2 to 4 levels for three frames in every nine. Bisected per effect: raster, DLSS alone and the
+  other three effects with DLSS were steady; ambient occlusion with DLSS dipped 42 times in 130 frames. The ray traced
+  passes rebuilt positions from the jittered depth buffer through an unjittered projection; see trap 121.
 - **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
   motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
   guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default (preset D, the first transformer model,
@@ -5749,6 +5754,19 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.79-f: bake the random numbers into the mode, not into a stream.** The first spectrum drew its noise from a
   seeded generator laid out over the grid, so changing the quality changed every wave. A hash of (seed, cascade,
   lattice index) gives the same phase at any grid size; gameplay's buoyancy no longer depends on the graphics menu.
+
+120. **Two engine builds running one project deleted each other's shader caches** (2026-12-07, board task 123).
+  `ShaderRD::initialize()` removed every cache group directory the running build would never ask for, so two worker
+  builds testing copies that share `user://` (or an editor beside an exported run) pruned each other mid-run: dozens of
+  `f.is_null()` errors at `shader_rd.cpp`'s cache save and a full recompile on every start, which looked like a bug in
+  whichever branch was under test. A group is now pruned only when its newest file is a day old, and a save recreates a
+  directory pruned under it.
+121. **Ray traced passes must use the frame's jitter when they rebuild positions from depth** (2026-12-07, §2.70).
+  `scene_data->view_projection` carries no TAA/DLSS/FSR 2 jitter (the renderer adds it when it writes the scene UBO,
+  `RenderSceneDataRD::get_cam_projection()`), but the depth buffer was rendered with it. Positions came out up to half a
+  pixel off, grazing floors started ambient occlusion rays inside themselves, and DLSS's jitter sequence turned that into
+  a dip every ninth frame. `RaytracingEffects::FrameParams` takes `jitter` and `prev_jitter` now; any new pass that
+  reconstructs from depth must go through the RT scene UBO, not its own matrix.
 
 ## 4. Archive: completed work
 
