@@ -1408,6 +1408,11 @@ public:
 	ColorSpace screen_get_color_space(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	bool screen_get_hdr_output_supported(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	Error screen_free(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
+	// Frame generation (see RenderingDeviceDriver::swap_chain_set_generated_frame): the texture shown between this
+	// frame's predecessor and the frame the screen presents next. A no-op on drivers without it.
+	void screen_set_generated_frame(DisplayServerEnums::WindowID p_screen, RID p_texture, const void *p_context, uint64_t p_frame_start_usec);
+	// Tells the screen's swap chain whether frame generation will be used, so it keeps the extra images it needs.
+	void screen_set_frame_generation_enabled(DisplayServerEnums::WindowID p_screen, bool p_enabled);
 
 private:
 	/********************************/
@@ -1479,6 +1484,18 @@ public:
 
 	Error blas_build(RID p_blas);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
+
+	// The same, with the instance records already in a buffer instead of in p_instances: a storage buffer made with
+	// BUFFER_CREATION_DEVICE_ADDRESS_BIT and BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT that a compute
+	// shader (or buffer_update()) has filled with p_instance_count records of tlas_instance_size() bytes, laid out as the
+	// device wants them (for Vulkan VkAccelerationStructureInstanceKHR, whose last eight bytes are blas_get_device_address()
+	// of the structure the instance points at, or 0 for an inactive instance). p_blases lists every structure the records
+	// point at, so the build waits for them and a rebuilt one invalidates this structure.
+	Error tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer, uint32_t p_instance_count, Span<RID> p_blases);
+	uint32_t tlas_instance_size() const;
+	// Writes p_instances as the device's instance records into r_data, which holds p_instances.size() * tlas_instance_size() bytes.
+	Error tlas_instances_write(Span<AccelerationStructureInstance> p_instances, uint8_t *r_data);
+	uint64_t blas_get_device_address(RID p_blas);
 
 private:
 	/**********************************/
@@ -1984,6 +2001,7 @@ private:
 	int frame = 0;
 	TightLocalVector<Frame> frames;
 	uint64_t frames_drawn = 0;
+	SafeNumeric<uint32_t> pipeline_compilations_pending;
 
 	// Whenever logic/physics request a graphics operation (not just deleting a resource) that requires
 	// us to flush all graphics commands, we must set frames_pending_resources_for_processing = frames.size().
@@ -2091,6 +2109,11 @@ public:
 	DriverWorkarounds get_driver_workarounds() const;
 
 	uint64_t get_frames_drawn() const { return frames_drawn; }
+
+	// Pipelines queued on worker threads that have not finished compiling (PipelineHashMapRD maintains it).
+	void pipeline_compilation_queued() { pipeline_compilations_pending.increment(); }
+	void pipeline_compilation_finished() { pipeline_compilations_pending.decrement(); }
+	uint32_t get_pipeline_compilations_pending() const { return pipeline_compilations_pending.get(); }
 
 	bool is_composite_alpha_supported() const;
 

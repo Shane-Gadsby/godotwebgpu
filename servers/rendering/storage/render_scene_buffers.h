@@ -50,6 +50,7 @@ private:
 
 	float fsr_sharpness = 0.0;
 	RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY; // Not bound: only read when scaling_3d_mode is DLSS.
+	bool dlss_ray_reconstruction = false; // Not bound: only read when scaling_3d_mode is DLSS.
 	float texture_mipmap_bias = 0.0;
 	bool use_taa = false;
 	bool use_debanding = false;
@@ -85,6 +86,9 @@ public:
 
 	RSE::ViewportDLSSQuality get_dlss_quality() const { return dlss_quality; }
 	void set_dlss_quality(RSE::ViewportDLSSQuality p_dlss_quality) { dlss_quality = p_dlss_quality; }
+
+	bool get_dlss_ray_reconstruction() const { return dlss_ray_reconstruction; }
+	void set_dlss_ray_reconstruction(bool p_enabled) { dlss_ray_reconstruction = p_enabled; }
 
 	float get_texture_mipmap_bias() const { return texture_mipmap_bias; }
 	void set_texture_mipmap_bias(float p_texture_mipmap_bias) { texture_mipmap_bias = p_texture_mipmap_bias; }

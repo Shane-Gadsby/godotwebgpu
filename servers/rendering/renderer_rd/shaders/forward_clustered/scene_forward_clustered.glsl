@@ -1022,6 +1022,12 @@ layout(location = 0) out vec4 normal_roughness_output_buffer;
 layout(location = 1) out uvec2 voxel_gi_buffer;
 #endif
 
+#ifdef MODE_RENDER_RR_GUIDE
+// The guide buffers DLSS Ray Reconstruction wants besides the normal and roughness (native Vulkan only).
+layout(location = 1) out vec4 rr_diffuse_albedo_buffer;
+layout(location = 2) out vec4 rr_specular_albedo_buffer;
+#endif
+
 #endif //MODE_RENDER_NORMAL
 
 #if defined(NEEDS_DUMMY_COLOR_ATTACHMENT) && !defined(MODE_RENDER_MATERIAL) && !defined(MODE_RENDER_NORMAL_ROUGHNESS)
@@ -3183,6 +3189,23 @@ void fragment_shader(in SceneData scene_data) {
 	} else {
 		voxel_gi_buffer.x = 0xFF;
 		voxel_gi_buffer.y = 0xFF;
+	}
+#endif
+
+#ifdef MODE_RENDER_RR_GUIDE
+	{
+		// Diffuse albedo: what the surface scatters. Specular albedo: the average reflectance seen from this angle (the split
+		// sum environment term, Karis's analytic fit), which is what makes a reflection's colour and strength a guide.
+		float rr_metallic = clamp(metallic, 0.0, 1.0);
+		vec3 rr_f0 = mix(vec3(0.16 * specular * specular), albedo, rr_metallic);
+		float rr_n_dot_v = clamp(abs(dot(normal, view)), 0.0001, 1.0);
+		const vec4 rr_c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+		const vec4 rr_c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+		vec4 rr_r = clamp(roughness, 0.0, 1.0) * rr_c0 + rr_c1;
+		float rr_a004 = min(rr_r.x * rr_r.x, exp2(-9.28 * rr_n_dot_v)) * rr_r.x + rr_r.y;
+		vec2 rr_ab = vec2(-1.04, 1.04) * rr_a004 + rr_r.zw;
+		rr_diffuse_albedo_buffer = vec4(albedo * (1.0 - rr_metallic), 1.0);
+		rr_specular_albedo_buffer = vec4(rr_f0 * rr_ab.x + rr_ab.y * clamp(50.0 * rr_f0.g, 0.0, 1.0), 1.0);
 	}
 #endif
 

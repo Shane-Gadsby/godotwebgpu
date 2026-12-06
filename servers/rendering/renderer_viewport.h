@@ -63,6 +63,9 @@ public:
 		float scaling_3d_scale = 1.0;
 		float fsr_sharpness = 0.2f;
 		RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY;
+		bool dlss_ray_reconstruction = false;
+		RSE::ViewportDLSSFrameGeneration dlss_frame_generation = RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED;
+		RID dlss_frame_generation_ui_target; // The 2D alone, as premultiplied colour and opacity (DLSS Frame Generation).
 		float texture_mipmap_bias = 0.0f;
 		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
 		bool fsr_enabled = false;
@@ -116,6 +119,7 @@ public:
 		float mesh_lod_threshold = 1.0;
 		bool virtual_geometry_enabled = true;
 		float virtual_geometry_error_threshold = 1.0;
+		float virtual_geometry_shadow_error_threshold = 1.0;
 
 		uint64_t last_pass = 0;
 
@@ -329,6 +333,9 @@ public:
 	RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const;
 	void viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness);
 	void viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality);
+	void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled);
+	void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode);
+	bool _dlss_frame_generation_wanted(const Viewport *p_viewport) const;
 	void viewport_reset_temporal_history(RID p_viewport);
 	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
 	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
@@ -382,7 +389,7 @@ public:
 	void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread);
 	void viewport_set_occlusion_culling_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality);
 	void viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels);
-	void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold);
+	void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold);
 
 	virtual int viewport_get_render_info(RID p_viewport, RSE::ViewportRenderInfoType p_type, RSE::ViewportRenderInfo p_info);
 	virtual void viewport_set_debug_draw(RID p_viewport, RSE::ViewportDebugDraw p_draw);

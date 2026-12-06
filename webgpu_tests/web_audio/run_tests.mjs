@@ -5,7 +5,9 @@
  * export) into a Chrome page and runs sample_driver_tests.js there: every test renders the driver in an
  * OfflineAudioContext and compares the samples with ports of the native AudioServer / AudioStreamPlaybackWAV
  * behavior (loop modes, volume ramps and fades, bus sends/solo/mute/move, positions, the 3D high shelf), and in
- * hrtf_tests.js the HRTF worklet against a stored run of the engine's C++ voice (hrtf_reference.bin).
+ * hrtf_tests.js the HRTF worklet against a stored run of the engine's C++ voice (hrtf_reference.bin), and in
+ * occlusion_tests.js the occlusion low-pass and gain against a stored run of the engine's C++ filter
+ * (occlusion_reference.bin).
  *
  * Usage:
  *   node run_tests.mjs [--filter <substring>] [--chrome <path>]

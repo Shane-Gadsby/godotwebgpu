@@ -7,7 +7,9 @@
 # Passes when: the import option and the script call build data that survives a save and load; the skinned
 # surface is left alone; with the occlusion test on the frame is identical to the one with it off (it must only
 # remove what cannot be seen); virtual geometry stays within 6% RMSE of the normal path; and the GPU draws less than a
-# tenth of the normal path's triangles. Exits 0 with SKIP when this device cannot do it.
+# tenth of the normal path's triangles. The same three checks hold with shadows on (the sun, an omni light, a spot
+# light), where the reported triangle count is the GPU's own, and the picture stays close with FSR 2 and moving rocks (the
+# motion pass) and with a reflection probe. Exits 0 with SKIP when this device cannot do it.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -53,4 +55,43 @@ normal_tris="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/normal.
 vg_tris="$(sed -n 's/^VG stats: .* clusters drawn, \([0-9]*\) triangles drawn/\1/p' "$WORK/vg.log" | tail -1)"
 echo "triangles: normal path ${normal_tris:-?}, virtual geometry ${vg_tris:-?}"
 awk "BEGIN{exit !(${vg_tris:-0} > 0 && ${vg_tris:-0} * 10 < ${normal_tris:-0})}" && r=ok || r=bad; check "virtual geometry draws under a tenth of the triangles" $r
+
+# Shadow maps cull their casters too: the sun's cascades, an omni light's cube faces and a spot light, each against the
+# normal path. A positional light only redraws its shadow map when something changed, so animate=1 nudges it.
+echo "== shadows"
+export GODOT_VG_STATS=1
+shadow_arm() { # name, extra args
+    local name="$1"; shift
+    run -- mode=normal n=12 frames=130 shadows=1 shot="$WORK/${name}_normal.png" detail=300 "$@" >"$WORK/${name}_normal.log" 2>&1 || true
+    run -- mode=vg n=12 frames=130 shadows=1 shot="$WORK/${name}_vg.png" detail=300 "$@" >"$WORK/${name}_vg.log" 2>&1 || true
+    local rmse n_tris v_tris s_tris
+    rmse="$(cmp_rmse "$WORK/${name}_normal.png" "$WORK/${name}_vg.png")"
+    n_tris="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/${name}_normal.log" | tail -1)"
+    v_tris="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/${name}_vg.log" | tail -1)"
+    s_tris="$(sed -n 's/^VG shadow stats: .* clusters drawn, \([0-9]*\) triangles drawn/\1/p' "$WORK/${name}_vg.log" | tail -1)"
+    echo "$name: RMSE ${rmse}; triangles reported (visible and shadow) normal path ${n_tris:-?}, virtual geometry ${v_tris:-?}, of which the shadow cull drew ${s_tris:-?}"
+    awk "BEGIN{exit !(${s_tris:-0} > 0)}" && r=ok || r=bad; check "$name: the shadow cull drew something" $r
+    awk "BEGIN{exit !(${rmse:-1} < 0.06)}" && r=ok || r=bad; check "$name: shadows stay close to the normal path" $r
+    awk "BEGIN{exit !(${v_tris:-0} > 0 && ${v_tris:-0} * 10 < ${n_tris:-0})}" && r=ok || r=bad; check "$name: the reported triangles are the GPU's, under a tenth of the normal path's" $r
+}
+shadow_arm sun light=dir
+shadow_arm omni light=omni animate=1
+shadow_arm spot light=spot animate=1
+unset GODOT_VG_STATS
+
+# Moving surfaces (the motion pass, which FSR 2 and DLSS need) and a reflection probe also draw through the cull.
+echo "== moving surfaces and a reflection probe"
+export GODOT_VG_STATS=1
+for arm in "fsr2 fsr2=1 spin=1" "probe probe=1"; do
+    set -- $arm
+    name="$1"; shift
+    run -- mode=normal n=10 frames=130 shot="$WORK/${name}_normal.png" detail=300 "$@" >"$WORK/${name}_normal.log" 2>&1 || true
+    run -- mode=vg n=10 frames=130 shot="$WORK/${name}_vg.png" detail=300 "$@" >"$WORK/${name}_vg.log" 2>&1 || true
+    rmse="$(cmp_rmse "$WORK/${name}_normal.png" "$WORK/${name}_vg.png")"
+    n_tris="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/${name}_normal.log" | tail -1)"
+    v_tris="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/${name}_vg.log" | tail -1)"
+    echo "$name: RMSE ${rmse}; triangles reported normal path ${n_tris:-?}, virtual geometry ${v_tris:-?}"
+    awk "BEGIN{exit !(${rmse:-1} < 0.06)}" && r=ok || r=bad; check "$name: the picture stays close to the normal path" $r
+done
+unset GODOT_VG_STATS
 exit $fail

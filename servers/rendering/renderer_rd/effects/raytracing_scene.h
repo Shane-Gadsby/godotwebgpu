@@ -35,6 +35,8 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
+#include "servers/rendering/renderer_rd/effects/raytracing_alpha.h"
+#include "servers/rendering/renderer_rd/shaders/effects/rt_multimesh.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {
@@ -66,18 +68,46 @@ public:
 		// instance transform carries the AABB's scale and offset.
 		bool compressed = false;
 		AABB aabb;
+		// The surface's entry in the alpha test table (RaytracingAlpha::get_entry()), or NO_ENTRY for an opaque one. An alpha
+		// tested surface's instance is not opaque, so rays stop at its triangles and the shaders test them.
+		uint32_t alpha_entry = RaytracingAlpha::NO_ENTRY;
+
+		// A MultiMesh surface: the multimesh's transforms stay in its GPU buffer and a compute pass writes one instance of the
+		// top level structure for each of them (transform is then the node's transform, not an instance's). All in vec4s.
+		RID multimesh_buffer;
+		uint32_t multimesh_count = 0;
+		uint32_t multimesh_stride = 0;
+		uint32_t multimesh_first = 0;
+		Vector3 multimesh_center; // Where the multimesh is in world space, to give the nearest ones the instance budget first.
 	};
 
-	// Instance mask bits. Shadow rays carry a mask built from the light's shadow caster mask (bits 0 to 6, the 20 render
-	// layers folded onto 7 bits) and never set MASK_GEOMETRY, so they only hit what casts shadows for them; every other ray
-	// uses MASK_GEOMETRY alone, which only opaque, visible surfaces have.
+	// A multimesh surface waiting for its share of the instance budget.
+	struct MultiMeshCandidate {
+		float distance_squared = 0.0;
+		uint32_t surface = 0;
+	};
+
+	// What a frame may spend on MultiMesh instances.
+	struct MultiMeshLimits {
+		uint32_t max_instances = 0; // Whole multimeshes are left out, farthest first, once the next one would exceed this.
+		float max_distance = 0.0; // Instances farther than this from the camera are left inactive (0: no limit).
+		Vector3 camera_position;
+	};
+
+	// Instance mask bits. Shadow rays carry a mask built from the light's shadow caster mask (bits 0 to 5, the 20 render
+	// layers folded onto 6 bits) and never set MASK_GEOMETRY or MASK_ALPHA, so they only hit what casts shadows for them.
+	// Every other ray uses MASK_GEOMETRY, which only opaque, visible surfaces have; the passes that test alpha add
+	// MASK_ALPHA, which the visible surfaces with an alpha test have instead.
 	enum : uint8_t {
-		MASK_LAYER_BITS = 0x7F,
+		MASK_LAYER_BITS = 0x3F,
+		MASK_ALPHA = 0x40,
 		MASK_GEOMETRY = 0x80,
 	};
 	static uint8_t fold_layer_mask(uint32_t p_layer_mask);
 
 private:
+	static constexpr uint32_t INSTANCE_BUFFER_COUNT = 3;
+
 	struct SurfaceBLAS {
 		RID vertex_copy;
 		RID index_copy;
@@ -92,6 +122,8 @@ private:
 
 	struct ScenarioTLAS {
 		RID tlas;
+		// Instance records written by the GPU, one buffer for each frame in flight, when the scene has MultiMesh surfaces.
+		RID instance_buffers[INSTANCE_BUFFER_COUNT];
 		uint32_t capacity = 0;
 		uint32_t instance_count = 0;
 		uint64_t built_frame = UINT64_MAX;
@@ -103,28 +135,44 @@ private:
 	HashMap<int64_t, SurfaceBLAS> blas_cache;
 	HashMap<RID, ScenarioTLAS> scenarios;
 	LocalVector<RD::AccelerationStructureInstance> instance_scratch;
+	LocalVector<uint8_t> instance_bytes_scratch;
+	LocalVector<RID> blas_list_scratch;
+	LocalVector<MultiMeshCandidate> multimesh_order_scratch;
+
+	RaytracingAlpha alpha;
+
+	RtMultimeshShaderRD multimesh_shader;
+	RID multimesh_shader_version;
+	RID multimesh_pipeline;
 	uint64_t frame = 0;
 	uint64_t last_gc_frame = 0;
 
 	// Statistics of the last update(), for the debug overlay and the frame cost notes.
 	uint32_t stat_surface_count = 0;
 	uint32_t stat_blas_built = 0;
+	uint32_t stat_multimesh_instances = 0;
+	uint32_t stat_multimesh_skipped = 0;
 
 	const SurfaceBLAS *_get_blas(const Surface &p_surface);
 	void _free_blas(SurfaceBLAS &p_blas);
+	void _free_scenario(ScenarioTLAS &p_scenario);
+	RID _update_with_multimeshes(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces, const MultiMeshLimits &p_limits);
 	void _collect_garbage();
 
 public:
 	static RaytracingScene *get_singleton() { return singleton; }
+	RaytracingAlpha *get_alpha() { return &alpha; }
 	// True when the device has acceleration structures and ray queries.
 	static bool is_device_supported();
 
 	// Builds (or, when already built this frame, reuses) the top level structure of p_scenario from p_surfaces and
 	// returns it. An invalid RID when there is nothing to trace or building failed.
-	RID update(RID p_scenario, const LocalVector<Surface> &p_surfaces, uint64_t p_frame);
+	RID update(RID p_scenario, const LocalVector<Surface> &p_surfaces, uint64_t p_frame, const MultiMeshLimits &p_multimesh_limits);
 	RID get_tlas(RID p_scenario) const;
 	uint32_t get_surface_count() const { return stat_surface_count; }
 	uint32_t get_blas_count() const { return blas_cache.size(); }
+	uint32_t get_multimesh_instance_count() const { return stat_multimesh_instances; }
+	uint32_t get_multimesh_skipped_count() const { return stat_multimesh_skipped; }
 
 	RaytracingScene();
 	~RaytracingScene();

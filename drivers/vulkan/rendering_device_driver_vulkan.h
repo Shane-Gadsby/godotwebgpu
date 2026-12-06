@@ -51,6 +51,12 @@ class FileAccess;
 
 // Design principles:
 // - Vulkan structs are zero-initialized and fields not requiring a non-zero value are omitted (except in cases where expresivity reasons apply).
+#ifdef DLSS_ENABLED
+namespace DLSSVulkan {
+struct FramePresenter;
+}
+#endif
+
 class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	/*****************/
 	/**** GENERIC ****/
@@ -441,6 +447,18 @@ private:
 		RenderPassID render_pass;
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
+		VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+		VkExtent2D extent = {};
+#ifdef DLSS_ENABLED
+		// DLSS Frame Generation (drivers/vulkan/dlss_vulkan.h): present a generated frame before each real one.
+		bool frame_generation_enabled = false;
+		bool frame_generation_applied = false; // The swap chain was created with the extra images.
+		DLSSVulkan::FramePresenter *frame_presenter = nullptr;
+		VkImage generated_image = VK_NULL_HANDLE;
+		VkExtent2D generated_extent = {};
+		const void *generated_context = nullptr;
+		uint64_t generated_frame_start = 0;
+#endif
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
 #endif
@@ -459,6 +477,10 @@ public:
 	virtual ColorSpace swap_chain_get_color_space(SwapChainID p_swap_chain) override final;
 	virtual bool swap_chain_get_hdr_output_supported(SwapChainID p_swap_chain) override final;
 	virtual void swap_chain_set_max_fps(SwapChainID p_swap_chain, int p_max_fps) override final;
+#ifdef DLSS_ENABLED
+	virtual void swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) override final;
+	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) override final;
+#endif
 	virtual void swap_chain_free(SwapChainID p_swap_chain) override final;
 
 private:
@@ -726,6 +748,7 @@ public:
 	virtual AccelerationStructureID blas_create(VectorView<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags) override final;
 	virtual AccelerationStructureID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags) override final;
 	virtual void acceleration_structure_instance_write(uint8_t *r_driver_instance, const AccelerationStructureInstance &p_instance) override final;
+	virtual uint64_t acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) override final;
 	virtual void acceleration_structure_free(AccelerationStructureID p_acceleration_structure) override final;
 	virtual uint32_t acceleration_structure_get_scratch_size_bytes(AccelerationStructureID p_acceleration_structure) override final;
 

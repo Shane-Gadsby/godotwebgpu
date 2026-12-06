@@ -66,6 +66,9 @@ public:
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) = 0;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) = 0;
+	virtual bool is_pipeline_precompile_supported() const { return false; }
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {}
+	virtual uint32_t get_pipeline_compilations_pending() const { return 0; }
 
 	/* SDFGI UPDATE */
 
@@ -431,7 +434,7 @@ public:
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
-	virtual void set_virtual_geometry_settings(bool p_enabled, float p_error_threshold) {}
+	virtual void set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {}
 
 	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
 	virtual void gi_set_use_half_resolution(bool p_enable) = 0;

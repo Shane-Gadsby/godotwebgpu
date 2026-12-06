@@ -8,6 +8,7 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+#include "rt_alpha_inc.glsl"
 #include "rt_common_inc.glsl"
 
 layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
@@ -104,9 +105,9 @@ void main() {
 #endif
 
 		rayQueryEXT ray_query;
-		rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, params.cull_mask, origin, 0.0, direction, max(tmax, 0.001));
-		while (rayQueryProceedEXT(ray_query)) {
-		}
+		rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsTerminateOnFirstHitEXT, params.cull_mask, origin, 0.0, direction, max(tmax, 0.001));
+		// Opaque surfaces commit on their own; the triangles of an alpha tested one are tested here.
+		RT_ALPHA_TRACE(ray_query)
 
 		if (rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
 			visibility += 1.0;

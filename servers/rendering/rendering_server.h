@@ -602,6 +602,8 @@ public:
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const = 0;
 	virtual void viewport_set_fsr_sharpness(RID p_viewport, float p_fsr_sharpness) = 0;
 	virtual void viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality) = 0;
+	virtual void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled) = 0;
+	virtual void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode) = 0;
 	virtual void viewport_reset_temporal_history(RID p_viewport) = 0;
 	virtual void viewport_set_texture_mipmap_bias(RID p_viewport, float p_texture_mipmap_bias) = 0;
 	virtual void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) = 0;
@@ -654,7 +656,7 @@ public:
 	virtual void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors) = 0;
 
 	virtual void viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels) = 0;
-	virtual void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold) = 0;
+	virtual void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold = 1.0) = 0;
 
 	virtual void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling) = 0;
 	virtual void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread) = 0;
@@ -1140,8 +1142,19 @@ public:
 
 	virtual bool is_low_end() const = 0;
 
+	// Whether precompile_pipelines() does anything: the renderer is Forward+ on a driver that compiles pipelines on worker threads.
+	virtual bool is_pipeline_precompile_supported() const = 0;
+	// Starts compiling, in the background, the pipelines every existing and future material needs once the given features are in use.
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) = 0;
 	// Whether DLSS Super Resolution can run: this build has NVIDIA's SDK, its runtime library was found, and the GPU and driver offer it (Vulkan, Forward+).
 	virtual bool is_dlss_supported() const = 0;
+	// Whether DLSS Frame Generation can run: DLSS is supported and the frame generation library was found.
+	virtual bool is_dlss_frame_generation_supported() const = 0;
+	// Whether DLSS Ray Reconstruction can run: DLSS is supported, the GPU has ray queries and the Ray Reconstruction library was found.
+	virtual bool is_dlss_ray_reconstruction_supported() const = 0;
+	// What the last second of presenting looked like: "presented_fps", "real_fps" (frames the engine rendered) and
+	// "latency_ms" (the engine starting a frame until its real image is presented). Empty when frame generation is off.
+	virtual Dictionary get_dlss_frame_generation_statistics() const = 0;
 	// True when the device has hardware ray tracing (ray queries) and the active renderer is Forward+, i.e. when
 	// viewport_set_raytracing_quality() can have an effect.
 	virtual bool is_raytracing_supported() const = 0;
@@ -1221,6 +1234,7 @@ VARIANT_ENUM_CAST_EXT(RSE::TextureLayeredType, RenderingServer::TextureLayeredTy
 VARIANT_ENUM_CAST_EXT(RSE::CubeMapLayer, RenderingServer::CubeMapLayer);
 VARIANT_ENUM_CAST_EXT(RSE::TextureDrawableFormat, RenderingServer::TextureDrawableFormat);
 VARIANT_ENUM_CAST_EXT(RSE::PipelineSource, RenderingServer::PipelineSource);
+VARIANT_BITFIELD_CAST_EXT(RSE::PipelineFeature, RenderingServer::PipelineFeature);
 VARIANT_ENUM_CAST_EXT(RSE::ShaderMode, RenderingServer::ShaderMode);
 VARIANT_ENUM_CAST_EXT(RSE::ArrayType, RenderingServer::ArrayType);
 VARIANT_BITFIELD_CAST_EXT(RSE::ArrayFormat, RenderingServer::ArrayFormat);
@@ -1253,6 +1267,7 @@ VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
 VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportUpdateMode, RenderingServer::ViewportUpdateMode);

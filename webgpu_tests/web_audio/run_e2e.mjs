@@ -112,6 +112,23 @@ async function runWeb(browser, name, isolated) {
 			};
 		}
 	});
+	// Counts the low-pass filters the driver makes for occlusion (the only lowpass BiquadFilterNode it uses).
+	await page.addInitScript(() => {
+		window.occlusionFilters = 0;
+		const descriptor = Object.getOwnPropertyDescriptor(BiquadFilterNode.prototype, 'type');
+		Object.defineProperty(BiquadFilterNode.prototype, 'type', {
+			configurable: true,
+			get() {
+				return descriptor.get.call(this);
+			},
+			set(value) {
+				if (value === 'lowpass') {
+					window.occlusionFilters++;
+				}
+				descriptor.set.call(this, value);
+			},
+		});
+	});
 	await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
 	const deadline = Date.now() + 90000;
 	// Web Audio waits for a user gesture; main.gd waits for the audio clock to move.
@@ -122,10 +139,11 @@ async function runWeb(browser, name, isolated) {
 		await page.waitForTimeout(250);
 	}
 	const hrtfWorklet = await page.evaluate(() => window.hrtfWorklet).catch(() => ({ table: 0, voices: 0 }));
+	const occlusionFilters = await page.evaluate(() => window.occlusionFilters).catch(() => 0);
 	await page.close();
 	server.close();
 	const verdict = lines.find((l) => l.includes('[AUDIO-CHECK]')) ?? '';
-	return { results: parse(lines), errors, verdict, hrtfWorklet };
+	return { results: parse(lines), errors, verdict, hrtfWorklet, occlusionFilters };
 }
 
 // Engine warnings a web run must print exactly once (main.gd's _limitation_warnings()); any other fails.
@@ -157,6 +175,11 @@ function compare(label, native, web) {
 	const usedWorklet = web.hrtfWorklet.table === 1 && web.hrtfWorklet.voices > 8;
 	failed += usedWorklet ? 0 : 1;
 	console.log(`${usedWorklet ? 'PASS' : 'FAIL'}  [${label}] HRTF worklet used: ${web.hrtfWorklet.table} table holder, ${web.hrtfWorklet.voices} voices made`);
+	// main.gd's occlusion run puts a wall between a 3D Sample playback and the listener: the playback has taken a
+	// low-pass node (one per playback that took part, and the run starts a handful).
+	const usedFilter = web.occlusionFilters >= 1;
+	failed += usedFilter ? 0 : 1;
+	console.log(`${usedFilter ? 'PASS' : 'FAIL'}  [${label}] occlusion low-pass used: ${web.occlusionFilters} filter(s) made`);
 	if (!web.verdict.includes('PASS')) {
 		failed++;
 	}

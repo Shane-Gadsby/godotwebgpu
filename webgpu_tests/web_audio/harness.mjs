@@ -84,5 +84,16 @@ export async function openPage(chromePath) {
 		window.HRTF_BYTES = bytes;
 	}, readFileSync(join(here, 'hrtf_reference.bin')).toString('base64'));
 	await page.addScriptTag({ content: readFileSync(join(here, 'hrtf_tests.js'), 'utf8') + '\nvar HRTF_REF = parseHrtfReference(HRTF_BYTES);\n' });
+
+	// Occlusion: the native filter's run (occlusion_reference.bin).
+	await page.evaluate((b64) => {
+		const bin = atob(b64);
+		const bytes = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) {
+			bytes[i] = bin.charCodeAt(i);
+		}
+		window.OCC_BYTES = bytes;
+	}, readFileSync(join(here, 'occlusion_reference.bin')).toString('base64'));
+	await page.addScriptTag({ content: readFileSync(join(here, 'occlusion_tests.js'), 'utf8') + '\nvar OCC_REF = parseOcclusionReference(OCC_BYTES);\n' });
 	return { browser, page };
 }

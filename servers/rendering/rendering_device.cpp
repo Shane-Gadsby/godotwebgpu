@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "core/templates/fixed_vector.h"
+#include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/rd_hitch_stats.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device_binds.h"
@@ -615,6 +616,92 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 	}
 
 	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer.driver_id, instance_buffer_offset, p_instances.size(), tlas->draw_tracker, draw_trackers);
+
+	tlas->invalidated = false;
+
+	return OK;
+}
+
+uint32_t RenderingDevice::tlas_instance_size() const {
+	return driver->api_trait_get(RDD::API_TRAIT_ACCELERATION_STRUCTURE_INSTANCE_SIZE);
+}
+
+Error RenderingDevice::tlas_instances_write(Span<AccelerationStructureInstance> p_instances, uint8_t *r_data) {
+	const uint32_t instance_size = tlas_instance_size();
+	for (uint32_t i = 0; i < p_instances.size(); i++) {
+		const AccelerationStructureInstance &rd_instance = p_instances[i];
+
+		RDD::AccelerationStructureInstance rdd_instance;
+		rdd_instance.transform = rd_instance.transform;
+		rdd_instance.id = rd_instance.id;
+		rdd_instance.mask = rd_instance.mask;
+		rdd_instance.hit_sbt_offset = _decode_hit_sbt_range_offset(rd_instance.hit_sbt_range);
+		rdd_instance.flags = rd_instance.flags;
+
+		if (rd_instance.blas.is_valid()) {
+			AccelerationStructure *blas = acceleration_structure_owner.get_or_null(rd_instance.blas);
+			ERR_FAIL_NULL_V(blas, ERR_INVALID_PARAMETER);
+			ERR_FAIL_COND_V(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, ERR_INVALID_PARAMETER);
+			rdd_instance.blas = blas->driver_id;
+		}
+
+		driver->acceleration_structure_instance_write(r_data + instance_size * i, rdd_instance);
+	}
+	return OK;
+}
+
+uint64_t RenderingDevice::blas_get_device_address(RID p_blas) {
+	AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
+	ERR_FAIL_NULL_V_MSG(blas, 0, "BLAS argument is not valid.");
+	ERR_FAIL_COND_V(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, 0);
+	return driver->acceleration_structure_get_device_address(blas->driver_id);
+}
+
+Error RenderingDevice::tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer, uint32_t p_instance_count, Span<RID> p_blases) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Building TLAS is forbidden during creation of a draw list.");
+	ERR_FAIL_COND_V_MSG(compute_list.active, ERR_INVALID_PARAMETER, "Building TLAS is forbidden during creation of a compute list.");
+	ERR_FAIL_COND_V_MSG(raytracing_list.active, ERR_INVALID_PARAMETER, "Building TLAS is forbidden during creation of a raytracing list.");
+
+	AccelerationStructure *tlas = acceleration_structure_owner.get_or_null(p_tlas);
+	ERR_FAIL_NULL_V_MSG(tlas, ERR_INVALID_PARAMETER, "TLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(p_instance_count > tlas->max_instance_count, ERR_INVALID_PARAMETER, "Exceeded the maximum amount of instances allowed in the TLAS.");
+
+	Buffer *instance_buffer = _get_buffer_from_owner(p_instance_buffer);
+	ERR_FAIL_NULL_V_MSG(instance_buffer, ERR_INVALID_PARAMETER, "The instance buffer is not valid.");
+	ERR_FAIL_COND_V_MSG(uint64_t(p_instance_count) * tlas_instance_size() > instance_buffer->size, ERR_INVALID_PARAMETER, "The instance buffer is smaller than the instances it should hold.");
+
+	Error err = _acceleration_structure_scratch_buffer_create(tlas);
+	ERR_FAIL_COND_V(err != OK, err);
+
+	_tlas_remove_blas_dependencies(tlas, p_tlas);
+
+	thread_local LocalVector<RDG::ResourceTracker *> draw_trackers;
+	draw_trackers.clear();
+
+	// The instance records, written by the GPU, are read by the build, which the buffer's own tracker orders after the shader.
+	if (instance_buffer->draw_tracker != nullptr) {
+		draw_trackers.push_back(instance_buffer->draw_tracker);
+	}
+
+	for (const RID &blas_id : p_blases) {
+		AccelerationStructure *blas = acceleration_structure_owner.get_or_null(blas_id);
+		ERR_FAIL_NULL_V(blas, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V_MSG(blas->invalidated, ERR_INVALID_PARAMETER, "BLAS either has not been built yet, or has been invalidated by an operation and needs to be rebuilt.");
+
+		if (!tlas->acceleration_structure_dependencies.has(blas_id)) {
+			tlas->acceleration_structure_dependencies.insert(blas_id);
+			blas->acceleration_structure_dependencies.insert(p_tlas);
+
+			if (blas->draw_tracker != nullptr) {
+				draw_trackers.push_back(blas->draw_tracker);
+			}
+		}
+	}
+
+	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer->driver_id, 0, p_instance_count, tlas->draw_tracker, draw_trackers);
 
 	tlas->invalidated = false;
 
@@ -5541,6 +5628,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 		}
 	}
 
+	const uint64_t pipeline_log_start = PipelineCompileLog::is_enabled() ? OS::get_singleton()->get_ticks_usec() : 0;
 	RenderPipeline pipeline;
 	pipeline.driver_id = driver->render_pipeline_create(
 			shader->driver_id,
@@ -5555,6 +5643,9 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 			fb_format.render_pass,
 			p_for_render_pass,
 			p_specialization_constants);
+	if (pipeline_log_start) {
+		PipelineCompileLog::record(PipelineCompileLog::KIND_RENDER, shader->name, OS::get_singleton()->get_ticks_usec() - pipeline_log_start, p_specialization_constants.size());
+	}
 
 	// Don't print error when it's expected.
 	if (unlikely(!pipeline.driver_id && driver->get_driver_workarounds().dont_print_on_render_pipeline_creation_failure)) {
@@ -5665,8 +5756,12 @@ RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<Pipeline
 		}
 	}
 
+	const uint64_t pipeline_log_start = PipelineCompileLog::is_enabled() ? OS::get_singleton()->get_ticks_usec() : 0;
 	ComputePipeline pipeline;
 	pipeline.driver_id = driver->compute_pipeline_create(shader->driver_id, p_specialization_constants);
+	if (pipeline_log_start) {
+		PipelineCompileLog::record(PipelineCompileLog::KIND_COMPUTE, shader->name, OS::get_singleton()->get_ticks_usec() - pipeline_log_start, p_specialization_constants.size());
+	}
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
@@ -6123,6 +6218,28 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	screen_swap_chains.erase(screen);
 
 	return OK;
+}
+
+void RenderingDevice::screen_set_generated_frame(DisplayServerEnums::WindowID p_screen, RID p_texture, const void *p_context, uint64_t p_frame_start_usec) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it == screen_swap_chains.end()) {
+		return;
+	}
+	Texture *texture = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL(texture);
+	driver->swap_chain_set_generated_frame(it->value, texture->driver_id, p_context, p_frame_start_usec);
+}
+
+void RenderingDevice::screen_set_frame_generation_enabled(DisplayServerEnums::WindowID p_screen, bool p_enabled) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it == screen_swap_chains.end()) {
+		return;
+	}
+	driver->swap_chain_set_frame_generation_enabled(it->value, p_enabled);
 }
 
 /*******************/
@@ -8661,6 +8778,7 @@ void RenderingDevice::swap_buffers(bool p_present) {
 
 	GodotProfileZoneGrouped(_profile_zone, "_begin_frame");
 	_begin_frame(true);
+	PipelineCompileLog::frame_end(frames_drawn);
 }
 
 void RenderingDevice::submit() {

@@ -548,6 +548,14 @@ public:
 	// Android uses this with Swappy library. Some implementations or platforms may ignore this hint.
 	virtual void swap_chain_set_max_fps(SwapChainID p_swap_chain, int p_max_fps) {}
 
+	// Frame generation (NVIDIA DLSS on Vulkan, nothing elsewhere): a finished texture that holds a frame to show between
+	// the previous presented frame and the one the swap chain presents next. The driver presents it first and holds the
+	// real frame back for half a frame time. `p_context` is the frame generator's own object, asked whether the texture
+	// holds a valid frame once the frame's commands are recorded. Every presented frame must set it again.
+	virtual void swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) {}
+	// How many extra swap chain images a swap chain needs while frame generation is on.
+	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) {}
+
 	// Wait until all rendering associated to the swap chain is finished before deleting it.
 	virtual void swap_chain_free(SwapChainID p_swap_chain) = 0;
 
@@ -881,6 +889,9 @@ public:
 
 	virtual AccelerationStructureID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags) = 0;
 	virtual void acceleration_structure_instance_write(uint8_t *r_driver_instance, const AccelerationStructureInstance &p_instance) = 0;
+
+	// The address an instance record names a bottom level structure by (0 where the driver has no such thing).
+	virtual uint64_t acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) { return 0; }
 
 	virtual void acceleration_structure_free(AccelerationStructureID p_acceleration_structure) = 0;
 	virtual uint32_t acceleration_structure_get_scratch_size_bytes(AccelerationStructureID p_acceleration_structure) = 0;

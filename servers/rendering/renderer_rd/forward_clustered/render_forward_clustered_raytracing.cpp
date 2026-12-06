@@ -32,11 +32,10 @@
 // acceleration structures (RaytracingScene), the ray traced passes (RaytracingEffects) and the raster passes they replace.
 // The shaders live in shaders/effects/rt_*.glsl.
 
-#include "render_forward_clustered.h"
-
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_viewport.h"
@@ -71,20 +70,153 @@ void RenderForwardClustered::raytracing_set_scene(RID p_scenario, RID p_viewport
 	}
 }
 
+// What the alpha test of a surface needs from its material: the albedo texture, the alpha scissor threshold, the UV
+// transform and the albedo colour's alpha. Read from the parameters StandardMaterial3D (BaseMaterial3D) sets; a custom
+// shader is understood when it names its albedo texture like one (texture_albedo, or anything with "albedo" in it, or
+// its one texture with the source colour hint). False when the material cannot be understood.
+// How many surfaces the last scene gathers left out and why, for GODOT_RT_DEBUG.
+static uint32_t rt_skipped_masked = 0;
+static uint32_t rt_skipped_translucent = 0;
+static uint32_t rt_skipped_alpha_failed = 0;
+
+// A material parameter as the material sets it, or the shader's default when the material leaves it unset.
+static Variant _raytracing_material_param(const SceneShaderForwardClustered::ShaderData *p_shader, RID p_material, const StringName &p_name) {
+	const Variant value = RendererRD::MaterialStorage::get_singleton()->material_get_param(p_material, p_name);
+	if (value.get_type() != Variant::NIL) {
+		return value;
+	}
+	const ShaderLanguage::ShaderNode::Uniform *uniform = p_shader->uniforms.getptr(p_name);
+	if (uniform == nullptr || uniform->default_value.is_empty()) {
+		return Variant();
+	}
+	return ShaderLanguage::constant_value_to_variant(uniform->default_value, uniform->type, uniform->array_size, uniform->hint);
+}
+
+// A custom shader that cuts its holes in code (discard, procedural or noise masks) cannot be followed by a ray query. It
+// may declare `uniform sampler2D rt_alpha_mask;` (coverage in alpha, in the mesh's first UV) and optionally
+// `uniform float rt_alpha_threshold;` and `uniform vec4 rt_alpha_uv_transform;` (mask UV = UV * xy + zw; give the mask
+// repeat_disable to clamp it to the edge), keep its discard for raster, and the ray traced scene tests that mask instead. One whose holes cannot
+// be put in a UV mask (3D noise) may declare `uniform bool rt_treat_as_opaque = true;` to be traced as solid.
+static bool _raytracing_shader_has_alpha_mask(const SceneShaderForwardClustered::ShaderData *p_shader) {
+	for (int i = 0; i < p_shader->texture_uniforms.size(); i++) {
+		const ShaderCompiler::GeneratedCode::Texture &texture = p_shader->texture_uniforms[i];
+		if (texture.array_size == 0 && texture.type == ShaderLanguage::TYPE_SAMPLER2D && String(texture.name) == "rt_alpha_mask") {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool _raytracing_alpha_material(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material, RendererRD::RaytracingAlpha::Request &r_request) {
+	if (p_material == nullptr) {
+		return false;
+	}
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	const RID material = p_material->get_material_rid();
+	const Vector<RID> &textures = p_material->get_texture_cache();
+
+	// The index of the albedo texture among the material's textures, counted as the material storage fills them.
+	int albedo_index = -1;
+	int mask_index = -1;
+	bool mask_clamp = false;
+	int source_color_index = -1;
+	int source_color_count = 0;
+	int index = 0;
+	for (int i = 0; i < p_shader->texture_uniforms.size(); i++) {
+		const ShaderCompiler::GeneratedCode::Texture &texture = p_shader->texture_uniforms[i];
+		if (texture.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SCREEN_TEXTURE || texture.hint == ShaderLanguage::ShaderNode::Uniform::HINT_NORMAL_ROUGHNESS_TEXTURE || texture.hint == ShaderLanguage::ShaderNode::Uniform::HINT_DEPTH_TEXTURE) {
+			continue;
+		}
+		const String name = String(texture.name).to_lower();
+		if (texture.array_size == 0 && texture.type == ShaderLanguage::TYPE_SAMPLER2D) {
+			if (String(texture.name) == "rt_alpha_mask") {
+				mask_index = index;
+				mask_clamp = texture.repeat == ShaderLanguage::REPEAT_DISABLE;
+			}
+			if (name == "texture_albedo" || (albedo_index < 0 && name.contains("albedo"))) {
+				albedo_index = index;
+			}
+			if (texture.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR) {
+				source_color_index = index;
+				source_color_count++;
+			}
+		}
+		index += texture.array_size > 0 ? texture.array_size : 1;
+	}
+	if (albedo_index < 0 && source_color_count == 1) {
+		albedo_index = source_color_index;
+	}
+	if (mask_index >= 0) {
+		// An explicit mask wins over the albedo texture, with its own threshold and no albedo colour alpha.
+		if (mask_index >= textures.size()) {
+			return false;
+		}
+		r_request.albedo_texture = textures[mask_index];
+		const Variant mask_threshold = _raytracing_material_param(p_shader, material, "rt_alpha_threshold");
+		r_request.threshold = (mask_threshold.get_type() == Variant::FLOAT || mask_threshold.get_type() == Variant::INT) ? float(mask_threshold) : 0.5f;
+		r_request.albedo_alpha = 1.0f;
+		r_request.uv_clamp = mask_clamp;
+		const Variant uv_transform = _raytracing_material_param(p_shader, material, "rt_alpha_uv_transform");
+		if (uv_transform.get_type() == Variant::VECTOR4) {
+			r_request.uv_material = uv_transform;
+		} else if (uv_transform.get_type() == Variant::PLANE) {
+			const Plane plane = uv_transform;
+			r_request.uv_material = Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.d);
+		}
+		return true;
+	}
+	if (albedo_index < 0 || albedo_index >= textures.size()) {
+		// A shader whose alpha does not come from an albedo texture is left out: the alpha test could not follow it.
+		return false;
+	}
+	r_request.albedo_texture = textures[albedo_index];
+
+	const Variant threshold = material_storage->material_get_param(material, "alpha_scissor_threshold");
+	r_request.threshold = threshold.get_type() == Variant::FLOAT ? float(threshold) : 0.5f;
+	const Variant albedo = material_storage->material_get_param(material, "albedo");
+	r_request.albedo_alpha = albedo.get_type() == Variant::COLOR ? Color(albedo).a : 1.0f;
+	const Variant uv_scale = material_storage->material_get_param(material, "uv1_scale");
+	const Variant uv_offset = material_storage->material_get_param(material, "uv1_offset");
+	if (uv_scale.get_type() == Variant::VECTOR3) {
+		const Vector3 v = uv_scale;
+		r_request.uv_material.x = v.x;
+		r_request.uv_material.y = v.y;
+	}
+	if (uv_offset.get_type() == Variant::VECTOR3) {
+		const Vector3 v = uv_offset;
+		r_request.uv_material.z = v.x;
+		r_request.uv_material.w = v.y;
+	}
+	return true;
+}
+
 void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces) {
 	GeometryInstanceForwardClustered *geometry_instance = static_cast<GeometryInstanceForwardClustered *>(p_instance.geometry_instance);
-	if (geometry_instance == nullptr || geometry_instance->data == nullptr || geometry_instance->data->base_type != RSE::INSTANCE_MESH || geometry_instance->data->base.is_null()) {
+	if (geometry_instance == nullptr || geometry_instance->data == nullptr || geometry_instance->data->base.is_null()) {
 		return;
 	}
-
-	// Skinned and blend shaped meshes deform on the GPU into a per-instance buffer, which is what their structure is built
-	// from (see below). One whose instance does not exist yet has nothing to build from.
-	if (geometry_instance->mesh_instance.is_null() && geometry_instance->data->skeleton.is_valid()) {
+	const bool is_multimesh = geometry_instance->data->base_type == RSE::INSTANCE_MULTIMESH;
+	if (geometry_instance->data->base_type != RSE::INSTANCE_MESH && !is_multimesh) {
 		return;
 	}
 
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
-	const RID mesh = geometry_instance->data->base;
+
+	// A multimesh keeps its transforms in a GPU buffer; the scene turns them into instances there (see RaytracingScene).
+	RendererRD::MeshStorage::MultiMeshRaytracingInfo multimesh_info;
+	Vector3 multimesh_center;
+	RID mesh = geometry_instance->data->base;
+	if (is_multimesh) {
+		mesh = mesh_storage->multimesh_get_mesh(geometry_instance->data->base);
+		if (mesh.is_null() || !mesh_storage->multimesh_get_raytracing_info(geometry_instance->data->base, multimesh_info)) {
+			return;
+		}
+		multimesh_center = geometry_instance->transform.xform(mesh_storage->multimesh_get_aabb(geometry_instance->data->base).get_center());
+	} else if (geometry_instance->mesh_instance.is_null() && geometry_instance->data->skeleton.is_valid()) {
+		// Skinned and blend shaped meshes deform on the GPU into a per-instance buffer, which is what their structure is built
+		// from (see below). One whose instance does not exist yet has nothing to build from.
+		return;
+	}
 
 	uint64_t seen_surfaces = 0;
 	for (GeometryInstanceSurfaceDataCache *sd = geometry_instance->surface_caches; sd != nullptr; sd = sd->next) {
@@ -102,11 +234,22 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 			continue;
 		}
 
-		// Alpha tested surfaces would be solid quads without an any-hit alpha test, and translucent ones neither occlude
-		// nor reflect as solids: both stay out of the ray traced scene for now.
-		const bool masked = shader->uses_alpha_clip || shader->uses_discard || shader->uses_depth_prepass_alpha || shader->uses_alpha_antialiasing;
-		const bool translucent = shader->uses_blend_alpha || shader->uses_alpha || shader->uses_screen_texture || shader->uses_depth_texture || shader->uses_normal_texture;
-		if (masked || translucent || shader->uses_point_size || shader->wireframe || shader->uses_particle_trails) {
+		// Translucent surfaces neither occlude nor reflect as solids and stay out of the scene. An alpha tested one (alpha
+		// scissor or hash, ALPHA_SCISSOR_THRESHOLD or ALPHA_HASH_SCALE) goes in with an alpha test of its albedo texture, which
+		// the shadow and ambient occlusion passes run; any other way of cutting holes (discard, depth prepass alpha) stays out.
+		bool masked = shader->uses_alpha_clip || shader->uses_discard || shader->uses_depth_prepass_alpha || shader->uses_alpha_antialiasing;
+		const bool code_cut = shader->uses_discard || shader->uses_depth_prepass_alpha;
+		bool treat_as_opaque = false;
+		if (code_cut && !shader->uses_alpha_clip && shader->uniforms.has("rt_treat_as_opaque") && sd->material != nullptr) {
+			treat_as_opaque = bool(_raytracing_material_param(shader, sd->material->get_material_rid(), "rt_treat_as_opaque"));
+		}
+		const bool alpha_tested = !treat_as_opaque && (shader->uses_alpha_clip || (code_cut && _raytracing_shader_has_alpha_mask(shader)));
+		masked = masked && !treat_as_opaque;
+		// A shader that writes ALPHA next to an alpha scissor threshold is cut, not blended.
+		const bool translucent = shader->uses_blend_alpha || (shader->uses_alpha && !alpha_tested) || shader->uses_screen_texture || shader->uses_depth_texture || shader->uses_normal_texture;
+		rt_skipped_masked += (masked && !alpha_tested) ? 1 : 0;
+		rt_skipped_translucent += translucent ? 1 : 0;
+		if ((masked && !alpha_tested) || translucent || shader->uses_point_size || shader->wireframe || shader->uses_particle_trails) {
 			continue;
 		}
 
@@ -124,8 +267,15 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 			continue;
 		}
 		surface.transform = geometry_instance->transform;
+		if (is_multimesh) {
+			surface.multimesh_buffer = multimesh_info.buffer;
+			surface.multimesh_count = multimesh_info.instance_count;
+			surface.multimesh_stride = multimesh_info.stride;
+			surface.multimesh_first = multimesh_info.first;
+			surface.multimesh_center = multimesh_center;
+		}
 		surface.compressed = (mesh_storage->mesh_surface_get_format(sd->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0;
-		if (geometry_instance->mesh_instance.is_valid()) {
+		if (!is_multimesh && geometry_instance->mesh_instance.is_valid()) {
 			// Deformed on the GPU into float3 positions in this instance's own buffer, rebuilt whenever it is deformed again.
 			RID stable_buffer;
 			uint64_t deformed_version = 0;
@@ -139,10 +289,41 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		}
 		surface.aabb = mesh_storage->mesh_surface_get_aabb(sd->surface);
 
+		if (masked) {
+			// Debugging aid, like GODOT_RT_SKIP=multimesh: GODOT_RT_SKIP=alpha leaves alpha tested surfaces out.
+			static const bool skip_alpha = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("alpha");
+			if (skip_alpha) {
+				continue;
+			}
+			RendererRD::RaytracingAlpha::Request request;
+			uint32_t stride = 0;
+			uint32_t uv_offset = 0;
+			bool uv_compressed = false;
+			if (!mesh_storage->mesh_surface_get_uv_layout(sd->surface, stride, uv_offset, uv_compressed) || !_raytracing_alpha_material(shader, sd->material, request)) {
+				rt_skipped_alpha_failed++;
+				continue;
+			}
+			request.vertex_buffer = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(mesh, surface_index);
+			request.version = surface.version;
+			request.index_buffer = surface.index_buffer;
+			request.index_count = surface.index_count;
+			request.indices_16 = surface.vertex_count <= 65536;
+			request.attribute_buffer = mesh_storage->mesh_surface_get_attribute_buffer_rd_rid(mesh, surface_index);
+			request.attribute_buffer_size = mesh_storage->mesh_surface_get_attribute_buffer_size(sd->surface);
+			request.attribute_stride = stride;
+			request.uv_offset = uv_offset;
+			request.uv_compressed = uv_compressed;
+			request.uv_decode = mesh_storage->mesh_surface_get_uv_scale(sd->surface);
+			surface.alpha_entry = rt.scene->get_alpha()->get_entry(request);
+			if (surface.alpha_entry == RendererRD::RaytracingAlpha::NO_ENTRY) {
+				continue;
+			}
+		}
+
 		const bool casts_shadows = p_instance.casts_shadows && shader->casts_shadows();
 		uint8_t mask = 0;
 		if (!p_instance.shadows_only) {
-			mask |= RendererRD::RaytracingScene::MASK_GEOMETRY;
+			mask |= masked ? RendererRD::RaytracingScene::MASK_ALPHA : RendererRD::RaytracingScene::MASK_GEOMETRY;
 		}
 		if (casts_shadows) {
 			mask |= RendererRD::RaytracingScene::fold_layer_mask(geometry_instance->layer_mask);
@@ -191,14 +372,43 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 	}
 
 	const uint64_t frame = Engine::get_singleton()->get_frames_drawn();
-	rt.tlas = rt.scene->update(rt.pending_scenario, rt.surfaces, frame);
+	// What MultiMesh instances may cost: the highest quality any feature asks for sets the budget.
+	RSE::ViewportRaytracingQuality highest_quality = RSE::VIEWPORT_RAYTRACING_QUALITY_OFF;
+	for (int i = 0; i < RSE::VIEWPORT_RAYTRACING_FEATURE_MAX; i++) {
+		highest_quality = MAX(highest_quality, rt.quality[i]);
+	}
+	RendererRD::RaytracingScene::MultiMeshLimits multimesh_limits;
+	switch (highest_quality) {
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
+			multimesh_limits.max_instances = 32768;
+			multimesh_limits.max_distance = 120.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
+			multimesh_limits.max_instances = 98304;
+			multimesh_limits.max_distance = 250.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
+			multimesh_limits.max_instances = 262144;
+			multimesh_limits.max_distance = 500.0;
+		} break;
+		default: {
+			multimesh_limits.max_instances = 524288;
+			multimesh_limits.max_distance = 1000.0;
+		} break;
+	}
+	multimesh_limits.camera_position = p_render_data->scene_data->cam_transform.origin;
+	rt.tlas = rt.scene->update(rt.pending_scenario, rt.surfaces, frame, multimesh_limits);
 	if (OS::get_singleton()->get_environment("GODOT_RT_DEBUG") == "1" && frame % 120 == 0) {
 		uint64_t tris = 0;
 		uint32_t biggest = 0;
+		uint32_t alpha_surfaces = 0;
+		uint32_t multimesh_surfaces = 0;
 		for (const RendererRD::RaytracingScene::Surface &surf : rt.surfaces) {
 			const uint32_t t = (surf.index_count ? surf.index_count : surf.vertex_count) / 3;
 			tris += t;
 			biggest = MAX(biggest, t);
+			alpha_surfaces += surf.alpha_entry != RendererRD::RaytracingAlpha::NO_ENTRY ? 1 : 0;
+			multimesh_surfaces += surf.multimesh_buffer.is_valid() ? 1 : 0;
 		}
 		{
 			RD *rd = RD::get_singleton();
@@ -210,8 +420,10 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 				previous = t;
 			}
 		}
+		print_line(vformat("RT surfaces: %d alpha tested, %d multimesh surfaces; left out (summed since the last line): %d masked other than alpha scissor or hash, %d translucent, %d alpha tested without a usable albedo texture", (int)alpha_surfaces, (int)multimesh_surfaces, (int)rt_skipped_masked, (int)rt_skipped_translucent, (int)rt_skipped_alpha_failed));
+		rt_skipped_masked = rt_skipped_translucent = rt_skipped_alpha_failed = 0;
 		print_line(vformat("RT triangles: %d total over instances, biggest surface %d", (int64_t)tris, (int)biggest));
-		print_line(vformat("RT scene: %d cull instances, %d surfaces, tlas %s, blas %d", (int)rt.pending_instances.size(), (int)rt.surfaces.size(), rt.tlas.is_valid() ? "ok" : "none", (int)rt.scene->get_blas_count()));
+		print_line(vformat("RT scene: %d cull instances, %d surfaces, tlas %s, blas %d, multimesh instances %d (%d multimeshes over budget)", (int)rt.pending_instances.size(), (int)rt.surfaces.size(), rt.tlas.is_valid() ? "ok" : "none", (int)rt.scene->get_blas_count(), (int)rt.scene->get_multimesh_instance_count(), (int)rt.scene->get_multimesh_skipped_count()));
 	}
 	if (rt.tlas.is_null()) {
 		return;
@@ -219,6 +431,7 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 
 	RendererRD::RaytracingEffects::FrameParams params;
 	params.tlas = rt.tlas;
+	params.alpha = rt.scene->get_alpha();
 	params.projection = p_render_data->scene_data->view_projection[0];
 	params.prev_projection = p_render_data->scene_data->prev_view_projection[0];
 	params.camera_transform = p_render_data->scene_data->cam_transform;
@@ -381,7 +594,11 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 		rt.effects->trace_shadow(rb, depth, normal_roughness, light, i);
 
 		RID target = rb->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, i * view_count, 0);
-		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, denoise_settings, target, true);
+		if (rt.ray_reconstruction) {
+			rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, target, true);
+		} else {
+			rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, denoise_settings, target, true);
+		}
 	}
 
 	for (uint32_t i = 0; i < candidates.size(); i++) {
@@ -411,7 +628,11 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 		}
 
 		rt.effects->trace_shadow(rb, depth, normal_roughness, light, layer);
-		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, denoise_settings, target, true, light.rect);
+		if (rt.ray_reconstruction) {
+			rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, target, true, light.rect);
+		} else {
+			rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, denoise_settings, target, true, light.rect);
+		}
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -464,14 +685,19 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 		rb->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
 	}
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_ao(), 1);
-	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_ao())) {
+	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_ao())) {
+		// Ray Reconstruction wants independent samples in every pixel of every frame, not a history to fill in the rest.
 		settings.interleave = 1;
 	}
 	denoise_settings.interleave = settings.interleave;
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
-	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, denoise_settings, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+	if (rt.ray_reconstruction) {
+		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+	} else {
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, denoise_settings, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+	}
 
 	RD::get_singleton()->draw_command_end_label();
 }
@@ -517,7 +743,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	denoise_settings.firefly = 2.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
-	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
+	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
 		settings.interleave = 1;
 	}
 	denoise_settings.interleave = settings.interleave;
@@ -527,9 +753,21 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 		last_frame = rb->get_texture(RB_SCOPE_SSLF, RB_LAST_FRAME);
 	}
 
+	if (rt.ray_reconstruction) {
+		// Ray Reconstruction follows a reflection from how far its ray went.
+		Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+		if (rb_data.is_valid() && rb->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_HIT_DISTANCE)) {
+			settings.hit_distance_output = rb_data->get_rr_hit_distance(0);
+		}
+	}
+
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
-	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false);
+	if (rt.ray_reconstruction) {
+		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false, Rect2i(), denoise_settings.firefly);
+	} else {
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false);
+	}
 
 	RD::get_singleton()->draw_command_end_label();
 }
@@ -576,7 +814,7 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	denoise_settings.firefly = 2.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
-	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
+	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
 		settings.interleave = 1;
 	}
 	denoise_settings.interleave = settings.interleave;
@@ -588,7 +826,11 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
-	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false);
+	if (rt.ray_reconstruction) {
+		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false, Rect2i(), denoise_settings.firefly);
+	} else {
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false);
+	}
 
 	RD::get_singleton()->draw_command_end_label();
 }
