@@ -3963,12 +3963,61 @@ call costs a few seconds of background compile once per machine and nothing afte
 
 **Limits of the numbers.** The machine ran at a load average near 25 (the other AAA workers' builds), and Xvfb presents
 at 8 to 12 fps, so absolute frame times and compile times are about double what an idle machine gives. Which pipelines were
-compiled in the foreground, and how many, do not depend on that. DLSS and hardware ray tracing are on other branches and
-were not measured; their pipelines go through `compute_pipeline_create()` on first use, so the log shows them with no
-changes, and a `PIPELINE_FEATURE_DLSS` / `_RAYTRACING` flag belongs next to the FSR 2 one when those branches merge.
+compiled in the foreground, and how many, do not depend on that. DLSS, ray tracing and virtual geometry were measured
+afterwards (board task 124, next section).
 **Not built:** a recorded playthrough replayed at load (a PSO precache file). The driver's cache already is that for a
 machine that has run the game once; replaying would only help the first run, which `precompile_pipelines()` already
 moves behind a loading screen without a file to gather, ship and keep in step with the shaders.
+
+**DLSS, hardware ray tracing and virtual geometry (board task 124, 2026-12-07).** Same harness, on the racing game with
+`--do=<seconds>:<expression>` added to the scratch copy's `race.gdb` (it runs `Expression` on the root viewport `vp` and logs
+a `TOGGLE` line, so `toggles_report.py` reads it): DLSS SR (`vp.set_scaling_3d_mode(6)`), frame generation, then each ray traced
+feature at medium (`vp.set_raytracing_quality(0..3, 2)`), then Ray Reconstruction, 12 s apart, from `aa=off` so no motion
+vector variant is compiled yet, SSR, SSAO, GI and fog off. `GODOT_PIPELINE_LOG` gained a fifth line kind, `setup`
+(`PipelineCompileLog::Scope`): first-use work that is not a pipeline (shader modules, NGX features, a constructor). It is
+listed beside the pipelines and not added to them, because it often encloses some. Machine as above (shared GPU, a frame is 80
+to 150 ms here), so read the foreground compile column, not the frame times. Before the flags, foreground cost per toggle:
+
+| toggle | pcold: foreground compile, worst frame | cold: foreground compile, worst frame |
+|---|---|---|
+| DLSS SR (no TAA before) | 3,387 ms (3 waits, largest 3,145), 4,402 ms | 2,489 ms (6 waits, largest 1,669), 9,047 ms |
+| DLSS frame generation | none, NGX feature 29 ms | none, NGX feature 26 ms |
+| ray tracing, first of the four on | 298 ms of pipelines (14 compute), inside a 321 ms constructor, frame 499 ms | 293 ms inside a 604 ms constructor (the shadows shader module alone 313 ms), 741 to 876 ms |
+| ray traced AO, reflections, GI after that | none | none |
+| DLSS Ray Reconstruction | 83 ms wait on 35 background compiles, NGX feature 49 ms, 332 ms | 172 ms, NGX 41 ms, 575 ms |
+| virtual geometry on (25 sphere instances, 65k triangles each) | none (the cull and depth pyramid pipelines are made at start-up, 22 and 10 ms), flat 19 to 21 ms frames | same |
+
+What that says. **Ray tracing is one cost, not four**: `RaytracingEffects` makes the shadows, ambient occlusion, reflections,
+global illumination, denoiser and guide pipelines in one constructor, on the first frame any of them is on; the other three
+features then cost nothing (the pipelines exist, only textures are made), so there is one flag, `PIPELINE_FEATURE_RAYTRACING`,
+not four. **Super Resolution costs what motion vectors cost**: its 2.5 to 3.4 s are the motion vector variants of every
+material (the same ones TAA needs; measured from TAA it is 0, which is why a baseline with TAA on hides it), plus a 38 to 48
+ms NGX feature. **Frame generation compiles nothing.** **Virtual geometry compiles nothing on enable**: it needs a draw count
+read from a buffer, so its constructor (at start-up) is the only place pipelines are made, and the debug view's pipeline is
+the one lazy one. **Ray Reconstruction** adds its own scene shader group (the depth pass with the albedo guides,
+`SHADER_GROUP_RAYTRACING_GUIDES`, compiled when enabled) and 35 pipelines per toggle.
+
+New flags (`PipelineFeature`): `PIPELINE_FEATURE_DLSS` = 512 (the motion vector variants, only where DLSS can run),
+`PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION` = 1024 (enables the guide shader group, compiles the guide, normal and roughness and
+motion vector variants, and makes the ray tracing passes; only where Ray Reconstruction can run) and `PIPELINE_FEATURE_RAYTRACING`
+= 2048 (the ray tracing constructor, in the call, on the calling thread: about 0.3 s, 0.6 s when the shaders were never compiled on the machine). A flag for a
+feature the GPU lacks is ignored without a message. There is no flag for frame generation or virtual geometry, because there
+is nothing to compile. The NGX features are not made ahead: a feature belongs to a viewport's render and display size and NGX
+makes it inside the first evaluate, with a command buffer, so a throwaway one would warm nothing a real one needs, for 30 to 50 ms.
+With `precompile_pipelines(DLSS | DLSS_RAY_RECONSTRUCTION | RAYTRACING)` (3584) at the start of the race scene, same toggles:
+
+| toggle | pcold before | pcold after | cold before | cold after |
+|---|---|---|---|---|
+| DLSS SR | 3,387 ms, frame 4,402 ms | 8.6 ms (a 2D blit), 153 ms | 2,489 ms, 9,047 ms | 8 ms, 150 ms |
+| ray tracing on | 298 ms in a 321 ms constructor, frame 499 ms | 0, 220 ms | 293 ms in 604 ms, 741 ms | 0, 401 ms (noisy) |
+| Ray Reconstruction | 83 ms, frame 332 ms | 0, 255 ms (the NGX feature is left) | 172 ms, 575 ms | 0, 571 ms |
+| frame generation, AO, reflections, GI | 0 | 0 | 0 | 0 |
+
+The cost moves to the call: the loading frame is 10.4 s with it against 8.4 s without (pcold), of which the ray tracing
+constructor is 0.39 s. The cold Ray Reconstruction frame did not improve although its compiles did: that frame also pays for
+NVIDIA's own first-run kernels and the run is noisy (another job shared the GPU), so treat that cell as unresolved.
+The device lost once, 20 s after Ray Reconstruction came on with frame generation also on, under Xvfb on the shared GPU
+(`VK_ERROR_DEVICE_LOST`); a second identical run did not repeat it, and it is not related to compiles.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -3994,6 +4043,14 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
    on the main thread. Also split the first frame (the whole scene load lands in it) from gameplay, or a cold run reads as
    "everything stutters"; and do not read a toggle's frame from the frame that follows it, since the script's wall clock and
    the log's differ by the load. Timestamp the toggles with `Time.get_ticks_usec()` and the log's `start_ticks_usec` header.
+2.75-b. **A pipeline for a shader group nobody enabled does not fail where you look.** `PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION`
+   set `use_rr_guide` and the surfaces' pipelines compiled, 16 of them logging "Pre-raster shader (vertex shader) is not provided
+   for pipeline creation" and nothing drawing: the depth pass with Ray Reconstruction's guides is `SHADER_GROUP_RAYTRACING_GUIDES`,
+   which the renderer enables in the frame that uses it. A flag that sets a `GlobalPipelineData` bit must also enable that
+   bit's shader group (`scene_shader.enable_*_shader_group()`), as the motion vector and separate specular ones do.
+2.75-c. **A toggle's cost depends on what the baseline already switched on.** DLSS Super Resolution measured from TAA cost 8
+   ms, from no anti-aliasing 2.5 to 3.4 s, because its motion vector variants are TAA's. Measure each toggle from the state a
+   player's lower setting leaves, and say which it was.
 
 1. **A software adapter is not this fork's renderer.** Under headless swiftshader every pixel-based
    assertion fails identically whatever the engine drew, because nothing presents to a capturable

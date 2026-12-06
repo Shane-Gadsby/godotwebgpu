@@ -35,6 +35,7 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
+#include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -337,6 +338,14 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 	}
 }
 
+void RenderForwardClustered::_raytracing_ensure_created() {
+	if (rt.scene == nullptr) {
+		PipelineCompileLog::Scope log_scope("rt_scene_and_effects");
+		rt.scene = memnew(RendererRD::RaytracingScene);
+		rt.effects = memnew(RendererRD::RaytracingEffects);
+	}
+}
+
 void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe) {
 	rt.active = false;
 	rt.tlas = RID();
@@ -354,10 +363,7 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 		return;
 	}
 
-	if (rt.scene == nullptr) {
-		rt.scene = memnew(RendererRD::RaytracingScene);
-		rt.effects = memnew(RendererRD::RaytracingEffects);
-	}
+	_raytracing_ensure_created();
 
 	for (int i = 0; i < RSE::VIEWPORT_RAYTRACING_FEATURE_MAX; i++) {
 		rt.quality[i] = RSG::viewport->viewport_get_raytracing_quality(rt.pending_viewport, RSE::ViewportRaytracingFeature(i));

@@ -30,9 +30,8 @@
 
 #include "render_forward_clustered.h"
 
-#include "core/os/os.h"
-
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
@@ -5950,12 +5949,29 @@ void RenderForwardClustered::precompile_pipelines(BitField<RSE::PipelineFeature>
 		return;
 	}
 
+	// The native-only features act only where the GPU can run them: a flag for one the device lacks is ignored, so a game
+	// can name everything its options menu offers without compiling variants nothing will draw.
+	const bool dlss = p_features.has_flag(RSE::PIPELINE_FEATURE_DLSS) && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS);
+	bool dlss_rr = p_features.has_flag(RSE::PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION) && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && raytracing_is_supported();
+#ifdef DLSS_ENABLED
+	dlss_rr = dlss_rr && DLSSVulkan::is_ray_reconstruction_available();
+#else
+	dlss_rr = false;
+#endif
+	const bool raytracing = (p_features.has_flag(RSE::PIPELINE_FEATURE_RAYTRACING) || dlss_rr) && raytracing_is_supported();
+	const bool motion_vectors = p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS) || dlss || dlss_rr;
+
 	// The same flags the renderer sets when it first finds a feature in use, set before anything draws with it.
-	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS)) {
+	if (motion_vectors) {
 		global_pipeline_data_required.use_motion_vectors = true;
 	}
-	if (p_features.has_flag(RSE::PIPELINE_FEATURE_NORMAL_ROUGHNESS)) {
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_NORMAL_ROUGHNESS) || dlss_rr) {
 		global_pipeline_data_required.use_normal_and_roughness = true;
+	}
+	if (dlss_rr) {
+		// The depth pass that writes Ray Reconstruction's guides is a shader group of its own, compiled when it is enabled.
+		scene_shader.enable_raytracing_guides_shader_group();
+		global_pipeline_data_required.use_rr_guide = true;
 	}
 	if (p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR)) {
 		global_pipeline_data_required.use_separate_specular = true;
@@ -5974,13 +5990,17 @@ void RenderForwardClustered::precompile_pipelines(BitField<RSE::PipelineFeature>
 	}
 
 	// These variants live in the advanced shader group, which compiles when it is enabled and not before.
-	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS) || p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR) || p_features.has_flag(RSE::PIPELINE_FEATURE_LIGHTMAPS) || p_features.has_flag(RSE::PIPELINE_FEATURE_VOXELGI)) {
+	if (motion_vectors || p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR) || p_features.has_flag(RSE::PIPELINE_FEATURE_LIGHTMAPS) || p_features.has_flag(RSE::PIPELINE_FEATURE_VOXELGI)) {
 		scene_shader.enable_advanced_shader_group();
 	}
 
 	// The effects create their pipelines in their constructors or with their first context, on the calling thread; do it here, where a loading screen hides it.
 	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_BLUR) && camera_motion_blur == nullptr) {
 		camera_motion_blur = memnew(RendererRD::CameraMotionBlur);
+	}
+	if (raytracing) {
+		// One constructor makes every ray tracing pipeline (the four effects, the denoiser and Ray Reconstruction's guide pass).
+		_raytracing_ensure_created();
 	}
 	if (p_features.has_flag(RSE::PIPELINE_FEATURE_FSR2) && fsr2_effect != nullptr) {
 		RendererRD::FSR2Context *context = fsr2_effect->create_context(Size2i(64, 64), Size2i(128, 128));

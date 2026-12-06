@@ -73,13 +73,16 @@ void PipelineCompileLog::record(Kind p_kind, const String &p_name, uint64_t p_du
 	}
 	const bool background = is_background_thread();
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
-	static const char *kind_names[KIND_MAX] = { "render", "compute", "wait" };
+	static const char *kind_names[KIND_MAX] = { "render", "compute", "wait", "setup" };
 	MutexLock lock(mutex);
 	if (!file) {
 		return;
 	}
-	// A wait is always a stall of the thread that waits.
-	if (!background || p_kind == KIND_WAIT) {
+	// A wait is always a stall of the thread that waits. A setup scope is a line of its own: it often encloses pipelines
+	// that are logged themselves, so counting it in the frame's compile time would count them twice.
+	if (p_kind == KIND_SETUP) {
+		// Not counted.
+	} else if (!background || p_kind == KIND_WAIT) {
 		frame_fg_count++;
 		frame_fg_usec += p_duration_usec;
 		total_fg_count++;

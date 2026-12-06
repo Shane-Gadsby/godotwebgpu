@@ -31,6 +31,7 @@
 #include "raytracing_effects.h"
 
 #include "core/os/os.h"
+#include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
@@ -89,6 +90,7 @@ RaytracingEffects::RaytracingEffects() {
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DIRECTIONAL\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_POSITIONAL\n", false));
+		PipelineCompileLog::Scope log_scope("rt_shadows_shader");
 		shadows_shader.initialize(modes);
 		shadows_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		shadows_shader.enable_group(0);
@@ -101,6 +103,7 @@ RaytracingEffects::RaytracingEffects() {
 	{
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		PipelineCompileLog::Scope log_scope("rt_gi_shader");
 		gi_shader.initialize(modes);
 		gi_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		gi_shader.enable_group(0);
@@ -112,6 +115,7 @@ RaytracingEffects::RaytracingEffects() {
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define WRITE_HIT_DISTANCE\n", false));
+		PipelineCompileLog::Scope log_scope("rt_reflections_shader");
 		reflections_shader.initialize(modes);
 		reflections_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		reflections_shader.enable_group(0);
@@ -123,6 +127,7 @@ RaytracingEffects::RaytracingEffects() {
 	{
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		PipelineCompileLog::Scope log_scope("rt_ao_shader");
 		ao_shader.initialize(modes);
 		ao_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		ao_shader.enable_group(0);
@@ -137,6 +142,7 @@ RaytracingEffects::RaytracingEffects() {
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_ATROUS_R8\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_COPY\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_COPY_R8\n", false));
+		PipelineCompileLog::Scope log_scope("rt_denoise_shader");
 		denoise_shader.initialize(modes);
 		denoise_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		denoise_shader.enable_group(0);
@@ -149,6 +155,7 @@ RaytracingEffects::RaytracingEffects() {
 	{
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		PipelineCompileLog::Scope log_scope("rt_guides_shader");
 		guides_shader.initialize(modes);
 		guides_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		guides_shader.enable_group(0);

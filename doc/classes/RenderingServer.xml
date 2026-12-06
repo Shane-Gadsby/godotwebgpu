@@ -4040,6 +4040,7 @@
 				The Forward+ renderer only finds out that a feature is in use (temporal anti-aliasing, screen-space reflections, SDFGI...) when it first renders with it. At that moment every material needs pipelines it has not compiled, and the frame waits for them: the first time on a machine this takes seconds (the driver's compile), later runs find them in the pipeline cache and it takes milliseconds. Calling this early, while a loading screen shows or when the player opens the graphics menu, moves that cost out of gameplay.
 				Wait for it with [method get_rendering_info] and [constant RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING], which counts compilations still running and reaches [code]0[/code] when it is done. Pipelines already compiled are kept; calling this again with the same features does nothing. With the render thread (project setting [member ProjectSettings.rendering/driver/threads/thread_model] set to [code]Multi-Threaded[/code]) the call is queued, so check the count a frame later.
 				[b]Note:[/b] Costs shader compile time and memory for every feature you name, so name only what the game can turn on. Use [method is_pipeline_precompile_supported] to find out whether it does anything.
+				Features that only some GPUs can run ([constant PIPELINE_FEATURE_DLSS], [constant PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION], [constant PIPELINE_FEATURE_RAYTRACING]) are ignored, without a message, where the GPU lacks them, so a graphics menu can name every option it offers.
 			</description>
 		</method>
 		<method name="reflection_probe_create">
@@ -7378,6 +7379,15 @@
 		</constant>
 		<constant name="PIPELINE_FEATURE_MOTION_BLUR" value="256" enum="PipelineFeature" is_bitfield="true">
 			The camera motion blur's compute passes ([member CameraAttributes.motion_blur_enabled]). Created during the [method precompile_pipelines] call itself, like [constant PIPELINE_FEATURE_FSR2].
+		</constant>
+		<constant name="PIPELINE_FEATURE_DLSS" value="512" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for NVIDIA DLSS Super Resolution ([constant VIEWPORT_SCALING_3D_MODE_DLSS]) and Frame Generation ([member Viewport.dlss_frame_generation]): the motion vector variants of every material, as [constant PIPELINE_FEATURE_MOTION_VECTORS], but only where [method is_dlss_supported] is [code]true[/code]. On any other GPU the flag is ignored, so a game can name it unconditionally. NVIDIA's own part (the DLSS feature, about 40 ms) is made the first frame that uses it and cannot be made ahead: it depends on the size of the viewport that uses it.
+		</constant>
+		<constant name="PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION" value="1024" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for NVIDIA DLSS Ray Reconstruction ([member Viewport.dlss_ray_reconstruction]): the depth pass variants that write its albedo guides, the normal and roughness and motion vector variants it builds on, and the ray tracing passes (see [constant PIPELINE_FEATURE_RAYTRACING]). Ignored where [method is_dlss_ray_reconstruction_supported] is [code]false[/code]. The variants are compiled on worker threads; the ray tracing passes are created during the [method precompile_pipelines] call itself.
+		</constant>
+		<constant name="PIPELINE_FEATURE_RAYTRACING" value="2048" enum="PipelineFeature" is_bitfield="true">
+			The hardware ray tracing passes ([method Viewport.set_raytracing_quality]): ray traced shadows, ambient occlusion, reflections and global illumination, and the denoiser they share. One flag covers all four, because the passes are made together: switching on the first one costs about 0.3 s (0.6 s when the shaders were never compiled on the machine) and the others cost nothing more. Created during the [method precompile_pipelines] call itself, on the calling thread, so call it from a loading screen. Ignored where [method is_raytracing_supported] is [code]false[/code].
 		</constant>
 		<constant name="SPLASH_STRETCH_MODE_DISABLED" value="0" enum="SplashStretchMode">
 			No stretching is applied.
