@@ -3225,6 +3225,9 @@
 			Scales the distance over which samples are taken for subsurface scattering effect. Changing this does not impact performance, but higher values will result in significant artifacts as the samples will become obviously spread out. A lower value results in a smaller spread of scattered light. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale].
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
+		<member name="rendering/environment/volumetric_clouds/quality" type="int" setter="" getter="" default="2">
+			The quality of the volumetric clouds ([member Environment.volumetric_clouds_enabled]): the resolution they are traced at, their step counts and the resolution of their shadow map. 0 is Off, 1 Low, 2 Medium, 3 High, 4 Ultra; see [enum RenderingServer.EnvironmentVolumetricCloudsQuality]. Change it at run time with [method RenderingServer.environment_set_volumetric_clouds_quality].
+		</member>
 		<member name="rendering/environment/volumetric_fog/use_filter" type="int" setter="" getter="" default="1">
 			Enables filtering of the volumetric fog effect prior to integration. This substantially blurs the fog which reduces fine details but also smooths out harsh edges and aliasing artifacts. Disable when more detail is required.
 		</member>
@@ -3778,6 +3781,12 @@
 		</member>
 		<member name="rendering/streaming/upload_budget_mb" type="float" setter="" getter="" default="12.0">
 			With [member rendering/streaming/quality] set to [b]Custom[/b]: the megabytes of resource uploads made by loader threads that may finish in one frame. See [method RenderingServer.streaming_set_upload_budget_mb].
+		</member>
+		<member name="rendering/terrain/layer_texture_size" type="int" setter="" getter="" default="2048">
+			The side, in texels, that the textures of a [HeightmapTerrain3D]'s [TerrainLayer]s are resized to when the terrain builds its texture arrays: 512, 1024, 2048 or 4096. The array uses the largest layer texture rounded up to a power of two, but never more than this. Lower values save video memory and load time.
+		</member>
+		<member name="rendering/terrain/quality" type="int" setter="" getter="" default="1">
+			The starting quality of every [HeightmapTerrain3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra. Quality sets how far each level of the terrain's geometry clipmap reaches (a block of 16, 32, 48 or 64 cells), how many layers a pixel blends (2, 4, 4 or 8), whether steep slopes are also mapped from the side (High and Ultra) and whether tiling is broken up (Ultra). Change it at run time with [method RenderingServer.terrain_set_quality].
 		</member>
 		<member name="rendering/textures/basis_universal/rdo_dict_size" type="int" setter="" getter="" default="1024">
 			The dictionary size for Rate-Distortion Optimization (RDO) when importing textures as Basis Universal and when RDO is enabled, ranging from [code]64[/code] to [code]65536[/code]. Higher values reduce the file sizes further, but make encoding times significantly longer.

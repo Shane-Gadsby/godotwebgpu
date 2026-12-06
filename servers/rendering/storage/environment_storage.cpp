@@ -897,6 +897,49 @@ RendererEnvironmentStorage::Atmosphere RendererEnvironmentStorage::environment_g
 	return atmosphere;
 }
 
+// VOLUMETRIC CLOUDS
+
+void RendererEnvironmentStorage::environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->volumetric_clouds.enabled = p_enable;
+	env->volumetric_clouds.coverage = CLAMP(p_coverage, 0.0f, 1.0f);
+	env->volumetric_clouds.density = MAX(p_density, 0.0f);
+	env->volumetric_clouds.altitude = MAX(p_altitude, 0.0f);
+	env->volumetric_clouds.thickness = CLAMP(p_thickness, 100.0f, 50000.0f);
+	env->volumetric_clouds.scale = CLAMP(p_scale, 0.05f, 100.0f);
+	env->volumetric_clouds.cloud_type = CLAMP(p_cloud_type, 0.0f, 1.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->volumetric_clouds.brightness = MAX(p_brightness, 0.0f);
+	env->volumetric_clouds.wind_direction = p_wind_direction;
+	env->volumetric_clouds.wind_speed = p_wind_speed;
+	env->volumetric_clouds.shadow_strength = CLAMP(p_shadow_strength, 0.0f, 1.0f);
+	env->volumetric_clouds.shadow_distance = CLAMP(p_shadow_distance, 500.0f, 500000.0f);
+	env->volumetric_clouds.max_distance = CLAMP(p_max_distance, 2000.0f, 1.0e6f);
+}
+
+void RendererEnvironmentStorage::environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) {
+	volumetric_clouds_quality = CLAMP(int(p_quality), 0, int(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA));
+}
+
+RSE::EnvironmentVolumetricCloudsQuality RendererEnvironmentStorage::environment_get_volumetric_clouds_quality() const {
+	return RSE::EnvironmentVolumetricCloudsQuality(volumetric_clouds_quality);
+}
+
+RendererEnvironmentStorage::VolumetricClouds RendererEnvironmentStorage::environment_get_volumetric_clouds(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	if (!env) {
+		return VolumetricClouds(); // No Environment: no clouds.
+	}
+	VolumetricClouds clouds = env->volumetric_clouds;
+	clouds.quality = volumetric_clouds_quality;
+	return clouds;
+}
+
 // GLOW
 
 void RendererEnvironmentStorage::environment_set_glow(RID p_env, bool p_enable, Vector<float> p_levels, float p_intensity, float p_strength, float p_mix, float p_bloom_threshold, RSE::EnvironmentGlowBlendMode p_blend_mode, float p_hdr_bleed_threshold, float p_hdr_bleed_scale, float p_hdr_luminance_cap, float p_glow_map_strength, RID p_glow_map) {

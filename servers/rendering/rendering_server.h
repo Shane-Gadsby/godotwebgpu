@@ -70,6 +70,7 @@ class RenderingServer : public Object {
 
 	static RenderingServer *singleton;
 	RenderingStreamingBudget *streaming_budget = nullptr;
+	mutable int terrain_quality = -1; // -1: not read from `rendering/terrain/quality` yet.
 	RenderingLowLatency *low_latency = nullptr;
 	bool water_enabled = true;
 	RSE::WaterQuality water_quality = RSE::WATER_QUALITY_MEDIUM;
@@ -739,6 +740,10 @@ public:
 	virtual void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) = 0;
 	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
 	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
+
+	virtual void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type) = 0;
+	virtual void environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance) = 0;
+	virtual void environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) = 0;
 	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;
 
 	virtual void environment_set_tonemap(RID p_env, RSE::EnvironmentToneMapper p_tone_mapper, float p_exposure, float p_white) = 0;
@@ -1178,6 +1183,15 @@ public:
 	// True when the active renderer is Forward+ on a native desktop driver, i.e. when an Environment's atmosphere can
 	// draw. When it returns false the sky and fog the Environment already has are used instead.
 	virtual bool is_atmosphere_supported() const = 0;
+	// True when volumetric clouds can draw: the same native Forward+ requirement as the atmosphere, which they need.
+	virtual bool is_volumetric_clouds_supported() const = 0;
+
+	// Terrain: the quality HeightmapTerrain3D nodes read. Not virtual: the terrain draws through ordinary meshes and a
+	// spatial shader, so the only server state is this value (the project setting `rendering/terrain/quality` at start).
+	void terrain_set_quality(RSE::TerrainQuality p_quality);
+	RSE::TerrainQuality terrain_get_quality() const;
+	// True unless the renderer is the dummy one (headless, no drawing). The terrain then keeps its collision and queries.
+	bool is_terrain_supported() const;
 
 	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
 	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
@@ -1355,7 +1369,9 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesLUTInput, RenderingServer::CameraAttr
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::CameraAttributesMotionBlurQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentVolumetricCloudsQuality, RenderingServer::EnvironmentVolumetricCloudsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ParticleLightsQuality, RenderingServer::ParticleLightsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::TerrainQuality, RenderingServer::TerrainQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

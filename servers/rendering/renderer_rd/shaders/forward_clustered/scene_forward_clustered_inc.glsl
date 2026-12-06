@@ -375,6 +375,21 @@ struct ImplementationData {
 	float atmosphere_pad;
 
 	vec4 atmosphere_aerial_color; // rgb: a hue of luminance 1, a: how far the inscatter is mixed towards it.
+
+	// The clouds' shadow map (environment/clouds.cpp).
+	bool cloud_shadow_enabled;
+	float cloud_shadow_strength;
+	float cloud_shadow_inv_extent;
+	float cloud_shadow_base_y;
+
+	vec3 cloud_shadow_right;
+	float cloud_shadow_offset_a;
+
+	vec3 cloud_shadow_up;
+	float cloud_shadow_offset_b;
+
+	vec3 cloud_shadow_sun;
+	float cloud_shadow_top_y;
 };
 
 layout(set = 1, binding = 1, std140) uniform ImplementationDataBlock {
@@ -518,6 +533,7 @@ layout(set = 1, binding = 33) uniform texture3D volumetric_fog_texture;
 
 #ifdef ATMOSPHERE_ENABLED
 layout(set = 1, binding = 39) uniform texture3D atmosphere_aerial_texture;
+layout(set = 1, binding = 41) uniform texture2D cloud_shadow_texture;
 #endif
 
 #ifdef USE_MULTIVIEW

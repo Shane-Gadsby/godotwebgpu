@@ -4687,6 +4687,141 @@ keeps the hue under the game's bright sun.
 `servers/rendering/renderer_rd/shader_rd.h` and `editor/export/shader_baker/shader_baker_export_plugin.cpp` (the bake
 bit); docs in `modules/water/doc_classes/WaterSurface3D.xml`, `RenderingServer.xml`, `ProjectSettings.xml`.
 
+### 2.80 Volumetric clouds on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 8, board task 116, tag `aaa`)*
+
+A raymarched cloud layer with a weather map, lit by the sun and the physical atmosphere (§2.77), that shadows the world,
+costs a fraction of a millisecond and does not smear at 250 m/s. Native Vulkan Forward+ only; the web build keeps
+compiling and never sees any of it.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.** The sky has no clouds that live in the world: `PhysicalSkyMaterial`
+and `ProceduralSkyMaterial` draw a gradient, a sky shader can paint a flat 2D cloud texture on the dome, and the volumetric
+fog is a froxel volume tens to hundreds of metres deep. A sky-shader cloud has no depth (mountains and towers cannot
+stand in front of or inside it), no shadow on the ground, no parallax when the camera moves 200 m, and nothing takes
+the atmosphere's sunset colour. Upstream, searched with `gh search` on 2026-12-07: godot-proposals #11781 (open, procedural
+clouds in `ProceduralSkyMaterial`), #835 (open, texture inputs for clouds on `PhysicalSkyMaterial`) and #8580 (open,
+ray marched volumetric fog). No pull request, no code.
+
+**Model.** One spherical shell above the planet the atmosphere already describes (base altitude and thickness in
+metres, curved with the planet so the layer meets the horizon and does not run off to infinity), filled with a density
+field from three tileable noise textures that a compute pass bakes once at start up:
+
+- a **weather map** (2D, 512 x 512, tile 48 km times the scale): R coverage noise, G cloud type noise, B wetness (kept for
+  the weather task, §2.73 item 12);
+- a **shape volume** (3D 128^3 RGBA8, tile 12 km times the scale): Perlin-Worley in R and three Worley octaves in GBA, the
+  usual base shape of a cumulus;
+- a **detail volume** (3D 32^3 RGBA8, tile 1.2 km times the scale): three Worley octaves that erode the edges.
+
+Density is the shape remapped by the Environment's coverage and the weather map, times a height gradient that moves
+from a flat stratus to a towering cumulus with `volumetric_clouds_type`, eroded by the detail volume where the density is
+low. Wind scrolls all three textures (the offsets are kept as fractions of each tile in double precision on the CPU, so a
+camera a thousand kilometres from the origin still samples cleanly).
+
+**Lighting, from the atmosphere.** The march reads the atmosphere's own LUTs: the sun's colour at each sample comes from the
+transmittance LUT at that sample's height and the sun's angle there (so a cloud 100 km away at sunset is redder than the one
+overhead, and the planet's shadow puts the sun out), the ambient from the sky-view LUT (the sky above, a ground bounce
+below), and the aerial perspective volume hazes the cloud by the distance of its densest part (`L = L_cloud * Tair + Lair *
+(1 - T_cloud)`: the in-scatter the cloud's own opacity would otherwise have hidden). The sun's light through a cloud is
+Beer's law over six steps toward the sun, with four octaves of multiple scattering (Wrenninge: attenuation, contribution and
+eccentricity scaled per octave) and a dual lobe Henyey-Greenstein phase for the silver lining. The clouds need the
+atmosphere on; without it nothing is drawn (the sun and the ambient have nowhere to come from).
+
+**Cost: trace small, resolve in time, composite by depth.**
+
+1. *Trace* (compute, every frame): a quarter to all of the pixels per axis, depending on the quality level (0.25, 0.5, 0.65,
+   1.0), one ray per pixel with a sub-pixel jitter that changes every frame and a per-pixel start dither. The shell's
+   segment is found analytically; the step count follows its length. Out comes premultiplied light, the transmittance and the
+   opacity-weighted distance of the cloud (km) in a second texture.
+2. *Resolve* (compute): reprojects last frame's result with the camera's motion and the stored distance (a cloud is a
+   point at that distance, so rotation and the 200 m of travel both land right), clamps the history to the 3 x 3 neighbourhood
+   of this frame's trace (variance clipping) and blends. History that falls off screen is dropped.
+3. *Compose* (a full-screen draw with blending into a colour-only framebuffer of the frame's colour texture, after the sky and
+   before the transparent pass, so it works with MSAA as well): bilaterally upsamples the resolved clouds to the full-resolution depth. A pixel whose scene depth is nearer than the
+   cloud's stored distance gets none of it (geometry in front of the cloud), a sky pixel gets all.
+
+**Shadows on the world.** A compute pass writes a 2D map of the sun's transmittance through the layer, in a frame
+perpendicular to the sun (so every point along a sun ray lands in the same texel, whatever its height), centred on the camera
+and snapped to its texel grid so it does not shimmer. The scene shader multiplies the sun's shadow term by it for the
+directional light that points at the sun, fading it out as the surface rises through the layer. 256 to 1536 texels over
+`volumetric_clouds_shadow_distance` (16 km by default). The volumetric fog does not take it yet.
+
+**The switches.** Per Environment: `volumetric_clouds_enabled`, `volumetric_clouds_coverage`, `volumetric_clouds_density`,
+`volumetric_clouds_altitude`, `volumetric_clouds_thickness`, `volumetric_clouds_scale`, `volumetric_clouds_type`,
+`volumetric_clouds_brightness`, `volumetric_clouds_wind_direction`, `volumetric_clouds_wind_speed`,
+`volumetric_clouds_shadow_strength`, `volumetric_clouds_shadow_distance`, `volumetric_clouds_max_distance`; the same through
+`RenderingServer.environment_set_volumetric_clouds()` and `environment_set_volumetric_clouds_look()`. Global quality:
+`RenderingServer.environment_set_volumetric_clouds_quality()` with `ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF/LOW/MEDIUM/HIGH/ULTRA`,
+default from the project setting `rendering/environment/volumetric_clouds/quality` (Medium). Query:
+`RenderingServer.is_volumetric_clouds_supported()`. When the query is false, the quality is Off or the Environment has them
+off, the sky is exactly what it was.
+
+**Keeping the web build alone.** Same as the atmosphere (§3 trap 2.77-a): the scene shader's extra binding and code are under
+`ATMOSPHERE_ENABLED`, which is empty on the web; the clouds' own shader groups carry a new bake requirement,
+`GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS` (`1 << 14`), unmet for any target without `SUPPORTS_TEXTURE_ARRAY_BINDINGS`.
+
+**What was built (2026-12-07).**
+
+- `servers/rendering/renderer_rd/environment/clouds.{h,cpp}` (the `Clouds` class, one per Forward+ renderer, created next to
+  the atmosphere under the same `device_supported()`), `shaders/environment/clouds.glsl` (compute: three noise bakes, trace,
+  resolve, shadow) and `clouds_compose.glsl` (the blended full-screen draw). Per render buffer, `RenderBuffersClouds` holds the
+  trace, the two halves of the history (colour and opacity-weighted distance, RGBA16F) and the shadow map; a resize or a
+  quality change reallocates and starts the history again. `RenderForwardClustered::_render_scene` calls `prepare()` and
+  `dispatch()` right after the atmosphere's, and `compose()` after the sky and the post-sky compositor effects.
+- The scene shader: `ImplementationData` gained the shadow map's frame (right, up, offsets, sun, base and top height), set 1
+  binding 41 is the map (white where there is none), and `cloud_shadow_process()` multiplies the sun's `shadow` term, for the
+  directional light that points where the map was made, just before it is packed. All of it is under `ATMOSPHERE_ENABLED`, so
+  the web shaders did not change. `GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS` (`1 << 14`) keeps the clouds' two shader groups out of
+  a web bake; `webgpu_tests/bake_key/reference.txt` was refreshed for `shader_rd.h` and the scene shader.
+- API, exact names. `Environment`: `volumetric_clouds_enabled`, `_coverage`, `_density`, `_altitude`, `_thickness`, `_scale`,
+  `_type`, `_brightness`, `_wind_direction`, `_wind_speed`, `_shadow_strength`, `_shadow_distance`, `_max_distance`.
+  `RenderingServer`: `environment_set_volumetric_clouds()`, `environment_set_volumetric_clouds_look()`,
+  `environment_set_volumetric_clouds_quality()` with `ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF/LOW/MEDIUM/HIGH/ULTRA`,
+  `is_volumetric_clouds_supported()`; project setting `rendering/environment/volumetric_clouds/quality` (default Medium).
+  Class reference in `doc/classes/Environment.xml`, `RenderingServer.xml` and `ProjectSettings.xml`.
+- A developer aid: `GODOT_CLOUDS_BENCH_REPEAT=N` runs the trace N times a frame and `GODOT_CLOUDS_BENCH_SHADOW_REPEAT=N` the
+  shadow pass, so a pass's cost is (frame time at N minus at 1) / (N - 1) however small the scene is.
+
+**What was measured (RTX 4080 SUPER, 1080p, Medium unless stated, 2026-12-07).** The scene is nearly empty (the frame is
+0.2 ms without clouds), the camera and the sun move every frame, the 10th percentile of 500 frames, best of three rounds run
+interleaved (trap 2.78-a: other trees were building and using the GPU, so medians and 90th percentiles are useless here and
+the lows are the number). Clouds on, over the same frame without:
+
+| Quality | Trace size | Frame GPU p10 | Added |
+|---|---|---|---|
+| Off | | 0.245 ms | 0 |
+| Low | 1/4 | 0.360 ms | +0.11 ms |
+| Medium | 1/2 | 0.522 ms | +0.28 ms |
+| High | 2/3 | 0.785 ms | +0.54 ms |
+| Ultra | full | 1.503 ms | +1.26 ms |
+
+By pass, the repeat method (minimum of 300 frames, taken with an earlier set of quality levels: trace sizes 0.25, 0.4, 0.5
+and 0.75, shadow maps 256, 512, 1024 and 2048): trace 0.07, 0.17, 0.27 and 0.53 ms; shadow 0.01, 0.03, 0.13 and 0.68 ms. The
+2048 map at 40 steps was the Ultra surprise, so Ultra now uses 1536 at 32 steps (about 0.3 ms) and the trace at full size.
+The resolve and the compose are the rest, under 0.05 ms each at 1080p.
+
+Temporal stability, at 250 m/s with a 95 to 100 degree field of view and the camera yawing, rolling and bobbing, and at a
+spin of 150 degrees a second: no smearing, trails or ghosts on the cloud edges or at the horizon in the frames looked at,
+because the history is reprojected by each pixel's own cloud distance, not by a depth. Wind at 160 m/s on a still camera
+drifts the clouds with no shimmer. From inside the layer the view is a uniform grey fog (right for a cloud), from above it
+is a sea of cloud with the ground through the gaps. Evidence: board looks `clouds-look-stills` and `clouds-look-video`.
+
+**Not done, and why.**
+
+- **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_volumetric_clouds_supported()` is false there.
+- **Clouds without the atmosphere.** Nothing is drawn: the sun's colour, the ambient and the haze come from its tables.
+- **XR (multiview) and orthogonal cameras.** One perspective view only, as the atmosphere.
+- **Clouds in reflections and ambient.** The sky's radiance map, reflection probes and SDFGI see the clear sky, so under an
+  overcast the ambient light is still the blue of a clear sky; only the sun is shadowed.
+- **The volumetric fog and the aerial perspective take no cloud shadow**, so a light shaft shows where a cloud shadows the
+  ground. The shadow map is there to be read by the fog's light pass.
+- **Geometry inside the layer.** The compose pass decides per pixel whether the surface is in front of the cloud's
+  (opacity-weighted) distance: a tower that stands in the layer gets the clouds in front of it and none behind, and thin
+  wisps leave a faint outline on it.
+- **A second, high, thin cirrus layer** and **weather** (rain, lightning, wet surfaces; the weather map's third channel is
+  baked and unused for it, item 12 of section 2.73).
+- **More than one sun.** The brightest directional light that shows in the sky, as the atmosphere.
+- **The compose pass sits before the transparent pass but after the sky's own volumetric fog**, so the fog on a sky pixel is
+  drawn under the cloud and not over it.
+
 ### 2.81 Low latency: NVIDIA Reflex and a vendor-neutral limiter on native Vulkan `BUILT 2026-12-07; no gain measurable on the one test setup` *(AAA list item 7, board task 115)*
 
 Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here is built for the web: `drivers/webgpu`
@@ -4803,6 +4938,170 @@ with `GODOT_LOW_LATENCY_FIXED_DELAY_US` first: if the blocked time does not shri
 **Files.** `servers/rendering/rendering_low_latency.{h,cpp}`, `main/main.cpp`; `rendering_device{,_driver}.{h,cpp}`,
 `rendering_server{,_enums}.{h,cpp}`; `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}`, `dlss_vulkan.{h,cpp}`; docs
 in `RenderingServer.xml`, `ProjectSettings.xml`.
+
+### 2.82 Terrain and foliage: a heightmap terrain with a geometry clipmap on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07` *(AAA list item, board task 117, tag `aaa`)*
+
+The racing game flies over open ground at 100 to 300 m/s with a wide field of view. The engine has no terrain: a scene
+that wants hills today imports one big mesh, which has no level of detail, no layered material and no collision that
+follows it. This item adds the terrain first, then the things that sit on it. It is split into phases below; **phase 1
+(the terrain itself) is built**, the rest are written down and not started.
+
+**What exists, surveyed 2026-12-07.**
+
+- Upstream: godot-proposals #445 ("Add a built-in terrain system", open since 2019) and #6121 ("Implement Terrain", open).
+  Neither has a pull request behind it. `HeightMapShape3D` (collision only) and `GridMap` are all the engine ships.
+- [Terrain3D](https://github.com/TokisanGames/Terrain3D) (MIT, a C++ GDExtension by Tokisan Games) is the add-on people
+  use. Geometry clipmap, regions of up to 2048 texels, a control map that picks up to 32 textures per texel, height
+  blending, an instancer that scatters `MultiMesh` foliage, an editor with brushes.
+
+**Decision: build it into the fork, as a module, and do not integrate Terrain3D.** The reasons, in order of weight:
+
+1. It is a GDExtension, and the fork's web templates and its own rendering settings are the point of the fork.
+   An add-on on `godot-cpp` cannot read `RenderingServer.terrain_get_quality()`, cannot be baked by the WebGPU shader
+   baker, and breaks whenever the fork changes an engine API (the `Color` enum trap, §3 trap 112, is the same
+   kind of break).
+2. Its data model is regions of files with its own editor. The racing game wants one heightmap, a handful of layers and
+   a rule-based paint, driven from a script. Terrain3D's strength (an in-editor sculpting workflow) is a second project;
+   its cost (a control-map format, a region system) is paid even by a user who only wants to fly over a heightmap.
+3. The LOD scheme is the part the game depends on, and it needs to be understood to the vertex: no popping or cracks at
+   300 m/s. Owning it is cheaper than auditing someone else's.
+
+Ideas taken from Terrain3D, not code: the clipmap, layer texture arrays, height blending, `MultiMesh` instancing for the
+foliage phase. A game that already uses Terrain3D keeps using it; the class names do not collide (`HeightmapTerrain3D`,
+`TerrainLayer`).
+
+#### Phases
+
+| Phase | What | Status |
+|---|---|---|
+| 1 | `HeightmapTerrain3D`: clipmap LOD with geomorphing, `HeightMapShape3D` collision, layered splat material with height blending, rule-based layers, `rendering/terrain/quality` | **DONE** |
+| 2 | Sculpt and paint: runtime edits to height and splat maps (dirty-rectangle texture updates, collision patching), an editor plugin with brushes, a road/decal layer painted into the splat map | open |
+| 3 | Runtime virtual texturing for the layered material (one page table, a tile cache, roads and decals baked into pages) so that a layer count above 8 and long view distances cost a fixed number of samples | open |
+| 4 | Foliage: GPU-instanced grass and trees from the terrain's rules (a compute pass writes a visible-instance list per chunk), wind from one shared field, craft interaction (a pushed-grass texture written by nearby bodies), density from the splat layers | open |
+| 5 | Impostors for trees at distance (octahedral atlases baked from a mesh), and a hierarchical LOD for distant scenery (merged proxy meshes per terrain tile) | open |
+
+Phases 4 and 5 depend on §2.76 (GPU-driven culling) for their draw counts, and on the terrain exposing chunk bounds,
+which phase 1 does not do on purpose (see "What phase 1 does not do").
+
+#### Phase 1: how it works
+
+**Node and resources** (`modules/terrain/`, class docs in `modules/terrain/doc_classes/`):
+
+- `HeightmapTerrain3D` (`Node3D`): `heightmap` (a `Texture2D`, red channel), `height_scale` (metres per unit of the
+  channel), `texel_size` (metres per texel), `layers` (up to 8 `TerrainLayer`), `splat_map_a` / `splat_map_b` (optional
+  painted weights), `use_layer_rules`, `height_blend`, `cast_shadows`, `visual_layers`, and the collision group
+  (`collision_enabled`, `collision_downsample`, `collision_layer`, `collision_mask`). Queries: `get_height_at()`,
+  `get_normal_at()`, `is_position_inside()`, `get_terrain_size()`, `get_height_range()`, `get_clipmap_info()`.
+  Only the node's position is used; rotation and scale are ignored.
+- `TerrainLayer` (`Resource`): `albedo`, `normal`, `roughness_texture`, `height_texture`, `tint`, `tile_size`,
+  `roughness`, `normal_strength`, `height_influence`, and the placement rules `rule_enabled`, `rule_min_height`,
+  `rule_max_height`, `rule_height_falloff`, `rule_min_slope`, `rule_max_slope`, `rule_slope_falloff`, `rule_noise`,
+  `rule_noise_scale`, `rule_strength`.
+- `RenderingServer.terrain_set_quality()` / `terrain_get_quality()` / `is_terrain_supported()` and the project settings
+  `rendering/terrain/quality` and `rendering/terrain/layer_texture_size`. `is_terrain_supported()` is false only on the
+  dummy renderer; the terrain then keeps its data, queries and collision and draws nothing. The shader is an ordinary
+  spatial shader with vertex texture fetch, so it needs no bake requirement bit, no renderer code and runs on Mobile and
+  Compatibility too (not measured there).
+
+**Geometry clipmap.** The terrain is drawn as nested square rings of grid cells around the camera. Ring `L` has cells
+`2^L` texels across, is `4 * block` cells on a side with a hole `2 * block` cells on a side where ring `L - 1` sits.
+Level 0 has no hole. The block is 16, 32, 48 or 64 (quality Low to Ultra), so a ring covers `2 * block * 2^L` texels
+either side of the camera. The number of levels is the least that reaches the far end of the map.
+
+- A ring is four strips (bottom, top, left, right) of meshes made once and shared by every level and every placement;
+  the strip sizes are `4 * block` by `block - 1, block, block + 1` and `block - 1, block, block + 1` by `2 * block`.
+  Each frame, ring `L` is centred on the camera rounded to a multiple of `2 * 2^L` texels. The finer ring is then off
+  centre in its hole by -1, 0 or +1 cells, which is why the strips change size by one cell and nothing else. All of the
+  layout is `HeightmapTerrain3D::compute_layout()`, which the unit test checks for gaps and overlaps at ten camera
+  positions on two block sizes.
+- **Cracks.** Every vertex of every ring is computed by the same function of its position in texel space: the heightmap
+  is fetched with `texelFetch` and interpolated by hand, so the same position gets the same height whichever ring draws
+  it. A ring's outer edge lies on the next ring's lattice.
+- **Popping.** In the outer band of a ring (from about 70 % of the way to its outer edge) a vertex on an odd lattice line
+  slides back one cell towards the coarser lattice, by a factor that is a function of the *camera's* distance, not of the
+  snapped ring centre. At the outer edge every vertex is where the coarser ring has one, so the surfaces are identical;
+  inside the band the change is continuous in camera position, so the ring snapping each `2 * 2^L` texels moves no
+  visible surface. The band starts beyond the finer ring's furthest hole edge, so the inner edge of a ring is never
+  morphed. Shading does not depend on the ring: the normal comes from a normal texture sampled per pixel, not from the
+  vertices.
+- **Culling.** Each strip is an instance with a custom AABB from the height range, so the frustum culls strips that are
+  behind or beside the camera. Strips wholly outside the map are hidden.
+- **Motion vectors.** The strip's position is an instance shader parameter, not its transform, so the previous-frame
+  evaluation that TAA and FSR 2 use sees the same lattice and reports zero motion for the ground, instead of a
+  whole-cell jump each time a ring snaps.
+
+**Material.** One `ShaderMaterial` for the whole terrain.
+
+- The per-texel data is two textures: heights as `RF` (nearest, read with `texelFetch`) and the unit normal's x and z as
+  `RG8` (linear). Both are made on the CPU at load, in parallel, from the heightmap: a 2049 by 2049 map takes well under
+  a second. Heights are also kept on the CPU for the queries and the collision.
+- The layers are two `Texture2DArray`s built at load: albedo with roughness in alpha, and normal (x, y) with height
+  in blue. Textures are resized to the biggest layer texture, capped by `rendering/terrain/layer_texture_size`
+  (default 2048), and given mipmaps.
+- Weights come from two `RGBA8` splat textures (8 layers). With no `splat_map_a`, they are generated from the layers'
+  rules on the CPU: layer 0 is the base and takes what is left; layers 7 down to 1 take their share by height band,
+  slope band and a two-octave value noise that roughens the edges. Painted maps take over when assigned.
+- The pixel shader keeps the strongest 2, 4, 4 or 8 layers (Low to Ultra), samples each with explicit gradients so the
+  branch is safe, and blends them with height blending (a layer's weight plus its height texture's value, kept within
+  `height_blend` of the highest). Detail normals are combined with the terrain normal as a world-space offset.
+- High and Ultra map steep slopes (normal.y below 0.82) from the side as well, so cliffs do not stretch the top-down
+  projection; Ultra adds a second, rotated, lower-frequency lookup per layer blended by a low-frequency noise so a tile
+  does not repeat visibly.
+
+**Collision.** A `StaticBody3D` with a `HeightMapShape3D`, built in a game (not in the editor), as an internal child.
+`collision_downsample` samples every `n`th texel (resampled so the shape covers the same area when the map size minus
+one is not a multiple of `n`). The shape is scaled by the texel size through the `CollisionShape3D`'s transform.
+
+#### Quality table
+
+Measured 2026-12-07 on the RTX 4080 SUPER, native Vulkan Forward+, 1920 x 1080, field of view 100, the 2049 x 2049
+map at 4 m a texel (an 8 km square with 700 m of relief), a directional light with a 600 m shadow cascade, flying at
+250 m/s along `webgpu_tests/terrain/project/main.gd`'s path. Cost is `viewport_get_measured_render_time_gpu()`, the
+**10th percentile** of 800 frames, over two runs (both runs agree to 0.01 ms at Low, Medium and High, 0.03 at Ultra). The
+GPU was shared with other builds and tests while this ran, so the medians and 90th percentiles are not worth quoting;
+p10 is the figure that survives that. The scene without the terrain costs 0.07 ms, so the last column is the terrain's own.
+
+| Quality | Clipmap block | Levels | Draws | Triangles in view | Layers a pixel blends | GPU p10 | Terrain's share |
+|---|---|---|---|---|---|---|---|
+| Low | 16 | 8 | 22 | 40 k | 2 | 0.32 ms | 0.25 ms |
+| Medium (default) | 32 | 7 | 19 | 143 k | 4 | 0.37 ms | 0.30 ms |
+| High | 48 | 6 | 16 | 286 k | 4 + side mapping | 0.46 ms | 0.39 ms |
+| Ultra | 64 | 6 | 15 | 476 k | 8 + side mapping + anti-tiling | 0.53 to 0.56 ms | 0.46 to 0.49 ms |
+
+The cost is nearly all pixel work: the terrain covers most of the screen, and its vertex cost is a few hundred thousand
+triangles with four texel fetches each. That it is under half a millisecond at Ultra is the reason to leave the default at
+Medium rather than Low: Low saves 0.05 ms and shows the clipmap's rings at 32 cells instead of 64.
+
+**Checks** (`webgpu_tests/terrain/run.sh`; unit tests in `modules/terrain/tests/test_terrain.h`):
+
+- *Rings tile.* `compute_layout()` against ten camera positions on two block sizes: no gaps, no overlaps, every strip on
+  its ring's lattice. A unit test, so a regression is caught without a GPU.
+- *Cracks.* A 640 x 360 fly-over at 750 m/s equivalent (12.5 m a frame) with a pure magenta background: a magenta pixel
+  below a column's skyline is a gap in the surface. Low: 2 stray pixels in 45 frames (both single anti-aliased pixels at
+  a spire's tip, beside white snow), High and Ultra 0. **To prove the check can fail**, the morph was switched off in a
+  scratch build: 559 pixels. Nothing was left in the tree.
+- *Pops.* The same view 0.0005 texel either side of the camera position where ring `K` snaps, against a control that
+  moves as far without crossing a snap, K = 0 to 4. With the morph: across the snap 33, 25, 37, 28, 6 differing pixels
+  against 39, 29, 26, 28, 13 for the control, so the snap is not seen. Without the morph (the same scratch build): 131
+  against 31 at K = 2, so the check can see a pop. The residual 10 to 40 pixels in the control is the shadow cascades and
+  the camera moving 2 mm.
+- *Collision.* 400 vertical rays at random points against `get_height_at()`: worst error 0.3 mm at
+  `collision_downsample` 1 on Box3D (the default), Jolt and GodotPhysics3D alike (selected through the project setting;
+  the `--physics-engine` flag is not enough here, the script prints the setting), 1.2 m at 2 on this very rough map.
+- *Editor.* The editor opens a scene holding a `HeightmapTerrain3D` headless without an error.
+
+**Look**: the hand-off screenshots and the fly-over video are on the board, task 117.
+
+
+#### What phase 1 does not do
+
+- No chunks, so no per-chunk occlusion culling or streaming: the heightmap lives whole in GPU memory (about 14 bytes a
+  texel plus the splat maps) and on the CPU (4 bytes a texel). A map of 4097 by 4097 is 230 MB; the limit is 64 million
+  texels.
+- Editing at run time (phase 2): changing the heightmap rebuilds everything.
+- The terrain does not receive decals or roads except by painting the splat maps by hand (phase 2 and 3).
+- Not measured on the web: the module builds there (no native-only code), the shader uses only features WebGPU has, but
+  the task is native Vulkan Forward+ only.
 
 ### 2.85 Buoyancy, ships and swimming on the water module `PHASE 1 DONE 2026-12-07 (native; Box3D, Jolt and GodotPhysics3D)` *(AAA list follow-up to 2.79, board task 128, tag `aaa`)*
 
@@ -6029,6 +6328,30 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.79-f: bake the random numbers into the mode, not into a stream.** The first spectrum drew its noise from a
   seeded generator laid out over the grid, so changing the quality changed every wave. A hash of (seed, cascade,
   lattice index) gives the same phase at any grid size; gameplay's buoyancy no longer depends on the graphics menu.
+- **Trap 2.80-a: a compute shader's unused uniforms are still in its set.** The clouds' shadow pass reads three of the six
+  textures that the trace declares, and `uniform_set_create` still asked for the other three ("Binding (3), set (2) was not
+  provided"): the reflection keeps every declared uniform whether or not the code reads it. Bind them all in every mode that
+  declares them, or declare each mode's own.
+- **Trap 2.80-b: a framebuffer with the depth attached cannot also read it.** `color_only_framebuffer` carries the depth
+  attachment, so a pass that blends into it and samples the depth fails ("same texture in framebuffer attachment and a
+  uniform"). Build a framebuffer of the colour texture alone (`FramebufferCacheRD::get_cache(color_texture)`) and draw into
+  that; it also works for the multisampled colour, whose depth has to be resolved first.
+- **Trap 2.80-c: set 1 binding 40 of the scene shader is `SamplerLodBias`.** A second `layout(set = 1, binding = 40)` fails at
+  the vertex stage with "trying to reuse location with different uniform type" for every scene shader at once. `grep
+  "binding = 4"` the include and the C++ before taking a number; the cloud shadow map is 41.
+- **Trap 2.80-d: a ray through a far, thin slab undersamples it, and the dither that hides the bands is a grain of its own.**
+  A near-horizontal ray crosses 2.5 km of layer in 50 km, so with 64 steps they are over a kilometre apart and the cloud's
+  fine octaves (a 750 m cell, the detail noise) alias into stripes; dithering the start of the ray turns the stripes into a
+  fixed lattice that the temporal blend does not remove, because the variance clamp pulls the history back toward this frame's
+  noisy neighbours. What worked: drop the fine noise octaves and the detail erosion with distance (`far_amount`,
+  `detail_amount`), clamp the history to the mean plus or minus 2.6 sigma instead of the neighbourhood's min and max, and take
+  half of the neighbourhood's average into the colour that is blended. Trace with the dither off to see the stripes it hides.
+- **Trap 2.80-e: a thick cloud's shadow must not go to zero.** Beer's law through a 1 km cumulus gives a transmittance of
+  about 1e-6, and the ground under it was black (the ambient light is the clear sky's). A real cloud passes some light, scattered
+  many times; the shadow map holds `0.12 + 0.88 * exp(-optical depth)`.
+- **Trap 2.80-f: the bake key reference needs an editor built with `webgpu=yes`.** `webgpu_tests/bake_key/run.sh` exports to
+  the web, and an editor without `WEBGPU_SHADER_BAKER_ENABLED` has no web baker. Build `scons ... webgpu=yes` first, give
+  `TEMPLATE=` any existing web template zip, and run it with `WRITE_REFERENCE=1`.
 
 - **Trap 2.85-a: two passes of one material draw in no promised order.** The underwater pass is a multiply pass and an add
   pass (`next_pass`), both with `depth_test_disabled` and the quad at the camera, so they sort at the same distance. With
@@ -6068,6 +6391,14 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   pixel off, grazing floors started ambient occlusion rays inside themselves, and DLSS's jitter sequence turned that into
   a dip every ninth frame. `RaytracingEffects::FrameParams` takes `jitter` and `prev_jitter` now; any new pass that
   reconstructs from depth must go through the RT scene UBO, not its own matrix.
+122. **A flicker that only Ray Reconstruction shows can be the content's, not the renderer's** (2026-12-07, board task
+  125). A window in the racing game popped white for single frames under DLSS RR. A long bisect blamed each RT effect
+  in turn; what it actually was: the game's `tower.gdshader` passed the instance seed through an ordinary (interpolated)
+  varying, which arrives a few ULPs off per pixel and per jittered frame, and `fract(sin(x) * 43758.5453)` turned that
+  into a different random number, so a "lit window" near its threshold speckled. It did so natively at 18 pops in 106
+  frames; DLSS Super Resolution's history clamp hid it and RR, which keeps detail, showed it. `varying flat` fixed it.
+  Before bisecting renderer settings, run the same capture natively without any upscaler and switch off the material
+  terms (emission first) one at a time: a pop that survives with every engine effect off belongs to the content.
 
 ## 4. Archive: completed work
 
