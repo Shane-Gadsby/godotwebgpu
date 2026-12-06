@@ -117,10 +117,15 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 }
 
 #ifdef DLSS_ENABLED
-bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss() {
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss(bool p_auto_exposure) {
 	// Like FSR 2's, the context is made at the largest render size dynamic 3D resolution will ask for.
 	const Size2i render_size = render_buffers->get_internal_size().max(render_buffers->get_max_internal_size());
 	if (dlss_context != nullptr && (DLSSVulkan::context_get_max_render_size(dlss_context).x < render_size.x || DLSSVulkan::context_get_max_render_size(dlss_context).y < render_size.y)) {
+		DLSSVulkan::context_free(dlss_context);
+		dlss_context = nullptr;
+	}
+	if (dlss_context != nullptr && DLSSVulkan::context_get_auto_exposure(dlss_context) != p_auto_exposure) {
+		// What the feature is created with (who supplies the exposure) cannot change over its life.
 		DLSSVulkan::context_free(dlss_context);
 		dlss_context = nullptr;
 	}
@@ -135,7 +140,7 @@ bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss() {
 	// pass), so they do not hold the projection jitter: telling DLSS they do blurs a static frame (measured, TASKS 2.70).
 	params.depth_inverted = true;
 	params.motion_vectors_jittered = false;
-	params.auto_exposure = true;
+	params.auto_exposure = p_auto_exposure;
 	dlss_context = DLSSVulkan::context_create(params);
 	return true;
 }
@@ -2963,7 +2968,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RD::get_singleton()->draw_command_end_label();
 		} else if (scale_type == SCALE_DLSS) {
 #ifdef DLSS_ENABLED
-			bool reset = rb_data->ensure_dlss() || rb->consume_temporal_reset() || p_render_data->scene_data->camera_cut;
+			// The camera's own exposure goes to NGX when it is fixed; with auto exposure (metered after the upscale, from its
+			// output) the model estimates it.
+			const bool dlss_auto_exposure = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) || getenv("GODOT_DLSS_AUTO_EXPOSURE") != nullptr;
+			bool reset = rb_data->ensure_dlss(dlss_auto_exposure) || rb->consume_temporal_reset() || p_render_data->scene_data->camera_cut;
 			DLSSVulkan::Context *dlss_context = rb_data->get_dlss_context();
 
 			RD::get_singleton()->draw_command_begin_label("DLSS");
@@ -2985,6 +2993,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				params.motion_vector_scale = Vector2(internal_size);
 				params.reset = reset;
 				params.delta_time = float(time_step);
+				params.exposure = p_render_data->environment.is_valid() ? environment_get_exposure(p_render_data->environment) : 1.0f;
 				DLSSVulkan::evaluate(dlss_context, params);
 			}
 

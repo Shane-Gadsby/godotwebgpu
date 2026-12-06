@@ -82,6 +82,9 @@ struct EvalParams {
 	Vector2 motion_vector_scale; // Takes the motion vectors to render pixels.
 	bool reset = false; // Drop the history (camera cut, new level).
 	float delta_time = 0.0f; // Seconds.
+	// The value that multiplies the colour on its way to the tonemapper (the environment's exposure). Used when the
+	// context was made without auto exposure: it goes to NGX as a 1x1 texture.
+	float exposure = 1.0f;
 };
 
 Context *context_create(const CreateParams &p_params);
@@ -89,6 +92,7 @@ Context *context_create(const CreateParams &p_params);
 void context_free(Context *p_context);
 Size2i context_get_max_render_size(const Context *p_context);
 Size2i context_get_display_size(const Context *p_context);
+bool context_get_auto_exposure(const Context *p_context);
 RSE::ViewportDLSSQuality context_get_quality(const Context *p_context);
 // NGX refused to create or evaluate the feature: the renderer takes FSR 2 from then on.
 bool context_has_failed(const Context *p_context);

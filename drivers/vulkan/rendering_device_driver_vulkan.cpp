@@ -3432,6 +3432,17 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			if (swap_chain->frame_presenter != nullptr) {
 				DLSSVulkan::presenter_note_plain_frame(swap_chain->frame_presenter, device_queue.queue, &device_queue.submit_mutex, swap_chain->generated_frame_start);
 			}
+		} else {
+			// With GODOT_DLSS_FG_LOG set, frames without frame generation are logged too: the latency baseline.
+			static const bool log_plain_frames = !OS::get_singleton()->get_environment("GODOT_DLSS_FG_LOG").is_empty();
+			if (log_plain_frames && p_cmd_buffers.size() > 0) {
+				if (swap_chain->frame_presenter == nullptr) {
+					swap_chain->frame_presenter = DLSSVulkan::presenter_create(vk_device, command_queue->queue_family);
+				}
+				if (swap_chain->frame_presenter != nullptr) {
+					DLSSVulkan::presenter_note_plain_frame(swap_chain->frame_presenter, device_queue.queue, &device_queue.submit_mutex, Engine::get_singleton()->get_frame_ticks());
+				}
+			}
 		}
 	}
 #endif

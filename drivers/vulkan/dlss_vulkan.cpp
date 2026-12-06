@@ -62,6 +62,8 @@ struct Context {
 	// Evaluate callbacks recorded and not yet run. context_free() leaves the deleting to the last of them.
 	uint32_t pending_callbacks = 0;
 	bool free_requested = false;
+	// Without auto exposure: the 1x1 texture the exposure goes to NGX in.
+	RID exposure_texture;
 };
 
 namespace {
@@ -208,7 +210,8 @@ NativeImage native_image(RID p_texture, bool p_depth) {
 
 struct EvalArgs {
 	Context *context = nullptr;
-	NativeImage color, depth, motion, output;
+	NativeImage color, depth, motion, output, exposure;
+	bool has_exposure = false;
 	Size2i render_size;
 	Vector2 jitter;
 	Vector2 mv_scale;
@@ -233,6 +236,9 @@ void release_feature(Context *p_context) {
 
 void delete_context(Context *p_context) {
 	release_feature(p_context);
+	if (p_context->exposure_texture.is_valid() && RD::get_singleton()) {
+		RD::get_singleton()->free_rid(p_context->exposure_texture);
+	}
 	memdelete(p_context);
 }
 
@@ -301,8 +307,13 @@ void evaluate_callback(RenderingDeviceDriver *, RenderingDeviceDriver::CommandBu
 			NVSDK_NGX_Resource_VK depth = resource_of(args->depth, false);
 			NVSDK_NGX_Resource_VK motion = resource_of(args->motion, false);
 			NVSDK_NGX_Resource_VK output = resource_of(args->output, true);
+			NVSDK_NGX_Resource_VK exposure = {};
+			if (args->has_exposure) {
+				exposure = resource_of(args->exposure, false);
+			}
 
 			NVSDK_NGX_VK_DLSS_Eval_Params eval = {};
+			eval.pInExposureTexture = args->has_exposure ? &exposure : nullptr;
 			eval.Feature.pInColor = &color;
 			eval.Feature.pInOutput = &output;
 			eval.pInDepth = &depth;
@@ -459,6 +470,10 @@ RSE::ViewportDLSSQuality context_get_quality(const Context *p_context) {
 	return p_context->params.quality;
 }
 
+bool context_get_auto_exposure(const Context *p_context) {
+	return p_context->params.auto_exposure;
+}
+
 bool context_has_failed(const Context *p_context) {
 	return p_context->failed;
 }
@@ -478,7 +493,26 @@ Error evaluate(Context *p_context, const EvalParams &p_params) {
 	args->reset = p_params.reset;
 	args->delta_time = p_params.delta_time;
 
-	RD::CallbackResource resources[4];
+	if (!p_context->params.auto_exposure) {
+		// A 1x1 float with the exposure, written by the CPU each frame (it is four bytes).
+		RD *rd = RD::get_singleton();
+		if (p_context->exposure_texture.is_null()) {
+			RD::TextureFormat tf;
+			tf.format = RD::DATA_FORMAT_R32_SFLOAT;
+			tf.width = 1;
+			tf.height = 1;
+			tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+			p_context->exposure_texture = rd->texture_create(tf, RD::TextureView());
+		}
+		Vector<uint8_t> bytes;
+		bytes.resize(sizeof(float));
+		memcpy(bytes.ptrw(), &p_params.exposure, sizeof(float));
+		rd->texture_update(p_context->exposure_texture, 0, bytes);
+		args->exposure = native_image(p_context->exposure_texture, false);
+		args->has_exposure = true;
+	}
+
+	RD::CallbackResource resources[5];
 	resources[0].rid = p_params.color;
 	resources[0].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
 	resources[1].rid = p_params.depth;
@@ -487,9 +521,15 @@ Error evaluate(Context *p_context, const EvalParams &p_params) {
 	resources[2].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
 	resources[3].rid = p_params.output;
 	resources[3].usage = RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE;
+	uint32_t resource_count = 4;
+	if (args->has_exposure) {
+		resources[4].rid = p_context->exposure_texture;
+		resources[4].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
+		resource_count = 5;
+	}
 
 	p_context->pending_callbacks++;
-	Error err = RD::get_singleton()->driver_callback_add(evaluate_callback, args, VectorView<RD::CallbackResource>(resources, 4));
+	Error err = RD::get_singleton()->driver_callback_add(evaluate_callback, args, VectorView<RD::CallbackResource>(resources, resource_count));
 	if (err != OK) {
 		p_context->pending_callbacks--;
 		memdelete(args);
@@ -1071,6 +1111,10 @@ bool presenter_present_with_generated_frame(FramePresenter *p_presenter, const P
 	uint32_t generated_index = 0;
 	VkResult acquired = p_request.acquire_function(pr.device, p_request.swapchain, UINT64_MAX, slot.acquire_semaphore, VK_NULL_HANDLE, &generated_index);
 	if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+		return false;
+	}
+	if (acquired == VK_NOT_READY || acquired == VK_TIMEOUT) {
+		// No image to spare this frame (a compositor that holds them): the real frame goes out alone.
 		return false;
 	}
 	if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {

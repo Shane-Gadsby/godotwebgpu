@@ -1146,10 +1146,15 @@ install_app() {
 	fi
 	# A DLSS editor looks for NVIDIA's runtime libraries beside its executable (SCons copies them into bin/); without
 	# them it reports DLSS unsupported. Old copies go first, so a removed library never lingers after a --no-dlss run.
-	rm -f "$APP_DIR"/libnvidia-ngx-dlss*.so.*
+	rm -f "$APP_DIR"/libnvidia-ngx-dlss*.so.* "$APP_DIR"/dlss/rel/libnvidia-ngx-dlss*.so.*
 	if [[ "$DLSS_ARG" == "dlss=yes" ]]; then
 		for lib in bin/libnvidia-ngx-dlss*.so.*; do
 			[[ -f "$lib" ]] && cp "$lib" "$APP_DIR/"
+		done
+		# The "rel" libraries the editor's export ships with a game (dlss/rel beside the editor).
+		mkdir -p "$APP_DIR/dlss/rel"
+		for lib in bin/dlss/rel/libnvidia-ngx-dlss*.so.*; do
+			[[ -f "$lib" ]] && cp "$lib" "$APP_DIR/dlss/rel/"
 		done
 	fi
 	cp misc/logo/icon.svg "$APP_DIR/godot-webgpu.svg"

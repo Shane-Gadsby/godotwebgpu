@@ -327,8 +327,19 @@ bool finish_viewport(RID p_render_target, DisplayServerEnums::WindowID p_window,
 	static const String dump_dir = OS::get_singleton()->get_environment("GODOT_DLSS_FG_DUMP");
 	if (!dump_dir.is_empty()) {
 		static uint32_t dump_index = 0;
-		dump_texture(color, state->size, vformat("%s/real_%05d.png", dump_dir, dump_index));
-		dump_texture(state->interp, state->size, vformat("%s/gen_%05d.png", dump_dir, dump_index));
+		// GODOT_DLSS_FG_DUMP_RANGE=a-b[,c-d] limits it to those frame numbers (PNG encoding is slow in a dev build).
+		static const Vector<String> ranges = OS::get_singleton()->get_environment("GODOT_DLSS_FG_DUMP_RANGE").split(",", false);
+		bool in_range = ranges.is_empty();
+		for (const String &range : ranges) {
+			const Vector<String> bounds = range.split("-");
+			if (bounds.size() == 2 && int(dump_index) >= bounds[0].to_int() && int(dump_index) < bounds[1].to_int()) {
+				in_range = true;
+			}
+		}
+		if (in_range) {
+			dump_texture(color, state->size, vformat("%s/real_%05d.png", dump_dir, dump_index));
+			dump_texture(state->interp, state->size, vformat("%s/gen_%05d.png", dump_dir, dump_index));
+		}
 		dump_index++;
 	}
 	state->window = p_window;
