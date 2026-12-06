@@ -166,6 +166,7 @@ uint32_t RaytracingAlpha::get_entry(const Request &p_request) {
 	h2 = hash_murmur3_one_float(p_request.uv_material.y, h2);
 	h2 = hash_murmur3_one_float(p_request.uv_material.z, h2);
 	h2 = hash_murmur3_one_float(p_request.uv_material.w, h2);
+	h2 = hash_murmur3_one_32(p_request.uv_clamp ? 1u : 0u, h2);
 	h2 = hash_murmur3_one_64(p_request.vertex_buffer.get_id(), h2);
 	const uint64_t key = (uint64_t(hash_fmix32(h1)) << 32) | hash_fmix32(h2);
 
@@ -206,7 +207,7 @@ uint32_t RaytracingAlpha::get_entry(const Request &p_request) {
 	entry.attribute_offset = attribute_offset / 4;
 	entry.attribute_stride = p_request.attribute_stride / 4;
 	entry.uv_offset = p_request.uv_offset / 4;
-	entry.uv_flags = p_request.uv_compressed ? 1u : 0u;
+	entry.uv_flags = (p_request.uv_compressed ? 1u : 0u) | (p_request.uv_clamp ? 2u : 0u);
 	entry.layer = layer;
 	entry.threshold = p_request.threshold;
 	entry.uv_decode[0] = p_request.uv_decode.x;
