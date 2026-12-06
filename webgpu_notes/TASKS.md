@@ -4102,6 +4102,71 @@ plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
 
+### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `IN PROGRESS` *(AAA list item 6, board task 114, tag `aaa`)*
+
+Boost exhaust, sparks on scrapes, water spray and crowds of effects around a craft doing 100 to 250 m/s. Native Vulkan
+Forward+ only; the web build keeps compiling and never sees the lights (the new compute shader is a plain RD shader
+that the WebGPU driver would only meet if the Forward+ renderer asked for it, and `is_particle_lights_supported()` is false there).
+
+**What the 4.8 tree already does, surveyed 2026-12-07** (`servers/rendering/renderer_rd/storage_rd/particles_storage.*`,
+`shaders/particles.glsl`, `scene/3d/gpu_particles_3d.cpp`, `scene/resources/particle_process_material.cpp`):
+
+- **Simulation.** One compute dispatch per emitter per step, 64 threads a group, `amount` up to 1,000,000. Steps run at
+  `fixed_fps` (default 30) with `interpolate` between them. Particle state is a mat4, velocity, flags, colour, custom
+  and up to six `USERDATA` vec4s. Custom `shader_type particles` code can run `start()` and `process()`.
+- **Collision.** `GPUParticlesCollision3D` sphere, box, SDF and heightfield, plus the 2D SDF, at most 32 at once, tested
+  as a point (plus `collision_base_size`) against the collider's *current* state. No swept test: a particle moving more
+  than a collider's thickness in one step tunnels (a 40 m/s spark at 30 fps moves 1.3 m a step). Attractors: sphere, box
+  and vector field, at most 32.
+- **Sub-emitters.** `GPUParticles3D.sub_emitter` plus `ParticleProcessMaterial.sub_emitter_mode` (constant, at end, at
+  collision, at start). The parent's shader calls `emit_subparticle()`, which appends to the *child's* GPU emission
+  buffer with an atomic counter, so events are already GPU side and the child's own `amount` is the cap (the buffer is
+  sized from it). One child per parent, and events past the child's free particles are dropped silently. The child must
+  have `emitting` off and is driven only by events.
+- **Trails.** `trail_enabled`, `trail_lifetime`, drawn with `RibbonTrailMesh` or `TubeTrailMesh`. Each particle keeps a
+  history of `trail_lifetime * fixed_fps` steps; a second dispatch (`trail_pass`) re-runs the whole process shader for
+  every history step of every particle, so the cost is `amount * trail_size` shader runs. The vertex shader
+  (`scene_forward_clustered.glsl`, `USE_PARTICLE_TRAILS`) blends two adjacent history transforms *linearly*.
+- **Emission.** `EMISSION_TRANSFORM` is the emitter's transform at the step's end. With `fractional_delta` a particle
+  born part way through a step is advanced by the time since its birth, but it starts from the emitter's *final*
+  position. An emitter moving at 250 m/s, stepped at 120 Hz, therefore spawns every particle of a step at one point and
+  places them 2 m ahead of where they should be (8 m at 30 fps), a comb pattern along the path. `inherit_emitter_velocity_ratio`
+  and `EMITTER_VELOCITY` exist, but nothing moves the *start* back along the path.
+- **Lights.** None. A particle is a mesh instance; nothing it draws lights anything else. `Light3D` nodes are CPU
+  objects sorted and uploaded by `LightStorage::update_light_buffers()`, then rasterised into the cluster grid by
+  `ClusterBuilderRD`, one draw per element.
+- **Authoring.** No graph editor; `ParticleProcessMaterial` and a text shader. Out of scope.
+
+**Upstream, searched with `gh search` on 2026-12-07.**
+
+| Gap | Upstream | Verdict |
+|---|---|---|
+| Lights from particles | godot-proposals #7606 "Implement particle-based lighting" (open since 2023-09, nine comments, no PR) | Nobody is building it. |
+| Child count independent of the parent | #5985 (open since 2022-12) | Already true in this tree: the child's `amount` is the pool. The proposal is about the editor workflow. |
+| Sub-emitter fixes | PR #111915 (`request_particles_process`), #118729 (AT_START after inactivity), both open; #100050 (AT_START) merged | Small fixes, independent of this work. |
+| Trails | PR #110139 "Local particle trails" (open), #7082 Trail3D (closed), #6151 Line3D (open) | Local-space trails, nothing about spline smoothing or fast emitters. |
+| Moving-emitter start position, swept collision | No proposal or PR found for either | Ours to do if they rank. |
+
+**Ranking for a 100 to 250 m/s racing game** (value to the game, then cost; "cost" is engineering plus GPU):
+
+1. **Particle lights.** Sparks on a scrape, a boost's glow on the track and the wall, a burning wreck: the single most
+   visible thing particles cannot do, and in a racer the lit track is the proof of speed. Cost: a compute pass and a
+   cluster-builder hook, a few microseconds a frame for tens of lights. **Build.**
+2. **Motion-interpolated emission.** At speed an unadjusted emitter leaves a comb of clumps behind it: exhaust looks
+   like dashes, a ribbon starts with a staircase. Cost: a four-line shader change and one FrameParams field, no extra
+   GPU work. **Build.**
+3. **Smooth trails.** The ribbon kinks where the path bends, because history points are one step (8 m at 250 m/s and
+   30 fps) apart and blended linearly. A Catmull-Rom blend in the vertex shader fixes the kink for free in simulation
+   cost; raising `fixed_fps` is the existing and 4x costlier workaround. Cost: a vertex shader change in the Forward+
+   scene shader (shared with other workers' edits). **Build if the first two land clean.**
+4. **Sub-emitter at scale.** Already GPU-driven; the cost is the child's pool and one atomic per event. Measure before
+   changing anything (below). **Measure only.**
+5. **Swept collision for fast particles.** Sparks bouncing off a track that a craft's own speed carries them through.
+   Worth it, moderate cost (a ray test against the SDF/heightfield per step), touches the shared collision loop. Later.
+6. **A second sub-emitter per parent, event streams, simulation stages.** Value is real for crowds of effects but each
+   is a redesign of the emission buffer. Later.
+7. **Graph authoring.** Out of scope, as agreed.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
