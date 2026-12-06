@@ -77,6 +77,7 @@
 #include "servers/display/display_server.h"
 #include "servers/movie_writer/movie_writer.h"
 #include "servers/register_server_types.h"
+#include "servers/rendering/rd_hitch_stats.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -5017,7 +5018,20 @@ static uint64_t navigation_process_max = 0;
 // Return false means iterating further, returning true means `OS::run`
 // will terminate the program. In case of failure, the OS exit code needs
 // to be set explicitly here (defaults to EXIT_SUCCESS).
+#ifdef __linux__
+static uint64_t hitch_thread_cpu_usec() {
+	struct timespec ts;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+	return uint64_t(ts.tv_sec) * 1000000ull + uint64_t(ts.tv_nsec) / 1000ull;
+}
+#else
+static uint64_t hitch_thread_cpu_usec() {
+	return 0;
+}
+#endif
+
 bool Main::iteration() {
+	const uint64_t hitch_cpu_begin = hitch_thread_cpu_usec();
 	GodotProfileZone("Main::iteration");
 	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
 	iterating++;
@@ -5162,6 +5176,7 @@ bool Main::iteration() {
 		exit = true;
 	}
 	message_queue->flush();
+	const uint64_t hitch_t_process = OS::get_singleton()->get_ticks_usec();
 
 #ifndef NAVIGATION_2D_DISABLED
 	GodotProfileZoneGrouped(_profile_zone, "process 2D navigation");
@@ -5174,6 +5189,7 @@ bool Main::iteration() {
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	RenderingServer::get_singleton()->sync_previous_draw(); //sync if still drawing from previous frames.
+	const uint64_t hitch_t_sync = OS::get_singleton()->get_ticks_usec();
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
 #ifdef RD_ENABLED
@@ -5202,6 +5218,28 @@ bool Main::iteration() {
 	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
 	process_max = MAX(process_ticks, process_max);
 	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
+	{
+		static int64_t hitch_log_ms = -2;
+		if (hitch_log_ms == -2) {
+			hitch_log_ms = OS::get_singleton()->has_environment("GODOT_HITCH_LOG") ? OS::get_singleton()->get_environment("GODOT_HITCH_LOG").to_int() : -1;
+		}
+		static uint64_t hitch_last_end = 0;
+		if (hitch_log_ms >= 0 && hitch_last_end && ticks - hitch_last_end > (uint64_t)hitch_log_ms * 1000) {
+			print_line(vformat("[gap] t=%.3f %.2f ms outside Main::iteration (events, frame delay, audio)", ticks / 1e6, (ticks - hitch_last_end) / 1000.0));
+		}
+		hitch_last_end = OS::get_singleton()->get_ticks_usec();
+		if (hitch_log_ms >= 0 && frame_time > (uint64_t)hitch_log_ms * 1000) {
+			const uint64_t now = OS::get_singleton()->get_ticks_usec();
+			String rd_text;
+			for (int i = 0; i < RDHitchStats::SLOT_MAX; i++) {
+				if (RDHitchStats::usec[i] > 200) {
+					rd_text += vformat(" %s=%.2f(x%d)", RDHitchStats::name(i), RDHitchStats::usec[i] / 1000.0, RDHitchStats::count[i]);
+				}
+			}
+			print_line(vformat("[hitch] t=%.3f frame %.2f ms: physics %.2f process %.2f rs_sync %.2f rs_draw %.2f cpu %.2f |%s", now / 1e6, frame_time / 1000.0, (process_begin - ticks) / 1000.0, (hitch_t_process - process_begin) / 1000.0, (hitch_t_sync - hitch_t_process) / 1000.0, (now - hitch_t_sync) / 1000.0, (hitch_thread_cpu_usec() - hitch_cpu_begin) / 1000.0, rd_text));
+		}
+		RDHitchStats::reset();
+	}
 
 	GodotProfileZoneGrouped(_profile_zone, "GDExtensionManager::frame");
 	GDExtensionManager::get_singleton()->frame();

@@ -1172,6 +1172,13 @@ public:
 
 	LocalVector<RendererSceneRender::RaytracingInstance> raytracing_instances_scratch;
 	void _gather_raytracing_instances(Scenario *p_scenario);
+	virtual bool is_pipeline_precompile_supported() const override { return scene_render != nullptr && scene_render->is_pipeline_precompile_supported(); }
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override {
+		if (scene_render != nullptr) {
+			scene_render->precompile_pipelines(p_features);
+		}
+	}
+	virtual uint32_t get_pipeline_compilations_pending() const override { return scene_render != nullptr ? scene_render->get_pipeline_compilations_pending() : 0; }
 	virtual bool raytracing_is_supported() const override { return scene_render != nullptr && scene_render->raytracing_is_supported(); }
 
 	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
@@ -1325,6 +1332,11 @@ public:
 	// Light shafts
 	PASS6(environment_set_light_shafts, RID, bool, float, float, float, const Color &)
 	PASS1(environment_set_light_shafts_quality, RSE::EnvironmentLightShaftsQuality)
+
+	PASS8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
+	PASS8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
+	PASS1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
+	virtual bool atmosphere_is_supported() const override { return scene_render != nullptr && scene_render->atmosphere_is_supported(); }
 	PASS1RC(Vector<float>, environment_get_glow_levels, RID)
 	PASS1RC(float, environment_get_glow_intensity, RID)
 	PASS1RC(float, environment_get_glow_strength, RID)

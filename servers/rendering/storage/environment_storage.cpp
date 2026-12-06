@@ -837,6 +837,50 @@ RendererEnvironmentStorage::LightShafts RendererEnvironmentStorage::environment_
 	return shafts;
 }
 
+// ATMOSPHERE
+
+void RendererEnvironmentStorage::environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.enabled = p_enable;
+	env->atmosphere.planet_radius = CLAMP(p_planet_radius, 1000.0f, 1.0e8f);
+	env->atmosphere.atmosphere_height = CLAMP(p_atmosphere_height, 1000.0f, 1.0e7f);
+	env->atmosphere.ground_altitude = MAX(p_ground_altitude, 0.0f);
+	env->atmosphere.ground_albedo = p_ground_albedo;
+	env->atmosphere.intensity = MAX(p_intensity, 0.0f);
+	env->atmosphere.sun_disc_intensity = MAX(p_sun_disc_intensity, 0.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.rayleigh_scattering = p_rayleigh_scattering;
+	env->atmosphere.rayleigh_density = MAX(p_rayleigh_density, 0.0f);
+	env->atmosphere.mie_density = MAX(p_mie_density, 0.0f);
+	env->atmosphere.mie_anisotropy = CLAMP(p_mie_anisotropy, -0.99f, 0.99f);
+	env->atmosphere.ozone_density = MAX(p_ozone_density, 0.0f);
+	env->atmosphere.aerial_perspective = CLAMP(p_aerial_perspective, 0.0f, 1.0f);
+	env->atmosphere.aerial_distance_scale = MAX(p_aerial_distance_scale, 0.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) {
+	atmosphere_quality = CLAMP(int(p_quality), 0, int(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA));
+}
+
+RSE::EnvironmentAtmosphereQuality RendererEnvironmentStorage::environment_get_atmosphere_quality() const {
+	return RSE::EnvironmentAtmosphereQuality(atmosphere_quality);
+}
+
+RendererEnvironmentStorage::Atmosphere RendererEnvironmentStorage::environment_get_atmosphere(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	if (!env) {
+		return Atmosphere(); // No Environment: no atmosphere.
+	}
+	Atmosphere atmosphere = env->atmosphere;
+	atmosphere.quality = atmosphere_quality;
+	return atmosphere;
+}
+
 // GLOW
 
 void RendererEnvironmentStorage::environment_set_glow(RID p_env, bool p_enable, Vector<float> p_levels, float p_intensity, float p_strength, float p_mix, float p_bloom_threshold, RSE::EnvironmentGlowBlendMode p_blend_mode, float p_hdr_bleed_threshold, float p_hdr_bleed_scale, float p_hdr_luminance_cap, float p_glow_map_strength, RID p_glow_map) {

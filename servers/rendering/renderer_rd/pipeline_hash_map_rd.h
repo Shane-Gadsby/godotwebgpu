@@ -32,12 +32,14 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
+#include "core/os/os.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rb_map.h"
 #include "core/templates/rb_set.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
+#include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -167,6 +169,12 @@ public:
 	}
 
 private:
+	// The creation function as a worker thread runs it, counted until it returns (a failed creation never reaches add_compiled_pipeline()).
+	void _compilation_task(Key p_key) {
+		(creation_object->*creation_function)(p_key);
+		RD::get_singleton()->pipeline_compilation_finished();
+	}
+
 	// p_needed_now: get_pipeline() is about to wait for it, so where pipelines compile on
 	// the calling thread there is no point in compiling it asynchronously.
 	void _compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority, bool p_needed_now) {
@@ -237,7 +245,8 @@ private:
 		}
 
 		// Queue a background compilation task.
-		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, p_high_priority, "PipelineCompilation");
+		RD::get_singleton()->pipeline_compilation_queued();
+		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compilation_task, p_key, p_high_priority, "PipelineCompilation");
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 
@@ -261,7 +270,9 @@ public:
 		}
 
 		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
+			const uint64_t wait_start = OS::get_singleton()->get_ticks_usec();
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
+			PipelineCompileLog::record(PipelineCompileLog::KIND_WAIT, "wait_for_pipeline", OS::get_singleton()->get_ticks_usec() - wait_start, p_key_hash);
 		}
 	}
 

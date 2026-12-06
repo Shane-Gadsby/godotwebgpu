@@ -30,6 +30,8 @@
 
 #include "rendering_device_driver_vulkan.h"
 
+#include "servers/rendering/rd_hitch_stats.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -3355,9 +3357,12 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		submit_info.signalSemaphoreCount = signal_semaphores.size();
 		submit_info.pSignalSemaphores = signal_semaphores.ptr();
 
-		device_queue.submit_mutex.lock();
-		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
-		device_queue.submit_mutex.unlock();
+		{
+			RD_HITCH_SCOPE(SLOT_VK_SUBMIT);
+			device_queue.submit_mutex.lock();
+			err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
+			device_queue.submit_mutex.unlock();
+		}
 
 		if (err == VK_ERROR_DEVICE_LOST) {
 			print_lost_device_info();
@@ -3477,10 +3482,14 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		if (swappy_frame_pacer_enable) {
 			err = SwappyVk_queuePresent(device_queue.queue, &present_info);
 		} else {
+			RD_HITCH_SCOPE(SLOT_VK_PRESENT);
 			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
 		}
 #else
-		err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+		{
+			RD_HITCH_SCOPE(SLOT_VK_PRESENT);
+			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+		}
 #endif
 
 		device_queue.submit_mutex.unlock();
@@ -6666,6 +6675,17 @@ void RenderingDeviceDriverVulkan::_acceleration_structure_create(VkAccelerationS
 	VkResult err = device_functions.CreateAccelerationStructureKHR(vk_device, &accel_create_info, nullptr, &r_accel_info->vk_acceleration_structure);
 	ERR_FAIL_COND_MSG(err, vformat("Couldn't create Vulkan raytracing acceleration structure (VkResult error %d).", err));
 	r_accel_info->build_info.dstAccelerationStructure = r_accel_info->vk_acceleration_structure;
+#endif
+}
+
+uint64_t RenderingDeviceDriverVulkan::acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) {
+#if VULKAN_RAYTRACING_ENABLED
+	const AccelerationStructureInfo *accel_info = (const AccelerationStructureInfo *)p_acceleration_structure.id;
+	ERR_FAIL_NULL_V_MSG(accel_info, 0, "Vulkan raytracing acceleration structure input parameter is not valid.");
+	// An instance record names a structure by the address of the buffer it lives in, as acceleration_structure_instance_write() does.
+	return buffer_get_device_address(accel_info->buffer);
+#else
+	return 0;
 #endif
 }
 

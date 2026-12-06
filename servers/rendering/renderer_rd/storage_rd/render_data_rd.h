@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/environment/atmosphere_sun.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_data_rd.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -71,6 +72,9 @@ public:
 	uint32_t cluster_max_elements = 0;
 
 	uint32_t directional_light_count = 0;
+
+	// How much of a directional light the atmosphere lets through to the camera; inactive without one.
+	RendererRD::AtmosphereSunAttenuation atmosphere_sun;
 	bool directional_light_soft_shadows = false;
 
 	bool lightmap_bicubic_filter = false;

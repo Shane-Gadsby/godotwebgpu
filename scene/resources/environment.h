@@ -218,6 +218,22 @@ private:
 	Color light_shafts_tint = Color(1, 1, 1);
 	void _update_light_shafts();
 
+	bool atmosphere_enabled = false;
+	float atmosphere_intensity = 1.0;
+	float atmosphere_sun_disc_intensity = 100.0;
+	float atmosphere_planet_radius = 6360000.0;
+	float atmosphere_height = 100000.0;
+	float atmosphere_ground_altitude = 0.0;
+	Color atmosphere_ground_albedo = Color(0.3, 0.3, 0.3);
+	Color atmosphere_rayleigh_scattering = Color(0.1753, 0.4096, 1.0);
+	float atmosphere_rayleigh_density = 1.0;
+	float atmosphere_mie_density = 1.0;
+	float atmosphere_mie_anisotropy = 0.8;
+	float atmosphere_ozone_density = 1.0;
+	float atmosphere_aerial_perspective = 1.0;
+	float atmosphere_aerial_distance_scale = 1.0;
+	void _update_atmosphere();
+
 	// Fog
 	bool fog_enabled = false;
 	FogMode fog_mode = FOG_MODE_EXPONENTIAL;
@@ -506,6 +522,35 @@ public:
 	float get_light_shafts_decay() const;
 	void set_light_shafts_tint(const Color &p_tint);
 	Color get_light_shafts_tint() const;
+
+	void set_atmosphere_enabled(bool p_enabled);
+	bool is_atmosphere_enabled() const;
+	void set_atmosphere_intensity(float p_intensity);
+	float get_atmosphere_intensity() const;
+	void set_atmosphere_sun_disc_intensity(float p_sun_disc_intensity);
+	float get_atmosphere_sun_disc_intensity() const;
+	void set_atmosphere_planet_radius(float p_planet_radius);
+	float get_atmosphere_planet_radius() const;
+	void set_atmosphere_height(float p_height);
+	float get_atmosphere_height() const;
+	void set_atmosphere_ground_altitude(float p_ground_altitude);
+	float get_atmosphere_ground_altitude() const;
+	void set_atmosphere_ground_albedo(const Color & p_ground_albedo);
+	Color get_atmosphere_ground_albedo() const;
+	void set_atmosphere_rayleigh_scattering(const Color & p_rayleigh_scattering);
+	Color get_atmosphere_rayleigh_scattering() const;
+	void set_atmosphere_rayleigh_density(float p_rayleigh_density);
+	float get_atmosphere_rayleigh_density() const;
+	void set_atmosphere_mie_density(float p_mie_density);
+	float get_atmosphere_mie_density() const;
+	void set_atmosphere_mie_anisotropy(float p_mie_anisotropy);
+	float get_atmosphere_mie_anisotropy() const;
+	void set_atmosphere_ozone_density(float p_ozone_density);
+	float get_atmosphere_ozone_density() const;
+	void set_atmosphere_aerial_perspective(float p_aerial_perspective);
+	float get_atmosphere_aerial_perspective() const;
+	void set_atmosphere_aerial_distance_scale(float p_aerial_distance_scale);
+	float get_atmosphere_aerial_distance_scale() const;
 
 	// Fog
 

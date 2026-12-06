@@ -96,6 +96,21 @@ enum PipelineSource {
 	PIPELINE_SOURCE_MAX,
 };
 
+// Renderer features that make every material compile more pipelines than the ones its first frame needs. The renderer
+// finds out which are in use while it renders, so the first frame that uses one waits for all of its pipelines.
+// RenderingServer::precompile_pipelines() names them ahead of time.
+enum PipelineFeature {
+	PIPELINE_FEATURE_MOTION_VECTORS = 1 << 0, // TAA, FSR 2, DLSS, motion blur.
+	PIPELINE_FEATURE_NORMAL_ROUGHNESS = 1 << 1, // Screen-space reflections, SSAO, SSIL, and anything reading the normal and roughness buffer.
+	PIPELINE_FEATURE_SEPARATE_SPECULAR = 1 << 2, // Subsurface scattering.
+	PIPELINE_FEATURE_LIGHTMAPS = 1 << 3,
+	PIPELINE_FEATURE_VOXELGI = 1 << 4,
+	PIPELINE_FEATURE_SDFGI = 1 << 5,
+	PIPELINE_FEATURE_REFLECTION_PROBES = 1 << 6,
+	PIPELINE_FEATURE_FSR2 = 1 << 7, // The FSR 2 upscaler's compute passes. Created in the call, not in the background.
+	PIPELINE_FEATURE_MOTION_BLUR = 1 << 8, // The camera motion blur's compute passes. Created in the call, not in the background.
+};
+
 /* SHADER API */
 
 enum ShaderMode {
@@ -914,6 +929,13 @@ enum EnvironmentLightShaftsQuality {
 	ENV_LIGHT_SHAFTS_QUALITY_HIGH,
 };
 
+enum EnvironmentAtmosphereQuality {
+	ENV_ATMOSPHERE_QUALITY_LOW,
+	ENV_ATMOSPHERE_QUALITY_MEDIUM,
+	ENV_ATMOSPHERE_QUALITY_HIGH,
+	ENV_ATMOSPHERE_QUALITY_ULTRA,
+};
+
 enum CameraAttributesMotionBlurQuality {
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_LOW,
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_MEDIUM,
@@ -1078,6 +1100,7 @@ enum RenderingInfo {
 	RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
 	RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
 	RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION,
+	RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING,
 	RENDERING_INFO_MAX,
 };
 
@@ -1095,6 +1118,16 @@ enum SplashStretchMode {
 };
 
 /* MISC */
+
+// How hard streaming (loading a world in the background) is held to a per-frame budget. See RenderingStreamingBudget.
+enum StreamingQuality {
+	STREAMING_QUALITY_OFF, // Stock behaviour: nothing is paced.
+	STREAMING_QUALITY_RELAXED,
+	STREAMING_QUALITY_BALANCED,
+	STREAMING_QUALITY_STRICT,
+	STREAMING_QUALITY_CUSTOM, // Whatever the individual budgets were last set to.
+	STREAMING_QUALITY_MAX,
+};
 
 #ifndef DISABLE_DEPRECATED
 // Never actually used, should be removed when we can break compatibility.

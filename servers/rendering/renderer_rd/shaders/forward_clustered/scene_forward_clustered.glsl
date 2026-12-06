@@ -1086,6 +1086,22 @@ vec4 volumetric_fog_process(vec2 screen_uv, float z) {
 	return texture(sampler3D(volumetric_fog_texture, SAMPLER_LINEAR_CLAMP), fog_pos);
 }
 
+#ifdef ATMOSPHERE_ENABLED
+// Aerial perspective: the light the atmosphere scatters toward the camera (premultiplied, in sun illumination units) and
+// how much of the surface's own light survives, from the froxel volume atmosphere.glsl fills.
+vec4 atmosphere_aerial_process(vec2 screen_uv, float z) {
+	float depth_slices = float(textureSize(sampler3D(atmosphere_aerial_texture, SAMPLER_LINEAR_CLAMP), 0).z);
+	float w = pow(max(z, 0.0) * implementation_data.atmosphere_inv_length, implementation_data.atmosphere_depth_exponent);
+	vec4 aerial = textureLod(sampler3D(atmosphere_aerial_texture, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, min(w, 1.0)), 0.0);
+	// The first slice stands for the depth of its centre, nothing is scattered at the camera itself.
+	float fade = clamp(w * 2.0 * depth_slices, 0.0, 1.0);
+	float strength = implementation_data.atmosphere_strength;
+	aerial.rgb *= fade * strength * implementation_data.atmosphere_illumination;
+	aerial.a = mix(1.0, aerial.a, fade * strength);
+	return aerial;
+}
+#endif // ATMOSPHERE_ENABLED
+
 vec4 fog_process(vec3 vertex) {
 	vec3 fog_color = scene_data_block.data.fog_light_color;
 
@@ -1555,6 +1571,15 @@ void fragment_shader(in SceneData scene_data) {
 	fog.rgb *= fog.a;
 	fog.a = 1.0 - fog.a;
 #endif //!CUSTOM_FOG_USED
+
+#if defined(ATMOSPHERE_ENABLED) && !defined(USE_MULTIVIEW)
+	// The atmosphere is the farthest medium: every fog in front of it is seen through it.
+	if (implementation_data.atmosphere_enabled) {
+		vec4 aerial = atmosphere_aerial_process(screen_uv, -vertex.z);
+		fog.rgb = fog.rgb * aerial.a + aerial.rgb;
+		fog.a *= aerial.a;
+	}
+#endif
 
 	uint fog_rg = packHalf2x16(fog.rg);
 	uint fog_ba = packHalf2x16(fog.ba);

@@ -947,6 +947,10 @@ public:
 	FUNC6(environment_set_light_shafts, RID, bool, float, float, float, const Color &)
 	FUNC1(environment_set_light_shafts_quality, RSE::EnvironmentLightShaftsQuality)
 
+	FUNC8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
+	FUNC8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
+	FUNC1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
+
 	FUNC4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
 	FUNC2(environment_set_tonemap_agx_contrast, RID, float)
 	FUNC6(environment_set_tonemap_custom, RID, float, float, float, float, float)
@@ -1361,11 +1365,20 @@ public:
 	virtual void set_debug_generate_wireframes(bool p_generate) override;
 
 	virtual bool is_low_end() const override;
+	virtual bool is_pipeline_precompile_supported() const override;
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override {
+		if (Thread::get_caller_id() != server_thread) {
+			command_queue.push(RSG::scene, &RenderingMethod::precompile_pipelines, p_features);
+		} else {
+			RSG::scene->precompile_pipelines(p_features);
+		}
+	}
 	virtual bool is_dlss_supported() const override;
 	virtual bool is_dlss_frame_generation_supported() const override;
 	virtual bool is_dlss_ray_reconstruction_supported() const override;
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
+	virtual bool is_atmosphere_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;
 

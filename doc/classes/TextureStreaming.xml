@@ -24,6 +24,18 @@
 				Returns the current VRAM usage of streamed textures in bytes. This represents the total memory consumed by all streamed textures at their currently loaded mipmap levels.
 			</description>
 		</method>
+		<method name="is_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if texture streaming is running: [member ProjectSettings.rendering/textures/streaming/enabled] was on when the game started and the renderer supports it. When it returns [code]false[/code] every texture stays fully resident, which is also the fallback to use where streaming is unavailable. To get the same at runtime with streaming on, set both [member min_lod_override] and [member max_lod_override] to [code]0[/code] and call [method flush_texture_streaming]; set them back to [code]-1[/code] to return to the project settings.
+			</description>
+		</method>
+		<method name="is_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this renderer can stream texture mipmaps: it needs the Forward+ or Mobile renderer, so it is [code]false[/code] with the Compatibility renderer. Use it to hide the option in a graphics menu. Streaming is turned on in the project settings and takes effect at the next start.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="max_lod_override" type="int" setter="set_max_lod_override" getter="get_max_lod_override" default="-1">

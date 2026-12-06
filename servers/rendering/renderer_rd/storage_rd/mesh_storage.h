@@ -578,6 +578,42 @@ public:
 		return s->uv_scale;
 	}
 
+	_FORCE_INLINE_ uint32_t mesh_surface_get_attribute_buffer_size(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->attribute_buffer_size;
+	}
+
+	// Where a surface keeps its first UV set (ARRAY_TEX_UV), for the ray traced scene's alpha test: its attribute buffer's
+	// record size and the UV's offset in a record, both in bytes, and whether the UV is two unorm16 values (to be decoded with
+	// uv_scale) or two floats. False when the surface has no UV.
+	_FORCE_INLINE_ bool mesh_surface_get_uv_layout(void *p_surface, uint32_t &r_stride, uint32_t &r_uv_offset, bool &r_compressed) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (!(s->format & RSE::ARRAY_FORMAT_TEX_UV)) {
+			return false;
+		}
+		const bool compressed = s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+		const uint32_t uv_size = compressed ? sizeof(uint16_t) * 2 : sizeof(float) * 2;
+		uint32_t stride = 0;
+		r_uv_offset = 0;
+		if (s->format & RSE::ARRAY_FORMAT_COLOR) {
+			stride += sizeof(uint32_t);
+			r_uv_offset = sizeof(uint32_t);
+		}
+		stride += uv_size;
+		if (s->format & RSE::ARRAY_FORMAT_TEX_UV2) {
+			stride += uv_size;
+		}
+		for (int i = 0; i < RSE::ARRAY_CUSTOM_COUNT; i++) {
+			if (s->format & (RSE::ARRAY_FORMAT_CUSTOM0 << i)) {
+				const uint32_t fmt_shift[RSE::ARRAY_CUSTOM_COUNT] = { RSE::ARRAY_FORMAT_CUSTOM0_SHIFT, RSE::ARRAY_FORMAT_CUSTOM1_SHIFT, RSE::ARRAY_FORMAT_CUSTOM2_SHIFT, RSE::ARRAY_FORMAT_CUSTOM3_SHIFT };
+				const uint32_t fmtsize[RSE::ARRAY_CUSTOM_MAX] = { 4, 4, 4, 8, 4, 8, 12, 16 };
+				stride += fmtsize[(s->format >> fmt_shift[i]) & RSE::ARRAY_FORMAT_CUSTOM_MASK];
+			}
+		}
+		r_stride = stride;
+		r_compressed = compressed;
+		return true;
+	}
+
 	_FORCE_INLINE_ uint32_t mesh_surface_get_lod(void *p_surface, float p_model_scale, float p_distance_threshold, float p_mesh_lod_threshold, uint32_t &r_index_count) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 
@@ -828,6 +864,27 @@ public:
 			return multimesh->visible_instances;
 		}
 		return multimesh->instances;
+	}
+
+	// What a ray traced scene needs to turn a 3D multimesh's instances into acceleration structure instances on the GPU:
+	// its buffer, how many instances draw, and where the first one starts, both in vec4s (a transform is three of them).
+	// False for a 2D multimesh and one with no buffer yet.
+	struct MultiMeshRaytracingInfo {
+		RID buffer;
+		uint32_t instance_count = 0;
+		uint32_t stride = 0;
+		uint32_t first = 0;
+	};
+	_FORCE_INLINE_ bool multimesh_get_raytracing_info(RID p_multimesh, MultiMeshRaytracingInfo &r_info) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		if (multimesh == nullptr || multimesh->buffer.is_null() || multimesh->xform_format != RSE::MULTIMESH_TRANSFORM_3D || multimesh->instances <= 0) {
+			return false;
+		}
+		r_info.buffer = multimesh->buffer;
+		r_info.instance_count = multimesh->visible_instances >= 0 ? MIN(multimesh->visible_instances, multimesh->instances) : multimesh->instances;
+		r_info.stride = multimesh->stride_cache / 4;
+		r_info.first = multimesh->motion_vectors_current_offset * r_info.stride;
+		return r_info.instance_count > 0;
 	}
 
 	_FORCE_INLINE_ RID multimesh_get_3d_uniform_set(RID p_multimesh, RID p_shader, uint32_t p_set) const {

@@ -3388,8 +3388,36 @@ range, because an instance traced only through ray queries has none (the same id
 - `effects/raytracing_scene.*`: one BLAS per mesh surface (positions and indices copied once, on the GPU, into buffers made
   with the build input usage, so ray tracing is a pure run time switch and costs nothing at mesh creation), one TLAS per
   scenario rebuilt each frame from the instances the scene cull hands over. Instance mask: bit 7 is "visible to every ray",
-  bits 0 to 6 are the 20+ render layers folded onto 7 bits and only set when the instance casts shadows, so a shadow ray
-  uses the light's folded shadow caster mask and every other ray uses 0x80. Unused structures are freed after 300 frames.
+  bit 6 is "visible, alpha tested" (see below), bits 0 to 5 are the 20+ render layers folded onto 6 bits and only set when
+  the instance casts shadows, so a shadow ray uses the light's folded shadow caster mask, ambient occlusion rays use 0xC0
+  and the other rays 0x80. Unused structures are freed after 300 frames.
+- **MultiMesh** (`RaytracingScene::_update_with_multimeshes()`, `shaders/effects/rt_multimesh.glsl`): a multimesh's
+  transforms never leave its GPU buffer. When the scene has multimesh surfaces, the plain instances are written from the
+  CPU into a storage buffer (one per frame in flight), one compute dispatch per multimesh surface writes a
+  `VkAccelerationStructureInstanceKHR` for each of its transforms (node transform x instance transform x the AABB scale of a
+  compressed surface; an instance farther than the quality's distance from the camera gets a null structure reference, so
+  it is inactive), and the structure is built from that buffer. New RD calls for it: `tlas_build_from_buffer()`,
+  `tlas_instances_write()`, `tlas_instance_size()`, `blas_get_device_address()` (and the driver's
+  `acceleration_structure_get_device_address()`, which only Vulkan answers). The highest quality of the four features sets
+  the budget: 32768, 98304, 262144 and 524288 instances at low to ultra, 120, 250, 500 and 1000 m, whole multimeshes only,
+  nearest first. A scene with no multimesh takes the old CPU path unchanged.
+- **Alpha tested surfaces** (`effects/raytracing_alpha.*`, `shaders/effects/rt_alpha_inc.glsl`): a surface whose shader uses
+  `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` and a texture named like StandardMaterial3D's albedo goes in with the
+  instance flag `FORCE_NO_OPAQUE` and mask bit 6 (`MASK_ALPHA`), so a ray query stops at each of its triangles and the shader
+  tests it (`RT_ALPHA_TRACE`, a macro: glslang refuses a ray query as an `inout` parameter, trap 2.71-i). The instance's custom
+  index is its entry in a table (one per mesh surface and material): where its indices and first UV set sit in a pool buffer
+  (the mesh's index buffer and attribute buffer, copied as they are once), the material's UV scale and offset, the threshold
+  (`alpha_scissor_threshold`, 0.5 otherwise) and the albedo alpha, and a layer of a 512x512 R8 mask array holding the albedo
+  texture's alpha (resampled by a compute pass once per distinct texture, 63 at most). Only the shadow and ambient occlusion
+  passes test alpha (set 1 of their shaders); reflections and global illumination use 0x80 and never see these surfaces.
+- **Shaders that cut holes in code** (2026-12-07, for the racing game's foliage): a ray query cannot run a shader's
+  `discard`, so such a surface stays out of the scene unless it declares one of two uniforms. `uniform sampler2D
+  rt_alpha_mask;` (coverage in alpha, first UV set; optional `rt_alpha_threshold` and `rt_alpha_uv_transform`, UV * xy + zw;
+  `repeat_disable` on the mask clamps it half a texel in) makes it alpha tested against that mask while raster keeps its
+  `discard`. `uniform bool rt_treat_as_opaque = true;` puts it in as solid, for holes no UV mask holds (3D noise canopies, a
+  town shader whose only discard is a fence branch). Unset parameters take the shader's declared default, and an unset mask
+  with `hint_default_white` is full coverage. Checked on the foliage scratch scene: the masked shader's RT shadows match
+  StandardMaterial3D's except at leaf edges, opaque gives solid cards, neither uniform gives no leaf shadows (`rt-mask-look-1`).
 - `renderer_scene_cull.cpp`: `_gather_raytracing_instances()` lists every visible mesh of the scenario (not only the
   culled ones: an off screen caster matters), only when the viewport has a feature on and the renderer says it wants them
   (`RendererSceneRender::raytracing_wants_scene()` / `raytracing_set_scene()`, default no-ops for the other renderers).
@@ -3445,13 +3473,27 @@ ultra the nearest.
   interleaved runs, the card shared): raster 8.5, reflections medium 8.3, reflections high 9.1 to 10, global illumination
   medium 8.1 to 9.3, global illumination high 9.9 to 10.5, so high now costs about +1 to +2 ms in the game.
 
+- Foliage (follow-up 2, measured one mode per process, minimum over 120+ frames or 40 held shots, trap 2.71-j). Scratch scene
+  at 1600x900, high quality, 20000 alpha tested leaf cards in a MultiMesh: raster 0.66 ms, ray traced shadows 1.68 against
+  1.38 with the foliage left out (about +0.3), ambient occlusion 1.32 against 1.03 (about +0.3); the structure for 100000
+  instances costs about 1 ms (2.05 against 1.1) and 250000 about 1.9 ms. The racing game (the copy with `--hold`, a view
+  of the esplanade palms, 2560x1440, medium): raster 4.37 to 4.69, shadows 6.02, ambient occlusion 5.71 to 5.84; its 2235
+  multimesh instances (10 surfaces) cost nothing the noise shows (6.12 without them). Every alpha tested leaf in the scratch
+  scene passes through the alpha test; the game's palms are opaque, so only the multimesh path is in that number.
+
 **Known limits, in the order they should be closed:**
-1. MultiMesh and particles are not in the scene. A MultiMesh keeps its transforms in a GPU buffer and `tlas_build()` takes
-   them from the CPU, so each instance would need a CPU copy or a compute pass that writes the instance buffer; not cheap,
-   left out. (Skinned and blend shape meshes are in since the follow-up: the structure is built from the instance's own
-   deformed vertex buffer and rebuilt only on frames it is deformed.)
-2. Alpha tested (scissor, hash, discard) and translucent surfaces are left out; the first would need an any-hit alpha
-   test with the material's texture, which means binding per instance textures.
+1. Particles are not in the scene (MultiMesh is, see above; skinned and blend shape meshes are, since the follow-up). GPU
+   particles keep their instances in a buffer of the same layout as a multimesh with colour and custom data (stride 5 vec4s,
+   zero transforms for the dead ones), so the compute pass would take them as they are; what is missing is the draw passes
+   (each has its own mesh, and a surface cache does not say which) and trails. Most particles are translucent quads, which
+   stay out anyway. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
+   out whole, and one more than 524288 instances never gets in at any quality.
+2. Alpha testing covers shaders that cut with `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` (StandardMaterial3D's scissor and
+   hash) and name their albedo texture like it (`texture_albedo`, anything with "albedo", or their one source colour texture).
+   Hash is tested as a threshold of 0.5, vertex colour alpha and triplanar mapping are ignored, a texture whose content changes
+   after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out. Only
+   shadows and ambient occlusion see these surfaces; making reflections and global illumination test alpha is the same macro
+   in their shaders plus mask 0xC0, left out because a reflected leaf card needs its hit colour right, which is limit 3.
 3. Reflections and global illumination take their colour from the last frame where the hit is on screen. A surface the
    camera cannot see (behind the camera, or hidden) falls back to the probe or sky for reflections and adds nothing for
    global illumination. **Decision (follow-up): kept as it is.** Shading an off-screen hit from the surface's average
@@ -3716,6 +3758,218 @@ GLSL compile, not the driver's pipeline compile; 4.4's ubershaders may already h
 8. Volumetric clouds (116). 9. Terrain and foliage at scale (117). 10. Async compute (118). 11. FSR 3 and XeSS (119).
 12. Weather and wet surfaces (120). 13. Long-distance shadows (121). 14. HDR output on Linux (122).
 
+### 2.74 Hitch-free world streaming: section loading and upload pacing on native Vulkan `BUILT 2026-12-07, release-build numbers still to take` *(AAA item 1, board task 109)*
+
+The brief was "Godot loads a scene whole and keeps every texture resident". Checked against this tree (4.8 base), that
+is half out of date, so the section is mostly about what is *still* missing.
+
+**What upstream already has (confirmed in the tree and with `gh search`, 2026-12-07).**
+
+| Piece | State |
+|---|---|
+| Texture mip streaming: `modules/texture_streaming` (`TextureStreaming` singleton), `StreamedTexture2D`, the "Texture2D Streamed" importer, shader feedback buffers in Forward+ and Mobile, `rendering/textures/streaming/*` (enabled, budget, min/max LOD, ops per second), `flush_texture_streaming()` | merged, godot#113429 (2026-08-27), fixes in #123656, #123662, #125910; experimental, off by default, turning it on needs a restart |
+| Async `ResourceLoader` (`load_threaded_request/get`), textures and meshes created from loader threads through `RenderingDevice` transfer workers (`RendererRD::can_create_resources_async()`) | in the engine; open follow-ups #109036 (non-blocking `load_threaded`), #120336 (loader deadlock), #104008 (token leak) |
+| Mesh streaming (godot-proposals#6109), level/world streaming (#1197, #2889, #7144, #11728 world partition), virtual/sparse textures (#1834) | proposals only, nothing merged |
+
+So there is no gap in texture mip streaming itself, and the first attempt at the brief's numbers showed the same for
+loading: a section loaded with `load_threaded_request` is already close to hitch-free. The work below is what the
+measurements still found.
+
+**Test rig** (scratchpad `stream/`, not in the repo): 24 generated sections of 250 m, each six DXT 4096 textures with
+mips (67 MB), a 20k triangle ground mesh and trimesh body, props and three lights, flown at 250 m/s through a 1920x1080
+SubViewport inside a 160x90 window on Xvfb, RTX 4080 SUPER, **dev build** (no optimisation, so absolute times are
+several times a release build's; the shape is what counts). The "light" set has 85 nodes a section, the "heavy" one 500
+(400 props, 100 box bodies). Per-frame times come from `GODOT_HITCH_LOG=0` (below), five or more interleaved runs per
+configuration, medians quoted.
+
+Two things about the rig cost most of the time, and are worth knowing before reading any number:
+
+- **Xvfb has no DRI3**, so `vkQueuePresentKHR` blocks until the GPU has finished the frame and copied it to the X
+  server: 1 to 10 ms of every section frame, on the main thread, that a real display does not charge. It is the
+  `vk_present` slot in the log, and the first tables here were wrong until it was split out (the 3 to 5 ms "submit
+  the uploads" spike was this).
+- **The machine was busy** (load average 25 to 35, other workers' builds), which moves wall-clock percentiles by
+  2x between identical runs. The main thread's own CPU time per frame (`cpu` in the log, `CLOCK_THREAD_CPUTIME_ID`)
+  does not care who else is running, so that is the number used. Blocking waits then show up only in the wall columns.
+
+**Where a frame spike came from, stock threaded loading** (the `[hitch]` line shows the main thread's time in each
+piece):
+
+| Cause | Where | Size (dev build) |
+|---|---|---|
+| `PackedScene.instantiate()` + `add_child()` of the section in one frame | script process phase | 1.1 to 2.5 ms (85 nodes), 2.5 to 4 ms (500) |
+| Freeing a section's textures and buffers in one go | `RenderingDevice::_free_pending_resources` in `_begin_frame` | 2.5 to 6 ms |
+| First draw of the new instances: instance updates | `RendererSceneCull::update` (`rs_scene_update`) | about 2.5 ms (500 nodes) |
+| First draw of the new instances: render lists, draw lists | `RendererViewport::draw_viewports` (`rs_viewports`) | 4 to 8 ms (500 nodes) on top of the steady 3 ms |
+| Anything first used: pipelines, shaders | `render_pipeline_create` | 14 pipelines = 10.7 ms in the first frame only (item 2 of §2.73) |
+| Naive synchronous `load()` | main thread | 16 ms (17 MB) to 130 ms (67 MB) a section |
+
+**Result** (heavy set, main thread CPU ms per frame, medians of five runs; the graph is the hand-off `hitch_graph.png`):
+
+| | p50 | p99 | p99.9 | max | frames over 8.3 ms (120 Hz), per 1000 |
+|---|---|---|---|---|---|
+| `load()` on the main thread (naive, one run) | 2.6 | 4.8 | 49.6 | 56.4 | 3.6 |
+| `load_threaded_request` (stock best practice) | 3.05 | 8.2 | 17.1 | 19.6 | 9.5 |
+| + upload pacing (`quality = Balanced`) | 2.9 | 7.1 | 20.0 | 22.0 | 9.1 |
+| `SectionStreamer`, no budgets | 3.7 | 10.5 | 15.5 | 17.0 | 15.7 |
+| `SectionStreamer` + `quality = Balanced` | 3.2 | 7.2 | 9.7 | 11.3 | 5.3 |
+
+The same configurations by wall time minus the present call (so including waits): stock p99.9 14.0 ms, max 22.8 ms,
+6.8 frames per 1000 over 8.3 ms; `SectionStreamer` + Balanced 8.1 ms, 9.5 ms, 0.8 per 1000. On the light set (before
+the pacing flag was fixed, so `SectionStreamer` with its attach budget only) the stock loader was at p99.9 8.6 ms,
+max 9.6 ms, 1.6 frames per 1000 over 8.3 ms, and `SectionStreamer` at 6.0 to 6.7 ms, max 7.3 to 7.9 ms, none over
+8.3 ms.
+
+What that says, honestly:
+
+- Each piece alone does little; **together they take about 40% off the worst frames** (p99.9 and max, CPU and wall)
+  and nearly all of the frames over a 120 Hz budget, in the dev build. Pacing alone does not help the CPU number
+  (it moves GPU copies off the main thread's submit, which this rig mostly hides); the attach budget alone spreads
+  the instance work but lets the uploads land together.
+- What is left (about 10 ms at the worst, 5 to 8 of it the renderer's own first-draw work for 500 new instances) is not
+  spread by the attach budget: it happens when the instances are first drawn, not when they are added, and
+  `attach_budget_ms` 0.2, 0.5 and 1.0 measure the same. Closing it needs the renderer to amortise its instance
+  set-up, which is not in this change. It is also where a release build will show the least, so the release-template
+  numbers are the open item.
+- The racing game builds its whole track at start, so it has no streaming spikes to attribute apart from that
+  start-up; the numbers are from the synthetic section track, which is what its streamed worlds will look like.
+- Texture mip streaming (upstream's) checked separately: six distant 4096 textures held 69.0 MB resident without it
+  and 6.0 MB with it, in the same project with `rendering/textures/streaming/enabled` flipped.
+
+**What was built.** Three small, separable pieces, each with a switch, a supported query and a fallback to the stock
+path:
+
+1. **Upload pacing** (`RenderingDevice`, `servers/rendering/rendering_streaming_budget.{h,cpp}`). Textures and buffers
+   (16 KB and up) created from a loader thread wait for a per-frame byte allowance and are then finished *on the
+   loader thread*: the transfer worker is submitted straight away and fenced there, so by the time the main thread
+   first draws the resource its copy is long done and `_submit_transfer_workers()` has nothing to wait for. The wait is
+   bounded (30 ms, so a loader the main thread is blocking on cannot deadlock) and one resource bigger than the budget
+   still passes once per frame. At Balanced the loader threads held 138 uploads (1.5 GB) to at most 11.2 MB a frame
+   and waited 1.7 s in total over a 22 s flight. Not used on the web: `RenderingDevice::supports_streaming_pacing()`
+   is false where `buffer_map()` is a shadow copy.
+2. **Budgeted resource frees** (`RenderingDevice::_free_pending_resources(frame, force)`): stops after a time budget and
+   goes on the next time the frame slot comes round; the teardown in `finalize()` forces it. Safe because anything left
+   is only freed later than strictly needed. In the runs above it never had to defer at 1 ms (`frees_deferred` 0): the
+   2.5 to 6 ms frees were the dev build under load; the code is there for sections with more resources.
+3. **`SectionStreamer`** (`scene/main/section_streamer.{h,cpp}`, a `Node`): loads with the threaded loader,
+   instantiates on a worker thread, adds the root empty and then the children a few at a time within the per-frame
+   budget; unloading removes and frees them the same way. A script on the root that wants its children in `_ready()`
+   gets them from `_section_ready()` instead (called once all are in).
+
+Texture mip streaming stays upstream's. What this adds to it is the surface a graphics menu needs:
+`TextureStreaming.is_supported()` (not the Compatibility renderer) and `is_enabled()`; a runtime "off" is
+`min_lod_override = max_lod_override = 0` plus `flush_texture_streaming()`, documented on `is_enabled()`. Turning it on
+stays a restart, because the shaders are built with the feedback writes at start.
+
+**API (house style: runtime switch, project settings, supported query).**
+
+- `RenderingServer.streaming_is_supported() -> bool`, `streaming_set_quality(StreamingQuality)`,
+  `streaming_get_quality()`, `streaming_set_upload_budget_mb(float)`, `streaming_get_upload_budget_mb()`,
+  `streaming_set_free_budget_ms(float)`, `streaming_get_free_budget_ms()`, `streaming_set_attach_budget_ms(float)`,
+  `streaming_get_attach_budget_ms()`, `streaming_get_stats() -> Dictionary`. `StreamingQuality`:
+  `STREAMING_QUALITY_OFF` (stock), `_RELAXED` (32 MB, 2 ms), `_BALANCED` (12 MB, 1 ms), `_STRICT` (4 MB, 0.5 ms),
+  `_CUSTOM` (what the setters leave behind). Off is the default.
+- Project settings `rendering/streaming/quality`, `upload_budget_mb`, `free_budget_ms`, `section_attach_budget_ms`
+  (the last three apply with quality Custom).
+- `SectionStreamer`: `load_section(path, parent = null, transform = Transform3D()) -> int`, `unload_section(id)`,
+  `has_section(id)`, `is_section_ready(id)`, `get_section_state(id)`, `get_section_node(id)`, `get_pending_count()`,
+  `get_section_ids()`, `attach_budget_ms` (negative follows the engine setting), signals `section_ready(id, node)`,
+  `section_unloaded(id)`, `section_failed(id, path)`, `static is_supported()`; docs in `doc/classes/SectionStreamer.xml`.
+- **Virtual geometry phase 3 hook (§2.72):** its page loader calls
+  `RenderingStreamingBudget::get_singleton()->try_consume_upload(bytes)` before it uploads a page (false means try next
+  frame), so geometry pages share the per-frame byte budget with textures and meshes and show in
+  `streaming_get_stats()` as `page_uploads` and `page_upload_bytes`. Nothing calls it yet.
+- `GODOT_HITCH_LOG=<ms>` (environment): prints `[hitch]` lines for frames over the threshold (0 = every frame) with
+  the physics, process, sync and draw split, the main thread's own CPU time, and its time in each call that can stall
+  (`servers/rendering/rd_hitch_stats.h`: RenderingDevice, Vulkan submit and present, the renderer's scene update and
+  viewport draws), plus `[gap]` lines for time spent outside `Main::iteration()`. This is how the tables above were made.
+
+**Not done, and why.** Release-template numbers (a long build, and the dev numbers are inflated); the renderer's own
+first-draw cost for a section's instances (above); a pop-in measure (how late a section arrives with pacing on: the
+bounded 30 ms wait means it never deadlocks, but a Strict budget on a slow disk can arrive after the camera); a
+`SectionStreamer` that decides which sections to load from a position (the game does that, with `load_section`); web
+(unsupported by design, and the web build was not rebuilt: `drivers/webgpu` sees none of it, but `rendering_device.cpp`
+is shared, so a web compile is the check to run before merging).
+
+### 2.75 Shader and pipeline stutter: measured, and the one hitch left is fixed `DONE` *(board task 110; native Vulkan Forward+)*
+
+**Verdict.** The ubershaders and Godot's pipeline cache already cover gameplay: flying the racing game for 90 s (TAA) and for
+a whole three-lap race with the finish screen (FSR 2, 200 s), on caches that were empty, never once made the thread that draws
+the frame compile a pipeline. What was left was two things, both the first time on a machine: a long first frame when a scene
+loads, and a 3 to 5 s freeze the first time the player turns a feature on mid-race (TAA, SDFGI) plus about half a second for
+FSR 2 and motion blur. The freeze is gone with `RenderingServer.precompile_pipelines()`; the load cost is what it was, and
+now a game can put it behind a loading screen on purpose.
+
+**How it was measured.** `GODOT_PIPELINE_LOG=<file>` (`servers/rendering/pipeline_compile_log.{h,cpp}`, a branch when off)
+times every `render_pipeline_create`, `compute_pipeline_create` and every wait for a background compile, says whether it ran
+on the thread that draws (`fg`, a hitch) or on a worker (`bg`, hidden), and writes every frame's duration. The harness is
+`webgpu_tests/pipeline_stutter/` (`run.sh` redirects Godot's pipeline cache and NVIDIA's `__GL_SHADER_DISK_CACHE_PATH` into a
+scratch folder, so the user's own caches are never touched; `analyze.py`, `toggles_report.py`, `plot.py`). Three cache states:
+**cold** (GLSL to SPIR-V, Godot's cache and NVIDIA's all empty), **pcold** (SPIR-V kept, both pipeline caches empty: a shipped
+game with baked shaders on its first launch) and **warm**. The game was the racing game (a scratch copy; braced GDScript),
+autopilot, 1920x1080, with a script that flips graphics settings every 12 s.
+
+| run | first frame (load) | foreground compiles/waits after it |
+|---|---|---|
+| TAA, cold, 90 s | 34.8 s; 79 foreground waits and compiles, 13.5 s of it | none |
+| FSR 2, cold, whole race and finish, 200 s | 25.8 s; 83, 9.2 s | none |
+| TAA, pcold | 16.9 s | none |
+| TAA, warm | 5.3 s; 53 (10 ms in total) | none |
+
+Gameplay is clean because the loader waits for every material's ubershader, and a specialised pipeline then compiles in the
+background while the ubershader draws (only 4 to 16 background compiles, 60 to 900 ms each, in the first minute after load).
+The cold load stall is mostly `wait_for_pipeline` (32 waits, 11.2 s): the first frame cannot draw a material without its
+ubershader, and the driver's compile of a Forward+ scene shader is 0.6 to 1.4 s each. Nothing but a warm cache shortens
+that, so the answer for it is to spend it where the player expects a wait.
+
+**The hitch that was left: first use of a feature.** `RenderForwardClustered` finds out which features are in use while it
+renders (`GlobalPipelineData`: motion vectors, normal and roughness, SDFGI, VoxelGI, lightmaps, separate specular,
+reflection probes). The first frame that needs one recompiles every surface's pipelines for it and waits for the ubershaders.
+Settings toggled mid-race, pcold, before the change:
+
+| toggle | foreground cost | worst frame |
+|---|---|---|
+| TAA on | 2 waits, 3.7 s (the `SceneForwardClusteredShaderRD:35` variant, 16 of them) | 4,987 ms |
+| SDFGI on | 2 waits, 253 ms | 589 ms |
+| motion blur on | 5 compute compiles, 54 ms | 502 ms |
+| FSR 2 on | 9 compute compiles, 485 ms (largest 136 ms) | 687 ms |
+| SSR, SSAO, volumetric fog, light shafts, grain | none | none |
+
+Warm, the same toggles cost 3.5, 1.1, 0.3 and 1.5 ms: the cache holds everything, so this is a first-run problem.
+
+**What was built.** `RenderingServer.precompile_pipelines(features)` names the features a game can turn on; the renderer sets
+the same flags it would have set on first use and compiles every existing and future surface's pipelines for them on worker
+threads. `RenderingServer.is_pipeline_precompile_supported()` is the query (Forward+ on a driver that compiles on workers; false
+on WebGPU, where a compile stalls the calling frame, and on Mobile and Compatibility). `get_rendering_info(RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING)`
+counts compiles still running, so a loading screen can wait for `0`. Flags (`PipelineFeature`, a bit field):
+`PIPELINE_FEATURE_MOTION_VECTORS`, `_NORMAL_ROUGHNESS`, `_SEPARATE_SPECULAR`, `_LIGHTMAPS`, `_VOXELGI`, `_SDFGI`,
+`_REFLECTION_PROBES`, and two that create their compute passes inside the call: `_FSR2` (a throwaway 64x64 context) and
+`_MOTION_BLUR`. The counter is `RenderingDevice::get_pipeline_compilations_pending()`, kept by `PipelineHashMapRD`'s task
+wrapper (a failed creation never reaches `add_compiled_pipeline()`, so counting there would leak).
+
+Same toggles, pcold, `precompile_pipelines(MOTION_VECTORS | NORMAL_ROUGHNESS | SDFGI | FSR2 | MOTION_BLUR)` at the start of
+the race scene (`webgpu_tests/pipeline_stutter/`, images in the board hand-off):
+
+| toggle | foreground cost before | after |
+|---|---|---|
+| TAA on | 3.7 s, frame 4,987 ms | 13 ms (a 2D blit pipeline), worst frame 304 ms |
+| SDFGI on | 253 ms | 0 |
+| motion blur on | 54 ms | 0 |
+| FSR 2 on | 485 ms | 0 |
+
+Pending drops to `0` about 10 s after the call on this loaded machine; the first frame is 12.8 s without the call and 16.2 and
+19.7 s with it (another run with no call measured 16.9 s, so that is inside the noise); warm it is 4.6 s against 5.3 s. The
+call costs a few seconds of background compile once per machine and nothing after.
+
+**Limits of the numbers.** The machine ran at a load average near 25 (the other AAA workers' builds), and Xvfb presents
+at 8 to 12 fps, so absolute frame times and compile times are about double what an idle machine gives. Which pipelines were
+compiled in the foreground, and how many, do not depend on that. DLSS and hardware ray tracing are on other branches and
+were not measured; their pipelines go through `compute_pipeline_create()` on first use, so the log shows them with no
+changes, and a `PIPELINE_FEATURE_DLSS` / `_RAYTRACING` flag belongs next to the FSR 2 one when those branches merge.
+**Not built:** a recorded playthrough replayed at load (a PSO precache file). The driver's cache already is that for a
+machine that has run the game once; replaying would only help the first run, which `precompile_pipelines()` already
+moves behind a loading screen without a file to gather, ship and keep in step with the shaders.
+
 ### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07` *(AAA gap 3; work task 111)*
 
 Godot builds its draw lists on the CPU: a cull walks the scene, every surviving instance becomes a list element, the lists are
@@ -3883,6 +4137,130 @@ elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the th
   out of its reflection, and a uniform set that still lists it could be refused; I did not test whether glslang does that,
   and each kernel references every binding in a branch that never runs, as a precaution.
 
+### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 4, board task 112, tag `aaa`)*
+
+Distant terrain and towers should haze and tint with distance and sun angle, and the sky, the sun's colour and the haze
+should come from one model, so a time-of-day sweep changes all three together. Native Vulkan Forward+ only; the web
+build keeps compiling and never sees any of it.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.**
+
+- `PhysicalSkyMaterial` (`scene/resources/3d/sky_material.cpp`) is a `shader_type sky` shader: an analytic Rayleigh and
+  Mie sky, evaluated per sky pixel. It knows nothing about geometry, so it adds no haze to anything drawn in front of it,
+  has no multiple scattering and no ground, and its sun is not what lights the scene.
+- `Environment.fog_*` (depth and height fog) is a distance fog with a flat colour. `fog_aerial_perspective` mixes in
+  the sky's blurred radiance cubemap, which is a tint, not a scattering integral: it has no sun-angle dependence beyond
+  what the cubemap already has, no in-scatter that grows with distance in the right way, and no transmittance.
+- Volumetric fog (`environment/fog.cpp`) is a local froxel volume, tens to hundreds of metres deep, for participating
+  media you author. It does not model the air itself and does not reach the kilometres a racer sees.
+- The sun's colour: a `DirectionalLight3D` keeps its authored colour and energy at every elevation. Nothing reddens it at
+  sunset or darkens it when the planet is in the way.
+- Upstream, searched with `gh search issues` on 2026-12-07: no pull request or proposal for a LUT-based atmosphere or Hillaire's
+  method (no hit for "Hillaire" in either repo). What exists is the symptom list: godot-proposals #999 (closed, became
+  `fog_aerial_perspective`), #5535 (open, improve `PhysicalSkyMaterial`), #13189 (open, let fog fade into the sky),
+  #15052 (open, consistent aerial perspective fog at large scales) and godot #97803 (open, fog aerial perspective does not
+  blend into the sky). None of them has code.
+
+**Model (Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", EGSR).** Four
+look-up textures, all computed on the GPU in compute passes, in `servers/rendering/renderer_rd/shaders/environment/atmosphere.glsl`:
+
+1. **Transmittance LUT** (256 x 64 RGBA16F): the fraction of light that survives a straight path to the top of the
+   atmosphere, indexed by height and the cosine of the zenith angle (Bruneton's parametrisation). Depends on the
+   planet and the medium only.
+2. **Multiple scattering LUT** (32 x 32): the second and higher orders of scattering, as an isotropic source found from
+   64 directions and summed as a geometric series. Same dependence, so these two recompute only when a medium
+   property changes.
+3. **Sky-view LUT** (192 x 108 at Medium): the sky as seen from the camera's height, in latitude and longitude about
+   the camera with a non-linear mapping that is dense at the horizon and in azimuth around the sun. It depends on the
+   sun and the camera's altitude, so it is redone when either moves; the sun's colour and energy are multiplied in
+   at lookup, so they never trigger it. The alpha is how much of space shows through.
+4. **Aerial perspective volume** (48 x 48 x 32 at Medium, RGBA16F): in-scattering and transmittance from the camera to
+   each froxel along the view ray, marched cumulatively down each column. Slices are planes at a view depth, spaced
+   `depth = length * w^2` so detail is near the camera, and the scene shaders read it at `-vertex.z` just as they read
+   the volumetric fog.
+
+Units are kilometres inside the passes and the planet is round: the camera sits at `planet_radius + altitude` on the
+world's +Y, the world is a flat patch above it. Hillaire's Earth is the default (radius 6360 km, 100 km of air, Rayleigh
+scale height 8 km, Mie 1.2 km, ozone 10 to 40 km).
+
+**What it drives.**
+
+- **The sky.** `sky.glsl` (under `ATMOSPHERE_ENABLED`) reads the sky-view LUT for a direction, adds it to whatever the
+  sky shader drew attenuated by the LUT's alpha (so a stars shader can sit behind it, and an empty Sky draws black space),
+  and adds the sun's disc, already reddened. The radiance cubemap is drawn by the same shader, so reflections and
+  ambient follow the time of day with no extra work; the sky redraws its radiance map when the sun has moved
+  0.6 degrees or the camera 50 m of altitude.
+- **The sun reaching the scene.** `LightStorage::update_light_buffers` multiplies every directional light's colour by
+  the atmosphere's transmittance along the light's direction, computed on the CPU (64 steps, the same medium), with the
+  planet's shadow as a soft edge as wide as the sun's disc. The volumetric fog reads the same buffer, so its light is
+  attenuated too.
+- **Distance haze.** `scene_forward_clustered.glsl` composes the aerial perspective volume as the outermost medium after
+  the depth and height fog and the volumetric fog: `fog.rgb = fog.rgb * T + L; fog.a *= T`. Opaque and transparent
+  surfaces get it by the same code path. Screen-space light shafts (`light_shafts`) run on the colour afterwards and
+  compose without any change; the volumetric fog keeps its own shafts.
+
+**The switches.** Per Environment: `Environment.atmosphere_enabled`, `atmosphere_intensity`,
+`atmosphere_sun_disc_intensity`, `atmosphere_planet_radius`, `atmosphere_height`, `atmosphere_ground_altitude`,
+`atmosphere_ground_albedo`, `atmosphere_rayleigh_scattering`, `atmosphere_rayleigh_density`, `atmosphere_mie_density`,
+`atmosphere_mie_anisotropy`, `atmosphere_ozone_density`, `atmosphere_aerial_perspective`,
+`atmosphere_aerial_distance_scale`; the same through `RenderingServer.environment_set_atmosphere()` and
+`environment_set_atmosphere_scattering()`. Global quality: `RenderingServer.environment_set_atmosphere_quality()` with
+`ENV_ATMOSPHERE_QUALITY_LOW/MEDIUM/HIGH/ULTRA`, default from the project setting
+`rendering/environment/atmosphere/quality` (Medium). Query: `RenderingServer.is_atmosphere_supported()`. When the query
+is false (Mobile, Compatibility, the web) or the Environment has it off, the sky and fog the Environment already has
+are used unchanged. The sun is the brightest `DirectionalLight3D` whose sky mode is not Light Only.
+
+**Reflection probes** draw the atmosphere's sky (so they do not see black space) and get no aerial perspective.
+
+**Keeping the web build alone.** The atmosphere class is created only where `Atmosphere::device_supported()` is true,
+which is `has_feature(SUPPORTS_TEXTURE_ARRAY_BINDINGS)`: every native driver reports it and WebGPU does not, and the
+shader baker's web target answers false for every feature. The scene and sky shaders declare their extra binding and code
+under a general define that is empty on the web (`ATMOSPHERE_ENABLED`, refreshed for the baker through
+`add_general_defines_refresh_callback`), so the web shader interfaces are byte for byte what they were; the atmosphere's own
+shader group carries a new bake requirement, `GROUP_BAKE_REQUIRES_ATMOSPHERE` (`1 << 11`), which the baker sets as unmet when
+the target lacks that feature. The new GLSL is not in `wgsl_precompile.py`'s list.
+
+**What was measured (RTX 4080 SUPER, driver 620.73, 2026-12-07).**
+
+- **The passes.** `GODOT_ATMOSPHERE_BENCH_REPEAT=N` (a developer aid in `Atmosphere::dispatch`) repeats the sky-view and
+  aerial perspective passes N times a frame; the cost of one run is (frame GPU time at N=21 minus at N=1) / 20, the median
+  of 600 frames each, in a 640 x 360 scratch scene with the sun and the camera moving every frame (the worst case: nothing is
+  cached). Both passes together: **Low 0.023 ms, Medium 0.025 ms, High 0.042 ms, Ultra 0.080 ms**, noise about 0.01 ms.
+  The transmittance and multiple scattering LUTs run only when a medium property changes. In a still scene the sky-view
+  pass is skipped too (compared against last frame's parameters), and the aerial perspective pass reruns only when the
+  camera or the sun moves.
+- **The frame.** The scene-side cost (one 3D texture fetch per fragment, in the fog block of the opaque and transparent
+  passes) is not measurable in a light scene: the frame time of the 1080p scratch scene swung between 0.3 and 2.4 ms from
+  run to run whatever was on, and the game copy's single frames (5.8 to 40 ms) are under the same noise. Treat it as
+  one filtered texel per pixel until a real frame can be timed with the GPU clocks locked.
+
+**Evidence.** Scratch scene (`/tmp/.../atmos/scene`, a 60 km plane and 140 towers from 300 m to 24 km) and a scratch copy of the
+racing game, at noon, golden hour and sunset with and without the atmosphere, plus a sun sweep video, as hand-offs
+`atmos-look-scratch` and `atmos-look-game`.
+
+**Not done, and why.**
+
+- **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_atmosphere_supported()` is false and the
+  Environment's own sky and fog are used.
+- **XR (multiview) and orthogonal cameras.** One perspective view only; they fall back to the Environment's own sky and fog.
+- **Shadowed light shafts in the aerial perspective volume.** Hillaire samples the sun's shadow map per froxel; this does
+  not. The haze is the same inside a shadow as outside it. The volumetric fog and the screen-space light shafts give the
+  shafts today.
+- **More than one sun.** The LUTs use the brightest directional light; the others only have their colour attenuated.
+- **Clouds** are item 8 of §2.73 and will need the same LUTs.
+- **A `PIPELINE_FEATURE_` flag for §2.75.** The scene shaders gained no variant (one general define, no new specialisation
+  constant, no extra pipeline), so `precompile_pipelines()` needs nothing for the atmosphere.
+- **The Sky resource.** An Environment still needs a `Sky` to draw the background; an empty one is black space.
+  Making `BG_SKY` without a Sky draw the atmosphere is a small follow-up.
+- **Frame time A/B** with the GPU clocks locked (see above).
+
+**Files.** `servers/rendering/renderer_rd/environment/atmosphere.{h,cpp}`, `atmosphere_sun.h`,
+`shaders/environment/atmosphere.glsl`; hooks in `sky.{h,cpp}`, `sky.glsl`, `render_forward_clustered.{h,cpp}`,
+`scene_forward_clustered{,_inc}.glsl`, `scene_shader_forward_clustered.cpp`, `light_storage.cpp`, `render_data_rd.h`;
+plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_cull.h`, `rendering_method.h`,
+`rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
+`ProjectSettings.xml`.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -3900,6 +4278,13 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 "trap [0-9]"` across this file and `CLAUDE.md`.
 
 **Measurement and environment**
+
+2.75-a. **A "stutter" log needs to say which thread compiled.** The same `render_pipeline_create` takes 0.6 to 1.4 s on a
+   worker (hidden, ubershaders draw meanwhile) and is a hitch on the drawing thread; counting compiles says nothing. Log the
+   thread, and log waits (`PipelineHashMapRD::wait_for_pipeline`) separately: the 3.3 s TAA freeze was a wait, not a compile
+   on the main thread. Also split the first frame (the whole scene load lands in it) from gameplay, or a cold run reads as
+   "everything stutters"; and do not read a toggle's frame from the frame that follows it, since the script's wall clock and
+   the log's differ by the load. Timestamp the toggles with `Time.get_ticks_usec()` and the log's `start_ticks_usec` header.
 
 1. **A software adapter is not this fork's renderer.** Under headless swiftshader every pixel-based
    assertion fails identically whatever the engine drew, because nothing presents to a capturable
@@ -4799,9 +5184,42 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   from the centre's, so one very bright pixel (a ray that hit a lamp's bulb) ignores all its neighbours and stays as it
   is, and the temporal pass then keeps feeding it. The fix is in the temporal pass: a reflection or global illumination
   sample may be at most twice its brightest 3x3 neighbour (`DenoiseSettings::firefly`), and a reflected hit is capped at 16.
+- **Trap 2.71-i: glslang refuses a ray query passed to a function.** `void f(inout rayQueryEXT q)` fails with "samplers and
+  atomic_uints cannot be output parameters" at the line of the call, in every shader that includes the helper. A ray query
+  loop that several shaders share is a macro (`RT_ALPHA_TRACE` in `rt_alpha_inc.glsl`); read the pieces it needs out of the
+  query in the macro and pass those to an ordinary function.
+- **Trap 2.71-j: GPU times on the shared card come in two sizes.** Within one run, frames of the same pass alternated between
+  1.4 ms and 10 to 14 ms (another process time slicing the card), and a mode that happened to start in a slow stretch read
+  10 ms for its whole minimum over 120 frames, five times in a row on a pass that costs 1.4. It looked like "tracing is
+  slow after switching modes" and cost an afternoon. Measure one mode per process, 120 frames or more, and repeat it: the
+  true cost is the value that comes back unchanged (1.37, 1.38, 1.39), not the smallest of one run.
+- **Trap 2.71-k: a new `.glsl` is not seen by a scons run already going.** The run that was building when
+  `rt_alpha_mask.glsl` appeared died at a missing `rt_alpha_mask.glsl.gen.h`; the next run globbed it and built.
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
+- **Trap 2.74-a: Xvfb's present blocks, so a section frame looks like an upload stall.** With no DRI3, `vkQueuePresentKHR`
+  waits for the GPU and copies the frame to the X server, 1 to 10 ms of the frame the new section's content first
+  renders. It looked exactly like "the main thread waits for the transfer workers" (`execute_frame`) and cost hours of
+  tuning the wrong thing. `GODOT_HITCH_LOG` splits it out (`vk_present`); judge by the `cpu` column, or wall time minus
+  `vk_present`. Render into a SubViewport and keep the window tiny, or the present of a 1080p window caps the frame
+  rate at 16 fps.
+- **Trap 2.74-b: wall-clock percentiles on a shared machine are noise.** Load average 25 to 35 (other workers' builds)
+  moved identical runs from p99.9 7 ms to 30 ms. Use the main thread's own CPU time (`CLOCK_THREAD_CPUTIME_ID`),
+  interleave the configurations, run five each and quote medians.
+- **Trap 2.74-c: the display server creates the rendering device before the rendering server exists.** A flag set from
+  `RenderingDevice::initialize()` onto an object `RenderingServer`'s constructor makes is never set: the server
+  reported streaming unsupported and the pacing never ran, which showed as "pacing does nothing" in three matrices.
+  Ask the device from `RenderingServer::init()`, and print `streaming_get_stats()` at the end of any run that is meant
+  to exercise a feature, so a switch that never engaged shows as zeros.
+- **Trap 2.74-d: adding a child whose `owner` is its new parent warns in a dev build, and the warnings stall the
+  frame.** `Node::add_child()` checks that the owner is an ancestor of the child, which a child detached from its owner
+  never is, so re-adding the children of an instantiated scene one by one printed 85 warnings a section; with the
+  printing under load that was 0.1 to 3.5 s on the first `add_child`, seemingly at random. Unset the owner around the
+  add and set it back (`SectionStreamer` does).
+- **Trap 2.74-e: `pkill -f godot...` kills the other workers' runs.** Three workers' engines share the machine; stop a
+  benchmark by the pid of its own script and of the one process whose command line has your scratch path in it.
+
 - **Trap 2.70-g: Xvfb cannot present a Vulkan swap chain** (`vulkan: No DRI3 support detected - required for
   presentation`), so nothing that depends on presenting (frame generation, pacing) can be tested on the hidden display
   the other tiers use; `VK_EXT_headless_surface` crashes inside the NVIDIA driver. A private headless GNOME Shell does
@@ -4828,6 +5246,23 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   literals, or a `String`, fails with "cannot convert to Span<char>"; use an `if`.
 - **Trap 2.70-n: Ray Reconstruction wants independent samples in every pixel of every frame.** So the "trace a quarter of the pixels, let the history fill the rest"
   quality levels must be off with it. They are, in `render_forward_clustered_raytracing.cpp`.
+
+- **Trap 2.77-a: a native-only shader feature must leave the web shaders byte for byte alone.** The scene and sky shaders
+  gained a binding, a function and a call; the web target must not see any of it, or the interface references, the baked
+  cache keys and the pack size all move. The pattern that works: the GLSL is under `#ifdef ATMOSPHERE_ENABLED`; that define is
+  part of the shader's *general defines*, filled from `Atmosphere::device_supported()` (a capability every native driver has
+  and WebGPU, and the baker's web target, does not) and refreshed through `ShaderRD::add_general_defines_refresh_callback()` so
+  the baker asks for it again under its overrides; the C++ uniform buffer structs keep their new fields unconditionally
+  (a bigger buffer than the block is fine; the other way round is not); a uniform set creates the new binding only where
+  the define is on, or `uniform_set_create` fails on the extra one. The feature's own compute shaders go in a group whose
+  bake requirement (`GROUP_BAKE_REQUIRES_ATMOSPHERE`) the baker marks unmet for that target, and are never created at run time
+  there. No existing `RD::Features` value says "not WebGPU", so `SUPPORTS_TEXTURE_ARRAY_BINDINGS` stands in; do not add an
+  enum value for it while other branches add theirs next to the sentinel.
+- **Trap 2.77-b: a sky that lights the scene must redraw its radiance map when the *sun* moves, and only then.** The sky
+  decides whether the radiance cubemap is stale from what it knows (time, its material, the fog settings); a sun that moves
+  through a directional light is none of those. The atmosphere bumps a revision counter when the sky-view LUT moves 0.6 degrees
+  or the camera 50 m of altitude, and `SkyRD::setup_sky()` compares it, so ambient light and reflections follow the time of
+  day without the radiance map being redrawn every frame.
 
 ## 4. Archive: completed work
 

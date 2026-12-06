@@ -637,6 +637,10 @@ public:
 	// Status API
 	uint64_t get_memory_budget_bytes_used();
 
+	// Whether this renderer can stream texture mipmaps at all, and whether it is running now.
+	bool is_supported() const;
+	bool is_enabled() const;
+
 	// Properties
 	void set_min_lod_override(int32_t p_mip) {
 		setting_min_lod_override = (p_mip >= int32_t(MIN_LOD_LEVEL) && p_mip <= int32_t(MAX_LOD_LEVEL)) ? uint8_t(p_mip) : UINT8_MAX;

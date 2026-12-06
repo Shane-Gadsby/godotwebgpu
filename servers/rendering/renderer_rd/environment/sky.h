@@ -56,6 +56,8 @@ public:
 	};
 
 	const int SAMPLERS_BINDING_FIRST_INDEX = 4;
+	// Past the twelve samplers; the sky-view LUT of the physically based atmosphere, in sky shaders with ATMOSPHERE_ENABLED.
+	static const int ATMOSPHERE_BINDING = 16;
 
 	// Skys need less info from Directional Lights than the normal shaders
 	struct SkyDirectionalLightData {
@@ -137,6 +139,11 @@ private:
 	void _render_sky(RD::DrawListID p_list, float p_time, RID p_fb, PipelineCacheRD *p_pipeline, RID p_uniform_set, RID p_texture_set, const Projection &p_projection, const Basis &p_orientation, const Vector3 &p_position, float p_luminance_multiplier, float p_brightness_modifier, float p_border_size = 0.0);
 
 public:
+	// The general defines without the atmosphere's, which the shader baker asks for again once it answers as its target.
+	String base_general_defines;
+	static SkyRD *singleton_for_refresh;
+	static void _refresh_general_defines();
+
 	struct SkySceneState {
 		struct UBO {
 			float combined_reprojection[RendererSceneRender::MAX_RENDER_VIEWS][16]; // 2 x 64 - 128
@@ -160,6 +167,21 @@ public:
 			uint32_t directional_light_count; // 4 - 344
 			uint32_t fog_use_legacy_blending; // 4 - 348
 			uint32_t pad1; // 4 - 352
+
+			// The physically based atmosphere (environment/atmosphere.cpp). Declared only where the sky shader has it.
+			uint32_t atmosphere_enabled; // 4 - 356
+			float atmosphere_bottom_radius; // 4 - 360
+			float atmosphere_camera_radius; // 4 - 364
+			float atmosphere_intensity; // 4 - 368
+
+			float atmosphere_sun_direction[3]; // 12 - 380
+			float atmosphere_sun_radius; // 4 - 384
+
+			float atmosphere_illumination[3]; // 12 - 396
+			float atmosphere_pad0; // 4 - 400
+
+			float atmosphere_disc_radiance[3]; // 12 - 412
+			float atmosphere_pad1; // 4 - 416
 		};
 
 		UBO ubo;
@@ -174,6 +196,7 @@ public:
 		uint32_t last_frame_directional_light_count;
 		RID directional_light_buffer;
 		RID uniform_set;
+		RID active_uniform_set; // The one the draws bind: uniform_set, or the frame's with the atmosphere's LUT.
 		RID uniform_buffer;
 		RID fog_uniform_set;
 		RID default_fog_uniform_set;
@@ -292,6 +315,8 @@ public:
 		Color prev_fog_light_color;
 		float prev_fog_sun_scatter = 0.0;
 		bool prev_fog_enabled = false;
+		bool prev_atmosphere_active = false;
+		uint32_t prev_atmosphere_revision = 0;
 		float prev_fog_density = 0.0;
 		float prev_fog_sky_affect = 0.0;
 		float prev_fog_light_energy = 0.0;

@@ -30,6 +30,9 @@
 
 #include "raytracing_scene.h"
 
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
 using namespace RendererRD;
 
 RaytracingScene *RaytracingScene::singleton = nullptr;
@@ -42,7 +45,7 @@ uint8_t RaytracingScene::fold_layer_mask(uint32_t p_layer_mask) {
 	uint8_t folded = 0;
 	for (uint32_t b = 0; b < 32; b++) {
 		if (p_layer_mask & (1u << b)) {
-			folded |= uint8_t(1u << (b % 7));
+			folded |= uint8_t(1u << (b % 6));
 		}
 	}
 	return folded;
@@ -165,11 +168,23 @@ void RaytracingScene::_collect_garbage() {
 		}
 	}
 	for (RID scenario : dead_scenarios) {
-		if (scenarios[scenario].tlas.is_valid()) {
-			RD::get_singleton()->free_rid(scenarios[scenario].tlas);
-		}
+		_free_scenario(scenarios[scenario]);
 		scenarios.erase(scenario);
 	}
+}
+
+void RaytracingScene::_free_scenario(ScenarioTLAS &p_scenario) {
+	RD *rd = RD::get_singleton();
+	if (p_scenario.tlas.is_valid()) {
+		rd->free_rid(p_scenario.tlas);
+	}
+	for (RID &buffer : p_scenario.instance_buffers) {
+		if (buffer.is_valid()) {
+			rd->free_rid(buffer);
+		}
+		buffer = RID();
+	}
+	p_scenario.tlas = RID();
 }
 
 RID RaytracingScene::get_tlas(RID p_scenario) const {
@@ -177,7 +192,195 @@ RID RaytracingScene::get_tlas(RID p_scenario) const {
 	return entry ? entry->tlas : RID();
 }
 
-RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfaces, uint64_t p_frame) {
+// Debugging aid: GODOT_RT_SKIP=multimesh leaves MultiMesh instances out of the scene, mmbuild leaves them out of the
+// structure only (their instances are still written). A comma separated list works.
+static bool _skip_stage(const char *p_stage) {
+	static String skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP");
+	return skip.split(",").has(String(p_stage));
+}
+
+// One instance of the top level structure for a surface of the scene (everything but a MultiMesh's per-instance transforms).
+static RD::AccelerationStructureInstance _make_instance(const RaytracingScene::Surface &p_surface, RID p_blas, uint32_t p_id) {
+	RD::AccelerationStructureInstance instance;
+	instance.transform = p_surface.transform;
+	if (p_surface.compressed) {
+		instance.transform = p_surface.transform * Transform3D(Basis::from_scale(p_surface.aabb.size), p_surface.aabb.position);
+	}
+	const bool alpha_tested = p_surface.alpha_entry != RaytracingAlpha::NO_ENTRY;
+	instance.id = (alpha_tested ? p_surface.alpha_entry : p_id) & 0xFFFFFF;
+	instance.mask = p_surface.mask;
+	instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | (alpha_tested ? RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT : RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT);
+	instance.blas = p_blas;
+	return instance;
+}
+
+struct NearestFirst {
+	_FORCE_INLINE_ bool operator()(const RaytracingScene::MultiMeshCandidate &p_a, const RaytracingScene::MultiMeshCandidate &p_b) const {
+		return p_a.distance_squared < p_b.distance_squared;
+	}
+};
+
+// A scene with MultiMesh surfaces: the plain instances are written from the CPU as before, but into a storage buffer, then
+// one compute dispatch per multimesh surface writes an instance for each of its transforms straight from the multimesh's
+// buffer, and the structure is built from that buffer. Nothing of a multimesh crosses to the CPU.
+RID RaytracingScene::_update_with_multimeshes(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces, const MultiMeshLimits &p_limits) {
+	RD *rd = RD::get_singleton();
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL_V(uniform_set_cache, RID());
+
+	instance_scratch.clear();
+	blas_list_scratch.clear();
+	multimesh_order_scratch.clear();
+	multimesh_order_scratch.reserve(16);
+
+	// The plain surfaces first, in the order they came.
+	for (const Surface &surface : p_surfaces) {
+		if (surface.multimesh_buffer.is_valid()) {
+			MultiMeshCandidate candidate;
+			candidate.distance_squared = surface.multimesh_center.distance_squared_to(p_limits.camera_position);
+			candidate.surface = uint32_t(&surface - p_surfaces.ptr());
+			multimesh_order_scratch.push_back(candidate);
+			continue;
+		}
+		const SurfaceBLAS *blas = _get_blas(surface);
+		if (blas == nullptr) {
+			continue;
+		}
+		instance_scratch.push_back(_make_instance(surface, blas->blas, instance_scratch.size()));
+		blas_list_scratch.push_back(blas->blas);
+	}
+	const uint32_t plain_count = instance_scratch.size();
+
+	// The nearest multimeshes get the instance budget; one that does not fit whole is left out.
+	multimesh_order_scratch.sort_custom<NearestFirst>();
+
+	struct Accepted {
+		uint32_t surface;
+		RID blas;
+		uint32_t first_instance;
+	};
+	LocalVector<Accepted> accepted;
+	uint32_t multimesh_total = 0;
+	for (const MultiMeshCandidate &candidate : multimesh_order_scratch) {
+		const uint32_t index = candidate.surface;
+		const Surface &surface = p_surfaces[index];
+		if (multimesh_total + surface.multimesh_count > p_limits.max_instances) {
+			stat_multimesh_skipped++;
+			continue;
+		}
+		const SurfaceBLAS *blas = _get_blas(surface);
+		if (blas == nullptr) {
+			continue;
+		}
+		accepted.push_back({ index, blas->blas, plain_count + multimesh_total });
+		blas_list_scratch.push_back(blas->blas);
+		multimesh_total += surface.multimesh_count;
+	}
+	stat_multimesh_instances = multimesh_total;
+
+	const uint32_t total = plain_count + multimesh_total;
+	stat_surface_count = total;
+	if (total == 0) {
+		return RID();
+	}
+
+	const uint32_t instance_size = rd->tlas_instance_size();
+	if (p_scenario.tlas.is_null() || p_scenario.capacity < total || p_scenario.instance_buffers[0].is_null()) {
+		_free_scenario(p_scenario);
+		p_scenario.capacity = MAX(1024u, total + total / 2);
+		p_scenario.tlas = rd->tlas_create(p_scenario.capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
+		ERR_FAIL_COND_V_MSG(p_scenario.tlas.is_null(), RID(), "Ray tracing: could not create the scene's top level acceleration structure.");
+		for (RID &buffer : p_scenario.instance_buffers) {
+			buffer = rd->storage_buffer_create(p_scenario.capacity * instance_size, Span<uint8_t>(), 0, RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT | RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+			ERR_FAIL_COND_V_MSG(buffer.is_null(), RID(), "Ray tracing: could not create the scene's instance buffer.");
+		}
+	}
+	const RID instance_buffer = p_scenario.instance_buffers[frame % INSTANCE_BUFFER_COUNT];
+
+	if (plain_count > 0) {
+		instance_bytes_scratch.resize(size_t(plain_count) * instance_size);
+		rd->tlas_instances_write(Span<RD::AccelerationStructureInstance>(instance_scratch.ptr(), plain_count), instance_bytes_scratch.ptr());
+		rd->buffer_update(instance_buffer, 0, instance_bytes_scratch.size(), instance_bytes_scratch.ptr());
+	}
+
+	if (!accepted.is_empty()) {
+		RID shader = multimesh_shader.version_get_shader(multimesh_shader_version, 0);
+		RD::Uniform u_instances(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer);
+
+		RD::ComputeListID compute_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(compute_list, multimesh_pipeline);
+		for (const Accepted &entry : accepted) {
+			const Surface &surface = p_surfaces[entry.surface];
+			const uint64_t address = rd->blas_get_device_address(entry.blas);
+
+			struct Push {
+				float model[3][4];
+				float aabb_position[3];
+				float max_distance_squared;
+				float aabb_size[4];
+				float camera[4];
+				uint32_t count;
+				uint32_t stride;
+				uint32_t first;
+				uint32_t out_first;
+				uint32_t address_low;
+				uint32_t address_high;
+				uint32_t custom_mask;
+				uint32_t flags;
+			} push = {};
+			static_assert(sizeof(Push) == 128, "The multimesh instance shader's push constant is 128 bytes.");
+
+			const Transform3D &t = surface.transform;
+			for (int row = 0; row < 3; row++) {
+				push.model[row][0] = t.basis.rows[row][0];
+				push.model[row][1] = t.basis.rows[row][1];
+				push.model[row][2] = t.basis.rows[row][2];
+			}
+			push.model[0][3] = t.origin.x;
+			push.model[1][3] = t.origin.y;
+			push.model[2][3] = t.origin.z;
+			if (surface.compressed) {
+				push.aabb_position[0] = surface.aabb.position.x;
+				push.aabb_position[1] = surface.aabb.position.y;
+				push.aabb_position[2] = surface.aabb.position.z;
+				push.aabb_size[0] = surface.aabb.size.x;
+				push.aabb_size[1] = surface.aabb.size.y;
+				push.aabb_size[2] = surface.aabb.size.z;
+			} else {
+				push.aabb_size[0] = push.aabb_size[1] = push.aabb_size[2] = 1.0f;
+			}
+			push.max_distance_squared = p_limits.max_distance > 0.0f ? p_limits.max_distance * p_limits.max_distance : 0.0f;
+			push.camera[0] = p_limits.camera_position.x;
+			push.camera[1] = p_limits.camera_position.y;
+			push.camera[2] = p_limits.camera_position.z;
+			push.count = surface.multimesh_count;
+			push.stride = surface.multimesh_stride;
+			push.first = surface.multimesh_first;
+			push.out_first = entry.first_instance;
+			push.address_low = uint32_t(address & 0xFFFFFFFFu);
+			push.address_high = uint32_t(address >> 32);
+			const bool alpha_tested = surface.alpha_entry != RaytracingAlpha::NO_ENTRY;
+			push.custom_mask = ((alpha_tested ? surface.alpha_entry : entry.first_instance) & 0xFFFFFFu) | (uint32_t(surface.mask) << 24);
+			push.flags = uint32_t(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | (alpha_tested ? RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT : RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT)) << 24;
+
+			RD::Uniform u_multimesh(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, surface.multimesh_buffer);
+			rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_multimesh, u_instances), 0);
+			rd->compute_list_set_push_constant(compute_list, &push, sizeof(push));
+			rd->compute_list_dispatch(compute_list, (surface.multimesh_count + 63) / 64, 1, 1);
+		}
+		rd->compute_list_end();
+	}
+
+	static const bool test_skip_build = _skip_stage("mmbuild");
+	if (rd->tlas_build_from_buffer(p_scenario.tlas, instance_buffer, test_skip_build ? plain_count : total, Span<RID>(blas_list_scratch.ptr(), blas_list_scratch.size())) != OK) {
+		return RID();
+	}
+
+	p_scenario.instance_count = total;
+	return p_scenario.tlas;
+}
+
+RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfaces, uint64_t p_frame, const MultiMeshLimits &p_multimesh_limits) {
 	RD *rd = RD::get_singleton();
 	frame = p_frame;
 
@@ -190,45 +393,57 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 	}
 
 	stat_blas_built = 0;
-	instance_scratch.clear();
+	stat_multimesh_instances = 0;
+	stat_multimesh_skipped = 0;
 
-	for (const Surface &surface : p_surfaces) {
-		const SurfaceBLAS *blas = _get_blas(surface);
-		if (blas == nullptr) {
-			continue;
+	bool has_multimesh = false;
+	if (p_multimesh_limits.max_instances > 0 && !_skip_stage("multimesh")) {
+		for (const Surface &surface : p_surfaces) {
+			if (surface.multimesh_buffer.is_valid()) {
+				has_multimesh = true;
+				break;
+			}
 		}
-		RD::AccelerationStructureInstance instance;
-		instance.transform = surface.transform;
-		if (surface.compressed) {
-			instance.transform = surface.transform * Transform3D(Basis::from_scale(surface.aabb.size), surface.aabb.position);
+	}
+
+	if (has_multimesh) {
+		if (_update_with_multimeshes(scenario, p_surfaces, p_multimesh_limits).is_null()) {
+			return RID();
 		}
-		instance.id = uint32_t(instance_scratch.size()) & 0xFFFFFF;
-		instance.mask = surface.mask;
-		instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT;
-		instance.blas = blas->blas;
-		instance_scratch.push_back(instance);
-	}
+	} else {
+		instance_scratch.clear();
 
-	stat_surface_count = instance_scratch.size();
-
-	if (instance_scratch.is_empty()) {
-		return RID();
-	}
-
-	if (scenario.tlas.is_null() || scenario.capacity < instance_scratch.size()) {
-		if (scenario.tlas.is_valid()) {
-			rd->free_rid(scenario.tlas);
+		for (const Surface &surface : p_surfaces) {
+			if (surface.multimesh_buffer.is_valid()) {
+				continue;
+			}
+			const SurfaceBLAS *blas = _get_blas(surface);
+			if (blas == nullptr) {
+				continue;
+			}
+			instance_scratch.push_back(_make_instance(surface, blas->blas, instance_scratch.size()));
 		}
-		scenario.capacity = MAX(1024u, uint32_t(instance_scratch.size()) + uint32_t(instance_scratch.size()) / 2);
-		scenario.tlas = rd->tlas_create(scenario.capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
-		ERR_FAIL_COND_V_MSG(scenario.tlas.is_null(), RID(), "Ray tracing: could not create the scene's top level acceleration structure.");
+
+		stat_surface_count = instance_scratch.size();
+
+		if (instance_scratch.is_empty()) {
+			return RID();
+		}
+
+		if (scenario.tlas.is_null() || scenario.capacity < instance_scratch.size()) {
+			_free_scenario(scenario);
+			scenario.capacity = MAX(1024u, uint32_t(instance_scratch.size()) + uint32_t(instance_scratch.size()) / 2);
+			scenario.tlas = rd->tlas_create(scenario.capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
+			ERR_FAIL_COND_V_MSG(scenario.tlas.is_null(), RID(), "Ray tracing: could not create the scene's top level acceleration structure.");
+		}
+
+		if (rd->tlas_build(scenario.tlas, Span<RD::AccelerationStructureInstance>(instance_scratch.ptr(), instance_scratch.size())) != OK) {
+			return RID();
+		}
+
+		scenario.instance_count = instance_scratch.size();
 	}
 
-	if (rd->tlas_build(scenario.tlas, Span<RD::AccelerationStructureInstance>(instance_scratch.ptr(), instance_scratch.size())) != OK) {
-		return RID();
-	}
-
-	scenario.instance_count = instance_scratch.size();
 	scenario.built_frame = frame;
 
 	if (frame - last_gc_frame >= RT_SCENE_GC_INTERVAL) {
@@ -241,6 +456,16 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 
 RaytracingScene::RaytracingScene() {
 	singleton = this;
+
+	// Native Vulkan only, like the rest of the ray traced scene: a group with the ray query bake requirement, so the
+	// WebGPU shader baker never compiles it.
+	Vector<ShaderRD::VariantDefine> modes;
+	modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+	multimesh_shader.initialize(modes);
+	multimesh_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+	multimesh_shader.enable_group(0);
+	multimesh_shader_version = multimesh_shader.version_create();
+	multimesh_pipeline = RD::get_singleton()->compute_pipeline_create(multimesh_shader.version_get_shader(multimesh_shader_version, 0));
 }
 
 RaytracingScene::~RaytracingScene() {
@@ -250,10 +475,9 @@ RaytracingScene::~RaytracingScene() {
 			_free_blas(E.value);
 		}
 		for (KeyValue<RID, ScenarioTLAS> &E : scenarios) {
-			if (E.value.tlas.is_valid()) {
-				rd->free_rid(E.value.tlas);
-			}
+			_free_scenario(E.value);
 		}
 	}
+	multimesh_shader.version_free(multimesh_shader_version);
 	singleton = nullptr;
 }
