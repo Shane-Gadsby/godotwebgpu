@@ -109,6 +109,9 @@ enum PipelineFeature {
 	PIPELINE_FEATURE_REFLECTION_PROBES = 1 << 6,
 	PIPELINE_FEATURE_FSR2 = 1 << 7, // The FSR 2 upscaler's compute passes. Created in the call, not in the background.
 	PIPELINE_FEATURE_MOTION_BLUR = 1 << 8, // The camera motion blur's compute passes. Created in the call, not in the background.
+	PIPELINE_FEATURE_DLSS = 1 << 9, // NVIDIA DLSS Super Resolution and Frame Generation: the motion vector variants, where the GPU can run DLSS.
+	PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION = 1 << 10, // DLSS Ray Reconstruction's depth pass variants (and the ray tracing passes), where the GPU can run it.
+	PIPELINE_FEATURE_RAYTRACING = 1 << 11, // The ray traced shadows, ambient occlusion, reflections and global illumination passes. Created in the call.
 };
 
 /* SHADER API */
@@ -645,6 +648,13 @@ enum ViewportRaytracingQuality {
 	VIEWPORT_RAYTRACING_QUALITY_MAX,
 };
 
+enum ViewportGPUDrivenQuality {
+	VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM,
+	VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION,
+	VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING,
+	VIEWPORT_GPU_DRIVEN_QUALITY_MAX,
+};
+
 enum ViewportOcclusionCullingBuildQuality {
 	VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW = 0,
 	VIEWPORT_OCCLUSION_BUILD_QUALITY_MEDIUM = 1,
@@ -920,6 +930,14 @@ enum EnvironmentLightShaftsQuality {
 	ENV_LIGHT_SHAFTS_QUALITY_LOW,
 	ENV_LIGHT_SHAFTS_QUALITY_MEDIUM,
 	ENV_LIGHT_SHAFTS_QUALITY_HIGH,
+};
+
+enum ParticleLightsQuality {
+	PARTICLE_LIGHTS_QUALITY_OFF,
+	PARTICLE_LIGHTS_QUALITY_LOW,
+	PARTICLE_LIGHTS_QUALITY_MEDIUM,
+	PARTICLE_LIGHTS_QUALITY_HIGH,
+	PARTICLE_LIGHTS_QUALITY_ULTRA,
 };
 
 enum EnvironmentAtmosphereQuality {

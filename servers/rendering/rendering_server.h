@@ -239,6 +239,7 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) = 0;
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const = 0;
 	virtual bool is_virtual_geometry_supported() const = 0; // Native Vulkan Forward+ only.
+	virtual bool is_gpu_driven_supported() const = 0; // Native Vulkan Forward+ only.
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
@@ -510,6 +511,12 @@ public:
 	virtual void particles_set_emission_transform(RID p_particles, const Transform3D &p_transform) = 0; // This is only used for 2D, in 3D it's automatic.
 	virtual void particles_set_emitter_velocity(RID p_particles, const Vector3 &p_velocity) = 0;
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp) = 0;
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) = 0;
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) = 0;
+
+	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) = 0;
+	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const = 0;
+	virtual bool is_particle_lights_supported() const = 0;
 
 	/* PARTICLES COLLISION API */
 
@@ -659,6 +666,7 @@ public:
 
 	virtual void viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels) = 0;
 	virtual void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold = 1.0) = 0;
+	virtual void viewport_set_gpu_driven(RID p_viewport, bool p_enabled, RSE::ViewportGPUDrivenQuality p_quality) = 0;
 
 	virtual void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling) = 0;
 	virtual void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread) = 0;
@@ -728,6 +736,7 @@ public:
 
 	virtual void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) = 0;
 	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
+	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
 	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;
 
 	virtual void environment_set_tonemap(RID p_env, RSE::EnvironmentToneMapper p_tone_mapper, float p_exposure, float p_white) = 0;
@@ -1298,6 +1307,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ViewportAnisotropicFiltering, RenderingServer::Viewpo
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScreenSpaceAA, RenderingServer::ViewportScreenSpaceAA);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingFeature, RenderingServer::ViewportRaytracingFeature);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingQuality, RenderingServer::ViewportRaytracingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportGPUDrivenQuality, RenderingServer::ViewportGPUDrivenQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfo, RenderingServer::ViewportRenderInfo);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfoType, RenderingServer::ViewportRenderInfoType);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDebugDraw, RenderingServer::ViewportDebugDraw);
@@ -1334,6 +1344,7 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesLUTInput, RenderingServer::CameraAttr
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::CameraAttributesMotionBlurQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ParticleLightsQuality, RenderingServer::ParticleLightsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

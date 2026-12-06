@@ -117,6 +117,8 @@ public:
 		float aerial_inv_length = 0.0;
 		float aerial_depth_exponent = 0.5;
 		float aerial_strength = 0.0;
+		float aerial_color[4] = { 1, 1, 1, 0 }; // rgb: the hue, luminance 1; a: how far the inscatter is mixed towards it.
+		bool affects_sky = true;
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
 		virtual void free_data() override;

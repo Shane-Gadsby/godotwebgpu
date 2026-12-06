@@ -34,6 +34,7 @@
 #include "core/io/image.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
 #include "servers/rendering/renderer_rd/shaders/decal_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/light_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/scene_data_inc.glsl.gen.h"
@@ -2010,6 +2011,12 @@ void RendererSceneRenderRD::set_virtual_geometry_settings(bool p_enabled, float 
 	}
 }
 
+void RendererSceneRenderRD::set_gpu_driven_settings(bool p_enabled, int p_quality) {
+	if (RendererRD::GpuDrivenRD *gd = RendererRD::GpuDrivenRD::get_singleton()) {
+		gd->set_settings(p_enabled, p_quality);
+	}
+}
+
 void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
 	debug_draw = p_debug_draw;
 }
@@ -2284,6 +2291,7 @@ void RendererSceneRenderRD::init() {
 	RSG::camera_attributes->camera_attributes_set_motion_blur_quality(RSE::CameraAttributesMotionBlurQuality(int(GLOBAL_GET("rendering/camera/motion_blur/motion_blur_quality"))));
 	environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality(int(GLOBAL_GET("rendering/environment/light_shafts/quality"))));
 	environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality(int(GLOBAL_GET("rendering/environment/atmosphere/quality"))));
+	RendererRD::ParticlesStorage::get_singleton()->particle_lights_set_quality(RSE::ParticleLightsQuality(int(GLOBAL_GET("rendering/lights_and_shadows/particle_lights/quality"))));
 	use_physical_light_units = GLOBAL_GET("rendering/lights_and_shadows/use_physical_light_units");
 
 	screen_space_roughness_limiter = GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/enabled");

@@ -232,6 +232,9 @@ private:
 	float atmosphere_ozone_density = 1.0;
 	float atmosphere_aerial_perspective = 1.0;
 	float atmosphere_aerial_distance_scale = 1.0;
+	bool atmosphere_affects_sky = true;
+	Color atmosphere_aerial_color = Color(1, 1, 1);
+	float atmosphere_aerial_color_mix = 0.0;
 	void _update_atmosphere();
 
 	// Fog
@@ -551,6 +554,12 @@ public:
 	float get_atmosphere_aerial_perspective() const;
 	void set_atmosphere_aerial_distance_scale(float p_aerial_distance_scale);
 	float get_atmosphere_aerial_distance_scale() const;
+	void set_atmosphere_affects_sky(bool p_affects_sky);
+	bool is_atmosphere_affecting_sky() const;
+	void set_atmosphere_aerial_color(const Color &p_aerial_color);
+	Color get_atmosphere_aerial_color() const;
+	void set_atmosphere_aerial_color_mix(float p_aerial_color_mix);
+	float get_atmosphere_aerial_color_mix() const;
 
 	// Fog
 

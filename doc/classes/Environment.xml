@@ -65,11 +65,20 @@
 		<member name="ambient_light_source" type="int" setter="set_ambient_source" getter="get_ambient_source" enum="Environment.AmbientSource" default="0">
 			The ambient light source to use for rendering materials and global illumination.
 		</member>
+		<member name="atmosphere_aerial_color" type="Color" setter="set_atmosphere_aerial_color" getter="get_atmosphere_aerial_color" default="Color(1, 1, 1, 1)">
+			A hue the aerial perspective haze is pulled towards, by [member atmosphere_aerial_color_mix]. Only the hue counts: the haze keeps the brightness the atmosphere gives it, so it still darkens at dusk. Set it to the horizon color of a custom sky to make far geometry fade into that sky rather than into the physical atmosphere's blue. Has no effect on the sky itself.
+		</member>
+		<member name="atmosphere_aerial_color_mix" type="float" setter="set_atmosphere_aerial_color_mix" getter="get_atmosphere_aerial_color_mix" default="0.0">
+			How far the aerial perspective haze is pulled towards [member atmosphere_aerial_color]: [code]0.0[/code] keeps the atmosphere's own color, [code]1.0[/code] uses the given hue entirely.
+		</member>
 		<member name="atmosphere_aerial_distance_scale" type="float" setter="set_atmosphere_aerial_distance_scale" getter="get_atmosphere_aerial_distance_scale" default="1.0">
 			How much atmosphere a meter of the world stands for in aerial perspective. At [code]1.0[/code] the haze covers 32 km of view distance, as on Earth. Raise it for a more hazy, more distant-looking world: at [code]8.0[/code] a ray gets the haze of 8 km of air per kilometer of distance, and the volume reaches 4 km. Haze beyond the volume stays at its last value.
 		</member>
 		<member name="atmosphere_aerial_perspective" type="float" setter="set_atmosphere_aerial_perspective" getter="get_atmosphere_aerial_perspective" default="1.0">
 			How much of the aerial perspective (the distance haze on everything the scene draws, from the same model as the sky) is applied. [code]0.0[/code] leaves the sky and the sun but draws no haze, and also skips the haze volume's cost.
+		</member>
+		<member name="atmosphere_affects_sky" type="bool" setter="set_atmosphere_affects_sky" getter="is_atmosphere_affecting_sky" default="true">
+			If [code]true[/code], the sky is seen through the atmosphere: the [Sky] material's output is dimmed by the air in front of it, the atmosphere's scattered light and the sun's disc are added, and the radiance map used for ambient light and reflections follows. This is what the built-in sky materials want. If [code]false[/code], the sky (and its radiance map) is drawn exactly as the [Sky] material draws it, for art-directed [code]shader_type sky[/code] skies; the aerial perspective haze on geometry and the sun's color through the air still apply. Pair with [member atmosphere_aerial_color] to match the haze to the sky's horizon.
 		</member>
 		<member name="atmosphere_enabled" type="bool" setter="set_atmosphere_enabled" getter="is_atmosphere_enabled" default="false">
 			If [code]true[/code], a physically based atmosphere (Hillaire, 2020) drives the sky, the colour of the sun reaching the scene, and distance haze (aerial perspective) on opaque and transparent surfaces, all from one model, so changing the sun's angle changes all three together. Needs [member background_mode] set to [constant BG_SKY] with a [Sky] to draw the sky; the sky's material, if any, is treated as what lies beyond the atmosphere (a stars shader, say), and an empty [Sky] shows black space. The sun is the brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only; without one the sky is dark.

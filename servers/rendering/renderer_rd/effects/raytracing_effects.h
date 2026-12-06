@@ -111,6 +111,7 @@ private:
 		DENOISE_MODE_ATROUS_R8,
 		DENOISE_MODE_COPY,
 		DENOISE_MODE_COPY_R8,
+		DENOISE_MODE_MIX_RAW,
 		DENOISE_MODE_MAX,
 	};
 
@@ -216,7 +217,9 @@ private:
 	struct CopyPushConstant {
 		int32_t rect_offset[2];
 		float firefly;
-		float pad;
+		float rough_low; // Only DENOISE_MODE_MIX_RAW reads these two.
+		float rough_high;
+		float pad[3];
 	};
 
 	RtGuidesShaderRD guides_shader;
@@ -299,6 +302,9 @@ public:
 	// Hand-off to an external denoiser (DLSS Ray Reconstruction): copies the noisy texture of p_layer into p_target as it is,
 	// where denoise() would have filtered it, so the scene is lit with the raw signal. The tracing must not be interleaved.
 	void passthrough(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, RID p_target, bool p_target_is_r8, const Rect2i &p_rect = Rect2i(), float p_firefly = 0.0);
+	// Blends the noisy signal back into a target the denoiser already wrote, by roughness: the noisy one below p_rough_low, the
+	// denoised one from p_rough_high up. For Ray Reconstruction (see the reflections' notes in TASKS.md 2.70).
+	void mix_noisy_by_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, RID p_target, float p_rough_low, float p_rough_high, float p_firefly);
 
 	// Writes the normal and roughness guide an external denoiser reads into p_output (RGBA16F at the render size): world
 	// space normals in xyz, linear roughness in w, 0 on sky. Needs begin_frame() for the camera.

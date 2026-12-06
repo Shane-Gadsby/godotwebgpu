@@ -2432,6 +2432,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_virtual_geometry", "mesh", "surface", "data"), &RenderingServer::mesh_surface_set_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_virtual_geometry", "mesh", "surface"), &RenderingServer::mesh_surface_get_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("is_virtual_geometry_supported"), &RenderingServer::is_virtual_geometry_supported);
+	ClassDB::bind_method(D_METHOD("is_gpu_driven_supported"), &RenderingServer::is_gpu_driven_supported);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_attribute_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_attribute_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_skin_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_skin_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_index_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_index_region);
@@ -2781,6 +2782,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("particles_set_explosiveness_ratio", "particles", "ratio"), &RenderingServer::particles_set_explosiveness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_randomness_ratio", "particles", "ratio"), &RenderingServer::particles_set_randomness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_interp_to_end", "particles", "factor"), &RenderingServer::particles_set_interp_to_end);
+	ClassDB::bind_method(D_METHOD("particles_set_emission_interpolation", "particles", "enabled"), &RenderingServer::particles_set_emission_interpolation);
+	ClassDB::bind_method(D_METHOD("particles_set_lights", "particles", "count", "range", "energy", "color"), &RenderingServer::particles_set_lights);
+	ClassDB::bind_method(D_METHOD("particle_lights_set_quality", "quality"), &RenderingServer::particle_lights_set_quality);
+	ClassDB::bind_method(D_METHOD("particle_lights_get_quality"), &RenderingServer::particle_lights_get_quality);
+	ClassDB::bind_method(D_METHOD("is_particle_lights_supported"), &RenderingServer::is_particle_lights_supported);
 	ClassDB::bind_method(D_METHOD("particles_set_emitter_velocity", "particles", "velocity"), &RenderingServer::particles_set_emitter_velocity);
 	ClassDB::bind_method(D_METHOD("particles_set_custom_aabb", "particles", "aabb"), &RenderingServer::particles_set_custom_aabb);
 	ClassDB::bind_method(D_METHOD("particles_set_speed_scale", "particles", "scale"), &RenderingServer::particles_set_speed_scale);
@@ -3022,6 +3028,7 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("viewport_get_render_info", "viewport", "type", "info"), &RenderingServer::viewport_get_render_info);
 	ClassDB::bind_method(D_METHOD("viewport_set_debug_draw", "viewport", "draw"), &RenderingServer::viewport_set_debug_draw);
+	ClassDB::bind_method(D_METHOD("viewport_set_gpu_driven", "viewport", "enabled", "quality"), &RenderingServer::viewport_set_gpu_driven);
 	ClassDB::bind_method(D_METHOD("viewport_set_virtual_geometry", "viewport", "enabled", "error_threshold", "shadow_error_threshold"), &RenderingServer::viewport_set_virtual_geometry, DEFVAL(1.0));
 
 	ClassDB::bind_method(D_METHOD("viewport_set_measure_render_time", "viewport", "enable"), &RenderingServer::viewport_set_measure_render_time);
@@ -3133,6 +3140,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_ULTRA);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_MEDIUM);
@@ -3247,6 +3259,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_light_shafts_quality", "quality"), &RenderingServer::environment_set_light_shafts_quality);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere", "env", "enable", "planet_radius", "atmosphere_height", "ground_altitude", "ground_albedo", "intensity", "sun_disc_intensity"), &RenderingServer::environment_set_atmosphere);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
 	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
@@ -3341,6 +3354,12 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
@@ -3828,6 +3847,9 @@ void RenderingServer::_bind_methods() {
 	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_REFLECTION_PROBES);
 	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_FSR2);
 	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_MOTION_BLUR);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_DLSS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_RAYTRACING);
 
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_KEEP);
@@ -4109,6 +4131,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/particle_lights/quality", PROPERTY_HINT_ENUM, "Off,Low (16 lights),Medium (48 lights),High (96 lights),Ultra (192 lights)"), 3);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.
 	GLOBAL_DEF_BASIC("rendering/viewport/hdr_2d", false);
@@ -4124,6 +4147,9 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF("rendering/anti_aliasing/quality/use_debanding", false);
 
+	GLOBAL_DEF("rendering/gpu_driven/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/max_instances_per_draw", PROPERTY_HINT_RANGE, "1024,16777216,1,or_greater"), 262144);
 	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);

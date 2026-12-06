@@ -30,9 +30,9 @@
 
 #include "render_forward_clustered.h"
 
-#include "core/os/os.h"
-
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
+#include "servers/rendering/gpu_driven_profile.h"
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
@@ -544,6 +544,21 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 		}
 
+		// GPU-driven culling (TASKS.md 2.76): the cull chose which instances of this draw to draw.
+		int32_t gpu_driven_draw = -1;
+		if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_RR_GUIDE || p_pass_mode == PASS_MODE_SHADOW) {
+			if (p_params->gpu_driven) {
+				const uint32_t list_index = i + p_params->element_offset;
+				if (list_index < p_params->gpu_driven->draw_for_element.size()) {
+					gpu_driven_draw = p_params->gpu_driven->draw_for_element[list_index];
+				}
+			}
+		}
+
+		if (gpu_driven_draw >= 0 && p_pass_mode != PASS_MODE_SHADOW) {
+			mesh_surface = surf->surface; // The cull's commands carry this surface's index count, in the depth pass too.
+		}
+
 		if (!mesh_surface) {
 			continue;
 		}
@@ -577,6 +592,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		pipeline_key.primitive_type = surf->primitive;
 
 		RID xforms_uniform_set = surf->owner->transforms_uniform_set;
+		if (gpu_driven_draw >= 0 && p_params->gpu_driven->draws[gpu_driven_draw].transforms_set.is_valid()) {
+			xforms_uniform_set = p_params->gpu_driven->draws[gpu_driven_draw].transforms_set; // A MultiMesh's packed survivors.
+		}
 
 		SceneShaderForwardClustered::ShaderSpecialization pipeline_specialization = p_params->base_specialization;
 		pipeline_specialization.multimesh = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH);
@@ -810,6 +828,14 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					// The instance index is in the push constant here, so the commands' firstInstance is 0.
 					const RendererRD::VirtualGeometryRD::Draw &vg_draw = p_params->virtual_geometry->draws[virtual_geometry_draw];
 					RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, vg_draw.command_buffer, vg_draw.command_offset, vg_draw.count_buffer, vg_draw.count_offset, vg_draw.max_draw_count, RendererRD::VirtualGeometryRD::COMMAND_STRIDE);
+				} else if (gpu_driven_draw >= 0 && index_array_rd.is_valid()) {
+					// One command per surviving instance, its number in firstInstance (the shader adds it to the push constant's).
+					const RendererRD::GpuDrivenRD::Draw &gd_draw = p_params->gpu_driven->draws[gpu_driven_draw];
+					if (gd_draw.single) {
+						RD::get_singleton()->draw_list_draw_indirect(draw_list, true, gd_draw.command_buffer, gd_draw.command_offset, 1, 0);
+					} else {
+						RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, gd_draw.command_buffer, gd_draw.command_offset, gd_draw.count_buffer, gd_draw.count_offset, gd_draw.max_draw_count, RendererRD::GpuDrivenRD::COMMAND_STRIDE);
+					}
 				} else if (indirect) {
 					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 				} else {
@@ -887,6 +913,7 @@ void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_lis
 }
 
 void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region) {
+	GpuDrivenProfile::Scope record_scope((p_params->pass_mode == PASS_MODE_SHADOW || p_params->pass_mode == PASS_MODE_SHADOW_DP) ? GpuDrivenProfile::STAGE_SHADOW_RECORD : (p_params->pass_mode == PASS_MODE_COLOR ? GpuDrivenProfile::STAGE_COLOR_RECORD : GpuDrivenProfile::STAGE_DEPTH_RECORD));
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
 	p_params->framebuffer_format = fb_format;
 
@@ -947,6 +974,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 				scene_state.ubo.atmosphere_strength = atmosphere_data->aerial_strength;
 				for (int i = 0; i < 3; i++) {
 					scene_state.ubo.atmosphere_illumination[i] = atmosphere_data->sun_illumination[i] * atmosphere_data->intensity;
+				}
+				for (int i = 0; i < 4; i++) {
+					scene_state.ubo.atmosphere_aerial_color[i] = atmosphere_data->aerial_color[i];
 				}
 			}
 		}
@@ -1035,6 +1065,11 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
 
 	rl->element_info.resize(p_offset + element_total);
+	// GPU-driven culling wants each element's world bounds (TASKS.md 2.76).
+	const bool gpu_driven_bounds_wanted = gpu_driven_collect_bounds && (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION);
+	if (gpu_driven_bounds_wanted) {
+		gpu_driven_bounds[p_render_list].resize(p_offset + element_total);
+	}
 
 	// If p_offset == 0, grow_instance_buffer resets and increment the buffer.
 	// If this behavior ever changes, _render_shadow_begin may need to change.
@@ -1057,6 +1092,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		GeometryInstanceForwardClustered *inst = surface->owner;
 
 		SceneState::InstanceData instance_data;
+		if (gpu_driven_bounds_wanted) {
+			gpu_driven_bounds[p_render_list][i + p_offset] = inst->transformed_aabb;
+		}
 
 		if (likely(inst->store_transform_cache)) {
 			RendererRD::MaterialStorage::store_transform_transposed_3x4(inst->transform, instance_data.transform);
@@ -2024,6 +2062,14 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	p_render_data->directional_light_count = directional_light_count;
 
 	if (current_cluster_builder) {
+		if (particle_lights != nullptr && !p_render_data->reflection_probe.is_valid()) {
+			// Lights from particles take the cluster's last omni light slots: after every real light and decal.
+			float exposure_normalization = 1.0;
+			if (p_render_data->camera_attributes.is_valid()) {
+				exposure_normalization = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
+			}
+			particle_lights->add_to_cluster(current_cluster_builder, light_storage->get_omni_light_buffer(), light_storage->get_max_cluster_elements(), exposure_normalization, is_using_physical_light_units());
+		}
 		current_cluster_builder->bake_cluster();
 	}
 
@@ -2510,6 +2556,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// May have changed due to the above (light buffer enlarged, as an example).
 	_update_render_base_uniform_set();
 
+	const uint64_t fill_lists_begin = GpuDrivenProfile::now();
+	gpu_driven_collect_bounds = _gpu_driven_active(is_reflection_probe, is_multiview) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS;
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
 	if (geometry_first_sort) {
 		render_list[RENDER_LIST_OPAQUE].sort_by_key_geometry_first();
@@ -2524,6 +2572,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
+	GpuDrivenProfile::add_since(GpuDrivenProfile::STAGE_FILL_LISTS, fill_lists_begin);
 
 	virtual_geometry_result.draws.clear();
 	virtual_geometry_result.draw_for_element.clear();
@@ -2538,6 +2587,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			// The moving surfaces (what TAA, FSR 2 and DLSS need motion vectors of) go through the same cull.
 			_virtual_geometry_cull(p_render_data, rb, RENDER_LIST_MOTION, RendererRD::VirtualGeometryRD::CONTEXT_MOTION, virtual_geometry_motion_result, false);
 		}
+	}
+
+	gpu_driven_result.draws.clear();
+	gpu_driven_result.draw_for_element.clear();
+	gpu_driven_motion_result.draws.clear();
+	gpu_driven_motion_result.draw_for_element.clear();
+	if (gpu_driven_collect_bounds) {
+		_gpu_driven_cull(p_render_data, rb, RENDER_LIST_OPAQUE, RendererRD::GpuDrivenRD::CONTEXT_CAMERA, gpu_driven_result, true);
+		_gpu_driven_cull(p_render_data, rb, RENDER_LIST_MOTION, RendererRD::GpuDrivenRD::CONTEXT_MOTION, gpu_driven_motion_result, true);
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -2779,6 +2837,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || using_dof || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 		render_list_params.virtual_geometry = virtual_geometry_result.is_empty() ? nullptr : &virtual_geometry_result;
+		render_list_params.gpu_driven = gpu_driven_result.is_empty() ? nullptr : &gpu_driven_result;
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
 
 		RD::get_singleton()->draw_command_end_label();
@@ -2873,6 +2932,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RID opaque_framebuffer = using_motion_pass ? rb_data->get_color_pass_fb(opaque_color_pass_flags) : color_framebuffer;
 			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			render_list_params.virtual_geometry = virtual_geometry_result.is_empty() ? nullptr : &virtual_geometry_result;
+			render_list_params.gpu_driven = gpu_driven_result.is_empty() ? nullptr : &gpu_driven_result;
 			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH), c, 0.0f, 0u, p_render_data->render_region);
 		}
 
@@ -2900,6 +2960,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			render_list_params.virtual_geometry = virtual_geometry_motion_result.is_empty() ? nullptr : &virtual_geometry_motion_result;
+			render_list_params.gpu_driven = gpu_driven_motion_result.is_empty() ? nullptr : &gpu_driven_motion_result;
 			_render_list_with_draw_list(&render_list_params, color_framebuffer);
 
 			RD::get_singleton()->draw_command_end_label();
@@ -3579,6 +3640,7 @@ void RenderForwardClustered::_render_shadow_begin() {
 	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
 	// because _fill_instance_data will do that if it detects p_offset == 0u.
 
+	_gpu_driven_clear_shadow();
 	virtual_geometry_shadow_views.clear();
 	virtual_geometry_shadow_instances.clear();
 	virtual_geometry_shadow_result.draws.clear();
@@ -3625,6 +3687,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 
 	PassMode pass_mode = p_use_dp ? PASS_MODE_SHADOW_DP : PASS_MODE_SHADOW;
 
+	GPU_DRIVEN_STAGE(STAGE_SHADOW_LISTS);
 	uint32_t render_list_from = render_list[RENDER_LIST_SECONDARY].elements.size();
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode, false, false, false, true);
 	uint32_t render_list_size = render_list[RENDER_LIST_SECONDARY].elements.size() - render_list_from;
@@ -3635,6 +3698,10 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	// paraboloid map: its projection is not the frustum the cull tests against.
 	if (virtual_geometry != nullptr && virtual_geometry->is_enabled() && !p_use_dp) {
 		_virtual_geometry_add_shadow_view(p_projection, p_transform, viewport_size, render_list_from, render_list_size, p_render_info);
+	}
+	// MultiMesh casters are culled against this light's frustum (also not into a dual paraboloid map).
+	if (gpu_driven != nullptr && gpu_driven->is_enabled() && !use_first_instance && !p_use_dp) {
+		_gpu_driven_add_shadow_view(p_projection, p_transform, render_list_from, render_list_size);
 	}
 
 	{
@@ -3674,6 +3741,7 @@ void RenderForwardClustered::_render_shadow_process() {
 	}
 
 	_virtual_geometry_shadow_cull();
+	_gpu_driven_shadow_cull();
 
 	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
 
@@ -3691,6 +3759,7 @@ void RenderForwardClustered::_render_shadow_end() {
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
 		render_list_parameters.virtual_geometry = virtual_geometry_shadow_result.is_empty() ? nullptr : &virtual_geometry_shadow_result;
+		render_list_parameters.gpu_driven = gpu_driven_shadow_result.is_empty() ? nullptr : &gpu_driven_shadow_result;
 		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
 	}
 
@@ -5984,12 +6053,29 @@ void RenderForwardClustered::precompile_pipelines(BitField<RSE::PipelineFeature>
 		return;
 	}
 
+	// The native-only features act only where the GPU can run them: a flag for one the device lacks is ignored, so a game
+	// can name everything its options menu offers without compiling variants nothing will draw.
+	const bool dlss = p_features.has_flag(RSE::PIPELINE_FEATURE_DLSS) && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS);
+	bool dlss_rr = p_features.has_flag(RSE::PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION) && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && raytracing_is_supported();
+#ifdef DLSS_ENABLED
+	dlss_rr = dlss_rr && DLSSVulkan::is_ray_reconstruction_available();
+#else
+	dlss_rr = false;
+#endif
+	const bool raytracing = (p_features.has_flag(RSE::PIPELINE_FEATURE_RAYTRACING) || dlss_rr) && raytracing_is_supported();
+	const bool motion_vectors = p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS) || dlss || dlss_rr;
+
 	// The same flags the renderer sets when it first finds a feature in use, set before anything draws with it.
-	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS)) {
+	if (motion_vectors) {
 		global_pipeline_data_required.use_motion_vectors = true;
 	}
-	if (p_features.has_flag(RSE::PIPELINE_FEATURE_NORMAL_ROUGHNESS)) {
+	if (p_features.has_flag(RSE::PIPELINE_FEATURE_NORMAL_ROUGHNESS) || dlss_rr) {
 		global_pipeline_data_required.use_normal_and_roughness = true;
+	}
+	if (dlss_rr) {
+		// The depth pass that writes Ray Reconstruction's guides is a shader group of its own, compiled when it is enabled.
+		scene_shader.enable_raytracing_guides_shader_group();
+		global_pipeline_data_required.use_rr_guide = true;
 	}
 	if (p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR)) {
 		global_pipeline_data_required.use_separate_specular = true;
@@ -6008,13 +6094,17 @@ void RenderForwardClustered::precompile_pipelines(BitField<RSE::PipelineFeature>
 	}
 
 	// These variants live in the advanced shader group, which compiles when it is enabled and not before.
-	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_VECTORS) || p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR) || p_features.has_flag(RSE::PIPELINE_FEATURE_LIGHTMAPS) || p_features.has_flag(RSE::PIPELINE_FEATURE_VOXELGI)) {
+	if (motion_vectors || p_features.has_flag(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR) || p_features.has_flag(RSE::PIPELINE_FEATURE_LIGHTMAPS) || p_features.has_flag(RSE::PIPELINE_FEATURE_VOXELGI)) {
 		scene_shader.enable_advanced_shader_group();
 	}
 
 	// The effects create their pipelines in their constructors or with their first context, on the calling thread; do it here, where a loading screen hides it.
 	if (p_features.has_flag(RSE::PIPELINE_FEATURE_MOTION_BLUR) && camera_motion_blur == nullptr) {
 		camera_motion_blur = memnew(RendererRD::CameraMotionBlur);
+	}
+	if (raytracing) {
+		// One constructor makes every ray tracing pipeline (the four effects, the denoiser and Ray Reconstruction's guide pass).
+		_raytracing_ensure_created();
 	}
 	if (p_features.has_flag(RSE::PIPELINE_FEATURE_FSR2) && fsr2_effect != nullptr) {
 		RendererRD::FSR2Context *context = fsr2_effect->create_context(Size2i(64, 64), Size2i(128, 128));
@@ -6100,11 +6190,17 @@ RenderForwardClustered::RenderForwardClustered() {
 	// Virtualized geometry needs indirect draws whose count the GPU wrote.
 	if (RD::get_singleton()->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
 		virtual_geometry = memnew(RendererRD::VirtualGeometryRD);
+		gpu_driven = memnew(RendererRD::GpuDrivenRD);
 	}
 
 	// The physically based atmosphere: native devices only, never a web build.
 	if (RendererRD::Atmosphere::device_supported()) {
 		atmosphere = memnew(RendererRD::Atmosphere);
+	}
+
+	// Lights from GPUParticles3D: native devices only too.
+	if (RendererRD::ParticleLightsRD::device_supported()) {
+		particle_lights = memnew(RendererRD::ParticleLightsRD);
 	}
 
 	/* SCENE SHADER */
@@ -6285,9 +6381,17 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (gpu_driven != nullptr) {
+		memdelete(gpu_driven);
+		gpu_driven = nullptr;
+	}
 	if (atmosphere != nullptr) {
 		memdelete(atmosphere);
 		atmosphere = nullptr;
+	}
+	if (particle_lights != nullptr) {
+		memdelete(particle_lights);
+		particle_lights = nullptr;
 	}
 	if (virtual_geometry != nullptr) {
 		memdelete(virtual_geometry);

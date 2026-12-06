@@ -1706,6 +1706,16 @@
 				Sets the planet and the overall look of the physically based atmosphere of the environment. This is what [member Environment.atmosphere_enabled], [member Environment.atmosphere_planet_radius], [member Environment.atmosphere_height], [member Environment.atmosphere_ground_altitude], [member Environment.atmosphere_ground_albedo], [member Environment.atmosphere_intensity] and [member Environment.atmosphere_sun_disc_intensity] call. Radius, height and altitude are in meters.
 			</description>
 		</method>
+		<method name="environment_set_atmosphere_look">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="affects_sky" type="bool" />
+			<param index="2" name="aerial_color" type="Color" />
+			<param index="3" name="aerial_color_mix" type="float" />
+			<description>
+				Sets whether the atmosphere draws over the sky, and an art-directed hue for its aerial perspective haze. See [member Environment.atmosphere_affects_sky], [member Environment.atmosphere_aerial_color] and [member Environment.atmosphere_aerial_color_mix].
+			</description>
+		</method>
 		<method name="environment_set_atmosphere_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
@@ -2694,10 +2704,22 @@
 				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2.
 			</description>
 		</method>
+		<method name="is_gpu_driven_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can cull on the GPU (see [member Viewport.gpu_driven_enabled]): the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], turning the option on does nothing.
+			</description>
+		</method>
 		<method name="is_on_render_thread">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
+			</description>
+		</method>
+		<method name="is_particle_lights_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [GPUParticles3D] can make lights ([member GPUParticles3D.particle_lights_enabled]): the Forward+ renderer on a native desktop driver. Use it to hide the option from a graphics menu where it would do nothing. [code]false[/code] on Mobile, Compatibility and the web.
 			</description>
 		</method>
 		<method name="is_pipeline_precompile_supported" qualifiers="const">
@@ -3676,6 +3698,19 @@
 				[b]Note:[/b] The equivalent node is [OmniLight3D].
 			</description>
 		</method>
+		<method name="particle_lights_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.ParticleLightsQuality" />
+			<description>
+				Returns the particle lights quality set by [method particle_lights_set_quality].
+			</description>
+		</method>
+		<method name="particle_lights_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.ParticleLightsQuality" />
+			<description>
+				Sets how many lights the [GPUParticles3D] nodes with [member GPUParticles3D.particle_lights_enabled] may make in a frame, all together, and how far from the camera an emitter may be and still make them. [constant PARTICLE_LIGHTS_QUALITY_OFF] turns them off without touching the nodes. Cheap to change at run time. See [member ProjectSettings.rendering/lights_and_shadows/particle_lights/quality].
+			</description>
+		</method>
 		<method name="particles_collision_create">
 			<return type="RID" />
 			<description>
@@ -3894,6 +3929,14 @@
 				Sets the number of draw passes to use. Equivalent to [member GPUParticles3D.draw_passes].
 			</description>
 		</method>
+		<method name="particles_set_emission_interpolation">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				Sets whether a particle born part way through a step starts where the emitter was at that moment. Equivalent to [member GPUParticles3D.interpolate_emission].
+			</description>
+		</method>
 		<method name="particles_set_emission_transform">
 			<return type="void" />
 			<param index="0" name="particles" type="RID" />
@@ -3964,6 +4007,17 @@
 			<param index="1" name="lifetime" type="float" />
 			<description>
 				Sets the lifetime of each particle in the system. Equivalent to [member GPUParticles3D.lifetime].
+			</description>
+		</method>
+		<method name="particles_set_lights">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="count" type="int" />
+			<param index="2" name="range" type="float" />
+			<param index="3" name="energy" type="float" />
+			<param index="4" name="color" type="Color" />
+			<description>
+				Sets how many lights the particles make ([param count], 0 for none), their range in metres, their energy and their colour. Equivalent to the [code]particle_lights_*[/code] properties of [GPUParticles3D].
 			</description>
 		</method>
 		<method name="particles_set_mode">
@@ -4087,6 +4141,7 @@
 				The Forward+ renderer only finds out that a feature is in use (temporal anti-aliasing, screen-space reflections, SDFGI...) when it first renders with it. At that moment every material needs pipelines it has not compiled, and the frame waits for them: the first time on a machine this takes seconds (the driver's compile), later runs find them in the pipeline cache and it takes milliseconds. Calling this early, while a loading screen shows or when the player opens the graphics menu, moves that cost out of gameplay.
 				Wait for it with [method get_rendering_info] and [constant RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING], which counts compilations still running and reaches [code]0[/code] when it is done. Pipelines already compiled are kept; calling this again with the same features does nothing. With the render thread (project setting [member ProjectSettings.rendering/driver/threads/thread_model] set to [code]Multi-Threaded[/code]) the call is queued, so check the count a frame later.
 				[b]Note:[/b] Costs shader compile time and memory for every feature you name, so name only what the game can turn on. Use [method is_pipeline_precompile_supported] to find out whether it does anything.
+				Features that only some GPUs can run ([constant PIPELINE_FEATURE_DLSS], [constant PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION], [constant PIPELINE_FEATURE_RAYTRACING]) are ignored, without a message, where the GPU lacks them, so a graphics menu can name every option it offers.
 			</description>
 		</method>
 		<method name="reflection_probe_create">
@@ -5135,6 +5190,15 @@
 			<param index="1" name="transform" type="Transform2D" />
 			<description>
 				Sets the viewport's global transformation matrix.
+			</description>
+		</method>
+		<method name="viewport_set_gpu_driven">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="quality" type="int" enum="RenderingServer.ViewportGPUDrivenQuality" />
+			<description>
+				Equivalent to setting [member Viewport.gpu_driven_enabled] and [member Viewport.gpu_driven_quality].
 			</description>
 		</method>
 		<method name="viewport_set_measure_render_time">
@@ -6575,6 +6639,18 @@
 		<constant name="VIEWPORT_RAYTRACING_QUALITY_MAX" value="5" enum="ViewportRaytracingQuality">
 			Represents the size of the [enum ViewportRaytracingQuality] enum.
 		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM" value="0" enum="ViewportGPUDrivenQuality">
+			Cull against the view frustum only.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION" value="1" enum="ViewportGPUDrivenQuality">
+			Also cull what was hidden behind other geometry in the previous frame's depth.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING" value="2" enum="ViewportGPUDrivenQuality">
+			Also cull instances that would cover less than about three quarters of a pixel.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_MAX" value="3" enum="ViewportGPUDrivenQuality">
+			Represents the size of the [enum ViewportGPUDrivenQuality] enum.
+		</constant>
 		<constant name="VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW" value="0" enum="ViewportOcclusionCullingBuildQuality">
 			Low occlusion culling BVH build quality (as defined by Embree). Results in the lowest CPU usage, but least effective culling.
 		</constant>
@@ -6932,6 +7008,21 @@
 		</constant>
 		<constant name="ENV_LIGHT_SHAFTS_QUALITY_HIGH" value="2" enum="EnvironmentLightShaftsQuality">
 			64 samples per light shaft.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_OFF" value="0" enum="ParticleLightsQuality">
+			Particles make no lights.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_LOW" value="1" enum="ParticleLightsQuality">
+			At most 16 lights a frame, from emitters up to 60 m from the camera.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_MEDIUM" value="2" enum="ParticleLightsQuality">
+			At most 48 lights a frame, from emitters up to 150 m from the camera.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_HIGH" value="3" enum="ParticleLightsQuality">
+			At most 96 lights a frame, from emitters up to 300 m from the camera. The default.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_ULTRA" value="4" enum="ParticleLightsQuality">
+			At most 192 lights a frame, from emitters up to 600 m from the camera.
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_LOW" value="0" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 128 x 72 with 12 steps, aerial perspective volume of 32 x 32 x 16 with 1 step per slice.
@@ -7475,6 +7566,15 @@
 		</constant>
 		<constant name="PIPELINE_FEATURE_MOTION_BLUR" value="256" enum="PipelineFeature" is_bitfield="true">
 			The camera motion blur's compute passes ([member CameraAttributes.motion_blur_enabled]). Created during the [method precompile_pipelines] call itself, like [constant PIPELINE_FEATURE_FSR2].
+		</constant>
+		<constant name="PIPELINE_FEATURE_DLSS" value="512" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for NVIDIA DLSS Super Resolution ([constant VIEWPORT_SCALING_3D_MODE_DLSS]) and Frame Generation ([member Viewport.dlss_frame_generation]): the motion vector variants of every material, as [constant PIPELINE_FEATURE_MOTION_VECTORS], but only where [method is_dlss_supported] is [code]true[/code]. On any other GPU the flag is ignored, so a game can name it unconditionally. NVIDIA's own part (the DLSS feature, about 40 ms) is made the first frame that uses it and cannot be made ahead: it depends on the size of the viewport that uses it.
+		</constant>
+		<constant name="PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION" value="1024" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for NVIDIA DLSS Ray Reconstruction ([member Viewport.dlss_ray_reconstruction]): the depth pass variants that write its albedo guides, the normal and roughness and motion vector variants it builds on, and the ray tracing passes (see [constant PIPELINE_FEATURE_RAYTRACING]). Ignored where [method is_dlss_ray_reconstruction_supported] is [code]false[/code]. The variants are compiled on worker threads; the ray tracing passes are created during the [method precompile_pipelines] call itself.
+		</constant>
+		<constant name="PIPELINE_FEATURE_RAYTRACING" value="2048" enum="PipelineFeature" is_bitfield="true">
+			The hardware ray tracing passes ([method Viewport.set_raytracing_quality]): ray traced shadows, ambient occlusion, reflections and global illumination, and the denoiser they share. One flag covers all four, because the passes are made together: switching on the first one costs about 0.3 s (0.6 s when the shaders were never compiled on the machine) and the others cost nothing more. Created during the [method precompile_pipelines] call itself, on the calling thread, so call it from a loading screen. Ignored where [method is_raytracing_supported] is [code]false[/code].
 		</constant>
 		<constant name="SPLASH_STRETCH_MODE_DISABLED" value="0" enum="SplashStretchMode">
 			No stretching is applied.

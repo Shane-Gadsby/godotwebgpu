@@ -39,11 +39,13 @@
 #endif
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_effects.h"
-#include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
+#include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
+#include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
+#include "servers/rendering/renderer_rd/particle_lights_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
@@ -278,6 +280,8 @@ private:
 		// Set on the opaque list's passes and on the shadow passes: what virtualized geometry decided to draw for its
 		// elements.
 		const RendererRD::VirtualGeometryRD::Result *virtual_geometry = nullptr;
+		// Set on the same passes: which instances of its draws the GPU-driven cull chose (TASKS.md 2.76).
+		const RendererRD::GpuDrivenRD::Result *gpu_driven = nullptr;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -375,6 +379,8 @@ private:
 
 			float atmosphere_illumination[3];
 			float atmosphere_pad;
+
+			float atmosphere_aerial_color[4];
 		};
 
 		struct PushConstantUbershader {
@@ -942,6 +948,8 @@ private:
 	} rt;
 
 	void _raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe);
+	// Makes the scene and the passes (every compute pipeline of them) if they do not exist yet.
+	void _raytracing_ensure_created();
 	void _raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces);
 	bool _raytracing_shadows_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
@@ -998,6 +1006,7 @@ public:
 
 	virtual bool raytracing_is_supported() const override;
 	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
+	virtual bool particle_lights_is_supported() const override { return particle_lights != nullptr; }
 	virtual bool raytracing_wants_scene(RID p_viewport) override;
 	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) override;
 
@@ -1039,6 +1048,7 @@ public:
 	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
 	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
 	RendererRD::Atmosphere *atmosphere = nullptr; // Native devices only.
+	RendererRD::ParticleLightsRD *particle_lights = nullptr; // Native devices only (TASKS.md 2.78).
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_motion_result; // The motion list's.
 	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.
@@ -1059,6 +1069,27 @@ public:
 	void _virtual_geometry_add_shadow_view(const Projection &p_projection, const Transform3D &p_transform, const Size2i &p_pixels, uint32_t p_from, uint32_t p_count, RenderingServerTypes::RenderInfo *p_render_info);
 	void _virtual_geometry_shadow_cull();
 	void _virtual_geometry_shadow_info(RenderingServerTypes::RenderInfo *p_render_info);
+	// GPU-driven culling (TASKS.md 2.76; render_forward_clustered_gpu_driven.cpp): null unless this device can run it.
+	RendererRD::GpuDrivenRD *gpu_driven = nullptr;
+	RendererRD::GpuDrivenRD::Result gpu_driven_result; // The opaque list's.
+	RendererRD::GpuDrivenRD::Result gpu_driven_motion_result; // The motion list's.
+	// The shadow maps of one batch: each pass adds its view and its MultiMesh casters, one cull serves them all.
+	RendererRD::GpuDrivenRD::Result gpu_driven_shadow_result;
+	LocalVector<RendererRD::GpuDrivenRD::View> gpu_driven_shadow_views;
+	LocalVector<RendererRD::GpuDrivenRD::MultiMeshDraw> gpu_driven_shadow_multimeshes;
+	bool _gpu_driven_active(bool p_is_reflection_probe, bool p_is_multiview) const;
+	// _fill_instance_data() keeps the world bounds of the camera's lists' elements while this is on (it has the
+	// instance in hand already), by list index.
+	bool gpu_driven_collect_bounds = false;
+	LocalVector<AABB> gpu_driven_bounds[RENDER_LIST_MAX];
+	bool _gpu_driven_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	bool _gpu_driven_multimesh_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	void _gpu_driven_fill_multimesh(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_lod, uint32_t p_list_index, uint32_t p_view_index, RendererRD::GpuDrivenRD::MultiMeshDraw &r_draw) const;
+	// Culls the instances of one render list's draws: runs of mesh instances and MultiMeshes.
+	void _gpu_driven_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::GpuDrivenRD::Context p_context, RendererRD::GpuDrivenRD::Result &r_result, bool p_use_occlusion);
+	void _gpu_driven_add_shadow_view(const Projection &p_projection, const Transform3D &p_transform, uint32_t p_from, uint32_t p_count);
+	void _gpu_driven_shadow_cull();
+	void _gpu_driven_clear_shadow();
 	// Order the opaque list by mesh before material (see RenderList::SortByKeyGeometryFirst); tied to API_TRAIT_BATCH_INSTANCE_DRAWS for now.
 	bool geometry_first_sort = false;
 

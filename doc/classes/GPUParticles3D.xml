@@ -129,6 +129,11 @@
 		<member name="interpolate" type="bool" setter="set_interpolate" getter="get_interpolate" default="true">
 			Enables particle interpolation, which makes the particle movement smoother when their [member fixed_fps] is lower than the screen refresh rate.
 		</member>
+		<member name="interpolate_emission" type="bool" setter="set_interpolate_emission" getter="get_interpolate_emission" default="false">
+			If [code]true[/code], a particle born part way through a step starts where the emitter was at that moment instead of where it is at the end of the step. Without it, an emitter that moves quickly (a craft at 200 m/s, stepped at 30 or 60 Hz) spawns every particle of a step at one point and places them a whole step ahead of where they should be, which draws the particles as clumps with gaps between them along the emitter's path. With it, they are spaced evenly.
+			The emitter's speed is the distance its [member Node3D.global_position] moved since the particles were last stepped, divided by the step's time, so it needs no code and works under physics interpolation. A move of more than 256 m in one step counts as a teleport and is not interpolated along. It needs [member fract_delta] (on by default), and does nothing with [member local_coords] on, where the particles move with the emitter anyway, or with a custom process shader that moves the particle's start itself.
+			Off by default, which is how particles always behaved.
+		</member>
 		<member name="lifetime" type="float" setter="set_lifetime" getter="get_lifetime" default="1.0">
 			The amount of time each particle will exist (in seconds). The effective emission rate is [code](amount * amount_ratio) / lifetime[/code] particles per second.
 		</member>
@@ -137,6 +142,23 @@
 		</member>
 		<member name="one_shot" type="bool" setter="set_one_shot" getter="get_one_shot" default="false">
 			If [code]true[/code], only the number of particles equal to [member amount] will be emitted.
+		</member>
+		<member name="particle_lights_color" type="Color" setter="set_particle_lights_color" getter="get_particle_lights_color" default="Color(1, 1, 1, 1)">
+			The colour of the lights, which is multiplied by the colour of the particle each one comes from. See [member particle_lights_enabled].
+		</member>
+		<member name="particle_lights_count" type="int" setter="set_particle_lights_count" getter="get_particle_lights_count" default="8">
+			How many lights this emitter asks for, from 1 to 256. Each light follows one particle: the particles are split into that many groups and the brightest live particle of each group carries the light. Fewer lights than particles is the point, so 8 to 32 is typical for sparks; more is only worth it for a large burst. The renderer grants lights nearest emitter first until the quality's total is used up, see [method RenderingServer.particle_lights_set_quality].
+		</member>
+		<member name="particle_lights_enabled" type="bool" setter="set_particle_lights_enabled" getter="is_particle_lights_enabled" default="false">
+			If [code]true[/code], the particles light the scene: sparks light the track, a boost lights the walls beside it. Each light is an omni light without shadows and without volumetric fog, made on the GPU from the particles themselves, so the CPU never reads the particles back and the number alive does not matter. A light's strength follows the alpha of its particle's colour, so a colour ramp that fades the particle out fades its light too, and a particle that is invisible gives no light.
+			Only the Forward+ renderer on a native desktop driver has particle lights. Where [method RenderingServer.is_particle_lights_supported] is [code]false[/code] (Mobile, Compatibility, the web) this does nothing. How many lights all the emitters in a frame may make is the [member ProjectSettings.rendering/lights_and_shadows/particle_lights/quality] setting, or [method RenderingServer.particle_lights_set_quality] at run time. Particle lights count towards the cluster's element limit ([member ProjectSettings.rendering/limits/cluster_builder/max_clustered_elements]) like any other light.
+			Off by default.
+		</member>
+		<member name="particle_lights_energy" type="float" setter="set_particle_lights_energy" getter="get_particle_lights_energy" default="4.0">
+			The energy of each light, as [member Light3D.light_energy], before the particle's own alpha scales it. See [member particle_lights_enabled].
+		</member>
+		<member name="particle_lights_range" type="float" setter="set_particle_lights_range" getter="get_particle_lights_range" default="3.0">
+			How far each light reaches, in metres, as [member OmniLight3D.omni_range]. Keep it small: every light is a clustered light that costs the pixels it covers, so a few metres is plenty for sparks. See [member particle_lights_enabled].
 		</member>
 		<member name="preprocess" type="float" setter="set_pre_process_time" getter="get_pre_process_time" default="0.0">
 			Amount of time to preprocess the particles before animation starts. Lets you start the animation some time after particles have started emitting.

@@ -424,6 +424,7 @@ public:
 	FUNC3(mesh_surface_set_virtual_geometry, RID, int, const Vector<uint8_t> &)
 	FUNC2RC(Vector<uint8_t>, mesh_surface_get_virtual_geometry, RID, int)
 	FUNC0RC(bool, is_virtual_geometry_supported)
+	FUNC0RC(bool, is_gpu_driven_supported)
 	FUNC4(mesh_surface_update_attribute_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_skin_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_index_region, RID, int, int, const Vector<uint8_t> &)
@@ -692,6 +693,10 @@ public:
 	FUNC2(particles_set_emission_transform, RID, const Transform3D &)
 	FUNC2(particles_set_emitter_velocity, RID, const Vector3 &)
 	FUNC2(particles_set_interp_to_end, RID, float)
+	FUNC2(particles_set_emission_interpolation, RID, bool)
+	FUNC5(particles_set_lights, RID, int, float, float, const Color &)
+	FUNC1(particle_lights_set_quality, RSE::ParticleLightsQuality)
+	FUNC0RC(RSE::ParticleLightsQuality, particle_lights_get_quality)
 
 	/* PARTICLES COLLISION */
 
@@ -862,6 +867,7 @@ public:
 	FUNC1(viewport_set_occlusion_culling_build_quality, RSE::ViewportOcclusionCullingBuildQuality)
 	FUNC2(viewport_set_mesh_lod_threshold, RID, float)
 	FUNC4(viewport_set_virtual_geometry, RID, bool, float, float)
+	FUNC3(viewport_set_gpu_driven, RID, bool, RSE::ViewportGPUDrivenQuality)
 
 	FUNC3R(int, viewport_get_render_info, RID, RSE::ViewportRenderInfoType, RSE::ViewportRenderInfo)
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
@@ -947,6 +953,7 @@ public:
 
 	FUNC8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
 	FUNC8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
+	FUNC4(environment_set_atmosphere_look, RID, bool, const Color &, float)
 	FUNC1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 
 	FUNC4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
@@ -1377,6 +1384,7 @@ public:
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
 	virtual bool is_atmosphere_supported() const override;
+	virtual bool is_particle_lights_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;
 

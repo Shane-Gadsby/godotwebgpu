@@ -23,6 +23,8 @@ global_shader_uniforms;
 
 #define MAX_ATTRACTORS 32
 
+#define FRAME_FLAG_INTERPOLATE_EMISSION uint(1)
+
 #define ATTRACTOR_TYPE_SPHERE 0
 #define ATTRACTOR_TYPE_BOX 1
 #define ATTRACTOR_TYPE_VECTOR_FIELD 2
@@ -79,6 +81,9 @@ struct FrameParams {
 	mat4 emission_transform;
 	vec3 emitter_velocity;
 	float interp_to_end;
+
+	vec3 emission_motion; // Emitter velocity over the last step, for interpolated emission.
+	uint flags;
 
 	Attractor attractors[MAX_ATTRACTORS];
 	Collider colliders[MAX_COLLIDERS];
@@ -446,6 +451,12 @@ void main() {
 
 	if (restart && particle_active) {
 #CODE : START
+		// Interpolated emission: START puts the particle at the emitter's position at the end of the step, but a
+		// particle born part way through was emitted local_delta seconds earlier, when the emitter was further back
+		// along its path (local_delta is the time since birth only with fractional delta).
+		if (FRAME.emitting && params.use_fractional_delta && !params.trail_pass && bool(FRAME.flags & FRAME_FLAG_INTERPOLATE_EMISSION)) {
+			PARTICLE.xform[3].xyz -= FRAME.emission_motion * local_delta;
+		}
 	}
 
 	if (particle_active) {

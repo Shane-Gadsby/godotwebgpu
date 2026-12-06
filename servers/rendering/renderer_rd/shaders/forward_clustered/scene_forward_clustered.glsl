@@ -1097,6 +1097,9 @@ vec4 atmosphere_aerial_process(vec2 screen_uv, float z) {
 	float fade = clamp(w * 2.0 * depth_slices, 0.0, 1.0);
 	float strength = implementation_data.atmosphere_strength;
 	aerial.rgb *= fade * strength * implementation_data.atmosphere_illumination;
+	// An art-directed hue (Environment.atmosphere_aerial_color), keeping the inscatter's own brightness.
+	vec4 tint = implementation_data.atmosphere_aerial_color;
+	aerial.rgb = mix(aerial.rgb, tint.rgb * dot(aerial.rgb, vec3(0.2126, 0.7152, 0.0722)), tint.a);
 	aerial.a = mix(1.0, aerial.a, fade * strength);
 	return aerial;
 }

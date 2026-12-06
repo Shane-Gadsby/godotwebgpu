@@ -219,10 +219,12 @@ public:
 
 	void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity);
 	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
+	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
 	void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality);
 	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
 	RendererEnvironmentStorage::Atmosphere environment_get_atmosphere(RID p_env) const;
 	virtual bool atmosphere_is_supported() const { return false; }
+	virtual bool particle_lights_is_supported() const { return false; }
 
 	virtual void environment_glow_set_use_bicubic_upscale(bool p_enable) = 0;
 
@@ -442,6 +444,7 @@ public:
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
 	virtual void set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {}
+	virtual void set_gpu_driven_settings(bool p_enabled, int p_quality) {}
 
 	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
 	virtual void gi_set_use_half_resolution(bool p_enable) = 0;

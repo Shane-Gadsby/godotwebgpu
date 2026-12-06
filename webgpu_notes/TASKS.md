@@ -3292,7 +3292,11 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
     `RaytracingEffects::passthrough()` copies it to the texture the scene shader reads in place of `denoise()` (colour
     signals get the same firefly clamp as before, so one stray bright ray does not become a detail the network keeps). Every
     pixel is traced every frame: the interleaved quality levels (a quarter of the pixels per frame, history carries the
-    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5).
+    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5). Reflections are the one
+    signal that does not go through `passthrough()` unchanged: they are denoised by our filter first, and
+    `RaytracingEffects::mix_noisy_by_roughness()` (`MODE_MIX_RAW` in `rt_denoise.glsl`) mixes the noisy trace back in only
+    where roughness is under 0.2 (all of it below 0.05), because a rough surface's hit-or-probe reflection biases the network
+    (trap 2.70-o). Shadows, ambient occlusion and global illumination still go straight through.
   - *Depth, motion vectors, jitter*: the ones Super Resolution already used. Jitter phases are at least 32 with it on (guide 3.6).
   - *Normals and roughness*: `rt_guides.glsl` turns the depth pass's best-fit view space normals into world space normals
     with the roughness in alpha (`NVSDK_NGX_DLSS_Roughness_Mode_Packed`), sky 0.
@@ -3316,11 +3320,21 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
   `rr-look-1` and onward). Reflections hold their detail and sharpness in motion where our filter smears them, and the
   speckles are gone; the hit distance guide made no difference I could see in the orbit video, so the matrix convention
   (view and clip, depth correction as the frame generation inputs) is passed on trust and not proven.
+- **Rough reflections darkened or brightened by Ray Reconstruction (board task 125, fixed 2026-12-07).** The racing game's
+  road under the craft at the start line came out up to a quarter darker with it on (97k pixels more than 12/255 darker in
+  the crop, mean 8.8/255, against 2.9k and 0.5 now); see trap 2.70-o. Shadows, ambient occlusion and global illumination
+  at medium measured the same as two runs with it off (within the 1 to 1.6/255 and 2.5 to 6k pixel noise of the race's
+  autopilot), so only reflections needed it.
 - **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
   motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
-  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default; no XR; Ray Reconstruction with VoxelGI
-  falls back to Super Resolution; the reflection and global illumination rays read last frame's colour, which is the
-  noisy lit image here (a short feedback loop the network copes with, not measured against a clean one).
+  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default (preset D, the first transformer model,
+  settled the road 3 times faster than the default model in the unfixed state, 5.0 against 1.7/255 over the first 100 frames,
+  and has not been looked at for anything else); no XR; Ray Reconstruction with VoxelGI falls back to Super Resolution;
+  the global illumination passthrough has the same hit-or-probe shape as reflections had and was not seen to bias (its
+  rays do not mix two sources the way a reflection ray and the probe do), but only the race scene was measured; the
+  reflection and global illumination rays read last frame's colour, which is the noisy lit image here (a short feedback
+  loop the network copes with; switching it off for reflections removed the whole bias in the race, but only because it
+  removes the reflections).
 
 **Frame Generation 2x (built 2026-12-06).** The engine renders a frame, NGX invents the one before it, and the Vulkan
 driver presents the invented frame at once and the real one half a real frame later. The SDK does not pace, so the work
@@ -3963,12 +3977,228 @@ call costs a few seconds of background compile once per machine and nothing afte
 
 **Limits of the numbers.** The machine ran at a load average near 25 (the other AAA workers' builds), and Xvfb presents
 at 8 to 12 fps, so absolute frame times and compile times are about double what an idle machine gives. Which pipelines were
-compiled in the foreground, and how many, do not depend on that. DLSS and hardware ray tracing are on other branches and
-were not measured; their pipelines go through `compute_pipeline_create()` on first use, so the log shows them with no
-changes, and a `PIPELINE_FEATURE_DLSS` / `_RAYTRACING` flag belongs next to the FSR 2 one when those branches merge.
+compiled in the foreground, and how many, do not depend on that. DLSS, ray tracing and virtual geometry were measured
+afterwards (board task 124, next section).
 **Not built:** a recorded playthrough replayed at load (a PSO precache file). The driver's cache already is that for a
 machine that has run the game once; replaying would only help the first run, which `precompile_pipelines()` already
 moves behind a loading screen without a file to gather, ship and keep in step with the shaders.
+
+**DLSS, hardware ray tracing and virtual geometry (board task 124, 2026-12-07).** Same harness, on the racing game with
+`--do=<seconds>:<expression>` added to the scratch copy's `race.gdb` (it runs `Expression` on the root viewport `vp` and logs
+a `TOGGLE` line, so `toggles_report.py` reads it): DLSS SR (`vp.set_scaling_3d_mode(6)`), frame generation, then each ray traced
+feature at medium (`vp.set_raytracing_quality(0..3, 2)`), then Ray Reconstruction, 12 s apart, from `aa=off` so no motion
+vector variant is compiled yet, SSR, SSAO, GI and fog off. `GODOT_PIPELINE_LOG` gained a fifth line kind, `setup`
+(`PipelineCompileLog::Scope`): first-use work that is not a pipeline (shader modules, NGX features, a constructor). It is
+listed beside the pipelines and not added to them, because it often encloses some. Machine as above (shared GPU, a frame is 80
+to 150 ms here), so read the foreground compile column, not the frame times. Before the flags, foreground cost per toggle:
+
+| toggle | pcold: foreground compile, worst frame | cold: foreground compile, worst frame |
+|---|---|---|
+| DLSS SR (no TAA before) | 3,387 ms (3 waits, largest 3,145), 4,402 ms | 2,489 ms (6 waits, largest 1,669), 9,047 ms |
+| DLSS frame generation | none, NGX feature 29 ms | none, NGX feature 26 ms |
+| ray tracing, first of the four on | 298 ms of pipelines (14 compute), inside a 321 ms constructor, frame 499 ms | 293 ms inside a 604 ms constructor (the shadows shader module alone 313 ms), 741 to 876 ms |
+| ray traced AO, reflections, GI after that | none | none |
+| DLSS Ray Reconstruction | 83 ms wait on 35 background compiles, NGX feature 49 ms, 332 ms | 172 ms, NGX 41 ms, 575 ms |
+| virtual geometry on (25 sphere instances, 65k triangles each) | none (the cull and depth pyramid pipelines are made at start-up, 22 and 10 ms), flat 19 to 21 ms frames | same |
+
+What that says. **Ray tracing is one cost, not four**: `RaytracingEffects` makes the shadows, ambient occlusion, reflections,
+global illumination, denoiser and guide pipelines in one constructor, on the first frame any of them is on; the other three
+features then cost nothing (the pipelines exist, only textures are made), so there is one flag, `PIPELINE_FEATURE_RAYTRACING`,
+not four. **Super Resolution costs what motion vectors cost**: its 2.5 to 3.4 s are the motion vector variants of every
+material (the same ones TAA needs; measured from TAA it is 0, which is why a baseline with TAA on hides it), plus a 38 to 48
+ms NGX feature. **Frame generation compiles nothing.** **Virtual geometry compiles nothing on enable**: it needs a draw count
+read from a buffer, so its constructor (at start-up) is the only place pipelines are made, and the debug view's pipeline is
+the one lazy one. **Ray Reconstruction** adds its own scene shader group (the depth pass with the albedo guides,
+`SHADER_GROUP_RAYTRACING_GUIDES`, compiled when enabled) and 35 pipelines per toggle.
+
+New flags (`PipelineFeature`): `PIPELINE_FEATURE_DLSS` = 512 (the motion vector variants, only where DLSS can run),
+`PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION` = 1024 (enables the guide shader group, compiles the guide, normal and roughness and
+motion vector variants, and makes the ray tracing passes; only where Ray Reconstruction can run) and `PIPELINE_FEATURE_RAYTRACING`
+= 2048 (the ray tracing constructor, in the call, on the calling thread: about 0.3 s, 0.6 s when the shaders were never compiled on the machine). A flag for a
+feature the GPU lacks is ignored without a message. There is no flag for frame generation or virtual geometry, because there
+is nothing to compile. The NGX features are not made ahead: a feature belongs to a viewport's render and display size and NGX
+makes it inside the first evaluate, with a command buffer, so a throwaway one would warm nothing a real one needs, for 30 to 50 ms.
+With `precompile_pipelines(DLSS | DLSS_RAY_RECONSTRUCTION | RAYTRACING)` (3584) at the start of the race scene, same toggles:
+
+| toggle | pcold before | pcold after | cold before | cold after |
+|---|---|---|---|---|
+| DLSS SR | 3,387 ms, frame 4,402 ms | 8.6 ms (a 2D blit), 153 ms | 2,489 ms, 9,047 ms | 8 ms, 150 ms |
+| ray tracing on | 298 ms in a 321 ms constructor, frame 499 ms | 0, 220 ms | 293 ms in 604 ms, 741 ms | 0, 401 ms (noisy) |
+| Ray Reconstruction | 83 ms, frame 332 ms | 0, 255 ms (the NGX feature is left) | 172 ms, 575 ms | 0, 571 ms |
+| frame generation, AO, reflections, GI | 0 | 0 | 0 | 0 |
+
+The cost moves to the call: the loading frame is 10.4 s with it against 8.4 s without (pcold), of which the ray tracing
+constructor is 0.39 s. The cold Ray Reconstruction frame did not improve although its compiles did: that frame also pays for
+NVIDIA's own first-run kernels and the run is noisy (another job shared the GPU), so treat that cell as unresolved.
+The device lost once, 20 s after Ray Reconstruction came on with frame generation also on, under Xvfb on the shared GPU
+(`VK_ERROR_DEVICE_LOST`); a second identical run did not repeat it, and it is not related to compiles.
+
+### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07` *(AAA gap 3; work task 111)*
+
+Godot builds its draw lists on the CPU: a cull walks the scene, every surviving instance becomes a list element, the lists are
+sorted, and the draws are recorded. That is the usual limit with thousands of objects. This section extends what virtual
+geometry (§2.72) does for clusters, GPU culling and indirect draws, to ordinary mesh instances and MultiMesh instances,
+in the camera's passes and the shadow passes. Native Vulkan Forward+ only; it is off by default, per viewport, and the
+CPU path is the fallback whenever it is off or the GPU cannot do it.
+
+**The gap, measured (2026-12-07, 4080 SUPER, 1920 x 1080).** A city of 8,100 `MeshInstance3D` (8 meshes from 24 to 9,000
+triangles, 8 materials, buildings 3 to 30 m tall on a 6 m grid with streets every seventh row) plus 50,000 tree
+instances in four `MultiMesh`es, a sun with four cascades casting shadows. Scratch project
+`webgpu_tests/gpu_driven` (arguments in `main.gd`). Times are the viewport's measured CPU time (cull included) and GPU time,
+the best of three runs' medians, normal path against `gpu_driven_enabled`:
+
+| Scene and view | CPU ms, normal | CPU ms, GPU driven | GPU ms, normal | GPU ms, GPU driven |
+|---|---|---|---|---|
+| 8,100 nodes + 50,000 tree instances, from a street, shadows | 6.4 | 7.4 | 6.5 | 2.3 |
+| the same, no shadows | 2.6 | 3.1 | 2.6 | 0.32 |
+| the same, from above (most of it in view) | 8.4 | 7.7 | 6.6 | 4.7 |
+| the same, flying down a street at 72 m/s | 3.6 | 2.7 | 5.3 | 2.1 |
+| the same from a street, every building its own material (5,362 draws) | 8.4 | 9.4 | 14.5 | 10.6 |
+| the 8,100 buildings as 64 MultiMeshes (125 draws), street | 0.58 | 0.86 | 4.0 | 1.55 |
+| the same, from above | 0.54 | 0.81 | 3.9 | 3.0 |
+| the same, flying | 0.57 | 0.85 | 3.8 | 1.55 |
+
+(The 10th percentile of 300 frames, best over three runs of each arm run in turn, because the 4080 was shared with other
+sessions and the machine's load average sat near 30: the medians of the same runs were up to three times higher for both
+arms, 15.3 against 11.2 ms of GPU in the street. Compare within a row. The CPU column is the viewport's measured render
+time, cull and recording included, not the frame.) The picture is identical to the normal path's pixel for pixel in the
+street, from above, and with the MultiMesh city (RMSE 0), and 0.4% RMSE flying down a street at 72 m/s (49 of 90 frames differ at all, on average 0.05% of the pixels, the worst frame
+2.4%), which is the occlusion test's one frame of lag (trap 2.76-a).
+
+
+Where the CPU goes in the normal path (stage timers behind `GODOT_GPU_DRIVEN_PROFILE=1`, ms a frame, street view with shadows):
+scene cull 1.4, building and sorting the camera's lists 2.8, building the four cascades' lists 2.6, recording every pass
+0.3 (275 draws: the engine already batches equal elements into one instanced draw). Give every building its own material
+(5,300 draws) and recording grows to 6.4, the lists stay about the same. So **the CPU cost is per instance, in the cull
+and the list building, and per draw in the recording; it is not in the GPU command stream**.
+
+**What it does not do, and why that is the honest result.** The GPU culling here chooses which instances of a draw
+reach the GPU; it does not take the per-instance work off the CPU, because the CPU still culls the scene, builds the
+elements and fills the instance data before the GPU can be asked anything. A `MeshInstance3D` scene therefore
+spends the same CPU with it on (the stage timers add 0.2 to 1 ms for gathering the bounds), and wins on the GPU: occluded
+instances are never shaded, and `MultiMesh` instances are culled one by one for the first time (the engine tests a whole
+`MultiMesh` by one AABB). The CPU gain is for scenes made of `MultiMesh`es: the 8,100 buildings as 64 `MultiMesh`es
+(one per mesh and material) cost 0.6 ms of CPU against 6.4 ms as nodes, with the GPU doing the per-instance work.
+Taking the per-instance CPU work away for plain nodes needs a GPU-resident scene (see "Next").
+
+**Upstream status** (looked up 2026-12-07 through the Gemini Neon research model; the numbers are its and unchecked
+by me beyond the engine's own source). Godot 4.4 added `RenderingDevice.draw_list_draw_indirect()` (PR 97247) and
+`multimesh_allocate_data(use_indirect)` with `multimesh_get_command_buffer_rd_rid()` (PR 99455), the building blocks for a
+user's own compute culling of a `MultiMesh`. There is no GPU frustum or HZB culling of `MeshInstance3D` or `MultiMesh`
+in 4.5 to 4.7, `MultiMesh` is tested as one AABB (proposal 10669 asks for per-instance culling), and the indirect
+draw with a GPU-written count is an open proposal (13652; this fork added `draw_list_draw_indexed_indirect_count` for §2.72).
+Virtualised geometry is proposal 2793, mesh shaders 6822, sub-pixel culling 4799, occlusion by proxy meshes 3914.
+Nothing here is upstream; the changes are in new files plus small edits to `render_forward_clustered.*`.
+
+**Design (as built).**
+- **What the CPU still does, and what moved.** The scene cull, the render lists and their sort are untouched, so every draw
+  keeps its material, its pipeline, its place in the batching order and its depth pre-pass. What the GPU now decides,
+  per instance, is whether the instance is drawn: a compute pass runs before the depth pre-pass and writes what to draw
+  into buffers the CPU never reads, and the draws read their instance counts from them (`RenderingDevice`'s multi draw
+  indirect with a count, §2.72, and a plain indirect draw). When it is off, or the GPU lacks the feature, nothing of
+  this runs and the lists draw as before.
+- **A run of mesh instances.** The renderer already draws a run of equal elements (same mesh, material and pipeline,
+  consecutive in the sorted list) as one instanced draw, element `i + k` reading instance data `base + k`. A thread per
+  element tests its world bounds (which `_fill_instance_data()` keeps while the feature is on, since it has the instance
+  in hand) against the camera's frustum, last frame's depth and a smallest size; a second pass turns every streak of
+  drawn neighbours into one indexed indirect command (`instanceCount` = the streak, `firstInstance` = its start, which
+  the scene shader adds to the push constant's base index). A run drawn whole is still one instanced draw; a run half
+  hidden is a few. The commands are one multi draw indirect with the count in a buffer (`draw_list_draw_indexed_indirect_count`).
+  Instance data is not moved: the scene's instance buffer is a persistent upload buffer the GPU should not write, and
+  streaks are what keep instancing without that.
+- **A MultiMesh.** One thread per instance, working the world bounds out from the transform in the MultiMesh's own
+  buffer (owner transform times instance transform, the mesh surface's AABB). Survivors are packed to the front of a
+  buffer of their own (colour, custom data and the previous frame's copy of an interpolated MultiMesh included), the draw's
+  `instanceCount` is the survivor count (an atomic on the draw's command), and the element binds a uniform set over the packed
+  buffer in place of the MultiMesh's (`transforms_uniform_set` is per element, so nothing in the scene shader changes). One
+  instanced draw however many survive. A shader that reads `INSTANCE_ID` keeps its MultiMesh out of this (packing renumbers
+  the instances; `ShaderData::uses_instance_id`), as do 2D transforms, indirect MultiMeshes, particles and fewer than 16
+  instances; `rendering/gpu_driven/max_instances_per_draw` (default 262,144) caps the packed copy (a buffer the size of
+  the MultiMesh per draw per view).
+- **Passes.** The opaque list's depth pre-pass and colour pass share one cull; the motion list (what FSR 2 and DLSS draw
+  moving surfaces in) has its own; every shadow pass of a batch of lights (cascades, spot lights, cube faces) goes
+  through one `_gpu_driven_shadow_cull()` like virtual geometry's. The depth pre-pass of a GPU-driven draw uses the
+  surface's full vertex buffers, not the shadow variant's position-only ones (the commands carry one index count), as
+  virtual geometry's draws do. Shadow passes cull `MultiMesh` casters against the light's frustum (a directional light's
+  near plane dropped, so casters between it and the map stay) and nothing else; **mesh instance casters in a shadow
+  pass are not culled by the GPU**, because the CPU's per-light frustum cull is already exact for them and an occlusion
+  test against the camera's depth would be wrong for a shadow caster.
+- **Quality.** `Viewport.gpu_driven_quality`: `GPU_DRIVEN_QUALITY_FRUSTUM` (the camera's frustum, and the frustum of each
+  shadow map for a MultiMesh), `GPU_DRIVEN_QUALITY_OCCLUSION` (default; also a depth pyramid of the previous frame,
+  built once per frame by `VirtualGeometryRD::build_depth_pyramid()` and shared with virtual geometry), and
+  `GPU_DRIVEN_QUALITY_MAX_CULLING` (also nothing under about three quarters of a pixel). The occlusion test looks up
+  the box's screen rectangle, grown by how far its centre moved since last frame, in the pyramid's farthest depth.
+- **Off, unsupported, excluded.** Off by default. `RenderingServer.is_gpu_driven_supported()` is true where the device
+  reads a draw count from a buffer (`SUPPORTS_DRAW_INDIRECT_COUNT`: native Vulkan); the object and the shader exist
+  only then, and the shader carries `GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT`, so a web export never bakes or
+  converts it. It does not touch transparent or alpha-blended surfaces, skinned and blend-shaped meshes, particles,
+  virtualised geometry (its own cull), emulated point size, reflection probes, XR, the firstInstance path of the web
+  drivers, or the debug views of virtual geometry; those draw as they always did.
+- **API.** `Viewport.gpu_driven_enabled`, `Viewport.gpu_driven_quality` (`Viewport.GPUDrivenQuality`),
+  `RenderingServer.viewport_set_gpu_driven()`, `RenderingServer.is_gpu_driven_supported()`
+  (`RenderingServer.ViewportGPUDrivenQuality`), project settings `rendering/gpu_driven/enabled`, `.../quality` and
+  `.../max_instances_per_draw`. Debug: `GODOT_GPU_DRIVEN_STATS=1` prints what the cull tested, removed and drew every
+  120 frames (read back asynchronously); `GODOT_GPU_DRIVEN_PROFILE=1` prints the CPU time of each stage
+  (`servers/rendering/gpu_driven_profile.h`).
+- **Where.** `servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.*`, `shaders/gpu_driven/gpu_driven_cull.glsl`
+  (three kernels), `forward_clustered/render_forward_clustered_gpu_driven.cpp`, and small edits in
+  `render_forward_clustered.*` (the draw loop, `_fill_instance_data()`, the shadow batch hooks), `mesh_storage.*`
+  (index count at a LOD, MultiMesh stride), `virtual_geometry_rd.*` (the shared pyramid), the viewport plumbing.
+
+**Status 2026-12-07 (phase 1, native Vulkan, RTX 4080 SUPER).** Built and working: the three kernels, both draw kinds,
+the camera passes (depth pre-pass, colour pass, the motion list) and the shadow passes (MultiMesh casters), the
+quality levels, the API, the class reference, a `dev_mode=yes` editor build (`werror`). `webgpu_tests/gpu_driven/run.sh`
+(a small city under Xvfb: frustum culling is pixel for pixel the normal frame, the depth pyramid changes nothing from
+the street or above, the cull really culls, the MultiMesh city matches, the shadow passes cull MultiMesh casters) passes.
+The look hand-off is `gpu-driven-look-1`. The GPU time falls wherever something is hidden (the street, a fly-through) or
+a MultiMesh sheds instances; with most of the scene in view (from above) it is the depth pyramid alone that wins, a
+quarter to a third. Costs: the CPU gathers bounds and sets the cull up, 0.2 to 0.6 ms in the stage timers for 6,000
+elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the three kernels, a stamp of `--gpu-profile`).
+
+**What is left (written down, not built).**
+- **Take the per-instance CPU work away for plain nodes.** The CPU cull and the list fill are 80% of the CPU in the
+  normal path and run for every instance whatever the GPU later decides. A GPU-resident scene would do: static
+  instances registered once into persistent buffers grouped by mesh and material (the renderer already hears of each
+  instance's transform and surface changes), culled on the GPU in cells, and drawn as a few elements per cell instead of
+  one per instance. It means skipping them in `RendererSceneCull`, which every other consumer of that list (probes,
+  voxel GI, SDFGI, lightmaps, the shadow caster lists) has to keep seeing, and a place for the per-instance fade, GI
+  and lightmap data the element fill computes each frame. Until then, 10,000+ identical-material props want to be
+  `MultiMesh`es, where the CPU cost is per MultiMesh.
+- **Two-phase occlusion.** Draw what was visible last frame, build the pyramid from that frame's own depth, test the rest
+  against it and draw what turns up. It removes the one frame of lag at speed (the racing game's 250 m/s) and needs a
+  second small depth pre-pass and a persistent per-instance visibility bit (a stable id for a plain node).
+- **Mesh instance casters in shadow passes** (a light's own pyramid, or a size test against the shadow map's texels) and
+  **transparent surfaces** are not culled by the GPU.
+- Ordinary-run streaks fragment when visibility is random inside a run (worst case a command per two elements);
+  sorting a run's elements spatially would keep them long. The rendering info's primitive counts are what the CPU counted.
+
+**Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
+
+- **Trap 2.76-a: occlusion against last frame's depth lags a frame at speed.** An instance that is just uncovered by the
+  camera moving past an occluder was hidden in last frame's depth, so it is culled and appears a frame late (the fly-through's
+  0.1% of pixels). Growing the looked-up rectangle by how far the instance's own centre moved helps little, since it is the
+  occluder's parallax that opens the gap, not the instance's. The fix is the two-phase test above, not a margin. The worst case
+  is a camera that passes through a wall: the wall filled last frame's depth, so the whole frame behind it is culled (my
+  first fly path went through buildings and lost 70% of the picture in two frames; the shipped one stays in the street).
+- **Trap 2.76-b: one indirect command per surviving instance is slower than the instanced draw it replaces.** The first
+  version wrote one command of one instance for every survivor (the instance number in `firstInstance`, which keeps
+  `INSTANCE_ID` stable). On the MultiMesh city from above the GPU went from 4.6 to 15.8 ms: 8,100 + 4 x 8,000 shadow draws at
+  about 0.25 us each. Streaks of neighbours for a run, and packing the survivors for a MultiMesh, brought it to 3.0.
+- **Trap 2.76-c: the scene's instance buffer cannot be compacted by the GPU.** It is a dynamic persistent upload buffer
+  (`BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT`, bound as `UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC`), written by the CPU through a
+  mapped pointer; packing survivors into it from a compute pass would fight that. Hence streaks for runs, and a separate
+  packed buffer plus a transform set swap for MultiMeshes.
+- **Trap 2.76-d: packing a MultiMesh renumbers its instances.** `INSTANCE_ID` is `gl_InstanceIndex`; a shader that reads it
+  (per-instance colour variation, say) would flicker as neighbours come and go. `ShaderData::uses_instance_id` keeps such a
+  MultiMesh out. The depth pre-pass of a GPU-driven draw also binds the full surface, not the shadow variant, because the
+  commands carry one index count.
+- **Trap 2.76-e: `perf` is not allowed here, and a shared GPU hides small wins.** `perf_event_paranoid` forbids it, so
+  `GODOT_GPU_DRIVEN_PROFILE=1` times the stages itself. With the load average near 30 and other sessions on the 4080, the
+  median of a run was often twice the clean figure for both arms; take the 10th percentile of many frames, run the arms
+  in turn, and wait for `nvidia-smi` to show the GPU quiet (`waitgpu.sh` in the scratch folder did).
+- **Trap 2.76-f: the three kernels share one source and one set of bindings.** A buffer a kernel does not touch might drop
+  out of its reflection, and a uniform set that still lists it could be refused; I did not test whether glslang does that,
+  and each kernel references every binding in a branch that never runs, as a precaution.
 
 ### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 4, board task 112, tag `aaa`)*
 
@@ -4067,6 +4297,14 @@ the target lacks that feature. The new GLSL is not in `wgsl_precompile.py`'s lis
   run to run whatever was on, and the game copy's single frames (5.8 to 40 ms) are under the same noise. Treat it as
   one filtered texel per pixel until a real frame can be timed with the GPU clocks locked.
 
+**Custom sky shaders (added 2026-12-07 for the racing game).** By default the sky pass treats a `shader_type sky`
+shader's output as what lies beyond the air (dimmed by transmittance, inscatter and a sun disc added), and the radiance
+map follows. `Environment.atmosphere_affects_sky = false` leaves the sky and its radiance map exactly as the shader draws
+them; only the geometry haze and the sun's colour through the air remain. The haze then fades towards the physical
+atmosphere's blue, not the art-directed horizon, so `atmosphere_aerial_color` + `atmosphere_aerial_color_mix` pull the
+inscatter's hue towards a colour while keeping its brightness (the colour is stored linear and scaled to luminance 1).
+RS: `environment_set_atmosphere_look(env, affects_sky, aerial_color, aerial_color_mix)`. Look: `atmos-look-customsky`.
+
 **Evidence.** Scratch scene (`/tmp/.../atmos/scene`, a 60 km plane and 140 towers from 300 m to 24 km) and a scratch copy of the
 racing game, at noon, golden hour and sunset with and without the atmosphere, plus a sun sweep video, as hand-offs
 `atmos-look-scratch` and `atmos-look-game`.
@@ -4093,6 +4331,157 @@ racing game, at noon, golden hour and sunset with and without the atmosphere, pl
 plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_cull.h`, `rendering_method.h`,
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
+
+### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 6, board task 114, tag `aaa`)*
+
+Boost exhaust, sparks on scrapes, water spray and crowds of effects around a craft doing 100 to 250 m/s. Native Vulkan
+Forward+ only; the web build keeps compiling and never sees the lights (the new compute shader is a plain RD shader
+that the WebGPU driver would only meet if the Forward+ renderer asked for it, and `is_particle_lights_supported()` is false there).
+
+**What the 4.8 tree already does, surveyed 2026-12-07** (`servers/rendering/renderer_rd/storage_rd/particles_storage.*`,
+`shaders/particles.glsl`, `scene/3d/gpu_particles_3d.cpp`, `scene/resources/particle_process_material.cpp`):
+
+- **Simulation.** One compute dispatch per emitter per step, 64 threads a group, `amount` up to 1,000,000. Steps run at
+  `fixed_fps` (default 30) with `interpolate` between them. Particle state is a mat4, velocity, flags, colour, custom
+  and up to six `USERDATA` vec4s. Custom `shader_type particles` code can run `start()` and `process()`.
+- **Collision.** `GPUParticlesCollision3D` sphere, box, SDF and heightfield, plus the 2D SDF, at most 32 at once, tested
+  as a point (plus `collision_base_size`) against the collider's *current* state. No swept test: a particle moving more
+  than a collider's thickness in one step tunnels (a 40 m/s spark at 30 fps moves 1.3 m a step). Attractors: sphere, box
+  and vector field, at most 32.
+- **Sub-emitters.** `GPUParticles3D.sub_emitter` plus `ParticleProcessMaterial.sub_emitter_mode` (constant, at end, at
+  collision, at start). The parent's shader calls `emit_subparticle()`, which appends to the *child's* GPU emission
+  buffer with an atomic counter, so events are already GPU side and the child's own `amount` is the cap (the buffer is
+  sized from it). One child per parent, and events past the child's free particles are dropped silently. The child must
+  have `emitting` off and is driven only by events.
+- **Trails.** `trail_enabled`, `trail_lifetime`, drawn with `RibbonTrailMesh` or `TubeTrailMesh`. Each particle keeps a
+  history of `trail_lifetime * fixed_fps` steps; a second dispatch (`trail_pass`) re-runs the whole process shader for
+  every history step of every particle, so the cost is `amount * trail_size` shader runs. The vertex shader
+  (`scene_forward_clustered.glsl`, `USE_PARTICLE_TRAILS`) blends two adjacent history transforms *linearly*.
+- **Emission.** `EMISSION_TRANSFORM` is the emitter's transform at the step's end. With `fractional_delta` a particle
+  born part way through a step is advanced by the time since its birth, but it starts from the emitter's *final*
+  position. An emitter moving at 250 m/s, stepped at 120 Hz, therefore spawns every particle of a step at one point and
+  places them 2 m ahead of where they should be (8 m at 30 fps), a comb pattern along the path. `inherit_emitter_velocity_ratio`
+  and `EMITTER_VELOCITY` exist, but nothing moves the *start* back along the path.
+- **Lights.** None. A particle is a mesh instance; nothing it draws lights anything else. `Light3D` nodes are CPU
+  objects sorted and uploaded by `LightStorage::update_light_buffers()`, then rasterised into the cluster grid by
+  `ClusterBuilderRD`, one draw per element.
+- **Authoring.** No graph editor; `ParticleProcessMaterial` and a text shader. Out of scope.
+
+**Upstream, searched with `gh search` on 2026-12-07.**
+
+| Gap | Upstream | Verdict |
+|---|---|---|
+| Lights from particles | godot-proposals #7606 "Implement particle-based lighting" (open since 2023-09, nine comments, no PR) | Nobody is building it. |
+| Child count independent of the parent | #5985 (open since 2022-12) | Already true in this tree: the child's `amount` is the pool. The proposal is about the editor workflow. |
+| Sub-emitter fixes | PR #111915 (`request_particles_process`), #118729 (AT_START after inactivity), both open; #100050 (AT_START) merged | Small fixes, independent of this work. |
+| Trails | PR #110139 "Local particle trails" (open), #7082 Trail3D (closed), #6151 Line3D (open) | Local-space trails, nothing about spline smoothing or fast emitters. |
+| Moving-emitter start position, swept collision | No proposal or PR found for either | Ours to do if they rank. |
+
+**Ranking for a 100 to 250 m/s racing game** (value to the game, then cost; "cost" is engineering plus GPU):
+
+1. **Particle lights.** Sparks on a scrape, a boost's glow on the track and the wall, a burning wreck: the single most
+   visible thing particles cannot do, and in a racer the lit track is the proof of speed. Cost: a compute pass and a
+   cluster-builder hook, a few microseconds a frame for tens of lights. **Build.**
+2. **Motion-interpolated emission.** At speed an unadjusted emitter leaves a comb of clumps behind it: exhaust looks
+   like dashes, a ribbon starts with a staircase. Cost: a four-line shader change and one FrameParams field, no extra
+   GPU work. **Build.**
+3. **Smooth trails.** The ribbon kinks where the path bends, because history points are one step (8 m at 250 m/s and
+   30 fps) apart and blended linearly. A Catmull-Rom blend in the vertex shader fixes the kink for free in simulation
+   cost; raising `fixed_fps` is the existing and 4x costlier workaround. Cost: a vertex shader change in the Forward+
+   scene shader (shared with other workers' edits). **Not built in phase 1, see "Left".**
+4. **Sub-emitter at scale.** Already GPU-driven; the cost is the child's pool and one atomic per event. Measured, and
+   the draw of the live children is the cost, not the events (below). **Left as it is.**
+5. **Swept collision for fast particles.** Sparks bouncing off a track that a craft's own speed carries them through.
+   Worth it, moderate cost (a ray test against the SDF/heightfield per step), touches the shared collision loop. Later.
+6. **A second sub-emitter per parent, event streams, simulation stages.** Value is real for crowds of effects but each
+   is a redesign of the emission buffer. Later.
+7. **Graph authoring.** Out of scope, as agreed.
+
+**Built 2026-12-07 (phase 1): the two top gaps.**
+
+*Particle lights.* `GPUParticles3D.particle_lights_enabled` makes some of an emitter's particles light the scene.
+`ParticleLightsRD` (`servers/rendering/renderer_rd/particle_lights_rd.{h,cpp}`, `shaders/particle_lights.glsl`) runs once
+a frame, after `LightStorage::update_light_buffers()` and before `ClusterBuilderRD::bake_cluster()`:
+
+- `ParticlesStorage::get_light_emitters()` lists the emitters with lights on that were stepped this or last frame
+  (an emitter nothing draws keeps a stale buffer), inside the quality's distance limit, nearest the camera first.
+- Each gets a slice of the quality's per-frame cap (`particle_lights_get_max_lights()`: 16, 48, 96, 192).
+  `ClusterBuilderRD::reserve_gpu_omni_lights()` takes the next omni light indices and the end of the element list for
+  them, so the cluster's lights stay in one list and the forward shaders need no change at all.
+- One compute thread a light. The emitter's particles are split into that many windows; the thread scans its window
+  (at most 192 particles, strided beyond that), takes the live particle with the largest alpha and writes the light's
+  `LightData` into the omni light buffer and the cluster builder's `RenderElementData` into its element buffer.
+  Colour is the emitter's colour times the particle's, energy is the emitter's times the particle's alpha, so a colour
+  ramp that fades a spark fades its light. A window with nothing alive writes an empty slot (zero energy, zero-sized
+  element, so rasterising it marks no cluster).
+- The CPU never learns how many particles are alive; no readback, no sync. `bake_cluster()` uploads only the CPU's
+  elements (`render_element_count - gpu_element_count`) and still draws all of them.
+- No shadows, no volumetric fog, no GI contribution (they are not in the fog or SDFGI light lists). They count against
+  `rendering/limits/cluster_builder/max_clustered_elements` like any light.
+- Native Forward+ only: `ParticleLightsRD::device_supported()` is the same test as the atmosphere's
+  (`SUPPORTS_TEXTURE_ARRAY_BINDINGS`, which WebGPU does not report), `RenderForwardClustered` creates it only there, and
+  the shader group carries `ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS` (`1 << 13`), left unmet by the shader baker
+  for a web target (`shader_baker_export_plugin.cpp`). Forward Mobile and Compatibility ignore the properties.
+
+*Motion-interpolated emission.* `GPUParticles3D.interpolate_emission`. `ParticlesStorage::_particles_process()` keeps the
+emitter's origin from the last step and passes the velocity over the step in `FrameParams::emission_motion`
+(`FLAG_INTERPOLATE_EMISSION` in the new `flags`); after the process material's `start()` code, `particles.glsl` moves a
+particle born part way through the step back along that path by `local_delta`, the time since its birth. It only applies
+with fractional delta, in world coordinates, not in a trail replay, and a move of more than 256 m in one step counts as
+a teleport. The shader change is plain GLSL, so the web template still converts it (checked through `wgsl_convert_cli`);
+the flag is never set there.
+
+**API (names as the game should call them).**
+
+- `GPUParticles3D`: `particle_lights_enabled` (bool, default false), `particle_lights_count` (1 to 256, default 8),
+  `particle_lights_range` (m, default 3), `particle_lights_energy` (default 4), `particle_lights_color` (default white);
+  `interpolate_emission` (bool, default false). Each has the usual `set_`/`get_`/`is_` pair.
+- `RenderingServer.is_particle_lights_supported()`, `particle_lights_set_quality(quality)`,
+  `particle_lights_get_quality()`, enum `RenderingServer.ParticleLightsQuality`
+  (`PARTICLE_LIGHTS_QUALITY_OFF`, `_LOW`, `_MEDIUM`, `_HIGH`, `_ULTRA`); low-level
+  `particles_set_lights(particles, count, range, energy, color)` and `particles_set_emission_interpolation(particles, enabled)`.
+- Project setting `rendering/lights_and_shadows/particle_lights/quality` (default 3, High).
+- Off, or unsupported, is exactly the old behaviour: no pass runs, no element is reserved.
+
+**Evidence (RTX 4080 SUPER, driver 620.73, native Vulkan Forward+, other sessions on the GPU).** Scratch project
+`vfx_test` (a craft at 60 m/s, a 4,000 m track, 2,000-particle spark emitter whose lights cover the floor near the camera,
+which is the dense worst case), `--gpu-profile`, 450 frames, the viewport's measured GPU time, 10th percentile of the
+frames of a run, best of 3 runs, arms interleaved so a clock change hits all of them:
+
+| 2560x1440, range 6 m | whole frame GPU | pass `Particle Lights` | cluster render + pack | opaque pass |
+|---|---|---|---|---|
+| lights off | 0.339 ms | none | none | 0.096 ms |
+| 16 lights | 0.472 ms | 0.021 ms | 0.010 ms | 0.182 ms |
+| 48 lights | 0.574 ms | 0.011 ms | 0.017 ms | 0.269 ms |
+| 96 lights | 0.689 ms | below 0.01 ms | 0.043 ms | 0.469 ms |
+
+So the lights themselves cost about 0.01 to 0.02 ms and the rest is the opaque pass shading pixels they cover, about
+3.5 microseconds a light at 1440p here. Range, not count, is what a game should budget: keep spark lights to a few
+metres. Trap for anyone repeating it: at a few hundred microseconds a frame the GPU's clocks decide the answer (the
+same arm read 0.14 to 0.40 ms in successive runs at 720p); use a high resolution and interleave.
+
+*Interpolated emission, measured the same way* (2560x1440, `emission` arm, 200 m/s, stepped at 30 Hz): off 0.249 ms a
+frame, on 0.245 ms, the simulation pass 0.036 against 0.040 ms, so no measurable cost. The still pair is the proof it
+works: with it off the trail is six clumps with 6.7 m gaps (200 m/s over one 30 Hz step), with it on one even line
+(`look-interpolated-emission` on the board, stills and 4 s clips).
+
+*Sub-emitters at scale, measured, nothing changed.* A 2,000-particle parent that bursts 8 or 32 children when each
+particle dies, into a child pool of 100,000 or 1,000,000 (a 64-triangle sphere each): the update pass is 0.85 ms and
+0.74 ms (it only runs the live particles), the draw is what costs: 2.3 ms and 12.9 ms in the transparent pass, 0.34 ms
+with no children. So the GPU-side event path is not the limit; the pool's size and what each particle draws are.
+A game wanting thousands of sub-sparks should draw them as quads or tiny billboards, not meshes.
+
+**Left, and why.**
+
+- *Smooth trails* (rank 3). The ribbon blend is linear between history points; a Catmull-Rom blend in the vertex
+  shader would round corners for free, but it means a per-instance flag in `scene_forward_clustered.glsl` and the
+  ribbon's bind-pose maths, in a file the other AAA workers are editing this week. At 250 m/s and 30 Hz the points are
+  8 m apart and a track's corners are gentle, so interpolated emission, which this phase did, removes the visible
+  artefact first. Next if a ribbon still looks polygonal on a real corner.
+- *Swept collision* (rank 5) and a second sub-emitter per parent (rank 6): not started.
+- Particle lights have no shadows and no fog scatter; a spark light inside volumetric fog will not scatter.
+- The shader bake key reference (`webgpu_tests/bake_key/reference.txt`) needs a refresh on the merged tree: this branch
+  changes `shader_rd.h`, which is a toolchain input, and the check needs a release editor plus a web template.
 
 ### 2.79 An ocean and water system on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07 (native Forward+)` *(AAA list item 5, board task 113, tag `aaa`)*
 
@@ -4248,6 +4637,14 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
    on the main thread. Also split the first frame (the whole scene load lands in it) from gameplay, or a cold run reads as
    "everything stutters"; and do not read a toggle's frame from the frame that follows it, since the script's wall clock and
    the log's differ by the load. Timestamp the toggles with `Time.get_ticks_usec()` and the log's `start_ticks_usec` header.
+2.75-b. **A pipeline for a shader group nobody enabled does not fail where you look.** `PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION`
+   set `use_rr_guide` and the surfaces' pipelines compiled, 16 of them logging "Pre-raster shader (vertex shader) is not provided
+   for pipeline creation" and nothing drawing: the depth pass with Ray Reconstruction's guides is `SHADER_GROUP_RAYTRACING_GUIDES`,
+   which the renderer enables in the frame that uses it. A flag that sets a `GlobalPipelineData` bit must also enable that
+   bit's shader group (`scene_shader.enable_*_shader_group()`), as the motion vector and separate specular ones do.
+2.75-c. **A toggle's cost depends on what the baseline already switched on.** DLSS Super Resolution measured from TAA cost 8
+   ms, from no anti-aliasing 2.5 to 3.4 s, because its motion vector variants are TAA's. Measure each toggle from the state a
+   player's lower setting leaves, and say which it was.
 
 1. **A software adapter is not this fork's renderer.** Under headless swiftshader every pixel-based
    assertion fails identically whatever the engine drew, because nothing presents to a capturable
@@ -5209,6 +5606,25 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   literals, or a `String`, fails with "cannot convert to Span<char>"; use an `if`.
 - **Trap 2.70-n: Ray Reconstruction wants independent samples in every pixel of every frame.** So the "trace a quarter of the pixels, let the history fill the rest"
   quality levels must be off with it. They are, in `render_forward_clustered_raytracing.cpp`.
+- **Trap 2.70-o: Ray Reconstruction biases a rough reflection that is hit-or-probe per pixel; it is not a guide, the firefly
+  clamp or the feedback.** The reflection signal is a ray's hit colour where a ray hits something the last frame showed and
+  the probe's smooth lobe where it does not (alpha 1 or 0 per pixel, composited in the scene shader). On a rough surface
+  those two alternate pixel to pixel, which is not noise around one value, and the network keeps the outliers: the racing
+  game's road lost up to a quarter of its brightness for the first 3 seconds (it creeps back over about 190 frames; with
+  SDFGI off, the game's ramping GI, there was no gap at all), and a scratch floor under a bright slab gained a smeared
+  blob and speckles (plane mean 41.7 against 39.5/255 with it off, rough 0.5; at 0.05 the gap was 0.1, at 0.15 0.4, at 0.25
+  1.1, at 0.5 3.3). What was ruled out, one change at a time on the race's 60 fps fixed-step movie (mean of off minus on over
+  frames 20 to 110, 5.0 is the bug, about 0 is fixed): specular albedo set to 0, 0.3 or 1 (4.7 to 5.3), diffuse albedo
+  0, 0.3 or 1, both guides as 16-bit float instead of 8-bit (4.5), no hit distance (4.8) or hit distance forced to a miss
+  (4.7), pre-exposure 0.25, 4 or 16 and the exposure scale (4.4 to 4.8), the firefly clamp off or the hit clamp 1, 4 or
+  16 (4.7), the bias-current-colour mask (4.9), 4 samples per pixel with closest hit (4.1 against 5.0 for 1), only the
+  noisy copy feeding the scene shader without the network (1.3 on the single 3 s shot, where the bug read 8.8, so the signal itself is fine). What worked: reflections
+  rays reading no last frame (the signal gone, -0.3); NGX preset D (1.7); and, the one kept, feeding the network our
+  denoiser's reflections (0.5; the other roughness ends agree to 0.03 in the scratch scene). **How to check it again:**
+  the scene shader only uses ray traced reflections when the environment has `ssr_enabled` on (they take SSR's place), so a
+  scratch scene without it traces nothing and shows no difference at all (the first scratch scene here did exactly that).
+  `--fixed-fps 60 --write-movie` makes the race deterministic; the autopilot at real speed is not (it ran 8 to 17 fps on a
+  shared GPU, and the craft was in a different place at "3 s" in each run).
 
 - **Trap 2.77-a: a native-only shader feature must leave the web shaders byte for byte alone.** The scene and sky shaders
   gained a binding, a function and a call; the web target must not see any of it, or the interface references, the baked
@@ -5226,6 +5642,19 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   through a directional light is none of those. The atmosphere bumps a revision counter when the sky-view LUT moves 0.6 degrees
   or the camera 50 m of altitude, and `SkyRD::setup_sky()` compares it, so ambient light and reflections follow the time of
   day without the radiance map being redrawn every frame.
+- **Trap 2.78-a: a GPU timing a few hundred microseconds long is the GPU's clock, not your feature.** The same
+  720p scene read 0.14, 0.35 and 0.40 ms in three runs of the same arm, because the 4080 sits at idle clocks when a frame
+  is that short, and "16 lights" once measured cheaper than "no lights". Render at 2560x1440 so the frame is long enough
+  to hold the clocks up, run the arms interleaved (off, 16, 48, 96, off, ...) rather than one arm after another, take the
+  10th percentile of each run and the best of three. `--gpu-profile` prints only passes above 0.01 ms and only the last
+  second, so a pass that is missing from the table is under that, not absent. A pass that wraps no other stamp has to be
+  a single `RENDER_TIMESTAMP("Name")` (the profile skips names that start with `>` or `<`): the interval runs to the
+  next stamp.
+- **Trap 2.78-b: GPU-written clustered lights must come last in the cluster's lists.** `ClusterBuilderRD` numbers a
+  light's omni index as it adds the light, `bake_cluster()` uploads the CPU elements as one block from the start of the
+  list, and a decal or probe added after a reserved GPU range would be written over it. Reserve after every
+  `add_light()`/`add_box()` of the frame and before the bake, and never write the omni light buffer past the CPU's
+  `omni_light_count` before `update_light_buffers()` has run (its `buffer_update` writes the CPU's lights first).
 
 - **Trap 2.79-a: a GPU time on this shared card swings eightfold, and the viewport timer does not see compute.** The same
   scene read 0.43 ms and 3.6 ms on the 4080 depending on whether another session was running (idle clocks are 210 MHz).
