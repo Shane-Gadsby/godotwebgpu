@@ -6207,6 +6207,14 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   pixel off, grazing floors started ambient occlusion rays inside themselves, and DLSS's jitter sequence turned that into
   a dip every ninth frame. `RaytracingEffects::FrameParams` takes `jitter` and `prev_jitter` now; any new pass that
   reconstructs from depth must go through the RT scene UBO, not its own matrix.
+122. **A flicker that only Ray Reconstruction shows can be the content's, not the renderer's** (2026-12-07, board task
+  125). A window in the racing game popped white for single frames under DLSS RR. A long bisect blamed each RT effect
+  in turn; what it actually was: the game's `tower.gdshader` passed the instance seed through an ordinary (interpolated)
+  varying, which arrives a few ULPs off per pixel and per jittered frame, and `fract(sin(x) * 43758.5453)` turned that
+  into a different random number, so a "lit window" near its threshold speckled. It did so natively at 18 pops in 106
+  frames; DLSS Super Resolution's history clamp hid it and RR, which keeps detail, showed it. `varying flat` fixed it.
+  Before bisecting renderer settings, run the same capture natively without any upscaler and switch off the material
+  terms (emission first) one at a time: a pop that survives with every engine effect off belongs to the content.
 
 ## 4. Archive: completed work
 
