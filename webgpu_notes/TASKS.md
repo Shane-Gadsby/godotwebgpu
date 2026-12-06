@@ -3114,6 +3114,21 @@ flicker; the camera path is a function of the frame index so every mode renders 
 - **Mip bias**: `log2(scale) - 1 + 0.001` for DLSS (NVIDIA's rule), added on top of the viewport's own bias.
 - **Reset**: first frame / new context / camera change / `reset_temporal_history()`.
 
+**Results (2026-12-06, after merging webgpu-4.8).** Against the 2x supersampled reference in the scratch scene (Quality,
+1280x720, 60 frames each): static camera FSR 2 32.8 dB / DLSS 27.3 dB / DLAA 27.6 dB, mean absolute error 0.0093 / 0.0093 /
+0.0070, error flicker 0.0011 / 0.0007 / 0.0005; 8 m/s 29.7 / 25.5 / 25.8 dB; 150 m/s 28.0 / 24.7 / 25.5 dB with error flicker
+0.0233 / 0.0219 / 0.0165. So on this scene DLSS is steadier than FSR 2 but scores lower on PSNR, i.e. it resolves the
+fine ground grid softer (worth a look at a texture-bias or sharpening setting, not done). In the racing game (full post
+stack, 1100 km/h) the difference is the other way and large: FSR 2 Quality smears the roadside and ghosts the craft and
+its trails, DLSS Quality and DLAA stay as clean as native TAA (stills and a 15 s video went to the user as look hand-offs
+`dlss-vs-fsr-2-at-1100-km-h-in-the-racing-game-gh`, `dlss-vs-fsr-2-vs-taa-over-time-the-first-15-s-of`,
+`dlss-quality-levels-on-thin-detail-scratch-fly-o`; the AI craft differ a little between runs, so judge the smear).
+GPU time was not measured cleanly: the GPU was shared with other workers (the same shot varied 7 to 49 ms); the lowest of
+four samples per mode in the racing scene was TAA 9.3 ms, FSR 2 7.1, DLSS Quality 9.2, Performance 8.9, DLAA 9.1, which
+says only that DLSS costs about what native TAA does there. A runtime mix of mode, quality, scale and window size changes
+every 20 frames, and a camera cut with `reset_temporal_history()`, run clean. A `dlss=no` build (dev_mode, werror) and a
+`dlss=yes webgpu=yes` build (dev_mode, werror) both compile; the former reports `is_dlss_supported() == false` and falls back.
+
 **Still open on Super Resolution.** A true exposure texture (the tonemapper's multiplier, auto exposure included) for
 presets J/K; HDR output (the display path is untouched); XR (a viewport with more than one view falls back to FSR 2, so nothing is lost, but there is no stereo DLSS); Windows (`dlss_sdk_path` and the
 Windows libs are not wired, Linux x86_64 only); `NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_*` choice (default presets
