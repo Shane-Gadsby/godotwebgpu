@@ -1383,6 +1383,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 				// render...
 				RSG::scene->set_debug_draw_mode(vp->debug_draw);
+				RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
 
 				// and draw viewport
 				_draw_viewport(vp);
@@ -1410,6 +1411,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 #endif // XR_DISABLED
 		{
 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
+			RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
 
 			// render standard mono camera
 			_draw_viewport(vp);
@@ -2159,6 +2161,14 @@ void RendererViewport::viewport_set_occlusion_rays_per_thread(int p_rays_per_thr
 
 void RendererViewport::viewport_set_occlusion_culling_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality) {
 	RendererSceneOcclusionCull::get_singleton()->set_build_quality(p_quality);
+}
+
+void RendererViewport::viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	viewport->virtual_geometry_enabled = p_enabled;
+	viewport->virtual_geometry_error_threshold = p_error_threshold;
 }
 
 void RendererViewport::viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels) {

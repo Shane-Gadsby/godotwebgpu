@@ -1073,6 +1073,9 @@ public:
 		// found (a real bug: WebGPU's driver previously bound only the first array
 		// element for every such uniform, silently discarding the runtime index).
 		SUPPORTS_TEXTURE_ARRAY_BINDINGS,
+		// Whether draw_list_draw_indexed_indirect_count() can read how many draws to make from a buffer the GPU wrote
+		// (vkCmdDrawIndexedIndirectCount). True on Vulkan with VK_KHR_draw_indirect_count; false on WebGPU.
+		SUPPORTS_DRAW_INDIRECT_COUNT,
 		// NVIDIA DLSS Super Resolution (NGX) is built into this engine, a runtime library was found and the driver
 		// offers it on this GPU. Vulkan only; every other driver answers false (webgpu_notes/TASKS.md §2.70).
 		SUPPORTS_DLSS,

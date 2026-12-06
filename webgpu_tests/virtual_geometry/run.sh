@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Virtualized geometry (TASKS.md 2.72), natively on Vulkan Forward+: the importer's path, then a field of rocks drawn
+# three ways (the normal path, virtual geometry, virtual geometry without the occlusion test).
+#
+#   ./run.sh [editor binary]        needs a display (or xvfb-run) and a GPU that can read a draw count from a buffer
+#
+# Passes when: the import option and the script call build data that survives a save and load; the skinned
+# surface is left alone; with the occlusion test on the frame is identical to the one with it off (it must only
+# remove what cannot be seen); virtual geometry stays within 6% RMSE of the normal path; and the GPU draws less than a
+# tenth of the normal path's triangles. Exits 0 with SKIP when this device cannot do it.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+EDITOR="${1:-${GODOT_EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.dev.x86_64}}"
+[[ -x "$EDITOR" ]] || { echo "no editor at $EDITOR"; exit 1; }
+[[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || { echo "needs a display (or run under xvfb-run)"; exit 1; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
+run() { "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 "$@"; }
+fail=0
+check() { if [[ "$2" == "ok" ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+
+echo "== importer path"
+imp="$(run -s res://import_test.gd 2>&1 || true)"
+echo "$imp" | grep -E "importer mesh|skinned|after" || true
+grep -q "^importer mesh has VG: true" <<<"$imp" && r=ok || r=bad; check "the import option builds data" $r
+grep -q "^importer mesh without the option has VG: false" <<<"$imp" && r=ok || r=bad; check "no option, no data" $r
+grep -q "^skinned mesh has VG: false" <<<"$imp" && r=ok || r=bad; check "a skinned surface is left alone" $r
+grep -q "^after save and load: true" <<<"$imp" && r=ok || r=bad; check "the data survives a save and load" $r
+grep -q "^after clear: false" <<<"$imp" && r=ok || r=bad; check "clear_virtual_geometry() removes it" $r
+
+echo "== a field of rocks"
+export GODOT_VG_STATS=1
+run -- mode=normal n=20 frames=130 shot="$WORK/normal.png" rebuild=1 detail=300 >"$WORK/normal.log" 2>&1 || true
+if grep -q "virtual geometry supported: false" "$WORK/normal.log"; then
+    echo "SKIP this device cannot draw virtual geometry (no draw count from a buffer, or not Vulkan Forward+)"
+    exit $fail
+fi
+run -- mode=vg n=20 frames=130 shot="$WORK/vg.png" detail=300 >"$WORK/vg.log" 2>&1 || true
+GODOT_VG_NO_HZB=1 run -- mode=vg n=20 frames=130 shot="$WORK/vg_nohzb.png" detail=300 >"$WORK/vg_nohzb.log" 2>&1 || true
+unset GODOT_VG_STATS
+
+cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=//p'; }
+rmse_hzb="$(cmp_rmse "$WORK/vg.png" "$WORK/vg_nohzb.png")"
+rmse_normal="$(cmp_rmse "$WORK/normal.png" "$WORK/vg.png")"
+echo "occlusion on against off: RMSE ${rmse_hzb}; virtual geometry against the normal path: RMSE ${rmse_normal}"
+awk "BEGIN{exit !(${rmse_hzb:-1} == 0)}" && r=ok || r=bad; check "the occlusion test removes nothing visible" $r
+awk "BEGIN{exit !(${rmse_normal:-1} < 0.06)}" && r=ok || r=bad; check "virtual geometry stays close to the normal path" $r
+
+normal_tris="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/normal.log" | tail -1)"
+vg_tris="$(sed -n 's/^VG stats: .* clusters drawn, \([0-9]*\) triangles drawn/\1/p' "$WORK/vg.log" | tail -1)"
+echo "triangles: normal path ${normal_tris:-?}, virtual geometry ${vg_tris:-?}"
+awk "BEGIN{exit !(${vg_tris:-0} > 0 && ${vg_tris:-0} * 10 < ${normal_tris:-0})}" && r=ok || r=bad; check "virtual geometry draws under a tenth of the triangles" $r
+exit $fail

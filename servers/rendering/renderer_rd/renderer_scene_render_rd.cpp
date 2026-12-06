@@ -39,6 +39,7 @@
 #include "servers/rendering/renderer_rd/shaders/scene_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/shader_include_db.h"
@@ -2001,6 +2002,12 @@ bool RendererSceneRenderRD::free(RID p_rid) {
 	}
 
 	return true;
+}
+
+void RendererSceneRenderRD::set_virtual_geometry_settings(bool p_enabled, float p_error_threshold) {
+	if (RendererRD::VirtualGeometryRD *vg = RendererRD::VirtualGeometryRD::get_singleton()) {
+		vg->set_settings(p_enabled, p_error_threshold);
+	}
 }
 
 void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
