@@ -968,8 +968,10 @@ public:
 	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
 	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_motion_result; // The motion list's.
 	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.
-	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers);
+	// Culls the virtualized geometry elements of one render list. Occlusion needs the viewport's own depth from last frame.
+	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::VirtualGeometryRD::Context p_context, RendererRD::VirtualGeometryRD::Result &r_result, bool p_use_occlusion);
 	bool _virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
 	// What the normal path would have counted as primitives for this element, for the rendering info.
 	uint32_t _virtual_geometry_cpu_primitives(const GeometryInstanceSurfaceDataCache *p_surface) const;

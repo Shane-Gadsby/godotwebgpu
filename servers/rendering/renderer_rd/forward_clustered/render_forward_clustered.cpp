@@ -1991,11 +1991,11 @@ uint32_t RenderForwardClustered::_virtual_geometry_cpu_primitives(const Geometry
 	return _indices_to_primitives(p_surface->primitive, RendererRD::MeshStorage::get_singleton()->mesh_surface_get_vertices_drawn_count(p_surface->surface));
 }
 
-void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers) {
+void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::VirtualGeometryRD::Context p_context, RendererRD::VirtualGeometryRD::Result &r_result, bool p_use_occlusion) {
 	if (!virtual_geometry->is_enabled()) {
 		return;
 	}
-	const RenderList &list = render_list[RENDER_LIST_OPAQUE];
+	const RenderList &list = render_list[p_list];
 
 	LocalVector<RendererRD::VirtualGeometryRD::CullInstance> instances;
 	for (uint32_t i = 0; i < list.elements.size(); i++) {
@@ -2033,25 +2033,29 @@ void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render
 	view.error_threshold = virtual_geometry->get_error_threshold();
 
 	RD::get_singleton()->draw_command_begin_label("Virtual Geometry Cull");
+	RENDER_TIMESTAMP("Virtual Geometry Cull");
 	Projection depth_correction;
 	depth_correction.set_depth_correction(true);
 	const Projection view_projection = (depth_correction * projection) * Projection(transform.affine_inverse());
 	RenderingServerTypes::RenderInfo *render_info = p_render_data->render_info;
 	const uint64_t stats_key = (uint64_t)(uintptr_t)render_info;
-	virtual_geometry->cull(RendererRD::VirtualGeometryRD::CONTEXT_CAMERA, views, instances, list.elements.size(), virtual_geometry_debug_mode >= 0, p_render_buffers, view_projection, stats_key, virtual_geometry_result);
+	virtual_geometry->cull(p_context, views, instances, list.elements.size(), virtual_geometry_debug_mode >= 0, p_use_occlusion ? p_render_buffers : Ref<RenderSceneBuffersRD>(), view_projection, stats_key, r_result);
+	RENDER_TIMESTAMP("Virtual Geometry Cull Done");
 	RD::get_singleton()->draw_command_end_label();
 
-	if (render_info) {
+	// A moving surface is in the opaque list (for the depth pre-pass) and in the motion list (for its colour), but the
+	// rendering info counted it once, and the opaque list's cull has said what it draws.
+	if (render_info && p_context == RendererRD::VirtualGeometryRD::CONTEXT_CAMERA) {
 		// The rendering info counted these elements as the normal path would draw them. Say what the GPU chose instead
 		// (what it did a few frames ago: the counts come back asynchronously).
 		int64_t normal = 0;
 		for (const RendererRD::VirtualGeometryRD::CullInstance &ci : instances) {
-			if (virtual_geometry_result.draw_for_element[ci.list_index] >= 0) {
+			if (r_result.draw_for_element[ci.list_index] >= 0) {
 				normal += _virtual_geometry_cpu_primitives(list.elements[ci.list_index]);
 			}
 		}
 		int &primitives = render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME];
-		primitives = (int)MAX((int64_t)0, (int64_t)primitives - normal + (int64_t)virtual_geometry->get_triangles_drawn(RendererRD::VirtualGeometryRD::CONTEXT_CAMERA, stats_key));
+		primitives = (int)MAX((int64_t)0, (int64_t)primitives - normal + (int64_t)virtual_geometry->get_triangles_drawn(p_context, stats_key));
 	}
 }
 
@@ -2108,7 +2112,9 @@ void RenderForwardClustered::_virtual_geometry_shadow_cull() {
 		return;
 	}
 	RD::get_singleton()->draw_command_begin_label("Virtual Geometry Shadow Cull");
+	RENDER_TIMESTAMP("Virtual Geometry Shadow Cull");
 	virtual_geometry->cull(RendererRD::VirtualGeometryRD::CONTEXT_SHADOW, virtual_geometry_shadow_views, virtual_geometry_shadow_instances, render_list[RENDER_LIST_SECONDARY].elements.size(), false, Ref<RenderSceneBuffersRD>(), Projection(), virtual_geometry_shadow_key, virtual_geometry_shadow_result);
+	RENDER_TIMESTAMP("Virtual Geometry Shadow Cull Done");
 	RD::get_singleton()->draw_command_end_label();
 }
 
@@ -2409,9 +2415,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	virtual_geometry_result.draws.clear();
 	virtual_geometry_result.draw_for_element.clear();
-	virtual_geometry_debug_mode = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS ? 0 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS ? 1 : -1);
-	if (virtual_geometry != nullptr && !is_reflection_probe && !is_multiview) {
-		_virtual_geometry_cull(p_render_data, rb);
+	virtual_geometry_motion_result.draws.clear();
+	virtual_geometry_motion_result.draw_for_element.clear();
+	// The debug views are the camera's: a reflection probe draws its virtual geometry as it is.
+	virtual_geometry_debug_mode = is_reflection_probe ? -1 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS ? 0 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS ? 1 : -1));
+	if (virtual_geometry != nullptr && !is_multiview) {
+		// A probe has no depth of the last frame to test against (what it rendered last was another face).
+		_virtual_geometry_cull(p_render_data, rb, RENDER_LIST_OPAQUE, RendererRD::VirtualGeometryRD::CONTEXT_CAMERA, virtual_geometry_result, !is_reflection_probe);
+		if (virtual_geometry_debug_mode < 0) {
+			// The moving surfaces (what TAA, FSR 2 and DLSS need motion vectors of) go through the same cull.
+			_virtual_geometry_cull(p_render_data, rb, RENDER_LIST_MOTION, RendererRD::VirtualGeometryRD::CONTEXT_MOTION, virtual_geometry_motion_result, false);
+		}
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -2761,6 +2775,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_MOTION, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
 
 			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+			render_list_params.virtual_geometry = virtual_geometry_motion_result.is_empty() ? nullptr : &virtual_geometry_motion_result;
 			_render_list_with_draw_list(&render_list_params, color_framebuffer);
 
 			RD::get_singleton()->draw_command_end_label();

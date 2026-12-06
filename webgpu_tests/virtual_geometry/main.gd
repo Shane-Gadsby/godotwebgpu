@@ -1,5 +1,5 @@
 extends Node3D
-# Args after "--": mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  animate=1 (nudge the light so a positional shadow map renders every frame)
+# Args after "--": mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  probe=1  closeup=1  taa=1  fsr2=1  spin=1 (rocks turn)  debug=motion  animate=1 (nudge the light so a positional shadow map renders every frame)
 
 var args := {}
 const MESH_PATH := "user://rock.res"
@@ -41,6 +41,7 @@ func _ready() -> void:
 			mi.transform = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.8, 1.2)), Vector3((ix - side * 0.5) * 3.0, 0.0, -iz * 3.0))
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if args.get("shadows", "0") == "1" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mi)
+			rocks.append(mi)
 
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -81,9 +82,30 @@ func _ready() -> void:
 	env.environment.ambient_light_color = Color(0.5, 0.55, 0.6)
 	add_child(env)
 
+	if args.get("probe", "0") == "1":
+		# A reflection probe that renders every frame, and a mirror ball showing what it sees (the rocks, drawn by the probe).
+		var probe := ReflectionProbe.new()
+		probe.update_mode = ReflectionProbe.UPDATE_ALWAYS
+		probe.size = Vector3(80, 30, 80)
+		probe.position = Vector3(0, 4, -side * 1.5)
+		add_child(probe)
+		var ball := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		ball.mesh = sph
+		var bm := StandardMaterial3D.new()
+		bm.metallic = 1.0
+		bm.roughness = 0.05
+		ball.material_override = bm
+		ball.position = Vector3(1.2, 0.2, 3.0)
+		add_child(ball)
+
 	var cam := Camera3D.new()
 	cam.position = Vector3(0, 6, 8)
 	cam.rotation_degrees = Vector3(-14, 0, 0)
+	if args.get("closeup", "0") == "1":
+		# Close to the first rocks, so the shadows on the ground show their detail.
+		cam.position = Vector3(-1.0, 2.6, 4.5)
+		cam.rotation_degrees = Vector3(-22, 6, 0)
 	cam.far = 2000
 	add_child(cam)
 	camera = cam
@@ -92,6 +114,14 @@ func _ready() -> void:
 	vp.virtual_geometry_error_threshold = float(args.get("thr", "1.0"))
 	vp.virtual_geometry_shadow_error_threshold = float(args.get("thrs", "1.0"))
 	vp.virtual_geometry_enabled = mode != "normal"
+	# taa=1 with spin=1: moving surfaces go through the motion pass; debug=motion shows the motion vectors.
+	vp.use_taa = args.get("taa", "0") == "1"
+	if args.get("fsr2", "0") == "1":
+		# FSR 2 (like DLSS) draws the moving surfaces in a motion pass of their own.
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+		vp.scaling_3d_scale = 0.77
+	if args.get("debug", "") == "motion":
+		vp.debug_draw = Viewport.DEBUG_DRAW_MOTION_VECTORS
 	match mode:
 		"clusters": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS
 		"levels": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS
@@ -101,6 +131,7 @@ func _ready() -> void:
 var camera: Camera3D
 # Positional lights draw their shadow maps again only when something changed, so a measurement nudges the light each frame (animate=1).
 var moving_light: Light3D
+var rocks: Array[MeshInstance3D] = []
 var frames_target := 300
 var frame := 0
 var cpu_ms := 0.0
@@ -111,6 +142,9 @@ var last_t := 0
 func _process(_d: float) -> void:
 	var now := Time.get_ticks_usec()
 	frame += 1
+	if args.get("spin", "0") == "1":
+		for r in rocks:
+			r.rotate_y(0.02)
 	if args.get("animate", "0") == "1" and moving_light:
 		moving_light.position.x += sin(frame * 0.5) * 0.02
 	if args.get("move", "0") == "1" and camera:
@@ -123,6 +157,17 @@ func _process(_d: float) -> void:
 	last_t = now
 	if args.has("seq") and frame >= 60 and frame < 60 + int(args.get("seqn", "120")):
 		get_viewport().get_texture().get_image().save_png("%s/f%04d.png" % [args["seq"], frame - 60])
+	if args.get("ts", "0") == "1" and frame == 100:
+		# GPU time between the stamps the renderer leaves around the cull passes.
+		var rd := RenderingServer.get_rendering_device()
+		var n := rd.get_captured_timestamps_count()
+		var prev := 0
+		for i in n:
+			var label := rd.get_captured_timestamp_name(i)
+			var t := rd.get_captured_timestamp_gpu_time(i)
+			if label.ends_with("Done") and label.begins_with("Virtual Geometry"):
+				print("TS %s: %.3f ms" % [label.trim_suffix(" Done"), (t - prev) / 1.0e6])
+			prev = t
 	if args.has("shot") and frame == 70:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args["shot"])

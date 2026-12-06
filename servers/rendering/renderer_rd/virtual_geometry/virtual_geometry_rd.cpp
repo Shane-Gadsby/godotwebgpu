@@ -310,7 +310,8 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 	if (singleton->print_statistics) {
 		static uint32_t printed[CONTEXT_MAX] = {};
 		if (++printed[p_context] % 120 == 0) {
-			print_line(vformat("VG %sstats: %d instances, %d clusters drawn, %d triangles drawn", p_context == CONTEXT_SHADOW ? "shadow " : "", (int)p_instances, (int)st[1], (int)st[2]));
+			static const char *const names[CONTEXT_MAX] = { "", "shadow ", "motion " };
+			print_line(vformat("VG %sstats: %d instances, %d clusters drawn, %d triangles drawn", names[p_context], (int)p_instances, (int)st[1], (int)st[2]));
 		}
 	}
 
@@ -337,10 +338,10 @@ uint64_t VirtualGeometryRD::get_triangles_drawn(Context p_context, uint64_t p_st
 	if (!stats) {
 		return 0;
 	}
-	// The camera culls once a frame, so what has arrived of the latest frame is all of it. The shadow views come in
-	// several batches, and the latest frame is only partly here: take the one before.
+	// The camera and the moving surfaces cull once a frame, so what has arrived of the latest frame is all of it. The
+	// shadow views come in several batches, and the latest frame is only partly here: take the one before.
 	const StatsCounter &counter = stats->counters[p_context];
-	return p_context == CONTEXT_CAMERA ? counter.accum : counter.last;
+	return p_context == CONTEXT_SHADOW ? counter.last : counter.accum;
 }
 
 void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, uint64_t p_stats_key, Result &r_result) {

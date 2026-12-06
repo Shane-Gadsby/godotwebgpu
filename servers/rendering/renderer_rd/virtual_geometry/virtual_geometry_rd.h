@@ -83,6 +83,7 @@ public:
 	enum Context {
 		CONTEXT_CAMERA,
 		CONTEXT_SHADOW,
+		CONTEXT_MOTION, // The moving surfaces, drawn in a pass of their own after the camera's.
 		CONTEXT_MAX,
 	};
 
