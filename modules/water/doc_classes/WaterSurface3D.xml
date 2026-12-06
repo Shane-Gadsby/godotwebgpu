@@ -196,7 +196,7 @@
 		If [code]true[/code], the swash map and the sea level are published as the global shader parameters [code]water_shore_swash[/code] (sampler2D), [code]water_shore_rect[/code] (vec4: the window's corner x and z, one over its width, 1 where the map is live) and [code]water_sea_level[/code] (float), for [SandMaterial3D] and your own beach shaders. With several seas, the last to publish wins.
 	</member>
 		<member name="shore_wave_height" type="float" setter="set_shore_wave_height" getter="get_shore_wave_height" default="1.0">
-		The height from trough to crest, in metres, of the waves that arrive at the shore far from it. They grow as the water shallows, break when their height is about 0.8 of the depth, and run up the beach as a thin sheet. It is multiplied by [member wave_height].
+		The height from the bottom of a wave to its crest, in metres, of the waves that arrive at the shore far from it. They grow as the water shallows, break when their height is about 0.8 of the depth, and run up the beach as a thin sheet. It is multiplied by [member wave_height].
 	</member>
 		<member name="shore_wave_period" type="float" setter="set_shore_wave_period" getter="get_shore_wave_period" default="7.0">
 		The time between waves at the shore, in seconds. It sets how far apart the crests are as they rise on the beach.

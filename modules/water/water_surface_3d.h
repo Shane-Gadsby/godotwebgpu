@@ -31,8 +31,8 @@
 #pragma once
 
 #include "core/templates/safe_refcount.h"
-#include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/light_3d.h"
+#include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/node_3d.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"

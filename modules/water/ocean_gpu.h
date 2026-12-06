@@ -35,8 +35,8 @@
 #include "servers/rendering/rendering_device.h"
 
 #include "modules/water/ocean_fft.glsl.gen.h"
-#include "modules/water/water_shore.glsl.gen.h"
 #include "modules/water/ocean_spectrum.h"
+#include "modules/water/water_shore.glsl.gen.h"
 
 // The GPU half of the ocean: it turns the initial spectrum into displacement and slope textures, every frame, in two
 // compute passes per cascade set. Every method runs on the render thread. See webgpu_notes/TASKS.md section 2.79.

@@ -104,7 +104,7 @@ layout(push_constant, std430) uniform Params {
 	float level; // The sea's rest height.
 	float time;
 	float dt;
-	float wave_height; // Offshore, crest to trough.
+	float wave_height; // Offshore, crest to bottom.
 	float period; // Seconds.
 	float gamma; // Breaker index: the waves break when height / depth gets to this.
 	float dry_rate; // m/s the wet line falls once the water has left.
