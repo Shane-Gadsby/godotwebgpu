@@ -61,6 +61,8 @@ public:
 	Transform3D prev_cam_transform;
 	Projection prev_cam_projection;
 	Vector2 prev_taa_jitter;
+	// The camera is not the one the previous frame was rendered with (a switch, or the first frame): a temporal upscaler drops its history.
+	bool camera_cut = false;
 	Projection prev_view_projection[RendererSceneRender::MAX_RENDER_VIEWS];
 
 	float z_near = 0.0;

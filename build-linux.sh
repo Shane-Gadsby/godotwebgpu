@@ -130,6 +130,7 @@ SKIP_EDITOR_PLUGINS=0
 PLUGINS_ONLY=0
 GDSCRIPT_BRACES="yes"
 WEB_RAYCAST="yes"
+USE_DLSS="auto"
 USE_CCACHE="${USE_CCACHE:-yes}"
 LINKER="${LINKER:-auto}"
 JOBS="$(nproc 2>/dev/null || echo 4)"
@@ -202,6 +203,10 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--skip-install)
 			SKIP_INSTALL=1
+			shift
+			;;
+		--no-dlss)
+			USE_DLSS="no"
 			shift
 			;;
 		--skip-web)
@@ -817,7 +822,14 @@ step "Building editor (platform=linuxbsd)..."
 # though it is the engine's default: the editor and the templates it exports
 # with have to agree, because an export from a braced editor ships .gdb scripts
 # (as .gdbc) that a template built without it cannot load.
-scons platform=linuxbsd target=editor accesskit="$ACCESSKIT_ENABLED" webgpu=yes gdscript_braces="$GDSCRIPT_BRACES" \
+# NVIDIA DLSS (native Vulkan only, never the web templates): built in when the SDK was fetched with
+# `python misc/scripts/install_dlss.py --accept-nvidia-license` (webgpu_notes/TASKS.md 2.70). Such a build is for
+# local use: NVIDIA's licence does not let the fork hand it on, so it is never a release. --no-dlss opts out.
+DLSS_ARG="dlss=no"
+if [[ "$USE_DLSS" != "no" && -f bin/build_deps/dlss/version ]]; then
+	DLSS_ARG="dlss=yes"
+fi
+scons platform=linuxbsd target=editor accesskit="$ACCESSKIT_ENABLED" webgpu=yes gdscript_braces="$GDSCRIPT_BRACES" "$DLSS_ARG" \
 	"${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
 
 # The binary this invocation produces, by Godot's own naming

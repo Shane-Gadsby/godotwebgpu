@@ -49,6 +49,7 @@ private:
 	RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
 
 	float fsr_sharpness = 0.0;
+	RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY; // Not bound: only read when scaling_3d_mode is DLSS.
 	float texture_mipmap_bias = 0.0;
 	bool use_taa = false;
 	bool use_debanding = false;
@@ -81,6 +82,9 @@ public:
 
 	float get_fsr_sharpness() const { return fsr_sharpness; }
 	void set_fsr_sharpness(float p_fsr_sharpness) { fsr_sharpness = p_fsr_sharpness; }
+
+	RSE::ViewportDLSSQuality get_dlss_quality() const { return dlss_quality; }
+	void set_dlss_quality(RSE::ViewportDLSSQuality p_dlss_quality) { dlss_quality = p_dlss_quality; }
 
 	float get_texture_mipmap_bias() const { return texture_mipmap_bias; }
 	void set_texture_mipmap_bias(float p_texture_mipmap_bias) { texture_mipmap_bias = p_texture_mipmap_bias; }
@@ -118,4 +122,7 @@ public:
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) = 0;
 	virtual void set_anisotropic_filtering_level(RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) = 0;
 	virtual void set_use_debanding(bool p_use_debanding) = 0;
+
+	// Ask a temporal upscaler (DLSS) to drop its history on the next frame: the camera cut, a teleport, a new level.
+	virtual void request_temporal_reset() {}
 };

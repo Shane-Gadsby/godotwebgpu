@@ -85,6 +85,8 @@ private:
 	Size2i max_internal_size = Size2i(0, 0); // See RenderSceneBuffersConfiguration::max_internal_size.
 	RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	float fsr_sharpness = 0.2f;
+	RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY;
+	bool temporal_reset_pending = false;
 	float texture_mipmap_bias = 0.0f;
 	RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
 
@@ -218,6 +220,7 @@ public:
 	void free_carried_textures(const StringName &p_context);
 	void configure_for_reflections(const Size2i p_reflection_size);
 	virtual void set_fsr_sharpness(float p_fsr_sharpness) override;
+	virtual void request_temporal_reset() override { temporal_reset_pending = true; }
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) override;
 	virtual void set_anisotropic_filtering_level(RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) override;
 	virtual void set_use_debanding(bool p_use_debanding) override;
@@ -258,6 +261,13 @@ public:
 	_FORCE_INLINE_ Size2i get_target_size() const { return target_size; }
 	_FORCE_INLINE_ RSE::ViewportScaling3DMode get_scaling_3d_mode() const { return scaling_3d_mode; }
 	_FORCE_INLINE_ float get_fsr_sharpness() const { return fsr_sharpness; }
+	_FORCE_INLINE_ RSE::ViewportDLSSQuality get_dlss_quality() const { return dlss_quality; }
+	// True once after request_temporal_reset(); the upscaler that reads it drops its history that frame.
+	_FORCE_INLINE_ bool consume_temporal_reset() {
+		bool pending = temporal_reset_pending;
+		temporal_reset_pending = false;
+		return pending;
+	}
 	_FORCE_INLINE_ RSE::ViewportMSAA get_msaa_3d() const { return msaa_3d; }
 	_FORCE_INLINE_ RD::TextureSamples get_texture_samples() const { return texture_samples; }
 	_FORCE_INLINE_ RSE::ViewportScreenSpaceAA get_screen_space_aa() const { return screen_space_aa; }

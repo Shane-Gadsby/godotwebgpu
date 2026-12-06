@@ -73,6 +73,12 @@ def get_opts():
             "Path to the AccessKit C SDK",
             os.path.join(deps_folder, "accesskit"),
         ),
+        # NVIDIA DLSS (dlss=yes).
+        (
+            "dlss_sdk_path",
+            "Path to the NVIDIA DLSS (NGX) SDK installed by misc/scripts/install_dlss.py",
+            os.path.join(deps_folder, "dlss"),
+        ),
     ]
 
 
@@ -555,6 +561,26 @@ def configure(env: "SConsEnvironment"):
                 "Alternatively, disable this driver by compiling with `accesskit=no` explicitly."
             )
             env["accesskit"] = False
+
+    if env["dlss"]:
+        # NVIDIA's NGX SDK is not in this repository and is never shipped by it (its licence forbids redistributing the
+        # headers, and a release built with it could not be handed on under this fork's licence): the user fetches it
+        # with misc/scripts/install_dlss.py and accepts NVIDIA's licence there. See webgpu_notes/TASKS.md 2.70.
+        dlss_sdk = env["dlss_sdk_path"]
+        if env["arch"] != "x86_64" or not env["vulkan"]:
+            print_warning("dlss=yes needs the Vulkan driver on Linux x86_64. Building without DLSS.")
+            env["dlss"] = False
+        elif not os.path.isfile(os.path.join(dlss_sdk, "version")):
+            print_error(
+                f"dlss=yes, but the NVIDIA DLSS SDK is not installed in {dlss_sdk}.\n"
+                f"Run `python {os.path.join('misc', 'scripts', 'install_dlss.py')} --accept-nvidia-license`, or build with dlss=no."
+            )
+            sys.exit(255)
+        else:
+            env.Prepend(CPPPATH=[os.path.join(dlss_sdk, "include")])
+            env.Append(CPPDEFINES=["DLSS_ENABLED"])
+            env.Append(LIBPATH=[os.path.join(dlss_sdk, "lib")])
+            env.Append(LIBS=["nvsdk_ngx", "dl", "stdc++"])
 
     if env["vulkan"]:
         env.Append(CPPDEFINES=["VULKAN_ENABLED"])

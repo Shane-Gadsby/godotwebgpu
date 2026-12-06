@@ -30,6 +30,8 @@
 
 #include "render_forward_clustered.h"
 
+#include "core/os/os.h"
+
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
@@ -113,6 +115,31 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 	}
 }
 
+#ifdef DLSS_ENABLED
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss() {
+	// Like FSR 2's, the context is made at the largest render size dynamic 3D resolution will ask for.
+	const Size2i render_size = render_buffers->get_internal_size().max(render_buffers->get_max_internal_size());
+	if (dlss_context != nullptr && (DLSSVulkan::context_get_max_render_size(dlss_context).x < render_size.x || DLSSVulkan::context_get_max_render_size(dlss_context).y < render_size.y)) {
+		DLSSVulkan::context_free(dlss_context);
+		dlss_context = nullptr;
+	}
+	if (dlss_context != nullptr) {
+		return false;
+	}
+	DLSSVulkan::CreateParams params;
+	params.render_size = render_size;
+	params.display_size = render_buffers->get_target_size();
+	params.quality = render_buffers->get_dlss_quality();
+	// Godot reverses Z. The motion vectors come from the unjittered cameras (MotionVectorsStore, and the objects' own
+	// pass), so they do not hold the projection jitter: telling DLSS they do blurs a static frame (measured, TASKS 2.70).
+	params.depth_inverted = true;
+	params.motion_vectors_jittered = false;
+	params.auto_exposure = true;
+	dlss_context = DLSSVulkan::context_create(params);
+	return true;
+}
+#endif
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
 	if (mfx_temporal_context == nullptr) {
@@ -154,6 +181,13 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		fsr2_context = nullptr;
 	}
 
+#ifdef DLSS_ENABLED
+	if (dlss_context) {
+		DLSSVulkan::context_free(dlss_context);
+		dlss_context = nullptr;
+	}
+#endif
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_context) {
 		memdelete(mfx_temporal_context);
@@ -169,8 +203,15 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 void RenderForwardClustered::RenderBufferDataForwardClustered::free_data_for_reconfigure() {
 	RendererRD::FSR2Context *kept_fsr2_context = fsr2_context;
 	fsr2_context = nullptr;
+#ifdef DLSS_ENABLED
+	DLSSVulkan::Context *kept_dlss_context = dlss_context;
+	dlss_context = nullptr;
+#endif
 	free_data();
 	fsr2_context = kept_fsr2_context;
+#ifdef DLSS_ENABLED
+	dlss_context = kept_dlss_context;
+#endif
 }
 
 void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderSceneBuffersRD *p_render_buffers) {
@@ -189,6 +230,14 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderS
 		memdelete(fsr2_context);
 		fsr2_context = nullptr;
 	}
+
+#ifdef DLSS_ENABLED
+	// The same for DLSS: its context keeps its history over a reconfigure, until the display size, the quality or the mode changes.
+	if (dlss_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_DLSS || DLSSVulkan::context_get_display_size(dlss_context) != render_buffers->get_target_size() || DLSSVulkan::context_get_quality(dlss_context) != render_buffers->get_dlss_quality())) {
+		DLSSVulkan::context_free(dlss_context);
+		dlss_context = nullptr;
+	}
+#endif
 
 	if (cluster_builder == nullptr) {
 		cluster_builder = memnew(ClusterBuilderRD);
@@ -1984,9 +2033,23 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		SCALE_NONE,
 		SCALE_FSR2,
 		SCALE_MFX,
+		SCALE_DLSS,
 	} scale_type = SCALE_NONE;
 
 	switch (rb->get_scaling_3d_mode()) {
+		case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
+#ifdef DLSS_ENABLED
+			// DLSS needs a motion vector for every pixel, like MetalFX does: the motion vectors store pass below. NGX failing at
+			// run time hands the viewport to FSR 2 from the next frame.
+			if (rb_data.is_valid() && rb_data->get_dlss_context() != nullptr && DLSSVulkan::context_has_failed(rb_data->get_dlss_context())) {
+				scale_type = SCALE_FSR2;
+			} else {
+				scale_type = SCALE_DLSS;
+			}
+#else
+			scale_type = SCALE_FSR2;
+#endif
+			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
 			// FSR2's auto-exposure/luminance-pyramid pass used to trip a WGSL
 			// uniformity-analysis false positive in Tint (the WebGPU converter before SPIRV-Cross) on
@@ -2483,7 +2546,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_DLSS) {
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -2784,6 +2847,35 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 
 			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_DLSS) {
+#ifdef DLSS_ENABLED
+			bool reset = rb_data->ensure_dlss() || rb->consume_temporal_reset() || p_render_data->scene_data->camera_cut;
+			DLSSVulkan::Context *dlss_context = rb_data->get_dlss_context();
+
+			RD::get_singleton()->draw_command_begin_label("DLSS");
+			RENDER_TIMESTAMP("DLSS");
+
+			const Size2i internal_size = rb->get_internal_size();
+			// The projection jitter in render pixels. Godot adds it to the y-flipped projection, so its axes are the texture's (y down), as the motion vectors'.
+			Vector2 jitter = p_render_data->scene_data->taa_jitter * Vector2(internal_size) * 0.5f;
+
+			for (uint32_t v = 0; v < rb->get_view_count() && dlss_context != nullptr; v++) {
+				DLSSVulkan::EvalParams params;
+				params.color = rb->get_internal_texture(v);
+				params.depth = rb->get_depth_texture(v);
+				params.motion_vectors = rb->get_velocity_buffer(false, v);
+				params.output = rb->get_upscaled_texture(v);
+				params.render_size = internal_size;
+				params.jitter_pixels = jitter;
+				// The velocity buffer holds previous - current in UV units: render pixels, y down, as DLSS reads them.
+				params.motion_vector_scale = Vector2(internal_size);
+				params.reset = reset;
+				params.delta_time = float(time_step);
+				DLSSVulkan::evaluate(dlss_context, params);
+			}
+
+			RD::get_singleton()->draw_command_end_label();
+#endif
 		} else if (scale_type == SCALE_MFX) {
 #ifdef METAL_MFXTEMPORAL_ENABLED
 			bool reset = rb_data->ensure_mfx_temporal(mfx_temporal_effect);
@@ -5647,8 +5739,11 @@ RenderForwardClustered::RenderForwardClustered() {
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	ss_effects = memnew(RendererRD::SSEffects);
-#ifdef METAL_MFXTEMPORAL_ENABLED
+#if defined(METAL_MFXTEMPORAL_ENABLED) || defined(DLSS_ENABLED)
+	// Dense motion vectors for the vendor temporal upscalers (MetalFX, DLSS).
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+#endif
+#ifdef METAL_MFXTEMPORAL_ENABLED
 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
 #endif
 }
