@@ -55,6 +55,12 @@ public:
 		SLOT_SUBMIT_TRANSFER,
 		SLOT_DRAW_GRAPH_END,
 		SLOT_CHAINED_EXEC,
+		SLOT_VK_SUBMIT,
+		SLOT_VK_PRESENT,
+		SLOT_RS_SCENE_UPDATE,
+		SLOT_RS_VIEWPORTS,
+		SLOT_RS_BEGIN_FRAME,
+		SLOT_RS_END_FRAME,
 		SLOT_MAX
 	};
 
@@ -62,7 +68,7 @@ public:
 	static inline uint32_t count[SLOT_MAX] = {};
 
 	static const char *name(int p_slot) {
-		static const char *names[SLOT_MAX] = { "render_pipeline", "compute_pipeline", "flush_and_stall", "transfer_wait", "end_frame", "execute_frame", "begin_frame", "uniform_set", "texture_create", "texture_update", "buffer_update", "shader", "free_pending", "submit_transfer", "draw_graph_end", "chained_exec" };
+		static const char *names[SLOT_MAX] = { "render_pipeline", "compute_pipeline", "flush_and_stall", "transfer_wait", "end_frame", "execute_frame", "begin_frame", "uniform_set", "texture_create", "texture_update", "buffer_update", "shader", "free_pending", "submit_transfer", "draw_graph_end", "chained_exec", "vk_submit", "vk_present", "rs_scene_update", "rs_viewports", "rs_begin_frame", "rs_end_frame" };
 		return names[p_slot];
 	}
 

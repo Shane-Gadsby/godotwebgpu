@@ -5018,7 +5018,20 @@ static uint64_t navigation_process_max = 0;
 // Return false means iterating further, returning true means `OS::run`
 // will terminate the program. In case of failure, the OS exit code needs
 // to be set explicitly here (defaults to EXIT_SUCCESS).
+#ifdef __linux__
+static uint64_t hitch_thread_cpu_usec() {
+	struct timespec ts;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+	return uint64_t(ts.tv_sec) * 1000000ull + uint64_t(ts.tv_nsec) / 1000ull;
+}
+#else
+static uint64_t hitch_thread_cpu_usec() {
+	return 0;
+}
+#endif
+
 bool Main::iteration() {
+	const uint64_t hitch_cpu_begin = hitch_thread_cpu_usec();
 	GodotProfileZone("Main::iteration");
 	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
 	iterating++;
@@ -5223,7 +5236,7 @@ bool Main::iteration() {
 					rd_text += vformat(" %s=%.2f(x%d)", RDHitchStats::name(i), RDHitchStats::usec[i] / 1000.0, RDHitchStats::count[i]);
 				}
 			}
-			print_line(vformat("[hitch] t=%.3f frame %.2f ms: physics %.2f process %.2f rs_sync %.2f rs_draw %.2f |%s", now / 1e6, frame_time / 1000.0, (process_begin - ticks) / 1000.0, (hitch_t_process - process_begin) / 1000.0, (hitch_t_sync - hitch_t_process) / 1000.0, (now - hitch_t_sync) / 1000.0, rd_text));
+			print_line(vformat("[hitch] t=%.3f frame %.2f ms: physics %.2f process %.2f rs_sync %.2f rs_draw %.2f cpu %.2f |%s", now / 1e6, frame_time / 1000.0, (process_begin - ticks) / 1000.0, (hitch_t_process - process_begin) / 1000.0, (hitch_t_sync - hitch_t_process) / 1000.0, (now - hitch_t_sync) / 1000.0, (hitch_thread_cpu_usec() - hitch_cpu_begin) / 1000.0, rd_text));
 		}
 		RDHitchStats::reset();
 	}

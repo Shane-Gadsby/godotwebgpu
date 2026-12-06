@@ -30,6 +30,8 @@
 
 #include "rendering_device_driver_vulkan.h"
 
+#include "servers/rendering/rd_hitch_stats.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -3355,9 +3357,12 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		submit_info.signalSemaphoreCount = signal_semaphores.size();
 		submit_info.pSignalSemaphores = signal_semaphores.ptr();
 
-		device_queue.submit_mutex.lock();
-		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
-		device_queue.submit_mutex.unlock();
+		{
+			RD_HITCH_SCOPE(SLOT_VK_SUBMIT);
+			device_queue.submit_mutex.lock();
+			err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
+			device_queue.submit_mutex.unlock();
+		}
 
 		if (err == VK_ERROR_DEVICE_LOST) {
 			print_lost_device_info();
@@ -3412,10 +3417,14 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		if (swappy_frame_pacer_enable) {
 			err = SwappyVk_queuePresent(device_queue.queue, &present_info);
 		} else {
+			RD_HITCH_SCOPE(SLOT_VK_PRESENT);
 			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
 		}
 #else
-		err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+		{
+			RD_HITCH_SCOPE(SLOT_VK_PRESENT);
+			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+		}
 #endif
 
 		device_queue.submit_mutex.unlock();

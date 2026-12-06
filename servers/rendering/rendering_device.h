@@ -1993,6 +1993,9 @@ private:
 	uint32_t frames_pending_resources_for_processing = 0u;
 
 public:
+	// Whether uploads from loader threads can be paced (RenderingStreamingBudget): the main device, on a driver with transfer
+	// workers. WebGPU keeps the stock path.
+	bool supports_streaming_pacing() const { return is_main_instance && !driver->api_trait_get(RDD::API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY); }
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:

@@ -9435,12 +9435,6 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	transfer_queue = driver->command_queue_create(transfer_queue_family);
 	ERR_FAIL_COND_V(!transfer_queue, FAILED);
 
-	if (is_main_instance && RenderingStreamingBudget::get_singleton()) {
-		// Paced uploads finish a transfer worker on the loader thread. WebGPU has no transfer workers to speak of
-		// (buffer_map() is a shadow copy), so it keeps the stock path and reports streaming as unsupported.
-		RenderingStreamingBudget::get_singleton()->set_supported(!driver->api_trait_get(RDD::API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY));
-	}
-
 	if (present_queue_family) {
 		// Create the present queue.
 		present_queue = driver->command_queue_create(present_queue_family);
