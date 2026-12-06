@@ -48,6 +48,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_container.h"
+#include "servers/rendering/shader_toolchain.h"
 
 // Ensure that AlphaCut is the same between the two classes so we can share the code to detect transparency.
 static_assert(ENUM_MEMBERS_EQUAL(SpriteBase3D::ALPHA_CUT_DISABLED, Label3D::ALPHA_CUT_DISABLED));
@@ -132,8 +133,8 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 	StringBuilder to_hash;
 	to_hash.append("[GodotVersionNumber]");
 	to_hash.append(GODOT_VERSION_NUMBER);
-	to_hash.append("[GodotVersionHash]");
-	to_hash.append(GODOT_VERSION_HASH);
+	to_hash.append("[ShaderToolchain]");
+	to_hash.append(GODOT_SHADER_TOOLCHAIN_ID);
 	to_hash.append("[Renderer]");
 	to_hash.append(shader_cache_renderer_name);
 	customization_configuration_hash = to_hash.as_string().hash64();

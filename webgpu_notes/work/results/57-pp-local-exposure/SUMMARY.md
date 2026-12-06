@@ -13,12 +13,12 @@ middle_gray_bias)` and `camera_attributes_set_local_exposure_blurred_luminance(r
 reference for all of it, purely additive (`--doctool` also re-sorts the existing Panini members; that hunk left out).
 
 **Model** (block "Local exposure" in `servers/rendering/storage/camera_attributes_storage.cpp`, sources cited): in
-log2 luminance L (Rec. 709 Y of the exposed color, relative to 0.18), the base B is a bilateral grid (Chen, Paris and
+log2 luminance L (Rec. 709 Y of the exposed colour, relative to 0.18), the base B is a bilateral grid (Chen, Paris and
 Durand 2007) of 16 square cells down the frame x as many across as the aspect needs x 32 range bins of 1 EV (±16 EV),
 blurred with a binomial [1 4 6 4 1]/16 per axis (one-cell Gaussian, Paris and Durand 2006), sliced trilinearly, mixed
 with a plain Gaussian blur of L (±3σ = kernel % of the frame width) by the blend; the pixel is multiplied by
 2^(M + (B − M)·c + (L − B)·d − L), c the highlight contrast above M, the shadow contrast below, d the detail strength,
-M = middle gray + bias (Unreal's form). Contrasts and detail at 1 leave the frame unchanged. Sizes relative to the frame.
+M = middle grey + bias (Unreal's form). Contrasts and detail at 1 leave the frame unchanged. Sizes relative to the frame.
 
 **Renderer:** `CameraLocalExposure` (`effects/camera_local_exposure.{h,cpp}`, `shaders/effects/camera_local_exposure.glsl`,
 2 compute variants) builds the grid right before the tonemap pass from the texture it reads, with the tonemapper's
@@ -32,7 +32,7 @@ does), nor for multiview.
 **CameraEffects components taken (exactly):** `header.w` bit 0 (`LOCAL_EXPOSURE_BILATERAL`; bits 1-31 free for a
 later Fusion mode), and `local_exposure[2]` = the former `reserved[0]` and `reserved[1]`; `reserved` is now
 `reserved[13]`, layout and size (512 B) unchanged, in all three copies (RD include, Compatibility include, C++ struct).
-`local_exposure[0]` = (highlight contrast, shadow contrast, detail strength, blend); `local_exposure[1]` = (middle gray
+`local_exposure[0]` = (highlight contrast, shadow contrast, detail strength, blend); `local_exposure[1]` = (middle grey
 bias in log2, grid UV scale x, grid UV scale y, unused). `glare[6]`, `exposure[2]`, `header.x/y/z` untouched; task 56's
 set 3 binding 2 not used.
 
@@ -41,13 +41,13 @@ Other files: `wgsl_precompile.py` (the 2 compute variants), Forward+ matrix arm 
 
 ## Verification (numbers.txt; tools/ has the scene, runners and the numpy reference)
 
-Scene `tools/proj/le_scene.gd`: a closed checkered room with an emissive window 8.6 EV over middle gray behind
+Scene `tools/proj/le_scene.gd`: a closed checkered room with an emissive window 8.6 EV over middle grey behind
 mullions and an omni light beside it, plus a 13-patch chart (0.18·2^k, k = −6..6, each with a +1 EV inner square).
 HDR captures (HDR 2D viewport, Linear tonemapper, RGBH readback) against `tools/le_ref.py`, an independent float64
 numpy implementation of the model (np.add.at grid, exact trilinear weights, no fixed point, no half floats).
 
 1. **Against the model per resolution** (defaults): room and chart at 720p, 1080p, 1440p: |measured − model| median
-   0.0005, p99 ≤ 0.0015, max ≤ 0.0027 EV; color kept to 0.002. Factor ranges −1.52..+0.92 EV (room), −0.18..+1.00 EV
+   0.0005, p99 ≤ 0.0015, max ≤ 0.0027 EV; colour kept to 0.002. Factor ranges −1.52..+0.92 EV (room), −0.18..+1.00 EV
    (chart). Measured factor maps at 720p and 1440p (2x2 means) agree to p99 0.004 EV.
 2. **Each control** at 1080p, against the model with that setting: identity (1/1/1) changes nothing (max relative
    9.6e-4, one half-float ulp); hc 0.3, sc 0.4, detail 0.5 and 2, blend 0 and 1, kernel 10 and 100, bias ±2, auto
@@ -63,7 +63,7 @@ numpy implementation of the model (np.add.at grid, exact trilinear weights, no f
    with local exposure turned on, Mobile and Compatibility render exactly as with it off.
 4. **WebGPU** (system Chrome headed, Vulkan, adapter asserted nvidia/lovelace, 48 textures; export baked under xvfb
    with Vulkan): against native Forward+ at 1280x720 in 8 cases (defaults, strong, detail 2, blend 0, kernel 10, auto
-   exposure, linear, chart), on pixels where the off frames already agree (80%; the backends rasterize some edges
+   exposure, linear, chart), on pixels where the off frames already agree (80%; the backends rasterise some edges
    differently, max 219 with local exposure off): mean 0.03-0.06/255, max 3-5 (18 and 11 at isolated pixels for blend
    0 and auto exposure). HDR could not be read back on the web (`get_image()` of an HDR 2D viewport returns null
    there; for-tasks.md), so the web model check is transitive: web = native in 8 bits, native = model in HDR.
@@ -97,9 +97,9 @@ Builds: editor with `dev_mode=yes` (werror, no warnings), web template_debug; `p
 
 - Default blend 0.6 (Unreal's) limits how far a very bright window comes down (−1.4 EV at defaults, −3.3 at blend 0),
   so in the test scene the window stays clipped under Filmic: defaults question in for-tasks.md.
-- Pixels beyond ±16 EV of middle gray are clamped into the end bins; their base is underestimated.
-- Cost could drop: the blur is one 125-tap pass; the build serializes on atomics in flat cells (for-tasks.md §2).
+- Pixels beyond ±16 EV of middle grey are clamped into the end bins; their base is underestimated.
+- Cost could drop: the blur is one 125-tap pass; the build serialises on atomics in flat cells (for-tasks.md §2).
 - Not tested: XR (not applied), MSAA, FSR2/upscaled source (built from the texture the tonemapper reads), Firefox and
-  phones (nothing browser-specific: compute and 3D storage textures, as color grading uses).
+  phones (nothing browser-specific: compute and 3D storage textures, as colour grading uses).
 - Exposure Fusion fits later in the same binding (its exposure map in the grid's last slice, a `header.w` mode bit),
   ~2-3x the cost; not built.

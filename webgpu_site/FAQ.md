@@ -1,10 +1,10 @@
-# Godot WebGPU — Frequently Asked Questions
+# Godot WebGPU: Frequently Asked Questions
 
 ## General / Getting Started
 
 ### 1. What is godot-webgpu?
 
-A complete WebGPU rendering backend for Godot Engine (4.8 since October 2026; it started on 4.6.2) that enables Godot games to run in the browser using the modern WebGPU API instead of the legacy WebGL. It implements Godot's `RenderingDeviceDriver` interface — the same abstraction used by the Vulkan, Metal, and D3D12 backends — targeting the browser's WebGPU API via Emscripten's emdawnwebgpu port.
+A complete WebGPU rendering backend for Godot Engine (4.8 since October 2026; it started on 4.6.2) that enables Godot games to run in the browser using the modern WebGPU API instead of the legacy WebGL. It implements Godot's `RenderingDeviceDriver` interface (the same abstraction used by the Vulkan, Metal, and D3D12 backends) targeting the browser's WebGPU API via Emscripten's emdawnwebgpu port.
 
 ### 2. Which Godot renderer does it use?
 
@@ -33,15 +33,15 @@ Requirements:
 
 ### 5. Do I need to modify my Godot project to use WebGPU?
 
-Almost nothing. Existing Godot 4.8 projects targeting Forward+ or Mobile will generally work without modification — shaders, materials, and scenes carry over as-is.
+Almost nothing. Existing Godot 4.8 projects targeting Forward+ or Mobile will generally work without modification: shaders, materials, and scenes carry over as-is.
 
-The one exception is **GPU readback**. Any code that reads data back from the GPU — including `RenderingDevice.texture_get_data()`, `Image.get_image()`, or compute shader result retrieval — must be adapted. On native backends (Vulkan, Metal, D3D12), these calls are synchronous and return data immediately. On WebGPU, the underlying `buffer.mapAsync()` is asynchronous and cannot resolve while C++ holds the WASM call stack, so the first call returns `null`/empty data. You must poll across frames until the result is available:
+The one exception is **GPU readback**. Any code that reads data back from the GPU (including `RenderingDevice.texture_get_data()`, `Image.get_image()`, or compute shader result retrieval) must be adapted. On native backends (Vulkan, Metal, D3D12), these calls are synchronous and return data immediately. On WebGPU, the underlying `buffer.mapAsync()` is asynchronous and cannot resolve while C++ holds the WASM call stack, so the first call returns `null`/empty data. You must poll across frames until the result is available:
 
 ```gdscript
 # Native (Vulkan/Metal): works immediately
 var data = rd.texture_get_data(texture_rid, 0)
 
-# WebGPU: must poll — first call returns null
+# WebGPU: must poll: first call returns null
 var data = null
 while data == null or data.size() == 0:
     await get_tree().process_frame  # unwind the call stack so the browser event loop can tick
@@ -50,13 +50,13 @@ while data == null or data.size() == 0:
 
 This 1+ frame latency applies to any GPU→CPU data transfer. If your project never reads back from the GPU (the common case for most games), no changes are needed.
 
-The empty first result is the designed behavior, not an error, so the engine only notes it at `--verbose` level (add `--verbose` to `GODOT_CONFIG['args']` in the exported HTML to see it). If you are looking at a console from a build before 2026-10-17, it appeared as a `WARNING` -- which on web was logged with `console.error()` -- and it meant nothing more than that a readback had been started.
+The empty first result is the designed behaviour, not an error, so the engine only notes it at `--verbose` level (add `--verbose` to `GODOT_CONFIG['args']` in the exported HTML to see it). If you are looking at a console from a build before 2026-10-17, it appeared as a `WARNING` -- which on web was logged with `console.error()` -- and it meant nothing more than that a readback had been started.
 
 The only other user-visible difference is setting `rendering/renderer/rendering_method.web` to `forward_plus` or `mobile` (both render through WebGPU and need the WebGPU export templates; `gl_compatibility` uses WebGL 2) in project settings.
 
 ### 6. Why WebGPU instead of WebGL 2?
 
-WebGPU provides an asynchronous GPU API, which prevents the frame-stalling pipeline bubbles that are impossible to avoid on WebGL — the browser can overlap CPU and GPU work instead of blocking on synchronous GL calls. Beyond that, WebGL 2 maps to OpenGL ES 3.0, which lacks compute shaders, storage buffers, and the programmable pipeline features that Godot 4's RenderingDevice architecture requires. WebGPU provides a modern GPU API comparable to Vulkan/Metal/D3D12, enabling Godot's full RD-based renderer to run in the browser for the first time.
+WebGPU provides an asynchronous GPU API, which prevents the frame-stalling pipeline bubbles that are impossible to avoid on WebGL: the browser can overlap CPU and GPU work instead of blocking on synchronous GL calls. Beyond that, WebGL 2 maps to OpenGL ES 3.0, which lacks compute shaders, storage buffers, and the programmable pipeline features that Godot 4's RenderingDevice architecture requires. WebGPU provides a modern GPU API comparable to Vulkan/Metal/D3D12, enabling Godot's full RD-based renderer to run in the browser for the first time.
 
 ---
 
@@ -68,17 +68,17 @@ The current measurement is the load-ramp benchmark (2026-10-26, `webgpu_tests/be
 
 The history, measured on Forward Mobile scenes before the Forward+ port, where the problem was call overhead:
 - Initial unoptimized: 3.25x slower than native
-- After all optimizations: ~1.4x native
+- After all optimisations: ~1.4x native
 
-The key insight: WebGPU is IPC-bound (not GPU-bound), and our optimizations reduce IPC message count by 99%+ for common cases.
+The key insight: WebGPU is IPC-bound (not GPU-bound), and our optimisations reduce IPC message count by 99%+ for common cases.
 
 ### 8. Why was WebGPU initially 3.25x slower than native?
 
-Every WebGPU API call on the web crosses an inter-process communication boundary: WASM → JS context switch → browser GPU process (via Mojo IPC on Chromium). Each call costs ~200-500ns vs ~5ns on native. Godot's renderer, designed assuming "commands are free," issued ~24,000 GPU calls per frame — accumulating 7ms+ of pure IPC overhead.
+Every WebGPU API call on the web crosses an inter-process communication boundary: WASM → JS context switch → browser GPU process (via Mojo IPC on Chromium). Each call costs ~200-500ns vs ~5ns on native. Godot's renderer, designed assuming "commands are free," issued ~24,000 GPU calls per frame: accumulating 7ms+ of pure IPC overhead.
 
 ### 9. How did you achieve near parity?
 
-A layered optimization stack that reduces IPC message count:
+A layered optimisation stack that reduces IPC message count:
 1. **Staging buffer fixes**: Eliminated redundant 32MB flushes (200x improvement in staging cost)
 2. **Shadow pass merging**: 196 render passes → 4 per frame (-43% frame time)
 3. **Instance batching**: 20,000 draws → 1 instanced draw (-25%)
@@ -95,9 +95,9 @@ Three later changes cut what remains (`webgpu_notes/TASKS.md` §2.27, §2.18, §
 - **Fewer shaders before the first frame.** `shader_baker/variant_pruning` leaves out shader groups the browser can never select, and moves the ones nothing in the project was found to use (Forward+'s TAA/FSR 2/lightmap/VoxelGI/SDFGI variants, when the project uses none of them) into `<name>.shaders_extra.bin`, which loads in the background once the game is starting. On the 3D platformer demo the shaders downloaded before the first frame went from 10.7 MB to 1.84 MB gzipped.
 - **One texture family, not two.** With both desktop (BC) and mobile (ETC2/ASTC) texture compression exported, each family ships in its own pack and the browser downloads only the one its GPU samples.
 - **Nothing compiled that is not used.** The driver creates shader modules and compute pipelines on first use. Chrome compiles them on the thread that also draws the page's frames, and the engine used to create every effect's pipelines and every shader variant's module at startup; on the platformer that took the time from engine start to first frame from 6.8 s to 2.8 s (measured on a software adapter, so real-GPU numbers are smaller).
-- **No freeze when something new comes into view.** Render pipelines the renderer compiles in the background (a material's variants while its scene loads, and the specialized versions it swaps in for the ubershader) are created asynchronously, so Chrome compiles them on a worker thread instead of the one that draws the page. Before, each one could freeze a Forward+ game for about half a second on a desktop GPU.
+- **No freeze when something new comes into view.** Render pipelines the renderer compiles in the background (a material's variants while its scene loads, and the specialised versions it swaps in for the ubershader) are created asynchronously, so Chrome compiles them on a worker thread instead of the one that draws the page. Before, each one could freeze a Forward+ game for about half a second on a desktop GPU.
 
-What is left is ordinary main-thread work: engine initialization, scene loading, and the browser compiling the engine's WebAssembly functions the first time they run.
+What is left is ordinary main-thread work: engine initialisation, scene loading, and the browser compiling the engine's WebAssembly functions the first time they run.
 
 ### 11. Are there any performance regressions vs native I should know about?
 
@@ -113,9 +113,9 @@ What is left is ordinary main-thread work: engine initialization, scene loading,
 
 ### 12. How does the WebGPU driver fit into Godot's architecture?
 
-It implements `RenderingDeviceDriver` — the same abstract interface that the Vulkan, Metal, and D3D12 backends implement. The driver is selected at startup based on project settings. From the renderer's perspective, it's just another backend — the Forward Mobile renderer doesn't know or care that it's running on WebGPU.
+It implements `RenderingDeviceDriver`: the same abstract interface that the Vulkan, Metal, and D3D12 backends implement. The driver is selected at startup based on project settings. From the renderer's perspective, it's just another backend: the Forward Mobile renderer doesn't know or care that it's running on WebGPU.
 
-The driver advertises its capabilities via `ApiTrait` enums, and the rendering server conditionally activates optimized code paths based on those traits. This keeps platform-specific logic out of the core renderer.
+The driver advertises its capabilities via `ApiTrait` enums, and the rendering server conditionally activates optimised code paths based on those traits. This keeps platform-specific logic out of the core renderer.
 
 ### 13. How are push constants handled without native WebGPU support?
 
@@ -126,7 +126,7 @@ WebGPU has no push constants. We emulate them with a **256KB storage buffer ring
 - A CPU shadow buffer accumulates all push constant data during command recording
 - A single `wgpuQueueWriteBuffer` flushes the dirty range at submit time (one IPC per frame)
 
-This design means push constant updates cost zero additional IPC — they're batched into the one submit-time flush.
+This design means push constant updates cost zero additional IPC: they're batched into the one submit-time flush.
 
 ### 14. How does the shader pipeline work?
 
@@ -139,19 +139,19 @@ Godot compiles GLSL → SPIR-V at engine build time (via glslang). At runtime in
 5. C++ applies format remapping
 6. `wgpuDeviceCreateShaderModule` creates the GPU shader
 
-Results are cached by 64-bit SPIR-V hash — identical stages are never converted twice.
+Results are cached by 64-bit SPIR-V hash: identical stages are never converted twice.
 
 ### 15. Why SPIRV-Cross? Why vendor and patch it?
 
 The converter changed twice. Naga (Rust, prebuilt WASM, 42 patched files) went in May 2026 for Tint, Google's SPIR-V→WGSL compiler from Dawn: C++ only, no Rust toolchain, compiled straight into the engine. In October 2026 Tint gave way to SPIRV-Cross's WGSL backend ([Ludicon/spirv-cross-wgsl](https://github.com/Ludicon/spirv-cross-wgsl), Apache-2.0/MIT), measured on everything before Tint was deleted (`webgpu_notes/TASKS.md` §4.36):
-- **Drop-in after our passes** — all 276 engine variants convert, with bindings, binding kinds and override ids identical to Tint's
-- **Faster and smaller** — ~5-10× faster per module; the converter CLI builds clean in 44 s instead of 63 s, a web template variant compiles ~31 s less; ~204k lines of vendored source deleted (1.8 MB vendored instead of Tint's 9.1 MB). The WGSL text is 6-9% larger, but the baked `index.shaders.pck` gzips 17% smaller (3.70 vs 4.43 MB)
-- **Same image, same speed** — Forward+ 71/71 at parity with native Vulkan (every arm the matrix had then; 87/87 since), the user's cameraSim project indistinguishable from Vulkan, desktop Chrome, Firefox and the Razr 60 phone as fast or faster on the GPU
-- **Already a dependency** — the engine vendors SPIRV-Cross for Metal; the WGSL fork is a second copy in its own namespace (`spirv_cross_wgsl`) so both link into one macOS editor
+- **Drop-in after our passes**: all 276 engine variants convert, with bindings, binding kinds and override ids identical to Tint's
+- **Faster and smaller**: ~5-10× faster per module; the converter CLI builds clean in 44 s instead of 63 s, a web template variant compiles ~31 s less; ~204k lines of vendored source deleted (1.8 MB vendored instead of Tint's 9.1 MB). The WGSL text is 6-9% larger, but the baked `index.shaders.pck` gzips 17% smaller (3.70 vs 4.43 MB)
+- **Same image, same speed**: Forward+ 71/71 at parity with native Vulkan (every arm the matrix had then; 87/87 since), the user's cameraSim project indistinguishable from Vulkan, desktop Chrome, Firefox and the Razr 60 phone as fast or faster on the GPU
+- **Already a dependency**: the engine vendors SPIRV-Cross for Metal; the WGSL fork is a second copy in its own namespace (`spirv_cross_wgsl`) so both link into one macOS editor
 
 Four small local patches, never upstreamed (`thirdparty/README.md`):
 1. `0001` the barrier/load/barrier broadcast idiom as `workgroupUniformLoad` (FSR2 barrier uniformity)
-2. `0006` 16-bit normalized storage formats (`CanvasSdfShaderRD`)
+2. `0006` 16-bit normalised storage formats (`CanvasSdfShaderRD`)
 3. `0015` uniform compute builtins passed as parameters (contact shadows barrier uniformity)
 4. `0019` no WGSL `for` statements (a Mali-G615 driver ran a negative-start `for` zero times)
 
@@ -162,11 +162,11 @@ JavaScript creates the device **before** WASM loads (since device creation is as
 2. Requests a device with all supported optional features and maximum limits
 3. Passes the device into the Emscripten module config
 4. C++ imports it via `WebGPU.importJsDevice()`
-5. The SPIR-V → WGSL converter is already compiled into the engine WASM — no separate shader converter to load
+5. The SPIR-V → WGSL converter is already compiled into the engine WASM: no separate shader converter to load
 
 ### 17. Why a single 7733-line implementation file?
 
-This matches the Vulkan driver's structure — `rendering_device_driver_vulkan.cpp` is also a single 6598-line file. Both backends implement the same `RenderingDeviceDriver` interface in one `.cpp`. The WebGPU driver is actually *more* factored than Vulkan, having extracted `webgpu_objects.h` (429 lines) and `pixel_formats_webgpu.h` (705 lines) into separate files. The file is navigable due to clear `/* SECTION */` markers and extensive comments.
+This matches the Vulkan driver's structure: `rendering_device_driver_vulkan.cpp` is also a single 6598-line file. Both backends implement the same `RenderingDeviceDriver` interface in one `.cpp`. The WebGPU driver is actually *more* factored than Vulkan, having extracted `webgpu_objects.h` (429 lines) and `pixel_formats_webgpu.h` (705 lines) into separate files. The file is navigable due to clear `/* SECTION */` markers and extensive comments.
 
 ---
 
@@ -178,7 +178,7 @@ This matches the Vulkan driver's structure — `rendering_device_driver_vulkan.c
 
 **Limited/degraded**: texture readback (async 1-frame delay), storage textures (format promoted), MSAA 2x/8x (run as 4x), SDFGI (no image atomics: a plain read-modify-write, 0.025 mean diff from native), FSR2 (0.142 mean diff from native: one or two levels of noise), no sampler border colour, no wireframe. The full list is `webgpu_notes/TASKS.md` §2.31.
 
-**Not available**: Subpass-based post-processing, multiview/VR, VRS, tessellation, geometry shaders, subgroups, half-float math, texture component swizzle (emulated on CPU for L8/LA8; monochrome font atlases are rasterized straight to RGBA8 instead, so they need no conversion), 3-component texture formats (RGB8/RGBH/RGBF gain an alpha channel at load).
+**Not available**: Subpass-based post-processing, multiview/VR, VRS, tessellation, geometry shaders, subgroups, half-float math, texture component swizzle (emulated on CPU for L8/LA8; monochrome font atlases are rasterised straight to RGBA8 instead, so they need no conversion), 3-component texture formats (RGB8/RGBH/RGBF gain an alpha channel at load).
 
 ### 19. Will my custom shaders work?
 
@@ -191,7 +191,7 @@ Yes, with caveats:
 - Switch statements are converted to if/else chains
 - Canvas shaders: binding 0 in set 3 is reserved for push constant emulation (bindings shifted to 1-4)
 
-If you use very advanced GLSL features or rely on specific Vulkan behaviors, test on WebGPU early.
+If you use very advanced GLSL features or rely on specific Vulkan behaviours, test on WebGPU early.
 
 ### 20. Does it work on mobile browsers?
 
@@ -201,14 +201,14 @@ If you use very advanced GLSL features or rely on specific Vulkan behaviors, tes
 
 For texture downloads, export with both `vram_texture_compression/for_desktop` and `for_mobile` on: with `separate_packs` (the default) a phone downloads only the ETC2/ASTC textures and a desktop only the BC ones.
 
-What a phone is actually limited by is the GPU, not the browser overhead this backend spent most of its effort on: on that Razr a real Forward+ project at its 1920x1080 backbuffer is 20 fps with the main thread 29% busy and 48.7 ms of GPU time per frame (lighting pass 28 ms, bokeh DOF 14.5 ms). Template kind, dlink, threads, the separate render thread and texture compression make no difference; 3D resolution does — `rendering/scaling_3d/scale` 0.5 gives 60 fps. Use `.web_android` / `.web_ios` setting suffixes to lower the 3D scale, shadow map sizes and soft-shadow quality on phones only (the web platform never exposes the `mobile` feature tag), and keep bilinear upscaling (FSR 1.0 costs ~7 ms at 1080p output on that GPU). The full investigation, including the lighting-shader bisection and why an f16 build of the Forward+ shader did not help, is in `webgpu_notes/TASKS.md` §2.9; the on-device tooling is `webgpu_tests/perf_guard/android/`.
+What a phone is actually limited by is the GPU, not the browser overhead this backend spent most of its effort on: on that Razr a real Forward+ project at its 1920x1080 backbuffer is 20 fps with the main thread 29% busy and 48.7 ms of GPU time per frame (lighting pass 28 ms, bokeh DOF 14.5 ms). Template kind, dlink, threads, the separate render thread and texture compression make no difference; 3D resolution does: `rendering/scaling_3d/scale` 0.5 gives 60 fps. Use `.web_android` / `.web_ios` setting suffixes to lower the 3D scale, shadow map sizes and soft-shadow quality on phones only (the web platform never exposes the `mobile` feature tag), and keep bilinear upscaling (FSR 1.0 costs ~7 ms at 1080p output on that GPU). The full investigation, including the lighting-shader bisection and why an f16 build of the Forward+ shader did not help, is in `webgpu_notes/TASKS.md` §2.9; the on-device tooling is `webgpu_tests/perf_guard/android/`.
 
 ### 21. What about SharedArrayBuffer / COOP/COEP headers?
 
 WebGPU does **not** require SharedArrayBuffer or cross-origin isolation headers. This means:
 - Non-threaded WebGPU builds work on any hosting provider (GitHub Pages, Netlify, etc.)
 - No special server configuration needed
-- Only threaded builds need COOP/COEP — and they are what unlocks the separate render thread (on by default for such exports, `variant/separate_render_thread`), which moves rendering off the main thread
+- Only threaded builds need COOP/COEP, and they are what unlocks the separate render thread (on by default for such exports, `variant/separate_render_thread`), which moves rendering off the main thread
 
 This is a significant deployment advantage over threaded web builds.
 
@@ -226,7 +226,7 @@ For dual-renderer builds (`webgpu=yes opengl3=yes`), the export plugin can be co
 
 WebGPU requires bind group layouts to match exactly when binding a uniform set to a pipeline. When a uniform set created with shader A's layout needs to work with shader B's pipeline (common in Godot where one material is used with multiple shaders), the driver:
 
-1. Checks if layouts are pointer-equal (fast path — same shader)
+1. Checks if layouts are pointer-equal (fast path: same shader)
 2. Checks the per-uniform-set rebind cache
 3. On cache miss: adapts entries (adjusts sampler types, texture sample types, view dimensions), filters to target layout's bindings, creates a new bind group, caches it
 
@@ -241,11 +241,11 @@ WebGPU only supports a limited set of storage texture formats (see spec section 
 3. **On upload**: data converted from R8 to R32Float by `texture_upload_convert`
 4. **On readback**: data converted back from R32Float to R8 by `texture_readback_convert`
 
-This is transparent to the engine — it thinks it's working with R8, and the driver handles all conversion.
+This is transparent to the engine: it thinks it's working with R8, and the driver handles all conversion.
 
 ### 25. What's the encoder splitting mechanism for sync isolation?
 
-WebGPU has implicit synchronization within a command encoder, but it cannot handle a texture being used as both a read (TextureBinding) and write (RenderAttachment) target within the same encoder without an explicit scope break.
+WebGPU has implicit synchronisation within a command encoder, but it cannot handle a texture being used as both a read (TextureBinding) and write (RenderAttachment) target within the same encoder without an explicit scope break.
 
 When the driver detects a render pass attachment that has both usage flags, it:
 1. Flushes the push constant shadow buffer
@@ -314,7 +314,7 @@ The batching is a lookahead in `_render_list_template` (Forward Mobile). After p
 - Same material uniform set
 - Same LOD index
 - Same cull variant
-- Same pipeline specialization (light counts, features)
+- Same pipeline specialisation (light counts, features)
 - Not transparent, not skinned, not multimesh, not particle
 
 If all match, they merge into a single `drawIndexed(indexCount, batchCount)` call. The shader uses `draw_call.instance_index + gl_InstanceIndex` to index into per-instance data.
@@ -339,7 +339,7 @@ Currently, there is no automated test suite for the WebGPU backend. Correctness 
 - Stress test scenes (20k instances, 32 lights, 60k shared-material objects)
 - The browser's own WebGPU validation layer (catches spec violations)
 - SPIRV-Tools' validator on `run_pipeline()`'s input, and the browser's WGSL compiler on the output
-- Performance counter monitoring for unexpected behavior
+- Performance counter monitoring for unexpected behaviour
 
 For upstream, we'd need:
 - Headless browser CI with WebGPU (Chrome --headless + SwiftShader)

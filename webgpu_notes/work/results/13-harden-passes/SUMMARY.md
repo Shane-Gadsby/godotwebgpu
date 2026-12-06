@@ -12,7 +12,7 @@
 - `spirv_opt_passes::check_ir_preconditions()`: one linear `spvBinaryParse` scan for what the IR loader/analyses assert
   on: ids defined once and below the bound, a bound of at most 0x3FFFFF/2 (IRContext's `TakeNextId()` returns an
   unchecked 0 past 0x3FFFFF), every id operand defined, OpEntryPoint/OpFunctionCall naming an OpFunction, blocks
-  terminated. Every optimizer-based pass checks it first (`inline_opaque_functions`, `eliminate_dead_resources`,
+  terminated. Every optimiser-based pass checks it first (`inline_opaque_functions`, `eliminate_dead_resources`,
   `eliminate_local_single_block_vars`, and `build()` for the 3 passes in spirv_opt_passes.cpp); on failure it prints
   `WebGPU: <pass>: skipped, the module is malformed: ...` and returns its input. Not a validator (the fuzzer found an
   ADCE assert it lets through); inside run_pipeline() it can only fire on a bug in an earlier raw pass.
@@ -22,7 +22,7 @@
   of emitted words per copy and per module; past either the OpCopyLogical is kept.
 - Fuzzers: `build_fuzzers.sh` compiles our three pass sources with `-fsanitize=fuzzer-no-link,address` (before, only the
   harness was instrumented: 192 coverage edges, no ASan inside the passes; now ~5,000). `fuzz_preprocess_passes` runs
-  all 27 passes in run_pipeline()'s order (it ran 16), the optimizer-based ones only on validator-accepted modules.
+  all 27 passes in run_pipeline()'s order (it ran 16), the optimiser-based ones only on validator-accepted modules.
 - `webgpu_tests/preprocessing_tests/run_tests.mjs`: four hand-built modules were invalid SPIR-V, fixed: TerminateInvocation
   gets its `SPV_KHR_terminate_invocation` OpExtension; the push-constant module is SPIR-V 1.3 (StorageBuffer is core
   there); 18a is SDiv (UDiv needs an unsigned result type); 1k (OpSpecConstantOp of OpCopyLogical, not allowed in a

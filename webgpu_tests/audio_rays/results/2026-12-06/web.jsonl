@@ -1,0 +1,42 @@
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.061,"web_threads":false}
+{"engine":"Box3D Physics","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.827,"web_threads":false}
+{"engine":"Box3D Physics","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.1745,"web_threads":false}
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.061,"web_threads":false}
+{"engine":"Box3D Physics","hits":142186,"method":"dict","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.643,"web_threads":false}
+{"engine":"Box3D Physics","hits":142186,"method":"into","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.17,"web_threads":false}
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.0649,"web_threads":true}
+{"engine":"Box3D Physics","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.8775,"web_threads":true}
+{"engine":"Box3D Physics","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.1676,"web_threads":true}
+{"engine":"Box3D Physics","hits":200000,"method":"into_mt","platform":"web","rays":200000,"set":"reverb","threads":4,"us_per_ray":0.3692,"web_threads":true}
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.0581,"web_threads":true}
+{"engine":"Box3D Physics","hits":142186,"method":"dict","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.6659,"web_threads":true}
+{"engine":"Box3D Physics","hits":142186,"method":"into","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.1556,"web_threads":true}
+{"engine":"Box3D Physics","hits":142186,"method":"into_mt","platform":"web","rays":200000,"set":"occlusion","threads":4,"us_per_ray":0.3342,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.06,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":4.761,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":4.108,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.06,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":137067,"method":"dict","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":5.1225,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":137067,"method":"into","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":4.644,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.0635,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":4.8895,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":4.1296,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":199933,"method":"into_mt","platform":"web","rays":200000,"set":"reverb","threads":4,"us_per_ray":4.9337,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.0563,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":137067,"method":"dict","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":5.2288,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":137067,"method":"into","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":4.6653,"web_threads":true}
+{"engine":"GodotPhysics3D","hits":136036,"method":"into_mt","platform":"web","rays":200000,"set":"occlusion","threads":4,"us_per_ray":5.4884,"web_threads":true}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.0605,"web_threads":false}
+{"engine":"Jolt Physics","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.473,"web_threads":false}
+{"engine":"Jolt Physics","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.7925,"web_threads":false}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.0595,"web_threads":false}
+{"engine":"Jolt Physics","hits":137067,"method":"dict","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.248,"web_threads":false}
+{"engine":"Jolt Physics","hits":137067,"method":"into","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.759,"web_threads":false}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.0637,"web_threads":true}
+{"engine":"Jolt Physics","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.4958,"web_threads":true}
+{"engine":"Jolt Physics","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.815,"web_threads":true}
+{"engine":"Jolt Physics","hits":200000,"method":"into_mt","platform":"web","rays":200000,"set":"reverb","threads":4,"us_per_ray":0.3347,"web_threads":true}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.0579,"web_threads":true}
+{"engine":"Jolt Physics","hits":137067,"method":"dict","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.2798,"web_threads":true}
+{"engine":"Jolt Physics","hits":137067,"method":"into","platform":"web","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.7682,"web_threads":true}
+{"engine":"Jolt Physics","hits":137067,"method":"into_mt","platform":"web","rays":200000,"set":"occlusion","threads":4,"us_per_ray":0.2353,"web_threads":true}

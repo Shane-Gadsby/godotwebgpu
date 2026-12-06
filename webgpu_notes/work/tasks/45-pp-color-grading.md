@@ -12,11 +12,11 @@ Read `webgpu_notes/work/README.md` (incl. the browser launch rule), `webgpu_note
 ## Goal
 
 Color grading controls on **Environment** (SURVEY entry 1, `pp-grading`): lift/gamma/gain, shadows-midtones-highlights
-(with ranges), channel mixer, split toning, color filter / hue shift / vibrance, curves (master, R, G, B, hue-vs-hue,
+(with ranges), channel mixer, split toning, colour filter / hue shift / vibrance, curves (master, R, G, B, hue-vs-hue,
 hue-vs-sat, sat-vs-sat, lum-vs-sat; Curve / Gradient resources as fits Godot). Display-referred, after the tonemapper,
 where Godot's adjustments are (the HDR log-domain mode is a later task). Baked on the CPU (or a small compute pass) into
-**one internal 33³ 3D LUT** that goes through the existing color-correction slot, composed with a user
+**one internal 33³ 3D LUT** that goes through the existing colour-correction slot, composed with a user
 `adjustment_color_correction` LUT if both are set (order: grading, then the user LUT; document it). All three renderers
 and web, no new binding, no shader interface change if at all possible. Rebake only when a grading value changes.
-Verification: each control against a Python reference on a color chart (numbers), defaults bit-identical, WebGPU vs
+Verification: each control against a Python reference on a colour chart (numbers), defaults bit-identical, WebGPU vs
 native, smoke; frames for a by-eye look.

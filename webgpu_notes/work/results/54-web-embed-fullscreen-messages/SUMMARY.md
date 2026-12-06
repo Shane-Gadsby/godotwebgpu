@@ -71,7 +71,7 @@
   (webgpu-4.8 HEAD) vs this branch, same project, default options. The HTML differs only by the `embedFullscreen`
   config key, the wasm size (debug vs release) and the shell's `ResizeObserver` lines.
 - **Shell refit** (`scripts/resize_test.mjs` = task 52's, plus a check that under policy 1 the shell's scale equals
-  `min(inner/css)` and the canvas is centered after every step): this branch PASS under policies 0/1/2 (policy 1:
+  `min(inner/css)` and the canvas is centred after every step): this branch PASS under policies 0/1/2 (policy 1:
   scale 1.25 → 1.333 after `window_set_size(800,600)`, 1.6 after `Window.size = 700x500`, 0 warnings). The base export
   FAILS exactly those two steps (scale stays 1.25). Centering was already right (translate -50%); only the scale was
   stale. `runs/fix_nothreads.json`, `runs/base_nothreads.json`.

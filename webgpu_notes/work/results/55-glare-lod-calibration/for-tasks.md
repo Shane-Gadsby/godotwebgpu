@@ -4,7 +4,7 @@
 
 ### 4.xx Glare blur sizes calibrated per lod; explicit mip blending; Mobile glare registration (October 2026) *(work task 55; user answer `glare-lod-calibration`: Recalibrate)*
 
-Halation, the diffusion filter and the lens flare ghosts now have their modeled size at every resolution, in both
+Halation, the diffusion filter and the lens flare ghosts now have their modelled size at every resolution, in both
 Forward+ chains, Mobile and the web (they were right at 720p only; ~10% small at 1080p and up, task 40).
 - The chain's blur per lod is measured (HDR captures, 9 points, 720-2160 lines): sigma^2 = A + B 4^L lod-0 texels^2,
   Forward+ half (-1.233, 5.181), full (-1.556, 5.182), Mobile (-0.157, 0.440); within 1% for Forward+

@@ -20,7 +20,7 @@ project**, work on a scratch copy (`webgpu_tests/screenshot_comparison/LIVE_REPR
 Unverified lead from a glance (check it, don't assume it): the skin shader samples `detail_normal_map` at a fixed
 `detail_normal_tiling = 16.0` with strength 0.5 and no distance fade, and the importer never sets either from the
 export. Whether that texture is a tiling micro-normal at all, which UV set and tiling Unreal's MetaHuman skin material
-uses for it, and whether the main normal / base color are the right resolution and LOD are all open. Other suspects:
+uses for it, and whether the main normal / base colour are the right resolution and LOD are all open. Other suspects:
 texture import settings (mipmaps, VRAM compression, size limit), the anisotropic/mip filtering on web vs native,
 `SamplerLodBias`, the SSS / roughness maps.
 

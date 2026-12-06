@@ -25,7 +25,7 @@ style-guide GDScript and turns every braced-only spelling into its `.gd` form (`
 ### Is this a new language?
 
 No. A `.gdb` file is loaded by the same GDScript implementation as a `.gd` file; only the tokenizer reads it
-differently. Types, the analyzer, warnings, the bytecode and the debugger are shared, and so is every limitation.
+differently. Types, the analyser, warnings, the bytecode and the debugger are shared, and so is every limitation.
 
 ### Does it change performance?
 
@@ -81,10 +81,10 @@ were added.
 | Spelling | Why not |
 | --- | --- |
 | `let`, `function`, `this` | A second name for `var`, `func` and `self`. `let` and `this` are valid identifiers in `.gd`, so converting would have to rename them. |
-| `?.`, `??` | New semantics (analyzer and VM work). Desugaring would evaluate the left side twice. |
+| `?.`, `??` | New semantics (analyser and VM work). Desugaring would evaluate the left side twice. |
 | `===`, `!==` | GDScript has no loose equality for them to differ from; they would suggest one. |
 | `++`, `--` | Statement or expression semantics would have to be invented. `+= 1` exists. |
 | `for (init; cond; step)` | No matching construct; it would need a `while` rewrite that changes how `continue` behaves. |
-| `switch` / `case` | `match` does not fall through. The same keywords with different behavior would mislead. |
+| `switch` / `case` | `match` does not fall through. The same keywords with different behaviour would mislead. |
 | Template strings `` `${x}` `` | The tokenizer would have to produce nested expressions. A later version could turn them into `str()` calls. |
 | `class X extends Y { }` around a whole file | A script file is the class; there is no header to put it on. Inner classes already read this way. |

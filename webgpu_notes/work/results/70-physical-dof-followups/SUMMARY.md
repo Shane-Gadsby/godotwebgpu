@@ -32,7 +32,7 @@ pair, 4/4 maxdiff 0 (physical hexagon Low, physical circle Medium, practical hex
 **6% unclamped where 3% clamped:** 200 mm f/2.8, focus 5 m, wall 50 m, 2560×1440, circle Medium (model radius
 80.4 px; cap 43.2 px at 3%, 86.4 at 6%): pre-change default 42.76 (F+) / 43.06 (Mobile), new default **79.53 / 79.99**;
 hexagon Medium 10-90% width 112.3 (model 111.3). Web (1280×720 canvas, rendered at 2560×1440, see below): radius 39.79
-canvas px against 40.18 modeled (3% would cap at 21.6).
+canvas px against 40.18 modelled (3% would cap at 21.6).
 
 **Legacy reproduces upstream's look for the same size** (`tools/legacy.sh`, `matched.py`). The reference is the
 pre-change editor drawing the same thin-lens size through upstream's physical-mode path, the way camera-sim does

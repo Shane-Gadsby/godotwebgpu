@@ -12,7 +12,7 @@ Results: webgpu_notes/work/results/07-forward-plus-parity/
 The acceptance test of the swap. Before the swap the Forward+ matrix was at parity on every feature
 (`run_forward_plus.mjs --parity`, TASKS.md §4.29: 71/71 except the spec-limited gaps of §2.31). Export-time baking runs
 the converter out of process, so a baked export made by the *existing* editor + templates with the SPIRV-Cross
-`tint_convert_cli` already renders SPIRV-Cross WGSL for every baked shader — no engine rebuild needed for a first
+`tint_convert_cli` already renders SPIRV-Cross WGSL for every baked shader: no engine rebuild needed for a first
 reading; the full reading needs task 03's templates (runtime conversion) and task 02's scans.
 
 ## Plan

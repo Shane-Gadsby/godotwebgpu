@@ -18,7 +18,7 @@ gets `free_data()` + `configure()`. Concretely, on every scale change:
 | colour/depth/MSAA/velocity, SSAO/SSIL/SSR/SSCS buffers, cluster builder | `RenderSceneBuffersRD`, `RenderBufferDataForwardClustered::free_data()` | freed and reallocated at the new size |
 | **FSR 2 context** | `RenderBufferDataForwardClustered::fsr2_context` | `memdelete`d; `ensure_fsr2()` creates a new one next frame with `maxRenderSize` = the *new* internal size. New context = `firstExecution` = accumulation reset (`ffx_fsr2.cpp:822`): the upscaled history (display size) is thrown away |
 | TAA history | named texture `taa/history` | freed; `TAA::process()` reseeds it from the current frame (no flash, but the frame and the next few are un-accumulated: aliasing/shimmer returns until it re-converges) |
-| **auto-exposure luminance** | `Luminance::LuminanceBuffers::current` | freed and recreated **cleared to 0**; `luminance_reduce.glsl` then adapts from `prev_lum = 0` (clamped to the min sensitivity) at `auto_exposure_speed` — an exposure pump on every change. `set_immediate` is not raised because the camera attributes' version did not change |
+| **auto-exposure luminance** | `Luminance::LuminanceBuffers::current` | freed and recreated **cleared to 0**; `luminance_reduce.glsl` then adapts from `prev_lum = 0` (clamped to the min sensitivity) at `auto_exposure_speed`: an exposure pump on every change. `set_immediate` is not raised because the camera attributes' version did not change |
 | SDFGI / VoxelGI / volumetric fog | per-viewport, but fog's froxel buffers follow the internal size | fog: reallocated (temporal reprojection restarts) |
 | samplers (mip bias = log2(scale)) | `update_samplers()` | recreated (cheap) |
 
@@ -264,7 +264,7 @@ On `Viewport` (and `RenderingServer.viewport_set_scaling_3d_dynamic*`), with pro
 
 | member | type, default | meaning |
 |---|---|---|
-| `scaling_3d_dynamic` | bool, `false` | on/off. Off = exactly today's behavior: no controller, no extra timestamps |
+| `scaling_3d_dynamic` | bool, `false` | on/off. Off = exactly today's behaviour: no controller, no extra timestamps |
 | `scaling_3d_dynamic_target_fps` | float, `60.0` | the frame rate to hold |
 | `scaling_3d_dynamic_min_scale` | float, `0.5` | lower bound |
 | `scaling_3d_dynamic_max_scale` | float, `1.0` | upper bound (> 1.0 allowed with Bilinear: supersampling when there is room; clamped to 1.0 with FSR 2, which only upscales) |
@@ -298,7 +298,7 @@ side reads the effective scale through `RenderingServer` when it emits the signa
 | CPU-bound | misses with GPU < 0.75 B; fallback: < 25 % of predicted gain | prototype |
 | backoff | CPU probe 5 s doubling to 60 s; failed up-probe 10 s doubling to 120 s | prototype |
 
-## 7. Per-renderer and per-platform behavior
+## 7. Per-renderer and per-platform behaviour
 
 ### 7.1 WebGPU: GPU time needs a driver fix first
 
@@ -337,7 +337,7 @@ controller starts there and only adjusts. Picking "Auto" again = clear the saved
 
 - **Off**: nothing. No controller, no timestamp writes beyond what `viewport_set_measure_render_time` already does,
   no change to `configure()` for viewports whose dynamic flag is false. The FSR 2/TAA/auto-exposure preservation of
-  §4 does change behavior on a *manual* scale change (it stops flashing); if "off must be bit-identical" includes
+  §4 does change behaviour on a *manual* scale change (it stops flashing); if "off must be bit-identical" includes
   manual changes, gate §4 on the dynamic flag (question Q1).
 - **On**: the controller is a median of 30 floats per decision and a few comparisons per frame: microseconds. Two
   GPU timestamps per viewport per frame. A scale change: 0.4-2.3 ms CPU (§2.2), plus FSR 2 context creation no
@@ -347,4 +347,4 @@ controller starts there and only adjusts. Picking "Auto" again = clear the saved
 ## 10. What this round did not do
 
 No engine code. No Safari, no Android, no throttled-GPU run (the CPU-bound case used a busy-wait, the GPU-bound case
-a shader loop, which bracket the same behavior). The FSR 2 "no flash" check after §4.1 belongs to the build task.
+a shader loop, which bracket the same behaviour). The FSR 2 "no flash" check after §4.1 belongs to the build task.

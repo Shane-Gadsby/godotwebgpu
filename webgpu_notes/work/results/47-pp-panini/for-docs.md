@@ -17,12 +17,12 @@ On both classes.
 
 A wide field of view (90 degrees and more, common in first-person games) stretches everything at the sides of an
 ordinary perspective image sideways. The Panini projection (Sharpless, Ballestrem and Thomas, 2010) keeps vertical lines
-and lines through the center straight while showing the sides at their real proportions, so a 120-degree view looks
+and lines through the centre straight while showing the sides at their real proportions, so a 120-degree view looks
 natural.
 
 The image is zoomed in just enough that no border shows. The horizontal field of view stays the camera's; the vertical
-one narrows (at 120 degrees horizontal with `panini_distance` 1.0, the center shows about two thirds of the height it
-did). Raise the camera's `fov` to get it back. The center is magnified by the same amount, so it is a little softer.
+one narrows (at 120 degrees horizontal with `panini_distance` 1.0, the centre shows about two thirds of the height it
+did). Raise the camera's `fov` to get it back. The centre is magnified by the same amount, so it is a little softer.
 
 `Camera3D.unproject_position()`, `project_ray_normal()`, `project_local_ray_normal()` and `project_position()` follow the
 projection, so mouse picking and HUD markers placed over 3D objects stay on them. They use the camera's own attributes,
@@ -44,7 +44,7 @@ Renderer support (add a row): `| Panini projection | yes | yes | yes | yes |`
 
 Limitations (add):
 - The Panini projection applies only to a perspective camera rendering one view: not to orthogonal cameras, and not in
-  XR. A frustum camera with an offset is projected around the center of its frame.
+  XR. A frustum camera with an offset is projected around the centre of its frame.
 - `Camera3D.get_frustum()` and `is_position_in_frustum()` still describe the rendered (wider) frustum, and the camera's
   screen functions do not follow lens distortion (only the Panini projection).
 - Like distortion, effects before the tonemap pass (depth of field, SSR, compositor effects) work on the unprojected

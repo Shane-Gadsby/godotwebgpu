@@ -32,10 +32,10 @@ binary knows its commit hash (`GODOT_VERSION_HASH`) but no fork version.
 
 ## Goal
 
-1. The update check asks GitHub's releases API for this fork (`https://api.github.com/repos/Shane-Gadsby/godotwebgpu/releases`
-   — published releases only; drafts and prereleases per the existing "stable only / any" setting if there is one) instead
+1. The update check asks GitHub's releases API for this fork (`https://api.github.com/repos/Shane-Gadsby/godotwebgpu/releases`:
+   published releases only; drafts and prereleases per the existing "stable only / any" setting if there is one) instead
    of godotengine.org, and the label/button opens the release page. Keep the existing UX, settings and offline/network
-   mode behavior; keep upstream's code path intact where it costs nothing (an `#ifdef`-free switch, e.g. a constant for
+   mode behaviour; keep upstream's code path intact where it costs nothing (an `#ifdef`-free switch, e.g. a constant for
    the repo), and tag every change `// WebGPU fork` or as the surrounding code does, so an upstream sync sees it.
 2. Decide how "newer" is determined, and say why. Options: (a) a fork version constant in the source (e.g. in
    `version.py` as a new field, surfaced as `GODOT_VERSION_...` or an `Engine.get_version_info()` key) that the release
@@ -48,7 +48,7 @@ binary knows its commit hash (`GODOT_VERSION_HASH`) but no fork version.
    push anything: reading the public API is fine.
 3. Tests: a unit test for the version parsing/comparison (tests/ directory, doctest, as upstream tests the existing
    label if it does), and a manual check in a windowed editor under Xvfb against the live API (screenshot of the label
-   in results/), plus offline behavior.
+   in results/), plus offline behaviour.
 
 ## Verification
 

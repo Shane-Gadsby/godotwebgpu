@@ -5,7 +5,7 @@ State: ready-for-integration (branch work/6).
 ## What changed
 - `TINT_CONVERT_CLI=<path>` selects the converter in every tier that drives it (preprocessing_tests, shader_corpus run_tests + validate_spirv_dump, spec_constant_overrides, wgsl_cache/test_determinism.sh, wgsl_precompile.py). Default bin/tint_convert_cli (SPIRV-Cross); Tint reference bin/tint_convert_cli.tint.
 - preprocessing_tests: 32 assertions parsed Tint's WGSL spelling. Now backend-neutral (canon(): vec4f vs vec4<f32>, 0i vs 0; `u` suffixes on bindings/array sizes; module-scope const or var<private> for hoisted arrays; `switch (`; Y-negation pattern).
-- SPIRV-Cross regression fixed: patch 0006 (16-bit normalized storage formats; CanvasSdfShaderRD:4,5.comp failed to convert, Tint did them).
+- SPIRV-Cross regression fixed: patch 0006 (16-bit normalised storage formats; CanvasSdfShaderRD:4,5.comp failed to convert, Tint did them).
 - shader_corpus/expected_failures.json: reason per entry; same 11 failing variants under both backends (339-file dump from the editor on lavapipe).
 - Fuzzers: build_fuzzers.sh was already stale (object dirs); fixed, ported (SPIRV-Cross default, WGSL_BACKEND=tint option), child-process signal handlers reset so forked-backend aborts do not write false crash artifacts.
 - CI: tint-cli cache keys include the SPIRV-Cross sources.

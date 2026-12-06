@@ -9,7 +9,7 @@
   DOF pass (Forward+ and Mobile; Compatibility has no DOF). Physical: achromat secondary spectrum f/2200 (Smith 5.3),
   thin-lens offset k u / f x the blur size, constant through the focus; Practical: red/blue blur x (1 -/+ 0.027 x
   strength). Bokeh push constant's `pad` -> `longitudinal_ca` (half2), flag bit 11 of `shape_flags`. Verified on a
-  defocused edge: fringe 2.10 px vs 2.13 modeled at f/1.4, half that at f/2.8, green behind / magenta in front; off
+  defocused edge: fringe 2.10 px vs 2.13 modelled at f/1.4, half that at f/2.8, green behind / magenta in front; off
   bit-identical (Forward+/Mobile/Compatibility x shapes x qualities).
 - **Mobile physical DOF fixed** (hand-offs `mobile-dof-physical`, default "Fix it"): `bokeh_dof_raster()` now takes
   the physical flags and the 32 px cap from a negative transition, as `bokeh_dof_compute()` does. Before, a Physical

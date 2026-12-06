@@ -12,7 +12,7 @@ Read `webgpu_notes/work/camera-batch.md` and TASKS.md §4.52-4.55 first.
 ## Goal
 
 1. **Longitudinal chromatic aberration** (user answer `ca-aperture`: lateral CA stays physical; longitudinal CA "as a
-   later DOF task"): colored fringes on out-of-focus edges (purple in front of focus, green behind, Bokeh-fringing),
+   later DOF task"): coloured fringes on out-of-focus edges (purple in front of focus, green behind, Bokeh-fringing),
    from the per-wavelength focus shift; shrinks when stopping down. In the DOF pass (Forward+ and Mobile where DOF runs),
    CameraAttributes properties (enable, strength; physical: from aperture), default off, bit-identical when off. Model
    cited; verify fringe color/width vs the model on a defocused edge at two apertures.

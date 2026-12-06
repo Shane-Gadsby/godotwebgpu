@@ -7,10 +7,10 @@ balance). Text below is user-facing; the class reference XML is already on the b
 
 ## Camera exposure automation
 
-A camera decides two things on its own when you let it: how bright to make the picture (auto exposure) and what color
+A camera decides two things on its own when you let it: how bright to make the picture (auto exposure) and what colour
 the light is (auto white balance). `CameraAttributes` (both `CameraAttributesPractical` and `CameraAttributesPhysical`)
 now lets you choose **where** auto exposure looks, the way a camera's metering modes do, and adds **auto white
-balance**. Everything is off or at its old behavior by default: a project that does not change these settings renders
+balance**. Everything is off or at its old behaviour by default: a project that does not change these settings renders
 exactly as before.
 
 Both run on the GPU every frame and never read anything back, so they cost no stall. They are **Forward+ only**
@@ -24,10 +24,10 @@ Turn on `auto_exposure_enabled`, then pick `auto_exposure_metering_mode`:
 |---|---|---|
 | **Average** (default) | The whole frame, evenly. Godot's auto exposure as it always was. | Evenly lit scenes. |
 | **Center-Weighted** | The whole frame, with 75% of the weight in a central circle half the frame height across (Nikon's classic definition: 75% in a 12 mm circle of a 36x24 mm frame). | A subject in the middle with a bright sky or window around it. |
-| **Spot** | Only a small circle: `auto_exposure_metering_spot_size` percent of the frame (default 2.5%, the size of camera spot meters), centered at `auto_exposure_metering_spot_point` (UV, (0.5, 0.5) is the center). | Exposing exactly for one thing: a face in a backlit doorway, a stage performer under a spotlight. Move the point from a script to follow a subject. |
+| **Spot** | Only a small circle: `auto_exposure_metering_spot_size` percent of the frame (default 2.5%, the size of camera spot meters), centred at `auto_exposure_metering_spot_point` (UV, (0.5, 0.5) is the centre). | Exposing exactly for one thing: a face in a backlit doorway, a stage performer under a spotlight. Move the point from a script to follow a subject. |
 | **Highlight-Weighted** | The brightest part of the frame: the `auto_exposure_metering_highlight_percentile`-th percentile (default 99) is exposed just to the clipping point, so only the brightest 1% may blow out. | Keeping detail in skies, neon, fire or snow, at the cost of darker shadows. |
 
-All modes measure the same thing per pixel (the brightest color channel, in linear light) and share the existing
+All modes measure the same thing per pixel (the brightest colour channel, in linear light) and share the existing
 settings: `auto_exposure_scale` is still the exposure compensation (twice the scale = one stop brighter; with
 Highlight-Weighted the default 0.4 puts the chosen percentile exactly at 1.0 before tonemapping), `auto_exposure_speed`
 how fast it follows, and the min/max sensitivity the limits. The circles are defined relative to the frame, so the
@@ -52,8 +52,8 @@ func _process(_delta):
 
 ### Auto white balance (White Balance group)
 
-Turn on `white_balance_auto`. The camera then estimates the color of the light from the picture and corrects it, so a
-gray card under a tungsten lamp comes out gray, and follows the light as it changes (walking from a sunlit street into
+Turn on `white_balance_auto`. The camera then estimates the colour of the light from the picture and corrects it, so a
+grey card under a tungsten lamp comes out grey, and follows the light as it changes (walking from a sunlit street into
 a lamp-lit room).
 
 | Property | Default | What it does |
@@ -63,9 +63,9 @@ a lamp-lit room).
 | `white_balance_auto_min_temperature` | 2500 K | The warmest light it corrects fully. Warmer light (candles, sunsets) keeps some warmth. |
 | `white_balance_auto_max_temperature` | 10000 K | The coolest light it corrects fully. |
 
-How it estimates: it averages the pixels that look gray once corrected, ignoring saturated colors and anything bright
-enough to clip, and repeats that every frame, so it settles on the neutral surfaces of the scene (walls, floors, gray
-objects) rather than on whatever is most colorful.
+How it estimates: it averages the pixels that look grey once corrected, ignoring saturated colours and anything bright
+enough to clip, and repeats that every frame, so it settles on the neutral surfaces of the scene (walls, floors, grey
+objects) rather than on whatever is most colourful.
 
 The manual `white_balance_temperature` and `white_balance_tint` keep working **on top** of auto white balance, as a
 bias: at their defaults (6500 K, 0) they do nothing; set the temperature to 5000 K and the corrected picture comes out
@@ -80,8 +80,8 @@ attributes.white_balance_auto_min_temperature = 3500.0 # do not fully neutralize
 attributes.white_balance_temperature = 7000.0 # and bias toward warm, like a camera's "ambience priority" AWB
 ```
 
-**Limits.** Like every auto white balance that judges the light from the picture, a frame filled with one color (a
-forest, a field of red flowers, a sunset sky) is partly read as colored light and pulled toward gray. Narrow the
+**Limits.** Like every auto white balance that judges the light from the picture, a frame filled with one colour (a
+forest, a field of red flowers, a sunset sky) is partly read as coloured light and pulled toward grey. Narrow the
 temperature range for such scenes, or keep the manual white balance.
 
 ### Renderer support

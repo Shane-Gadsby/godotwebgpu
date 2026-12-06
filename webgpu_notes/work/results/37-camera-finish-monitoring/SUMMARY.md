@@ -15,7 +15,7 @@ Branch `work/37`. State: ready-for-integration.
   256-thread max pass; 1028-uint storage buffer), shared math in `camera_finish_inc.glsl` (identical copy in
   `drivers/gles3/shaders/effects/`). Registered in `drivers/webgpu/wgsl_precompile.py`.
 - Compatibility: `GLES3::CameraFinish` (`drivers/gles3/effects/camera_finish.*`, shader `camera_finish.glsl` with
-  modes NR/sharpen/overlay + `LINEAR_INPUT` specialization), hooked after `_render_post_processing()`. **No histogram**
+  modes NR/sharpen/overlay + `LINEAR_INPUT` specialisation), hooked after `_render_post_processing()`. **No histogram**
   in Compatibility (needs compute); documented in the class reference.
 - **CameraAttributes** (shared base): groups Noise Reduction (`noise_reduction_enabled/strength/chroma_only`) and
   Sharpening (`sharpening_enabled/amount/radius/halo`). RS `camera_attributes_set_noise_reduction()`,
@@ -23,7 +23,7 @@ Branch `work/37`. State: ready-for-integration.
   per-output-height settings (model and sources in the "Camera finish" comment in `camera_attributes_storage.cpp`:
   bilateral filter, Tomasi-Manduchi 1998; Rec. 709 Y'CbCr; unsharp mask with the FidelityFX CAS ringing clamp).
 - **Camera3D** group Monitoring: `monitoring_visible_in_output`, subgroups Zebras (level 95 IRE, second zebra = +-5 IRE
-  window at 70), Focus Peaking (color, sensitivity), False Color (ARRI ALEXA bands), Histogram (Luma/RGB, corner,
+  window at 70), Focus Peaking (colour, sensitivity), False Color (ARRI ALEXA bands), Histogram (Luma/RGB, corner,
   size, opacity). RS `camera_set_monitoring_{zebras,focus_peaking,false_color,histogram}()` + enums
   `RS.CameraMonitoringHistogramMode/Position`; `RendererSceneCull::Camera::monitoring` -> `CameraData::monitoring`
   (new `RendererSceneRender::CameraMonitoring` struct). Camera3D sends the overlays only when
@@ -45,11 +45,11 @@ checker at 3 m beside one at 12 m behind a far DOF. References are independent n
 | Default render vs pre-change editor (ramp, step) | 0 px differ | 0 px | 0 px | = native, 0 px |
 | Zebra 95: fraction above level / 2x stripe coverage | 0.0470 / 0.0471, 0 stray px, 0 column mismatch | 0.0478 / 0.0479, 0 / 0 | 0.0204 / 0.0212, 1 boundary column* | 0.0470 / 0.0468, 0 / 0 |
 | Zebra 2 (70 +-5 window) | 0.1027 / 0.1026, 0 / 0 | 0.1034 / 0.1035 | 0.0556 / 0.0550, 1 boundary column* | 0.1027 / 0.1028 |
-| False color vs ARRI table on the ramp | 100% within 2/255 | 100% | 99.14%, every miss < 0.15 IRE from a band edge* | pixel-identical to native |
+| False colour vs ARRI table on the ramp | 100% within 2/255 | 100% | 99.14%, every miss < 0.15 IRE from a band edge* | pixel-identical to native |
 | Histogram bar heights vs CPU histogram (luma; RGB) | 640/640 and 1920/1920 columns exact | exact | not supported (documented) | exact; pixel-identical to native |
 | Focus peaking vs CPU Sobel, same threshold | IoU 1.000; 23690 px marked in focus, 0 behind DOF | IoU 1.000; 0 behind DOF | IoU 0.997 (no DOF in Compatibility) | IoU 1.000; identical to native |
 | Game run, overlays on, Visible in Output off | 0 px differ from no overlays | 0 px | 0 px | 0 px |
-| Editor-hint run (`--editor -s`, SubViewport attached to the camera as the inspector preview does), Visible in Output off | overlays drawn, false color 100% vs table | same | same (99.14%*) | n/a |
+| Editor-hint run (`--editor -s`, SubViewport attached to the camera as the inspector preview does), Visible in Output off | overlays drawn, false colour 100% vs table | same | same (99.14%*) | n/a |
 
 \* Compatibility's render target holds more than 8 bits, so pixels within one 8-bit step of a threshold read back on
 the other side; every miss is within 0.15 IRE of a band edge (one code value = 0.39 IRE).
@@ -81,7 +81,7 @@ Sharpening on the step; the numpy reference is a dense-Gaussian unsharp mask wit
 | amount 1, halo 1 at **2160p** (sigma 4 px) | 0.403 / 0.450 | **4 / 4** (doubles with resolution) | 3.8/255 |
 
 At 2160p the taps stride 2 px (bilinear, at most 9x9), so the peak is lower than a dense Gaussian's; the output
-overshoot is the same at both resolutions, which is the frame-relative behavior wanted. Mobile is identical;
+overshoot is the same at both resolutions, which is the frame-relative behaviour wanted. Mobile is identical;
 Compatibility within 0.8/255. WebGPU step and sharpened step are pixel-identical to native.
 
 WebGPU: exported with the worktree's `template_debug` nothreads WebGPU template; system Chrome, headed, adapter
@@ -99,8 +99,8 @@ validation: 280 modules, 0 invalid, 0 of them expected
 SMOKE OK (smoke-20261028-085935-297489)
 ```
 
-Screenshots (`screenshots/`): zebras 95, zebra 2 at 70, false color, luma and RGB histograms, focus peaking, all
-overlays together (all WebGPU), false color in Compatibility, NR off vs strength 1 and sharpening off vs on (3x crops).
+Screenshots (`screenshots/`): zebras 95, zebra 2 at 70, false colour, luma and RGB histograms, focus peaking, all
+overlays together (all WebGPU), false colour in Compatibility, NR off vs strength 1 and sharpening off vs on (3x crops).
 
 ## What the lead must run
 
@@ -122,7 +122,7 @@ overlays together (all WebGPU), false color in Compatibility, NR off vs strength
   CameraAttributes additions sit before the grain/LUT blocks rather than after them, away from where tasks 33-36 append.
 - Cost when on: one RT copy plus one full-screen pass per enabled stage; NR and sharpening use up to 9x9 taps (81
   fetches) per pixel; the histogram is one compute dispatch over the frame plus a 256-thread pass. Off = zero.
-- Histogram bars are normalized to the tallest bin, so a frame dominated by one value (a black background) shows the
+- Histogram bars are normalised to the tallest bin, so a frame dominated by one value (a black background) shows the
   rest as tiny bars, as on many cameras; a log scale would be a follow-up.
 - Single-view only: skipped in XR/multiview. NR/sharpening are skipped in debug draw modes and reflection probes.
 - With HDR 2D the pass works on sRGB-encoded values and converts back; with HDR output (values > 1) the overlays

@@ -10,7 +10,7 @@ camera LUTs (§4.48). Locations decided by the user and lead:
   reduction and sharpening** (user's call).
 - **Environment** (scene look, driven by scene lights, next to glow): lens flare + veiling glare, diffusion filters.
 - **Camera3D** (user's call): autofocus (target node / point, speed, modes; the lens side such as breathing stays in
-  CameraAttributes), stabilization / handheld shake, and **monitoring overlays** (zebras, focus peaking, false color,
+  CameraAttributes), stabilization / handheld shake, and **monitoring overlays** (zebras, focus peaking, false colour,
   histogram) with a **"Visible in Output"** check box: off = drawn only in the editor (editor viewport camera preview,
   Camera3D preview), on = also in the running game.
 - Quality knobs (sample counts) that are per project go in ProjectSettings next to the DOF ones, as DOF does.
@@ -55,7 +55,7 @@ camera LUTs (§4.48). Locations decided by the user and lead:
   a `-s script.gd` SceneTree script, rendered with `xvfb-run -a -s "-screen 0 2600x1500x24" <editor> --path <proj>
   --rendering-method forward_plus|mobile|gl_compatibility --resolution WxH -s script.gd -- args`, saving
   `get_viewport().get_texture().get_image()` after ~10 frames, then numbers checked in Python against an independent
-  reference (numpy, or colour-science in a venv) — not only "it changed". For the web: export with a `custom_template/debug`
+  reference (numpy, or colour-science in a venv), not only "it changed". For the web: export with a `custom_template/debug`
   preset (headless export), serve, and capture the canvas with Playwright using **system Chrome headed**:
   `executablePath: '/usr/bin/google-chrome-stable', headless: false, args: ['--enable-unsafe-webgpu',
   '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'], ignoreDefaultArgs: ['--enable-unsafe-swiftshader']`,

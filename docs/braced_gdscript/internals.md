@@ -5,9 +5,9 @@ For people changing the engine side. The design record, with the decisions' hist
 
 ## How a `.gdb` file is compiled
 
-`.gdb` is not a second language. GDScript's resource loader recognizes it (`gdscript_resource_format.cpp`, along with
+`.gdb` is not a second language. GDScript's resource loader recognises it (`gdscript_resource_format.cpp`, along with
 `.gdbc`), so it loads as a `GDScript` resource and goes through the same parser,
-analyzer and compiler. `GDScriptLanguage::is_gdscript_path()` replaces every `get_extension() == "gd"` comparison in
+analyser and compiler. `GDScriptLanguage::is_gdscript_path()` replaces every `get_extension() == "gd"` comparison in
 the module; `GDScriptTokenizer::is_braced_path()` picks the tokenizer mode.
 
 **Tokenizer translation (D2).** In brace mode (`GDScriptTokenizerText::set_brace_mode()`,
@@ -34,7 +34,7 @@ The Rider plugin's `GdbPsiLexer` implements the same table and must change with 
 of the file still parses.
 
 **Parser hooks.** Ternary `c ? a : b` is `parse_question_mark()`, in the rule table at `PREC_TERNARY`, active only when
-`braced_syntax` (from the script path) is set. Arrow bodies that call a void function are accepted by the analyzer's
+`braced_syntax` (from the script path) is set. Arrow bodies that call a void function are accepted by the analyser's
 `resolve_return()` for braced lambdas. The parser can record a block log (`set_block_log()`: each block's `:` and its
 end), the `?` positions and the arrow returns; the converter uses those.
 
@@ -68,7 +68,7 @@ output and refuse on any difference.
 ## Touch points
 
 Every change to upstream files carries a `// GDB` comment. `grep -rn "// GDB" --include=*.cpp --include=*.h .` lists
-them: about 110 lines in 39 files, mostly in `modules/gdscript/` (tokenizer, parser, analyzer, resource format,
+them: about 110 lines in 39 files, mostly in `modules/gdscript/` (tokenizer, parser, analyser, resource format,
 language server, tests), plus `main/main.cpp` (CLI), `editor/script/` (script editor, create dialog),
 `editor/docks/filesystem_dock.*` (public `rename_file()`), `scene/gui/code_edit.*` and `core/object/editor_language.h`.
 New files are `gdscript_tokenizer_braces.cpp`, `gdscript_formatter.{h,cpp}`, `modules/gdscript/editor/gdscript_braced_conversion.*`,

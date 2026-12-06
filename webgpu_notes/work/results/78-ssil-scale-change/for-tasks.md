@@ -4,7 +4,7 @@
 
 **4.x A 3D scale change keeps SSIL's (and SSR's) last frame** (2026-10-29, work task 78; user answer
 `ssil-scale-change`: carry it over). `RenderSceneBuffersRD::configure()` now also carries `rb_sslf/last_frame` (the
-previous frame's color that SSIL and SSR sample, with SSIL's 6 mips), and `SSEffects::allocate_last_frame_buffer()`
+previous frame's colour that SSIL and SSR sample, with SSIL's 6 mips), and `SSEffects::allocate_last_frame_buffer()`
 resamples it bilinearly into the new size (`copy_to_fb_rect()`, as TAA's history in §4.86) and rebuilds the mip chain,
 instead of clearing it to black. The texture gets `COLOR_ATTACHMENT` only when it is resampled, so a viewport that never
 reconfigures is unchanged; a carried frame that SSIL/SSR no longer want is freed on the next frame. Native bench (task

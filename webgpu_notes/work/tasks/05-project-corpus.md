@@ -3,7 +3,7 @@
 State: integrated (merged 5ec31c3aa4; corpus re-run after patch 0015: 2566/2566 valid, interface identical)
 Owner: worker-05
 Claimed: 2026-10-25
-Needs: — (the existing editor bin/godot.linuxbsd.editor.x86_64 + your tint_convert_cli; Chrome compile, no lease)
+Needs:: (the existing editor bin/godot.linuxbsd.editor.x86_64 + your tint_convert_cli; Chrome compile, no lease)
 Branch: work/5
 Results: webgpu_notes/work/results/05-project-corpus/
 
@@ -28,5 +28,5 @@ The engine corpus (276 variants) has no material or user shaders: those are comp
 
 ## Verification
 
-Per-project table in SUMMARY.md: stages, converted, valid, interface-identical — Tint vs SPIRV-Cross. Zero
+Per-project table in SUMMARY.md: stages, converted, valid, interface-identical: Tint vs SPIRV-Cross. Zero
 SPIRV-Cross-only failures, or each one has a proposed task.

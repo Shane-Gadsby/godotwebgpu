@@ -20,7 +20,7 @@ Branch `work/47` on 7b978e6baa. Worker-47, 2026-10-28.
   output corners on the image's corners for any s in [0, 1]. The horizontal FOV is kept; the vertical one narrows
   (0.667 of its tangent at 120 degrees, d = 1). An independent bisection on the frustum border image agrees to 1e-12.
 - **Shader**: `camera_lens_inc.glsl` (RD + Compatibility copy) gets `CAMERA_LENS_PANINI` (header.x bit 32, in
-  `CAMERA_LENS_RESAMPLE`) and `camera_lens_panini_source()`, applied in `camera_lens_source_uv()` after lateral color
+  `CAMERA_LENS_RESAMPLE`) and `camera_lens_panini_source()`, applied in `camera_lens_source_uv()` after lateral colour
   and undistortion (order lens -> projection). Parameters in the free lens slots, no layout change:
   `lens[2].zw` = output half extent in the Panini plane, `lens[4].zw` = 1 / rendered tangent half extent,
   `lens[7].zw` = d, s. Inverse in closed form: phi = atan(k) + asin(k d / sqrt(1+k^2)), k = X/(d+1).
@@ -62,7 +62,7 @@ engine's code, with the fit found by bisection. Mesh LOD off (it coarsened the d
   at 56 deg 1.764 measured vs 1.769 expected (1/cos 1.788); d1 s1: 0.979-1.000 vs 0.995 at every azimuth (round, as
   the paper's conformality on the horizon predicts); d1 s0 at 56 deg 0.705 vs 0.708; d0.5 s0.5 1.049 vs 1.058.
 - **WebGPU** (system Chrome headed, Vulkan, adapter nvidia/lovelace, not fallback, 48 textures; log "WebGPU 1.0 -
-  Forward+"), 1280x720, off / d1s1 / d0.5s0.5, analyzed against the reference: dots max 0.26-0.39 px, rod 0.24-0.33
+  Forward+"), 1280x720, off / d1s1 / d0.5s0.5, analysed against the reference: dots max 0.26-0.39 px, rod 0.24-0.33
   px, shapes within 0.03, poles ptp <= 0.34 px: the same agreement as native.
   **Not pixel-identical to native, and not because of Panini**: the web capture has partial-coverage values at
   geometry edges (e.g. 96 next to a 255 pole) where native has hard edges, already with Panini **off** (1.1% of
@@ -92,8 +92,8 @@ engine's code, with the fit found by bisection. Mesh LOD off (it coarsened the d
   RESAMPLE define, `camera_lens_source_uv()`), the RS files (one line each, after task 44's longitudinal CA),
   `CameraAttributes.xml` (inserted after `noise_reduction_strength`). Anything else using `lens[2].zw`, `lens[4].zw`
   or `lens[7].zw` collides; none of 45-50 did when I started.
-- The center is magnified by 1/fit (1.5x at 120 degrees, d = 1): softer center, as in Unity/Unreal.
+- The centre is magnified by 1/fit (1.5x at 120 degrees, d = 1): softer centre, as in Unity/Unreal.
 - Not tested: MSAA, XR (deliberately off), scaled 3D resolution (FSR), frustum cameras with an offset (projected around
-  the frame center, consistently in shader and Camera3D), combined with distortion (the shader composes them;
+  the frame centre, consistently in shader and Camera3D), combined with distortion (the shader composes them;
   Camera3D follows only the Panini, documented).
 - `Camera3D.get_frustum()` / `is_position_in_frustum()` keep the rendered frustum (a superset of what shows).

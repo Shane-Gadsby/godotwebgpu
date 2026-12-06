@@ -1,4 +1,4 @@
-# Godot WebGPU Backend — Technical Reference
+# Godot WebGPU Backend: Technical Reference
 
 ## 1. Driver Core: Object Model & Resource Management
 
@@ -34,7 +34,7 @@ Destruction is the reverse: cast ID back to pointer, release GPU handles, delete
 
 **WGShader**
 - Per-stage shader modules (6 slots: vertex, fragment, compute, etc.)
-- Per-stage raw SPIR-V bytes (for deferred specialization constant patching)
+- Per-stage raw SPIR-V bytes (for deferred specialisation constant patching)
 - Pipeline layout and per-set bind group layouts
 - Push constant emulation metadata (bind group index, binding, stage mask)
 - Merged PC group layout (when push constants share a group with material uniforms)
@@ -44,10 +44,10 @@ Destruction is the reverse: cast ID back to pointer, release GPU handles, delete
 **WGPipelineWrapper**
 - Union of render/compute pipeline handles
 - For strip topologies: both Uint16 and Uint32 pipeline variants
-- Owns specialized shader modules (released with pipeline)
+- Owns specialised shader modules (released with pipeline)
 - Stored stencil reference (applied dynamically at bind time)
 - `blend_constant_alpha`: the pipeline blends with `BLEND_FACTOR_(ONE_MINUS_)CONSTANT_ALPHA`, which WebGPU lacks; `_apply_blend_constants()` then sets the single RGBA blend constant to the alpha broadcast (a pipeline using both constant colour and constant alpha warns once and reads the colour)
-- `primitive.unclippedDepth` when the rasterization state asks for depth clamp and the device has `depth-clip-control`; the multisample mask comes from `sample_mask`; every MSAA count other than 1 is clamped to 4 (WebGPU accepts 1 and 4 only)
+- `primitive.unclippedDepth` when the rasterisation state asks for depth clamp and the device has `depth-clip-control`; the multisample mask comes from `sample_mask`; every MSAA count other than 1 is clamped to 4 (WebGPU accepts 1 and 4 only)
 
 **WGUniformSet**
 - Bind group handle
@@ -69,7 +69,7 @@ Every resource creation function follows a delete-on-failure pattern:
 - `buffer_create`: deletes WGBuffer on `wgpuDeviceCreateBuffer` failure
 - `texture_create`: releases texture AND deletes struct on view creation failure
 - `shader_create_from_container`: goto-based cleanup releases all partially-created modules and layouts
-- `render_pipeline_create`: releases specialized modules on failure
+- `render_pipeline_create`: releases specialised modules on failure
 - `uniform_set_create`: deletes WGUniformSet on `wgpuDeviceCreateBindGroup` failure
 
 ### 1.4 Async Lifetime (Freed-While-Pending Pattern)
@@ -222,9 +222,9 @@ precompiler and export-time baker (`wgsl_convert_cli`), and the fuzzers -- calls
 order exists in exactly one place. It is the source of truth; this list was written from it on 2026-10-17
 (the long-standing "twelve passes" had grown well past twelve) and checked against it on 2026-10-25. Raw word-rewriting passes live in
 `spirv_preprocess.cpp`; the three that restructure control flow or add types are written on SPIRV-Tools'
-optimizer IR in `spirv_opt_passes.cpp` (marked *IR*).
+optimiser IR in `spirv_opt_passes.cpp` (marked *IR*).
 
-0. **Input validation**: SPIRV-Tools' validator (`SPV_ENV_VULKAN_1_2`) runs on the input first, because the optimizer-based passes assert on malformed modules instead of failing. A rejected module returns empty with `invalid SPIR-V, not converted: <validator message>`, which every caller reports as a failed conversion. `wgsl_convert_cli` and the fuzzers validate; the engine's own runtime conversion opts out (`p_validate_input`), since its input is its own glslang output and validation would be pure load time. Every optimizer-based pass also runs `check_ir_preconditions()` and skips itself on a module an earlier raw pass broke.
+0. **Input validation**: SPIRV-Tools' validator (`SPV_ENV_VULKAN_1_2`) runs on the input first, because the optimiser-based passes assert on malformed modules instead of failing. A rejected module returns empty with `invalid SPIR-V, not converted: <validator message>`, which every caller reports as a failed conversion. `wgsl_convert_cli` and the fuzzers validate; the engine's own runtime conversion opts out (`p_validate_input`), since its input is its own glslang output and validation would be pure load time. Every optimiser-based pass also runs `check_ir_preconditions()` and skips itself on a module an earlier raw pass broke.
 1. **inline_opaque_functions**: inlines functions that take textures/samplers as parameters, so every later pass sees handles only at their use sites.
 2. **freeze_spec_constant_ops** -- only when `spec_constants_overridable()` says no: evaluates `OpSpecConstantOp` and fixes every spec constant to its default. Otherwise spec constants stay and become WGSL `@id(N) override`s.
 3. **rewrite_copy_logical**: `OpCopyLogical` → `OpCopyObject` (SPIR-V 1.4+).
@@ -237,7 +237,7 @@ optimizer IR in `spirv_opt_passes.cpp` (marked *IR*).
 10. **strip_memory_barrier**: `OpMemoryBarrier` → `OpNop`.
 11. **strip_image_write_operands** / 12. **strip_image_fetch_read_flag_only_operands**: drop sign-extension-only image operand masks Tint's reader rejected (kept: they carry nothing WGSL can express).
 13. **hoist_constant_local_arrays**: constant-initialized local arrays become module-scope constants.
-14. **split_initialized_local_arrays**: the remaining initialized local arrays get explicit stores instead of an initializer.
+14. **split_initialized_local_arrays**: the remaining initialised local arrays get explicit stores instead of an initializer.
 15. **strip_helper_invocation_builtin**: `HelperInvocation` → false.
 16. **fold_ballot_bit_count** then 17. **lower_subgroup_ops**: subgroup ballots and reductions folded to single-lane equivalents (WebGPU has no subgroups here).
 18. **fix_nonfinite_literals**: Inf/NaN literals → FLT_MAX / FLT_MIN (WGSL has no such literals).
@@ -248,13 +248,13 @@ optimizer IR in `spirv_opt_passes.cpp` (marked *IR*).
 23. **infer_readonly_storage**: adds `NonWritable` to SSBOs never written, so the converter emits `var<storage, read>`.
 24. **strip_writeonly_storage_decoration**: write-only SSBOs become read-write (WGSL has no write-only buffers).
 25. **eliminate_dead_resources**: drops resource variables the entry point never uses.
-26. **eliminate_local_single_block_vars** (SPIRV-Tools optimizer): removes the load/store idiom that otherwise fails WGSL's uniformity analysis.
+26. **eliminate_local_single_block_vars** (SPIRV-Tools optimiser): removes the load/store idiom that otherwise fails WGSL's uniformity analysis.
 
 ### 4.2 SPIRV-Cross Conversion
 
 After preprocessing, the SPIR-V is passed to SPIRV-Cross's WGSL backend (`thirdparty/spirv-cross-wgsl`, Ludicon/spirv-cross-wgsl, namespace `spirv_cross_wgsl`) via `spirv_cross_wrapper_spirv_to_wgsl()`; `webgpu::spirv_to_wgsl()` (`spirv_to_wgsl.cpp`) is the runtime entry point that runs `run_pipeline()` first. The wrapper sets `allow_non_uniform_derivatives` (the backend then emits `diagnostic(off, derivative_uniformity)` where implicit derivatives are used) and marks storage buffers the vertex stage only reads `NonWritable`, since WebGPU forbids `read_write` storage in vertex shaders. SPIRV-Cross reports an unsupported shader by throwing, so its translation units, and only those, are built with `-fwasm-exceptions`; the wrapper catches and the caller sees a failed conversion. Spec constants come out as `@id(N) override`.
 
-Four local patches, never upstreamed (`thirdparty/README.md`): `0001` emits the barrier/load/barrier broadcast idiom as `workgroupUniformLoad`, `0006` adds the 16-bit normalized storage formats, `0015` passes uniform compute builtins (`workgroup_id`, `num_workgroups`) as parameters so barrier uniformity holds, and `0019` never emits a WGSL `for` (Mali-G615 / Chrome ran a negative-start counted loop zero times). Tint, the converter until October 2026, is gone from the tree (`webgpu_notes/TASKS.md` §4.36).
+Four local patches, never upstreamed (`thirdparty/README.md`): `0001` emits the barrier/load/barrier broadcast idiom as `workgroupUniformLoad`, `0006` adds the 16-bit normalised storage formats, `0015` passes uniform compute builtins (`workgroup_id`, `num_workgroups`) as parameters so barrier uniformity holds, and `0019` never emits a WGSL `for` (Mali-G615 / Chrome ran a negative-start counted loop zero times). Tint, the converter until October 2026, is gone from the tree (`webgpu_notes/TASKS.md` §4.36).
 
 ### 4.3 WGSL Post-Processing
 
@@ -263,13 +263,13 @@ Four local patches, never upstreamed (`thirdparty/README.md`): `0001` emits the 
 - Prepend `diagnostic(off, derivative_uniformity);` (suppress non-uniform control flow errors)
 - Prepend SSBO_USED metadata comments for per-stage BGL visibility
 
-### 4.4 Specialization Constants
+### 4.4 Specialisation Constants
 
 Implemented via SPIR-V binary patching:
 1. Scan `OpDecorate` for SpecId → result_id mapping
 2. Patch `OpSpecConstant`/`OpSpecConstantTrue`/`OpSpecConstantFalse` values in place
 3. Re-convert patched SPIR-V through full pipeline (different hash = separate cache entry)
-4. Specialized modules owned by WGPipelineWrapper, released with it
+4. Specialised modules owned by WGPipelineWrapper, released with it
 
 ### 4.5 Caching
 
@@ -307,8 +307,8 @@ rarely compiles anything; `window.godotWebGPUPipelineStats` reports the counts.
 
 **Render pipelines compiled in the background are created asynchronously.** On a driver with
 `API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION`, `PipelineHashMapRD` used to run every "background" compile
-inline, so each Forward+ specialization (~0.5 s on a desktop GPU) froze the frame. Its ahead-of-time compiles
-(ubershaders while a scene loads) and specializations now run inside `RD::set_pipeline_creation_async(true)`;
+inline, so each Forward+ specialisation (~0.5 s on a desktop GPU) froze the frame. Its ahead-of-time compiles
+(ubershaders while a scene loads) and specialisations now run inside `RD::set_pipeline_creation_async(true)`;
 the WebGPU driver creates those through `createRenderPipelineAsync()`, and the pipeline joins the map once
 `RD::render_pipeline_is_ready()`. Until then the renderer draws with the ubershader, as it does on native while a
 WorkerThreadPool compile runs. A waiting `get_pipeline()`, or a pipeline pending for 300 frames, compiles
@@ -336,13 +336,13 @@ synchronously instead. New `RenderingDeviceDriver` virtuals `pipeline_set_async_
 - LA8 (Luminance-Alpha) → RGBA8 with (L,L,L,A) pattern
 
 This conversion runs in `_validate_texture_format()`, which
-`_texture_2d_update()` calls on **every** update — not just at creation. For a
+`_texture_2d_update()` calls on **every** update, not just at creation. For a
 texture that is re-uploaded as it grows, that is a full re-expansion each time.
 
 Monochrome **font atlases** are the case where that mattered: an atlas is
 re-uploaded whenever a glyph is added to it, so a text-heavy UI paid a
 full-atlas LA8→RGBA8 expansion per new glyph (~256 KB per 256×256 atlas). The
-text servers therefore rasterize monochrome glyph atlases **directly as RGBA8**
+text servers therefore rasterise monochrome glyph atlases **directly as RGBA8**
 under `WEBGPU_ENABLED` (`MONO_GLYPH_COLOR_SIZE` /
 `_write_mono_glyph_texel()` in `text_server_adv` and `text_server_fb`), which
 removes the conversion rather than repeating it. GPU memory is identical; the
@@ -369,7 +369,7 @@ are unchanged. See `webgpu_notes/TASKS.md` Task 35.
 ### 5.3 Texture Copy Operations
 
 - `command_copy_buffer_to_texture`: always an encoder `copyBufferToTexture`. A staging buffer's CPU shadow is first queued for the pre-submit flush (`pending_lo`/`pending_hi`). It used to be `wgpuQueueWriteTexture`, which executes at submit *before* the encoder's own earlier commands, so an upload could land under a clear or copy recorded before it -- SDFGI's cascades scrolled into garbage while the camera moved
-- `command_clear_color_texture`: clears every z-slice of a 3D texture (only slice 0 was cleared before). Formats that cannot be a render attachment are cleared by an encoder copy from a cached zero buffer (or a per-clear pattern buffer for non-zero colors)
+- `command_clear_color_texture`: clears every z-slice of a 3D texture (only slice 0 was cleared before). Formats that cannot be a render attachment are cleared by an encoder copy from a cached zero buffer (or a per-clear pattern buffer for non-zero colours)
 - `command_copy_texture` / `command_copy_texture_to_buffer`: a 3D texture's z offset is `texture_offset.z`, not the array layer
 - `command_copy_buffer_to_texture_layered`: Collapses N per-layer copies into one multi-layer call (saves N-1 IPC crossings)
 - `texture_initialize_direct_layered`: Direct CPU→GPU write from malloc'd buffer (no transfer worker, no staging VRAM)
@@ -444,7 +444,7 @@ All bone data consolidated into a single GPU storage buffer:
 
 - Binding layout shifted (0-3 → 1-4) to reserve binding 0 for push constant ring buffer
 - Instance data goes through intermediary buffer to avoid reading from write-combined memory
-- `use_lcd` field explicitly initialized in all batch creation points
+- `use_lcd` field explicitly initialised in all batch creation points
 
 ### 7.4 GPU Shader Compatibility Changes
 
@@ -464,7 +464,7 @@ All bone data consolidated into a single GPU storage buffer:
 | Scene `_inc.glsl`: `POINT_COORD_USED` implies `POINT_SIZE_USED` | `POINT_COORD` alone makes the material draw points; with point size emulated the quad expansion was skipped and nothing drew (upstream bug, D3D12 too) |
 | FSR2 `NO_IMAGE_ATOMICS` buffer forms, `SPD_NO_WAVE_OPERATIONS` (`thirdparty/amd-fsr2/patches/0004`) | No texture atomics or subgroups in WGSL |
 | Volumetric fog's own nearest, clamped `depth_sampler` (binding 22) | Point sampler for the shadow-atlas gathers, separate from the shader's linear sampler |
-| Bokeh DOF, glow's first pass, auto exposure's first reduction and the last-frame copy SSR reads pass the scene color through `finite_or_zero*()` (`effects/finite_inc.glsl`, 2026-10-26) | One NaN pixel no longer becomes a black bokeh shape, a glow blob or a blank frame; the test is on the exponent bits because a compiler may fold `isnan()` / `x != x` (WGSL allows it, NVIDIA did); natively too, a divergence from upstream (`webgpu_notes/TASKS.md` §4.41, §4.44) |
+| Bokeh DOF, glow's first pass, auto exposure's first reduction and the last-frame copy SSR reads pass the scene colour through `finite_or_zero*()` (`effects/finite_inc.glsl`, 2026-10-26) | One NaN pixel no longer becomes a black bokeh shape, a glow blob or a blank frame; the test is on the exponent bits because a compiler may fold `isnan()` / `x != x` (WGSL allows it, NVIDIA did); natively too, a divergence from upstream (`webgpu_notes/TASKS.md` §4.41, §4.44) |
 | Tonemap push constant carries three white-balance cone gains (2026-10-26) | Camera white balance (`webgpu_notes/TASKS.md` §4.42); the Forward+ tonemap block is now exactly 128 bytes, Vulkan's guarantee, with a `static_assert`: nothing more fits |
 
 ### 7.5 Dynamic 3D Resolution
@@ -526,7 +526,7 @@ Files of an export with every option on: `index.html`, `index.js`, `index.wasm`,
 
 The JS engine requests maximum capabilities from the adapter:
 - All supported optional features (texture tiers, compression families, timestamp-query, etc.)
-- Maximum limits for key resources (storage buffers, buffer size, bind groups, sampled/storage textures per stage, texture dimensions 1D/2D/3D, array layers, color-attachment bytes per sample). `maxSampledTexturesPerShaderStage` must reach 48 or the engine falls back to Forward Mobile
+- Maximum limits for key resources (storage buffers, buffer size, bind groups, sampled/storage textures per stage, texture dimensions 1D/2D/3D, array layers, colour-attachment bytes per sample). `maxSampledTexturesPerShaderStage` must reach 48 or the engine falls back to Forward Mobile
 - `depth-clip-control` when the adapter has it (depth clamp for the cluster builder's light volumes)
 - `powerPreference: 'high-performance'`
 - Graceful: never requests unsupported features (gated by adapter.features.has())
@@ -591,7 +591,7 @@ Release templates no longer accidentally enable assertions (was adding ~2MB and 
 | No derivative uniformity guarantee | Prepend `diagnostic(off, derivative_uniformity)` |
 | f32::MAX decimal overflow | Replace with hex float `0x1.fffffep+127f` |
 | Limited storage texture formats | Promote R8/RG8/R16/RG16 to 32-bit |
-| No texture component swizzle | Convert L8/LA8 to RGBA8 on CPU (once per texture at load); monochrome font atlases are rasterized as RGBA8 up front and skip it entirely |
+| No texture component swizzle | Convert L8/LA8 to RGBA8 on CPU (once per texture at load); monochrome font atlases are rasterised as RGBA8 up front and skip it entirely |
 | No 3-component texture formats | RGB8/RGBH/RGBF expanded to RGBA8 on CPU (once per texture at load) |
 | No push constants | Ring buffer emulation |
 | No combined image-samplers | SPIR-V-level split |
@@ -622,4 +622,4 @@ Logged to console every second via `EM_ASM` (always-on in current build).
 
 ### Device Lost Handler
 
-Attached at initialization via JS `device.lost.then(...)`. Logs reason and message. No automatic recovery (page reload required).
+Attached at initialisation via JS `device.lost.then(...)`. Logs reason and message. No automatic recovery (page reload required).
