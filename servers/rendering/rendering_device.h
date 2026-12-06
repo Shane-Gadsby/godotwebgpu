@@ -1989,6 +1989,7 @@ private:
 	int frame = 0;
 	TightLocalVector<Frame> frames;
 	uint64_t frames_drawn = 0;
+	SafeNumeric<uint32_t> pipeline_compilations_pending;
 
 	// Whenever logic/physics request a graphics operation (not just deleting a resource) that requires
 	// us to flush all graphics commands, we must set frames_pending_resources_for_processing = frames.size().
@@ -2092,6 +2093,11 @@ public:
 	DriverWorkarounds get_driver_workarounds() const;
 
 	uint64_t get_frames_drawn() const { return frames_drawn; }
+
+	// Pipelines queued on worker threads that have not finished compiling (PipelineHashMapRD maintains it).
+	void pipeline_compilation_queued() { pipeline_compilations_pending.increment(); }
+	void pipeline_compilation_finished() { pipeline_compilations_pending.decrement(); }
+	uint32_t get_pipeline_compilations_pending() const { return pipeline_compilations_pending.get(); }
 
 	bool is_composite_alpha_supported() const;
 

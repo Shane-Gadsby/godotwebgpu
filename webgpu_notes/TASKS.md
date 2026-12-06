@@ -3686,6 +3686,85 @@ GLSL compile, not the driver's pipeline compile; 4.4's ubershaders may already h
 8. Volumetric clouds (116). 9. Terrain and foliage at scale (117). 10. Async compute (118). 11. FSR 3 and XeSS (119).
 12. Weather and wet surfaces (120). 13. Long-distance shadows (121). 14. HDR output on Linux (122).
 
+### 2.75 Shader and pipeline stutter: measured, and the one hitch left is fixed `DONE` *(board task 110; native Vulkan Forward+)*
+
+**Verdict.** The ubershaders and Godot's pipeline cache already cover gameplay: flying the racing game for 90 s (TAA) and for
+a whole three-lap race with the finish screen (FSR 2, 200 s), on caches that were empty, never once made the thread that draws
+the frame compile a pipeline. What was left was two things, both the first time on a machine: a long first frame when a scene
+loads, and a 3 to 5 s freeze the first time the player turns a feature on mid-race (TAA, SDFGI) plus about half a second for
+FSR 2 and motion blur. The freeze is gone with `RenderingServer.precompile_pipelines()`; the load cost is what it was, and
+now a game can put it behind a loading screen on purpose.
+
+**How it was measured.** `GODOT_PIPELINE_LOG=<file>` (`servers/rendering/pipeline_compile_log.{h,cpp}`, a branch when off)
+times every `render_pipeline_create`, `compute_pipeline_create` and every wait for a background compile, says whether it ran
+on the thread that draws (`fg`, a hitch) or on a worker (`bg`, hidden), and writes every frame's duration. The harness is
+`webgpu_tests/pipeline_stutter/` (`run.sh` redirects Godot's pipeline cache and NVIDIA's `__GL_SHADER_DISK_CACHE_PATH` into a
+scratch folder, so the user's own caches are never touched; `analyze.py`, `toggles_report.py`, `plot.py`). Three cache states:
+**cold** (GLSL to SPIR-V, Godot's cache and NVIDIA's all empty), **pcold** (SPIR-V kept, both pipeline caches empty: a shipped
+game with baked shaders on its first launch) and **warm**. The game was the racing game (a scratch copy; braced GDScript),
+autopilot, 1920x1080, with a script that flips graphics settings every 12 s.
+
+| run | first frame (load) | foreground compiles/waits after it |
+|---|---|---|
+| TAA, cold, 90 s | 34.8 s; 79 foreground waits and compiles, 13.5 s of it | none |
+| FSR 2, cold, whole race and finish, 200 s | 25.8 s; 83, 9.2 s | none |
+| TAA, pcold | 16.9 s | none |
+| TAA, warm | 5.3 s; 53 (10 ms in total) | none |
+
+Gameplay is clean because the loader waits for every material's ubershader, and a specialised pipeline then compiles in the
+background while the ubershader draws (only 4 to 16 background compiles, 60 to 900 ms each, in the first minute after load).
+The cold load stall is mostly `wait_for_pipeline` (32 waits, 11.2 s): the first frame cannot draw a material without its
+ubershader, and the driver's compile of a Forward+ scene shader is 0.6 to 1.4 s each. Nothing but a warm cache shortens
+that, so the answer for it is to spend it where the player expects a wait.
+
+**The hitch that was left: first use of a feature.** `RenderForwardClustered` finds out which features are in use while it
+renders (`GlobalPipelineData`: motion vectors, normal and roughness, SDFGI, VoxelGI, lightmaps, separate specular,
+reflection probes). The first frame that needs one recompiles every surface's pipelines for it and waits for the ubershaders.
+Settings toggled mid-race, pcold, before the change:
+
+| toggle | foreground cost | worst frame |
+|---|---|---|
+| TAA on | 2 waits, 3.7 s (the `SceneForwardClusteredShaderRD:35` variant, 16 of them) | 4,987 ms |
+| SDFGI on | 2 waits, 253 ms | 589 ms |
+| motion blur on | 5 compute compiles, 54 ms | 502 ms |
+| FSR 2 on | 9 compute compiles, 485 ms (largest 136 ms) | 687 ms |
+| SSR, SSAO, volumetric fog, light shafts, grain | none | none |
+
+Warm, the same toggles cost 3.5, 1.1, 0.3 and 1.5 ms: the cache holds everything, so this is a first-run problem.
+
+**What was built.** `RenderingServer.precompile_pipelines(features)` names the features a game can turn on; the renderer sets
+the same flags it would have set on first use and compiles every existing and future surface's pipelines for them on worker
+threads. `RenderingServer.is_pipeline_precompile_supported()` is the query (Forward+ on a driver that compiles on workers; false
+on WebGPU, where a compile stalls the calling frame, and on Mobile and Compatibility). `get_rendering_info(RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING)`
+counts compiles still running, so a loading screen can wait for `0`. Flags (`PipelineFeature`, a bit field):
+`PIPELINE_FEATURE_MOTION_VECTORS`, `_NORMAL_ROUGHNESS`, `_SEPARATE_SPECULAR`, `_LIGHTMAPS`, `_VOXELGI`, `_SDFGI`,
+`_REFLECTION_PROBES`, and two that create their compute passes inside the call: `_FSR2` (a throwaway 64x64 context) and
+`_MOTION_BLUR`. The counter is `RenderingDevice::get_pipeline_compilations_pending()`, kept by `PipelineHashMapRD`'s task
+wrapper (a failed creation never reaches `add_compiled_pipeline()`, so counting there would leak).
+
+Same toggles, pcold, `precompile_pipelines(MOTION_VECTORS | NORMAL_ROUGHNESS | SDFGI | FSR2 | MOTION_BLUR)` at the start of
+the race scene (`webgpu_tests/pipeline_stutter/`, images in the board hand-off):
+
+| toggle | foreground cost before | after |
+|---|---|---|
+| TAA on | 3.7 s, frame 4,987 ms | 13 ms (a 2D blit pipeline), worst frame 304 ms |
+| SDFGI on | 253 ms | 0 |
+| motion blur on | 54 ms | 0 |
+| FSR 2 on | 485 ms | 0 |
+
+Pending drops to `0` about 10 s after the call on this loaded machine; the first frame is 12.8 s without the call and 16.2 and
+19.7 s with it (another run with no call measured 16.9 s, so that is inside the noise); warm it is 4.6 s against 5.3 s. The
+call costs a few seconds of background compile once per machine and nothing after.
+
+**Limits of the numbers.** The machine ran at a load average near 25 (the other AAA workers' builds), and Xvfb presents
+at 8 to 12 fps, so absolute frame times and compile times are about double what an idle machine gives. Which pipelines were
+compiled in the foreground, and how many, do not depend on that. DLSS and hardware ray tracing are on other branches and
+were not measured; their pipelines go through `compute_pipeline_create()` on first use, so the log shows them with no
+changes, and a `PIPELINE_FEATURE_DLSS` / `_RAYTRACING` flag belongs next to the FSR 2 one when those branches merge.
+**Not built:** a recorded playthrough replayed at load (a PSO precache file). The driver's cache already is that for a
+machine that has run the game once; replaying would only help the first run, which `precompile_pipelines()` already
+moves behind a loading screen without a file to gather, ship and keep in step with the shaders.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -3703,6 +3782,13 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
 "trap [0-9]"` across this file and `CLAUDE.md`.
 
 **Measurement and environment**
+
+2.75-a. **A "stutter" log needs to say which thread compiled.** The same `render_pipeline_create` takes 0.6 to 1.4 s on a
+   worker (hidden, ubershaders draw meanwhile) and is a hitch on the drawing thread; counting compiles says nothing. Log the
+   thread, and log waits (`PipelineHashMapRD::wait_for_pipeline`) separately: the 3.3 s TAA freeze was a wait, not a compile
+   on the main thread. Also split the first frame (the whole scene load lands in it) from gameplay, or a cold run reads as
+   "everything stutters"; and do not read a toggle's frame from the frame that follows it, since the script's wall clock and
+   the log's differ by the load. Timestamp the toggles with `Time.get_ticks_usec()` and the log's `start_ticks_usec` header.
 
 1. **A software adapter is not this fork's renderer.** Under headless swiftshader every pixel-based
    assertion fails identically whatever the engine drew, because nothing presents to a capturable

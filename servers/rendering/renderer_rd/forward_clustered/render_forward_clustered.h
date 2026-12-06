@@ -990,6 +990,9 @@ public:
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
+	virtual bool is_pipeline_precompile_supported() const override;
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override;
+	virtual uint32_t get_pipeline_compilations_pending() const override;
 
 	/* SHADER LIBRARY */
 

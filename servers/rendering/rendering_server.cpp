@@ -2956,6 +2956,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_set_dlss_quality", "viewport", "quality"), &RenderingServer::viewport_set_dlss_quality);
 	ClassDB::bind_method(D_METHOD("viewport_set_dlss_frame_generation", "viewport", "mode"), &RenderingServer::viewport_set_dlss_frame_generation);
 	ClassDB::bind_method(D_METHOD("viewport_reset_temporal_history", "viewport"), &RenderingServer::viewport_reset_temporal_history);
+	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
+	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
 	ClassDB::bind_method(D_METHOD("is_dlss_frame_generation_supported"), &RenderingServer::is_dlss_frame_generation_supported);
 	ClassDB::bind_method(D_METHOD("get_dlss_frame_generation_statistics"), &RenderingServer::get_dlss_frame_generation_statistics);
@@ -3770,6 +3772,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING);
 
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_CANVAS);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_MESH);
@@ -3777,6 +3780,16 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_DRAW);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_SPECIALIZATION);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_MAX);
+
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_MOTION_VECTORS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_NORMAL_ROUGHNESS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_LIGHTMAPS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_VOXELGI);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_SDFGI);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_REFLECTION_PROBES);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_FSR2);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_MOTION_BLUR);
 
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_KEEP);

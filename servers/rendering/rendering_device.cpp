@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "core/templates/fixed_vector.h"
+#include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_shader_container.h"
@@ -5508,6 +5509,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 		}
 	}
 
+	const uint64_t pipeline_log_start = PipelineCompileLog::is_enabled() ? OS::get_singleton()->get_ticks_usec() : 0;
 	RenderPipeline pipeline;
 	pipeline.driver_id = driver->render_pipeline_create(
 			shader->driver_id,
@@ -5522,6 +5524,9 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 			fb_format.render_pass,
 			p_for_render_pass,
 			p_specialization_constants);
+	if (pipeline_log_start) {
+		PipelineCompileLog::record(PipelineCompileLog::KIND_RENDER, shader->name, OS::get_singleton()->get_ticks_usec() - pipeline_log_start, p_specialization_constants.size());
+	}
 
 	// Don't print error when it's expected.
 	if (unlikely(!pipeline.driver_id && driver->get_driver_workarounds().dont_print_on_render_pipeline_creation_failure)) {
@@ -5631,8 +5636,12 @@ RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<Pipeline
 		}
 	}
 
+	const uint64_t pipeline_log_start = PipelineCompileLog::is_enabled() ? OS::get_singleton()->get_ticks_usec() : 0;
 	ComputePipeline pipeline;
 	pipeline.driver_id = driver->compute_pipeline_create(shader->driver_id, p_specialization_constants);
+	if (pipeline_log_start) {
+		PipelineCompileLog::record(PipelineCompileLog::KIND_COMPUTE, shader->name, OS::get_singleton()->get_ticks_usec() - pipeline_log_start, p_specialization_constants.size());
+	}
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
@@ -8644,6 +8653,7 @@ void RenderingDevice::swap_buffers(bool p_present) {
 
 	GodotProfileZoneGrouped(_profile_zone, "_begin_frame");
 	_begin_frame(true);
+	PipelineCompileLog::frame_end(frames_drawn);
 }
 
 void RenderingDevice::submit() {

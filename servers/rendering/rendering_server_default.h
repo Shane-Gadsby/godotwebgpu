@@ -1358,6 +1358,14 @@ public:
 	virtual void set_debug_generate_wireframes(bool p_generate) override;
 
 	virtual bool is_low_end() const override;
+	virtual bool is_pipeline_precompile_supported() const override;
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override {
+		if (Thread::get_caller_id() != server_thread) {
+			command_queue.push(RSG::scene, &RenderingMethod::precompile_pipelines, p_features);
+		} else {
+			RSG::scene->precompile_pipelines(p_features);
+		}
+	}
 	virtual bool is_dlss_supported() const override;
 	virtual bool is_dlss_frame_generation_supported() const override;
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;

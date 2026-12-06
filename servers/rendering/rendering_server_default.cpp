@@ -353,6 +353,8 @@ uint64_t RenderingServerDefault::get_rendering_info(RSE::RenderingInfo p_info) {
 		return RSG::canvas_render->get_pipeline_compilations(RSE::PIPELINE_SOURCE_DRAW) + RSG::scene->get_pipeline_compilations(RSE::PIPELINE_SOURCE_DRAW);
 	} else if (p_info == RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION) {
 		return RSG::canvas_render->get_pipeline_compilations(RSE::PIPELINE_SOURCE_SPECIALIZATION) + RSG::scene->get_pipeline_compilations(RSE::PIPELINE_SOURCE_SPECIALIZATION);
+	} else if (p_info == RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING) {
+		return RSG::scene->get_pipeline_compilations_pending();
 	}
 	return RSG::utilities->get_rendering_info(p_info);
 }
@@ -421,6 +423,10 @@ void RenderingServerDefault::set_debug_generate_wireframes(bool p_generate) {
 
 bool RenderingServerDefault::is_low_end() const {
 	return RendererCompositor::is_low_end();
+}
+
+bool RenderingServerDefault::is_pipeline_precompile_supported() const {
+	return RSG::scene->is_pipeline_precompile_supported();
 }
 
 bool RenderingServerDefault::is_dlss_supported() const {

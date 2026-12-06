@@ -2653,6 +2653,12 @@
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
 			</description>
 		</method>
+		<method name="is_pipeline_precompile_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method precompile_pipelines] does something: the renderer is Forward+ and the driver compiles pipelines on worker threads (Vulkan, Metal and Direct3D 12; not WebGPU, where a compile stalls the frame that asks for it). Use it to skip a "preparing graphics" step on other renderers. When it returns [code]false[/code], [method precompile_pipelines] does nothing.
+			</description>
+		</method>
 		<method name="is_raytracing_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -4018,6 +4024,16 @@
 			<param index="0" name="quality" type="int" enum="RenderingServer.ShadowQuality" />
 			<description>
 				Sets the filter quality for omni and spot light shadows in 3D. See also [member ProjectSettings.rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. This parameter is global and cannot be set on a per-viewport basis.
+			</description>
+		</method>
+		<method name="precompile_pipelines">
+			<return type="void" />
+			<param index="0" name="features" type="int" enum="RenderingServer.PipelineFeature" is_bitfield="true" />
+			<description>
+				Starts compiling, on worker threads, the pipelines that every existing and future material needs once the given renderer [param features] are in use.
+				The Forward+ renderer only finds out that a feature is in use (temporal anti-aliasing, screen-space reflections, SDFGI...) when it first renders with it. At that moment every material needs pipelines it has not compiled, and the frame waits for them: the first time on a machine this takes seconds (the driver's compile), later runs find them in the pipeline cache and it takes milliseconds. Calling this early, while a loading screen shows or when the player opens the graphics menu, moves that cost out of gameplay.
+				Wait for it with [method get_rendering_info] and [constant RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING], which counts compilations still running and reaches [code]0[/code] when it is done. Pipelines already compiled are kept; calling this again with the same features does nothing. With the render thread (project setting [member ProjectSettings.rendering/driver/threads/thread_model] set to [code]Multi-Threaded[/code]) the call is queued, so check the count a frame later.
+				[b]Note:[/b] Costs shader compile time and memory for every feature you name, so name only what the game can turn on. Use [method is_pipeline_precompile_supported] to find out whether it does anything.
 			</description>
 		</method>
 		<method name="reflection_probe_create">
@@ -7216,6 +7232,9 @@
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION" value="10" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered to optimize the current scene. These compilations are done in the background and should not cause any stutters whatsoever.
 		</constant>
+		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING" value="11" enum="RenderingInfo">
+			Number of pipeline compilations queued on worker threads that have not finished. [method precompile_pipelines] and loading a scene start them; a frame that needs one of them before it is done waits for it.
+		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
 		</constant>
@@ -7233,6 +7252,33 @@
 		</constant>
 		<constant name="PIPELINE_SOURCE_MAX" value="5" enum="PipelineSource">
 			Represents the size of the [enum PipelineSource] enum.
+		</constant>
+		<constant name="PIPELINE_FEATURE_MOTION_VECTORS" value="1" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for rendering motion vectors: temporal anti-aliasing ([member Viewport.use_taa]), FSR 2, DLSS, and motion blur.
+		</constant>
+		<constant name="PIPELINE_FEATURE_NORMAL_ROUGHNESS" value="2" enum="PipelineFeature" is_bitfield="true">
+			Pipelines that write the normal and roughness buffer: screen-space reflections, SSAO, SSIL, and the other effects that read it.
+		</constant>
+		<constant name="PIPELINE_FEATURE_SEPARATE_SPECULAR" value="4" enum="PipelineFeature" is_bitfield="true">
+			Pipelines that split diffuse and specular light: subsurface scattering.
+		</constant>
+		<constant name="PIPELINE_FEATURE_LIGHTMAPS" value="8" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for baked lightmaps ([LightmapGI]).
+		</constant>
+		<constant name="PIPELINE_FEATURE_VOXELGI" value="16" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for [VoxelGI].
+		</constant>
+		<constant name="PIPELINE_FEATURE_SDFGI" value="32" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for the signed distance field global illumination ([member Environment.sdfgi_enabled]).
+		</constant>
+		<constant name="PIPELINE_FEATURE_REFLECTION_PROBES" value="64" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for rendering into [ReflectionProbe]s.
+		</constant>
+		<constant name="PIPELINE_FEATURE_FSR2" value="128" enum="PipelineFeature" is_bitfield="true">
+			The FSR 2 upscaler's compute passes ([constant VIEWPORT_SCALING_3D_MODE_FSR2]). Unlike the material pipelines these are created during the [method precompile_pipelines] call itself, on the calling thread, so call it from a loading screen.
+		</constant>
+		<constant name="PIPELINE_FEATURE_MOTION_BLUR" value="256" enum="PipelineFeature" is_bitfield="true">
+			The camera motion blur's compute passes ([member CameraAttributes.motion_blur_enabled]). Created during the [method precompile_pipelines] call itself, like [constant PIPELINE_FEATURE_FSR2].
 		</constant>
 		<constant name="SPLASH_STRETCH_MODE_DISABLED" value="0" enum="SplashStretchMode">
 			No stretching is applied.

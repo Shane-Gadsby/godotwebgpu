@@ -1139,6 +1139,10 @@ public:
 
 	virtual bool is_low_end() const = 0;
 
+	// Whether precompile_pipelines() does anything: the renderer is Forward+ on a driver that compiles pipelines on worker threads.
+	virtual bool is_pipeline_precompile_supported() const = 0;
+	// Starts compiling, in the background, the pipelines every existing and future material needs once the given features are in use.
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) = 0;
 	// Whether DLSS Super Resolution can run: this build has NVIDIA's SDK, its runtime library was found, and the GPU and driver offer it (Vulkan, Forward+).
 	virtual bool is_dlss_supported() const = 0;
 	// Whether DLSS Frame Generation can run: DLSS is supported and the frame generation library was found.
@@ -1212,6 +1216,7 @@ VARIANT_ENUM_CAST_EXT(RSE::TextureLayeredType, RenderingServer::TextureLayeredTy
 VARIANT_ENUM_CAST_EXT(RSE::CubeMapLayer, RenderingServer::CubeMapLayer);
 VARIANT_ENUM_CAST_EXT(RSE::TextureDrawableFormat, RenderingServer::TextureDrawableFormat);
 VARIANT_ENUM_CAST_EXT(RSE::PipelineSource, RenderingServer::PipelineSource);
+VARIANT_BITFIELD_CAST_EXT(RSE::PipelineFeature, RenderingServer::PipelineFeature);
 VARIANT_ENUM_CAST_EXT(RSE::ShaderMode, RenderingServer::ShaderMode);
 VARIANT_ENUM_CAST_EXT(RSE::ArrayType, RenderingServer::ArrayType);
 VARIANT_BITFIELD_CAST_EXT(RSE::ArrayFormat, RenderingServer::ArrayFormat);

@@ -50,6 +50,11 @@ class RenderingMethod {
 public:
 	virtual bool raytracing_is_supported() const { return false; }
 
+	// Pipeline precompilation (RenderingServer::precompile_pipelines()); renderers without it do nothing.
+	virtual bool is_pipeline_precompile_supported() const { return false; }
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {}
+	virtual uint32_t get_pipeline_compilations_pending() const { return 0; }
+
 	virtual RID camera_allocate() = 0;
 	virtual void camera_initialize(RID p_rid) = 0;
 
