@@ -26,6 +26,7 @@
 /* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
 /* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
 
 #include "virtual_geometry_builder.h"
 
@@ -37,6 +38,7 @@
 #include <thirdparty/meshoptimizer/meshoptimizer.h>
 
 #include <float.h>
+
 #include <vector>
 
 namespace {
@@ -155,7 +157,7 @@ Vector<uint8_t> VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32
 	uint32_t level = 0;
 
 	while (current.size() > 1 && level < 48) {
-		// 1. Group neighbouring clusters, about four to a group.
+		// 1. Group neighboring clusters, about four to a group.
 		std::vector<uint32_t> welded_indices;
 		std::vector<uint32_t> counts;
 		for (uint32_t ci : current) {

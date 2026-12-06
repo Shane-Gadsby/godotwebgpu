@@ -7032,9 +7032,9 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("AreaLight3D Atlas"), VIEW_DISPLAY_DEBUG_AREA_LIGHT_ATLAS, SupportedRenderingMethods::FORWARD_PLUS_MOBILE);
 	display_submenu->add_separator();
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Virtual Geometry Clusters"), VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_CLUSTERS, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Colours every cluster of a mesh with virtual geometry data.\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
+			TTRC("Colors every cluster of a mesh with virtual geometry data.\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Virtual Geometry Levels"), VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_LEVELS, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Colours a mesh with virtual geometry data by level of detail, from blue (full detail) to red (coarsest).\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
+			TTRC("Colors a mesh with virtual geometry data by level of detail, from blue (full detail) to red (coarsest).\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
 	display_submenu->add_separator();
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("VoxelGI Lighting"), VIEW_DISPLAY_DEBUG_VOXEL_GI_LIGHTING, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Requires a visible VoxelGI node that has been baked to have a visible effect."));

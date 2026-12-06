@@ -4,7 +4,7 @@
 
 #VERSION_DEFINES
 
-// Virtualised geometry: picks which clusters of each instance to draw.
+// Virtualized geometry: picks which clusters of each instance to draw.
 //
 // One thread per (cluster, instance). A cluster is drawn when it is inside the view and its own error, projected to
 // pixels, is within the threshold while its parent's is not (so exactly one cluster of every region of the surface

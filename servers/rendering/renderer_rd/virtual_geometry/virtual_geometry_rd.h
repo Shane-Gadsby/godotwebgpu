@@ -26,13 +26,14 @@
 /* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
 /* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
 
 #pragma once
 
 #include "core/math/plane.h"
+#include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/local_vector.h"
-#include "core/math/projection.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_cull.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_debug.glsl.gen.h"
@@ -43,7 +44,7 @@
 
 namespace RendererRD {
 
-// Virtualised geometry on the RenderingDevice renderers (native Vulkan Forward+ only; see TASKS.md 2.72).
+// Virtualized geometry on the RenderingDevice renderers (native Vulkan Forward+ only; see TASKS.md 2.72).
 //
 // A mesh surface that carries a cluster DAG (servers/rendering/virtual_geometry_data.h) stays an ordinary element of
 // the scene's opaque render list, so its material and lighting are the normal ones. Before the passes, cull() runs a

@@ -4,7 +4,7 @@
 
 #VERSION_DEFINES
 
-// Debug view for virtualised geometry: draws the clusters the cull pass chose with a flat colour per cluster or per
+// Debug view for virtualized geometry: draws the clusters the cull pass chose with a flat colour per cluster or per
 // level of detail. The cull pass writes the cluster's index as the draw's firstInstance in this mode.
 
 struct Cluster {
@@ -93,7 +93,7 @@ void main() {
 		float t = float(level_interp) / float(max(params.level_count - 1u, 1u));
 		albedo = hsv(0.66 * (1.0 - t), 0.85, 0.95);
 	}
-	// Flat shading from the screen derivatives, so the shape stays readable under the colours.
+	// Flat shading from the screen derivatives, so the shape stays readable under the colors.
 	vec3 n = normalize(cross(dFdx(world_interp), dFdy(world_interp)));
 	float shade = 0.45 + 0.55 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.45))));
 	frag_color = vec4(albedo * shade, 1.0);

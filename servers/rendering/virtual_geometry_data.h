@@ -26,6 +26,7 @@
 /* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
 /* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
 
 #pragma once
 
@@ -35,7 +36,7 @@
 
 #include <string.h>
 
-// Virtualised geometry: the cluster DAG of one mesh surface.
+// Virtualized geometry: the cluster DAG of one mesh surface.
 //
 // The surface's triangles are cut into clusters of at most CLUSTER_MAX_TRIANGLES. Clusters are grouped, merged,
 // simplified and cut again, level by level, until one is left. Every cluster index refers to the surface's own
@@ -45,7 +46,7 @@
 // clusters of a group share the same parent (and the same self) bounds and error, so they decide the same way and the
 // drawn set is always a consistent cut of the DAG.
 //
-// Serialised as one byte array: Header, then `cluster_count` Clusters, then `index_count` uint32 indices.
+// Serialized as one byte array: Header, then `cluster_count` Clusters, then `index_count` uint32 indices.
 namespace VirtualGeometry {
 
 constexpr uint32_t MAGIC = 0x4f454756; // "VGEO"
@@ -90,7 +91,7 @@ struct View {
 	_FORCE_INLINE_ bool is_valid() const { return clusters != nullptr && header.cluster_count > 0; }
 };
 
-// Reads a serialised blob without copying. The pointers stay valid as long as the bytes do.
+// Reads a serialized blob without copying. The pointers stay valid as long as the bytes do.
 inline bool parse(const Vector<uint8_t> &p_data, View &r_view) {
 	if ((size_t)p_data.size() < sizeof(Header)) {
 		return false;

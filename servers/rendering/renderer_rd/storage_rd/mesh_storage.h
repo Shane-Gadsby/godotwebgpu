@@ -152,7 +152,7 @@ private:
 
 			RID uniform_set;
 
-			// Virtualised geometry: the serialised cluster DAG, and the renderer's GPU copy of it (made on first use,
+			// Virtualized geometry: the serialized cluster DAG, and the renderer's GPU copy of it (made on first use,
 			// owned by RendererRD::VirtualGeometry, freed with the surface).
 			Vector<uint8_t> virtual_geometry;
 			void *virtual_geometry_gpu = nullptr;

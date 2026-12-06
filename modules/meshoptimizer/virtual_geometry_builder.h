@@ -26,6 +26,7 @@
 /* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
 /* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
 
 #pragma once
 
@@ -33,7 +34,7 @@
 #include "core/math/vector3.h"
 #include "core/templates/vector.h"
 
-// Builds the virtualised geometry cluster DAG (servers/rendering/virtual_geometry_data.h) for one triangle surface
+// Builds the virtualized geometry cluster DAG (servers/rendering/virtual_geometry_data.h) for one triangle surface
 // with meshoptimizer. Registered into ArrayMesh::build_virtual_geometry_func by the module.
 class VirtualGeometryBuilder {
 public:

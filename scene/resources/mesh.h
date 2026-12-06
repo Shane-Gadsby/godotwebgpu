@@ -372,7 +372,7 @@ public:
 
 	void surface_set_custom_aabb(int p_idx, const AABB &p_aabb); //only recognized by driver
 
-	// Virtualised geometry: a cluster DAG built from the surface's triangles, drawn by the Forward+ renderer with a
+	// Virtualized geometry: a cluster DAG built from the surface's triangles, drawn by the Forward+ renderer with a
 	// triangle count that follows the screen (see servers/rendering/virtual_geometry_data.h). The builder is installed
 	// by the meshoptimizer module; without it nothing can be generated.
 	typedef Vector<uint8_t> (*BuildVirtualGeometryFunc)(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count);

@@ -434,7 +434,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			mesh_surface = surf->surface;
 		}
 
-		// Virtualised geometry: the cull pass chose clusters for this element. They index the surface's own vertex
+		// Virtualized geometry: the cull pass chose clusters for this element. They index the surface's own vertex
 		// buffers, which the shadow variant of a surface does not share, so the full surface is used even for depth.
 		int32_t virtual_geometry_draw = -1;
 		if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI) {
@@ -696,12 +696,12 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				}
 
 				if (virtual_geometry_draw >= 0 && !emulate_point_size) {
-						const RendererRD::VirtualGeometryRD::Draw &vg_draw = p_params->virtual_geometry->draws[virtual_geometry_draw];
-						RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, vg_draw.command_buffer, vg_draw.command_offset, vg_draw.count_buffer, vg_draw.count_offset, vg_draw.max_draw_count, RendererRD::VirtualGeometryRD::COMMAND_STRIDE);
-					} else {
-						RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), 1, 0, actual_base_index);
-					}
+					const RendererRD::VirtualGeometryRD::Draw &vg_draw = p_params->virtual_geometry->draws[virtual_geometry_draw];
+					RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, vg_draw.command_buffer, vg_draw.command_offset, vg_draw.count_buffer, vg_draw.count_offset, vg_draw.max_draw_count, RendererRD::VirtualGeometryRD::COMMAND_STRIDE);
 				} else {
+					RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), 1, 0, actual_base_index);
+				}
+			} else {
 				have_prev_fi_push_constant = false;
 				RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
 				pc_set_for_current_pipeline = true;
@@ -1916,7 +1916,7 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 	}
 }
 
-// Whether virtualised geometry can draw this element: a static, single, triangle surface with a cluster DAG, on the
+// Whether virtualized geometry can draw this element: a static, single, triangle surface with a cluster DAG, on the
 // path that carries the instance index in firstInstance.
 bool RenderForwardClustered::_virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const {
 	if (!p_surface->surface || p_surface->primitive != RSE::PRIMITIVE_TRIANGLES || (p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
@@ -5607,7 +5607,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	geometry_first_sort = RD::get_singleton()->supports_batch_instance_draws();
 	singleton = this;
 
-	// Virtualised geometry needs indirect draws whose count the GPU wrote.
+	// Virtualized geometry needs indirect draws whose count the GPU wrote.
 	if (RD::get_singleton()->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
 		virtual_geometry = memnew(RendererRD::VirtualGeometryRD);
 	}

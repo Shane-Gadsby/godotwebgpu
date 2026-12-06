@@ -1382,7 +1382,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 #endif // XR_DISABLED
 		{
 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
-				RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
+			RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
 
 			// render standard mono camera
 			_draw_viewport(vp);
