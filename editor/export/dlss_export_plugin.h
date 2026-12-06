@@ -47,7 +47,7 @@ class DLSSExportPlugin : public EditorExportPlugin {
 		MODE_NEVER,
 	};
 
-	static Vector<String> _find_libraries(bool &r_release);
+	static Vector<String> _find_libraries(bool &r_release, bool p_ray_reconstruction);
 	static bool _project_uses_dlss();
 
 protected:

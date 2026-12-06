@@ -46,8 +46,10 @@
 #include "drivers/vulkan/rendering_device_driver_vulkan.h"
 #include "servers/rendering/rendering_device.h"
 
-#include "nvsdk_ngx_helpers_dlssg_vk.h"
 #include "nvsdk_ngx_helpers_vk.h"
+// After the Super Resolution helpers: its header uses their GBuffer type and image view check.
+#include "nvsdk_ngx_helpers_dlssd_vk.h"
+#include "nvsdk_ngx_helpers_dlssg_vk.h"
 #include "nvsdk_ngx_vk.h"
 
 namespace DLSSVulkan {
@@ -71,6 +73,7 @@ namespace {
 bool ngx_ready = false;
 bool dlss_available = false;
 bool fg_available = false;
+bool rr_available = false;
 VkInstance ngx_instance = VK_NULL_HANDLE;
 VkDevice ngx_device = VK_NULL_HANDLE;
 bool ngx_initialized = false;
@@ -212,6 +215,11 @@ struct EvalArgs {
 	Context *context = nullptr;
 	NativeImage color, depth, motion, output, exposure;
 	bool has_exposure = false;
+	// Ray Reconstruction's guide buffers.
+	NativeImage diffuse_albedo, specular_albedo, normals_roughness, specular_hit_distance;
+	bool has_hit_distance = false;
+	float world_to_view[16] = {};
+	float view_to_clip[16] = {};
 	Size2i render_size;
 	Vector2 jitter;
 	Vector2 mv_scale;
@@ -256,6 +264,36 @@ bool ensure_feature(Context *p_context, VkCommandBuffer p_cmd) {
 			p_context->failed = true;
 			return false;
 		}
+	}
+
+	if (p_context->params.ray_reconstruction) {
+		NVSDK_NGX_DLSSD_Create_Params create = {};
+		create.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+		// Roughness rides in the normals' alpha, and the depth is the hardware (reversed Z) one.
+		create.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+		create.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+		create.InWidth = p_context->params.render_size.x;
+		create.InHeight = p_context->params.render_size.y;
+		create.InTargetWidth = p_context->params.display_size.x;
+		create.InTargetHeight = p_context->params.display_size.y;
+		create.InPerfQualityValue = ngx_quality(p_context->params.quality);
+		int rr_flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+		if (p_context->params.depth_inverted) {
+			rr_flags |= NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+		}
+		if (p_context->params.motion_vectors_jittered) {
+			rr_flags |= NVSDK_NGX_DLSS_Feature_Flags_MVJittered;
+		}
+		create.InFeatureCreateFlags = rr_flags;
+
+		NVSDK_NGX_Result rr = NGX_VULKAN_CREATE_DLSSD_EXT1(p_context->device, p_cmd, 1, 1, &p_context->handle, p_context->ngx_params, &create);
+		if (NVSDK_NGX_FAILED(rr)) {
+			ERR_PRINT_ONCE(vformat("DLSS: could not create the Ray Reconstruction feature (0x%x). Is libnvidia-ngx-dlssd.so next to the executable (or in GODOT_DLSS_PATH)?", (uint32_t)rr));
+			p_context->handle = nullptr;
+			p_context->failed = true;
+			return false;
+		}
+		return true;
 	}
 
 	NVSDK_NGX_DLSS_Create_Params create = {};
@@ -307,32 +345,73 @@ void evaluate_callback(RenderingDeviceDriver *, RenderingDeviceDriver::CommandBu
 			NVSDK_NGX_Resource_VK depth = resource_of(args->depth, false);
 			NVSDK_NGX_Resource_VK motion = resource_of(args->motion, false);
 			NVSDK_NGX_Resource_VK output = resource_of(args->output, true);
-			NVSDK_NGX_Resource_VK exposure = {};
-			if (args->has_exposure) {
-				exposure = resource_of(args->exposure, false);
-			}
 
-			NVSDK_NGX_VK_DLSS_Eval_Params eval = {};
-			eval.pInExposureTexture = args->has_exposure ? &exposure : nullptr;
-			eval.Feature.pInColor = &color;
-			eval.Feature.pInOutput = &output;
-			eval.pInDepth = &depth;
-			eval.pInMotionVectors = &motion;
-			eval.InJitterOffsetX = args->jitter.x;
-			eval.InJitterOffsetY = args->jitter.y;
-			eval.InRenderSubrectDimensions.Width = args->render_size.x;
-			eval.InRenderSubrectDimensions.Height = args->render_size.y;
-			eval.InReset = args->reset ? 1 : 0;
-			eval.InMVScaleX = args->mv_scale.x;
-			eval.InMVScaleY = args->mv_scale.y;
-			eval.InPreExposure = 1.0f;
-			eval.InExposureScale = 1.0f;
-			eval.InFrameTimeDeltaInMsec = args->delta_time * 1000.0f;
+			if (context->params.ray_reconstruction) {
+				NVSDK_NGX_Resource_VK diffuse_albedo = resource_of(args->diffuse_albedo, false);
+				NVSDK_NGX_Resource_VK specular_albedo = resource_of(args->specular_albedo, false);
+				NVSDK_NGX_Resource_VK normals = resource_of(args->normals_roughness, false);
+				NVSDK_NGX_Resource_VK hit_distance = {};
+				if (args->has_hit_distance) {
+					hit_distance = resource_of(args->specular_hit_distance, false);
+				}
 
-			NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, context->handle, context->ngx_params, &eval);
-			if (NVSDK_NGX_FAILED(r)) {
-				ERR_PRINT_ONCE(vformat("DLSS: evaluate failed (0x%x).", (uint32_t)r));
-				context->failed = true;
+				NVSDK_NGX_VK_DLSSD_Eval_Params eval = {};
+				eval.pInDiffuseAlbedo = &diffuse_albedo;
+				eval.pInSpecularAlbedo = &specular_albedo;
+				eval.pInNormals = &normals;
+				eval.pInColor = &color;
+				eval.pInOutput = &output;
+				eval.pInDepth = &depth;
+				eval.pInMotionVectors = &motion;
+				eval.InJitterOffsetX = args->jitter.x;
+				eval.InJitterOffsetY = args->jitter.y;
+				eval.InRenderSubrectDimensions.Width = args->render_size.x;
+				eval.InRenderSubrectDimensions.Height = args->render_size.y;
+				eval.InReset = args->reset ? 1 : 0;
+				eval.InMVScaleX = args->mv_scale.x;
+				eval.InMVScaleY = args->mv_scale.y;
+				eval.InPreExposure = 1.0f;
+				eval.InExposureScale = 1.0f;
+				eval.InFrameTimeDeltaInMsec = args->delta_time * 1000.0f;
+				if (args->has_hit_distance) {
+					eval.pInSpecularHitDistance = &hit_distance;
+					eval.pInWorldToViewMatrix = args->world_to_view;
+					eval.pInViewToClipMatrix = args->view_to_clip;
+				}
+
+				NVSDK_NGX_Result rr = NGX_VULKAN_EVALUATE_DLSSD_EXT(cmd, context->handle, context->ngx_params, &eval);
+				if (NVSDK_NGX_FAILED(rr)) {
+					ERR_PRINT_ONCE(vformat("DLSS: Ray Reconstruction evaluate failed (0x%x).", (uint32_t)rr));
+					context->failed = true;
+				}
+			} else {
+				NVSDK_NGX_Resource_VK exposure = {};
+				if (args->has_exposure) {
+					exposure = resource_of(args->exposure, false);
+				}
+
+				NVSDK_NGX_VK_DLSS_Eval_Params eval = {};
+				eval.pInExposureTexture = args->has_exposure ? &exposure : nullptr;
+				eval.Feature.pInColor = &color;
+				eval.Feature.pInOutput = &output;
+				eval.pInDepth = &depth;
+				eval.pInMotionVectors = &motion;
+				eval.InJitterOffsetX = args->jitter.x;
+				eval.InJitterOffsetY = args->jitter.y;
+				eval.InRenderSubrectDimensions.Width = args->render_size.x;
+				eval.InRenderSubrectDimensions.Height = args->render_size.y;
+				eval.InReset = args->reset ? 1 : 0;
+				eval.InMVScaleX = args->mv_scale.x;
+				eval.InMVScaleY = args->mv_scale.y;
+				eval.InPreExposure = 1.0f;
+				eval.InExposureScale = 1.0f;
+				eval.InFrameTimeDeltaInMsec = args->delta_time * 1000.0f;
+
+				NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, context->handle, context->ngx_params, &eval);
+				if (NVSDK_NGX_FAILED(r)) {
+					ERR_PRINT_ONCE(vformat("DLSS: evaluate failed (0x%x).", (uint32_t)r));
+					context->failed = true;
+				}
 			}
 		}
 	}
@@ -349,8 +428,8 @@ void evaluate_callback(RenderingDeviceDriver *, RenderingDeviceDriver::CommandBu
 
 Vector<CharString> get_required_device_extensions(VkInstance p_instance, VkPhysicalDevice p_physical_device) {
 	Vector<CharString> extensions;
-	// Super Resolution and Frame Generation each list what they need; the engine asks for the union.
-	const NVSDK_NGX_Feature features[2] = { NVSDK_NGX_Feature_SuperSampling, NVSDK_NGX_Feature_FrameGeneration };
+	// Super Resolution, Ray Reconstruction and Frame Generation each list what they need; the engine asks for the union.
+	const NVSDK_NGX_Feature features[3] = { NVSDK_NGX_Feature_SuperSampling, NVSDK_NGX_Feature_RayReconstruction, NVSDK_NGX_Feature_FrameGeneration };
 	for (const NVSDK_NGX_Feature feature : features) {
 		NVSDK_NGX_FeatureDiscoveryInfo info = discovery_info(feature);
 
@@ -392,11 +471,15 @@ void initialize(VkInstance p_instance, VkPhysicalDevice p_physical_device, VkDev
 	int needs_driver = 0;
 	int init_result = 0;
 	int fg_ok = 0;
+	int rr_ok = 0;
+	int rr_init_result = 0;
 	int fg_init_result = 0;
 	unsigned int fg_multi_max = 0;
 	caps->Get(NVSDK_NGX_Parameter_FrameGeneration_Available, &fg_ok);
 	caps->Get(NVSDK_NGX_Parameter_FrameGeneration_FeatureInitResult, &fg_init_result);
 	caps->Get(NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &fg_multi_max);
+	caps->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rr_ok);
+	caps->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &rr_init_result);
 	caps->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &available);
 	caps->Get(NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
 	caps->Get(NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &init_result);
@@ -405,7 +488,13 @@ void initialize(VkInstance p_instance, VkPhysicalDevice p_physical_device, VkDev
 	dlss_available = available != 0;
 	// 2x only is all the engine drives; a GPU with multi frame generation still gets 2x.
 	fg_available = fg_ok != 0;
+	rr_available = rr_ok != 0;
 	ngx_ready = true;
+	if (rr_available) {
+		print_verbose("DLSS: Ray Reconstruction is available on this GPU.");
+	} else {
+		print_verbose(vformat("DLSS: Ray Reconstruction is not available here (feature init result 0x%x). Is libnvidia-ngx-dlssd.so next to the executable, or in GODOT_DLSS_PATH?", (uint32_t)rr_init_result));
+	}
 	if (fg_available) {
 		print_verbose(vformat("DLSS: Frame Generation is available on this GPU (multi frame count max %d).", (int)fg_multi_max));
 	} else {
@@ -428,6 +517,7 @@ void shutdown(VkDevice p_device) {
 	ngx_ready = false;
 	dlss_available = false;
 	fg_available = false;
+	rr_available = false;
 	if (common) {
 		memdelete(common);
 		common = nullptr;
@@ -438,8 +528,13 @@ bool is_available() {
 	return ngx_ready && dlss_available;
 }
 
+bool is_ray_reconstruction_available() {
+	return ngx_ready && rr_available;
+}
+
 Context *context_create(const CreateParams &p_params) {
 	ERR_FAIL_COND_V(!is_available(), nullptr);
+	ERR_FAIL_COND_V(p_params.ray_reconstruction && !is_ray_reconstruction_available(), nullptr);
 	Context *context = memnew(Context);
 	context->params = p_params;
 	context->device = ngx_device;
@@ -474,6 +569,10 @@ bool context_get_auto_exposure(const Context *p_context) {
 	return p_context->params.auto_exposure;
 }
 
+bool context_get_ray_reconstruction(const Context *p_context) {
+	return p_context->params.ray_reconstruction;
+}
+
 bool context_has_failed(const Context *p_context) {
 	return p_context->failed;
 }
@@ -493,7 +592,21 @@ Error evaluate(Context *p_context, const EvalParams &p_params) {
 	args->reset = p_params.reset;
 	args->delta_time = p_params.delta_time;
 
-	if (!p_context->params.auto_exposure) {
+	if (p_context->params.ray_reconstruction) {
+		args->diffuse_albedo = native_image(p_params.diffuse_albedo, false);
+		args->specular_albedo = native_image(p_params.specular_albedo, false);
+		args->normals_roughness = native_image(p_params.normals_roughness, false);
+		// GODOT_RR_NO_HIT_DISTANCE=1 leaves the specular hit distance out, for comparing what it adds.
+		if (p_params.specular_hit_distance.is_valid() && OS::get_singleton()->get_environment("GODOT_RR_NO_HIT_DISTANCE") != "1") {
+			args->specular_hit_distance = native_image(p_params.specular_hit_distance, false);
+			args->has_hit_distance = true;
+			memcpy(args->world_to_view, p_params.world_to_view, sizeof(args->world_to_view));
+			memcpy(args->view_to_clip, p_params.view_to_clip, sizeof(args->view_to_clip));
+		}
+	}
+
+	// Ray Reconstruction has no exposure input: the colour goes in as the scene lit it.
+	if (!p_context->params.auto_exposure && !p_context->params.ray_reconstruction) {
 		// A 1x1 float with the exposure, written by the CPU each frame (it is four bytes).
 		RD *rd = RD::get_singleton();
 		if (p_context->exposure_texture.is_null()) {
@@ -512,7 +625,7 @@ Error evaluate(Context *p_context, const EvalParams &p_params) {
 		args->has_exposure = true;
 	}
 
-	RD::CallbackResource resources[5];
+	RD::CallbackResource resources[9];
 	resources[0].rid = p_params.color;
 	resources[0].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
 	resources[1].rid = p_params.depth;
@@ -523,9 +636,19 @@ Error evaluate(Context *p_context, const EvalParams &p_params) {
 	resources[3].usage = RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE;
 	uint32_t resource_count = 4;
 	if (args->has_exposure) {
-		resources[4].rid = p_context->exposure_texture;
-		resources[4].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
-		resource_count = 5;
+		resources[resource_count].rid = p_context->exposure_texture;
+		resources[resource_count].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
+		resource_count++;
+	}
+	if (p_context->params.ray_reconstruction) {
+		const RID guides[4] = { p_params.diffuse_albedo, p_params.specular_albedo, p_params.normals_roughness, args->has_hit_distance ? p_params.specular_hit_distance : RID() };
+		for (const RID &guide : guides) {
+			if (guide.is_valid()) {
+				resources[resource_count].rid = guide;
+				resources[resource_count].usage = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
+				resource_count++;
+			}
+		}
 	}
 
 	p_context->pending_callbacks++;

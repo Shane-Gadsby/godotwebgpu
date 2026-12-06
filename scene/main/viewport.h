@@ -394,6 +394,7 @@ private:
 	float fsr_sharpness = 0.2f;
 	DLSSQuality dlss_quality = DLSS_QUALITY_QUALITY;
 	DLSSFrameGeneration dlss_frame_generation = DLSS_FRAME_GENERATION_DISABLED;
+	bool dlss_ray_reconstruction = false;
 	float texture_mipmap_bias = 0.0f;
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
 	bool use_debanding = false;
@@ -713,6 +714,8 @@ public:
 
 	void set_dlss_quality(DLSSQuality p_quality);
 	DLSSQuality get_dlss_quality() const;
+	void set_dlss_ray_reconstruction(bool p_enabled);
+	bool is_dlss_ray_reconstruction_enabled() const;
 	void set_dlss_frame_generation(DLSSFrameGeneration p_mode);
 	DLSSFrameGeneration get_dlss_frame_generation() const;
 	void reset_temporal_history();

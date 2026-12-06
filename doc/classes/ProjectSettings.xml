@@ -3687,6 +3687,9 @@
 		<member name="rendering/scaling_3d/dlss_quality" type="int" setter="" getter="" default="1">
 			The DLSS quality level of the root viewport, used when [member rendering/scaling_3d/mode] is DLSS. [code]0[/code] is DLAA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.dlss_quality].
 		</member>
+		<member name="rendering/scaling_3d/dlss_ray_reconstruction" type="bool" setter="" getter="" default="false">
+			Whether the root viewport uses NVIDIA DLSS Ray Reconstruction in place of DLSS Super Resolution and of the engine's own denoiser for the ray tracing effects. It needs [member rendering/scaling_3d/mode] set to DLSS and at least one of the [code]rendering/raytracing/*/quality[/code] settings on. See [member Viewport.dlss_ray_reconstruction].
+		</member>
 		<member name="rendering/scaling_3d/dynamic" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the root viewport's 3D resolution scale is chosen at run time to hold [member rendering/scaling_3d/dynamic_target_fps]: it is lowered when the GPU cannot keep up and raised again when it has room, between [member rendering/scaling_3d/dynamic_min_scale] and [member rendering/scaling_3d/dynamic_max_scale]. [member rendering/scaling_3d/scale] is the starting scale. See [member Viewport.scaling_3d_dynamic]. Not applied in the editor.
 		</member>

@@ -3277,20 +3277,50 @@ the editor, with a warning that those draw an indicator and a watermark. The exp
 with `dlss=yes`, and what NVIDIA asks: tell them before a commercial release (https://developer.nvidia.com/sw-notification)
 and carry their terms into your end user licence agreement. Not run end to end here (no export template was built).
 
-**Ray Reconstruction: design, not built (waits for task 107's branch).** NGX offers it here
-(`SuperSamplingDenoising.Available = 1`; the driver ships `libnvidia-ngx-builtin-dlssd.so`; the SDK's
-`libnvidia-ngx-dlssd.so` is fetched by `install_dlss.py --with-rr`). RR replaces the SR evaluation in the same slot
-(same render sizes, no dynamic resolution) and wants, at render resolution: the noisy ray-traced colour, diffuse albedo,
-specular albedo, normals (+ roughness, packed in alpha or separate), motion vectors, depth, and specular motion
-vectors (or specular hit distance plus two matrices). Godot's Forward+ has none of the guide buffers today: they would
-come from extra attachments of the colour pass (albedo and specular albedo from the material, normal+roughness already
-exists for SSR/SSAO in `PASS_MODE_DEPTH_NORMAL_ROUGHNESS`; the specular albedo is the split-sum environment BRDF term),
-sky pixels cleared to the guide's defaults (albedo 0.5, specular 0, normal 0, roughness 0). What RR denoises is whatever
-task 107 leaves noisy in the colour buffer: hybrid RT shadows/AO are separate buffers, so only a noisy RT reflection or
-GI term in the colour feeds RR; SR stays the right tool for the rest. Plumbing to add after that merge:
-`Viewport.dlss_ray_reconstruction` (bool, only with `dlss_quality` and the RT feature on), `DLSSVulkan::EvalParams`
-gaining the guide RIDs, a second NGX feature (`NVSDK_NGX_VULKAN_CreateFeature` with `NVSDK_NGX_Feature_RayReconstruction`,
-`nvsdk_ngx_helpers_dlssd_vk.h`), and a guide-buffer pass that exists only while it is on.
+**Ray Reconstruction (built 2026-12-07, board task 106).** `NVSDK_NGX_Feature_RayReconstruction` takes the Super Resolution
+pass's place and the hardware ray tracing effects' own denoiser's (§2.71). Native Linux Vulkan, Forward+, `dlss=yes`,
+needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-rr`) beside the executable or in
+`GODOT_DLSS_PATH`.
+- **API.** `Viewport.dlss_ray_reconstruction` (bool, `set_dlss_ray_reconstruction()` / `is_dlss_ray_reconstruction_enabled()`),
+  `RenderingServer.viewport_set_dlss_ray_reconstruction()`, `RenderingServer.is_dlss_ray_reconstruction_supported()` (DLSS
+  supported, `SUPPORTS_RAY_QUERY`, the library found; the `dlss_ray_reconstruction` feature tag), project setting
+  `rendering/scaling_3d/dlss_ray_reconstruction`. It does something only with `SCALING_3D_MODE_DLSS`, one view, no VoxelGI and
+  at least one ray tracing quality on; otherwise the viewport renders as it does with it off (Super Resolution, our
+  denoiser). The editor's 3D view never asks for it. The export plugin ships the dlssd library only when the setting is on.
+- **What feeds it** (render size, `RenderForwardClustered`, `render_forward_clustered_raytracing.cpp`, `RaytracingEffects`):
+  - *Colour*: the lit, noisy, pre-tonemap image. Each ray tracing pass still traces into its `rt_noisy` texture, but
+    `RaytracingEffects::passthrough()` copies it to the texture the scene shader reads in place of `denoise()` (colour
+    signals get the same firefly clamp as before, so one stray bright ray does not become a detail the network keeps). Every
+    pixel is traced every frame: the interleaved quality levels (a quarter of the pixels per frame, history carries the
+    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5).
+  - *Depth, motion vectors, jitter*: the ones Super Resolution already used. Jitter phases are at least 32 with it on (guide 3.6).
+  - *Normals and roughness*: `rt_guides.glsl` turns the depth pass's best-fit view space normals into world space normals
+    with the roughness in alpha (`NVSDK_NGX_DLSS_Roughness_Mode_Packed`), sky 0.
+  - *Diffuse albedo and specular albedo*: written by the depth pass itself. `MODE_RENDER_RR_GUIDE`
+    (`scene_forward_clustered.glsl`) adds two attachments beside normal and roughness: albedo times one minus metallic, and
+    the split sum environment term (Karis's analytic fit, with the same f0 as the scene shader). Cleared to 0.5 and 0 for the sky.
+    It is the new shader version `SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE` in its own group,
+    `SHADER_GROUP_RAYTRACING_GUIDES`, with `GROUP_BAKE_REQUIRES_RAY_QUERY`: only enabled when a viewport uses it, never baked
+    for WebGPU, and in no precompile table. `SHADER_VERSION_COLOR_PASS` moved from 9 to 10 to make room.
+  - *Specular hit distance* plus the world to view and view to clip matrices: `rt_reflections.glsl` (variant
+    `WRITE_HIT_DISTANCE`) writes how far each reflection ray went, 65504 for a miss, and the buffer is cleared to 65504
+    when reflections are off (probe and sky reflections are at infinity). NGX works the reflection's motion out from it. The
+    matrices are row-major as in the frame generation inputs; `GODOT_RR_NO_HIT_DISTANCE=1` leaves the guide out to compare.
+- **Frame cost** (RTX 4080 SUPER, scratch scene, 2560x1440 output, DLSS Quality, all four effects at medium; min GPU ms over
+  frames 30 to 300, three interleaved rounds, the card shared so only minimums mean anything): raster plus Super Resolution
+  1.38, ray tracing plus Super Resolution plus our denoiser 3.12, ray tracing plus Ray Reconstruction 3.14, ray tracing at
+  native resolution with our denoiser 5.10. So Ray Reconstruction's network costs about what our filter and the
+  interleaving saved did, and it is cheaper than tracing at native resolution. The racing game's frame times were too
+  noisy to quote while other workers used the GPU (25 to 90 ms for the same raster frame).
+- **Looks.** Stills and a video of ours against Ray Reconstruction, scratch scene and racing game (board look hand-offs
+  `rr-look-1` and onward). Reflections hold their detail and sharpness in motion where our filter smears them, and the
+  speckles are gone; the hit distance guide made no difference I could see in the orbit video, so the matrix convention
+  (view and clip, depth correction as the frame generation inputs) is passed on trust and not proven.
+- **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
+  motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
+  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default; no XR; Ray Reconstruction with VoxelGI
+  falls back to Super Resolution; the reflection and global illumination rays read last frame's colour, which is the
+  noisy lit image here (a short feedback loop the network copes with, not measured against a clean one).
 
 **Frame Generation 2x (built 2026-12-06).** The engine renders a frame, NGX invents the one before it, and the Vulkan
 driver presents the invented frame at once and the real one half a real frame later. The SDK does not pace, so the work
@@ -3358,8 +3388,28 @@ range, because an instance traced only through ray queries has none (the same id
 - `effects/raytracing_scene.*`: one BLAS per mesh surface (positions and indices copied once, on the GPU, into buffers made
   with the build input usage, so ray tracing is a pure run time switch and costs nothing at mesh creation), one TLAS per
   scenario rebuilt each frame from the instances the scene cull hands over. Instance mask: bit 7 is "visible to every ray",
-  bits 0 to 6 are the 20+ render layers folded onto 7 bits and only set when the instance casts shadows, so a shadow ray
-  uses the light's folded shadow caster mask and every other ray uses 0x80. Unused structures are freed after 300 frames.
+  bit 6 is "visible, alpha tested" (see below), bits 0 to 5 are the 20+ render layers folded onto 6 bits and only set when
+  the instance casts shadows, so a shadow ray uses the light's folded shadow caster mask, ambient occlusion rays use 0xC0
+  and the other rays 0x80. Unused structures are freed after 300 frames.
+- **MultiMesh** (`RaytracingScene::_update_with_multimeshes()`, `shaders/effects/rt_multimesh.glsl`): a multimesh's
+  transforms never leave its GPU buffer. When the scene has multimesh surfaces, the plain instances are written from the
+  CPU into a storage buffer (one per frame in flight), one compute dispatch per multimesh surface writes a
+  `VkAccelerationStructureInstanceKHR` for each of its transforms (node transform x instance transform x the AABB scale of a
+  compressed surface; an instance farther than the quality's distance from the camera gets a null structure reference, so
+  it is inactive), and the structure is built from that buffer. New RD calls for it: `tlas_build_from_buffer()`,
+  `tlas_instances_write()`, `tlas_instance_size()`, `blas_get_device_address()` (and the driver's
+  `acceleration_structure_get_device_address()`, which only Vulkan answers). The highest quality of the four features sets
+  the budget: 32768, 98304, 262144 and 524288 instances at low to ultra, 120, 250, 500 and 1000 m, whole multimeshes only,
+  nearest first. A scene with no multimesh takes the old CPU path unchanged.
+- **Alpha tested surfaces** (`effects/raytracing_alpha.*`, `shaders/effects/rt_alpha_inc.glsl`): a surface whose shader uses
+  `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` and a texture named like StandardMaterial3D's albedo goes in with the
+  instance flag `FORCE_NO_OPAQUE` and mask bit 6 (`MASK_ALPHA`), so a ray query stops at each of its triangles and the shader
+  tests it (`RT_ALPHA_TRACE`, a macro: glslang refuses a ray query as an `inout` parameter, trap 2.71-i). The instance's custom
+  index is its entry in a table (one per mesh surface and material): where its indices and first UV set sit in a pool buffer
+  (the mesh's index buffer and attribute buffer, copied as they are once), the material's UV scale and offset, the threshold
+  (`alpha_scissor_threshold`, 0.5 otherwise) and the albedo alpha, and a layer of a 512x512 R8 mask array holding the albedo
+  texture's alpha (resampled by a compute pass once per distinct texture, 63 at most). Only the shadow and ambient occlusion
+  passes test alpha (set 1 of their shaders); reflections and global illumination use 0x80 and never see these surfaces.
 - `renderer_scene_cull.cpp`: `_gather_raytracing_instances()` lists every visible mesh of the scenario (not only the
   culled ones: an off screen caster matters), only when the viewport has a feature on and the renderer says it wants them
   (`RendererSceneRender::raytracing_wants_scene()` / `raytracing_set_scene()`, default no-ops for the other renderers).
@@ -3415,13 +3465,27 @@ ultra the nearest.
   interleaved runs, the card shared): raster 8.5, reflections medium 8.3, reflections high 9.1 to 10, global illumination
   medium 8.1 to 9.3, global illumination high 9.9 to 10.5, so high now costs about +1 to +2 ms in the game.
 
+- Foliage (follow-up 2, measured one mode per process, minimum over 120+ frames or 40 held shots, trap 2.71-j). Scratch scene
+  at 1600x900, high quality, 20000 alpha tested leaf cards in a MultiMesh: raster 0.66 ms, ray traced shadows 1.68 against
+  1.38 with the foliage left out (about +0.3), ambient occlusion 1.32 against 1.03 (about +0.3); the structure for 100000
+  instances costs about 1 ms (2.05 against 1.1) and 250000 about 1.9 ms. The racing game (the copy with `--hold`, a view
+  of the esplanade palms, 2560x1440, medium): raster 4.37 to 4.69, shadows 6.02, ambient occlusion 5.71 to 5.84; its 2235
+  multimesh instances (10 surfaces) cost nothing the noise shows (6.12 without them). Every alpha tested leaf in the scratch
+  scene passes through the alpha test; the game's palms are opaque, so only the multimesh path is in that number.
+
 **Known limits, in the order they should be closed:**
-1. MultiMesh and particles are not in the scene. A MultiMesh keeps its transforms in a GPU buffer and `tlas_build()` takes
-   them from the CPU, so each instance would need a CPU copy or a compute pass that writes the instance buffer; not cheap,
-   left out. (Skinned and blend shape meshes are in since the follow-up: the structure is built from the instance's own
-   deformed vertex buffer and rebuilt only on frames it is deformed.)
-2. Alpha tested (scissor, hash, discard) and translucent surfaces are left out; the first would need an any-hit alpha
-   test with the material's texture, which means binding per instance textures.
+1. Particles are not in the scene (MultiMesh is, see above; skinned and blend shape meshes are, since the follow-up). GPU
+   particles keep their instances in a buffer of the same layout as a multimesh with colour and custom data (stride 5 vec4s,
+   zero transforms for the dead ones), so the compute pass would take them as they are; what is missing is the draw passes
+   (each has its own mesh, and a surface cache does not say which) and trails. Most particles are translucent quads, which
+   stay out anyway. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
+   out whole, and one more than 524288 instances never gets in at any quality.
+2. Alpha testing covers shaders that cut with `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` (StandardMaterial3D's scissor and
+   hash) and name their albedo texture like it (`texture_albedo`, anything with "albedo", or their one source colour texture).
+   Hash is tested as a threshold of 0.5, vertex colour alpha and triplanar mapping are ignored, a texture whose content changes
+   after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out. Only
+   shadows and ambient occlusion see these surfaces; making reflections and global illumination test alpha is the same macro
+   in their shaders plus mask 0xC0, left out because a reflected leaf card needs its hit colour right, which is limit 3.
 3. Reflections and global illumination take their colour from the last frame where the hit is on screen. A surface the
    camera cannot see (behind the camera, or hidden) falls back to the probe or sky for reflections and adds nothing for
    global illumination. **Decision (follow-up): kept as it is.** Shading an off-screen hit from the surface's average
@@ -4688,6 +4752,17 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   from the centre's, so one very bright pixel (a ray that hit a lamp's bulb) ignores all its neighbours and stays as it
   is, and the temporal pass then keeps feeding it. The fix is in the temporal pass: a reflection or global illumination
   sample may be at most twice its brightest 3x3 neighbour (`DenoiseSettings::firefly`), and a reflected hit is capped at 16.
+- **Trap 2.71-i: glslang refuses a ray query passed to a function.** `void f(inout rayQueryEXT q)` fails with "samplers and
+  atomic_uints cannot be output parameters" at the line of the call, in every shader that includes the helper. A ray query
+  loop that several shaders share is a macro (`RT_ALPHA_TRACE` in `rt_alpha_inc.glsl`); read the pieces it needs out of the
+  query in the macro and pass those to an ordinary function.
+- **Trap 2.71-j: GPU times on the shared card come in two sizes.** Within one run, frames of the same pass alternated between
+  1.4 ms and 10 to 14 ms (another process time slicing the card), and a mode that happened to start in a slow stretch read
+  10 ms for its whole minimum over 120 frames, five times in a row on a pass that costs 1.4. It looked like "tracing is
+  slow after switching modes" and cost an afternoon. Measure one mode per process, 120 frames or more, and repeat it: the
+  true cost is the value that comes back unchanged (1.37, 1.38, 1.39), not the smallest of one run.
+- **Trap 2.71-k: a new `.glsl` is not seen by a scons run already going.** The run that was building when
+  `rt_alpha_mask.glsl` appeared died at a missing `rt_alpha_mask.glsl.gen.h`; the next run globbed it and built.
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
@@ -4705,6 +4780,18 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   ignores it, and NGX read the colour fine.
 - **Trap 2.70-j: `pgrep -f`/`pkill -f` with the pattern inside a `bash -c` wait loop matches the loop itself** and never
   ends; wait on a log line instead.
+
+- **Trap 2.70-k: `nvsdk_ngx_helpers_dlssd_vk.h` must come after `nvsdk_ngx_helpers_vk.h`.** It uses that header's
+  `NVSDK_NGX_VK_GBuffer` and `NVSDK_NGX_ENSURE_VK_IMAGEVIEW` without including it, so an alphabetical include order gives a
+  screen of errors that look like a wrong SDK version.
+- **Trap 2.70-l: a new depth pass variant touches the version numbering.** `SHADER_VERSION_COLOR_PASS` is the number of depth
+  versions, the ubershader copies start there, and the vertex input mask array is sized from it; adding one means
+  bumping it and adding the version to both ubershader loop bodies. Missing the second shifts every colour pass by one and
+  every pipeline compiles the wrong shader.
+- **Trap 2.70-m: `RENDER_TIMESTAMP()` and `draw_command_begin_label()` take string literals only.** A ternary of two
+  literals, or a `String`, fails with "cannot convert to Span<char>"; use an `if`.
+- **Trap 2.70-n: Ray Reconstruction wants independent samples in every pixel of every frame.** So the "trace a quarter of the pixels, let the history fill the rest"
+  quality levels must be off with it. They are, in `render_forward_clustered_raytracing.cpp`.
 
 ## 4. Archive: completed work
 

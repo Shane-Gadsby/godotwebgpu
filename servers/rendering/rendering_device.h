@@ -1485,6 +1485,18 @@ public:
 	Error blas_build(RID p_blas);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
 
+	// The same, with the instance records already in a buffer instead of in p_instances: a storage buffer made with
+	// BUFFER_CREATION_DEVICE_ADDRESS_BIT and BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT that a compute
+	// shader (or buffer_update()) has filled with p_instance_count records of tlas_instance_size() bytes, laid out as the
+	// device wants them (for Vulkan VkAccelerationStructureInstanceKHR, whose last eight bytes are blas_get_device_address()
+	// of the structure the instance points at, or 0 for an inactive instance). p_blases lists every structure the records
+	// point at, so the build waits for them and a rebuilt one invalidates this structure.
+	Error tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer, uint32_t p_instance_count, Span<RID> p_blases);
+	uint32_t tlas_instance_size() const;
+	// Writes p_instances as the device's instance records into r_data, which holds p_instances.size() * tlas_instance_size() bytes.
+	Error tlas_instances_write(Span<AccelerationStructureInstance> p_instances, uint8_t *r_data);
+	uint64_t blas_get_device_address(RID p_blas);
+
 private:
 	/**********************************/
 	/**** HIT SHADER BINDING TABLE ****/

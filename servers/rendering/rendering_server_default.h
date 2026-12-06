@@ -812,6 +812,7 @@ public:
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const override { return RSG::viewport->viewport_get_scaling_3d_dynamic_source(p_viewport); }
 	FUNC2(viewport_set_fsr_sharpness, RID, float)
 	FUNC2(viewport_set_dlss_quality, RID, RSE::ViewportDLSSQuality)
+	FUNC2(viewport_set_dlss_ray_reconstruction, RID, bool)
 	FUNC2(viewport_set_dlss_frame_generation, RID, RSE::ViewportDLSSFrameGeneration)
 	FUNC1(viewport_reset_temporal_history, RID)
 	FUNC2(viewport_set_texture_mipmap_bias, RID, float)
@@ -1368,6 +1369,7 @@ public:
 	}
 	virtual bool is_dlss_supported() const override;
 	virtual bool is_dlss_frame_generation_supported() const override;
+	virtual bool is_dlss_ray_reconstruction_supported() const override;
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
 

@@ -2954,12 +2954,14 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_get_scaling_3d_dynamic_source", "viewport"), &RenderingServer::viewport_get_scaling_3d_dynamic_source);
 	ClassDB::bind_method(D_METHOD("viewport_set_fsr_sharpness", "viewport", "sharpness"), &RenderingServer::viewport_set_fsr_sharpness);
 	ClassDB::bind_method(D_METHOD("viewport_set_dlss_quality", "viewport", "quality"), &RenderingServer::viewport_set_dlss_quality);
+	ClassDB::bind_method(D_METHOD("viewport_set_dlss_ray_reconstruction", "viewport", "enabled"), &RenderingServer::viewport_set_dlss_ray_reconstruction);
 	ClassDB::bind_method(D_METHOD("viewport_set_dlss_frame_generation", "viewport", "mode"), &RenderingServer::viewport_set_dlss_frame_generation);
 	ClassDB::bind_method(D_METHOD("viewport_reset_temporal_history", "viewport"), &RenderingServer::viewport_reset_temporal_history);
 	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
 	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
 	ClassDB::bind_method(D_METHOD("is_dlss_frame_generation_supported"), &RenderingServer::is_dlss_frame_generation_supported);
+	ClassDB::bind_method(D_METHOD("is_dlss_ray_reconstruction_supported"), &RenderingServer::is_dlss_ray_reconstruction_supported);
 	ClassDB::bind_method(D_METHOD("get_dlss_frame_generation_statistics"), &RenderingServer::get_dlss_frame_generation_statistics);
 	ClassDB::bind_method(D_METHOD("viewport_set_texture_mipmap_bias", "viewport", "mipmap_bias"), &RenderingServer::viewport_set_texture_mipmap_bias);
 	ClassDB::bind_method(D_METHOD("viewport_set_anisotropic_filtering_level", "viewport", "anisotropic_filtering_level"), &RenderingServer::viewport_set_anisotropic_filtering_level);
@@ -4024,6 +4026,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_quality", PROPERTY_HINT_ENUM, "DLAA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
+	GLOBAL_DEF("rendering/scaling_3d/dlss_ray_reconstruction", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED);
 	// Dynamic 3D resolution of the root viewport (SceneTree applies them; never in the editor).
 	GLOBAL_DEF_BASIC("rendering/scaling_3d/dynamic", false);

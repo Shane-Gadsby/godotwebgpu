@@ -316,6 +316,10 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				// Implementation has been copied from ffxFsr2GetJitterPhaseCount.
 				// Also used for MetalFX Temporal scaling.
 				jitter_phase_count = uint32_t(8.0f * std::pow(float(target_width) / render_width, 2.0f));
+				if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction) {
+					// NVIDIA's Ray Reconstruction guide (3.6): no reason to limit the jitter positions, at least 32 is recommended.
+					jitter_phase_count = MAX(jitter_phase_count, 32u);
+				}
 			} else if (use_taa) {
 				// Default jitter count for TAA.
 				jitter_phase_count = 16;
@@ -342,6 +346,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
 			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
 			rb_config.set_dlss_quality(p_viewport->dlss_quality);
+			rb_config.set_dlss_ray_reconstruction(scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction);
 			rb_config.set_texture_mipmap_bias(texture_mipmap_bias);
 			rb_config.set_anisotropic_filtering_level(p_viewport->anisotropic_filtering_level);
 			rb_config.set_use_taa(use_taa);
@@ -1623,6 +1628,23 @@ void RendererViewport::viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDL
 		if (viewport->dynamic.enabled) {
 			_dynamic_scale_restart(viewport, false);
 		}
+		_configure_3d_render_buffers(viewport);
+	}
+}
+
+void RendererViewport::viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	if (viewport->dlss_ray_reconstruction == p_enabled) {
+		return;
+	}
+	viewport->dlss_ray_reconstruction = p_enabled;
+	if (p_enabled && !RSG::utilities->has_os_feature("dlss_ray_reconstruction")) {
+		WARN_PRINT_ONCE("DLSS Ray Reconstruction is not supported by this renderer, GPU, driver or engine build. Check RenderingServer.is_dlss_ray_reconstruction_supported() and hide the option.");
+	}
+	if (viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+		// It sets the number of jitter positions, and what the 3D buffers are made of.
 		_configure_3d_render_buffers(viewport);
 	}
 }

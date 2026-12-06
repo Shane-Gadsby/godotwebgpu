@@ -58,6 +58,8 @@ void shutdown(VkDevice p_device);
 
 // NGX started, the DLSS library was found and the driver reports Super Resolution available on this GPU.
 bool is_available();
+// The same for Ray Reconstruction (libnvidia-ngx-dlssd.so).
+bool is_ray_reconstruction_available();
 
 // One DLSS feature: a render size, a display size and a quality level. Made on the render thread by the renderer;
 // NGX creates the feature itself inside the first evaluate, which has a command buffer to record into.
@@ -70,6 +72,9 @@ struct CreateParams {
 	bool depth_inverted = true; // Godot's reversed Z.
 	bool motion_vectors_jittered = false; // Whether the motion vectors still hold the projection jitter.
 	bool auto_exposure = true;
+	// Ray Reconstruction (NVSDK_NGX_Feature_RayReconstruction) instead of Super Resolution: the same slot of the frame,
+	// but it denoises as well, from the guide buffers in EvalParams. Fixed for the life of the context.
+	bool ray_reconstruction = false;
 };
 
 struct EvalParams {
@@ -85,6 +90,14 @@ struct EvalParams {
 	// The value that multiplies the colour on its way to the tonemapper (the environment's exposure). Used when the
 	// context was made without auto exposure: it goes to NGX as a 1x1 texture.
 	float exposure = 1.0f;
+
+	// Ray Reconstruction only (CreateParams::ray_reconstruction), all at the render size:
+	RID diffuse_albedo; // Non-sRGB, 8 bit or more. Sky: (0.5, 0.5, 0.5).
+	RID specular_albedo; // The split-sum environment BRDF term. Sky: 0.
+	RID normals_roughness; // World space normals in xyz, linear roughness in w. Sky: 0.
+	RID specular_hit_distance; // Optional, metres from the surface to what its reflection hit (65504 for the sky); with the matrices below.
+	float world_to_view[16] = {}; // Row-major, left multiplication (NGX's layout). Only with specular_hit_distance.
+	float view_to_clip[16] = {}; // Without jitter.
 };
 
 Context *context_create(const CreateParams &p_params);
@@ -93,6 +106,7 @@ void context_free(Context *p_context);
 Size2i context_get_max_render_size(const Context *p_context);
 Size2i context_get_display_size(const Context *p_context);
 bool context_get_auto_exposure(const Context *p_context);
+bool context_get_ray_reconstruction(const Context *p_context);
 RSE::ViewportDLSSQuality context_get_quality(const Context *p_context);
 // NGX refused to create or evaluate the feature: the renderer takes FSR 2 from then on.
 bool context_has_failed(const Context *p_context);

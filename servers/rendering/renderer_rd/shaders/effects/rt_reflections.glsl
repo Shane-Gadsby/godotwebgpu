@@ -20,6 +20,15 @@ layout(set = 0, binding = 5) uniform sampler2D last_frame_color;
 // scene or found something the last frame did not show; there the scene shader falls back to the reflection probe or sky.
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D output_noisy;
 
+#ifdef WRITE_HIT_DISTANCE
+// For an external denoiser that works out where a reflection moves from (DLSS Ray Reconstruction): the distance from the
+// surface to what the reflected ray hit, in metres, and 65504 (the largest half float) where it hit nothing, the sky's value.
+layout(r16f, set = 0, binding = 6) uniform restrict writeonly image2D output_hit_distance;
+#define STORE_HIT_DISTANCE(p_pixel, p_distance) imageStore(output_hit_distance, p_pixel, vec4(p_distance))
+#else
+#define STORE_HIT_DISTANCE(p_pixel, p_distance)
+#endif
+
 layout(push_constant, std430) uniform Params {
 	float max_distance; // Metres the reflected ray looks for a surface.
 	float bias;
@@ -49,6 +58,7 @@ void main() {
 	float depth = texelFetch(depth_buffer, pixel, 0).x;
 	if (depth <= 0.0) {
 		imageStore(output_noisy, pixel, vec4(0.0));
+		STORE_HIT_DISTANCE(pixel, 65504.0);
 		return;
 	}
 
@@ -56,6 +66,7 @@ void main() {
 	float roughness = rt_decode_roughness(normal_roughness.w);
 	if (roughness >= params.roughness_cutoff) {
 		imageStore(output_noisy, pixel, vec4(0.0));
+		STORE_HIT_DISTANCE(pixel, 65504.0);
 		return;
 	}
 
@@ -73,6 +84,7 @@ void main() {
 
 	vec3 color_sum = vec3(0.0);
 	float weight_sum = 0.0;
+	float nearest_hit = 65504.0;
 
 	for (uint s = 0u; s < params.samples; s++) {
 		vec3 reflected;
@@ -102,6 +114,7 @@ void main() {
 		}
 
 		float t = rayQueryGetIntersectionTEXT(ray_query, true);
+		nearest_hit = min(nearest_hit, t);
 		vec3 hit_world = origin + reflected * t;
 		vec3 hit_view = (rt_scene.world_to_view * vec4(hit_world, 1.0)).xyz;
 
@@ -154,4 +167,5 @@ void main() {
 	float roughness_fade = 1.0 - smoothstep(params.roughness_cutoff - 0.1, params.roughness_cutoff, roughness);
 	float inv_samples = 1.0 / float(params.samples);
 	imageStore(output_noisy, pixel, vec4(color_sum * inv_samples * roughness_fade, weight_sum * inv_samples * roughness_fade));
+	STORE_HIT_DISTANCE(pixel, nearest_hit);
 }

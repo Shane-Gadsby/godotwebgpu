@@ -2641,6 +2641,12 @@
 				Returns [code]true[/code] if NVIDIA DLSS Frame Generation (2x) can run: [method is_dlss_supported] is [code]true[/code] and NVIDIA's frame generation library ([code]libnvidia-ngx-dlssg.so[/code]) was found next to the executable (or in the folder named by [code]GODOT_DLSS_PATH[/code]) and the GPU (RTX 40 series or newer) and driver offer it. Use it to hide the option in a graphics menu. When it returns [code]false[/code], [member Viewport.dlss_frame_generation] does nothing.
 			</description>
 		</method>
+		<method name="is_dlss_ray_reconstruction_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if NVIDIA DLSS Ray Reconstruction can run: [method is_dlss_supported] is [code]true[/code], the GPU supports hardware ray queries (see [method is_raytracing_supported]) and NVIDIA's Ray Reconstruction library ([code]libnvidia-ngx-dlssd.so[/code]) was found next to the executable (or in the folder named by [code]GODOT_DLSS_PATH[/code]). Use it to hide the option in a graphics menu. When it returns [code]false[/code], [member Viewport.dlss_ray_reconstruction] does nothing.
+			</description>
+		</method>
 		<method name="is_dlss_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -4980,6 +4986,14 @@
 			<param index="1" name="quality" type="int" enum="RenderingServer.ViewportDLSSQuality" />
 			<description>
 				Sets the quality level used when the viewport's scaling mode is [constant VIEWPORT_SCALING_3D_MODE_DLSS].
+			</description>
+		</method>
+		<method name="viewport_set_dlss_ray_reconstruction">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				Turns DLSS Ray Reconstruction on or off for the viewport. See [member Viewport.dlss_ray_reconstruction].
 			</description>
 		</method>
 		<method name="viewport_set_environment_mode">
