@@ -56,11 +56,22 @@ bool RaytracingScene::is_device_supported() {
 const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_surface) {
 	RD *rd = RD::get_singleton();
 
-	const int64_t key = p_surface.vertex_buffer.get_id();
+	const int64_t key = p_surface.key != 0 ? p_surface.key : int64_t(p_surface.vertex_buffer.get_id());
 	SurfaceBLAS *existing = blas_cache.getptr(key);
 	if (existing) {
 		if (existing->vertex_count == p_surface.vertex_count && existing->index_count == p_surface.index_count && existing->compressed == p_surface.compressed && existing->source_index_buffer == p_surface.index_buffer) {
 			existing->last_used_frame = frame;
+			if (existing->version != p_surface.version) {
+				// The positions changed in place (an edited mesh, or a skinned one's next pose): copy them again and rebuild.
+				const uint32_t stride = p_surface.compressed ? sizeof(uint16_t) * 4 : sizeof(float) * 3;
+				if (rd->buffer_copy(p_surface.vertex_buffer, existing->vertex_copy, 0, 0, p_surface.vertex_count * stride) != OK || rd->blas_build(existing->blas) != OK) {
+					_free_blas(*existing);
+					blas_cache.erase(key);
+					ERR_FAIL_V_MSG(nullptr, "Ray tracing: could not rebuild a changed mesh surface's bottom level acceleration structure.");
+				}
+				existing->version = p_surface.version;
+				stat_blas_built++;
+			}
 			return existing;
 		}
 		// The surface was replaced under the same buffer.
@@ -74,6 +85,7 @@ const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_
 	entry.vertex_count = p_surface.vertex_count;
 	entry.index_count = p_surface.index_count;
 	entry.compressed = p_surface.compressed;
+	entry.version = p_surface.version;
 	entry.source_index_buffer = p_surface.index_buffer;
 	entry.last_used_frame = frame;
 

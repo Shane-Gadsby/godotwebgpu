@@ -77,8 +77,9 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		return;
 	}
 
-	// Skinned and blend shaped meshes deform on the GPU into a per-instance buffer; they are not in the ray traced scene yet.
-	if (geometry_instance->mesh_instance.is_valid() || geometry_instance->data->skeleton.is_valid()) {
+	// Skinned and blend shaped meshes deform on the GPU into a per-instance buffer, which is what their structure is built
+	// from (see below). One whose instance does not exist yet has nothing to build from.
+	if (geometry_instance->mesh_instance.is_null() && geometry_instance->data->skeleton.is_valid()) {
 		return;
 	}
 
@@ -117,12 +118,25 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		surface.vertex_buffer = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(mesh, surface_index);
 		surface.index_buffer = mesh_storage->mesh_surface_get_index_buffer_rd_rid(mesh, surface_index);
 		surface.vertex_count = mesh_storage->mesh_surface_get_vertex_count(sd->surface);
+		surface.version = mesh_storage->mesh_surface_get_geometry_version(sd->surface);
 		surface.index_count = surface.index_buffer.is_valid() ? mesh_storage->mesh_surface_get_vertices_drawn_count(sd->surface) : 0;
 		if (surface.vertex_buffer.is_null() || surface.vertex_count == 0) {
 			continue;
 		}
 		surface.transform = geometry_instance->transform;
 		surface.compressed = (mesh_storage->mesh_surface_get_format(sd->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0;
+		if (geometry_instance->mesh_instance.is_valid()) {
+			// Deformed on the GPU into float3 positions in this instance's own buffer, rebuilt whenever it is deformed again.
+			RID stable_buffer;
+			uint64_t deformed_version = 0;
+			RID deformed = mesh_storage->mesh_instance_surface_get_deformed_buffer(geometry_instance->mesh_instance, surface_index, stable_buffer, deformed_version);
+			if (deformed.is_valid()) {
+				surface.vertex_buffer = deformed;
+				surface.key = int64_t(stable_buffer.get_id());
+				surface.version = deformed_version;
+				surface.compressed = false;
+			}
+		}
 		surface.aabb = mesh_storage->mesh_surface_get_aabb(sd->surface);
 
 		const bool casts_shadows = p_instance.casts_shadows && shader->casts_shadows();

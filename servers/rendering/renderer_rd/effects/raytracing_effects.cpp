@@ -460,7 +460,6 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		push_constant.rect_offset[1] = rect.position.y;
 		push_constant.interleave = history_valid ? p_settings.interleave : 1;
 		push_constant.firefly = p_settings.firefly;
-		}
 
 		RD::Uniform u_noisy(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, noisy }));
 		RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, history_in }));

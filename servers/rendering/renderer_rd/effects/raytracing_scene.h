@@ -50,6 +50,11 @@ public:
 	// One traceable mesh surface of one instance.
 	struct Surface {
 		RID vertex_buffer; // The mesh surface's vertex buffer: tightly packed float3 positions come first.
+		// What the structure is cached under (0: the vertex buffer's own id) and a number that changes whenever the positions
+		// do; a surface whose number moved is copied and built again. Deformed meshes (skinned, blend shaped) draw from a
+		// per instance buffer, so they take their instance's.
+		int64_t key = 0;
+		uint64_t version = 0;
 		RID index_buffer;
 		uint32_t vertex_count = 0;
 		uint32_t index_count = 0;
@@ -80,6 +85,7 @@ private:
 		uint32_t vertex_count = 0;
 		uint32_t index_count = 0;
 		bool compressed = false;
+		uint64_t version = 0;
 		RID source_index_buffer;
 		uint64_t last_used_frame = 0;
 	};
