@@ -904,6 +904,12 @@ void ShaderRD::_save_to_cache(Version *p_version, int p_group) {
 	String api_safe_name = String(RD::get_singleton()->get_device_api_name()).validate_filename().to_lower();
 	const String &path = _get_cache_file_path(p_version, p_group, api_safe_name, true);
 	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+	if (f.is_null()) {
+		// The group directory can be gone: an older engine build that predates
+		// the one-day grace in initialize() pruned it while this one ran.
+		DirAccess::make_dir_recursive_absolute(path.get_base_dir());
+		f = FileAccess::open(path, FileAccess::WRITE);
+	}
 	ERR_FAIL_COND(f.is_null());
 
 	PackedByteArray shader_cache_bytes = ShaderRD::save_shader_cache_bytes(group_to_variant_map[p_group], p_version->variant_data);
@@ -1341,6 +1347,18 @@ void ShaderRD::_initialize_cache() {
 			const String group_dir = shader_dir.path_join(group_dir_name);
 			Ref<DirAccess> da = DirAccess::open(group_dir);
 			if (da.is_null()) {
+				continue;
+			}
+			// Another engine build may be running this project right now (two
+			// worker builds testing one game, an editor beside an exported run)
+			// and writing that directory: deleting it under it makes its saves fail
+			// and both builds recompile on every start. Only a group nothing has
+			// written for a day is stale.
+			uint64_t newest = 0;
+			for (const String &file_name : DirAccess::get_files_at(group_dir)) {
+				newest = MAX(newest, FileAccess::get_modified_time(group_dir.path_join(file_name)));
+			}
+			if (newest + STALE_CACHE_GROUP_SECONDS > (uint64_t)OS::get_singleton()->get_unix_time()) {
 				continue;
 			}
 			if (da->erase_contents_recursive() == OK && DirAccess::remove_absolute(group_dir) == OK) {

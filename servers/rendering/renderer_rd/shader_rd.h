@@ -42,6 +42,8 @@
 class StringBuilder;
 
 class ShaderRD {
+	static constexpr uint64_t STALE_CACHE_GROUP_SECONDS = 24 * 60 * 60; // A cache group untouched this long is pruned.
+
 public:
 	struct VariantDefine {
 		int group = 0;
