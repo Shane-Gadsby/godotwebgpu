@@ -142,6 +142,7 @@ RaytracingEffects::RaytracingEffects() {
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_ATROUS_R8\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_COPY\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_COPY_R8\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MIX_RAW\n", false));
 		PipelineCompileLog::Scope log_scope("rt_denoise_shader");
 		denoise_shader.initialize(modes);
 		denoise_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
@@ -482,6 +483,35 @@ void RaytracingEffects::passthrough(Ref<RenderSceneBuffersRD> p_render_buffers, 
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_input, u_out), 1);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, rect.size.x, rect.size.y, 1);
+	RD::get_singleton()->compute_list_end();
+}
+
+void RaytracingEffects::mix_noisy_by_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, RID p_target, float p_rough_low, float p_rough_high, float p_firefly) {
+	if (_skip_stage("denoise")) {
+		return;
+	}
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+
+	RID shader = denoise_shader.version_get_shader(denoise_shader_version, DENOISE_MODE_MIX_RAW);
+
+	CopyPushConstant push_constant = {};
+	push_constant.firefly = p_firefly;
+	push_constant.rough_low = p_rough_low;
+	push_constant.rough_high = p_rough_high;
+
+	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_depth }));
+	RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_normal_roughness }));
+	RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, p_render_buffers->get_texture_slice(p_context, RB_RT_NOISY, p_layer, 0) }));
+	RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 1, p_target);
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[DENOISE_MODE_MIX_RAW]);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_depth, u_normal), 0);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_input, u_out), 1);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
 	RD::get_singleton()->compute_list_end();
 }
 
