@@ -220,6 +220,13 @@ public:
 	void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity);
 	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
 	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
+
+	void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type);
+	void environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance);
+	void environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality);
+	RSE::EnvironmentVolumetricCloudsQuality environment_get_volumetric_clouds_quality() const;
+	RendererEnvironmentStorage::VolumetricClouds environment_get_volumetric_clouds(RID p_env) const;
+	virtual bool volumetric_clouds_is_supported() const { return false; }
 	void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality);
 	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
 	RendererEnvironmentStorage::Atmosphere environment_get_atmosphere(RID p_env) const;

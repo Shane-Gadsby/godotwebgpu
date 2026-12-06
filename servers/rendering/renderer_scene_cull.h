@@ -1336,6 +1336,11 @@ public:
 	PASS8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
 	PASS8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
 	PASS4(environment_set_atmosphere_look, RID, bool, const Color &, float)
+
+	PASS8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
+	PASS7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)
+	PASS1(environment_set_volumetric_clouds_quality, RSE::EnvironmentVolumetricCloudsQuality)
+	virtual bool volumetric_clouds_is_supported() const override { return scene_render != nullptr && scene_render->volumetric_clouds_is_supported(); }
 	PASS1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 	virtual bool atmosphere_is_supported() const override { return scene_render != nullptr && scene_render->atmosphere_is_supported(); }
 	virtual bool particle_lights_is_supported() const override { return scene_render != nullptr && scene_render->particle_lights_is_supported(); }

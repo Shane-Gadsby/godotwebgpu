@@ -4483,6 +4483,141 @@ A game wanting thousands of sub-sparks should draw them as quads or tiny billboa
 - The shader bake key reference (`webgpu_tests/bake_key/reference.txt`) needs a refresh on the merged tree: this branch
   changes `shader_rd.h`, which is a toolchain input, and the check needs a release editor plus a web template.
 
+### 2.80 Volumetric clouds on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 8, board task 116, tag `aaa`)*
+
+A raymarched cloud layer with a weather map, lit by the sun and the physical atmosphere (§2.77), that shadows the world,
+costs a fraction of a millisecond and does not smear at 250 m/s. Native Vulkan Forward+ only; the web build keeps
+compiling and never sees any of it.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.** The sky has no clouds that live in the world: `PhysicalSkyMaterial`
+and `ProceduralSkyMaterial` draw a gradient, a sky shader can paint a flat 2D cloud texture on the dome, and the volumetric
+fog is a froxel volume tens to hundreds of metres deep. A sky-shader cloud has no depth (mountains and towers cannot
+stand in front of or inside it), no shadow on the ground, no parallax when the camera moves 200 m, and nothing takes
+the atmosphere's sunset colour. Upstream, searched with `gh search` on 2026-12-07: godot-proposals #11781 (open, procedural
+clouds in `ProceduralSkyMaterial`), #835 (open, texture inputs for clouds on `PhysicalSkyMaterial`) and #8580 (open,
+ray marched volumetric fog). No pull request, no code.
+
+**Model.** One spherical shell above the planet the atmosphere already describes (base altitude and thickness in
+metres, curved with the planet so the layer meets the horizon and does not run off to infinity), filled with a density
+field from three tileable noise textures that a compute pass bakes once at start up:
+
+- a **weather map** (2D, 512 x 512, tile 48 km times the scale): R coverage noise, G cloud type noise, B wetness (kept for
+  the weather task, §2.73 item 12);
+- a **shape volume** (3D 128^3 RGBA8, tile 12 km times the scale): Perlin-Worley in R and three Worley octaves in GBA, the
+  usual base shape of a cumulus;
+- a **detail volume** (3D 32^3 RGBA8, tile 1.2 km times the scale): three Worley octaves that erode the edges.
+
+Density is the shape remapped by the Environment's coverage and the weather map, times a height gradient that moves
+from a flat stratus to a towering cumulus with `volumetric_clouds_type`, eroded by the detail volume where the density is
+low. Wind scrolls all three textures (the offsets are kept as fractions of each tile in double precision on the CPU, so a
+camera a thousand kilometres from the origin still samples cleanly).
+
+**Lighting, from the atmosphere.** The march reads the atmosphere's own LUTs: the sun's colour at each sample comes from the
+transmittance LUT at that sample's height and the sun's angle there (so a cloud 100 km away at sunset is redder than the one
+overhead, and the planet's shadow puts the sun out), the ambient from the sky-view LUT (the sky above, a ground bounce
+below), and the aerial perspective volume hazes the cloud by the distance of its densest part (`L = L_cloud * Tair + Lair *
+(1 - T_cloud)`: the in-scatter the cloud's own opacity would otherwise have hidden). The sun's light through a cloud is
+Beer's law over six steps toward the sun, with four octaves of multiple scattering (Wrenninge: attenuation, contribution and
+eccentricity scaled per octave) and a dual lobe Henyey-Greenstein phase for the silver lining. The clouds need the
+atmosphere on; without it nothing is drawn (the sun and the ambient have nowhere to come from).
+
+**Cost: trace small, resolve in time, composite by depth.**
+
+1. *Trace* (compute, every frame): a quarter to all of the pixels per axis, depending on the quality level (0.25, 0.5, 0.65,
+   1.0), one ray per pixel with a sub-pixel jitter that changes every frame and a per-pixel start dither. The shell's
+   segment is found analytically; the step count follows its length. Out comes premultiplied light, the transmittance and the
+   opacity-weighted distance of the cloud (km) in a second texture.
+2. *Resolve* (compute): reprojects last frame's result with the camera's motion and the stored distance (a cloud is a
+   point at that distance, so rotation and the 200 m of travel both land right), clamps the history to the 3 x 3 neighbourhood
+   of this frame's trace (variance clipping) and blends. History that falls off screen is dropped.
+3. *Compose* (a full-screen draw with blending into a colour-only framebuffer of the frame's colour texture, after the sky and
+   before the transparent pass, so it works with MSAA as well): bilaterally upsamples the resolved clouds to the full-resolution depth. A pixel whose scene depth is nearer than the
+   cloud's stored distance gets none of it (geometry in front of the cloud), a sky pixel gets all.
+
+**Shadows on the world.** A compute pass writes a 2D map of the sun's transmittance through the layer, in a frame
+perpendicular to the sun (so every point along a sun ray lands in the same texel, whatever its height), centred on the camera
+and snapped to its texel grid so it does not shimmer. The scene shader multiplies the sun's shadow term by it for the
+directional light that points at the sun, fading it out as the surface rises through the layer. 256 to 1536 texels over
+`volumetric_clouds_shadow_distance` (16 km by default). The volumetric fog does not take it yet.
+
+**The switches.** Per Environment: `volumetric_clouds_enabled`, `volumetric_clouds_coverage`, `volumetric_clouds_density`,
+`volumetric_clouds_altitude`, `volumetric_clouds_thickness`, `volumetric_clouds_scale`, `volumetric_clouds_type`,
+`volumetric_clouds_brightness`, `volumetric_clouds_wind_direction`, `volumetric_clouds_wind_speed`,
+`volumetric_clouds_shadow_strength`, `volumetric_clouds_shadow_distance`, `volumetric_clouds_max_distance`; the same through
+`RenderingServer.environment_set_volumetric_clouds()` and `environment_set_volumetric_clouds_look()`. Global quality:
+`RenderingServer.environment_set_volumetric_clouds_quality()` with `ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF/LOW/MEDIUM/HIGH/ULTRA`,
+default from the project setting `rendering/environment/volumetric_clouds/quality` (Medium). Query:
+`RenderingServer.is_volumetric_clouds_supported()`. When the query is false, the quality is Off or the Environment has them
+off, the sky is exactly what it was.
+
+**Keeping the web build alone.** Same as the atmosphere (§3 trap 2.77-a): the scene shader's extra binding and code are under
+`ATMOSPHERE_ENABLED`, which is empty on the web; the clouds' own shader groups carry a new bake requirement,
+`GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS` (`1 << 14`), unmet for any target without `SUPPORTS_TEXTURE_ARRAY_BINDINGS`.
+
+**What was built (2026-12-07).**
+
+- `servers/rendering/renderer_rd/environment/clouds.{h,cpp}` (the `Clouds` class, one per Forward+ renderer, created next to
+  the atmosphere under the same `device_supported()`), `shaders/environment/clouds.glsl` (compute: three noise bakes, trace,
+  resolve, shadow) and `clouds_compose.glsl` (the blended full-screen draw). Per render buffer, `RenderBuffersClouds` holds the
+  trace, the two halves of the history (colour and opacity-weighted distance, RGBA16F) and the shadow map; a resize or a
+  quality change reallocates and starts the history again. `RenderForwardClustered::_render_scene` calls `prepare()` and
+  `dispatch()` right after the atmosphere's, and `compose()` after the sky and the post-sky compositor effects.
+- The scene shader: `ImplementationData` gained the shadow map's frame (right, up, offsets, sun, base and top height), set 1
+  binding 41 is the map (white where there is none), and `cloud_shadow_process()` multiplies the sun's `shadow` term, for the
+  directional light that points where the map was made, just before it is packed. All of it is under `ATMOSPHERE_ENABLED`, so
+  the web shaders did not change. `GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS` (`1 << 14`) keeps the clouds' two shader groups out of
+  a web bake; `webgpu_tests/bake_key/reference.txt` was refreshed for `shader_rd.h` and the scene shader.
+- API, exact names. `Environment`: `volumetric_clouds_enabled`, `_coverage`, `_density`, `_altitude`, `_thickness`, `_scale`,
+  `_type`, `_brightness`, `_wind_direction`, `_wind_speed`, `_shadow_strength`, `_shadow_distance`, `_max_distance`.
+  `RenderingServer`: `environment_set_volumetric_clouds()`, `environment_set_volumetric_clouds_look()`,
+  `environment_set_volumetric_clouds_quality()` with `ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF/LOW/MEDIUM/HIGH/ULTRA`,
+  `is_volumetric_clouds_supported()`; project setting `rendering/environment/volumetric_clouds/quality` (default Medium).
+  Class reference in `doc/classes/Environment.xml`, `RenderingServer.xml` and `ProjectSettings.xml`.
+- A developer aid: `GODOT_CLOUDS_BENCH_REPEAT=N` runs the trace N times a frame and `GODOT_CLOUDS_BENCH_SHADOW_REPEAT=N` the
+  shadow pass, so a pass's cost is (frame time at N minus at 1) / (N - 1) however small the scene is.
+
+**What was measured (RTX 4080 SUPER, 1080p, Medium unless stated, 2026-12-07).** The scene is nearly empty (the frame is
+0.2 ms without clouds), the camera and the sun move every frame, the 10th percentile of 500 frames, best of three rounds run
+interleaved (trap 2.78-a: other trees were building and using the GPU, so medians and 90th percentiles are useless here and
+the lows are the number). Clouds on, over the same frame without:
+
+| Quality | Trace size | Frame GPU p10 | Added |
+|---|---|---|---|
+| Off | | 0.245 ms | 0 |
+| Low | 1/4 | 0.360 ms | +0.11 ms |
+| Medium | 1/2 | 0.522 ms | +0.28 ms |
+| High | 2/3 | 0.785 ms | +0.54 ms |
+| Ultra | full | 1.503 ms | +1.26 ms |
+
+By pass, the repeat method (minimum of 300 frames, taken with an earlier set of quality levels: trace sizes 0.25, 0.4, 0.5
+and 0.75, shadow maps 256, 512, 1024 and 2048): trace 0.07, 0.17, 0.27 and 0.53 ms; shadow 0.01, 0.03, 0.13 and 0.68 ms. The
+2048 map at 40 steps was the Ultra surprise, so Ultra now uses 1536 at 32 steps (about 0.3 ms) and the trace at full size.
+The resolve and the compose are the rest, under 0.05 ms each at 1080p.
+
+Temporal stability, at 250 m/s with a 95 to 100 degree field of view and the camera yawing, rolling and bobbing, and at a
+spin of 150 degrees a second: no smearing, trails or ghosts on the cloud edges or at the horizon in the frames looked at,
+because the history is reprojected by each pixel's own cloud distance, not by a depth. Wind at 160 m/s on a still camera
+drifts the clouds with no shimmer. From inside the layer the view is a uniform grey fog (right for a cloud), from above it
+is a sea of cloud with the ground through the gaps. Evidence: board looks `clouds-look-stills` and `clouds-look-video`.
+
+**Not done, and why.**
+
+- **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_volumetric_clouds_supported()` is false there.
+- **Clouds without the atmosphere.** Nothing is drawn: the sun's colour, the ambient and the haze come from its tables.
+- **XR (multiview) and orthogonal cameras.** One perspective view only, as the atmosphere.
+- **Clouds in reflections and ambient.** The sky's radiance map, reflection probes and SDFGI see the clear sky, so under an
+  overcast the ambient light is still the blue of a clear sky; only the sun is shadowed.
+- **The volumetric fog and the aerial perspective take no cloud shadow**, so a light shaft shows where a cloud shadows the
+  ground. The shadow map is there to be read by the fog's light pass.
+- **Geometry inside the layer.** The compose pass decides per pixel whether the surface is in front of the cloud's
+  (opacity-weighted) distance: a tower that stands in the layer gets the clouds in front of it and none behind, and thin
+  wisps leave a faint outline on it.
+- **A second, high, thin cirrus layer** and **weather** (rain, lightning, wet surfaces; the weather map's third channel is
+  baked and unused for it, item 12 of section 2.73).
+- **More than one sun.** The brightest directional light that shows in the sky, as the atmosphere.
+- **The compose pass sits before the transparent pass but after the sky's own volumetric fog**, so the fog on a sky pixel is
+  drawn under the cloud and not over it.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -5525,6 +5660,31 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   list, and a decal or probe added after a reserved GPU range would be written over it. Reserve after every
   `add_light()`/`add_box()` of the frame and before the bake, and never write the omni light buffer past the CPU's
   `omni_light_count` before `update_light_buffers()` has run (its `buffer_update` writes the CPU's lights first).
+
+- **Trap 2.80-a: a compute shader's unused uniforms are still in its set.** The clouds' shadow pass reads three of the six
+  textures that the trace declares, and `uniform_set_create` still asked for the other three ("Binding (3), set (2) was not
+  provided"): the reflection keeps every declared uniform whether or not the code reads it. Bind them all in every mode that
+  declares them, or declare each mode's own.
+- **Trap 2.80-b: a framebuffer with the depth attached cannot also read it.** `color_only_framebuffer` carries the depth
+  attachment, so a pass that blends into it and samples the depth fails ("same texture in framebuffer attachment and a
+  uniform"). Build a framebuffer of the colour texture alone (`FramebufferCacheRD::get_cache(color_texture)`) and draw into
+  that; it also works for the multisampled colour, whose depth has to be resolved first.
+- **Trap 2.80-c: set 1 binding 40 of the scene shader is `SamplerLodBias`.** A second `layout(set = 1, binding = 40)` fails at
+  the vertex stage with "trying to reuse location with different uniform type" for every scene shader at once. `grep
+  "binding = 4"` the include and the C++ before taking a number; the cloud shadow map is 41.
+- **Trap 2.80-d: a ray through a far, thin slab undersamples it, and the dither that hides the bands is a grain of its own.**
+  A near-horizontal ray crosses 2.5 km of layer in 50 km, so with 64 steps they are over a kilometre apart and the cloud's
+  fine octaves (a 750 m cell, the detail noise) alias into stripes; dithering the start of the ray turns the stripes into a
+  fixed lattice that the temporal blend does not remove, because the variance clamp pulls the history back toward this frame's
+  noisy neighbours. What worked: drop the fine noise octaves and the detail erosion with distance (`far_amount`,
+  `detail_amount`), clamp the history to the mean plus or minus 2.6 sigma instead of the neighbourhood's min and max, and take
+  half of the neighbourhood's average into the colour that is blended. Trace with the dither off to see the stripes it hides.
+- **Trap 2.80-e: a thick cloud's shadow must not go to zero.** Beer's law through a 1 km cumulus gives a transmittance of
+  about 1e-6, and the ground under it was black (the ambient light is the clear sky's). A real cloud passes some light, scattered
+  many times; the shadow map holds `0.12 + 0.88 * exp(-optical depth)`.
+- **Trap 2.80-f: the bake key reference needs an editor built with `webgpu=yes`.** `webgpu_tests/bake_key/run.sh` exports to
+  the web, and an editor without `WEBGPU_SHADER_BAKER_ENABLED` has no web baker. Build `scons ... webgpu=yes` first, give
+  `TEMPLATE=` any existing web template zip, and run it with `WRITE_REFERENCE=1`.
 
 ## 4. Archive: completed work
 

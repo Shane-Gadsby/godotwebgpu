@@ -765,6 +765,7 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE;
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS; // Same device test as ParticleLightsRD::device_supported().
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS; // Same device test as Clouds::device_supported().
 	}
 
 	if (!bool(p_preset->get_project_setting("xr/shaders/enabled"))) {

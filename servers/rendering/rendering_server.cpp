@@ -3251,6 +3251,10 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds", "env", "enable", "coverage", "density", "altitude", "thickness", "scale", "cloud_type"), &RenderingServer::environment_set_volumetric_clouds);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_look", "env", "brightness", "wind_direction", "wind_speed", "shadow_strength", "shadow_distance", "max_distance"), &RenderingServer::environment_set_volumetric_clouds_look);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_quality", "quality"), &RenderingServer::environment_set_volumetric_clouds_quality);
+	ClassDB::bind_method(D_METHOD("is_volumetric_clouds_supported"), &RenderingServer::is_volumetric_clouds_supported);
 	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
@@ -3355,6 +3359,12 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_75_PERCENT);
@@ -4093,6 +4103,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/volumetric_clouds/quality", PROPERTY_HINT_ENUM, "Off,Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/particle_lights/quality", PROPERTY_HINT_ENUM, "Off,Low (16 lights),Medium (48 lights),High (96 lights),Ultra (192 lights)"), 3);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.

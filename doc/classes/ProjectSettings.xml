@@ -3225,6 +3225,9 @@
 			Scales the distance over which samples are taken for subsurface scattering effect. Changing this does not impact performance, but higher values will result in significant artifacts as the samples will become obviously spread out. A lower value results in a smaller spread of scattered light. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale].
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
+		<member name="rendering/environment/volumetric_clouds/quality" type="int" setter="" getter="" default="2">
+			The quality of the volumetric clouds ([member Environment.volumetric_clouds_enabled]): the resolution they are traced at, their step counts and the resolution of their shadow map. 0 is Off, 1 Low, 2 Medium, 3 High, 4 Ultra; see [enum RenderingServer.EnvironmentVolumetricCloudsQuality]. Change it at run time with [method RenderingServer.environment_set_volumetric_clouds_quality].
+		</member>
 		<member name="rendering/environment/volumetric_fog/use_filter" type="int" setter="" getter="" default="1">
 			Enables filtering of the volumetric fog effect prior to integration. This substantially blurs the fog which reduces fine details but also smooths out harsh edges and aliasing artifacts. Disable when more detail is required.
 		</member>
