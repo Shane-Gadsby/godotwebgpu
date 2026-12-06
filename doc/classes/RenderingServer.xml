@@ -2111,6 +2111,37 @@
 				Sets the veiling glare of the environment: whether it is enabled and its [param strength]. See [member Environment.veiling_glare_enabled].
 			</description>
 		</method>
+		<method name="environment_set_volumetric_clouds">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="coverage" type="float" />
+			<param index="3" name="density" type="float" />
+			<param index="4" name="altitude" type="float" />
+			<param index="5" name="thickness" type="float" />
+			<param index="6" name="scale" type="float" />
+			<param index="7" name="cloud_type" type="float" />
+			<description>
+			</description>
+		</method>
+		<method name="environment_set_volumetric_clouds_look">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="brightness" type="float" />
+			<param index="2" name="wind_direction" type="float" />
+			<param index="3" name="wind_speed" type="float" />
+			<param index="4" name="shadow_strength" type="float" />
+			<param index="5" name="shadow_distance" type="float" />
+			<param index="6" name="max_distance" type="float" />
+			<description>
+			</description>
+		</method>
+		<method name="environment_set_volumetric_clouds_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentVolumetricCloudsQuality" />
+			<description>
+			</description>
+		</method>
 		<method name="environment_set_volumetric_fog">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -2775,6 +2806,11 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if the renderer in use can draw virtual geometry: the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], meshes with virtual geometry data draw as ordinary meshes.
+			</description>
+		</method>
+		<method name="is_volumetric_clouds_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
 			</description>
 		</method>
 		<method name="is_water_supported" qualifiers="const">
@@ -7118,6 +7154,16 @@
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_ULTRA" value="3" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 384 x 216 with 48 steps, aerial perspective volume of 96 x 96 x 64 with 3 steps per slice.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF" value="0" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW" value="1" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM" value="2" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH" value="3" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA" value="4" enum="EnvironmentVolumetricCloudsQuality">
 		</constant>
 		<constant name="ENV_SDFGI_Y_SCALE_50_PERCENT" value="0" enum="EnvironmentSDFGIYScale">
 			Use 50% scale for SDFGI on the Y (vertical) axis. SDFGI cells will be twice as short as they are wide. This allows providing increased GI detail and reduced light leaking with thin floors and ceilings. This is usually the best choice for scenes that don't feature much verticality.
