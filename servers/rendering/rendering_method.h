@@ -276,6 +276,7 @@ public:
 	// Physically based atmosphere (RendererEnvironmentStorage::Atmosphere)
 	virtual void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) = 0;
 	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
+	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
 	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;
 	virtual bool atmosphere_is_supported() const { return false; }
 	virtual Vector<float> environment_get_glow_levels(RID p_env) const = 0;

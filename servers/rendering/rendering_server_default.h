@@ -947,6 +947,7 @@ public:
 
 	FUNC8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
 	FUNC8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
+	FUNC4(environment_set_atmosphere_look, RID, bool, const Color &, float)
 	FUNC1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 
 	FUNC4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)

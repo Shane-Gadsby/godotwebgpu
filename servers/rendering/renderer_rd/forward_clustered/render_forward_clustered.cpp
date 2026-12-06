@@ -948,6 +948,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 				for (int i = 0; i < 3; i++) {
 					scene_state.ubo.atmosphere_illumination[i] = atmosphere_data->sun_illumination[i] * atmosphere_data->intensity;
 				}
+				for (int i = 0; i < 4; i++) {
+					scene_state.ubo.atmosphere_aerial_color[i] = atmosphere_data->aerial_color[i];
+				}
 			}
 		}
 

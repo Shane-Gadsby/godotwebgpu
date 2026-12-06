@@ -500,6 +500,10 @@ RSE::EnvironmentAtmosphereQuality RendererSceneRender::environment_get_atmospher
 	return environment_storage.environment_get_atmosphere_quality();
 }
 
+void RendererSceneRender::environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) {
+	environment_storage.environment_set_atmosphere_look(p_env, p_affects_sky, p_aerial_color, p_aerial_color_mix);
+}
+
 RendererEnvironmentStorage::Atmosphere RendererSceneRender::environment_get_atmosphere(RID p_env) const {
 	return environment_storage.environment_get_atmosphere(p_env);
 }

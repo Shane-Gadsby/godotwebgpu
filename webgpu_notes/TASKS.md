@@ -4067,6 +4067,14 @@ the target lacks that feature. The new GLSL is not in `wgsl_precompile.py`'s lis
   run to run whatever was on, and the game copy's single frames (5.8 to 40 ms) are under the same noise. Treat it as
   one filtered texel per pixel until a real frame can be timed with the GPU clocks locked.
 
+**Custom sky shaders (added 2026-12-07 for the racing game).** By default the sky pass treats a `shader_type sky`
+shader's output as what lies beyond the air (dimmed by transmittance, inscatter and a sun disc added), and the radiance
+map follows. `Environment.atmosphere_affects_sky = false` leaves the sky and its radiance map exactly as the shader draws
+them; only the geometry haze and the sun's colour through the air remain. The haze then fades towards the physical
+atmosphere's blue, not the art-directed horizon, so `atmosphere_aerial_color` + `atmosphere_aerial_color_mix` pull the
+inscatter's hue towards a colour while keeping its brightness (the colour is stored linear and scaled to luminance 1).
+RS: `environment_set_atmosphere_look(env, affects_sky, aerial_color, aerial_color_mix)`. Look: `atmos-look-customsky`.
+
 **Evidence.** Scratch scene (`/tmp/.../atmos/scene`, a 60 km plane and 140 towers from 300 m to 24 km) and a scratch copy of the
 racing game, at noon, golden hour and sunset with and without the atmosphere, plus a sun sweep video, as hand-offs
 `atmos-look-scratch` and `atmos-look-game`.

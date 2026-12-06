@@ -1706,6 +1706,16 @@
 				Sets the planet and the overall look of the physically based atmosphere of the environment. This is what [member Environment.atmosphere_enabled], [member Environment.atmosphere_planet_radius], [member Environment.atmosphere_height], [member Environment.atmosphere_ground_altitude], [member Environment.atmosphere_ground_albedo], [member Environment.atmosphere_intensity] and [member Environment.atmosphere_sun_disc_intensity] call. Radius, height and altitude are in meters.
 			</description>
 		</method>
+		<method name="environment_set_atmosphere_look">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="affects_sky" type="bool" />
+			<param index="2" name="aerial_color" type="Color" />
+			<param index="3" name="aerial_color_mix" type="float" />
+			<description>
+				Sets whether the atmosphere draws over the sky, and an art-directed hue for its aerial perspective haze. See [member Environment.atmosphere_affects_sky], [member Environment.atmosphere_aerial_color] and [member Environment.atmosphere_aerial_color_mix].
+			</description>
+		</method>
 		<method name="environment_set_atmosphere_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
