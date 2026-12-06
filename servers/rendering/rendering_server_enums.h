@@ -929,6 +929,15 @@ enum EnvironmentAtmosphereQuality {
 	ENV_ATMOSPHERE_QUALITY_ULTRA,
 };
 
+// How much the ocean of a WaterSurface3D simulates and draws: the FFT cascades and their resolution, the density of the
+// surface mesh and the steps of its screen-space reflection. See RenderingServer::water_set_quality().
+enum WaterQuality {
+	WATER_QUALITY_LOW,
+	WATER_QUALITY_MEDIUM,
+	WATER_QUALITY_HIGH,
+	WATER_QUALITY_ULTRA,
+};
+
 enum CameraAttributesMotionBlurQuality {
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_LOW,
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_MEDIUM,

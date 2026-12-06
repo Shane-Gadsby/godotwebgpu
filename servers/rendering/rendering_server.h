@@ -69,6 +69,8 @@ class RenderingServer : public Object {
 
 	static RenderingServer *singleton;
 	RenderingStreamingBudget *streaming_budget = nullptr;
+	bool water_enabled = true;
+	RSE::WaterQuality water_quality = RSE::WATER_QUALITY_MEDIUM;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -1168,6 +1170,16 @@ public:
 
 	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
 	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
+	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
+	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.78.
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its
+	// FFT ocean. When it returns false (Mobile, Compatibility, the web) a WaterSurface3D draws a flat, simply shaded plane.
+	bool is_water_supported() const;
+	void water_set_enabled(bool p_enabled);
+	bool water_is_enabled() const;
+	void water_set_quality(RSE::WaterQuality p_quality);
+	RSE::WaterQuality water_get_quality() const;
+
 	bool streaming_is_supported() const;
 	void streaming_set_quality(RSE::StreamingQuality p_quality);
 	RSE::StreamingQuality streaming_get_quality() const;
@@ -1274,6 +1286,7 @@ VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
 VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::WaterQuality, RenderingServer::WaterQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);

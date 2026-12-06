@@ -1,0 +1,253 @@
+/**************************************************************************/
+/*  water_shaders.cpp                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+
+#include "water_shaders.h"
+
+// The surface shader of the FFT ocean. The mesh is a set of nested rings around the camera (see
+// WaterSurface3D::_build_mesh()); the vertex stage snaps each ring to its own grid, so the vertices stay on fixed world
+// positions while the camera moves, and displaces them from the cascades. UV holds which edges of the ring's hole the
+// vertex is on (they are moved onto the next finer ring's edge) and UV2 the ring's spacing and level.
+static const char *water_shader_code = R"GDSHADER(
+shader_type spatial;
+render_mode blend_mix, depth_draw_always, cull_back;
+
+uniform sampler2DArray ocean_disp : filter_linear, repeat_enable;
+uniform sampler2DArray ocean_norm : filter_linear, repeat_enable;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
+
+uniform vec4 cascade_len = vec4(400.0, 100.0, 25.0, 6.25);
+uniform int cascade_count = 4;
+uniform float inv_resolution = 0.00390625;
+uniform float lod_scale = 0.03125;
+uniform float base_spacing = 0.5;
+
+uniform vec3 shallow_color : source_color = vec3(0.10, 0.50, 0.52);
+uniform vec3 deep_color : source_color = vec3(0.01, 0.10, 0.20);
+uniform vec3 absorption = vec3(0.30, 0.055, 0.035);
+uniform float scatter_rate = 0.12;
+uniform vec3 foam_color : source_color = vec3(0.92, 0.96, 1.0);
+uniform float foam_amount = 1.0;
+uniform float shore_foam = 1.0;
+uniform float shore_foam_distance = 1.5;
+uniform float refraction_strength = 0.05;
+uniform float normal_strength = 1.0;
+uniform int ssr_steps = 16;
+uniform float reflection_strength = 1.0;
+
+varying vec2 v_grid;
+varying float v_height;
+
+vec2 cascade_offset(int c) {
+	return vec2(0.37, 0.61) * float(c);
+}
+
+void vertex() {
+	vec2 cam = INV_VIEW_MATRIX[3].xz;
+	float s = UV2.x;
+	vec2 o = floor(cam / s + 0.5) * s;
+	vec2 p = o + VERTEX.xz * s;
+	// Vertices on the hole's edge move onto the finer ring's edge, which was snapped to half this spacing.
+	if (UV.x != 0.0 || UV.y != 0.0) {
+		float fs = s * 0.5;
+		vec2 fo = floor(cam / fs + 0.5) * fs;
+		vec2 d = fo - o;
+		p += vec2(UV.x != 0.0 ? d.x : 0.0, UV.y != 0.0 ? d.y : 0.0);
+	}
+	float dist = length(p - cam);
+	float s_eff = max(dist * lod_scale, base_spacing);
+	vec3 disp = vec3(0.0);
+	for (int c = 0; c < cascade_count; c++) {
+		float w = smoothstep(6.0, 16.0, cascade_len[c] / s_eff);
+		if (w > 0.0) {
+			disp += textureLod(ocean_disp, vec3(p / cascade_len[c] + cascade_offset(c), float(c)), 0.0).xyz * w;
+		}
+	}
+	v_grid = p;
+	v_height = disp.y;
+	VERTEX = vec3(p.x + disp.x, disp.y, p.y + disp.z);
+}
+
+float lin_depth(vec2 uv, float d, mat4 inv_proj) {
+	vec4 v = inv_proj * vec4(uv * 2.0 - 1.0, d, 1.0);
+	return -(v.z / v.w);
+}
+
+float hash21(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+void fragment() {
+	vec2 p = v_grid;
+	vec2 fw = fwidth(p);
+	float pix = max(max(fw.x, fw.y), 1e-4);
+
+	// The slopes and foam of every cascade that the pixel can still resolve; the rest only roughens the surface.
+	vec2 slope = vec2(0.0);
+	float foam = 0.0;
+	float lost = 0.0;
+	for (int c = 0; c < cascade_count; c++) {
+		vec4 n = texture(ocean_norm, vec3(p / cascade_len[c] + cascade_offset(c), float(c)));
+		float texel = cascade_len[c] * inv_resolution;
+		float w = 1.0 - smoothstep(0.7, 2.0, pix / texel);
+		slope += n.xy * w;
+		foam += n.z * w;
+		lost += (1.0 - w) * dot(n.xy, n.xy);
+	}
+	slope *= normal_strength;
+	vec3 nw = normalize(vec3(-slope.x, 1.0, -slope.y));
+	vec3 nv = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+	NORMAL = nv;
+	vec3 V = normalize(-VERTEX);
+	float ndv = clamp(dot(nv, V), 0.0, 1.0);
+	float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+
+	// What lies under the water, bent by the surface, and how thick the water in front of it is.
+	float surf_depth = -VERTEX.z;
+	vec2 suv = SCREEN_UV;
+	float scene_d0 = lin_depth(suv, texture(depth_tex, suv).r, INV_PROJECTION_MATRIX);
+	float thick0 = clamp(scene_d0 - surf_depth, 0.0, 1000.0);
+	vec2 ruv = suv + nv.xy * refraction_strength * clamp(thick0, 0.0, 2.0) / max(surf_depth * 0.05, 1.0);
+	float scene_d1 = lin_depth(ruv, texture(depth_tex, ruv).r, INV_PROJECTION_MATRIX);
+	if (scene_d1 < surf_depth) {
+		ruv = suv;
+		scene_d1 = scene_d0;
+	}
+	float thick = clamp(scene_d1 - surf_depth, 0.0, 1000.0);
+	float path = thick * length(VERTEX) / max(surf_depth, 0.001);
+	vec3 bg = textureLod(screen_tex, ruv, clamp(log2(1.0 + path * 0.5), 0.0, 5.0)).rgb;
+	vec3 trans = exp(-absorption * path);
+	float body = 1.0 - exp(-path * scatter_rate);
+	vec3 body_color = mix(shallow_color, deep_color, body);
+	float crest = clamp(v_height * 0.15 + foam, 0.0, 1.0);
+	body_color = mix(body_color, shallow_color * 1.4, crest * 0.3);
+
+	// Reflections of the screen, found by marching the reflected ray against the depth buffer; the sky and the lights
+	// are the engine's own specular term, which this fades out where the march found something.
+	vec3 refl = vec3(0.0);
+	float refl_conf = 0.0;
+	if (ssr_steps > 0) {
+		vec3 R = reflect(normalize(VERTEX), nv);
+		if (R.z < 0.0) {
+			vec3 pos = VERTEX;
+			float stride = clamp(surf_depth * 0.03, 0.4, 40.0);
+			for (int i = 0; i < ssr_steps; i++) {
+				pos += R * stride;
+				vec4 cp = PROJECTION_MATRIX * vec4(pos, 1.0);
+				if (cp.w <= 0.0) {
+					break;
+				}
+				vec2 uv = cp.xy / cp.w * 0.5 + 0.5;
+				if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+					break;
+				}
+				float sd = lin_depth(uv, texture(depth_tex, uv).r, INV_PROJECTION_MATRIX);
+				float diff = -pos.z - sd;
+				if (diff > 0.0 && diff < stride * 2.0 + 0.3 && sd > 0.0) {
+					vec2 e = min(uv, 1.0 - uv);
+					refl_conf = smoothstep(0.0, 0.1, min(e.x, e.y)) * (1.0 - float(i) / float(ssr_steps));
+					refl = textureLod(screen_tex, uv, 0.0).rgb;
+					break;
+				}
+				stride *= 1.3;
+			}
+		}
+	}
+	refl_conf *= reflection_strength;
+
+	// Foam: wave crests where the surface folds, and a line along the shore where the water is shallow.
+	float detail = vnoise(p * 1.7 + vec2(TIME * 0.05, 0.0)) * 0.6 + vnoise(p * 6.0 - vec2(0.0, TIME * 0.1)) * 0.4;
+	float wave_foam = smoothstep(0.15, 0.9, foam * foam_amount) * smoothstep(0.1, 0.7, detail + foam * 0.4);
+	float shore = (1.0 - smoothstep(0.0, shore_foam_distance, thick)) * shore_foam * smoothstep(0.1, 0.8, vnoise(p * 2.5 + vec2(TIME * 0.2, TIME * 0.12)) + 0.15);
+	float foam_mask = clamp(wave_foam + shore, 0.0, 1.0);
+
+	vec3 lit_body = body_color * (1.0 - dot(trans, vec3(0.3333)));
+	ALBEDO = mix(lit_body, foam_color * (0.75 + 0.25 * detail), foam_mask);
+	EMISSION = (bg * trans * (1.0 - fres) * (1.0 - foam_mask) + refl * fres * refl_conf * (1.0 - foam_mask)) * 1.0;
+	METALLIC = 0.0;
+	ROUGHNESS = clamp(mix(0.03 + lost * 0.9, 0.75, foam_mask), 0.02, 0.9);
+	SPECULAR = 0.55 * (1.0 - refl_conf) * (1.0 - foam_mask);
+	ALPHA = clamp(thick / 0.08, 0.0, 1.0);
+}
+)GDSHADER";
+
+// What a WaterSurface3D draws where it cannot run the simulation (Mobile, Compatibility, the web, or the switch off):
+// a flat plane, shaded from three scrolling sine ripples.
+static const char *fallback_shader_code = R"GDSHADER(
+shader_type spatial;
+render_mode blend_mix, depth_draw_always, cull_back;
+
+uniform vec3 shallow_color : source_color = vec3(0.10, 0.50, 0.52);
+uniform vec3 deep_color : source_color = vec3(0.01, 0.10, 0.20);
+
+varying vec2 v_xz;
+
+void vertex() {
+	vec2 cam = INV_VIEW_MATRIX[3].xz;
+	vec2 snapped = floor(cam / 64.0) * 64.0;
+	VERTEX.xz += snapped;
+	v_xz = VERTEX.xz;
+}
+
+void fragment() {
+	vec2 p = v_xz;
+	float t = TIME;
+	vec2 slope = vec2(0.0);
+	slope += vec2(0.8, 0.3) * 0.020 * cos(dot(p, vec2(0.8, 0.3)) * 0.45 + t * 1.1);
+	slope += vec2(-0.4, 0.9) * 0.012 * cos(dot(p, vec2(-0.4, 0.9)) * 1.1 + t * 1.7);
+	slope += vec2(0.9, -0.5) * 0.006 * cos(dot(p, vec2(0.9, -0.5)) * 2.7 + t * 2.6);
+	float fade = 1.0 - smoothstep(60.0, 600.0, length(VERTEX));
+	vec3 nw = normalize(vec3(-slope.x * fade, 1.0, -slope.y * fade));
+	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+	float ndv = clamp(dot(NORMAL, normalize(-VERTEX)), 0.0, 1.0);
+	ALBEDO = mix(deep_color, shallow_color, pow(1.0 - ndv, 3.0) * 0.4);
+	METALLIC = 0.0;
+	ROUGHNESS = 0.06;
+	SPECULAR = 0.55;
+}
+)GDSHADER";
+
+const char *water_get_surface_shader_code() {
+	return water_shader_code;
+}
+
+const char *water_get_fallback_shader_code() {
+	return fallback_shader_code;
+}

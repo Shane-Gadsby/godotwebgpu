@@ -764,6 +764,8 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	// Answered as Atmosphere::device_supported() does: a target that reports no optional feature (WebGPU) has none.
 	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE;
+		// The ocean's compute shaders (modules/water, OceanGPU::device_supported()) ask the same question.
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_WATER;
 	}
 
 	if (!bool(p_preset->get_project_setting("xr/shaders/enabled"))) {

@@ -2961,6 +2961,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
 	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("is_water_supported"), &RenderingServer::is_water_supported);
+	ClassDB::bind_method(D_METHOD("water_set_enabled", "enabled"), &RenderingServer::water_set_enabled);
+	ClassDB::bind_method(D_METHOD("water_is_enabled"), &RenderingServer::water_is_enabled);
+	ClassDB::bind_method(D_METHOD("water_set_quality", "quality"), &RenderingServer::water_set_quality);
+	ClassDB::bind_method(D_METHOD("water_get_quality"), &RenderingServer::water_get_quality);
 	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
 	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
 	ClassDB::bind_method(D_METHOD("streaming_get_quality"), &RenderingServer::streaming_get_quality);
@@ -3036,6 +3041,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_DLSS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_OFF);
 	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_RELAXED);
@@ -3905,6 +3915,30 @@ RenderingServer::RenderingServer() {
 	streaming_budget = memnew(RenderingStreamingBudget);
 }
 
+bool RenderingServer::is_water_supported() const {
+#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+	return false;
+#else
+	return RenderingDevice::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#endif
+}
+
+void RenderingServer::water_set_enabled(bool p_enabled) {
+	water_enabled = p_enabled;
+}
+
+bool RenderingServer::water_is_enabled() const {
+	return water_enabled;
+}
+
+void RenderingServer::water_set_quality(RSE::WaterQuality p_quality) {
+	water_quality = RSE::WaterQuality(CLAMP(int(p_quality), 0, int(RSE::WATER_QUALITY_ULTRA)));
+}
+
+RSE::WaterQuality RenderingServer::water_get_quality() const {
+	return water_quality;
+}
+
 bool RenderingServer::streaming_is_supported() const {
 	return streaming_budget->is_supported();
 }
@@ -3957,6 +3991,10 @@ TypedArray<StringName> RenderingServer::_global_shader_parameter_get_list() cons
 
 void RenderingServer::init() {
 	// Streaming budgets (RenderingStreamingBudget). Off by default, so a project opts in like it does for DLSS.
+	GLOBAL_DEF("rendering/water/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/water/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	water_enabled = GLOBAL_GET("rendering/water/enabled");
+	water_quality = RSE::WaterQuality(CLAMP(int(GLOBAL_GET("rendering/water/quality")), 0, int(RSE::WATER_QUALITY_ULTRA)));
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/streaming/quality", PROPERTY_HINT_ENUM, "Off,Relaxed,Balanced,Strict,Custom"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/upload_budget_mb", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:MB"), 12.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/free_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
