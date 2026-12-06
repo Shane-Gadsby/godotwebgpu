@@ -15,6 +15,10 @@ layout(set = 0, binding = 0, std140) uniform RTSceneData {
 }
 rt_scene;
 
+float rt_luminance(vec3 p_color) {
+	return dot(p_color, vec3(0.2126, 0.7152, 0.0722));
+}
+
 uint rt_pcg(uint p_v) {
 	uint state = p_v * 747796405u + 2891336453u;
 	uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;

@@ -500,6 +500,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	denoise_settings.signal_sigma = 0.25;
 	denoise_settings.normal_power = 64.0;
 	denoise_settings.young_history = 2.0;
+	denoise_settings.firefly = 2.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
@@ -558,6 +559,7 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	settings.closest_hit = quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH;
 	denoise_settings.signal_sigma = 0.5;
 	denoise_settings.normal_power = 16.0;
+	denoise_settings.firefly = 2.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {

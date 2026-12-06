@@ -30,8 +30,6 @@
 
 #include "raytracing_scene.h"
 
-#include "core/os/os.h"
-
 using namespace RendererRD;
 
 RaytracingScene *RaytracingScene::singleton = nullptr;
@@ -210,8 +208,7 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 			rd->free_rid(scenario.tlas);
 		}
 		scenario.capacity = MAX(1024u, uint32_t(instance_scratch.size()) + uint32_t(instance_scratch.size()) / 2);
-		static const String tlas_mode = OS::get_singleton()->get_environment("GODOT_RT_TLAS");
-		scenario.tlas = rd->tlas_create(scenario.capacity, tlas_mode == "trace" ? RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT : RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
+		scenario.tlas = rd->tlas_create(scenario.capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
 		ERR_FAIL_COND_V_MSG(scenario.tlas.is_null(), RID(), "Ray tracing: could not create the scene's top level acceleration structure.");
 	}
 
