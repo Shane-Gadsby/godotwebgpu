@@ -22,6 +22,13 @@
 //
 // A view is the camera (frustum, a pyramid of last frame's depth, a smallest size in pixels) or the light of one shadow
 // map (frustum only), so one dispatch per kernel serves every view of a frame.
+//
+// Each kernel runs in one of three phases (push constant). Phase 0 is the one-phase cull: everything is tested against the
+// view, last frame's depth pyramid included, and drawn when it passes. The two-phase cull (TASKS.md 2.76, "two-phase
+// occlusion") splits it around the depth pre-pass: phase 1 tests only the frustum and the size, and draws what was visible
+// last frame (a persistent bit per instance); the depth pyramid is then built from the depth that drew; phase 2 tests every
+// instance against that pyramid, draws the ones that were not drawn in phase 1 and pass, and records who is visible for the
+// next frame. An instance uncovered this frame is therefore drawn this frame.
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -50,7 +57,7 @@ layout(set = 0, binding = 2, std430) restrict buffer Commands {
 commands;
 
 layout(set = 0, binding = 3, std430) restrict buffer Stats {
-	uint data[]; // 0: tested, 1: outside the view, 2: occluded, 3: too small, 4: drawn
+	uint data[]; // 0: tested, 1: outside the view, 2: occluded, 3: too small, 4: drawn, 5: drawn in phase 1, 6: drawn in phase 2, 7: drawn in phase 1 and found occluded by phase 2
 }
 stats;
 
@@ -68,6 +75,11 @@ layout(set = 1, binding = 1, std430) restrict writeonly buffer Destination {
 }
 destination;
 
+layout(set = 1, binding = 2, std430) restrict buffer Visibility {
+	uint data[]; // by instance: 1 when it was drawn the last time this view was drawn
+}
+visibility;
+
 layout(push_constant, std430) uniform Params {
 	vec4 owner_x; // the MultiMesh node's transform to world, rows
 	vec4 owner_y;
@@ -78,9 +90,9 @@ layout(push_constant, std430) uniform Params {
 	uint stride; // floats per instance
 	uint first_float; // of instance 0 (the interpolated MultiMesh keeps two copies)
 	uint prev_float; // of instance 0 in the previous frame's copy; the same as first_float when there is none
-	uint command_slot; // the draw's command
+	uint command_slot; // the draw's first command: the only one in phase 0; in the two phases the phase 1 draw, the phase 2 draw and the sum
 	uint view_index;
-	uint pad0;
+	uint phase;
 	uint pad1;
 }
 params;
@@ -92,6 +104,10 @@ struct Item {
 	uint run;
 	vec3 aabb_max;
 	uint first_instance; // the element's position in its run
+	uint id; // stable across frames, indexes the visibility bits
+	uint pad0;
+	uint pad1;
+	uint pad2;
 };
 
 struct Run {
@@ -116,15 +132,20 @@ layout(set = 0, binding = 6, std430) restrict readonly buffer Runs {
 runs;
 
 layout(set = 0, binding = 7, std430) restrict buffer Visible {
-	uint data[]; // 1 when the item is drawn
+	uint data[]; // 2 per item: 1 when phase 1 (or phase 0) draws it, and 1 when phase 2 draws it
 }
 visible;
 
+layout(set = 0, binding = 8, std430) restrict buffer Visibility {
+	uint data[]; // by item id: 1 when the item was drawn the last time this view was drawn
+}
+visibility;
+
 layout(push_constant, std430) uniform Params {
 	uint item_count;
-	uint pad0;
-	uint pad1;
-	uint pad2;
+	uint phase; // 0, 1 or 2
+	uint region_offset_2; // phase 2's commands are those of phase 1 shifted by this many commands
+	uint count_offset_2; // and its counts by this many
 }
 params;
 
@@ -213,14 +234,47 @@ void main() {
 	vec3 center = vec3(dot(wx.xyz, c) + wx.w, dot(wy.xyz, c) + wy.w, dot(wz.xyz, c) + wz.w);
 	vec3 half_extent = vec3(dot(abs(wx.xyz), e), dot(abs(wy.xyz), e), dot(abs(wz.xyz), e));
 
+	if (params.phase == 1u) {
+		view.hzb.x = 0.0; // The pyramid does not exist yet.
+	}
 	uint result = classify(view, center, half_extent);
-	atomicAdd(stats.data[0], 1u);
-	if (result != 0u) {
-		atomicAdd(stats.data[result], 1u);
+	bool was_visible = params.phase != 0u && visibility.data[thread] != 0u;
+	uint draw_slot = params.command_slot;
+	uint total_slot = params.phase == 0u ? params.command_slot : params.command_slot + 2u;
+
+	bool draw = false;
+	if (params.phase == 0u) {
+		atomicAdd(stats.data[0], 1u);
+		if (result != 0u) {
+			atomicAdd(stats.data[result], 1u);
+		} else {
+			draw = true;
+		}
+	} else if (params.phase == 1u) {
+		draw = result == 0u && was_visible;
+	} else {
+		atomicAdd(stats.data[0], 1u);
+		visibility.data[thread] = result == 0u ? 1u : 0u;
+		if (thread == 0u) {
+			// Phase 2's instances follow phase 1's in the packed buffer, and its draw starts after them.
+			commands.data[(params.command_slot + 1u) * 5u + 4u] = commands.data[params.command_slot * 5u + 1u];
+		}
+		if (result != 0u) {
+			atomicAdd(stats.data[(result == 2u && was_visible) ? 7u : result], 1u);
+		} else {
+			draw = !was_visible;
+		}
+		draw_slot = params.command_slot + 1u;
+	}
+	if (!draw) {
 		return;
 	}
-	// The command's instance count is the number of survivors, and a survivor's place among them.
-	uint slot = atomicAdd(commands.data[params.command_slot * 5u + 1u], 1u);
+	// The command's instance count is the number of survivors, and a survivor's place among them (phase 2's after phase 1's).
+	uint slot = atomicAdd(commands.data[total_slot * 5u + 1u], 1u);
+	if (params.phase != 0u) {
+		atomicAdd(commands.data[draw_slot * 5u + 1u], 1u);
+		atomicAdd(stats.data[params.phase == 1u ? 5u : 6u], 1u);
+	}
 	for (uint f = 0u; f < params.stride; f++) {
 		destination.data[params.first_float + slot * params.stride + f] = source.data[at + f];
 	}
@@ -240,23 +294,24 @@ void main() {
 		return;
 	}
 	Item item = items.data[thread];
-	if (visible.data[thread] == 0u || (item.first_instance > 0u && visible.data[thread - 1u] != 0u)) {
+	uint lane = params.phase == 2u ? 1u : 0u;
+	if (visible.data[thread * 2u + lane] == 0u || (item.first_instance > 0u && visible.data[(thread - 1u) * 2u + lane] != 0u)) {
 		return; // Not drawn, or the streak it is in started before it.
 	}
 	Run run = runs.data[item.run];
 	uint length = 1u;
-	while (item.first_instance + length < run.item_count && visible.data[thread + length] != 0u) {
+	while (item.first_instance + length < run.item_count && visible.data[(thread + length) * 2u + lane] != 0u) {
 		length++;
 	}
-	uint slot = atomicAdd(counts.data[run.count_slot], 1u);
-	uint out_at = (run.region_offset + slot) * 5u;
+	uint slot = atomicAdd(counts.data[run.count_slot + (lane == 1u ? params.count_offset_2 : 0u)], 1u);
+	uint out_at = (run.region_offset + (lane == 1u ? params.region_offset_2 : 0u) + slot) * 5u;
 	commands.data[out_at + 0u] = run.index_count;
 	commands.data[out_at + 1u] = length;
 	commands.data[out_at + 2u] = 0u;
 	commands.data[out_at + 3u] = 0u;
 	commands.data[out_at + 4u] = item.first_instance;
 	if (thread == 0xFFFFFFFFu) {
-		stats.data[0] = uint(views.data[0].params.x + textureLod(hzb, vec2(0.0), 0.0).x); // Never taken, see MODE_MULTIMESH.
+		stats.data[0] = uint(views.data[0].params.x + textureLod(hzb, vec2(0.0), 0.0).x) + visibility.data[0]; // Never taken, see MODE_MULTIMESH.
 	}
 
 #else // MODE_TEST
@@ -269,13 +324,39 @@ void main() {
 
 	vec3 center = (item.aabb_min + item.aabb_max) * 0.5;
 	vec3 half_extent = (item.aabb_max - item.aabb_min) * 0.5;
+	if (params.phase == 1u) {
+		view.hzb.x = 0.0; // The pyramid does not exist yet.
+	}
 	uint result = classify(view, center, half_extent);
-	atomicAdd(stats.data[0], 1u);
-	visible.data[thread] = result == 0u ? 1u : 0u;
-	if (result != 0u) {
-		atomicAdd(stats.data[result], 1u);
+	if (params.phase == 0u) {
+		atomicAdd(stats.data[0], 1u);
+		visible.data[thread * 2u] = result == 0u ? 1u : 0u;
+		if (result != 0u) {
+			atomicAdd(stats.data[result], 1u);
+		} else {
+			atomicAdd(stats.data[4], 1u);
+		}
+	} else if (params.phase == 1u) {
+		// What was drawn last time and is still in view.
+		bool draw = result == 0u && visibility.data[item.id] != 0u;
+		visible.data[thread * 2u] = draw ? 1u : 0u;
+		if (draw) {
+			atomicAdd(stats.data[4], 1u);
+			atomicAdd(stats.data[5], 1u);
+		}
 	} else {
-		atomicAdd(stats.data[4], 1u);
+		// Now against the depth phase 1 drew: draw what turns up, and remember who is visible for next time.
+		bool was_visible = visibility.data[item.id] != 0u;
+		visibility.data[item.id] = result == 0u ? 1u : 0u;
+		bool draw = result == 0u && !was_visible;
+		visible.data[thread * 2u + 1u] = draw ? 1u : 0u;
+		atomicAdd(stats.data[0], 1u);
+		if (result != 0u) {
+			atomicAdd(stats.data[(result == 2u && was_visible) ? 7u : result], 1u);
+		} else if (draw) {
+			atomicAdd(stats.data[4], 1u);
+			atomicAdd(stats.data[6], 1u);
+		}
 	}
 	if (thread == 0xFFFFFFFFu) {
 		counts.data[0] = commands.data[0]; // Never taken, see MODE_MULTIMESH.

@@ -249,6 +249,10 @@
 /modules/upnp/**/*.py                         @godotengine/network @godotengine/buildsystem
 /modules/upnp/**/SCsub                        @godotengine/network @godotengine/buildsystem
 /modules/upnp/doc_classes/                    @godotengine/network @godotengine/documentation
+/modules/water/                               @godotengine/rendering
+/modules/water/**/*.py                        @godotengine/rendering @godotengine/buildsystem
+/modules/water/**/SCsub                       @godotengine/rendering @godotengine/buildsystem
+/modules/water/doc_classes/                   @godotengine/rendering @godotengine/documentation
 /modules/webrtc/                              @godotengine/network
 /modules/webrtc/**/*.py                       @godotengine/network @godotengine/buildsystem
 /modules/webrtc/**/SCsub                      @godotengine/network @godotengine/buildsystem
@@ -372,6 +376,11 @@
 /modules/gridmap/doc_classes/                 @godotengine/3d-nodes @godotengine/documentation
 /modules/gridmap/editor/                      @godotengine/3d-nodes @godotengine/editor
 /modules/gridmap/tests/                       @godotengine/3d-nodes @godotengine/tests
+/modules/terrain/                              @godotengine/3d-nodes
+/modules/terrain/**/*.py                      @godotengine/3d-nodes @godotengine/buildsystem
+/modules/terrain/**/SCsub                     @godotengine/3d-nodes @godotengine/buildsystem
+/modules/terrain/doc_classes/                 @godotengine/3d-nodes @godotengine/documentation
+/modules/terrain/tests/                       @godotengine/3d-nodes @godotengine/tests
 /modules/navigation_2d/                       @godotengine/navigation
 /modules/navigation_2d/**/*.py                @godotengine/navigation @godotengine/buildsystem
 /modules/navigation_2d/**/SCsub               @godotengine/navigation @godotengine/buildsystem

@@ -63,12 +63,17 @@ struct MeshData;
 
 class RenderingDevice;
 class RenderingStreamingBudget;
+class RenderingLowLatency;
 
 class RenderingServer : public Object {
 	GDCLASS(RenderingServer, Object);
 
 	static RenderingServer *singleton;
 	RenderingStreamingBudget *streaming_budget = nullptr;
+	mutable int terrain_quality = -1; // -1: not read from `rendering/terrain/quality` yet.
+	RenderingLowLatency *low_latency = nullptr;
+	bool water_enabled = true;
+	RSE::WaterQuality water_quality = RSE::WATER_QUALITY_MEDIUM;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -1181,8 +1186,32 @@ public:
 	// True when volumetric clouds can draw: the same native Forward+ requirement as the atmosphere, which they need.
 	virtual bool is_volumetric_clouds_supported() const = 0;
 
+	// Terrain: the quality HeightmapTerrain3D nodes read. Not virtual: the terrain draws through ordinary meshes and a
+	// spatial shader, so the only server state is this value (the project setting `rendering/terrain/quality` at start).
+	void terrain_set_quality(RSE::TerrainQuality p_quality);
+	RSE::TerrainQuality terrain_get_quality() const;
+	// True unless the renderer is the dummy one (headless, no drawing). The terrain then keeps its collision and queries.
+	bool is_terrain_supported() const;
+
 	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
 	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
+	// Low latency (RenderingLowLatency): keeps input fresh by not letting the CPU run ahead of the GPU and the display.
+	bool is_low_latency_supported() const;
+	bool is_reflex_supported() const;
+	void set_low_latency_mode(RSE::LowLatencyMode p_mode);
+	RSE::LowLatencyMode get_low_latency_mode() const;
+	RSE::LowLatencyBackend get_low_latency_backend() const;
+	Dictionary get_low_latency_statistics() const;
+	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
+	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its
+	// FFT ocean. When it returns false (Mobile, Compatibility, the web) a WaterSurface3D draws a flat, simply shaded plane.
+	bool is_water_supported() const;
+	void water_set_enabled(bool p_enabled);
+	bool water_is_enabled() const;
+	void water_set_quality(RSE::WaterQuality p_quality);
+	RSE::WaterQuality water_get_quality() const;
+
 	bool streaming_is_supported() const;
 	void streaming_set_quality(RSE::StreamingQuality p_quality);
 	RSE::StreamingQuality streaming_get_quality() const;
@@ -1289,6 +1318,9 @@ VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
 VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::LowLatencyMode, RenderingServer::LowLatencyMode);
+VARIANT_ENUM_CAST_EXT(RSE::LowLatencyBackend, RenderingServer::LowLatencyBackend);
+VARIANT_ENUM_CAST_EXT(RSE::WaterQuality, RenderingServer::WaterQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
@@ -1339,6 +1371,7 @@ VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::Envir
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentVolumetricCloudsQuality, RenderingServer::EnvironmentVolumetricCloudsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ParticleLightsQuality, RenderingServer::ParticleLightsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::TerrainQuality, RenderingServer::TerrainQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

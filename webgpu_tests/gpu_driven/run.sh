@@ -5,14 +5,16 @@
 #   ./run.sh [editor binary]        needs a display (or xvfb-run) and a GPU that can read a draw count from a buffer
 #
 # Passes when: frustum-only culling is pixel for pixel the normal frame (it only removes what is outside the picture); the
-# depth pyramid test changes nothing on a slow camera (RMSE 0 from a street and from above) and stays within 2% RMSE while
-# flying fast (an instance just uncovered can come a frame late, see TASKS.md 2.76); the cull really culls (the statistics
-# show most instances tested were not drawn); and the same holds for a city made of MultiMeshes. Exits 0 with SKIP when this
-# device cannot do it.
+# two-phase depth pyramid test changes nothing (RMSE 0 from a street, from above and flying at 72 m/s); the cull really culls (the statistics
+# show most instances tested were not drawn); and the same holds for a city made of MultiMeshes. The two-phase occlusion
+# (TASKS.md 2.76) is held to RMSE 0 against the normal path frame by frame, over a flight at 300 m/s, a flight through a
+# wall and the same over a MultiMesh city; the one-phase cull (GODOT_GPU_DRIVEN_ONE_PHASE=1) is run beside it to show what
+# the lag costs. Exits 0 with SKIP when this device cannot do it.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 EDITOR="${1:-${GODOT_EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.dev.x86_64}}"
+[[ -x "$EDITOR" ]] || EDITOR="$REPO/bin/godot.linuxbsd.editor.x86_64"
 [[ -x "$EDITOR" ]] || { echo "no editor at $EDITOR"; exit 1; }
 [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || { echo "needs a display (or run under xvfb-run)"; exit 1; }
 
@@ -46,8 +48,7 @@ for view in street aerial fly; do
     o="$(cmp_rmse "$WORK/${view}_off.png" "$WORK/${view}_occlusion.png")"
     echo "$view: frustum culling against the normal frame RMSE ${f}, with the depth pyramid RMSE ${o}"
     less_than "$f" 0.000001 && r=ok || r=bad; check "$view: frustum culling removes nothing visible" $r
-    if [[ $view == fly ]]; then limit=0.02; else limit=0.000001; fi
-    less_than "$o" "$limit" && r=ok || r=bad; check "$view: the depth pyramid test stays within ${limit}" $r
+    less_than "$o" 0.000001 && r=ok || r=bad; check "$view: the depth pyramid test removes nothing visible" $r
 done
 
 # The cull's own statistics: most of what was tested must not have been drawn.
@@ -66,5 +67,32 @@ mm_tested="$(sed -n 's/^GPU driven shadow: .*; \([0-9]*\) instances tested.*/\1/
 mm_drawn="$(sed -n 's/^GPU driven shadow: .* \([0-9]*\) drawn$/\1/p' "$WORK/mm_on.log" | tail -1)"
 echo "MultiMesh shadow casters: ${mm_tested:-?} tested, ${mm_drawn:-?} drawn"
 awk "BEGIN{exit !(${mm_tested:-0} > 0 && ${mm_drawn:-0} < ${mm_tested:-0})}" && r=ok || r=bad; check "the shadow passes cull MultiMesh casters" $r
+
+# Two-phase occlusion at race speed: a PNG of each of 90 frames, compared frame by frame with the normal path's. 5 m a frame
+# is 300 m/s at 60 fps; "wall" puts a wall across the street that the flight goes through.
+seq() { # name, args...
+    local name="$1"; shift
+    mkdir -p "$WORK/$name"
+    run -- side=100 mm=12000 frames=90 seq="$WORK/$name" seqn=90 speed=5 view=fly "$@" >"$WORK/$name.log" 2>&1 || true
+}
+cmp_seq() { run -s res://compare_seq.gd -- "$1" "$2" ${3:+diff=$3} 2>&1 | sed -n 's/^GDSEQ //p'; }
+for scenario in fly300 wall mm_fly300; do
+    case $scenario in
+        fly300) extra="";;
+        wall) extra="wall=1";;
+        mm_fly300) extra="mm_city=1";;
+    esac
+    seq ${scenario}_off gd=0 $extra
+    seq ${scenario}_two gd=1 quality=1 $extra
+    GODOT_GPU_DRIVEN_ONE_PHASE=1 seq ${scenario}_one gd=1 quality=1 $extra
+    two="$(cmp_seq "$WORK/${scenario}_off" "$WORK/${scenario}_two")"
+    one="$(cmp_seq "$WORK/${scenario}_off" "$WORK/${scenario}_one")"
+    echo "$scenario: two-phase: $two"
+    echo "$scenario: one-phase: $one"
+    n="$(sed -n 's/^frames=\([0-9]*\) .*/\1/p' <<<"$two")"
+    d="$(sed -n 's/.* differing=\([0-9]*\) .*/\1/p' <<<"$two")"
+    [[ "${n:-0}" -ge 80 ]] && r=ok || r=bad; check "$scenario: the sequences have their frames" $r
+    [[ "${d:-1}" -eq 0 ]] && r=ok || r=bad; check "$scenario: no frame of the two-phase cull differs from the normal path's" $r
+done
 
 exit $fail

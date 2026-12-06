@@ -555,6 +555,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 		}
 
+		if (p_params->gpu_driven_only && gpu_driven_draw < 0) {
+			continue; // The second depth pre-pass draws only what the second phase of the cull found.
+		}
+
 		if (gpu_driven_draw >= 0 && p_pass_mode != PASS_MODE_SHADOW) {
 			mesh_surface = surf->surface; // The cull's commands carry this surface's index count, in the depth pass too.
 		}
@@ -593,7 +597,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		RID xforms_uniform_set = surf->owner->transforms_uniform_set;
 		if (gpu_driven_draw >= 0 && p_params->gpu_driven->draws[gpu_driven_draw].transforms_set.is_valid()) {
-			xforms_uniform_set = p_params->gpu_driven->draws[gpu_driven_draw].transforms_set; // A MultiMesh's packed survivors.
+			xforms_uniform_set = p_params->gpu_driven->draws[gpu_driven_draw].transforms_set; // A MultiMesh's packed survivors (every phase's).
 		}
 
 		SceneShaderForwardClustered::ShaderSpecialization pipeline_specialization = p_params->base_specialization;
@@ -830,11 +834,27 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, vg_draw.command_buffer, vg_draw.command_offset, vg_draw.count_buffer, vg_draw.count_offset, vg_draw.max_draw_count, RendererRD::VirtualGeometryRD::COMMAND_STRIDE);
 				} else if (gpu_driven_draw >= 0 && index_array_rd.is_valid()) {
 					// One command per surviving instance, its number in firstInstance (the shader adds it to the push constant's).
-					const RendererRD::GpuDrivenRD::Draw &gd_draw = p_params->gpu_driven->draws[gpu_driven_draw];
-					if (gd_draw.single) {
-						RD::get_singleton()->draw_list_draw_indirect(draw_list, true, gd_draw.command_buffer, gd_draw.command_offset, 1, 0);
+					// A two-phase cull has two sets of commands for the instances of one draw: those chosen before the depth
+					// pre-pass and those that turned up after it. The colour pass draws both (a MultiMesh's have a command of
+					// their own that covers both, the survivors being packed one after the other).
+					const RendererRD::GpuDrivenRD::Result *gd = p_params->gpu_driven;
+					const uint32_t phases = gd->is_two_phase() ? p_params->gpu_driven_phases : 1;
+					const RendererRD::GpuDrivenRD::Draw *gd_draws[2] = { nullptr, nullptr };
+					if (phases == 3 && gd->draws[gpu_driven_draw].single) {
+						gd_draws[0] = &gd->draws_all[gpu_driven_draw];
 					} else {
-						RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, gd_draw.command_buffer, gd_draw.command_offset, gd_draw.count_buffer, gd_draw.count_offset, gd_draw.max_draw_count, RendererRD::GpuDrivenRD::COMMAND_STRIDE);
+						gd_draws[0] = (phases & 1) ? &gd->draws[gpu_driven_draw] : nullptr;
+						gd_draws[1] = (phases & 2) ? &gd->draws_2[gpu_driven_draw] : nullptr;
+					}
+					for (const RendererRD::GpuDrivenRD::Draw *gd_draw : gd_draws) {
+						if (gd_draw == nullptr) {
+							continue;
+						}
+						if (gd_draw->single) {
+							RD::get_singleton()->draw_list_draw_indirect(draw_list, true, gd_draw->command_buffer, gd_draw->command_offset, 1, 0);
+						} else {
+							RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, gd_draw->command_buffer, gd_draw->command_offset, gd_draw->count_buffer, gd_draw->count_offset, gd_draw->max_draw_count, RendererRD::GpuDrivenRD::COMMAND_STRIDE);
+						}
 					}
 				} else if (indirect) {
 					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
@@ -2613,14 +2633,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 
+	// The GPU-driven cull of the opaque and motion lists runs further down, once it is known whether there is a depth pre-pass
+	// (the two-phase cull needs one).
 	gpu_driven_result.draws.clear();
+	gpu_driven_result.draws_2.clear();
+	gpu_driven_result.draws_all.clear();
 	gpu_driven_result.draw_for_element.clear();
 	gpu_driven_motion_result.draws.clear();
 	gpu_driven_motion_result.draw_for_element.clear();
-	if (gpu_driven_collect_bounds) {
-		_gpu_driven_cull(p_render_data, rb, RENDER_LIST_OPAQUE, RendererRD::GpuDrivenRD::CONTEXT_CAMERA, gpu_driven_result, true);
-		_gpu_driven_cull(p_render_data, rb, RENDER_LIST_MOTION, RendererRD::GpuDrivenRD::CONTEXT_MOTION, gpu_driven_motion_result, true);
-	}
+	gpu_driven_two_phase = false;
 
 	RD::get_singleton()->draw_command_end_label();
 
@@ -2839,6 +2860,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// memory (visible as corrupted/skewed blur), and on WebGPU specifically it's the
 	// spec-guaranteed zero-initialized default. See webgpu_notes/TASKS.md Task 24 round 2.
 	bool using_dof = !is_reflection_probe && RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes);
+
+	if (gpu_driven_collect_bounds) {
+		// With a depth pre-pass, the opaque list is culled in two phases: what was visible last frame is drawn into the depth
+		// buffer, the depth pyramid is built from it, and what is left is tested against that (a first phase of the cull here,
+		// the second after the pre-pass). Without one, or when the depth cannot be sampled (MSAA), against last frame's depth.
+		gpu_driven_two_phase = _gpu_driven_cull(p_render_data, rb, RENDER_LIST_OPAQUE, RendererRD::GpuDrivenRD::CONTEXT_CAMERA, gpu_driven_result, true, depth_pre_pass && gpu_driven->uses_two_phase());
+	}
+
 	if (depth_pre_pass) { //depth pre pass
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi);
 		if (needs_pre_resolve) {
@@ -2866,6 +2895,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		RD::get_singleton()->draw_command_end_label();
 
+		if (gpu_driven_two_phase) {
+			// What phase 1 drew is in the depth buffer: build the pyramid from it, find what else is visible, draw that.
+			_gpu_driven_cull_finish(rb);
+			RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass (GPU Driven, Second Phase)");
+			render_list_params.gpu_driven_phases = 2;
+			render_list_params.gpu_driven_only = true;
+			_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DRAW_DEFAULT_ALL, depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
+			RD::get_singleton()->draw_command_end_label();
+		}
+
 		if (use_msaa) {
 			RENDER_TIMESTAMP("Resolve Depth Pre-Pass (MSAA)");
 			RD::get_singleton()->draw_command_begin_label("Resolve Depth Pre-Pass (MSAA)");
@@ -2880,6 +2919,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 			RD::get_singleton()->draw_command_end_label();
 		}
+	}
+
+	if (gpu_driven_collect_bounds) {
+		// The moving surfaces are drawn after the opaque ones, which are all in the depth buffer by then: they are tested
+		// against the pyramid of this frame's depth when the cull of the opaque list made one.
+		_gpu_driven_cull(p_render_data, rb, RENDER_LIST_MOTION, RendererRD::GpuDrivenRD::CONTEXT_MOTION, gpu_driven_motion_result, true, false, gpu_driven_two_phase);
 	}
 
 	{
@@ -2957,6 +3002,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			render_list_params.virtual_geometry = virtual_geometry_result.is_empty() ? nullptr : &virtual_geometry_result;
 			render_list_params.gpu_driven = gpu_driven_result.is_empty() ? nullptr : &gpu_driven_result;
+			render_list_params.gpu_driven_phases = gpu_driven_two_phase ? 3 : 1;
 			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH), c, 0.0f, 0u, p_render_data->render_region);
 		}
 

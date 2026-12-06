@@ -69,6 +69,11 @@ public:
 		RaytracingAlpha *alpha = nullptr; // What the shadow and ambient occlusion passes alpha test with.
 		Projection projection; // The view's projection, as the renderer gives it.
 		Projection prev_projection;
+		// TAA/DLSS/FSR 2 jitter, in the units Projection::add_jitter_offset() takes. view_projection carries none: the
+		// renderer adds it only when it writes the scene UBO, so the depth buffer the effects read is jittered and
+		// positions rebuilt without it are up to half a pixel off (enough on a grazing floor to start rays inside it).
+		Vector2 jitter;
+		Vector2 prev_jitter;
 		Transform3D camera_transform;
 		Transform3D prev_camera_transform;
 		Size2i size;

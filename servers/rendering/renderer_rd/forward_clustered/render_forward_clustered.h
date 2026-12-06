@@ -283,6 +283,10 @@ private:
 		const RendererRD::VirtualGeometryRD::Result *virtual_geometry = nullptr;
 		// Set on the same passes: which instances of its draws the GPU-driven cull chose (TASKS.md 2.76).
 		const RendererRD::GpuDrivenRD::Result *gpu_driven = nullptr;
+		// Which of a two-phase cull's draws this pass draws: 1 the instances drawn before the depth pre-pass, 2 those that
+		// turned up after it, 3 both. With gpu_driven_only the pass draws nothing else (the second depth pre-pass).
+		uint32_t gpu_driven_phases = 1;
+		bool gpu_driven_only = false;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -645,8 +649,12 @@ private:
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_dirty_element;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_all_element;
 
+		// Stable id of a mesh instance's surface, for the GPU-driven two-phase cull's record of what was visible.
+		uint32_t gpu_driven_id = UINT32_MAX;
+
 		GeometryInstanceSurfaceDataCache() :
 				compilation_dirty_element(this), compilation_all_element(this) {}
+		~GeometryInstanceSurfaceDataCache();
 	};
 
 	class GeometryInstanceForwardClustered : public RenderGeometryInstanceBase {
@@ -1100,11 +1108,19 @@ public:
 	// instance in hand already), by list index.
 	bool gpu_driven_collect_bounds = false;
 	LocalVector<AABB> gpu_driven_bounds[RENDER_LIST_MAX];
+	LocalVector<uint32_t> gpu_driven_ids; // By list index, for the opaque list.
+	// Whether the opaque list's cull is in two phases this frame (it is begun before the depth pre-pass, finished after it).
+	bool gpu_driven_two_phase = false;
 	bool _gpu_driven_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
 	bool _gpu_driven_multimesh_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
 	void _gpu_driven_fill_multimesh(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_lod, uint32_t p_list_index, uint32_t p_view_index, RendererRD::GpuDrivenRD::MultiMeshDraw &r_draw) const;
 	// Culls the instances of one render list's draws: runs of mesh instances and MultiMeshes.
-	void _gpu_driven_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::GpuDrivenRD::Context p_context, RendererRD::GpuDrivenRD::Result &r_result, bool p_use_occlusion);
+	// p_two_phase begins the two-phase cull, if this view can (see GpuDrivenRD::cull_begin()); returns whether it did.
+	// p_this_frame_depth culls against the pyramid the second phase of the camera's cull built.
+	bool _gpu_driven_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::GpuDrivenRD::Context p_context, RendererRD::GpuDrivenRD::Result &r_result, bool p_use_occlusion, bool p_two_phase = false, bool p_this_frame_depth = false);
+	void _gpu_driven_cull_finish(const Ref<RenderSceneBuffersRD> &p_render_buffers);
+	// The stable id of a mesh instance surface (its cache keeps it until the cache goes).
+	uint32_t _gpu_driven_id(GeometryInstanceSurfaceDataCache *p_surface);
 	void _gpu_driven_add_shadow_view(const Projection &p_projection, const Transform3D &p_transform, uint32_t p_from, uint32_t p_count);
 	void _gpu_driven_shadow_cull();
 	void _gpu_driven_clear_shadow();
