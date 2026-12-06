@@ -38,6 +38,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "servers/audio/audio_driver.h"
+#include "servers/audio/audio_hrtf.h"
 
 class AudioDriverWeb : public AudioDriver {
 private:
@@ -65,6 +66,8 @@ private:
 		float pitch_scale = 1.0;
 		float highshelf_gain = 0.0;
 		float highshelf_cutoff_hz = 0.0;
+		bool hrtf_enabled = false;
+		Vector3 hrtf_direction;
 		LocalVector<int32_t> buses;
 		LocalVector<float> volumes; // AuSC::MAX_CHANNELS_PER_BUS * 2 per bus.
 	};
@@ -76,6 +79,7 @@ private:
 	HashMap<ObjectID, SamplePlayback> sample_playbacks;
 	HashMap<int32_t, ObjectID> sample_playback_objects;
 	int32_t last_sample_id = 0;
+	Ref<AudioHRTFSet> hrtf_set;
 	static constexpr double LONG_SAMPLE_SECONDS = 30.0; // register_sample() warns about longer streams.
 	uint32_t sample_starts_since_sweep = 0;
 
@@ -128,6 +132,10 @@ public:
 	virtual void update_sample_playback_pitch_scale(const Ref<AudioSamplePlayback> &p_playback, float p_pitch_scale = 0.0f) override;
 	virtual void set_sample_playback_bus_volumes_linear(const Ref<AudioSamplePlayback> &p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes) override;
 	virtual void set_sample_playback_highshelf_params(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_attenuation_cutoff_hz) override;
+	virtual bool is_hrtf_supported() const override;
+	virtual void set_sample_hrtf_set(const Ref<AudioHRTFSet> &p_set) override;
+	virtual void set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) override;
+	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) override;
 
 	virtual void set_sample_bus_count(int p_count) override;
 	virtual void remove_sample_bus(int p_index) override;

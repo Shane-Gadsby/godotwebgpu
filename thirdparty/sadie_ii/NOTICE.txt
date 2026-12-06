@@ -1,0 +1,6 @@
+SADIE Database Copyright 2018 The University of York
+This product includes data developed at The Audio Lab, University of York, UK (Cal Armstrong, Lewis Thresh, Gavin Kearney) as part of the SADIE Project.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this database except in compliance with the License. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0 (LICENSE.txt in this folder).
+
+THE DATA IN sadie_d1_hrtf.h WAS MODIFIED from the original SADIE II V2-2 subject D1 (Neumann KU100) HRIR measurements: it was converted to minimum-phase filters with separate interaural delays, regridded, shortened, rescaled and quantised by misc/scripts/build_hrtf_table.py (the steps are listed there). The original data is at https://zenodo.org/records/12092466 (DOI 10.5281/zenodo.12092466).

@@ -447,6 +447,10 @@ Dictionary RenderingServerDefault::get_dlss_frame_generation_statistics() const 
 	return stats;
 }
 
+bool RenderingServerDefault::is_raytracing_supported() const {
+	return RSG::scene != nullptr && RSG::scene->raytracing_is_supported();
+}
+
 Size2i RenderingServerDefault::get_maximum_viewport_size() const {
 	if (RSG::utilities) {
 		return RSG::utilities->get_maximum_viewport_size();
