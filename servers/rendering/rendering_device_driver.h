@@ -556,6 +556,47 @@ public:
 	// How many extra swap chain images a swap chain needs while frame generation is on.
 	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) {}
 
+	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.78). Vulkan with NVIDIA's VK_NV_low_latency2 (Reflex)
+	// implements it; every other driver keeps these defaults and RenderingLowLatency uses its own frame limiter instead.
+	enum LatencyMarker {
+		LATENCY_MARKER_SIMULATION_START,
+		LATENCY_MARKER_SIMULATION_END,
+		LATENCY_MARKER_RENDER_SUBMIT_START,
+		LATENCY_MARKER_RENDER_SUBMIT_END,
+		LATENCY_MARKER_PRESENT_START,
+		LATENCY_MARKER_PRESENT_END,
+		LATENCY_MARKER_INPUT_SAMPLE,
+	};
+
+	// One finished frame as the driver timed it, in microseconds on the driver's own clock (only differences mean anything).
+	struct LatencyTimings {
+		uint64_t frame_id = 0;
+		uint64_t input_sample_usec = 0;
+		uint64_t sim_start_usec = 0;
+		uint64_t sim_end_usec = 0;
+		uint64_t render_submit_start_usec = 0;
+		uint64_t render_submit_end_usec = 0;
+		uint64_t present_start_usec = 0;
+		uint64_t present_end_usec = 0;
+		uint64_t driver_start_usec = 0;
+		uint64_t driver_end_usec = 0;
+		uint64_t gpu_start_usec = 0;
+		uint64_t gpu_end_usec = 0;
+	};
+
+	// Whether this device can sleep the CPU to the right moment and timestamp a frame (VK_NV_low_latency2 and what it needs).
+	virtual bool low_latency_is_supported() const { return false; }
+	// Mode 0 = off, 1 = on, 2 = on with boost (the GPU clocks stay up). Takes effect on the swap chain, and again after it is recreated.
+	virtual void swap_chain_low_latency_set_mode(SwapChainID p_swap_chain, int p_mode, uint32_t p_minimum_interval_usec) {}
+	// Starts a new latency frame and blocks until the driver says input should be sampled now. Does not take the device lock.
+	virtual void swap_chain_low_latency_sleep(SwapChainID p_swap_chain) {}
+	virtual void swap_chain_low_latency_marker(SwapChainID p_swap_chain, LatencyMarker p_marker) {}
+	// Fills r_timings with up to p_max of the most recent frames the driver has all the stamps for, oldest first.
+	virtual uint32_t swap_chain_low_latency_get_timings(SwapChainID p_swap_chain, LatencyTimings *r_timings, uint32_t p_max) { return 0; }
+
+	// Microseconds spent inside the present call (V-Sync and the compositor can block it) since the last call.
+	virtual uint64_t take_present_blocked_usec() { return 0; }
+
 	// Wait until all rendering associated to the swap chain is finished before deleting it.
 	virtual void swap_chain_free(SwapChainID p_swap_chain) = 0;
 

@@ -79,6 +79,7 @@
 #include "servers/register_server_types.h"
 #include "servers/rendering/rd_hitch_stats.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_low_latency.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/text/text_server.h"
@@ -5038,6 +5039,10 @@ bool Main::iteration() {
 
 	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
 	Engine::get_singleton()->_frame_ticks = ticks;
+	RenderingLowLatency *low_latency = RenderingLowLatency::get_singleton();
+	if (low_latency) {
+		low_latency->frame_begin();
+	}
 	main_timer_sync.set_cpu_ticks_usec(ticks);
 	main_timer_sync.set_fixed_fps(fixed_fps);
 
@@ -5187,6 +5192,10 @@ bool Main::iteration() {
 	NavigationServer3D::get_singleton()->process(process_step * time_scale);
 #endif // NAVIGATION_3D_DISABLED
 
+	if (low_latency) {
+		low_latency->simulation_end();
+	}
+
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	RenderingServer::get_singleton()->sync_previous_draw(); //sync if still drawing from previous frames.
 	const uint64_t hitch_t_sync = OS::get_singleton()->get_ticks_usec();
@@ -5201,6 +5210,9 @@ bool Main::iteration() {
 								 DisplayServer::get_singleton()->has_additional_outputs()) &&
 			RenderingServer::get_singleton()->is_render_loop_enabled();
 
+	if (low_latency) {
+		low_latency->render_submit_begin();
+	}
 	if (wants_present || has_pending_resources_for_processing) {
 		wants_present |= force_redraw_requested;
 		if ((!force_redraw_requested) && OS::get_singleton()->is_in_low_processor_usage_mode()) {
@@ -5213,6 +5225,9 @@ bool Main::iteration() {
 			Engine::get_singleton()->increment_frames_drawn();
 			force_redraw_requested = false;
 		}
+	}
+	if (low_latency) {
+		low_latency->render_submit_end();
 	}
 
 	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
@@ -5315,8 +5330,15 @@ bool Main::iteration() {
 	SceneTree *scene_tree = SceneTree::get_singleton();
 	bool wake_for_events = scene_tree && scene_tree->is_accessibility_enabled();
 
+	if (low_latency) {
+		low_latency->work_end();
+	}
 	GodotProfileZoneGrouped(_profile_zone, "OS::add_frame_delay");
 	OS::get_singleton()->add_frame_delay(DisplayServer::get_singleton()->window_can_draw(), wake_for_events);
+	if (low_latency) {
+		// The last thing before the next frame's input is polled.
+		low_latency->frame_wait();
+	}
 
 #ifdef TOOLS_ENABLED
 	if (auto_build_solutions) {

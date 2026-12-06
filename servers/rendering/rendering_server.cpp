@@ -39,6 +39,7 @@
 #include "core/variant/typed_array.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/rendering_low_latency.h"
 #include "servers/rendering/rendering_streaming_budget.h"
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/shader_warnings.h"
@@ -2961,6 +2962,12 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
 	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("is_low_latency_supported"), &RenderingServer::is_low_latency_supported);
+	ClassDB::bind_method(D_METHOD("is_reflex_supported"), &RenderingServer::is_reflex_supported);
+	ClassDB::bind_method(D_METHOD("set_low_latency_mode", "mode"), &RenderingServer::set_low_latency_mode);
+	ClassDB::bind_method(D_METHOD("get_low_latency_mode"), &RenderingServer::get_low_latency_mode);
+	ClassDB::bind_method(D_METHOD("get_low_latency_backend"), &RenderingServer::get_low_latency_backend);
+	ClassDB::bind_method(D_METHOD("get_low_latency_statistics"), &RenderingServer::get_low_latency_statistics);
 	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
 	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
 	ClassDB::bind_method(D_METHOD("streaming_get_quality"), &RenderingServer::streaming_get_quality);
@@ -3036,6 +3043,14 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_DLSS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_DISABLED);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_ON);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_ON_BOOST);
+
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_NONE);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_LIMITER);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_NVIDIA_REFLEX);
 
 	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_OFF);
 	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_RELAXED);
@@ -3904,6 +3919,31 @@ RenderingServer::RenderingServer() {
 
 	singleton = this;
 	streaming_budget = memnew(RenderingStreamingBudget);
+	low_latency = memnew(RenderingLowLatency);
+}
+
+bool RenderingServer::is_low_latency_supported() const {
+	return low_latency->is_supported();
+}
+
+bool RenderingServer::is_reflex_supported() const {
+	return low_latency->is_reflex_supported();
+}
+
+void RenderingServer::set_low_latency_mode(RSE::LowLatencyMode p_mode) {
+	low_latency->set_mode(p_mode);
+}
+
+RSE::LowLatencyMode RenderingServer::get_low_latency_mode() const {
+	return low_latency->get_mode();
+}
+
+RSE::LowLatencyBackend RenderingServer::get_low_latency_backend() const {
+	return low_latency->get_backend();
+}
+
+Dictionary RenderingServer::get_low_latency_statistics() const {
+	return low_latency->get_statistics();
 }
 
 bool RenderingServer::streaming_is_supported() const {
@@ -3957,6 +3997,12 @@ TypedArray<StringName> RenderingServer::_global_shader_parameter_get_list() cons
 }
 
 void RenderingServer::init() {
+	// Low latency (RenderingLowLatency). Off by default: a project opts in, or offers it in its graphics menu.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/low_latency/mode", PROPERTY_HINT_ENUM, "Off,On,On + Boost"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "rendering/low_latency/use_vendor_path"), true);
+	low_latency->set_use_vendor_path(GLOBAL_GET("rendering/low_latency/use_vendor_path"));
+	low_latency->set_mode(RSE::LowLatencyMode(CLAMP(int(GLOBAL_GET("rendering/low_latency/mode")), 0, int(RSE::LOW_LATENCY_ON_BOOST))));
+
 	// Streaming budgets (RenderingStreamingBudget). Off by default, so a project opts in like it does for DLSS.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/streaming/quality", PROPERTY_HINT_ENUM, "Off,Relaxed,Balanced,Strict,Custom"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/upload_budget_mb", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:MB"), 12.0);
@@ -4182,5 +4228,6 @@ void RenderingServer::init() {
 
 RenderingServer::~RenderingServer() {
 	memdelete(streaming_budget);
+	memdelete(low_latency);
 	singleton = nullptr;
 }

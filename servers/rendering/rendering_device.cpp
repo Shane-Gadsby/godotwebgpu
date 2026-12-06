@@ -6111,7 +6111,11 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	}
 
 	bool resize_required = false;
+	const uint64_t acquire_begin = is_main_instance ? OS::get_singleton()->get_ticks_usec() : 0;
 	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
+	if (is_main_instance) {
+		blocked_usec.add(OS::get_singleton()->get_ticks_usec() - acquire_begin);
+	}
 	if (resize_required) {
 		// Flush everything so nothing can be using the swap chain before resizing it.
 		_flush_and_stall_for_all_frames();
@@ -6240,6 +6244,57 @@ void RenderingDevice::screen_set_frame_generation_enabled(DisplayServerEnums::Wi
 		return;
 	}
 	driver->swap_chain_set_frame_generation_enabled(it->value, p_enabled);
+}
+
+bool RenderingDevice::screen_low_latency_is_supported() const {
+	return is_main_instance && driver->low_latency_is_supported();
+}
+
+void RenderingDevice::screen_low_latency_set_mode(DisplayServerEnums::WindowID p_screen, int p_mode, uint32_t p_minimum_interval_usec) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it == screen_swap_chains.end()) {
+		return;
+	}
+	driver->swap_chain_low_latency_set_mode(it->value, p_mode, p_minimum_interval_usec);
+}
+
+void RenderingDevice::screen_low_latency_sleep(DisplayServerEnums::WindowID p_screen) {
+	RDD::SwapChainID swap_chain;
+	{
+		_THREAD_SAFE_METHOD_
+		HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+		if (it == screen_swap_chains.end()) {
+			return;
+		}
+		swap_chain = it->value;
+	}
+	// The wait can take milliseconds and the device lock is what the render thread draws under: never hold it here.
+	driver->swap_chain_low_latency_sleep(swap_chain);
+}
+
+void RenderingDevice::screen_low_latency_marker(DisplayServerEnums::WindowID p_screen, RDD::LatencyMarker p_marker) {
+	RDD::SwapChainID swap_chain;
+	{
+		_THREAD_SAFE_METHOD_
+		HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+		if (it == screen_swap_chains.end()) {
+			return;
+		}
+		swap_chain = it->value;
+	}
+	driver->swap_chain_low_latency_marker(swap_chain, p_marker);
+}
+
+uint32_t RenderingDevice::screen_low_latency_get_timings(DisplayServerEnums::WindowID p_screen, RDD::LatencyTimings *r_timings, uint32_t p_max) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it == screen_swap_chains.end()) {
+		return 0;
+	}
+	return driver->swap_chain_low_latency_get_timings(it->value, r_timings, p_max);
 }
 
 /*******************/
@@ -9205,7 +9260,11 @@ void RenderingDevice::_execute_frame(bool p_present) {
 void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
+		const uint64_t wait_begin = is_main_instance ? OS::get_singleton()->get_ticks_usec() : 0;
 		driver->fence_wait(frames[p_frame].fence);
+		if (is_main_instance) {
+			blocked_usec.add(OS::get_singleton()->get_ticks_usec() - wait_begin);
+		}
 		frames[p_frame].fence_signaled = false;
 
 		// Hand the frame's asynchronous downloads to the batch queue, which flushes them below once their staging

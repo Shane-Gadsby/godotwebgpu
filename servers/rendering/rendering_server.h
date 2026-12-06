@@ -63,12 +63,14 @@ struct MeshData;
 
 class RenderingDevice;
 class RenderingStreamingBudget;
+class RenderingLowLatency;
 
 class RenderingServer : public Object {
 	GDCLASS(RenderingServer, Object);
 
 	static RenderingServer *singleton;
 	RenderingStreamingBudget *streaming_budget = nullptr;
+	RenderingLowLatency *low_latency = nullptr;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -1169,6 +1171,14 @@ public:
 
 	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
 	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
+	// Low latency (RenderingLowLatency): keeps input fresh by not letting the CPU run ahead of the GPU and the display.
+	bool is_low_latency_supported() const;
+	bool is_reflex_supported() const;
+	void set_low_latency_mode(RSE::LowLatencyMode p_mode);
+	RSE::LowLatencyMode get_low_latency_mode() const;
+	RSE::LowLatencyBackend get_low_latency_backend() const;
+	Dictionary get_low_latency_statistics() const;
+
 	bool streaming_is_supported() const;
 	void streaming_set_quality(RSE::StreamingQuality p_quality);
 	RSE::StreamingQuality streaming_get_quality() const;
@@ -1275,6 +1285,8 @@ VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
 VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::LowLatencyMode, RenderingServer::LowLatencyMode);
+VARIANT_ENUM_CAST_EXT(RSE::LowLatencyBackend, RenderingServer::LowLatencyBackend);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);

@@ -941,6 +941,9 @@ struct PresenterJob {
 	uint32_t wait_count = 0;
 	VkFence fence = VK_NULL_HANDLE; // Signalled when the generated frame's copy is done: that frame is on its way to the display.
 	uint64_t frame_start_usec = 0;
+	uint64_t present_id = 0;
+	VkDevice latency_device = VK_NULL_HANDLE;
+	PFN_vkSetLatencyMarkerNV latency_marker_function = nullptr;
 	bool present = true; // false: only note when the GPU finished (the baseline log).
 };
 
@@ -1057,10 +1060,28 @@ void presenter_thread_main(void *p_userdata) {
 			present_info.swapchainCount = 1;
 			present_info.pSwapchains = &job.swapchain;
 			present_info.pImageIndices = &job.image_index;
+			VkPresentIdKHR present_id_info = {};
+			if (job.present_id != 0) {
+				present_id_info.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
+				present_id_info.swapchainCount = 1;
+				present_id_info.pPresentIds = &job.present_id;
+				present_info.pNext = &present_id_info;
+			}
+			VkSetLatencyMarkerInfoNV marker_info = {};
+			marker_info.sType = VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV;
+			marker_info.presentID = job.present_id;
+			if (job.present_id != 0 && job.latency_marker_function != nullptr) {
+				marker_info.marker = VK_LATENCY_MARKER_PRESENT_START_NV;
+				job.latency_marker_function(job.latency_device, job.swapchain, &marker_info);
+			}
 			VkResult result;
 			{
 				MutexLock queue_lock(*job.queue_mutex);
 				result = job.present_function(job.queue, &present_info);
+			}
+			if (job.present_id != 0 && job.latency_marker_function != nullptr) {
+				marker_info.marker = VK_LATENCY_MARKER_PRESENT_END_NV;
+				job.latency_marker_function(job.latency_device, job.swapchain, &marker_info);
 			}
 			const uint64_t now = OS::get_singleton()->get_ticks_usec();
 			if (result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -1346,6 +1367,9 @@ bool presenter_present_with_generated_frame(FramePresenter *p_presenter, const P
 	}
 	job.fence = slot.fence;
 	job.frame_start_usec = p_request.frame_start_usec;
+	job.present_id = p_request.present_id;
+	job.latency_device = p_request.latency_device;
+	job.latency_marker_function = p_request.latency_marker_function;
 	job.present = true;
 	presenter_push_job(p_presenter, job);
 	return true;

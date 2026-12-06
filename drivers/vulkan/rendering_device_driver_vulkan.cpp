@@ -635,6 +635,13 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
 
+	if (VulkanHooks::get_singleton() == nullptr) {
+		// NVIDIA Reflex on Vulkan (RenderingLowLatency). Optional: without them the engine's own frame limiter does the job.
+		_register_requested_device_extension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_PRESENT_ID_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, false);
+	}
+
 #ifdef DLSS_ENABLED
 	// NVIDIA's NGX (DLSS) lists the device extensions it needs for this GPU. Optional: without them DLSS stays off.
 	if (VulkanHooks::get_singleton() == nullptr) {
@@ -955,6 +962,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceSynchronization2FeaturesKHR sync_2_features = {};
 		VkPhysicalDeviceRayTracingValidationFeaturesNV raytracing_validation_features = {};
 		VkPhysicalDeviceRayQueryFeaturesKHR ray_query_features = {};
+		VkPhysicalDevicePresentIdFeaturesKHR present_id_features = {};
 
 		const bool use_1_2_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
 		if (use_1_2_features) {
@@ -1051,10 +1059,23 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			next_features = &ray_query_features;
 		}
 
+		if (enabled_device_extension_names.has(VK_KHR_PRESENT_ID_EXTENSION_NAME)) {
+			present_id_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
+			present_id_features.pNext = next_features;
+			next_features = &present_id_features;
+		}
+
 		VkPhysicalDeviceFeatures2 device_features_2 = {};
 		device_features_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
 		device_features_2.pNext = next_features;
 		functions.GetPhysicalDeviceFeatures2(physical_device, &device_features_2);
+
+		if (enabled_device_extension_names.has(VK_KHR_PRESENT_ID_EXTENSION_NAME)) {
+			present_id_support = present_id_features.presentId;
+		}
+		if (use_1_2_features) {
+			timeline_semaphore_support = device_features_vk_1_2.timelineSemaphore;
+		}
 
 		if (use_1_2_features) {
 #ifdef MACOS_ENABLED
@@ -1498,6 +1519,21 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &ray_query_features;
 	}
 
+	// VK_NV_low_latency2 needs present ids and a timeline semaphore (the sleep signals one).
+	VkPhysicalDevicePresentIdFeaturesKHR present_id_features = {};
+	VkPhysicalDeviceTimelineSemaphoreFeatures timeline_semaphore_features = {};
+	const bool want_low_latency = enabled_device_extension_names.has(VK_NV_LOW_LATENCY_2_EXTENSION_NAME) && present_id_support && timeline_semaphore_support;
+	if (want_low_latency) {
+		present_id_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
+		present_id_features.pNext = create_info_next;
+		present_id_features.presentId = VK_TRUE;
+		create_info_next = &present_id_features;
+		timeline_semaphore_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+		timeline_semaphore_features.pNext = create_info_next;
+		timeline_semaphore_features.timelineSemaphore = VK_TRUE;
+		create_info_next = &timeline_semaphore_features;
+	}
+
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
 	VkPhysicalDeviceMultiviewFeatures multiview_features = {};
@@ -1607,6 +1643,26 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			device_functions.CreateRaytracingPipelinesKHR = PFN_vkCreateRayTracingPipelinesKHR(functions.GetDeviceProcAddr(vk_device, "vkCreateRayTracingPipelinesKHR"));
 			device_functions.GetRayTracingShaderGroupHandlesKHR = PFN_vkGetRayTracingShaderGroupHandlesKHR(functions.GetDeviceProcAddr(vk_device, "vkGetRayTracingShaderGroupHandlesKHR"));
 			device_functions.CmdTraceRaysKHR = PFN_vkCmdTraceRaysKHR(functions.GetDeviceProcAddr(vk_device, "vkCmdTraceRaysKHR"));
+		}
+
+		if (want_low_latency) {
+			device_functions.SetLatencySleepModeNV = PFN_vkSetLatencySleepModeNV(functions.GetDeviceProcAddr(vk_device, "vkSetLatencySleepModeNV"));
+			device_functions.LatencySleepNV = PFN_vkLatencySleepNV(functions.GetDeviceProcAddr(vk_device, "vkLatencySleepNV"));
+			device_functions.SetLatencyMarkerNV = PFN_vkSetLatencyMarkerNV(functions.GetDeviceProcAddr(vk_device, "vkSetLatencyMarkerNV"));
+			device_functions.GetLatencyTimingsNV = PFN_vkGetLatencyTimingsNV(functions.GetDeviceProcAddr(vk_device, "vkGetLatencyTimingsNV"));
+			device_functions.WaitSemaphores = PFN_vkWaitSemaphores(functions.GetDeviceProcAddr(vk_device, "vkWaitSemaphores"));
+			if (device_functions.WaitSemaphores == nullptr) {
+				device_functions.WaitSemaphores = PFN_vkWaitSemaphores(functions.GetDeviceProcAddr(vk_device, "vkWaitSemaphoresKHR"));
+			}
+			if (device_functions.SetLatencySleepModeNV && device_functions.LatencySleepNV && device_functions.SetLatencyMarkerNV && device_functions.GetLatencyTimingsNV && device_functions.WaitSemaphores) {
+				VkSemaphoreTypeCreateInfo type_info = {};
+				type_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+				type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+				VkSemaphoreCreateInfo semaphore_info = {};
+				semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+				semaphore_info.pNext = &type_info;
+				low_latency.supported = vkCreateSemaphore(vk_device, &semaphore_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SEMAPHORE), &low_latency.sleep_semaphore) == VK_SUCCESS;
+			}
 		}
 	}
 
@@ -3347,8 +3403,17 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			signal_semaphores.push_back(semaphore);
 		}
 
+		// The submission that ends the frame carries the frame's present id, so the driver can time it for the latency report.
+		VkLatencySubmissionPresentIdNV latency_submit_id = {};
+		const uint64_t latency_frame_id = (low_latency.supported && low_latency.mode > 0 && p_swap_chains.size() > 0) ? low_latency.frame_id.get() : 0;
+		if (latency_frame_id != 0) {
+			latency_submit_id.sType = VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV;
+			latency_submit_id.presentID = latency_frame_id;
+		}
+
 		VkSubmitInfo submit_info = {};
 		submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+		submit_info.pNext = latency_frame_id != 0 ? &latency_submit_id : nullptr;
 		submit_info.waitSemaphoreCount = wait_semaphores.size();
 		submit_info.pWaitSemaphores = wait_semaphores.ptr();
 		submit_info.pWaitDstStageMask = wait_semaphores_stages.ptr();
@@ -3417,7 +3482,14 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 				request.generated_image = swap_chain->generated_image;
 				request.generated_extent = swap_chain->generated_extent;
 				request.frame_start_usec = swap_chain->generated_frame_start;
+				if (low_latency.supported && low_latency.mode > 0 && swap_chain->latency_capable) {
+					request.present_id = low_latency.frame_id.get();
+					request.latency_device = vk_device;
+					request.latency_marker_function = device_functions.SetLatencyMarkerNV;
+				}
+				const uint64_t fg_present_begin = OS::get_singleton()->get_ticks_usec();
 				const bool presented = swap_chain->frame_presenter != nullptr && DLSSVulkan::presenter_present_with_generated_frame(swap_chain->frame_presenter, request);
+				present_blocked_usec.add(OS::get_singleton()->get_ticks_usec() - fg_present_begin);
 				swap_chain->generated_image = VK_NULL_HANDLE;
 				swap_chain->generated_context = nullptr;
 				if (presented) {
@@ -3477,6 +3549,33 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		present_info.pImageIndices = image_indices.ptr();
 		present_info.pResults = results.ptr();
 
+		// Present ids (VK_KHR_present_id) tie the present to the latency markers and the submission of the frame.
+		thread_local LocalVector<uint64_t> present_ids;
+		VkPresentIdKHR present_id_info = {};
+		SwapChain *latency_swap_chain = nullptr;
+		if (low_latency.supported && low_latency.mode > 0) {
+			const uint64_t frame_id = low_latency.frame_id.get();
+			present_ids.clear();
+			for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+				SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
+				const bool latency = swap_chain->latency_capable && swap_chain->latency_mode > 0 && frame_id != 0;
+				present_ids.push_back(latency ? frame_id : 0);
+				if (latency) {
+					latency_swap_chain = swap_chain;
+				}
+			}
+			if (latency_swap_chain != nullptr) {
+				present_id_info.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
+				present_id_info.swapchainCount = present_ids.size();
+				present_id_info.pPresentIds = present_ids.ptr();
+				present_info.pNext = &present_id_info;
+			}
+		}
+		if (latency_swap_chain != nullptr) {
+			swap_chain_low_latency_marker(SwapChainID(latency_swap_chain), LATENCY_MARKER_PRESENT_START);
+		}
+
+		const uint64_t present_begin_usec = OS::get_singleton()->get_ticks_usec();
 		device_queue.submit_mutex.lock();
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 		if (swappy_frame_pacer_enable) {
@@ -3493,6 +3592,11 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 #endif
 
 		device_queue.submit_mutex.unlock();
+		present_blocked_usec.add(OS::get_singleton()->get_ticks_usec() - present_begin_usec);
+
+		if (latency_swap_chain != nullptr) {
+			swap_chain_low_latency_marker(SwapChainID(latency_swap_chain), LATENCY_MARKER_PRESENT_END);
+		}
 
 		// Set the index to an invalid value. If any of the swap chains returned out of date, indicate it should be resized the next time it's acquired.
 		bool any_result_is_out_of_date = false;
@@ -4028,7 +4132,26 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_chain->present_mode = present_mode;
 	swap_chain->extent = extent;
 	swap_create_info.clipped = true;
+	// With VK_NV_low_latency2 every swap chain is latency capable: Sleep and the markers only work on one made this way, and
+	// the sleep mode (which RenderingLowLatency sets, default off) decides whether the driver does anything with it.
+	VkSwapchainLatencyCreateInfoNV latency_create_info = {};
+	swap_chain->latency_capable = false;
+	if (low_latency.supported) {
+		latency_create_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV;
+		latency_create_info.latencyModeEnable = VK_TRUE;
+		swap_create_info.pNext = &latency_create_info;
+		swap_chain->latency_capable = true;
+	}
 	err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+	if (err != VK_SUCCESS && swap_chain->latency_capable) {
+		// A present mode or surface the driver cannot do low latency on: make an ordinary swap chain instead.
+		swap_create_info.pNext = nullptr;
+		swap_chain->latency_capable = false;
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+	}
+	if (err == VK_SUCCESS) {
+		_swap_chain_apply_latency_mode(swap_chain);
+	}
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
@@ -4348,6 +4471,157 @@ void RenderingDeviceDriverVulkan::swap_chain_set_max_fps(SwapChainID p_swap_chai
 	}
 #endif
 }
+
+void RenderingDeviceDriverVulkan::_swap_chain_apply_latency_mode(SwapChain *p_swap_chain) {
+	if (!low_latency.supported || !p_swap_chain->latency_capable || p_swap_chain->vk_swapchain == VK_NULL_HANDLE) {
+		return;
+	}
+	VkLatencySleepModeInfoNV info = {};
+	info.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV;
+	info.lowLatencyMode = p_swap_chain->latency_mode > 0 ? VK_TRUE : VK_FALSE;
+	info.lowLatencyBoost = p_swap_chain->latency_mode > 1 ? VK_TRUE : VK_FALSE;
+	info.minimumIntervalUs = p_swap_chain->latency_minimum_interval_usec;
+	const VkResult err = device_functions.SetLatencySleepModeNV(vk_device, p_swap_chain->vk_swapchain, &info);
+	if (err != VK_SUCCESS) {
+		WARN_PRINT_ONCE(vformat("vkSetLatencySleepModeNV failed (VkResult error %d); low latency mode is not applied.", err));
+	}
+}
+
+void RenderingDeviceDriverVulkan::swap_chain_low_latency_set_mode(SwapChainID p_swap_chain, int p_mode, uint32_t p_minimum_interval_usec) {
+	if (!low_latency.supported || p_swap_chain.id == 0) {
+		return;
+	}
+	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
+	swap_chain->latency_mode = p_mode;
+	swap_chain->latency_minimum_interval_usec = p_minimum_interval_usec;
+	low_latency.mode = p_mode;
+	low_latency.minimum_interval_usec = p_minimum_interval_usec;
+	if (p_mode == 0) {
+		low_latency.frame_id.set(0);
+	}
+	_swap_chain_apply_latency_mode(swap_chain);
+}
+
+void RenderingDeviceDriverVulkan::swap_chain_low_latency_sleep(SwapChainID p_swap_chain) {
+	if (!low_latency.supported || p_swap_chain.id == 0 || low_latency.mode == 0) {
+		return;
+	}
+	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
+	if (!swap_chain->latency_capable || swap_chain->vk_swapchain == VK_NULL_HANDLE) {
+		return;
+	}
+	const uint64_t value = ++low_latency.sleep_value;
+	VkLatencySleepInfoNV info = {};
+	info.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV;
+	info.signalSemaphore = low_latency.sleep_semaphore;
+	info.value = value;
+	if (device_functions.LatencySleepNV(vk_device, swap_chain->vk_swapchain, &info) != VK_SUCCESS) {
+		return;
+	}
+	VkSemaphoreWaitInfo wait_info = {};
+	wait_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+	wait_info.semaphoreCount = 1;
+	wait_info.pSemaphores = &low_latency.sleep_semaphore;
+	wait_info.pValues = &value;
+	// A frame the driver never lets go of (a hidden window) must not hang the game: give up after a quarter second.
+	device_functions.WaitSemaphores(vk_device, &wait_info, 250000000ull);
+	low_latency.frame_id.increment();
+}
+
+void RenderingDeviceDriverVulkan::swap_chain_low_latency_marker(SwapChainID p_swap_chain, LatencyMarker p_marker) {
+	if (!low_latency.supported || p_swap_chain.id == 0 || low_latency.mode == 0) {
+		return;
+	}
+	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
+	const uint64_t frame_id = low_latency.frame_id.get();
+	if (!swap_chain->latency_capable || swap_chain->vk_swapchain == VK_NULL_HANDLE || frame_id == 0) {
+		return;
+	}
+	VkSetLatencyMarkerInfoNV info = {};
+	info.sType = VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV;
+	info.presentID = frame_id;
+	switch (p_marker) {
+		case LATENCY_MARKER_SIMULATION_START:
+			info.marker = VK_LATENCY_MARKER_SIMULATION_START_NV;
+			break;
+		case LATENCY_MARKER_SIMULATION_END:
+			info.marker = VK_LATENCY_MARKER_SIMULATION_END_NV;
+			break;
+		case LATENCY_MARKER_RENDER_SUBMIT_START:
+			info.marker = VK_LATENCY_MARKER_RENDERSUBMIT_START_NV;
+			break;
+		case LATENCY_MARKER_RENDER_SUBMIT_END:
+			info.marker = VK_LATENCY_MARKER_RENDERSUBMIT_END_NV;
+			break;
+		case LATENCY_MARKER_PRESENT_START:
+			info.marker = VK_LATENCY_MARKER_PRESENT_START_NV;
+			break;
+		case LATENCY_MARKER_PRESENT_END:
+			info.marker = VK_LATENCY_MARKER_PRESENT_END_NV;
+			break;
+		case LATENCY_MARKER_INPUT_SAMPLE:
+			info.marker = VK_LATENCY_MARKER_INPUT_SAMPLE_NV;
+			break;
+	}
+	device_functions.SetLatencyMarkerNV(vk_device, swap_chain->vk_swapchain, &info);
+}
+
+uint32_t RenderingDeviceDriverVulkan::swap_chain_low_latency_get_timings(SwapChainID p_swap_chain, LatencyTimings *r_timings, uint32_t p_max) {
+	if (!low_latency.supported || p_swap_chain.id == 0 || p_max == 0) {
+		return 0;
+	}
+	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
+	if (!swap_chain->latency_capable || swap_chain->vk_swapchain == VK_NULL_HANDLE) {
+		return 0;
+	}
+	VkGetLatencyMarkerInfoNV info = {};
+	info.sType = VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV;
+	device_functions.GetLatencyTimingsNV(vk_device, swap_chain->vk_swapchain, &info);
+	if (info.timingCount == 0) {
+		return 0;
+	}
+	LocalVector<VkLatencyTimingsFrameReportNV> reports;
+	reports.resize(info.timingCount);
+	for (VkLatencyTimingsFrameReportNV &report : reports) {
+		report = {};
+		report.sType = VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV;
+	}
+	info.pTimings = reports.ptr();
+	device_functions.GetLatencyTimingsNV(vk_device, swap_chain->vk_swapchain, &info);
+
+	// The driver keeps a ring of recent frames, the newest ones still without their GPU stamps: hand back the finished ones.
+	LocalVector<LatencyTimings> done;
+	for (uint32_t i = 0; i < MIN(info.timingCount, reports.size()); i++) {
+		const VkLatencyTimingsFrameReportNV &r = reports[i];
+		if (r.presentID == 0 || r.gpuRenderEndTimeUs == 0 || r.simStartTimeUs == 0) {
+			continue;
+		}
+		LatencyTimings t;
+		t.frame_id = r.presentID;
+		t.input_sample_usec = r.inputSampleTimeUs;
+		t.sim_start_usec = r.simStartTimeUs;
+		t.sim_end_usec = r.simEndTimeUs;
+		t.render_submit_start_usec = r.renderSubmitStartTimeUs;
+		t.render_submit_end_usec = r.renderSubmitEndTimeUs;
+		t.present_start_usec = r.presentStartTimeUs;
+		t.present_end_usec = r.presentEndTimeUs;
+		t.driver_start_usec = r.driverStartTimeUs;
+		t.driver_end_usec = r.driverEndTimeUs;
+		t.gpu_start_usec = r.gpuRenderStartTimeUs;
+		t.gpu_end_usec = r.gpuRenderEndTimeUs;
+		done.push_back(t);
+	}
+	struct FrameOrder {
+		bool operator()(const LatencyTimings &p_a, const LatencyTimings &p_b) const { return p_a.frame_id < p_b.frame_id; }
+	};
+	done.sort_custom<FrameOrder>();
+	const uint32_t count = MIN(p_max, done.size());
+	for (uint32_t i = 0; i < count; i++) {
+		r_timings[i] = done[done.size() - count + i];
+	}
+	return count;
+}
+
 
 #ifdef DLSS_ENABLED
 void RenderingDeviceDriverVulkan::swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) {
@@ -7778,6 +8052,11 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 #ifdef DLSS_ENABLED
 	DLSSVulkan::shutdown(vk_device);
 #endif
+
+	if (low_latency.sleep_semaphore != VK_NULL_HANDLE) {
+		vkDestroySemaphore(vk_device, low_latency.sleep_semaphore, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SEMAPHORE));
+		low_latency.sleep_semaphore = VK_NULL_HANDLE;
+	}
 
 	if (vk_device != VK_NULL_HANDLE) {
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));

@@ -1414,7 +1414,21 @@ public:
 	// Tells the screen's swap chain whether frame generation will be used, so it keeps the extra images it needs.
 	void screen_set_frame_generation_enabled(DisplayServerEnums::WindowID p_screen, bool p_enabled);
 
+	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.78). The screen is the window whose swap chain the
+	// driver sleeps and stamps frames on. All no-ops (and `screen_low_latency_is_supported()` false) on drivers without it.
+	bool screen_low_latency_is_supported() const;
+	void screen_low_latency_set_mode(DisplayServerEnums::WindowID p_screen, int p_mode, uint32_t p_minimum_interval_usec);
+	// Blocks until the driver wants the next frame's input sampled. Must not be called with the device lock held.
+	void screen_low_latency_sleep(DisplayServerEnums::WindowID p_screen);
+	void screen_low_latency_marker(DisplayServerEnums::WindowID p_screen, RDD::LatencyMarker p_marker);
+	uint32_t screen_low_latency_get_timings(DisplayServerEnums::WindowID p_screen, RDD::LatencyTimings *r_timings, uint32_t p_max);
+	// Microseconds the CPU spent blocked on the GPU or the display (frame fences, swap chain acquire) since the last call.
+	// The vendor-neutral limiter sleeps before input sampling for what it would block on afterwards.
+	uint64_t take_blocked_usec() { return blocked_usec.bit_and(0) + driver->take_present_blocked_usec(); }
+
 private:
+	SafeNumeric<uint64_t> blocked_usec;
+
 	/********************************/
 	/**** ACCELERATION STRUCTURE ****/
 	/********************************/

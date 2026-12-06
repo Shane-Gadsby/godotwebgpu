@@ -2233,6 +2233,26 @@
 				Returns the time taken to setup rendering on the CPU in milliseconds. This value is shared across all viewports and does [i]not[/i] require [method viewport_set_measure_render_time] to be enabled on a viewport to be queried. See also [method viewport_get_measured_render_time_cpu].
 			</description>
 		</method>
+		<method name="get_low_latency_backend" qualifiers="const">
+			<return type="int" enum="RenderingServer.LowLatencyBackend" />
+			<description>
+				Returns what does the work while the low latency mode is not [constant LOW_LATENCY_DISABLED]: [constant LOW_LATENCY_BACKEND_NVIDIA_REFLEX] on an NVIDIA GPU whose driver offers [code]VK_NV_low_latency2[/code], [constant LOW_LATENCY_BACKEND_LIMITER] (the engine's own limiter) on any other rendering device, and [constant LOW_LATENCY_BACKEND_NONE] when there is no rendering device (the Compatibility renderer, a headless run).
+			</description>
+		</method>
+		<method name="get_low_latency_mode" qualifiers="const">
+			<return type="int" enum="RenderingServer.LowLatencyMode" />
+			<description>
+				Returns the current low latency mode. See [method set_low_latency_mode].
+			</description>
+		</method>
+		<method name="get_low_latency_statistics" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the last 240 frames looked like, to show in a debug overlay or to measure what the mode gained. Keys, all in milliseconds unless noted:
+			[code]mode[/code] and [code]backend[/code] (see [enum LowLatencyMode] and [enum LowLatencyBackend]), [code]frames[/code] (how many frames the averages cover), [code]frame_interval_ms[/code], [code]frame_interval_stddev_ms[/code] and [code]frame_interval_max_ms[/code] (frame start to frame start: how even the pacing is), [code]cpu_ms[/code] (the frame's work, without waiting), [code]blocked_ms[/code] (time the CPU sat waiting for the GPU or the display), [code]delay_ms[/code] (time the mode slept before sampling input) and [code]poll_to_present_ms[/code] (the frame starting until the present call returned).
+			With [constant LOW_LATENCY_BACKEND_NVIDIA_REFLEX] the driver adds its own timestamps of the last 64 finished frames: [code]reflex_sim_ms[/code], [code]reflex_render_submit_ms[/code], [code]reflex_present_ms[/code], [code]reflex_gpu_ms[/code], [code]reflex_input_to_present_ms[/code], [code]reflex_input_to_gpu_end_ms[/code] and [code]reflex_sim_start_to_gpu_end_ms[/code] (input sampled, or the simulation starting, until the GPU finished the frame), and [code]reflex_frames[/code]. Empty values are left out; the dictionary has only [code]mode[/code] and [code]backend[/code] before the first frames have been counted.
+			</description>
+		</method>
 		<method name="get_rendering_device" qualifiers="const">
 			<return type="RenderingDevice" />
 			<description>
@@ -2704,6 +2724,12 @@
 				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2.
 			</description>
 		</method>
+		<method name="is_low_latency_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method set_low_latency_mode] does something on this machine: there is a rendering device, so at least the engine's own limiter works ([method is_reflex_supported] says whether NVIDIA Reflex does the work instead). Use it to hide the option in a graphics menu. It is [code]false[/code] with the Compatibility renderer and in headless runs.
+			</description>
+		</method>
 		<method name="is_on_render_thread">
 			<return type="bool" />
 			<description>
@@ -2720,6 +2746,12 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries and the renderer is Forward+ on Vulkan. See [method Viewport.is_raytracing_supported].
+			</description>
+		</method>
+		<method name="is_reflex_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if NVIDIA Reflex is available: the Vulkan driver offers [code]VK_NV_low_latency2[/code] (NVIDIA GPUs with a recent Linux or Windows driver). No NVIDIA SDK is needed, the engine calls the Vulkan extension directly. When it is [code]false[/code], [method set_low_latency_mode] uses the engine's own vendor-neutral limiter.
 			</description>
 		</method>
 		<method name="is_virtual_geometry_supported" qualifiers="const">
@@ -4319,6 +4351,15 @@
 			<param index="0" name="color" type="Color" />
 			<description>
 				Sets the default clear color which is used when a specific clear color has not been selected. See also [method get_default_clear_color].
+			</description>
+		</method>
+		<method name="set_low_latency_mode">
+			<return type="void" />
+			<param index="0" name="mode" type="int" enum="RenderingServer.LowLatencyMode" />
+			<description>
+				Turns low latency mode on or off. With it on, the engine keeps the CPU from running a frame or two ahead of the GPU and the display, so the input a frame was simulated with is on screen as soon after it was sampled as the machine allows. It costs no frame rate when the game is CPU bound, and a little when the GPU has less slack than a frame time varies by. It is most worth having when the game is GPU bound or its frames are queued up behind V-Sync, and with [member Viewport.dlss_frame_generation], which holds each real frame back for half a frame time.
+			On an NVIDIA GPU with [code]VK_NV_low_latency2[/code] the driver does the work (NVIDIA Reflex: it says when to start the next frame and times every stage). Elsewhere a limiter in the engine measures how long the CPU waited for the GPU and the display each frame, and sleeps that long before sampling input instead. The limiter works with any V-Sync mode and any renderer that uses a rendering device. [constant LOW_LATENCY_ON_BOOST] adds NVIDIA Reflex Boost (the GPU clocks stay up) or, in the limiter, a tighter margin and a spin for the last stretch of the sleep.
+			The default comes from [member ProjectSettings.rendering/low_latency/mode]. Check [method is_low_latency_supported] before offering it, and [method get_low_latency_statistics] to see what it did. It applies to the main window.
 			</description>
 		</method>
 		<method name="shader_create">
@@ -6324,6 +6365,24 @@
 		</constant>
 		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
+		</constant>
+		<constant name="LOW_LATENCY_DISABLED" value="0" enum="LowLatencyMode">
+			Off. The frame loop is stock: the CPU may run ahead of the GPU by the V-Sync queue.
+		</constant>
+		<constant name="LOW_LATENCY_ON" value="1" enum="LowLatencyMode">
+			The CPU is held back until its frame is needed, using NVIDIA Reflex where available and the engine's limiter otherwise.
+		</constant>
+		<constant name="LOW_LATENCY_ON_BOOST" value="2" enum="LowLatencyMode">
+			As [constant LOW_LATENCY_ON], and also NVIDIA Reflex Boost (the GPU does not clock down between frames) or, in the limiter, a tighter margin and a spin for the last stretch of the sleep. Costs power.
+		</constant>
+		<constant name="LOW_LATENCY_BACKEND_NONE" value="0" enum="LowLatencyBackend">
+			Nothing runs: there is no rendering device.
+		</constant>
+		<constant name="LOW_LATENCY_BACKEND_LIMITER" value="1" enum="LowLatencyBackend">
+			The engine's own vendor-neutral limiter.
+		</constant>
+		<constant name="LOW_LATENCY_BACKEND_NVIDIA_REFLEX" value="2" enum="LowLatencyBackend">
+			NVIDIA Reflex, through [code]VK_NV_low_latency2[/code].
 		</constant>
 		<constant name="STREAMING_QUALITY_OFF" value="0" enum="StreamingQuality">
 			No budgets: loader threads upload as fast as they can, resources are freed all at once, and a [SectionStreamer] attaches up to 2 ms of nodes a frame. The stock behaviour.

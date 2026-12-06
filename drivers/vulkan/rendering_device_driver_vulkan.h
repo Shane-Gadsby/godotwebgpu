@@ -33,6 +33,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rb_map.h"
+#include "core/templates/safe_refcount.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "servers/rendering/rendering_device_driver.h"
@@ -141,6 +142,13 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCreateRayTracingPipelinesKHR CreateRaytracingPipelinesKHR = nullptr;
 		PFN_vkGetRayTracingShaderGroupHandlesKHR GetRayTracingShaderGroupHandlesKHR = nullptr;
 		PFN_vkCmdTraceRaysKHR CmdTraceRaysKHR = nullptr;
+
+		// Low latency (VK_NV_low_latency2, NVIDIA Reflex).
+		PFN_vkSetLatencySleepModeNV SetLatencySleepModeNV = nullptr;
+		PFN_vkLatencySleepNV LatencySleepNV = nullptr;
+		PFN_vkSetLatencyMarkerNV SetLatencyMarkerNV = nullptr;
+		PFN_vkGetLatencyTimingsNV GetLatencyTimingsNV = nullptr;
+		PFN_vkWaitSemaphores WaitSemaphores = nullptr;
 	};
 	// Debug marker extensions.
 	VkDebugReportObjectTypeEXT _convert_to_debug_report_objectType(VkObjectType p_object_type);
@@ -175,6 +183,18 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
 	bool draw_indirect_count_support = false;
+	SafeNumeric<uint64_t> present_blocked_usec;
+	bool present_id_support = false;
+	bool timeline_semaphore_support = false;
+	// VK_NV_low_latency2: swap chains are made latency capable and RenderingLowLatency sleeps and stamps frames through them.
+	struct LowLatency {
+		bool supported = false;
+		VkSemaphore sleep_semaphore = VK_NULL_HANDLE; // Timeline: vkLatencySleepNV signals it when input should be sampled.
+		uint64_t sleep_value = 0;
+		SafeNumeric<uint64_t> frame_id; // The present id of the frame being simulated; zero while the mode is off.
+		int mode = 0;
+		uint32_t minimum_interval_usec = 0;
+	} low_latency;
 #if defined(VK_TRACK_DEVICE_MEMORY)
 	bool device_memory_report_support = false;
 #endif
@@ -449,6 +469,9 @@ private:
 		uint32_t image_index = 0;
 		VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
 		VkExtent2D extent = {};
+		bool latency_capable = false; // Created with VkSwapchainLatencyCreateInfoNV (VK_NV_low_latency2).
+		int latency_mode = 0; // What RenderingLowLatency asked for; applied again whenever the swap chain is recreated.
+		uint32_t latency_minimum_interval_usec = 0;
 #ifdef DLSS_ENABLED
 		// DLSS Frame Generation (drivers/vulkan/dlss_vulkan.h): present a generated frame before each real one.
 		bool frame_generation_enabled = false;
@@ -466,6 +489,7 @@ private:
 
 	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
+	void _swap_chain_apply_latency_mode(SwapChain *p_swap_chain);
 
 public:
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) override final;
@@ -477,6 +501,12 @@ public:
 	virtual ColorSpace swap_chain_get_color_space(SwapChainID p_swap_chain) override final;
 	virtual bool swap_chain_get_hdr_output_supported(SwapChainID p_swap_chain) override final;
 	virtual void swap_chain_set_max_fps(SwapChainID p_swap_chain, int p_max_fps) override final;
+	virtual uint64_t take_present_blocked_usec() override final { return present_blocked_usec.bit_and(0); }
+	virtual bool low_latency_is_supported() const override final { return low_latency.supported; }
+	virtual void swap_chain_low_latency_set_mode(SwapChainID p_swap_chain, int p_mode, uint32_t p_minimum_interval_usec) override final;
+	virtual void swap_chain_low_latency_sleep(SwapChainID p_swap_chain) override final;
+	virtual void swap_chain_low_latency_marker(SwapChainID p_swap_chain, LatencyMarker p_marker) override final;
+	virtual uint32_t swap_chain_low_latency_get_timings(SwapChainID p_swap_chain, LatencyTimings *r_timings, uint32_t p_max) override final;
 #ifdef DLSS_ENABLED
 	virtual void swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) override final;
 	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) override final;

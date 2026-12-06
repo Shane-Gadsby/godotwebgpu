@@ -1122,6 +1122,22 @@ enum StreamingQuality {
 	STREAMING_QUALITY_MAX,
 };
 
+// Low latency mode. See RenderingLowLatency.
+enum LowLatencyMode {
+	LOW_LATENCY_DISABLED,
+	LOW_LATENCY_ON,
+	LOW_LATENCY_ON_BOOST, // Also keeps the GPU clocks up (NVIDIA Reflex Boost) or spins the last stretch of the wait (the limiter).
+	LOW_LATENCY_MAX,
+};
+
+// What does the work while the low latency mode is on.
+enum LowLatencyBackend {
+	LOW_LATENCY_BACKEND_NONE, // Nothing: no rendering device.
+	LOW_LATENCY_BACKEND_LIMITER, // The engine's own vendor-neutral frame limiter.
+	LOW_LATENCY_BACKEND_NVIDIA_REFLEX, // NVIDIA Reflex through VK_NV_low_latency2.
+	LOW_LATENCY_BACKEND_MAX,
+};
+
 #ifndef DISABLE_DEPRECATED
 // Never actually used, should be removed when we can break compatibility.
 enum Features {
