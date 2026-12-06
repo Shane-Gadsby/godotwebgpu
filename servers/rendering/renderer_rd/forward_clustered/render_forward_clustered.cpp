@@ -1806,19 +1806,24 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		}
 
 		// GTAO: replaces ASSAO and prepares its own depth, so the shared downsample only runs for ASSAO or SSIL.
-		const bool use_gtao = p_use_ssao && ss_effects->ssao_get_method() == RSE::ENV_SSAO_METHOD_GTAO;
+		// Ray traced ambient occlusion takes the place of ASSAO and GTAO; the Environment's SSAO switch and settings still apply.
+		const bool use_rt_ao = p_use_ssao && _raytracing_ao_active();
+		const bool use_gtao = p_use_ssao && !use_rt_ao && ss_effects->ssao_get_method() == RSE::ENV_SSAO_METHOD_GTAO;
+		if (use_rt_ao) {
+			_raytracing_process_ao(p_render_data, p_normal_roughness_slices[0]);
+		}
 		if (use_gtao) {
 			_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
 		}
 
-		if ((p_use_ssao && !use_gtao) || p_use_ssil) {
+		if ((p_use_ssao && !use_gtao && !use_rt_ao) || p_use_ssil) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
 			}
 
-			if (p_use_ssao && !use_gtao) {
+			if (p_use_ssao && !use_gtao && !use_rt_ao) {
 				_process_ssao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection);
 			}
 

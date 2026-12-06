@@ -92,6 +92,16 @@ RaytracingEffects::RaytracingEffects() {
 
 	{
 		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		ao_shader.initialize(modes);
+		ao_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+		ao_shader.enable_group(0);
+		ao_shader_version = ao_shader.version_create();
+		ao_pipeline = rd->compute_pipeline_create(ao_shader.version_get_shader(ao_shader_version, 0));
+	}
+
+	{
+		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_TEMPORAL\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_ATROUS\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_ATROUS_R8\n", false));
@@ -112,6 +122,7 @@ RaytracingEffects::~RaytracingEffects() {
 	RD *rd = RD::get_singleton();
 	shadows_shader.version_free(shadows_shader_version);
 	denoise_shader.version_free(denoise_shader_version);
+	ao_shader.version_free(ao_shader_version);
 	if (scene_ubo.is_valid()) {
 		rd->free_rid(scene_ubo);
 	}
@@ -229,6 +240,39 @@ void RaytracingEffects::trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers,
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy), 0);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, rect.size.x, rect.size.y, 1);
+	RD::get_singleton()->compute_list_end();
+}
+
+void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const AOSettings &p_settings) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	ERR_FAIL_COND(frame_params.tlas.is_null());
+
+	RID shader = ao_shader.version_get_shader(ao_shader_version, 0);
+	RID noisy = p_render_buffers->get_texture_slice(context_ao(), RB_RT_NOISY, 0, 0);
+
+	AOPushConstant push_constant = {};
+	push_constant.radius = MAX(p_settings.radius, 0.01f);
+	push_constant.intensity = MAX(p_settings.intensity, 0.0f) / 2.0f;
+	push_constant.power = MAX(p_settings.power, 0.01f) / 1.5f;
+	push_constant.bias = 0.02f;
+	const float fade_range = MAX(p_settings.fade_to - p_settings.fade_from, 0.001f);
+	push_constant.fade_mul = -1.0f / fade_range;
+	push_constant.fade_add = p_settings.fade_from / fade_range + 1.0f;
+	push_constant.samples = MAX(p_settings.samples, 1u);
+	push_constant.frame = frame_params.frame;
+
+	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
+	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_depth }));
+	RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest_sampler, p_normal_roughness }));
+	RD::Uniform u_noisy(RD::UNIFORM_TYPE_IMAGE, 4, noisy);
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ao_pipeline);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy), 0);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
 	RD::get_singleton()->compute_list_end();
 }
 

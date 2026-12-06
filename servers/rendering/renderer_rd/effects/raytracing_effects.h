@@ -36,6 +36,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_server_enums.h"
 
+#include "servers/rendering/renderer_rd/shaders/effects/rt_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_denoise.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_shadows.glsl.gen.h"
 
@@ -128,6 +129,17 @@ private:
 		int32_t rect_offset[2];
 	};
 
+	struct AOPushConstant {
+		float radius;
+		float intensity;
+		float power;
+		float bias;
+		float fade_mul;
+		float fade_add;
+		uint32_t samples;
+		uint32_t frame;
+	};
+
 	struct TemporalPushConstant {
 		float max_history;
 		float depth_tolerance;
@@ -150,6 +162,10 @@ private:
 	RtShadowsShaderRD shadows_shader;
 	RID shadows_shader_version;
 	RID shadows_pipelines[SHADOW_MODE_MAX];
+
+	RtAoShaderRD ao_shader;
+	RID ao_shader_version;
+	RID ao_pipeline;
 
 	RtDenoiseShaderRD denoise_shader;
 	RID denoise_shader_version;
@@ -179,6 +195,18 @@ public:
 
 	// Traces shadow rays for one light into the noisy texture's p_layer of the shadows context.
 	void trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const ShadowLight &p_light, uint32_t p_layer);
+
+	struct AOSettings {
+		float radius = 1.0; // Metres; the Environment's SSAO radius.
+		float intensity = 2.0; // The Environment's SSAO intensity.
+		float power = 1.5; // The Environment's SSAO power.
+		float fade_from = 50.0; // Metres: the ambient occlusion fades out between these distances.
+		float fade_to = 300.0;
+		uint32_t samples = 1;
+	};
+
+	// Traces ambient occlusion rays into the noisy texture of the ambient occlusion context.
+	void trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const AOSettings &p_settings);
 
 	// Accumulates the noisy texture of p_layer over time and filters it spatially into p_target (a 2D image: R8 when
 	// p_target_is_r8, RGBA16F otherwise).

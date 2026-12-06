@@ -35,6 +35,7 @@
 #include "render_forward_clustered.h"
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -378,6 +379,59 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 		rt.effects->trace_shadow(rb, depth, normal_roughness, light, layer);
 		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, denoise_settings, target, true, light.rect);
 	}
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	ERR_FAIL_NULL(ss_effects);
+
+	RENDER_TIMESTAMP("Ray Traced Ambient Occlusion");
+	RD::get_singleton()->draw_command_begin_label("Ray Traced Ambient Occlusion");
+
+	const RSE::ViewportRaytracingQuality quality = rt.quality[RSE::VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION];
+
+	RendererRD::RaytracingEffects::AOSettings settings;
+	settings.radius = environment_get_ssao_radius(p_render_data->environment);
+	settings.intensity = environment_get_ssao_intensity(p_render_data->environment);
+	settings.power = environment_get_ssao_power(p_render_data->environment);
+	settings.fade_from = GLOBAL_GET("rendering/environment/ssao/fadeout_from");
+	settings.fade_to = GLOBAL_GET("rendering/environment/ssao/fadeout_to");
+	RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+	switch (quality) {
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
+			settings.samples = 1;
+			denoise_settings.atrous_iterations = 2;
+			denoise_settings.max_history = 16.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
+			settings.samples = 2;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 24.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
+			settings.samples = 4;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 32.0;
+		} break;
+		default: {
+			settings.samples = 8;
+			denoise_settings.atrous_iterations = 4;
+			denoise_settings.max_history = 48.0;
+		} break;
+	}
+	denoise_settings.signal_sigma = 0.1;
+
+	// The texture the scene shader reads ambient occlusion from, as the screen space passes create it.
+	if (!rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
+		rb->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
+	}
+	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_ao(), 1);
+
+	RID depth = rb->get_depth_texture(0);
+	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
+	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, denoise_settings, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
 
 	RD::get_singleton()->draw_command_end_label();
 }
