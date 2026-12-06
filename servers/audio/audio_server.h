@@ -38,6 +38,7 @@
 #include "servers/audio/audio_filter_sw.h"
 #include "servers/audio/audio_frame.h"
 #include "servers/audio/audio_hrtf.h"
+#include "servers/audio/audio_occlusion.h"
 #include "servers/audio/audio_server_constants.h"
 #include "servers/audio/audio_server_enums.h"
 #include "servers/audio/audio_server_types.h" // IWYU pragma: keep. Included to have a dedicated file to move stuff over.
@@ -47,6 +48,7 @@ class AudioStream;
 class AudioStreamPlayback;
 class AudioSamplePlayback;
 class AudioBusLayout;
+class AcousticMaterial;
 
 class AudioServer : public Object {
 	GDCLASS(AudioServer, Object);
@@ -152,6 +154,10 @@ private:
 		SafeNumeric<float> hrtf_direction_y;
 		SafeNumeric<float> hrtf_direction_z;
 		AudioHRTFVoice hrtf_voice;
+		// Dynamic occlusion: the gain and low-pass cutoff the tracer last measured (cutoff 0: this sound takes no part).
+		SafeNumeric<float> occlusion_gain{ 1.0f };
+		SafeNumeric<float> occlusion_cutoff_hz{ 0.0f };
+		AudioOcclusionFilter occlusion_filter;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
 		Ref<AudioStreamPlayback> stream_playback;
@@ -219,6 +225,18 @@ private:
 	Ref<AudioHRTFSet> hrtf_set_ref;
 	std::atomic<AudioHRTFSet *> hrtf_set{ nullptr };
 	void _ensure_hrtf_set();
+
+	SafeFlag occlusion_enabled;
+	SafeNumeric<int> occlusion_quality;
+	// The acoustic material of each physics layer, and of a layer with none. Main thread only; the tracer reads the
+	// version to know when to take a copy.
+	Ref<AcousticMaterial> occlusion_layer_materials[32];
+	Ref<AcousticMaterial> occlusion_default_material;
+	uint32_t occlusion_materials_version = 1;
+	void _occlusion_material_changed();
+	int occlusion_stats_sources = 0;
+	int occlusion_stats_rays = 0;
+	uint64_t occlusion_stats_usec = 0;
 	// _warn_sample_bus_effects(): buses warned about (once each, ever), and buses found to have no effects down their
 	// send chain, which any change to the bus graph or its effects forgets.
 	HashSet<StringName> sample_effects_warned_buses;
@@ -329,6 +347,27 @@ public:
 	// HRTF panning reaches the speakers when it is enabled and supported and the output is stereo.
 	bool is_hrtf_active() const;
 
+	// Dynamic occlusion: p_gain and p_cutoff_hz are what the tracer measured for the sound (see AudioOcclusion). A
+	// cutoff of 0 takes the sound out of occlusion.
+	void set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz);
+	void set_occlusion_enabled(bool p_enabled);
+	bool is_occlusion_enabled() const;
+	void set_occlusion_quality(AuSE::OcclusionQuality p_quality);
+	AuSE::OcclusionQuality get_occlusion_quality() const;
+	bool is_occlusion_supported() const;
+	// Occlusion works on 3D sounds when it is enabled and supported.
+	bool is_occlusion_active() const;
+	// Layers are numbered from 1, as in the physics layer properties.
+	void set_occlusion_layer_material(int p_layer_number, const Ref<AcousticMaterial> &p_material);
+	Ref<AcousticMaterial> get_occlusion_layer_material(int p_layer_number) const;
+	void set_occlusion_default_material(const Ref<AcousticMaterial> &p_material);
+	Ref<AcousticMaterial> get_occlusion_default_material() const;
+	// Changes whenever a material is set or edited.
+	uint32_t get_occlusion_materials_version() const { return occlusion_materials_version; }
+	// What the tracer did in its last update (it calls set_occlusion_stats(); see AudioOcclusionTracer).
+	void set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec);
+	Dictionary get_occlusion_stats() const;
+
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);
 	bool is_playback_paused(Ref<AudioStreamPlayback> p_playback);
@@ -414,3 +453,4 @@ public:
 VARIANT_ENUM_CAST_EXT(AuSE::SpeakerMode, AudioServer::SpeakerMode);
 VARIANT_ENUM_CAST_EXT(AuSE::PlaybackType, AudioServer::PlaybackType);
 VARIANT_ENUM_CAST_EXT(AuSE::HRTFQuality, AudioServer::HRTFQuality);
+VARIANT_ENUM_CAST_EXT(AuSE::OcclusionQuality, AudioServer::OcclusionQuality);

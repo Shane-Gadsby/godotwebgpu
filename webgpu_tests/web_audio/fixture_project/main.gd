@@ -489,6 +489,101 @@ func _hrtf() -> void:
 	camera.queue_free()
 
 
+# Dynamic occlusion: a wall between a looping 3D sound and the listener. The tracer is the engine's C++ on both
+# platforms, so the measured gain and cutoff are the same numbers natively and on the web; what the web adds is the
+# BiquadFilterNode and GainNode that apply them (run_tests.mjs compares those with the native filter sample for sample,
+# run_e2e.mjs counts the filter nodes the export makes).
+func _physics_frames(count: int) -> void:
+	for i in count:
+		await get_tree().physics_frame
+
+
+func _occlusion() -> void:
+	_check("occlusion_supported", AudioServer.is_occlusion_supported())
+	_check("occlusion_off_by_default", not AudioServer.is_occlusion_enabled())
+	var camera := Camera3D.new()
+	add_child(camera)
+	camera.make_current()
+	var player := AudioStreamPlayer3D.new()
+	player.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+	player.max_distance = 0.0
+	add_child(player)
+	player.position = Vector3(0, 0, -8)
+	player.play()
+	var wall := StaticBody3D.new()
+	var wall_shape := CollisionShape3D.new()
+	wall_shape.shape = BoxShape3D.new()
+	wall_shape.shape.size = Vector3(10, 10, 0.2)
+	wall.add_child(wall_shape)
+	wall.position = Vector3(0, 0, -4)
+	add_child(wall)
+	await _physics_frames(5)
+	_check("occlusion_off_hears_everything", player.get_occlusion_gain() == 1.0)
+
+	AudioServer.occlusion_enabled = true
+	_check("occlusion_enabled", AudioServer.occlusion_enabled)
+	_check("occlusion_active", AudioServer.is_occlusion_active())
+	for quality in [AudioServer.OCCLUSION_QUALITY_HIGH, AudioServer.OCCLUSION_QUALITY_LOW, AudioServer.OCCLUSION_QUALITY_MEDIUM]:
+		AudioServer.occlusion_quality = quality
+		_check("occlusion_quality_%d" % quality, AudioServer.occlusion_quality == quality)
+		await _physics_frames(30)
+		_check("occlusion_wall_quieter_quality_%d" % quality, player.get_occlusion_gain() < 0.5)
+		_check("occlusion_wall_duller_quality_%d" % quality, player.get_occlusion_cutoff_frequency() < 4000.0)
+		_check("occlusion_playing_quality_%d" % quality, player.playing)
+	AudioServer.occlusion_quality = AudioServer.OCCLUSION_QUALITY_HIGH
+	await _physics_frames(60)
+	# The default material is 0.3 and 1500 Hz, in sixteenths of an octave and 128ths.
+	_log("occlusion_default_gain", snappedf(player.get_occlusion_gain(), 0.01))
+	_log("occlusion_default_cutoff", snappedf(player.get_occlusion_cutoff_frequency(), 1.0))
+	_check("occlusion_default_material_gain", absf(player.get_occlusion_gain() - 0.3) < 0.02)
+	_check("occlusion_default_material_cutoff", absf(player.get_occlusion_cutoff_frequency() - 1500.0) < 100.0)
+	var stats := AudioServer.get_occlusion_stats()
+	_check("occlusion_stats_count_rays", stats["rays"] > 0 and stats["sources"] > 0)
+
+	# A material on the physics layer the wall is on.
+	var glass := AcousticMaterial.new()
+	glass.transmission = 0.8
+	glass.cutoff_frequency = 6000.0
+	AudioServer.set_occlusion_layer_material(1, glass)
+	_check("occlusion_layer_material_set", AudioServer.get_occlusion_layer_material(1) == glass)
+	await _physics_frames(90)
+	_log("occlusion_layer_gain", snappedf(player.get_occlusion_gain(), 0.01))
+	_check("occlusion_layer_material_gain", absf(player.get_occlusion_gain() - 0.8) < 0.02)
+	_check("occlusion_layer_material_cutoff", absf(player.get_occlusion_cutoff_frequency() - 6000.0) < 400.0)
+
+	# AcousticSurface3D overrides the table for its collider.
+	var vault := AcousticMaterial.new()
+	vault.transmission = 0.05
+	vault.cutoff_frequency = 400.0
+	var surface := AcousticSurface3D.new()
+	surface.material = vault
+	wall.add_child(surface)
+	await _physics_frames(90)
+	_check("occlusion_surface_override_gain", absf(player.get_occlusion_gain() - 0.05) < 0.02)
+	_check("occlusion_surface_override_cutoff", absf(player.get_occlusion_cutoff_frequency() - 400.0) < 40.0)
+	AudioServer.set_occlusion_layer_material(1, null)
+
+	# The per-player opt-out.
+	player.use_occlusion = false
+	_check("occlusion_player_opt_out", not player.use_occlusion)
+	await _physics_frames(10)
+	_check("occlusion_opt_out_hears_everything", player.get_occlusion_gain() == 1.0)
+	player.use_occlusion = true
+
+	# The wall goes: the sound is whole again.
+	wall.queue_free()
+	await _physics_frames(240)
+	_check("occlusion_wall_gone_gain_back", player.get_occlusion_gain() > 0.95)
+	_check("occlusion_wall_gone_cutoff_open", player.get_occlusion_cutoff_frequency() > 15000.0)
+
+	AudioServer.occlusion_enabled = false
+	await _physics_frames(10)
+	_check("occlusion_player_playing_after_switch_off", player.playing)
+	_check("occlusion_switched_off_hears_everything", player.get_occlusion_gain() == 1.0)
+	player.queue_free()
+	camera.queue_free()
+
+
 func _stream_playback() -> void:
 	# Stream playback goes through AudioServer's mixer on every platform, web included.
 	var plain := _wav(0.4)
@@ -567,6 +662,7 @@ func _ready() -> void:
 		await _bus_edits()
 		await _spatial_and_polyphonic()
 		await _hrtf()
+		await _occlusion()
 		await _stream_playback()
 		await _limitation_warnings()
 

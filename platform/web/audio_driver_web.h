@@ -68,6 +68,8 @@ private:
 		float highshelf_cutoff_hz = 0.0;
 		bool hrtf_enabled = false;
 		Vector3 hrtf_direction;
+		float occlusion_gain = 1.0;
+		float occlusion_cutoff_hz = 0.0;
 		LocalVector<int32_t> buses;
 		LocalVector<float> volumes; // AuSC::MAX_CHANNELS_PER_BUS * 2 per bus.
 	};
@@ -136,6 +138,7 @@ public:
 	virtual void set_sample_hrtf_set(const Ref<AudioHRTFSet> &p_set) override;
 	virtual void set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) override;
 	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) override;
+	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) override;
 
 	virtual void set_sample_bus_count(int p_count) override;
 	virtual void remove_sample_bus(int p_index) override;

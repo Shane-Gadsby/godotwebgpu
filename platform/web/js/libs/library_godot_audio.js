@@ -475,6 +475,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	// A volume vector holds one gain per output channel, in Godot's order (L, R, C, LFE, RL, RR, SL, SR). That is
 	// also the Web Audio order of the stereo, 5.1 and 7.1 layouts, the only ones GodotAudio.init() picks.
 	const VOLUME_CHANNELS = 8;
+	// Dynamic occlusion (servers/audio/audio_occlusion.h): the cutoff that means "nothing is muffled" is 20 kHz or
+	// 0.45 of the mix rate, and no cutoff goes below 40 Hz.
+	const OCCLUSION_OPEN_CUTOFF_HZ = 20000;
+	const OCCLUSION_MIN_CUTOFF_HZ = 40;
 	/** @type {number} */
 	const outputChannels = Math.min(ctx.destination.channelCount, VOLUME_CHANNELS);
 
@@ -513,6 +517,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 *   setPitchScale: function(number): void,
 	 *   setHighshelf: function(number, number): void,
 	 *   setHrtf: function(boolean, number, number, number, number=): void,
+	 *   setOcclusion: function(number, number, number=): void,
 	 *   refreshHrtf: function(number=): void,
 	 *   retryHrtf: function(): void,
 	 *   getPlaybackPosition: function(): number,
@@ -1053,6 +1058,13 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		source.connect(fader);
 		/** @type {?BiquadFilterNode} */
 		let filter = null;
+		// Dynamic occlusion: a low-pass and a gain after the fader, made when the engine first asks for them.
+		/** @type {?BiquadFilterNode} */
+		let occlusionFilter = null;
+		/** @type {?GainNode} */
+		let occlusionGain = null;
+		/** @type {!AudioNode} What the highshelf filter or the mixers listen to. */
+		let head = fader;
 		/** @type {!AudioNode} */
 		let tail = fader; // What the mixers listen to.
 		/** @type {!Map<!GodotBus, !Object>} */
@@ -1097,6 +1109,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				hrtfNode = null;
 			}
 			fader.disconnect();
+			if (occlusionFilter) {
+				occlusionFilter.disconnect();
+				occlusionGain.disconnect();
+			}
 			if (filter) {
 				filter.disconnect();
 			}
@@ -1224,8 +1240,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				filter.type = 'highshelf';
 				filter.frequency.value = cutoffHz;
 				filter.gain.value = db;
-				fader.disconnect();
-				fader.connect(filter);
+				head.disconnect();
+				head.connect(filter);
 				mixers.forEach((mixer) => mixer.reconnect(filter));
 				tail = filter;
 				return;
@@ -1233,6 +1249,50 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			const now = ctx.currentTime;
 			filter.frequency.setTargetAtTime(cutoffHz, now, RAMP_TIME_CONSTANT);
 			filter.gain.setTargetAtTime(db, now, RAMP_TIME_CONSTANT);
+		}
+		/**
+		 * Dynamic occlusion: the gain and low-pass cutoff the engine's tracer measured (AudioOcclusionFilter does the
+		 * same for Stream playback). Both approach the new values over about a mix block, like the volumes. A cutoff
+		 * of 0 takes the playback out of occlusion: the filter stays, settled at open and gain 1, as it does natively.
+		 * @param {number} gain Linear.
+		 * @param {number} cutoffHz
+		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
+		 */
+		function setOcclusion(gain, cutoffHz, when) {
+			if (retired) {
+				return;
+			}
+			const open = Math.min(OCCLUSION_OPEN_CUTOFF_HZ, 0.45 * sampleRate);
+			const wants = cutoffHz > 0;
+			const targetCutoff = wants ? Math.min(Math.max(cutoffHz, OCCLUSION_MIN_CUTOFF_HZ), open) : open;
+			const targetGain = wants ? gain : 1;
+			const now = when ?? ctx.currentTime;
+			if (!occlusionFilter) {
+				if (!wants) {
+					return;
+				}
+				// BiquadFilterNode's Q is in dB. Blink clamps a lowpass's below 0 (a Butterworth) and the spec's formula
+				// makes -3.01 dB one too, so this is Q = 1/sqrt(2) in every browser.
+				occlusionFilter = ctx.createBiquadFilter();
+				occlusionFilter.type = 'lowpass';
+				occlusionFilter.Q.value = -3.0102999566398120;
+				occlusionFilter.frequency.value = targetCutoff;
+				occlusionGain = ctx.createGain();
+				occlusionGain.gain.value = targetGain;
+				fader.disconnect();
+				fader.connect(occlusionFilter);
+				occlusionFilter.connect(occlusionGain);
+				head = occlusionGain;
+				if (filter) {
+					occlusionGain.connect(filter);
+				} else {
+					mixers.forEach((mixer) => mixer.reconnect(occlusionGain));
+					tail = occlusionGain;
+				}
+				return;
+			}
+			occlusionFilter.frequency.setTargetAtTime(targetCutoff, now, RAMP_TIME_CONSTANT);
+			occlusionGain.gain.setTargetAtTime(targetGain, now, RAMP_TIME_CONSTANT);
 		}
 		/** @param {number=} when Context time the change counts from, now by default (tests schedule ahead). */
 		function refreshHrtf(when) {
@@ -1306,6 +1366,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			setVolumes,
 			setPitchScale,
 			setHighshelf,
+			setOcclusion,
 			setHrtf,
 			refreshHrtf,
 			retryHrtf,
@@ -1739,6 +1800,18 @@ const _GodotAudioSampleDriver = {
 		const playback = GodotAudio.sample_driver.getPlayback(p_id);
 		if (playback) {
 			playback.setHighshelf(p_gain, p_cutoff_hz);
+		}
+	},
+
+	godot_audio_sample_set_occlusion__proxy: 'sync',
+	godot_audio_sample_set_occlusion__sig: 'viff',
+	godot_audio_sample_set_occlusion: function (p_id, p_gain, p_cutoff_hz) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		const playback = GodotAudio.sample_driver.getPlayback(p_id);
+		if (playback) {
+			playback.setOcclusion(p_gain, p_cutoff_hz);
 		}
 	},
 

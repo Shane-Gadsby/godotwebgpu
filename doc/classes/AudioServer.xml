@@ -164,6 +164,19 @@
 				Returns the sample rate at the output of the [AudioServer].
 			</description>
 		</method>
+		<method name="get_occlusion_layer_material" qualifiers="const">
+			<return type="AcousticMaterial" />
+			<param index="0" name="layer_number" type="int" />
+			<description>
+				Returns the acoustic material that colliders on the physics layer [param layer_number] (from 1 to 32) use for dynamic occlusion, or [code]null[/code] if the layer has none and uses [member occlusion_default_material].
+			</description>
+		</method>
+		<method name="get_occlusion_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the occlusion tracer did in its last update, as a [Dictionary] with the keys [code]"sources"[/code] (how many sounds it traced), [code]"rays"[/code] (how many rays that took) and [code]"usec"[/code] (how long the update took, in microseconds, including waiting for the worker threads). All are [code]0[/code] before the first update and while occlusion is not active. Updates come once per physics frame and only trace the sounds that are due at the rate of [member occlusion_quality], so read it over several frames.
+			</description>
+		</method>
 		<method name="get_output_device_list">
 			<return type="PackedStringArray" />
 			<description>
@@ -234,6 +247,18 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if this platform can do HRTF panning. It always can natively; on the web it needs [code]AudioWorklet[/code], which every current browser has. Use it to hide the option from a graphics or audio menu when it would do nothing.
+			</description>
+		</method>
+		<method name="is_occlusion_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [AudioStreamPlayer3D] nodes are being occluded right now: [member occlusion_enabled] is [code]true[/code] and the platform supports it (see [method is_occlusion_supported]).
+			</description>
+		</method>
+		<method name="is_occlusion_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this platform can do dynamic occlusion. It needs 3D physics, which the build has unless it was made without it, and the audio driver to apply a filter and a gain to each sound, which the native drivers and the web's Sample playback both do. Use it to hide the option from an audio menu when it would do nothing.
 			</description>
 		</method>
 		<method name="is_stream_registered_as_sample" experimental="">
@@ -371,6 +396,15 @@
 				If [param active] is [code]false[/code], stops the input stream if it is running.
 			</description>
 		</method>
+		<method name="set_occlusion_layer_material">
+			<return type="void" />
+			<param index="0" name="layer_number" type="int" />
+			<param index="1" name="material" type="AcousticMaterial" />
+			<description>
+				Sets the acoustic material that colliders on the physics layer [param layer_number] (from 1 to 32) use for dynamic occlusion. Passing [code]null[/code] takes the layer out of the table, so its colliders use [member occlusion_default_material]. The project settings [code]audio/acoustics/layer_materials/layer_1[/code] to [code]layer_32[/code] set the table at startup.
+				An [AcousticSurface3D] child overrides this for one collider. A collider on several layers uses the most blocking material of the ones that have an entry.
+			</description>
+		</method>
 		<method name="swap_bus_effects">
 			<return type="void" />
 			<param index="0" name="bus_idx" type="int" />
@@ -402,6 +436,18 @@
 		<member name="input_device" type="String" setter="set_input_device" getter="get_input_device" default="&quot;Default&quot;">
 			Name of the current device for audio input (see [method get_input_device_list]). On systems with multiple audio inputs (such as analog, USB and HDMI audio), this can be used to select the audio input device. The value [code]"Default"[/code] will record audio on the system-wide default audio input. If an invalid device name is set, the value will be reverted back to [code]"Default"[/code].
 			[b]Note:[/b] [member ProjectSettings.audio/driver/enable_input] must be [code]true[/code] for audio input to work. See also that setting's description for caveats related to permissions and operating system privacy settings.
+		</member>
+		<member name="occlusion_default_material" type="AcousticMaterial" setter="set_occlusion_default_material" getter="get_occlusion_default_material">
+			The acoustic material that colliders use when their physics layer has none in the table, and that have no [AcousticSurface3D]. If it is [code]null[/code], they use a built-in material with a [member AcousticMaterial.transmission] of [code]0.3[/code] and a [member AcousticMaterial.cutoff_frequency] of [code]1500[/code], about what a closed wall does. The project setting [code]audio/acoustics/default_material[/code] sets it at startup.
+		</member>
+		<member name="occlusion_enabled" type="bool" setter="set_occlusion_enabled" getter="is_occlusion_enabled" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes are made quieter and duller by the colliders between them and the listener (see [method is_occlusion_active]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_occlusion].
+			Each physics frame the engine casts rays from the listener to the sounds that are due, through the physics colliders (see [member ProjectSettings.audio/acoustics/collision_mask]), and takes what they cross from the colliders' [AcousticMaterial]s. A ray that crosses a wall of [member AcousticMaterial.transmission] [code]0.3[/code] and [member AcousticMaterial.cutoff_frequency] [code]1500[/code] gives a sound a third of its level and a low-pass at 1500 Hz. Several rays around each source make a sound that is half behind a corner half as quiet, and the result is smoothed over time, so a sound walking out from behind a wall fades in over about a tenth of a second. The sound's own body and the listener's body are not counted.
+			[b]Note:[/b] It needs a physics engine that can ray cast. Sounds are only traced while they play and within the listener's reach ([member AudioStreamPlayer3D.max_distance]). A sound that opts out with [member AudioStreamPlayer3D.use_occlusion] is not traced.
+			[b]Note:[/b] On the web it applies to [AudioStreamPlayer3D] nodes that use Sample playback as well as Stream playback, and sounds the same in both: the tracing is the engine's own on both, and the web applies the result with a [code]BiquadFilterNode[/code] and a [code]GainNode[/code].
+		</member>
+		<member name="occlusion_quality" type="int" setter="set_occlusion_quality" getter="get_occlusion_quality" enum="AudioServer.OcclusionQuality" default="1">
+			How much work occlusion does for each sound: [constant OCCLUSION_QUALITY_LOW] casts one ray, 15 times a second; [constant OCCLUSION_QUALITY_MEDIUM] five rays, 30 times a second; [constant OCCLUSION_QUALITY_HIGH] nine rays, 60 times a second (at the default physics rate; it never traces faster than the physics frame). More rays make a sound at the edge of a wall change more smoothly. The cost is in [method get_occlusion_stats]. The project setting [member ProjectSettings.audio/general/3d_occlusion_quality] sets the default.
 		</member>
 		<member name="output_device" type="String" setter="set_output_device" getter="get_output_device" default="&quot;Default&quot;">
 			Name of the current device for audio output (see [method get_output_device_list]). On systems with multiple audio outputs (such as analog, USB and HDMI audio), this can be used to select the audio output device. The value [code]"Default"[/code] will play audio on the system-wide default audio output. If an invalid device name is set, the value will be reverted back to [code]"Default"[/code].
@@ -460,6 +506,15 @@
 		</constant>
 		<constant name="HRTF_QUALITY_HIGH" value="2" enum="HRTFQuality">
 			Long filters (about 2.7 ms) and blending of the four nearest directions. The most accurate, at a third more work than [constant HRTF_QUALITY_MEDIUM].
+		</constant>
+		<constant name="OCCLUSION_QUALITY_LOW" value="0" enum="OcclusionQuality">
+			One ray for each sound, traced 15 times a second.
+		</constant>
+		<constant name="OCCLUSION_QUALITY_MEDIUM" value="1" enum="OcclusionQuality">
+			Five rays for each sound, traced 30 times a second. This is the default.
+		</constant>
+		<constant name="OCCLUSION_QUALITY_HIGH" value="2" enum="OcclusionQuality">
+			Nine rays for each sound, traced 60 times a second.
 		</constant>
 	</constants>
 </class>
