@@ -9,6 +9,7 @@ SConscript("effects/SCsub")
 SConscript("environment/SCsub")
 SConscript("storage_rd/SCsub")
 SConscript("virtual_geometry/SCsub")
+SConscript("gpu_driven/SCsub")
 if env["forward_plus_renderer"]:
     SConscript("forward_clustered/SCsub")
 if env["forward_mobile_renderer"]:

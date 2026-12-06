@@ -34,6 +34,7 @@
 #include "core/io/image.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
 #include "servers/rendering/renderer_rd/shaders/decal_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/light_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/scene_data_inc.glsl.gen.h"
@@ -2007,6 +2008,12 @@ bool RendererSceneRenderRD::free(RID p_rid) {
 void RendererSceneRenderRD::set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {
 	if (RendererRD::VirtualGeometryRD *vg = RendererRD::VirtualGeometryRD::get_singleton()) {
 		vg->set_settings(p_enabled, p_error_threshold, p_shadow_error_threshold);
+	}
+}
+
+void RendererSceneRenderRD::set_gpu_driven_settings(bool p_enabled, int p_quality) {
+	if (RendererRD::GpuDrivenRD *gd = RendererRD::GpuDrivenRD::get_singleton()) {
+		gd->set_settings(p_enabled, p_quality);
 	}
 }
 
