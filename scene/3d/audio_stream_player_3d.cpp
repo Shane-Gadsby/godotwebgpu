@@ -293,6 +293,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 				HashMap<StringName, Vector<AudioFrame>> bus_map;
 				bus_map[_get_actual_bus()] = volume_vector;
 				AudioServer::get_singleton()->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz);
+				AudioServer::get_singleton()->set_playback_hrtf(setplayback, hrtf_applied, hrtf_direction);
 				setplayback.unref();
 				setplay.set(-1);
 			}
@@ -422,6 +423,11 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	float pitch_scale_weight = 0.0F;
 
 	bool has_any_listener_in_range = false;
+	// HRTF panning replaces the stereo pan: the source's direction in the loudest listener's frame goes to the mixer
+	// and the volume vector only carries the distance attenuation.
+	const bool hrtf_requested = use_hrtf && AudioServer::get_singleton()->is_hrtf_active();
+	float hrtf_loudest = -1.0f;
+	Vector3 hrtf_direction_local;
 	linear_attenuation = 0;
 	for (Camera3D *camera : cameras) {
 		if (!camera) {
@@ -494,7 +500,13 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 			frame = AudioFrame(0, 0);
 		}
 
-		if (AudioServer::get_singleton()->get_speaker_mode() == AuSE::SPEAKER_MODE_STEREO) {
+		if (hrtf_requested) {
+			listener_volume_vector[0] = AudioFrame(1, 1);
+			if (multiplier > hrtf_loudest) {
+				hrtf_loudest = multiplier;
+				hrtf_direction_local = local_pos;
+			}
+		} else if (AudioServer::get_singleton()->get_speaker_mode() == AuSE::SPEAKER_MODE_STEREO) {
 			listener_volume_vector[0] = _calc_output_vol_stereo(local_pos, cached_global_panning_strength * panning_strength);
 		} else {
 			// Bake in a constant factor here to allow the project setting defaults for 2d and 3d to be normalized to 1.0.
@@ -553,6 +565,14 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz);
+	}
+
+	if (has_any_listener_in_range) {
+		hrtf_applied = hrtf_requested;
+		hrtf_direction = hrtf_direction_local.length_squared() > 1e-12f ? hrtf_direction_local.normalized() : Vector3(0, 0, -1);
+		for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
+			AudioServer::get_singleton()->set_playback_hrtf(playback, hrtf_applied, hrtf_direction);
+		}
 	}
 
 	bus_volumes.clear();
@@ -824,6 +844,15 @@ void AudioStreamPlayer3D::set_panning_strength(float p_panning_strength) {
 	panning_strength = p_panning_strength;
 }
 
+void AudioStreamPlayer3D::set_use_hrtf(bool p_enable) {
+	use_hrtf = p_enable;
+	force_update_panning = true;
+}
+
+bool AudioStreamPlayer3D::is_using_hrtf() const {
+	return use_hrtf;
+}
+
 float AudioStreamPlayer3D::get_panning_strength() const {
 	return panning_strength;
 }
@@ -924,6 +953,9 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_playback_type", "playback_type"), &AudioStreamPlayer3D::set_playback_type);
 	ClassDB::bind_method(D_METHOD("get_playback_type"), &AudioStreamPlayer3D::get_playback_type);
 
+	ClassDB::bind_method(D_METHOD("set_use_hrtf", "enable"), &AudioStreamPlayer3D::set_use_hrtf);
+	ClassDB::bind_method(D_METHOD("is_using_hrtf"), &AudioStreamPlayer3D::is_using_hrtf);
+
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "stream", PROPERTY_HINT_RESOURCE_TYPE, AudioStream::get_class_static()), "set_stream", "get_stream");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "attenuation_model", PROPERTY_HINT_ENUM, "Inverse,Inverse Square,Logarithmic,Disabled"), "set_attenuation_model", "get_attenuation_model");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volume_db", PROPERTY_HINT_RANGE, "-80,24,or_greater,suffix:dB"), "set_volume_db", "get_volume_db");
@@ -937,6 +969,7 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_distance", PROPERTY_HINT_RANGE, "0,4096,0.01,or_greater,suffix:m"), "set_max_distance", "get_max_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_polyphony", PROPERTY_HINT_NONE, ""), "set_max_polyphony", "get_max_polyphony");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "panning_strength", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_panning_strength", "get_panning_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hrtf"), "set_use_hrtf", "is_using_hrtf");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "bus", PROPERTY_HINT_AUDIO_BUS), "set_bus", "get_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "area_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_area_mask", "get_area_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "playback_type", PROPERTY_HINT_ENUM, "Default,Stream,Sample"), "set_playback_type", "get_playback_type");

@@ -48,6 +48,8 @@ class RenderSceneBuffers;
 
 class RenderingMethod {
 public:
+	virtual bool raytracing_is_supported() const { return false; }
+
 	virtual RID camera_allocate() = 0;
 	virtual void camera_initialize(RID p_rid) = 0;
 

@@ -453,6 +453,42 @@ func _spatial_and_polyphonic() -> void:
 	pp.queue_free()
 
 
+# HRTF panning of 3D sounds: the switch, the quality levels and the per-player opt-out, with a sound circling the
+# listener. What it sounds like is compared natively against the web worklet by run_tests.mjs; here the engine's
+# own paths run (AudioServer's voice natively, the AudioWorklet on the web) and must not warn or error.
+func _hrtf() -> void:
+	_check("hrtf_supported", AudioServer.is_hrtf_supported())
+	_check("hrtf_off_by_default", not AudioServer.is_hrtf_enabled())
+	var camera := Camera3D.new()
+	add_child(camera)
+	camera.make_current()
+	var player := AudioStreamPlayer3D.new()
+	player.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+	add_child(player)
+	player.position = Vector3(-3, 0, 0)
+	player.play()
+	await get_tree().physics_frame
+	AudioServer.hrtf_enabled = true
+	_check("hrtf_enabled", AudioServer.hrtf_enabled)
+	_check("hrtf_active", AudioServer.is_hrtf_active() == (AudioServer.get_speaker_mode() == AudioServer.SPEAKER_MODE_STEREO))
+	for quality in [AudioServer.HRTF_QUALITY_HIGH, AudioServer.HRTF_QUALITY_LOW, AudioServer.HRTF_QUALITY_MEDIUM]:
+		AudioServer.hrtf_quality = quality
+		_check("hrtf_quality_%d" % quality, AudioServer.hrtf_quality == quality)
+		for i in 24:
+			player.position = Vector3(sin(i * 0.4) * 4.0, sin(i * 0.2), cos(i * 0.4) * 4.0)
+			await get_tree().physics_frame
+		_check("hrtf_playing_quality_%d" % quality, player.playing)
+	player.use_hrtf = false
+	_check("hrtf_player_opt_out", not player.use_hrtf)
+	await _wait(0.1)
+	player.use_hrtf = true
+	AudioServer.hrtf_enabled = false
+	await _wait(0.1)
+	_check("hrtf_player_playing_after_switch_off", player.playing)
+	player.queue_free()
+	camera.queue_free()
+
+
 func _stream_playback() -> void:
 	# Stream playback goes through AudioServer's mixer on every platform, web included.
 	var plain := _wav(0.4)
@@ -530,6 +566,7 @@ func _ready() -> void:
 		await _compressed_samples()
 		await _bus_edits()
 		await _spatial_and_polyphonic()
+		await _hrtf()
 		await _stream_playback()
 		await _limitation_warnings()
 

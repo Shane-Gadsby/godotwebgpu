@@ -1,0 +1,594 @@
+/**************************************************************************/
+/*  render_forward_clustered_raytracing.cpp                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+// Hardware ray tracing in the Forward+ renderer (native Vulkan, ray queries): the glue between the scene cull, the
+// acceleration structures (RaytracingScene), the ray traced passes (RaytracingEffects) and the raster passes they replace.
+// The shaders live in shaders/effects/rt_*.glsl.
+
+#include "render_forward_clustered.h"
+
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_viewport.h"
+#include "servers/rendering/rendering_server_globals.h"
+
+using namespace RendererSceneRenderImplementation;
+
+bool RenderForwardClustered::raytracing_is_supported() const {
+	return RendererRD::RaytracingScene::is_device_supported();
+}
+
+bool RenderForwardClustered::raytracing_wants_scene(RID p_viewport) {
+	rt.pending = false;
+	if (!raytracing_is_supported()) {
+		return false;
+	}
+	for (int i = 0; i < RSE::VIEWPORT_RAYTRACING_FEATURE_MAX; i++) {
+		if (RSG::viewport->viewport_get_raytracing_quality(p_viewport, RSE::ViewportRaytracingFeature(i)) != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void RenderForwardClustered::raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) {
+	rt.pending = true;
+	rt.pending_scenario = p_scenario;
+	rt.pending_viewport = p_viewport;
+	rt.pending_instances.resize(p_count);
+	if (p_count > 0) {
+		memcpy(rt.pending_instances.ptr(), p_instances, sizeof(RaytracingInstance) * p_count);
+	}
+}
+
+void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces) {
+	GeometryInstanceForwardClustered *geometry_instance = static_cast<GeometryInstanceForwardClustered *>(p_instance.geometry_instance);
+	if (geometry_instance == nullptr || geometry_instance->data == nullptr || geometry_instance->data->base_type != RSE::INSTANCE_MESH || geometry_instance->data->base.is_null()) {
+		return;
+	}
+
+	// Skinned and blend shaped meshes deform on the GPU into a per-instance buffer, which is what their structure is built
+	// from (see below). One whose instance does not exist yet has nothing to build from.
+	if (geometry_instance->mesh_instance.is_null() && geometry_instance->data->skeleton.is_valid()) {
+		return;
+	}
+
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	const RID mesh = geometry_instance->data->base;
+
+	uint64_t seen_surfaces = 0;
+	for (GeometryInstanceSurfaceDataCache *sd = geometry_instance->surface_caches; sd != nullptr; sd = sd->next) {
+		const uint32_t surface_index = sd->surface_index;
+		if (surface_index < 64) {
+			// A material overlay adds a second cache for the same surface.
+			if (seen_surfaces & (uint64_t(1) << surface_index)) {
+				continue;
+			}
+			seen_surfaces |= uint64_t(1) << surface_index;
+		}
+
+		const SceneShaderForwardClustered::ShaderData *shader = sd->shader;
+		if (shader == nullptr || sd->surface == nullptr || sd->primitive != RSE::PRIMITIVE_TRIANGLES) {
+			continue;
+		}
+
+		// Alpha tested surfaces would be solid quads without an any-hit alpha test, and translucent ones neither occlude
+		// nor reflect as solids: both stay out of the ray traced scene for now.
+		const bool masked = shader->uses_alpha_clip || shader->uses_discard || shader->uses_depth_prepass_alpha || shader->uses_alpha_antialiasing;
+		const bool translucent = shader->uses_blend_alpha || shader->uses_alpha || shader->uses_screen_texture || shader->uses_depth_texture || shader->uses_normal_texture;
+		if (masked || translucent || shader->uses_point_size || shader->wireframe || shader->uses_particle_trails) {
+			continue;
+		}
+
+		if (mesh_storage->mesh_surface_get_format(sd->surface) & RSE::ARRAY_FLAG_USE_2D_VERTICES) {
+			continue;
+		}
+
+		RendererRD::RaytracingScene::Surface surface;
+		surface.vertex_buffer = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(mesh, surface_index);
+		surface.index_buffer = mesh_storage->mesh_surface_get_index_buffer_rd_rid(mesh, surface_index);
+		surface.vertex_count = mesh_storage->mesh_surface_get_vertex_count(sd->surface);
+		surface.version = mesh_storage->mesh_surface_get_geometry_version(sd->surface);
+		surface.index_count = surface.index_buffer.is_valid() ? mesh_storage->mesh_surface_get_vertices_drawn_count(sd->surface) : 0;
+		if (surface.vertex_buffer.is_null() || surface.vertex_count == 0) {
+			continue;
+		}
+		surface.transform = geometry_instance->transform;
+		surface.compressed = (mesh_storage->mesh_surface_get_format(sd->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0;
+		if (geometry_instance->mesh_instance.is_valid()) {
+			// Deformed on the GPU into float3 positions in this instance's own buffer, rebuilt whenever it is deformed again.
+			RID stable_buffer;
+			uint64_t deformed_version = 0;
+			RID deformed = mesh_storage->mesh_instance_surface_get_deformed_buffer(geometry_instance->mesh_instance, surface_index, stable_buffer, deformed_version);
+			if (deformed.is_valid()) {
+				surface.vertex_buffer = deformed;
+				surface.key = int64_t(stable_buffer.get_id());
+				surface.version = deformed_version;
+				surface.compressed = false;
+			}
+		}
+		surface.aabb = mesh_storage->mesh_surface_get_aabb(sd->surface);
+
+		const bool casts_shadows = p_instance.casts_shadows && shader->casts_shadows();
+		uint8_t mask = 0;
+		if (!p_instance.shadows_only) {
+			mask |= RendererRD::RaytracingScene::MASK_GEOMETRY;
+		}
+		if (casts_shadows) {
+			mask |= RendererRD::RaytracingScene::fold_layer_mask(geometry_instance->layer_mask);
+		}
+		if (mask == 0) {
+			continue;
+		}
+		surface.mask = mask;
+
+		r_surfaces.push_back(surface);
+	}
+}
+
+void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe) {
+	rt.active = false;
+	rt.tlas = RID();
+	if (!rt.pending) {
+		return;
+	}
+	rt.pending = false;
+
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (p_is_reflection_probe || rb.is_null() || !rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+		return;
+	}
+	if (rb->get_view_count() > 1) {
+		WARN_PRINT_ONCE("Ray tracing is not available with multiview rendering (XR).");
+		return;
+	}
+
+	if (rt.scene == nullptr) {
+		rt.scene = memnew(RendererRD::RaytracingScene);
+		rt.effects = memnew(RendererRD::RaytracingEffects);
+	}
+
+	for (int i = 0; i < RSE::VIEWPORT_RAYTRACING_FEATURE_MAX; i++) {
+		rt.quality[i] = RSG::viewport->viewport_get_raytracing_quality(rt.pending_viewport, RSE::ViewportRaytracingFeature(i));
+	}
+
+	// The surface caches are what says which shader, so which meshes are solid, and they are rebuilt lazily.
+	_update_dirty_geometry_instances();
+
+	rt.surfaces.clear();
+	for (const RaytracingInstance &instance : rt.pending_instances) {
+		_raytracing_collect_surfaces(instance, rt.surfaces);
+	}
+
+	const uint64_t frame = Engine::get_singleton()->get_frames_drawn();
+	rt.tlas = rt.scene->update(rt.pending_scenario, rt.surfaces, frame);
+	if (OS::get_singleton()->get_environment("GODOT_RT_DEBUG") == "1" && frame % 120 == 0) {
+		uint64_t tris = 0;
+		uint32_t biggest = 0;
+		for (const RendererRD::RaytracingScene::Surface &surf : rt.surfaces) {
+			const uint32_t t = (surf.index_count ? surf.index_count : surf.vertex_count) / 3;
+			tris += t;
+			biggest = MAX(biggest, t);
+		}
+		{
+			RD *rd = RD::get_singleton();
+			const uint32_t count = rd->get_captured_timestamps_count();
+			uint64_t previous = 0;
+			for (uint32_t i = 0; i < count; i++) {
+				const uint64_t t = rd->get_captured_timestamp_gpu_time(i);
+				print_line(vformat("RT TS %7.3f  +%6.3f  %s", double(t) / 1e6, double(t - previous) / 1e6, rd->get_captured_timestamp_name(i)));
+				previous = t;
+			}
+		}
+		print_line(vformat("RT triangles: %d total over instances, biggest surface %d", (int64_t)tris, (int)biggest));
+		print_line(vformat("RT scene: %d cull instances, %d surfaces, tlas %s, blas %d", (int)rt.pending_instances.size(), (int)rt.surfaces.size(), rt.tlas.is_valid() ? "ok" : "none", (int)rt.scene->get_blas_count()));
+	}
+	if (rt.tlas.is_null()) {
+		return;
+	}
+
+	RendererRD::RaytracingEffects::FrameParams params;
+	params.tlas = rt.tlas;
+	params.projection = p_render_data->scene_data->view_projection[0];
+	params.prev_projection = p_render_data->scene_data->prev_view_projection[0];
+	params.camera_transform = p_render_data->scene_data->cam_transform;
+	params.prev_camera_transform = p_render_data->scene_data->prev_cam_transform;
+	params.size = rb->get_internal_size();
+	params.frame = uint32_t(frame);
+	rt.effects->begin_frame(params);
+
+	rt.active = true;
+}
+
+static void _shadow_quality_settings(RSE::ViewportRaytracingQuality p_quality, bool p_soft, uint32_t &r_samples, RendererRD::RaytracingEffects::DenoiseSettings &r_denoise) {
+	r_samples = 1;
+	r_denoise = RendererRD::RaytracingEffects::DenoiseSettings();
+	r_denoise.signal_sigma = 0.12;
+	switch (p_quality) {
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
+			r_denoise.atrous_iterations = 2;
+			r_denoise.max_history = 16.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
+			r_denoise.atrous_iterations = 3;
+			r_denoise.max_history = 24.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
+			r_samples = 2;
+			r_denoise.atrous_iterations = 3;
+			r_denoise.max_history = 32.0;
+		} break;
+		default: {
+			r_samples = 4;
+			r_denoise.atrous_iterations = 4;
+			r_denoise.max_history = 48.0;
+		} break;
+	}
+	if (!p_soft) {
+		r_samples = 1;
+	}
+}
+
+struct PositionalCandidateSort {
+	template <typename T>
+	_FORCE_INLINE_ bool operator()(const T &p_a, const T &p_b) const {
+		return p_a.score > p_b.score;
+	}
+};
+
+// The pixels a sphere can touch, as a rectangle; the whole screen when the camera is inside it or it reaches behind the camera.
+Rect2i RenderForwardClustered::_raytracing_light_screen_rect(RenderDataRD *p_render_data, const Vector3 &p_position, float p_radius) {
+	const Size2i size = p_render_data->render_buffers->get_internal_size();
+	const Rect2i full(Vector2i(), size);
+
+	const Transform3D inverse_camera = p_render_data->scene_data->cam_transform.affine_inverse();
+	const Vector3 view_position = inverse_camera.xform(p_position);
+	if (view_position.length() <= p_radius * 1.05f || view_position.z + p_radius >= -p_render_data->scene_data->cam_projection.get_z_near()) {
+		return full;
+	}
+
+	Projection correction;
+	correction.set_depth_correction(true);
+	const Projection projection = correction * p_render_data->scene_data->view_projection[0];
+
+	Vector2 lo(1e9f, 1e9f);
+	Vector2 hi(-1e9f, -1e9f);
+	for (int i = 0; i < 8; i++) {
+		const Vector3 corner = view_position + Vector3((i & 1) ? p_radius : -p_radius, (i & 2) ? p_radius : -p_radius, (i & 4) ? p_radius : -p_radius);
+		const Vector4 clip = projection.xform(Vector4(corner.x, corner.y, corner.z, 1.0f));
+		if (clip.w <= 0.0001f) {
+			return full;
+		}
+		const Vector2 ndc(clip.x / clip.w, clip.y / clip.w);
+		lo = lo.min(ndc);
+		hi = hi.max(ndc);
+	}
+
+	const Vector2 pixel_lo = (lo * 0.5f + Vector2(0.5f, 0.5f)) * Vector2(size);
+	const Vector2 pixel_hi = (hi * 0.5f + Vector2(0.5f, 0.5f)) * Vector2(size);
+	Rect2i rect(Vector2i(Math::floor(pixel_lo.x) - 2, Math::floor(pixel_lo.y) - 2), Vector2i(Math::ceil(pixel_hi.x - pixel_lo.x) + 5, Math::ceil(pixel_hi.y - pixel_lo.y) + 5));
+	return rect.intersection(full);
+}
+
+void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+	ERR_FAIL_COND(rb_data.is_null() || !rb_data->has_normal_roughness());
+	ERR_FAIL_NULL(ss_effects);
+
+	RENDER_TIMESTAMP("Ray Traced Shadows");
+	RD::get_singleton()->draw_command_begin_label("Ray Traced Shadows");
+
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	const RSE::ViewportRaytracingQuality quality = rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS];
+
+	// The texture array the scene shader reads contact shadows from is the destination: a ray traced light fills its layer.
+	// Omni and spot lights that get a ray traced shadow, nearest and brightest first; the rest keep their shadow maps.
+	struct PositionalCandidate {
+		RID light_instance;
+		RID base;
+		float score = 0.0;
+	};
+	LocalVector<PositionalCandidate> candidates;
+	{
+		const uint32_t max_positional = quality == RSE::VIEWPORT_RAYTRACING_QUALITY_LOW ? 2 : (quality == RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM ? 4 : (quality == RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH ? 8 : 16));
+		const Vector3 camera_position = p_render_data->scene_data->cam_transform.origin;
+		for (uint32_t i = 0; i < p_render_data->lights->size(); i++) {
+			RID light_instance = (*p_render_data->lights)[i];
+			RID base = light_storage->light_instance_get_base_light(light_instance);
+			const RSE::LightType type = light_storage->light_get_type(base);
+			if ((type != RSE::LIGHT_OMNI && type != RSE::LIGHT_SPOT) || !light_storage->light_has_shadow(base)) {
+				continue;
+			}
+			const Vector3 position = light_storage->light_instance_get_base_transform(light_instance).origin;
+			const float range = light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
+			const float distance_squared = position.distance_squared_to(camera_position);
+			PositionalCandidate candidate;
+			candidate.light_instance = light_instance;
+			candidate.base = base;
+			candidate.score = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY) * range * range / (distance_squared + 1.0f);
+			candidates.push_back(candidate);
+		}
+		candidates.sort_custom<PositionalCandidateSort>();
+		if (candidates.size() > max_positional) {
+			candidates.resize(max_positional);
+		}
+	}
+
+	const uint32_t directional_count = p_directional_shadows.size();
+	const uint32_t layer_count = directional_count + candidates.size();
+
+	HashMap<RID, uint32_t> positional_layers;
+	for (uint32_t i = 0; i < candidates.size(); i++) {
+		positional_layers[candidates[i].light_instance] = directional_count + i;
+	}
+	light_storage->set_raytraced_positional_shadow_layers(positional_layers);
+
+	ss_effects->sscs_allocate_buffers(rb, rb_data->ss_effects_data.sscs, layer_count);
+	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_shadows(), layer_count);
+
+	RID depth = rb->get_depth_texture(0);
+	RID normal_roughness = rb_data->get_normal_roughness(0);
+	const uint32_t view_count = rb->get_view_count();
+
+	for (uint32_t i = 0; i < p_directional_shadows.size(); i++) {
+		RID light_instance = p_render_data->render_shadows[p_directional_shadows[i]].light;
+		RID base = light_storage->light_instance_get_base_light(light_instance);
+
+		const Transform3D light_transform = light_storage->light_instance_get_base_transform(light_instance);
+
+		RendererRD::RaytracingEffects::ShadowLight light;
+		light.directional = true;
+		light.vector = light_transform.basis.xform(Vector3(0, 0, 1)).normalized();
+		const float angle = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SIZE);
+		light.size = angle > 0.0f ? Math::tan(Math::deg_to_rad(MIN(angle, 45.0f))) : 0.0f;
+		light.max_distance = 20000.0f;
+		light.cull_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
+
+		RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+		_shadow_quality_settings(quality, light.size > 0.0f, light.samples, denoise_settings);
+
+		rt.effects->trace_shadow(rb, depth, normal_roughness, light, i);
+
+		RID target = rb->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, i * view_count, 0);
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, denoise_settings, target, true);
+	}
+
+	for (uint32_t i = 0; i < candidates.size(); i++) {
+		const PositionalCandidate &candidate = candidates[i];
+		const uint32_t layer = directional_count + i;
+
+		const Vector3 position = light_storage->light_instance_get_base_transform(candidate.light_instance).origin;
+		const float range = light_storage->light_get_param(candidate.base, RSE::LIGHT_PARAM_RANGE);
+
+		RendererRD::RaytracingEffects::ShadowLight light;
+		light.directional = false;
+		light.vector = position;
+		light.size = light_storage->light_get_param(candidate.base, RSE::LIGHT_PARAM_SIZE);
+		light.max_distance = range;
+		light.cull_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(candidate.base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
+		light.rect = _raytracing_light_screen_rect(p_render_data, position, range);
+
+		RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+		_shadow_quality_settings(quality, light.size > 0.0f, light.samples, denoise_settings);
+
+		RID target = rb->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, layer * view_count, 0);
+		// Outside the rectangle nothing is shadowed.
+		RD::get_singleton()->texture_clear(target, Color(1, 1, 1, 1), 0, 1, 0, 1);
+
+		if (light.rect.size.x <= 0 || light.rect.size.y <= 0) {
+			continue;
+		}
+
+		rt.effects->trace_shadow(rb, depth, normal_roughness, light, layer);
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, denoise_settings, target, true, light.rect);
+	}
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	ERR_FAIL_NULL(ss_effects);
+
+	RENDER_TIMESTAMP("Ray Traced Ambient Occlusion");
+	RD::get_singleton()->draw_command_begin_label("Ray Traced Ambient Occlusion");
+
+	const RSE::ViewportRaytracingQuality quality = rt.quality[RSE::VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION];
+
+	RendererRD::RaytracingEffects::AOSettings settings;
+	settings.radius = environment_get_ssao_radius(p_render_data->environment);
+	settings.intensity = environment_get_ssao_intensity(p_render_data->environment);
+	settings.power = environment_get_ssao_power(p_render_data->environment);
+	settings.fade_from = GLOBAL_GET("rendering/environment/ssao/fadeout_from");
+	settings.fade_to = GLOBAL_GET("rendering/environment/ssao/fadeout_to");
+	RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+	switch (quality) {
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
+			settings.samples = 1;
+			settings.interleave = 4;
+			denoise_settings.atrous_iterations = 2;
+			denoise_settings.max_history = 16.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
+			settings.samples = 1;
+			settings.interleave = 2;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 24.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
+			settings.samples = 2;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 32.0;
+		} break;
+		default: {
+			settings.samples = 8;
+			denoise_settings.atrous_iterations = 4;
+			denoise_settings.max_history = 48.0;
+		} break;
+	}
+	denoise_settings.signal_sigma = 0.1;
+
+	// The texture the scene shader reads ambient occlusion from, as the screen space passes create it.
+	if (!rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
+		rb->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
+	}
+	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_ao(), 1);
+	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_ao())) {
+		settings.interleave = 1;
+	}
+	denoise_settings.interleave = settings.interleave;
+
+	RID depth = rb->get_depth_texture(0);
+	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
+	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, denoise_settings, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+
+	RENDER_TIMESTAMP("Ray Traced Reflections");
+	RD::get_singleton()->draw_command_begin_label("Ray Traced Reflections");
+
+	const RSE::ViewportRaytracingQuality quality = rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS];
+
+	RendererRD::RaytracingEffects::ReflectionSettings settings;
+	RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+	switch (quality) {
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
+			settings.samples = 1;
+			settings.interleave = 2;
+			denoise_settings.atrous_iterations = 2;
+			denoise_settings.max_history = 8.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
+			settings.samples = 1;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 12.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
+			settings.samples = 2;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 16.0;
+		} break;
+		default: {
+			settings.samples = 4;
+			denoise_settings.atrous_iterations = 4;
+			denoise_settings.max_history = 24.0;
+		} break;
+	}
+	settings.closest_hit = quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH;
+	// A mirror must stay sharp: the filter only works where the history is short, and the signal term keeps edges.
+	denoise_settings.signal_sigma = 0.25;
+	denoise_settings.normal_power = 64.0;
+	denoise_settings.young_history = 2.0;
+	denoise_settings.firefly = 2.0;
+
+	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
+		settings.interleave = 1;
+	}
+	denoise_settings.interleave = settings.interleave;
+
+	RID last_frame;
+	if (rb->has_texture(RB_SCOPE_SSLF, RB_LAST_FRAME)) {
+		last_frame = rb->get_texture(RB_SCOPE_SSLF, RB_LAST_FRAME);
+	}
+
+	RID depth = rb->get_depth_texture(0);
+	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
+	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false);
+
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data, RID p_normal_roughness) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+
+	RENDER_TIMESTAMP("Ray Traced Global Illumination");
+	RD::get_singleton()->draw_command_begin_label("Ray Traced Global Illumination");
+
+	const RSE::ViewportRaytracingQuality quality = rt.quality[RSE::VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION];
+
+	RendererRD::RaytracingEffects::GISettings settings;
+	settings.intensity = environment_get_ssil_intensity(p_render_data->environment);
+	settings.max_distance = CLAMP(environment_get_ssil_radius(p_render_data->environment) * 4.0f, 2.0f, 100.0f);
+	RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+	switch (quality) {
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
+			settings.samples = 1;
+			settings.interleave = 4;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 16.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
+			settings.samples = 1;
+			settings.interleave = 2;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 24.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
+			settings.samples = 4;
+			denoise_settings.atrous_iterations = 4;
+			denoise_settings.max_history = 32.0;
+		} break;
+		default: {
+			settings.samples = 8;
+			denoise_settings.atrous_iterations = 4;
+			denoise_settings.max_history = 48.0;
+		} break;
+	}
+	settings.closest_hit = quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH;
+	denoise_settings.signal_sigma = 0.5;
+	denoise_settings.normal_power = 16.0;
+	denoise_settings.firefly = 2.0;
+
+	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
+		settings.interleave = 1;
+	}
+	denoise_settings.interleave = settings.interleave;
+
+	RID last_frame;
+	if (rb->has_texture(RB_SCOPE_SSLF, RB_LAST_FRAME)) {
+		last_frame = rb->get_texture(RB_SCOPE_SSLF, RB_LAST_FRAME);
+	}
+
+	RID depth = rb->get_depth_texture(0);
+	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
+	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false);
+
+	RD::get_singleton()->draw_command_end_label();
+}

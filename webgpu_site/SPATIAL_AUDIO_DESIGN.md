@@ -1,6 +1,6 @@
 # Spatial Audio with Traced Rays: Design
 
-**Status (2026-12-06): measured, design proposed, no audio code yet.** This is step 2 of board task 98 (HRTF panning,
+**Status (2026-12-06): HRTF panning is built (§3.6); occlusion and reverb are designed and measured, not built.** This is board task 98 (HRTF panning,
 dynamic occlusion and path-traced reverb for 3D sound). The dated status lives in `webgpu_notes/TASKS.md` §2.69;
 this document holds the design. The measurement tool is `webgpu_tests/audio_rays/` (`run.sh`; raw results under
 `results/<date>/`).
@@ -10,7 +10,7 @@ Box3D in a furnished room, 1.2 µs in a web export (the web costs 15–35% more 
 thirty sources and a coarse reverb estimate fit in well under a millisecond a frame even on a web build with no
 threads. The tracer belongs in engine C++, runs between physics steps (Box3D and Jolt refuse queries while they
 step), spreads its rays over the worker pool as **high-priority** group tasks when there are threads, and traces
-against the physics colliders with an acoustic material per collider. HRTF panning needs no rays and comes first.
+against the physics colliders with an acoustic material per collider. HRTF panning needs no rays and came first.
 
 ---
 
@@ -118,8 +118,8 @@ everything runs on one thread, so the budgets below are set for that case. Godot
 Colliders are what is already in the physics world and they are coarse, which suits sound: wavelengths at speech
 frequencies are 0.1–3 m, so a collider's level of detail is the right one. Each collider needs an acoustic material:
 absorption in a few frequency bands, and transmission (how much passes through, for occlusion). How a collider gets one
-is open (§7): a resource on a new node or a metadata key, or a table per collision layer. A collider with none uses a
-project-wide default.
+is decided (§7): a table per physics layer, plus an optional node that overrides it for one collider. A collider with
+neither uses a project-wide default.
 
 ### 3.5 Budget
 
@@ -133,11 +133,39 @@ One thread, web, Box3D, 1.2 µs a ray:
 Half a millisecond a frame with no threads, about a sixth of that with four. Room to grow before step 6 (GPU tracing)
 is worth its cost.
 
+### 3.6 HRTF panning (built)
+
+What it is: each 3D voice becomes a left and a right signal that carry the cues of its direction, replacing the
+stereo pan, on stereo output only. Switchable at run time (`AudioServer.hrtf_enabled`, `hrtf_quality`), with the
+project settings `audio/general/3d_hrtf` and `3d_hrtf_quality` as the start values and `AudioStreamPlayer3D.use_hrtf`
+as a per-node opt-out.
+
+- **Data (decided 2026-12-06).** SADIE II V2-2, subject D1 (Neumann KU100), Apache 2.0. The 8802 measured
+  responses (256 taps, 48 kHz) become 412 directions on 10 degree rings: each response is split into a minimum-phase
+  filter (same magnitude) and a pure delay (the slope of the excess phase between 100 Hz and 1.5 kHz), the delays are
+  reduced to the interaural difference (0 for the nearer ear, 0.70 ms at most), the rings are interpolated linearly,
+  the filters cut to 128 taps and quantised to 16 bits. 215 KB in the binary. `misc/scripts/build_hrtf_table.py` does
+  every step and says so. The notice and the "modified" statement are in `thirdparty/README.md`, `COPYRIGHT.txt` and
+  `thirdparty/sadie_ii/`. Other mix rates are resampled when the engine starts (`AudioHRTFSet::create_builtin(rate)`),
+  and the web gets the resampled table from C++ so both halves filter with the same numbers.
+- **Algorithm** (`AudioHRTFVoice`, per 512 frame block): mono downmix; each ear reads the input delay line at its
+  interaural delay (linear interpolation, the delay ramping across the block when it changed); a direct-form FIR of
+  48, 96 or 128 taps (Low, Medium, High; Low takes the nearest grid direction, the others blend the four around the
+  direction); when the direction or quality changed, the old and the new filters both run and crossfade over the
+  block, which also fades the voice in and out of HRTF. Direct convolution won over partitioned FFT: at these lengths
+  it costs a few microseconds a block and has no latency.
+- **Why not `PannerNode`.** Its HRTF is the browser's own set and differs per browser. The web runs the same voice in
+  an `AudioWorklet`, from the same table, and `webgpu_tests/web_audio` shows it matching the C++ voice to 1.2e-6.
+- **Cost.** Native 8 to 22 us per voice per block (0.1 to 0.2% of a core), double while a voice crossfades; the web
+  worklet 0.7 to 1.5% of a core a voice. Both measured on a loaded machine, so upper bounds; see `TASKS.md` §2.69.
+- **Not covered.** The reverb send is not filtered. Surround output keeps its own panning. A SOFA import for a
+  project's own set goes through `AudioHRTFSet::create_from_grid()`.
+
 ## 4. The two halves of each feature
 
 | feature | native (`AudioServer`) | web (`GodotSampleDriver`) |
 |---|---|---|
-| HRTF | Own convolution with a fixed HRIR set | `PannerNode` with `panningModel = 'HRTF'` uses the browser's own set, which differs per browser. For parity, convolve with the same HRIR set in an `AudioWorklet` or `ConvolverNode` pair rather than trusting `PannerNode`. |
+| HRTF (built) | `AudioHRTFVoice` in `AudioServer::_mix_step()` | The same voice in an `AudioWorklet`, from the same table (§3.6): `PannerNode`'s own set differs per browser. |
 | occlusion | A per-voice gain and one-pole low-pass, ramped over a mix block like the existing volume ramps | `GainNode` and `BiquadFilterNode` per voice, with the same curve and ramp |
 | reverb | Partitioned convolution on a bus effect | `ConvolverNode` on the bus; crossfade two when the impulse response changes |
 
@@ -148,7 +176,7 @@ The occlusion parameters cross into JS only when they change, as every other per
 
 1. ~~Box3D two-sided trimeshes~~ (`TASKS.md` §4.114).
 2. ~~Design and measurements~~ (this document; the Box3D ray-start fix, §4.118).
-3. **HRTF panning**: needs no rays, quickest audible win; the HRIR set is the decision to make first.
+3. ~~HRTF panning~~ (§3.6; `TASKS.md` §2.69).
 4. **Dynamic occlusion**: the tracer (§3) and the gain and low-pass on both sides, with parity tests in the style of
    `web_audio/run_tests.mjs`.
 5. **Path-traced reverb**: impulse responses from the listener at a low rate, crossfaded.
@@ -166,5 +194,8 @@ The occlusion parameters cross into JS only when they change, as every other per
 
 ## 7. Open questions for the user
 
-- How a collider gets its acoustic material (§3.4): a node, metadata, or a per-layer table.
-- Which HRIR set (licence matters: it ships in every export that uses HRTF).
+Decided:
+
+- **Which HRIR set (2026-12-06):** SADIE II subject D1 (§3.6).
+- **How a collider gets its acoustic material (2026-12-06):** from a **table per physics layer**, plus an **optional node
+  that overrides it for one collider**. Step 4 builds it.

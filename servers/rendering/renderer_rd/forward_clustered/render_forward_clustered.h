@@ -38,6 +38,8 @@
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
+#include "servers/rendering/renderer_rd/effects/raytracing_effects.h"
+#include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
@@ -892,6 +894,36 @@ private:
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
 
+	/* Hardware ray tracing (native Vulkan ray queries), all in render_forward_clustered_raytracing.cpp. */
+	struct RaytracingState {
+		RendererRD::RaytracingScene *scene = nullptr; // Created on first use.
+		RendererRD::RaytracingEffects *effects = nullptr;
+
+		// What the scene cull handed over for the next render, see raytracing_set_scene().
+		bool pending = false;
+		RID pending_scenario;
+		RID pending_viewport;
+		LocalVector<RaytracingInstance> pending_instances;
+		LocalVector<RendererRD::RaytracingScene::Surface> surfaces;
+
+		// The render in progress.
+		bool active = false;
+		RID tlas;
+		RSE::ViewportRaytracingQuality quality[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = {};
+	} rt;
+
+	void _raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe);
+	void _raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces);
+	bool _raytracing_shadows_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
+	void _raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _raytracing_ao_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	void _raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _raytracing_reflections_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	void _raytracing_process_gi(RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _raytracing_gi_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	Rect2i _raytracing_light_screen_rect(RenderDataRD *p_render_data, const Vector3 &p_position, float p_radius);
+
 	/* Debug */
 	void _debug_draw_cluster(Ref<RenderSceneBuffersRD> p_render_buffers);
 
@@ -932,6 +964,12 @@ public:
 	virtual void setup_added_decal(const Transform3D &p_transform, const Vector3 &p_half_size) override;
 
 	virtual void base_uniforms_changed() override;
+
+	/* HARDWARE RAY TRACING */
+
+	virtual bool raytracing_is_supported() const override;
+	virtual bool raytracing_wants_scene(RID p_viewport) override;
+	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) override;
 
 	/* SDFGI UPDATE */
 

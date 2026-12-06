@@ -3004,7 +3004,7 @@ Left: the macOS and Windows install paths need a run on those systems.
 ### 2.69 Spatial audio: HRTF, dynamic occlusion, path-traced reverb `IN PROGRESS` *(user request 2026-11-10; board task 98)*
 
 The design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md`; this entry keeps the status. Step 1 (Box3D two-sided trimeshes,
-§4.114) and step 2 (design and measurements, 2026-12-06) are done. Measured with `webgpu_tests/audio_rays/run.sh`
+§4.114), step 2 (design and measurements, 2026-12-06) and step 3 (HRTF panning, below) are done. The ray costs were measured with `webgpu_tests/audio_rays/run.sh`
 (native and web, nothreads and threads, all three engines): `intersect_ray_into()` costs 1.0 µs a ray on Box3D, 0.6 on
 Jolt, 3.4–4.0 on GodotPhysics3D natively, 15–35% more in a web export; `intersect_ray()`'s Dictionary adds another
 0.35–0.65 µs. Four high-priority pool threads give 2.4–3.5x on the web; natively the gain is flat from 8 to 12
@@ -3016,9 +3016,78 @@ mid-step), uses at most `min(pool, 8)` high-priority workers (trap 119), and tra
 acoustic material per collider. Budget on one web thread: occlusion for 32 sources plus a 10 Hz reverb estimate is
 about 0.5 ms a frame.
 
-Next: step 3, HRTF panning (no rays). Open for the user: how a collider gets its acoustic material, and which HRIR set
-(its licence ships in every export). Follow-ups: Box3D rays cost 1.7–1.8x Jolt's; profile the threaded contention once
-the C++ tracer exists.
+**Step 3, HRTF panning, done 2026-12-06** (board task 98; the user listened to native and web, off and on, and said it
+sounds great: look `hrtf-look-1`). The design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.6. In short:
+
+- **API.** `AudioServer.hrtf_enabled` and `hrtf_quality` (`HRTF_QUALITY_LOW/MEDIUM/HIGH`), `is_hrtf_supported()`,
+  `is_hrtf_active()`; project settings `audio/general/3d_hrtf` (default off) and `audio/general/3d_hrtf_quality`
+  (default Medium); `AudioStreamPlayer3D.use_hrtf` (default on, an opt-out per node). It replaces the stereo pan of a 3D
+  player on stereo output; surround keeps its own panning. Switching on and off, and changing quality, crossfades over
+  one 512 frame mix block.
+- **Data.** SADIE II V2-2, subject D1 (Neumann KU100), Apache 2.0, from `D1_48K_24bit_256tap_FIR_SOFA.sofa`. The build
+  script `misc/scripts/build_hrtf_table.py` turns the 8802 measurements into 412 directions (10 degree rings) of 128-tap
+  minimum-phase filters plus one interaural delay each, written to `thirdparty/sadie_ii/sadie_d1_hrtf.h` (485 KB of
+  source, about 215 KB in the binary; the script reproduces the committed file byte for byte from the SHA-256 it names).
+  The notice, the licence text and the "data was modified" statement are in `thirdparty/README.md`,
+  `COPYRIGHT.txt` and `thirdparty/sadie_ii/`. The interaural delay comes out at 0.70 ms at 90 degrees; the levels are
+  scaled so a filter pair averages the energy of a constant-power pan.
+- **Code.** `servers/audio/audio_hrtf.{h,cpp}`: `AudioHRTFSet` (the grid at the mix rate, with `create_from_grid()` so a
+  later SOFA import can supply its own) and `AudioHRTFVoice` (mono downmix, fractional delay per ear, FIR, crossfade
+  between the old and new filters over one block). `AudioServer::_mix_step()` runs it in place before the bus loop; the
+  voice lives in the playback list node. `AudioStreamPlayer3D` sends the direction in the listener's frame (the loudest
+  listener's) and uses (m, m) for the volume, m being the distance attenuation.
+- **Web.** The same voice runs in an `AudioWorklet` that `GodotSampleDriver` loads from a Blob (no extra file in an
+  export), made ahead in a pool of 8 because a worklet node is silent until its processor exists. `AudioHRTFSet` ships
+  its table to JS once (`godot_audio_sample_hrtf_set_table`), directions cross only when they change
+  (`AudioDriverWeb::set_sample_playback_hrtf`). A browser without `AudioWorklet` reports `is_hrtf_supported()` false.
+- **Parity.** `webgpu_tests/web_audio/run_tests.mjs` (46 of 46) replays a run of the engine's own C++ voice
+  (`hrtf_reference.bin`, written by `hrtf_reference.sh` from the unit test `[AudioHRTF] The reference run for the web
+  driver`) in the worklet: the largest difference is 6e-8 at Low and 1.2e-6 at Medium and High, with controls (mirrored
+  direction, dry, 0.15 higher) that differ by 0.16 to 0.9. `run_e2e.mjs --only nothreads` passes against an export
+  (the HRTF checks in the fixture, and the worklet made 1 table holder and 9 voices); the threaded export was not run.
+  Native: `bin/godot... --test --test-case="*AudioHRTF*"` (6 cases) and the fixture with `--audio-driver PulseAudio`
+  (all HRTF checks pass; `mp3_loop_position` fails as it always has there).
+- **Cost** (`webgpu_tests/web_audio/hrtf_cost.mjs` for the web; native by building `audio_hrtf.cpp` at -O2 against
+  libcore, since `[AudioHRTF] Cost of a voice` runs in the dev build; the machine was at load 25 to 30, so read these
+  as upper bounds). Native, one voice, per 512 frame block (10.7 ms): Low 8 to 12 us, Medium 12 to 19, High 16 to 22,
+  twice that on a block that crossfades (a source moving every block); 0.1 to 0.2% of a core a voice, so 30 voices at
+  High cost 3 to 12% of one core. Web worklet: about 0.7 to 1.5% of a core a voice (Low about 0.7, Medium about 1,
+  High about 1.2 to 1.5), five to eight times native, on the audio thread, not the wasm thread, so a threadless export
+  loses nothing on its main thread; 30 voices at Medium is a third of a core there. Wasm SIMD in the worklet, or
+  fewer taps, are the levers if that proves too much (Low halves it). Default Medium.
+- **Hand-off clips.** `webgpu_tests/web_audio/hrtf_clips/make_native.sh` (native, Dummy driver capture of the Master
+  bus) and `hrtf_clips.mjs` (web, offline render) make the listening clips.
+
+Decided by the user on 2026-12-06 (board answer `acoustic-material-per-collider`) for step 4: a collider's acoustic
+material comes from a **per physics layer table, plus an optional node that overrides it for one collider**. Step 4 is
+not built yet.
+
+Next: step 4, dynamic occlusion (the C++ tracer and the gain and low-pass on both sides). Follow-ups: Box3D rays cost
+1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists; a SOFA import for a project's own HRIR
+set (`AudioHRTFSet::create_from_grid()` is the hook; the web side takes whatever table C++ gives it); HRTF for the
+reverb send and for surround speakers is not done; a threaded export has not been run through `run_e2e.mjs`.
+
+**HRTF traps (2.69-a to 2.69-e; the coordinator renumbers):**
+
+- **2.69-a. AudioWorklet needs a secure context, and `about:blank` is not one.** `ctx.audioWorklet` is undefined there,
+  so the driver reports no HRTF and every worklet test fails identically (the voice never applies). `harness.mjs` serves
+  its page from `http://localhost/` through `page.route`.
+- **2.69-b. A worklet node is silent until its processor exists on the worklet's thread.** Making one when a playback
+  asks gives the start of the sound a gap. The driver keeps 8 made ahead and waits for each one's `ready` message; the
+  ready handler must only serve playbacks that have no node yet, or it re-sends every playback's last direction at the
+  current time over what was scheduled (this made a test fail in the blocks before it should).
+- **2.69-c. Changes made while an `OfflineAudioContext` is suspended reach the worklet a quantum late, now and then.**
+  It depends on a race with the render thread (block 7 of 12 was always late, the rest on time); `suspend()` also rounds
+  up a time that is a quantum plus a rounding error. For a test, schedule every `AudioParam` event before
+  `startRendering()` (`playback.setHrtf(..., when)`).
+- **2.69-d. A generated file named `*.gen.h` is git-ignored.** `thirdparty/sadie_ii/sadie_d1_hrtf.h` is committed
+  because it cannot be rebuilt without the 38 MB download.
+- **2.69-e. A top-level `const` in `library_godot_audio.js` does not reach the export.** Emscripten copies the library's
+  function bodies, not the module scope around them, so `HRTF_WORKLET_SOURCE` was undefined in the page (the test
+  harness loads the file whole and passed). It lives inside `GodotSampleDriver()`.
+- **2.69-f. Resampling a minimum-phase filter cuts its pre-ringing.** Sampling the band-limited reconstruction from
+  t = 0 loses what rings before the first tap (29% of the low frequencies at 96 kHz). The resampled filter starts a few
+  samples early (`AudioHRTFSet::get_resample_lead()`).
 
 ### 2.70 NVIDIA DLSS on native Vulkan: Super Resolution, Ray Reconstruction (design), Frame Generation (work task 106)
 
@@ -3164,6 +3233,100 @@ at queue time; (6) a game-facing switch `Viewport.dlss_frame_generation` plus `i
 and the frame-rate figures `Engine.get_frames_per_second()` and `OS` frame time have to say what they count. UI that
 is drawn at the display rate should go through `pUI`/`pHudless` when available. Effort: about 1-2 weeks, mostly (3)-(5);
 (4) touches `RenderingDevice::swap_buffers` and the swapchain code, so it is the part to do on its own branch.
+### 2.71 Hardware ray tracing on native Vulkan: shadows, ambient occlusion, reflections, global illumination `IN PROGRESS` *(request from the racing game, approved by the user; board task 107)*
+
+Native Vulkan, Forward+, `VK_KHR_ray_query` (the RTX 4080 SUPER here). Nothing here runs on the web: the web build compiles
+the new code but never creates it, and no ray query shader is baked for WebGPU (below).
+
+**What upstream gives us.** `RenderingDevice` has the plumbing since upstream's "Vulkan raytracing plumbing" (#99119):
+`blas_create()`/`blas_build()`, `tlas_create()`/`tlas_build()`, `UNIFORM_TYPE_ACCELERATION_STRUCTURE`, raytracing
+pipelines and shader binding tables, and `SUPPORTS_RAY_QUERY`. Nothing at the scene level is in flight upstream (#117166
+is non-uniform texture indexing for raytracing pipelines; #122999 and #119869 are GI work in screen and SDF space), so this
+builds on the RD layer only. One RD change: `tlas_build()` no longer refuses an instance with no hit shader binding table
+range, because an instance traced only through ray queries has none (the same idea as the closed #123093).
+
+**How it is built** (`servers/rendering/renderer_rd/`):
+- `effects/raytracing_scene.*`: one BLAS per mesh surface (positions and indices copied once, on the GPU, into buffers made
+  with the build input usage, so ray tracing is a pure run time switch and costs nothing at mesh creation), one TLAS per
+  scenario rebuilt each frame from the instances the scene cull hands over. Instance mask: bit 7 is "visible to every ray",
+  bits 0 to 6 are the 20+ render layers folded onto 7 bits and only set when the instance casts shadows, so a shadow ray
+  uses the light's folded shadow caster mask and every other ray uses 0x80. Unused structures are freed after 300 frames.
+- `renderer_scene_cull.cpp`: `_gather_raytracing_instances()` lists every visible mesh of the scenario (not only the
+  culled ones: an off screen caster matters), only when the viewport has a feature on and the renderer says it wants them
+  (`RendererSceneRender::raytracing_wants_scene()` / `raytracing_set_scene()`, default no-ops for the other renderers).
+- `forward_clustered/render_forward_clustered_raytracing.cpp`: the glue. Which surfaces are traceable (opaque, not alpha
+  tested, not skinned), the quality tables, and one small call per effect from `_pre_opaque_render()`.
+- `effects/raytracing_effects.*` and `shaders/effects/rt_*.glsl`: the trace passes (`rt_shadows`, `rt_ao`,
+  `rt_reflections`, `rt_gi`) and a shared denoiser (`rt_denoise`: temporal accumulation with depth validated
+  reprojection, then an edge stopping a trous filter whose signal term tightens as the history grows).
+- **Every feature writes the texture its raster twin already writes, so the scene shader needs no new binding**: shadows
+  go into the contact shadow texture array (`sscs_buffer`, binding 37: directional lights take the first layers, ray
+  traced omni and spot lights the layers after them), ambient occlusion into the SSAO texture, reflections and global
+  illumination into their own textures bound in place of the SSR and SSIL ones. Switching a feature off falls straight
+  back to the raster effect. WebGPU's 48 sampled textures per stage are not touched.
+
+**API.** `Viewport.set_raytracing_quality(feature, quality)` / `get_raytracing_quality(feature)`, properties
+`raytracing_shadows`, `raytracing_ambient_occlusion`, `raytracing_reflections`, `raytracing_global_illumination` (enum
+`Viewport.RaytracingQuality`: Off, Low, Medium, High, Ultra), `Viewport.is_raytracing_supported()`,
+`RenderingServer.viewport_set_raytracing_quality()` and `RenderingServer.is_raytracing_supported()`, project settings
+`rendering/raytracing/<feature>/quality` for the main viewport at startup. Ambient occlusion, reflections and global
+illumination replace the backend of SSAO, SSR and SSIL, so the Environment's switch and settings for that effect still
+apply (radius, intensity, power; SSIL radius and intensity); shadows need no Environment.
+
+**Bake safety.** The scene shader's two ray tracing blocks sit behind `RT_SHADOWS_SUPPORTED`, a general define set from
+`has_feature(SUPPORTS_RAY_QUERY)` and refreshed through `add_general_defines_refresh_callback()`, so the bake answers as
+the WebGPU target (no ray queries) and the shipped WGSL is unchanged. The `rt_*` shaders each sit in a group with the new
+bake requirement `GROUP_BAKE_REQUIRES_RAY_QUERY` (unmet for WebGPU in `ShaderBakerExportPlugin`), and are listed in no
+precompile table. `shader_rd.h` and the baker changed, so the shader toolchain id changed: refresh
+`webgpu_tests/bake_key/reference.txt` (`WRITE_REFERENCE=1`) with the web templates built, which this branch did not do.
+
+**Denoiser hand-off for DLSS Ray Reconstruction (task 106).** Each feature keeps a context in the render buffers
+(`rb_rt_shadows`, `rb_rt_ao`, `rb_rt_reflections`, `rb_rt_gi`) whose `rt_noisy` texture (RGBA16F, one layer per light for
+shadows) is the unfiltered signal, written by the trace pass and read by `RaytracingEffects::denoise()`; to bypass our
+filter, skip that call and read `rt_noisy`. Its channels: shadows r = visibility, g = mean occluder distance;
+ambient occlusion r = ambient light, g = mean hit distance; reflections rgb = premultiplied colour, a = coverage;
+global illumination rgb = bounce light, a = ambient replaced. The guide buffers are the renderer's own: depth
+(`RenderSceneBuffersRD::get_depth_texture()`), view space normal and roughness (`RenderBufferDataForwardClustered::
+get_normal_roughness()`, roughness decoded as `rt_decode_roughness()` in `rt_common_inc.glsl`), and the camera matrices
+(`RTSceneData`, current and previous frame). Motion vectors are not used by our filter (it reprojects from depth), so
+task 106 would turn them on for the viewport itself.
+
+**Frame cost** (RTX 4080 SUPER, 2560x1440, a dev build editor, GPU time as the viewport reports it; the card was shared with
+other workers throughout, so read these as best cases, +/- a few ms, and see trap 2.71-c). Quality levels: low and
+medium trace ambient occlusion, reflections and global illumination for a quarter or half of the pixels per frame (the
+denoiser carries the rest), low and medium take any hit along a ray for reflections and global illumination, high and
+ultra the nearest.
+- Scratch scene (10 meshes, sun and one omni light), raster 1.1 ms: shadows +1.3 (low), ambient occlusion +0.7
+  (medium), reflections +0.5 (low), global illumination +0.6 (low); everything on at ultra about +4.
+- The racing game (`ar-wing-racing`, 806k triangles over 589 surfaces, raster 7 to 10 ms): ambient occlusion low about +2,
+  shadows medium about +4, reflections medium (any hit) about +2, global illumination medium (any hit) about +5.
+  **That +80 ms for reflections and global illumination at high was a bug, not the nearest hit** (follow-up, see trap
+  2.71-f): meshes imported with compressed attributes were built into the scene from the wrong data, so the structure held
+  giant random triangles and a nearest hit had to test all of them. With the fix (min GPU ms over 12 frames at 1440p,
+  interleaved runs, the card shared): raster 8.5, reflections medium 8.3, reflections high 9.1 to 10, global illumination
+  medium 8.1 to 9.3, global illumination high 9.9 to 10.5, so high now costs about +1 to +2 ms in the game.
+
+**Known limits, in the order they should be closed:**
+1. MultiMesh and particles are not in the scene. A MultiMesh keeps its transforms in a GPU buffer and `tlas_build()` takes
+   them from the CPU, so each instance would need a CPU copy or a compute pass that writes the instance buffer; not cheap,
+   left out. (Skinned and blend shape meshes are in since the follow-up: the structure is built from the instance's own
+   deformed vertex buffer and rebuilt only on frames it is deformed.)
+2. Alpha tested (scissor, hash, discard) and translucent surfaces are left out; the first would need an any-hit alpha
+   test with the material's texture, which means binding per instance textures.
+3. Reflections and global illumination take their colour from the last frame where the hit is on screen. A surface the
+   camera cannot see (behind the camera, or hidden) falls back to the probe or sky for reflections and adds nothing for
+   global illumination. **Decision (follow-up): kept as it is.** Shading an off-screen hit from the surface's average
+   albedo and a flat sun term would be a guess without the triangle's normal or its texture, and it would disagree with the
+   lit picture the rest of the frame shows, which reads worse than the probe. The way to do it properly: enable
+   `VK_KHR_ray_tracing_position_fetch` (a geometric normal at the hit, with a BLAS flag `ALLOW_DATA_ACCESS` that
+   `RD::AccelerationStructureFlagBits` does not have yet), a per instance table of albedo, emission and a texture handle
+   filled each frame beside the instance list, one shadow ray to the sun, and the same probe fallback for the ambient
+   term. Or a world space radiance cache fed by the last frame, which also catches what is behind the camera.
+4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
+5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
+   structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
+6. XR (multiview) is skipped with a warning.
+
 ### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 2 DONE 2026-12-07` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
@@ -4277,6 +4440,45 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.70-f: the `dev` NGX library prints and draws debugging aids; ship `rel`.** The build copies `dev` next to
   `dev_build` binaries and `rel` next to `template_release`; the hotkeys and the on-screen indicator
   (`__NGX_SHOW_INDICATOR=1`) exist only in `dev`.
+- **Trap 2.71-a: `rayQueryEXT` is undeclared under `#version 450`.** glslang only declares the ray query types from
+  `#version 460`, whatever `#extension GL_EXT_ray_query : require` says, so a ray query compute shader starts
+  `#version 460`. The error ("'rayQueryEXT' : undeclared identifier") reads like a missing extension. spirv-reflect also
+  prints "OpTypeRayQueryKHR is not supported yet." for these shaders; it is harmless, the bindings reflect fine.
+- **Trap 2.71-b: judge shadows on a matte floor.** A glossy dark floor (roughness 0.1) shows a shadow only as a small
+  change in the specular term, so ray traced shadows looked missing for an hour while they were right. Use a rough floor
+  for shadow and global illumination A/B shots, and a glossy dark one only for reflections.
+- **Trap 2.71-c: frame cost on the shared 4080.** Other workers use the GPU: the same game frame measured 7 ms and 65 ms
+  inside one run, and a no-op change moved results by 3x. Take the minimum over several hundred frames per mode (the scratch
+  scene's `gpu_min`) and interleave the A and B runs; a mean tells you nothing. `GODOT_RT_SKIP=trace|denoise` leaves one
+  stage out and `GODOT_RT_DEBUG=1` prints the scene's size, for splitting a cost.
+- **Trap 2.71-e: the nearest hit can be 10x dearer than any hit.** `gl_RayFlagsTerminateOnFirstHitEXT` took a reflection
+  trace in the racing game from about 80 ms to about 12 ms at 1440p, with the same rays, because the scene held garbage
+  geometry (trap 2.71-f). Shadows and ambient occlusion already use it (they only ask "is something there"). Once the
+  geometry was right the difference was about 1 ms. If it comes back, measure a trace stage with `GODOT_RT_SKIP=denoise`
+  before touching anything else, vary one thing at a time (ray length, flags, which surfaces are in the scene), and check
+  the scene itself before blaming the flags.
+- **Trap 2.71-f: a surface's vertex buffer is not always float3.** A surface made with `ARRAY_FLAG_COMPRESS_ATTRIBUTES`
+  (most imported meshes) keeps positions as four unorm16 values inside the surface's AABB, 8 bytes a vertex, and the scene
+  shader multiplies them by the AABB size and adds its position. The first ray tracing scene copied 12 bytes a vertex and
+  built from nonsense: one wing in the racing game shadowed 68 percent of the screen (which read as "the lights lost their
+  specular and the grading changed"), and every nearest hit cost 10x. Primitive meshes are never compressed, so the scratch
+  scene could not show it; only a real project could. The structure is now built as `R16G16B16A16_UNORM` with the AABB in
+  the instance transform. To find a wrong occluder, write `rayQueryGetIntersectionInstanceCustomIndexEXT()` into a spare
+  channel of the noisy shadow texture, read it back and print the surface behind the most pixels (what found this);
+  `texture_get_data()` needs `TEXTURE_USAGE_CAN_COPY_FROM_BIT` on the texture.
+- **Trap 2.71-g: judge a render A/B from a held frame.** The racing game's autopilot runs in real time, so two runs are
+  never the same frame (a difference map of two shots at speed is just two different pictures). Hold the grid with the
+  capture harness's `--hold` (the countdown stops, the camera and ships stay put) and wait several seconds before the shot
+  so the history is full. `Engine.time_scale` near zero does not work: the frame rate falls to 1 fps. For noise, count
+  isolated bright pixels (a pixel more than 40 levels above all eight neighbours) over the orbit video's frames: 23 a frame
+  before the outlier clamp, 4 after, 1.6 for raster.
+- **Trap 2.71-h: the edge stopping filter keeps speckles.** The a trous filter weights a tap down by how far its colour is
+  from the centre's, so one very bright pixel (a ray that hit a lamp's bulb) ignores all its neighbours and stays as it
+  is, and the temporal pass then keeps feeding it. The fix is in the temporal pass: a reflection or global illumination
+  sample may be at most twice its brightest 3x3 neighbour (`DenoiseSettings::firefly`), and a reflected hit is capped at 16.
+- **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
+  every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
+  GDScript (`.gdb`), so an edit to its capture harness uses braces.
 
 ## 4. Archive: completed work
 

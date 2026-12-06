@@ -2070,6 +2070,22 @@ void RendererViewport::viewport_set_screen_space_aa(RID p_viewport, RSE::Viewpor
 	_configure_3d_render_buffers(viewport);
 }
 
+void RendererViewport::viewport_set_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature, RSE::ViewportRaytracingQuality p_quality) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	ERR_FAIL_INDEX(p_feature, RSE::VIEWPORT_RAYTRACING_FEATURE_MAX);
+	ERR_FAIL_INDEX(p_quality, RSE::VIEWPORT_RAYTRACING_QUALITY_MAX);
+	// Read by the renderer each frame; nothing to reconfigure.
+	viewport->raytracing_quality[p_feature] = p_quality;
+}
+
+RSE::ViewportRaytracingQuality RendererViewport::viewport_get_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature) const {
+	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, RSE::VIEWPORT_RAYTRACING_QUALITY_OFF);
+	ERR_FAIL_INDEX_V(p_feature, RSE::VIEWPORT_RAYTRACING_FEATURE_MAX, RSE::VIEWPORT_RAYTRACING_QUALITY_OFF);
+	return viewport->raytracing_quality[p_feature];
+}
+
 void RendererViewport::viewport_set_use_taa(RID p_viewport, bool p_use_taa) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);

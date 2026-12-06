@@ -107,7 +107,7 @@ async function render({ channels = 2, frames = RATE, buses = 1, setup }) {
 		}
 		pending.get(quantum).push(fn);
 	};
-	setup(driver, at);
+	await setup(driver, at);
 	const buffer = await ctx.startRendering();
 	const out = [];
 	for (let c = 0; c < channels; c++) {

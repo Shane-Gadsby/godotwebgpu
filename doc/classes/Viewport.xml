@@ -98,6 +98,13 @@
 				Returns the positional shadow atlas quadrant subdivision of the specified quadrant.
 			</description>
 		</method>
+		<method name="get_raytracing_quality" qualifiers="const">
+			<return type="int" enum="Viewport.RaytracingQuality" />
+			<param index="0" name="feature" type="int" enum="Viewport.RaytracingFeature" />
+			<description>
+			Returns the quality level of hardware ray tracing for [param feature]. See [method set_raytracing_quality].
+			</description>
+		</method>
 		<method name="get_render_info">
 			<return type="int" />
 			<param index="0" name="type" type="int" enum="Viewport.RenderInfoType" />
@@ -238,6 +245,12 @@
 				If [member handle_input_locally] is set to [code]false[/code], this method will try finding the first parent viewport that is set to handle input locally, and return its value for [method is_input_handled] instead.
 			</description>
 		</method>
+		<method name="is_raytracing_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+			Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries ([code]VK_KHR_ray_query[/code]) and the renderer is Forward+ on Vulkan. Use it to hide the ray tracing options of a graphics menu. When it returns [code]false[/code], [method set_raytracing_quality] is accepted and ignored, and every effect keeps using its raster path.
+			</description>
+		</method>
 		<method name="notify_mouse_entered">
 			<return type="void" />
 			<description>
@@ -320,6 +333,20 @@
 			<param index="1" name="subdiv" type="int" enum="Viewport.PositionalShadowAtlasQuadrantSubdiv" />
 			<description>
 				Sets the number of subdivisions to use in the specified quadrant. A higher number of subdivisions allows you to have more shadows in the scene at once, but reduces the quality of the shadows. A good practice is to have quadrants with a varying number of subdivisions and to have as few subdivisions as possible.
+			</description>
+		</method>
+		<method name="set_raytracing_quality">
+			<return type="void" />
+			<param index="0" name="feature" type="int" enum="Viewport.RaytracingFeature" />
+			<param index="1" name="quality" type="int" enum="Viewport.RaytracingQuality" />
+			<description>
+			Sets the quality of hardware ray tracing for [param feature] in this viewport. Each feature is its own switch and takes the place of a raster effect while it is on, so turning it off falls back to the raster one at once:
+			[b]Shadows[/b]: directional lights, and the nearest and brightest omni and spot lights, use ray traced shadows (soft with the light's size) in place of their shadow maps for opaque surfaces. Shadow maps still render, for volumetric fog, light shafts and transparent surfaces.
+			[b]Ambient occlusion[/b]: replaces ASSAO and GTAO. Needs [member Environment.ssao_enabled]; uses its radius, intensity and power.
+			[b]Reflections[/b]: replaces screen space reflections. Needs [member Environment.ssr_enabled]. Rays find the surface exactly, including ones SSR cannot (off the depth buffer's view); the colour comes from the previous frame, so a surface that is not on screen falls back to the reflection probe or sky.
+			[b]Global illumination[/b]: replaces screen space indirect lighting. Needs [member Environment.ssil_enabled]; uses its radius and intensity. It adds the light that on-screen surfaces bounce onto each other.
+			Quality levels are [constant RAYTRACING_QUALITY_OFF] (the raster effect runs), then [constant RAYTRACING_QUALITY_LOW] to [constant RAYTRACING_QUALITY_ULTRA] (more rays per pixel and a longer denoiser history). Low and medium trace ambient occlusion, reflections and global illumination for only a half or a quarter of the pixels each frame and let the denoiser carry the rest. For reflections and global illumination, low and medium take the first surface a ray finds, high and ultra the nearest one: that is exact, but several times slower in a scene with a lot of geometry, so the cost of those two levels depends heavily on the scene.
+			Only meshes with opaque, non-alpha-tested materials are in the ray traced scene (skinned and blend shape meshes, and meshes edited in place, are); MultiMesh and particles are not yet. Not available with multiview (XR). Check [method is_raytracing_supported] first.
 			</description>
 		</method>
 		<method name="update_mouse_cursor_state">
@@ -452,6 +479,18 @@
 		<member name="positional_shadow_atlas_size" type="int" setter="set_positional_shadow_atlas_size" getter="get_positional_shadow_atlas_size" default="2048">
 			The shadow atlas's resolution (used for omni and spot lights). The final value is rounded up to the nearest power of 2.
 			[b]Note:[/b] If this is set to [code]0[/code], no positional shadows will be visible at all. This can improve performance significantly on low-end systems by reducing both the CPU and GPU load (as fewer draw calls are needed to draw the scene without shadows).
+		</member>
+		<member name="raytracing_ambient_occlusion" type="int" setter="set_raytracing_quality" getter="get_raytracing_quality" enum="Viewport.RaytracingQuality" default="0">
+			Quality of ray traced ambient occlusion. See [method set_raytracing_quality].
+		</member>
+		<member name="raytracing_global_illumination" type="int" setter="set_raytracing_quality" getter="get_raytracing_quality" enum="Viewport.RaytracingQuality" default="0">
+			Quality of ray traced global illumination. See [method set_raytracing_quality].
+		</member>
+		<member name="raytracing_reflections" type="int" setter="set_raytracing_quality" getter="get_raytracing_quality" enum="Viewport.RaytracingQuality" default="0">
+			Quality of ray traced reflections. See [method set_raytracing_quality].
+		</member>
+		<member name="raytracing_shadows" type="int" setter="set_raytracing_quality" getter="get_raytracing_quality" enum="Viewport.RaytracingQuality" default="0">
+			Quality of ray traced shadows. See [method set_raytracing_quality].
 		</member>
 		<member name="scaling_3d_dynamic" type="bool" setter="set_scaling_3d_dynamic" getter="is_scaling_3d_dynamic" default="false">
 			If [code]true[/code], the 3D resolution scale is chosen at run time to hold [member scaling_3d_dynamic_target_fps]: lowered when the GPU cannot keep up, raised again when it has room, between [member scaling_3d_dynamic_min_scale] and [member scaling_3d_dynamic_max_scale], with the [member scaling_3d_mode] in use (FSR 2 keeps its history across changes). [member scaling_3d_scale] is the starting scale and is never changed by the controller; read the scale in use with [method get_scaling_3d_effective_scale] and follow it with [signal scaling_3d_effective_scale_changed].
@@ -746,6 +785,39 @@
 		</constant>
 		<constant name="SCREEN_SPACE_AA_MAX" value="3" enum="ScreenSpaceAA">
 			Represents the size of the [enum ScreenSpaceAA] enum.
+		</constant>
+		<constant name="RAYTRACING_SHADOWS" value="0" enum="RaytracingFeature">
+			Ray traced shadows.
+		</constant>
+		<constant name="RAYTRACING_AMBIENT_OCCLUSION" value="1" enum="RaytracingFeature">
+			Ray traced ambient occlusion, in place of SSAO.
+		</constant>
+		<constant name="RAYTRACING_REFLECTIONS" value="2" enum="RaytracingFeature">
+			Ray traced reflections, in place of SSR.
+		</constant>
+		<constant name="RAYTRACING_GLOBAL_ILLUMINATION" value="3" enum="RaytracingFeature">
+			Ray traced global illumination, in place of SSIL.
+		</constant>
+		<constant name="RAYTRACING_FEATURE_MAX" value="4" enum="RaytracingFeature">
+			Represents the size of the [enum RaytracingFeature] enum.
+		</constant>
+		<constant name="RAYTRACING_QUALITY_OFF" value="0" enum="RaytracingQuality">
+			The feature is off: the raster effect runs.
+		</constant>
+		<constant name="RAYTRACING_QUALITY_LOW" value="1" enum="RaytracingQuality">
+			One ray per pixel and frame, a short denoiser history.
+		</constant>
+		<constant name="RAYTRACING_QUALITY_MEDIUM" value="2" enum="RaytracingQuality">
+			A bit more filtering than low.
+		</constant>
+		<constant name="RAYTRACING_QUALITY_HIGH" value="3" enum="RaytracingQuality">
+			Two to four rays per pixel and frame, depending on the feature.
+		</constant>
+		<constant name="RAYTRACING_QUALITY_ULTRA" value="4" enum="RaytracingQuality">
+			Four to eight rays per pixel and frame, depending on the feature, and the longest history.
+		</constant>
+		<constant name="RAYTRACING_QUALITY_MAX" value="5" enum="RaytracingQuality">
+			Represents the size of the [enum RaytracingQuality] enum.
 		</constant>
 		<constant name="RENDER_INFO_OBJECTS_IN_FRAME" value="0" enum="RenderInfo">
 			Amount of objects in frame.
