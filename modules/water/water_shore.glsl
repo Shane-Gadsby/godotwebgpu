@@ -148,7 +148,7 @@ float sea_height(vec2 xz) {
 
 // 1 where the sea's own waves keep their size, falling to fft_floor where the ground meets the water.
 float sea_weight(float depth) {
-	return mix(params.fft_floor, 1.0, smoothstep(0.3, 5.0, depth));
+	return mix(params.fft_floor, 1.0, smoothstep(0.2, 2.5, depth));
 }
 
 void main() {

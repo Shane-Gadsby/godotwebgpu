@@ -97,7 +97,7 @@ vec2 cascade_offset(int c) {
 
 // 1 where the sea's own waves keep their size, less in the shallows where the shore waves take over (water_shore.glsl).
 float sea_weight(float depth) {
-	return mix(0.15, 1.0, smoothstep(0.3, 5.0, depth));
+	return mix(0.15, 1.0, smoothstep(0.2, 2.5, depth));
 }
 
 void vertex() {
