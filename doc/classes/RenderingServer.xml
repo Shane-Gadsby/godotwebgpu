@@ -6560,7 +6560,7 @@
 			Cull against the view frustum only.
 		</constant>
 		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION" value="1" enum="ViewportGPUDrivenQuality">
-			Also cull what was hidden behind other geometry in the previous frame's depth.
+			Also cull what is hidden behind other geometry, in two phases around the depth pre-pass so that nothing appears late.
 		</constant>
 		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING" value="2" enum="ViewportGPUDrivenQuality">
 			Also cull instances that would cover less than about three quarters of a pixel.

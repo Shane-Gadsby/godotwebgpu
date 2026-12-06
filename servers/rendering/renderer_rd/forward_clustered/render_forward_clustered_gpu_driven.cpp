@@ -41,6 +41,22 @@
 
 using namespace RendererSceneRenderImplementation;
 
+RenderForwardClustered::GeometryInstanceSurfaceDataCache::~GeometryInstanceSurfaceDataCache() {
+	if (gpu_driven_id != UINT32_MAX) {
+		RenderForwardClustered *renderer = RenderForwardClustered::get_singleton();
+		if (renderer != nullptr && renderer->gpu_driven != nullptr) {
+			renderer->gpu_driven->release_id(gpu_driven_id);
+		}
+	}
+}
+
+uint32_t RenderForwardClustered::_gpu_driven_id(GeometryInstanceSurfaceDataCache *p_surface) {
+	if (p_surface->gpu_driven_id == UINT32_MAX) {
+		p_surface->gpu_driven_id = gpu_driven->acquire_id();
+	}
+	return p_surface->gpu_driven_id;
+}
+
 bool RenderForwardClustered::_gpu_driven_active(bool p_is_reflection_probe, bool p_is_multiview) const {
 	// The index of an instance rides in the push constant (gl_InstanceIndex adds the command's firstInstance to it);
 	// the firstInstance path of the web drivers has no room for the second part. A probe renders from other places than
@@ -109,9 +125,11 @@ void RenderForwardClustered::_gpu_driven_fill_multimesh(const GeometryInstanceSu
 	r_draw.index_count = mesh_storage->mesh_surface_get_index_count_at_lod(p_surface->surface, p_lod);
 }
 
-void RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::GpuDrivenRD::Context p_context, RendererRD::GpuDrivenRD::Result &r_result, bool p_use_occlusion) {
+bool RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::GpuDrivenRD::Context p_context, RendererRD::GpuDrivenRD::Result &r_result, bool p_use_occlusion, bool p_two_phase, bool p_this_frame_depth) {
 	GPU_DRIVEN_STAGE(STAGE_GPU_DRIVEN_CULL);
 	r_result.draws.clear();
+	r_result.draws_2.clear();
+	r_result.draws_all.clear();
 	r_result.draw_for_element.clear();
 
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
@@ -120,7 +138,10 @@ void RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data,
 	LocalVector<RendererRD::GpuDrivenRD::Run> runs;
 	LocalVector<RendererRD::GpuDrivenRD::MultiMeshDraw> multimeshes;
 	const LocalVector<AABB> &bounds = gpu_driven_bounds[p_list];
-	ERR_FAIL_COND(bounds.size() < list.elements.size());
+	ERR_FAIL_COND_V(bounds.size() < list.elements.size(), false);
+	if (p_two_phase) {
+		gpu_driven_ids.resize(list.elements.size());
+	}
 
 	for (uint32_t i = 0; i < list.elements.size();) {
 		const GeometryInstanceSurfaceDataCache *surf = list.elements[i];
@@ -132,6 +153,9 @@ void RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data,
 			if (_gpu_driven_multimesh_candidate(surf)) {
 				RendererRD::GpuDrivenRD::MultiMeshDraw draw;
 				_gpu_driven_fill_multimesh(surf, lod, i, 0, draw);
+				if (p_two_phase) {
+					draw.id = _gpu_driven_id(list.elements[i]);
+				}
 				if (draw.index_count > 0) {
 					multimeshes.push_back(draw);
 				}
@@ -144,13 +168,18 @@ void RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data,
 					run.view_index = 0;
 					run.item_count = repeat;
 					runs.push_back(run);
+					if (p_two_phase) {
+						for (uint32_t k = 0; k < repeat; k++) {
+							gpu_driven_ids[i + k] = _gpu_driven_id(list.elements[i + k]);
+						}
+					}
 				}
 			}
 		}
 		i += repeat;
 	}
 	if (runs.is_empty() && multimeshes.is_empty()) {
-		return;
+		return false;
 	}
 
 	const Projection &projection = p_render_data->scene_data->cam_projection;
@@ -159,7 +188,7 @@ void RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data,
 	views.resize(1);
 	RendererRD::GpuDrivenRD::View &view = views[0];
 	Vector<Plane> planes = projection.get_projection_planes(transform);
-	ERR_FAIL_COND(planes.size() != 6);
+	ERR_FAIL_COND_V(planes.size() != 6, false);
 	for (int i = 0; i < 6; i++) {
 		view.planes[i] = planes[i];
 	}
@@ -175,8 +204,24 @@ void RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data,
 	Projection depth_correction;
 	depth_correction.set_depth_correction(true);
 	const Projection view_projection = (depth_correction * projection) * Projection(transform.affine_inverse());
-	gpu_driven->cull(p_context, views, runs, bounds.ptr(), multimeshes, list.elements.size(), scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, p_render_buffers, view_projection, r_result);
+	bool two_phase = false;
+	if (p_two_phase) {
+		two_phase = gpu_driven->cull_begin(p_context, views, runs, bounds.ptr(), gpu_driven_ids.ptr(), multimeshes, list.elements.size(), scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, p_render_buffers, view_projection, r_result);
+	}
+	if (!two_phase) {
+		gpu_driven->cull(p_context, p_this_frame_depth ? RendererRD::GpuDrivenRD::DEPTH_THIS_FRAME : RendererRD::GpuDrivenRD::DEPTH_LAST_FRAME, views, runs, bounds.ptr(), multimeshes, list.elements.size(), scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, p_render_buffers, view_projection, r_result);
+	}
 	RENDER_TIMESTAMP("GPU Driven Cull Done");
+	RD::get_singleton()->draw_command_end_label();
+	return two_phase;
+}
+
+void RenderForwardClustered::_gpu_driven_cull_finish(const Ref<RenderSceneBuffersRD> &p_render_buffers) {
+	GPU_DRIVEN_STAGE(STAGE_GPU_DRIVEN_CULL);
+	RD::get_singleton()->draw_command_begin_label("GPU Driven Cull, Second Phase");
+	RENDER_TIMESTAMP("GPU Driven Cull Second Phase");
+	gpu_driven->cull_finish(RendererRD::GpuDrivenRD::CONTEXT_CAMERA, p_render_buffers);
+	RENDER_TIMESTAMP("GPU Driven Cull Second Phase Done");
 	RD::get_singleton()->draw_command_end_label();
 }
 
@@ -232,7 +277,7 @@ void RenderForwardClustered::_gpu_driven_shadow_cull() {
 	RD::get_singleton()->draw_command_begin_label("GPU Driven Shadow Cull");
 	RENDER_TIMESTAMP("GPU Driven Shadow Cull");
 	LocalVector<RendererRD::GpuDrivenRD::Run> runs;
-	gpu_driven->cull(RendererRD::GpuDrivenRD::CONTEXT_SHADOW, gpu_driven_shadow_views, runs, nullptr, gpu_driven_shadow_multimeshes, render_list[RENDER_LIST_SECONDARY].elements.size(), scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, Ref<RenderSceneBuffersRD>(), Projection(), gpu_driven_shadow_result);
+	gpu_driven->cull(RendererRD::GpuDrivenRD::CONTEXT_SHADOW, RendererRD::GpuDrivenRD::DEPTH_LAST_FRAME, gpu_driven_shadow_views, runs, nullptr, gpu_driven_shadow_multimeshes, render_list[RENDER_LIST_SECONDARY].elements.size(), scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, Ref<RenderSceneBuffersRD>(), Projection(), gpu_driven_shadow_result);
 	RENDER_TIMESTAMP("GPU Driven Shadow Cull Done");
 	RD::get_singleton()->draw_command_end_label();
 }
