@@ -1275,7 +1275,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				// makes -3.01 dB one too, so this is Q = 1/sqrt(2) in every browser.
 				occlusionFilter = ctx.createBiquadFilter();
 				occlusionFilter.type = 'lowpass';
-				occlusionFilter.Q.value = -3.0102999566398120;
+				occlusionFilter.Q.value = -3.010299956639812;
 				occlusionFilter.frequency.value = targetCutoff;
 				occlusionGain = ctx.createGain();
 				occlusionGain.gain.value = targetGain;

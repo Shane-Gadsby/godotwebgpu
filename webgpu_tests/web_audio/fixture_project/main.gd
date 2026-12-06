@@ -540,6 +540,34 @@ func _occlusion() -> void:
 	var stats := AudioServer.get_occlusion_stats()
 	_check("occlusion_stats_count_rays", stats["rays"] > 0 and stats["sources"] > 0)
 
+	# What the tracer costs with 32 more sounds behind the wall, at each quality (reported, not checked: it depends on
+	# the machine). On the web it runs on the main thread of a threadless export.
+	var crowd := []
+	for i in 32:
+		var extra := AudioStreamPlayer3D.new()
+		extra.stream = player.stream
+		add_child(extra)
+		extra.position = Vector3(-8 + i * 0.5, 0, -8 - (i % 4))
+		extra.play()
+		crowd.push_back(extra)
+	for quality in [AudioServer.OCCLUSION_QUALITY_LOW, AudioServer.OCCLUSION_QUALITY_MEDIUM, AudioServer.OCCLUSION_QUALITY_HIGH]:
+		AudioServer.occlusion_quality = quality
+		await _physics_frames(30)
+		var usec := 0
+		var rays := 0
+		for i in 60:
+			await get_tree().physics_frame
+			var frame_stats := AudioServer.get_occlusion_stats()
+			usec += frame_stats["usec"]
+			rays += frame_stats["rays"]
+		_log("occlusion_cost_33_sources_quality_%d_usec_a_frame" % quality, snappedf(usec / 60.0, 0.1))
+		_log("occlusion_cost_33_sources_quality_%d_rays_a_frame" % quality, snappedf(rays / 60.0, 0.1))
+	_check("occlusion_crowd_muffled", crowd[0].get_occlusion_gain() < 0.5)
+	for extra in crowd:
+		extra.queue_free()
+	AudioServer.occlusion_quality = AudioServer.OCCLUSION_QUALITY_HIGH
+	await _physics_frames(5)
+
 	# A material on the physics layer the wall is on.
 	var glass := AcousticMaterial.new()
 	glass.transmission = 0.8

@@ -3058,14 +3058,69 @@ sounds great: look `hrtf-look-1`). The design is `webgpu_site/SPATIAL_AUDIO_DESI
 - **Hand-off clips.** `webgpu_tests/web_audio/hrtf_clips/make_native.sh` (native, Dummy driver capture of the Master
   bus) and `hrtf_clips.mjs` (web, offline render) make the listening clips.
 
-Decided by the user on 2026-12-06 (board answer `acoustic-material-per-collider`) for step 4: a collider's acoustic
-material comes from a **per physics layer table, plus an optional node that overrides it for one collider**. Step 4 is
-not built yet.
+**Step 4, dynamic occlusion, done 2026-12-07** (board task 98; look `occlusion-look-1` waits for the user's ears). The
+design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the material model on 2026-12-06 (board answer
+`acoustic-material-per-collider`): a per physics layer table, plus an optional node that overrides it for one collider.
 
-Next: step 4, dynamic occlusion (the C++ tracer and the gain and low-pass on both sides). Follow-ups: Box3D rays cost
-1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists; a SOFA import for a project's own HRIR
+- **API.** `AudioServer.occlusion_enabled`, `occlusion_quality` (`OCCLUSION_QUALITY_LOW/MEDIUM/HIGH`),
+  `is_occlusion_supported()`, `is_occlusion_active()`, `occlusion_default_material`,
+  `set_occlusion_layer_material(layer_number, material)` / `get_occlusion_layer_material(layer_number)`,
+  `get_occlusion_stats()` (sources, rays and microseconds of the last update); project settings
+  `audio/general/3d_occlusion` (default off), `audio/general/3d_occlusion_quality` (Medium),
+  `audio/acoustics/default_material`, `audio/acoustics/layer_materials/layer_1` to `layer_32` (paths to
+  `AcousticMaterial` resources), `audio/acoustics/collision_mask` (default every layer); `AcousticMaterial`
+  (`transmission`, `cutoff_frequency`), `AcousticSurface3D` (`material`, a child of a `CollisionObject3D`),
+  `AudioStreamPlayer3D.use_occlusion` (default on, an opt-out per node), `get_occlusion_gain()`,
+  `get_occlusion_cutoff_frequency()`. All documented in `doc/classes`.
+- **Code.** `servers/audio/audio_occlusion.{h,cpp}` (rounding, ray combining, smoothing, `AudioOcclusionFilter`),
+  `servers/audio/acoustic_material.{h,cpp}`, `scene/3d/audio_occlusion_tracer.{h,cpp}`,
+  `scene/3d/acoustic_surface_3d.{h,cpp}`, the hooks in `AudioServer` and `AudioStreamPlayer3D`, and on the web
+  `AudioDriverWeb::set_sample_playback_occlusion()` and `setOcclusion()` in `library_godot_audio.js`. Not a module (the
+  design proposed `modules/acoustics`): the tracer talks to the player nodes both ways, so it sits beside them.
+- **Evidence.** `[AudioOcclusion]` unit tests (8 cases; `--test --test-case="*AudioOcclusion*"`). A scratch project
+  with a wall, two walls, a half-covered source, a closed trimesh, the layer table, `AcousticSurface3D`, the mask, a
+  listener inside a volume and 33 sources, run under Box3D, Jolt and GodotPhysics3D: every check passes on all three
+  (two walls of 0.3 give 0.094, a closed trimesh counts once, the layer glass 0.8 and 6000 Hz and the vault 0.05 and
+  300 Hz come out as set to within a quantisation step). The web driver against the native filter,
+  `webgpu_tests/web_audio/run_tests.mjs --filter occlusion` (5 cases): 7e-5 over a run whose targets change every few
+  blocks, 3e-8 where it had settled, a pure gain change identical to the formula, and controls that fail (cutoff x1.3
+  0.155, gain x0.8 0.084, no occlusion 0.786). The fixture's `_occlusion()` (wall, quality levels, layer table,
+  override node, opt-out, wall removed, switched off) passes natively and in a web export (`run_e2e.mjs --only nothreads`, release template of this tree, headed Chrome on Xvfb): the gain and cutoff the tracer measured are the same numbers on both (0.3 and 1512 Hz for the default wall, 0.8 for the layer glass), and the export made 33 low-pass nodes, so the Sample driver really used them. The threaded export was not built or run.
+- **Cost** (the dev build, -O0, on a machine at load 20 or more, so upper bounds; `AudioServer.get_occlusion_stats()`
+  over 120 physics frames, 33 sources behind one wall): Box3D Low 8 rays, 58 us a frame; Medium 83 rays, 84 us; High 297
+  rays, 152 us. Jolt 133, 654 and 969 us (spikes to 5 ms are the pool waking on a busy machine); GodotPhysics3D
+  (main thread only) 99, 290 and 767 us. The filter itself: 12.7 us a block settled, 27 us a block while its cutoff
+  moves every block (dev build; 0.12% and 0.25% of a core a voice). In the web export (nothreads release template, so everything on the main thread): 42, 68 and 145 us a frame for the same 33 sources (8, 83 and 297 rays, about 0.5 us a ray), so occlusion at High for 33 sources is under a hundredth of a 60 fps frame; the native e2e run of the same fixture gave 52, 143 and 209 us in the dev build. The web filter's cost is on the audio thread, not measured.
+- **Choices worth knowing.** The tracer runs on `SceneTree.physics_frame`, which is between the step and the nodes'
+  physics processing; each ray goes through up to 3, 4 or 6 colliders (by quality) and a hit that leaves a collider the
+  ray just entered is free, so a closed volume counts once; the nearest body above the source and above the listener
+  are left out and rays ignore a start inside a shape, so a camera in a capsule hears the world; the filter's
+  parameters settle with a time constant of a quarter of a mix block per sample on both sides, which is what
+  `setTargetAtTime()` does, so a transition matches as well as a steady state does.
+- **Not done.** No diffraction (a source behind a corner is as muffled as one behind a wall, except through the
+  jitter rays); no per-frequency-band absorption (one cutoff, not a curve); no occlusion of the `AudioStreamPlayer2D`;
+  Firefox and Safari not run (the filter's Q is chosen so the spec formula and Chrome's agree, but only Chrome ran).
+
+Next: step 5, path-traced reverb. Follow-ups: Box3D rays cost
+1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists (the first numbers above are the C++
+tracer's, and show no cliff at 8 threads on Box3D, where GDScript's calls were the contention); a SOFA import for a project's own HRIR
 set (`AudioHRTFSet::create_from_grid()` is the hook; the web side takes whatever table C++ gives it); HRTF for the
 reverb send and for surround speakers is not done; a threaded export has not been run through `run_e2e.mjs`.
+
+**Occlusion traps (2.69-g to 2.69-i; the coordinator renumbers):**
+
+- **2.69-g. `BiquadFilterNode` changes its coefficients every sample while a parameter automates, so a native copy must
+  too.** The first native filter recomputed them every 16 frames and differed from Chrome by 3% of every transition
+  (the steady state matched to 1e-8, which hid it). A parameter-by-parameter experiment (gain alone matched the formula
+  exactly; then the cutoff against a double precision biquad with coefficients per sample, per 8, 16, 32, 64 and 128
+  frames, at the start, middle and end of each step) found the per-sample one at 1.6e-7 and every coarser one worse.
+- **2.69-h. A lowpass `BiquadFilterNode`'s Q is in dB and the browsers do not all read it alike.** In Chrome (checked
+  with `getFrequencyResponse()`) Q = 0 gives a 1.0 gain at the cutoff, so a Butterworth needs -3.0103 dB, which is also
+  what the spec's formula asks for. Do not try Q = 0 as a Butterworth.
+- **2.69-i. A ray that goes through several colliders must not exclude the ones it has hit.** Excluding a hit
+  collider's RID is the obvious way to find the next one, and it counts a level modelled as one trimesh as one wall
+  however many the ray crosses. Move the origin past the hit instead, and treat a hit on the back of the collider the
+  ray just entered (`normal . direction > 0`, same RID) as the way out, which costs nothing.
 
 **HRTF traps (2.69-a to 2.69-e; the coordinator renumbers):**
 

@@ -17,7 +17,7 @@ if (!nativeDir || !outDir) {
 	process.exit(2);
 }
 mkdirSync(outDir, { recursive: true });
-const trace = JSON.parse(readFileSync(join(nativeDir, 'native_wall_on.json'), 'utf8')).trace;
+const trace = JSON.parse(readFileSync(join(nativeDir, 'native_wall_on.json'), 'utf8')).trace.filter((entry) => entry[0] < 8.25);
 const chromeIndex = process.argv.indexOf('--chrome');
 const { browser, page } = await openPage(chromeIndex >= 0 ? process.argv[chromeIndex + 1] : undefined);
 

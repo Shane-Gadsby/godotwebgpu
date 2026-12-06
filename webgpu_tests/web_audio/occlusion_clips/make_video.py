@@ -7,6 +7,7 @@ walking past it, with the occlusion the engine measured at that moment, and the 
 trace.json is what occlusion_clips/clip.gd writes (make_native.sh); label is the title ("Native, occlusion on"). Needs
 ffmpeg and Pillow. For the "off" clips pass the "on" trace with --off: the picture shows no measurement.
 """
+
 import json
 import subprocess
 import sys
@@ -41,8 +42,32 @@ def main():
     seconds = trace[-1][0]
     small, big = font(18), font(26)
     ffmpeg = subprocess.Popen(
-        ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
-         "-i", "-", "-i", clip, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", out],
+        [
+            "ffmpeg",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{W}x{H}",
+            "-r",
+            str(FPS),
+            "-i",
+            "-",
+            "-i",
+            clip,
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            out,
+        ],
         stdin=subprocess.PIPE,
     )
     frames = int(seconds * FPS)

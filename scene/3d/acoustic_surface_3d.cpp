@@ -33,7 +33,9 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/audio_occlusion_tracer.h"
+#ifndef PHYSICS_3D_DISABLED
 #include "scene/3d/physics/collision_object_3d.h"
+#endif // PHYSICS_3D_DISABLED
 #include "servers/audio/acoustic_material.h"
 
 void AcousticSurface3D::_register() {
