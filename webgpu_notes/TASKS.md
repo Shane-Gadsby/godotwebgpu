@@ -3318,6 +3318,19 @@ editor build (`warnings=extra werror=yes`, clean) on 2026-12-06.
   the pyramid off, so an A/B loop over `1 ""` ran two identical arms.
 
 
+### 2.73 AAA gap list for native Vulkan Forward+ `OPEN` *(agreed with the user 2026-12-06; board tasks 109-122, tag `aaa`)*
+
+What a visually spectacular racer that runs well still needs from the engine, in the agreed order (the board tasks
+hold the briefs). The racing game (`ar-wing-racing`, 100-250 m/s) is the proving ground. Each item starts by confirming
+the gap in the 4.8 tree and checking upstream, then gets its own §2 section with the design.
+
+1. Hitch-free world streaming: sections and texture mips (109). 2. Shader and pipeline stutter: the baker removes the
+GLSL compile, not the driver's pipeline compile; 4.4's ubershaders may already hide that, so measure first (110).
+3. GPU-driven culling and indirect draws for all meshes (111). 4. Physically based atmosphere with aerial perspective
+(112). 5. Ocean and water (113). 6. A deeper GPU VFX system (114). 7. Low latency and frame pacing, NVIDIA Reflex (115).
+8. Volumetric clouds (116). 9. Terrain and foliage at scale (117). 10. Async compute (118). 11. FSR 3 and XeSS (119).
+12. Weather and wet surfaces (120). 13. Long-distance shadows (121). 14. HDR output on Linux (122).
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
