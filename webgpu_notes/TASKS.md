@@ -4102,7 +4102,7 @@ plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
 
-### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `IN PROGRESS` *(AAA list item 6, board task 114, tag `aaa`)*
+### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 6, board task 114, tag `aaa`)*
 
 Boost exhaust, sparks on scrapes, water spray and crowds of effects around a craft doing 100 to 250 m/s. Native Vulkan
 Forward+ only; the web build keeps compiling and never sees the lights (the new compute shader is a plain RD shader
@@ -4158,14 +4158,100 @@ that the WebGPU driver would only meet if the Forward+ renderer asked for it, an
 3. **Smooth trails.** The ribbon kinks where the path bends, because history points are one step (8 m at 250 m/s and
    30 fps) apart and blended linearly. A Catmull-Rom blend in the vertex shader fixes the kink for free in simulation
    cost; raising `fixed_fps` is the existing and 4x costlier workaround. Cost: a vertex shader change in the Forward+
-   scene shader (shared with other workers' edits). **Build if the first two land clean.**
-4. **Sub-emitter at scale.** Already GPU-driven; the cost is the child's pool and one atomic per event. Measure before
-   changing anything (below). **Measure only.**
+   scene shader (shared with other workers' edits). **Not built in phase 1, see "Left".**
+4. **Sub-emitter at scale.** Already GPU-driven; the cost is the child's pool and one atomic per event. Measured, and
+   the draw of the live children is the cost, not the events (below). **Left as it is.**
 5. **Swept collision for fast particles.** Sparks bouncing off a track that a craft's own speed carries them through.
    Worth it, moderate cost (a ray test against the SDF/heightfield per step), touches the shared collision loop. Later.
 6. **A second sub-emitter per parent, event streams, simulation stages.** Value is real for crowds of effects but each
    is a redesign of the emission buffer. Later.
 7. **Graph authoring.** Out of scope, as agreed.
+
+**Built 2026-12-07 (phase 1): the two top gaps.**
+
+*Particle lights.* `GPUParticles3D.particle_lights_enabled` makes some of an emitter's particles light the scene.
+`ParticleLightsRD` (`servers/rendering/renderer_rd/particle_lights_rd.{h,cpp}`, `shaders/particle_lights.glsl`) runs once
+a frame, after `LightStorage::update_light_buffers()` and before `ClusterBuilderRD::bake_cluster()`:
+
+- `ParticlesStorage::get_light_emitters()` lists the emitters with lights on that were stepped this or last frame
+  (an emitter nothing draws keeps a stale buffer), inside the quality's distance limit, nearest the camera first.
+- Each gets a slice of the quality's per-frame cap (`particle_lights_get_max_lights()`: 16, 48, 96, 192).
+  `ClusterBuilderRD::reserve_gpu_omni_lights()` takes the next omni light indices and the end of the element list for
+  them, so the cluster's lights stay in one list and the forward shaders need no change at all.
+- One compute thread a light. The emitter's particles are split into that many windows; the thread scans its window
+  (at most 192 particles, strided beyond that), takes the live particle with the largest alpha and writes the light's
+  `LightData` into the omni light buffer and the cluster builder's `RenderElementData` into its element buffer.
+  Colour is the emitter's colour times the particle's, energy is the emitter's times the particle's alpha, so a colour
+  ramp that fades a spark fades its light. A window with nothing alive writes an empty slot (zero energy, zero-sized
+  element, so rasterising it marks no cluster).
+- The CPU never learns how many particles are alive; no readback, no sync. `bake_cluster()` uploads only the CPU's
+  elements (`render_element_count - gpu_element_count`) and still draws all of them.
+- No shadows, no volumetric fog, no GI contribution (they are not in the fog or SDFGI light lists). They count against
+  `rendering/limits/cluster_builder/max_clustered_elements` like any light.
+- Native Forward+ only: `ParticleLightsRD::device_supported()` is the same test as the atmosphere's
+  (`SUPPORTS_TEXTURE_ARRAY_BINDINGS`, which WebGPU does not report), `RenderForwardClustered` creates it only there, and
+  the shader group carries `ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS` (`1 << 13`), left unmet by the shader baker
+  for a web target (`shader_baker_export_plugin.cpp`). Forward Mobile and Compatibility ignore the properties.
+
+*Motion-interpolated emission.* `GPUParticles3D.interpolate_emission`. `ParticlesStorage::_particles_process()` keeps the
+emitter's origin from the last step and passes the velocity over the step in `FrameParams::emission_motion`
+(`FLAG_INTERPOLATE_EMISSION` in the new `flags`); after the process material's `start()` code, `particles.glsl` moves a
+particle born part way through the step back along that path by `local_delta`, the time since its birth. It only applies
+with fractional delta, in world coordinates, not in a trail replay, and a move of more than 256 m in one step counts as
+a teleport. The shader change is plain GLSL, so the web template still converts it (checked through `wgsl_convert_cli`);
+the flag is never set there.
+
+**API (names as the game should call them).**
+
+- `GPUParticles3D`: `particle_lights_enabled` (bool, default false), `particle_lights_count` (1 to 256, default 8),
+  `particle_lights_range` (m, default 3), `particle_lights_energy` (default 4), `particle_lights_color` (default white);
+  `interpolate_emission` (bool, default false). Each has the usual `set_`/`get_`/`is_` pair.
+- `RenderingServer.is_particle_lights_supported()`, `particle_lights_set_quality(quality)`,
+  `particle_lights_get_quality()`, enum `RenderingServer.ParticleLightsQuality`
+  (`PARTICLE_LIGHTS_QUALITY_OFF`, `_LOW`, `_MEDIUM`, `_HIGH`, `_ULTRA`); low-level
+  `particles_set_lights(particles, count, range, energy, color)` and `particles_set_emission_interpolation(particles, enabled)`.
+- Project setting `rendering/lights_and_shadows/particle_lights/quality` (default 3, High).
+- Off, or unsupported, is exactly the old behaviour: no pass runs, no element is reserved.
+
+**Evidence (RTX 4080 SUPER, driver 620.73, native Vulkan Forward+, other sessions on the GPU).** Scratch project
+`vfx_test` (a craft at 60 m/s, a 4,000 m track, 2,000-particle spark emitter whose lights cover the floor near the camera,
+which is the dense worst case), `--gpu-profile`, 450 frames, the viewport's measured GPU time, 10th percentile of the
+frames of a run, best of 3 runs, arms interleaved so a clock change hits all of them:
+
+| 2560x1440, range 6 m | whole frame GPU | pass `Particle Lights` | cluster render + pack | opaque pass |
+|---|---|---|---|---|
+| lights off | 0.339 ms | none | none | 0.096 ms |
+| 16 lights | 0.472 ms | 0.021 ms | 0.010 ms | 0.182 ms |
+| 48 lights | 0.574 ms | 0.011 ms | 0.017 ms | 0.269 ms |
+| 96 lights | 0.689 ms | below 0.01 ms | 0.043 ms | 0.469 ms |
+
+So the lights themselves cost about 0.01 to 0.02 ms and the rest is the opaque pass shading pixels they cover, about
+3.5 microseconds a light at 1440p here. Range, not count, is what a game should budget: keep spark lights to a few
+metres. Trap for anyone repeating it: at a few hundred microseconds a frame the GPU's clocks decide the answer (the
+same arm read 0.14 to 0.40 ms in successive runs at 720p); use a high resolution and interleave.
+
+*Interpolated emission, measured the same way* (2560x1440, `emission` arm, 200 m/s, stepped at 30 Hz): off 0.249 ms a
+frame, on 0.245 ms, the simulation pass 0.036 against 0.040 ms, so no measurable cost. The still pair is the proof it
+works: with it off the trail is six clumps with 6.7 m gaps (200 m/s over one 30 Hz step), with it on one even line
+(`look-interpolated-emission` on the board, stills and 4 s clips).
+
+*Sub-emitters at scale, measured, nothing changed.* A 2,000-particle parent that bursts 8 or 32 children when each
+particle dies, into a child pool of 100,000 or 1,000,000 (a 64-triangle sphere each): the update pass is 0.85 ms and
+0.74 ms (it only runs the live particles), the draw is what costs: 2.3 ms and 12.9 ms in the transparent pass, 0.34 ms
+with no children. So the GPU-side event path is not the limit; the pool's size and what each particle draws are.
+A game wanting thousands of sub-sparks should draw them as quads or tiny billboards, not meshes.
+
+**Left, and why.**
+
+- *Smooth trails* (rank 3). The ribbon blend is linear between history points; a Catmull-Rom blend in the vertex
+  shader would round corners for free, but it means a per-instance flag in `scene_forward_clustered.glsl` and the
+  ribbon's bind-pose maths, in a file the other AAA workers are editing this week. At 250 m/s and 30 Hz the points are
+  8 m apart and a track's corners are gentle, so interpolated emission, which this phase did, removes the visible
+  artefact first. Next if a ribbon still looks polygonal on a real corner.
+- *Swept collision* (rank 5) and a second sub-emitter per parent (rank 6): not started.
+- Particle lights have no shadows and no fog scatter; a spark light inside volumetric fog will not scatter.
+- The shader bake key reference (`webgpu_tests/bake_key/reference.txt`) needs a refresh on the merged tree: this branch
+  changes `shader_rd.h`, which is a toolchain input, and the check needs a release editor plus a web template.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -5169,6 +5255,19 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   through a directional light is none of those. The atmosphere bumps a revision counter when the sky-view LUT moves 0.6 degrees
   or the camera 50 m of altitude, and `SkyRD::setup_sky()` compares it, so ambient light and reflections follow the time of
   day without the radiance map being redrawn every frame.
+- **Trap 2.78-a: a GPU timing a few hundred microseconds long is the GPU's clock, not your feature.** The same
+  720p scene read 0.14, 0.35 and 0.40 ms in three runs of the same arm, because the 4080 sits at idle clocks when a frame
+  is that short, and "16 lights" once measured cheaper than "no lights". Render at 2560x1440 so the frame is long enough
+  to hold the clocks up, run the arms interleaved (off, 16, 48, 96, off, ...) rather than one arm after another, take the
+  10th percentile of each run and the best of three. `--gpu-profile` prints only passes above 0.01 ms and only the last
+  second, so a pass that is missing from the table is under that, not absent. A pass that wraps no other stamp has to be
+  a single `RENDER_TIMESTAMP("Name")` (the profile skips names that start with `>` or `<`): the interval runs to the
+  next stamp.
+- **Trap 2.78-b: GPU-written clustered lights must come last in the cluster's lists.** `ClusterBuilderRD` numbers a
+  light's omni index as it adds the light, `bake_cluster()` uploads the CPU elements as one block from the start of the
+  list, and a decal or probe added after a reserved GPU range would be written over it. Reserve after every
+  `add_light()`/`add_box()` of the frame and before the bake, and never write the omni light buffer past the CPU's
+  `omni_light_count` before `update_light_buffers()` has run (its `buffer_update` writes the CPU's lights first).
 
 ## 4. Archive: completed work
 
