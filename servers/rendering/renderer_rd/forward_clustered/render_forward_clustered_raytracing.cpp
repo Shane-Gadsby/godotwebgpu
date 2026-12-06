@@ -32,7 +32,7 @@
 // acceleration structures (RaytracingScene), the ray traced passes (RaytracingEffects) and the raster passes they replace.
 // The shaders live in shaders/effects/rt_*.glsl.
 
-#include "render_forward_clustered.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"

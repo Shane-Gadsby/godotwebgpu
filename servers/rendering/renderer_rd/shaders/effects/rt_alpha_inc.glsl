@@ -74,10 +74,10 @@ bool rt_alpha_pass(uint p_entry, uint p_primitive, vec2 p_barycentric) {
 
 // Runs the ray query q to its end, confirming the candidate triangles that pass the alpha test. A macro because a ray query
 // cannot be passed to a function as an output.
-#define RT_ALPHA_TRACE(q)                                                                                                   \
-	while (rayQueryProceedEXT(q)) {                                                                                         \
-		if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&                      \
+#define RT_ALPHA_TRACE(q) \
+	while (rayQueryProceedEXT(q)) { \
+		if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT && \
 				rt_alpha_pass(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), rayQueryGetIntersectionBarycentricsEXT(q, false))) { \
-			rayQueryConfirmIntersectionEXT(q);                                                                              \
-		}                                                                                                                   \
+			rayQueryConfirmIntersectionEXT(q); \
+		} \
 	}

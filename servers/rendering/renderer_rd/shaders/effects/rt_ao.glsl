@@ -8,8 +8,8 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-#include "rt_common_inc.glsl"
 #include "rt_alpha_inc.glsl"
+#include "rt_common_inc.glsl"
 
 layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
 layout(set = 0, binding = 2) uniform sampler2D depth_buffer;

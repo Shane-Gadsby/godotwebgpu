@@ -34,14 +34,13 @@
 #include "core/math/transform_3d.h"
 #include "core/templates/hash_map.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_alpha.h"
-#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
-#include "servers/rendering/rendering_server_enums.h"
-
 #include "servers/rendering/renderer_rd/shaders/effects/rt_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_denoise.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_gi.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_shadows.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 namespace RendererRD {
 

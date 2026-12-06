@@ -192,7 +192,6 @@ RID RaytracingScene::get_tlas(RID p_scenario) const {
 	return entry ? entry->tlas : RID();
 }
 
-
 // Debugging aid: GODOT_RT_SKIP=multimesh leaves MultiMesh instances out of the scene, mmbuild leaves them out of the
 // structure only (their instances are still written). A comma separated list works.
 static bool _skip_stage(const char *p_stage) {
