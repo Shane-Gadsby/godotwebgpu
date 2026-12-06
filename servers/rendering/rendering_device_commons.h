@@ -1079,8 +1079,6 @@ public:
 		// NVIDIA DLSS Super Resolution (NGX) is built into this engine, a runtime library was found and the driver
 		// offers it on this GPU. Vulkan only; every other driver answers false (webgpu_notes/TASKS.md §2.70).
 		SUPPORTS_DLSS,
-		// NVIDIA DLSS Frame Generation (2x) is available too: its model library was found and the driver offers it.
-		SUPPORTS_DLSS_FRAME_GENERATION,
 		// Sentinel, so code that has to answer for every feature (the shader
 		// baker's target capability override) stays correct when one is added.
 		// Deliberately not BIND_ENUM_CONSTANT'd: it is not a feature.

@@ -7646,12 +7646,6 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return true; // VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT + an explicit view-formats list, see texture_create().
 		case SUPPORTS_TEXTURE_ARRAY_BINDINGS:
 			return true; // VkDescriptorSetLayoutBinding::descriptorCount > 1.
-		case SUPPORTS_DLSS_FRAME_GENERATION:
-#ifdef DLSS_ENABLED
-			return DLSSVulkan::is_frame_generation_available();
-#else
-			return false;
-#endif
 		case SUPPORTS_DRAW_INDIRECT_COUNT:
 			return draw_indirect_count_support;
 		case SUPPORTS_DLSS:

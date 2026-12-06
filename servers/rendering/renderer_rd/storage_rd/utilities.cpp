@@ -32,6 +32,10 @@
 
 #include "core/os/os.h"
 
+#ifdef DLSS_ENABLED
+#include "drivers/vulkan/dlss_vulkan.h"
+#endif
+
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -267,7 +271,12 @@ bool Utilities::has_os_feature(const String &p_feature) const {
 	}
 
 	if (p_feature == "dlss_frame_generation") {
-		return RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS_FRAME_GENERATION) && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+		// Only the Vulkan driver builds with DLSS (DLSS_ENABLED), and RD::SUPPORTS_DLSS says this device is one.
+#ifdef DLSS_ENABLED
+		return DLSSVulkan::is_frame_generation_available() && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#else
+		return false;
+#endif
 	}
 
 	if (p_feature == "dlss") {

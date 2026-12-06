@@ -102,7 +102,7 @@
 			<return type="int" enum="Viewport.RaytracingQuality" />
 			<param index="0" name="feature" type="int" enum="Viewport.RaytracingFeature" />
 			<description>
-			Returns the quality level of hardware ray tracing for [param feature]. See [method set_raytracing_quality].
+				Returns the quality level of hardware ray tracing for [param feature]. See [method set_raytracing_quality].
 			</description>
 		</method>
 		<method name="get_render_info">
@@ -248,7 +248,7 @@
 		<method name="is_raytracing_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-			Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries ([code]VK_KHR_ray_query[/code]) and the renderer is Forward+ on Vulkan. Use it to hide the ray tracing options of a graphics menu. When it returns [code]false[/code], [method set_raytracing_quality] is accepted and ignored, and every effect keeps using its raster path.
+				Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries ([code]VK_KHR_ray_query[/code]) and the renderer is Forward+ on Vulkan. Use it to hide the ray tracing options of a graphics menu. When it returns [code]false[/code], [method set_raytracing_quality] is accepted and ignored, and every effect keeps using its raster path.
 			</description>
 		</method>
 		<method name="notify_mouse_entered">
@@ -340,7 +340,7 @@
 			<param index="0" name="feature" type="int" enum="Viewport.RaytracingFeature" />
 			<param index="1" name="quality" type="int" enum="Viewport.RaytracingQuality" />
 			<description>
-			Sets the quality of hardware ray tracing for [param feature] in this viewport. Each feature is its own switch and takes the place of a raster effect while it is on, so turning it off falls back to the raster one at once:
+				Sets the quality of hardware ray tracing for [param feature] in this viewport. Each feature is its own switch and takes the place of a raster effect while it is on, so turning it off falls back to the raster one at once:
 			[b]Shadows[/b]: directional lights, and the nearest and brightest omni and spot lights, use ray traced shadows (soft with the light's size) in place of their shadow maps for opaque surfaces. Shadow maps still render, for volumetric fog, light shafts and transparent surfaces.
 			[b]Ambient occlusion[/b]: replaces ASSAO and GTAO. Needs [member Environment.ssao_enabled]; uses its radius, intensity and power.
 			[b]Reflections[/b]: replaces screen space reflections. Needs [member Environment.ssr_enabled]. Rays find the surface exactly, including ones SSR cannot (off the depth buffer's view); the colour comes from the previous frame, so a surface that is not on screen falls back to the reflection probe or sky.
@@ -578,7 +578,7 @@
 			If [code]true[/code], the viewport will use the primary XR interface to render XR output. When applicable this can result in a stereoscopic image and the resulting render being output to a headset.
 		</member>
 		<member name="virtual_geometry_enabled" type="bool" setter="set_virtual_geometry_enabled" getter="is_virtual_geometry_enabled" default="true">
-			If [code]true[/code], meshes that have virtual geometry data (see [method ArrayMesh.generate_virtual_geometry] and the scene import option [b]Generate > Virtual Geometry[/b]) are drawn from their cluster hierarchy: only the detail the screen can show is drawn, and clusters outside the view are skipped. If [code]false[/code], or if [method RenderingServer.is_virtual_geometry_supported] is [code]false[/code], they draw as ordinary meshes. The look is the same up to the error set by [member virtual_geometry_error_threshold].
+			If [code]true[/code], meshes that have virtual geometry data (see [method ArrayMesh.generate_virtual_geometry] and the scene import option [b]Generate &gt; Virtual Geometry[/b]) are drawn from their cluster hierarchy: only the detail the screen can show is drawn, and clusters outside the view are skipped. If [code]false[/code], or if [method RenderingServer.is_virtual_geometry_supported] is [code]false[/code], they draw as ordinary meshes. The look is the same up to the error set by [member virtual_geometry_error_threshold].
 			[b]Note:[/b] Only the opaque, static surfaces seen by the camera use it. Shadow maps, transparent surfaces, skinned and blend-shaped meshes, MultiMesh and particles draw the full mesh.
 		</member>
 		<member name="virtual_geometry_error_threshold" type="float" setter="set_virtual_geometry_error_threshold" getter="get_virtual_geometry_error_threshold" default="1.0">
@@ -692,15 +692,6 @@
 		<constant name="SCALING_3D_MODE_MAX" value="7" enum="Scaling3DMode">
 			Represents the size of the [enum Scaling3DMode] enum.
 		</constant>
-		<constant name="DLSS_FRAME_GENERATION_DISABLED" value="0" enum="DLSSFrameGeneration">
-			Frame generation is off: every presented frame is one the engine rendered.
-		</constant>
-		<constant name="DLSS_FRAME_GENERATION_2X" value="1" enum="DLSSFrameGeneration">
-			One generated frame is presented between every two rendered ones (2x the frame rate on the display).
-		</constant>
-		<constant name="DLSS_FRAME_GENERATION_MAX" value="2" enum="DLSSFrameGeneration">
-			Represents the size of the [enum DLSSFrameGeneration] enum.
-		</constant>
 		<constant name="DLSS_QUALITY_DLAA" value="0" enum="DLSSQuality">
 			DLAA: DLSS at the native resolution, as an anti-aliasing pass (render scale 1.0).
 		</constant>
@@ -718,6 +709,15 @@
 		</constant>
 		<constant name="DLSS_QUALITY_MAX" value="5" enum="DLSSQuality">
 			Represents the size of the [enum DLSSQuality] enum.
+		</constant>
+		<constant name="DLSS_FRAME_GENERATION_DISABLED" value="0" enum="DLSSFrameGeneration">
+			Frame generation is off: every presented frame is one the engine rendered.
+		</constant>
+		<constant name="DLSS_FRAME_GENERATION_2X" value="1" enum="DLSSFrameGeneration">
+			One generated frame is presented between every two rendered ones (2x the frame rate on the display).
+		</constant>
+		<constant name="DLSS_FRAME_GENERATION_MAX" value="2" enum="DLSSFrameGeneration">
+			Represents the size of the [enum DLSSFrameGeneration] enum.
 		</constant>
 		<constant name="SCALING_3D_DYNAMIC_STATE_OFF" value="0" enum="Scaling3DDynamicState">
 			Dynamic 3D resolution is off.
