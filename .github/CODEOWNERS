@@ -249,6 +249,10 @@
 /modules/upnp/**/*.py                         @godotengine/network @godotengine/buildsystem
 /modules/upnp/**/SCsub                        @godotengine/network @godotengine/buildsystem
 /modules/upnp/doc_classes/                    @godotengine/network @godotengine/documentation
+/modules/water/                               @godotengine/rendering
+/modules/water/**/*.py                        @godotengine/rendering @godotengine/buildsystem
+/modules/water/**/SCsub                       @godotengine/rendering @godotengine/buildsystem
+/modules/water/doc_classes/                   @godotengine/rendering @godotengine/documentation
 /modules/webrtc/                              @godotengine/network
 /modules/webrtc/**/*.py                       @godotengine/network @godotengine/buildsystem
 /modules/webrtc/**/SCsub                      @godotengine/network @godotengine/buildsystem

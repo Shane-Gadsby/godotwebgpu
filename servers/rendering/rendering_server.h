@@ -71,6 +71,8 @@ class RenderingServer : public Object {
 	static RenderingServer *singleton;
 	RenderingStreamingBudget *streaming_budget = nullptr;
 	RenderingLowLatency *low_latency = nullptr;
+	bool water_enabled = true;
+	RSE::WaterQuality water_quality = RSE::WATER_QUALITY_MEDIUM;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -239,6 +241,7 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) = 0;
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const = 0;
 	virtual bool is_virtual_geometry_supported() const = 0; // Native Vulkan Forward+ only.
+	virtual bool is_gpu_driven_supported() const = 0; // Native Vulkan Forward+ only.
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
@@ -510,6 +513,12 @@ public:
 	virtual void particles_set_emission_transform(RID p_particles, const Transform3D &p_transform) = 0; // This is only used for 2D, in 3D it's automatic.
 	virtual void particles_set_emitter_velocity(RID p_particles, const Vector3 &p_velocity) = 0;
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp) = 0;
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) = 0;
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) = 0;
+
+	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) = 0;
+	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const = 0;
+	virtual bool is_particle_lights_supported() const = 0;
 
 	/* PARTICLES COLLISION API */
 
@@ -659,6 +668,7 @@ public:
 
 	virtual void viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels) = 0;
 	virtual void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold = 1.0) = 0;
+	virtual void viewport_set_gpu_driven(RID p_viewport, bool p_enabled, RSE::ViewportGPUDrivenQuality p_quality) = 0;
 
 	virtual void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling) = 0;
 	virtual void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread) = 0;
@@ -1178,6 +1188,15 @@ public:
 	RSE::LowLatencyMode get_low_latency_mode() const;
 	RSE::LowLatencyBackend get_low_latency_backend() const;
 	Dictionary get_low_latency_statistics() const;
+	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
+	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its
+	// FFT ocean. When it returns false (Mobile, Compatibility, the web) a WaterSurface3D draws a flat, simply shaded plane.
+	bool is_water_supported() const;
+	void water_set_enabled(bool p_enabled);
+	bool water_is_enabled() const;
+	void water_set_quality(RSE::WaterQuality p_quality);
+	RSE::WaterQuality water_get_quality() const;
 
 	bool streaming_is_supported() const;
 	void streaming_set_quality(RSE::StreamingQuality p_quality);
@@ -1287,6 +1306,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQua
 VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
 VARIANT_ENUM_CAST_EXT(RSE::LowLatencyMode, RenderingServer::LowLatencyMode);
 VARIANT_ENUM_CAST_EXT(RSE::LowLatencyBackend, RenderingServer::LowLatencyBackend);
+VARIANT_ENUM_CAST_EXT(RSE::WaterQuality, RenderingServer::WaterQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
@@ -1298,6 +1318,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ViewportAnisotropicFiltering, RenderingServer::Viewpo
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScreenSpaceAA, RenderingServer::ViewportScreenSpaceAA);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingFeature, RenderingServer::ViewportRaytracingFeature);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingQuality, RenderingServer::ViewportRaytracingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportGPUDrivenQuality, RenderingServer::ViewportGPUDrivenQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfo, RenderingServer::ViewportRenderInfo);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfoType, RenderingServer::ViewportRenderInfoType);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDebugDraw, RenderingServer::ViewportDebugDraw);
@@ -1334,6 +1355,7 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesLUTInput, RenderingServer::CameraAttr
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::CameraAttributesMotionBlurQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ParticleLightsQuality, RenderingServer::ParticleLightsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

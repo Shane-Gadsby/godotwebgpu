@@ -3330,6 +3330,15 @@
 			The maximum number of rays that can be thrown per pass when baking dynamic object lighting in [LightmapProbe]s with [LightmapGI]. Depending on the scene, adjusting this value may result in higher GPU utilization when baking lightmaps, leading to faster bake times.
 			[b]Note:[/b] Using a value that is too high for your system can cause crashes due to the GPU being unresponsive for long periods of time, and the graphics driver being reset by the OS.
 		</member>
+		<member name="rendering/gpu_driven/enabled" type="bool" setter="" getter="" default="false">
+			The starting value of [member Viewport.gpu_driven_enabled] for new viewports.
+		</member>
+		<member name="rendering/gpu_driven/max_instances_per_draw" type="int" setter="" getter="" default="262144">
+			The most instances one [MultiMesh] can have and still be culled on the GPU. The instances that survive are packed into a copy of the [MultiMesh]'s buffer, one for each view it is drawn in (the camera and every shadow map), so a very large [MultiMesh] costs memory several times over. One with more instances than this is drawn in one piece, as it is with [member Viewport.gpu_driven_enabled] off.
+		</member>
+		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" default="1">
+			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
+		</member>
 		<member name="rendering/lightmapping/bake_performance/max_transparency_rays" type="int" setter="" getter="" default="8">
 			The maximum number of retry rays that can be thrown per pass when hitting a transparent surface when baking lightmaps with [LightmapGI]. Depending on the scene, reducing this value may lead to faster bake times.
 			[b]Note:[/b] Using a value that is too high for your system can cause crashes due to the GPU being unresponsive for long periods of time, and the graphics driver being reset by the OS.
@@ -3414,6 +3423,10 @@
 		<member name="rendering/lights_and_shadows/multi_bounce_occlusion/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], approximates local multi-bounce global illumination in ambient occlusion by integrating albedo information.
 			[b]Note:[/b] Multi-bounce occlusion is only supported in the Forward+ rendering method.
+		</member>
+		<member name="rendering/lights_and_shadows/particle_lights/quality" type="int" setter="" getter="" default="3">
+			How many lights [GPUParticles3D] may make in a frame, all emitters together, and how far from the camera an emitter may be and still make them: 0 is Off, 1 Low (16 lights, 60 m), 2 Medium (48 lights, 150 m), 3 High (96 lights, 300 m), 4 Ultra (192 lights, 600 m); see [enum RenderingServer.ParticleLightsQuality]. Change it at run time with [method RenderingServer.particle_lights_set_quality]. An emitter only makes lights when its [member GPUParticles3D.particle_lights_enabled] is [code]true[/code].
+			[b]Note:[/b] Only the Forward+ renderer on a native desktop driver has particle lights; see [method RenderingServer.is_particle_lights_supported].
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the omni/spot shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
@@ -3897,6 +3910,12 @@
 			- 8×4 = rgb(255, 170, 0) - #ffaa00 - Not supported on most hardware
 			- 8×8 = rgb(255, 255, 0) - #ffff00 - Not supported on most hardware
 			[/codeblock]
+		</member>
+		<member name="rendering/water/enabled" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a [WaterSurface3D] runs its simulated ocean where it can ([method RenderingServer.is_water_supported]). If [code]false[/code] it draws a flat plane. Change it at run time with [method RenderingServer.water_set_enabled].
+		</member>
+		<member name="rendering/water/quality" type="int" setter="" getter="" default="1">
+			The quality of the simulated ocean of a [WaterSurface3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.WaterQuality]. Change it at run time with [method RenderingServer.water_set_quality].
 		</member>
 		<member name="threading/worker_pool/low_priority_thread_ratio" type="float" setter="" getter="" default="0.3">
 			The ratio of [WorkerThreadPool]'s threads that will be reserved for low-priority tasks. For example, if 10 threads are available and this value is set to [code]0.3[/code], 3 of the worker threads will be reserved for low-priority tasks. The actual value won't exceed the number of CPU cores minus one, and if possible, at least one worker thread will be dedicated to low-priority tasks.

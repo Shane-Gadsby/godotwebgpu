@@ -35,7 +35,7 @@
 #include "core/variant/dictionary.h"
 #include "servers/rendering/rendering_server_enums.h"
 
-// Low latency mode (webgpu_notes/TASKS.md section 2.78): keeps the CPU from getting a frame or two ahead of the GPU and the
+// Low latency mode (webgpu_notes/TASKS.md section 2.81): keeps the CPU from getting a frame or two ahead of the GPU and the
 // display, so the input the game samples is the input that is on screen as little time later as the machine allows.
 //
 // Two backends, one switch (RenderingServer.set_low_latency_mode()):

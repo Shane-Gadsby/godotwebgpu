@@ -3950,6 +3950,29 @@ bool Viewport::is_using_debanding() const {
 	return use_debanding;
 }
 
+void Viewport::set_gpu_driven_enabled(bool p_enabled) {
+	ERR_MAIN_THREAD_GUARD;
+	gpu_driven_enabled = p_enabled;
+	RS::get_singleton()->viewport_set_gpu_driven(viewport, gpu_driven_enabled, RSE::ViewportGPUDrivenQuality(gpu_driven_quality));
+}
+
+bool Viewport::is_gpu_driven_enabled() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return gpu_driven_enabled;
+}
+
+void Viewport::set_gpu_driven_quality(GPUDrivenQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, GPU_DRIVEN_QUALITY_MAX);
+	gpu_driven_quality = p_quality;
+	RS::get_singleton()->viewport_set_gpu_driven(viewport, gpu_driven_enabled, RSE::ViewportGPUDrivenQuality(gpu_driven_quality));
+}
+
+Viewport::GPUDrivenQuality Viewport::get_gpu_driven_quality() const {
+	ERR_READ_THREAD_GUARD_V(GPU_DRIVEN_QUALITY_OCCLUSION);
+	return GPUDrivenQuality(gpu_driven_quality);
+}
+
 void Viewport::set_virtual_geometry_enabled(bool p_enabled) {
 	ERR_MAIN_THREAD_GUARD;
 	virtual_geometry_enabled = p_enabled;
@@ -5712,6 +5735,10 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_sdf_scale"), &Viewport::get_sdf_scale);
 
 	ClassDB::bind_method(D_METHOD("set_mesh_lod_threshold", "pixels"), &Viewport::set_mesh_lod_threshold);
+	ClassDB::bind_method(D_METHOD("set_gpu_driven_enabled", "enabled"), &Viewport::set_gpu_driven_enabled);
+	ClassDB::bind_method(D_METHOD("is_gpu_driven_enabled"), &Viewport::is_gpu_driven_enabled);
+	ClassDB::bind_method(D_METHOD("set_gpu_driven_quality", "quality"), &Viewport::set_gpu_driven_quality);
+	ClassDB::bind_method(D_METHOD("get_gpu_driven_quality"), &Viewport::get_gpu_driven_quality);
 	ClassDB::bind_method(D_METHOD("set_virtual_geometry_enabled", "enabled"), &Viewport::set_virtual_geometry_enabled);
 	ClassDB::bind_method(D_METHOD("is_virtual_geometry_enabled"), &Viewport::is_virtual_geometry_enabled);
 	ClassDB::bind_method(D_METHOD("set_virtual_geometry_error_threshold", "pixels"), &Viewport::set_virtual_geometry_error_threshold);
@@ -5825,6 +5852,8 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_debanding"), "set_use_debanding", "is_using_debanding");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion_culling"), "set_use_occlusion_culling", "is_using_occlusion_culling");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mesh_lod_threshold", PROPERTY_HINT_RANGE, "0,1024,0.1"), "set_mesh_lod_threshold", "get_mesh_lod_threshold");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gpu_driven_enabled"), "set_gpu_driven_enabled", "is_gpu_driven_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gpu_driven_quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), "set_gpu_driven_quality", "get_gpu_driven_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_geometry_enabled"), "set_virtual_geometry_enabled", "is_virtual_geometry_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_geometry_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), "set_virtual_geometry_error_threshold", "get_virtual_geometry_error_threshold");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_geometry_shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), "set_virtual_geometry_shadow_error_threshold", "get_virtual_geometry_shadow_error_threshold");
@@ -5911,6 +5940,11 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_NEAREST);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_DLSS);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_FRUSTUM);
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_OCCLUSION);
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_MAX_CULLING);
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(DLSS_QUALITY_DLAA);
 	BIND_ENUM_CONSTANT(DLSS_QUALITY_QUALITY);
@@ -6080,6 +6114,9 @@ Viewport::Viewport() {
 	set_positional_shadow_atlas_quadrant_subdiv(3, SHADOW_ATLAS_QUADRANT_SUBDIV_64);
 
 	set_mesh_lod_threshold(mesh_lod_threshold);
+	gpu_driven_enabled = GLOBAL_GET("rendering/gpu_driven/enabled");
+	gpu_driven_quality = CLAMP((int)GLOBAL_GET("rendering/gpu_driven/quality"), 0, (int)GPU_DRIVEN_QUALITY_MAX - 1);
+	RS::get_singleton()->viewport_set_gpu_driven(viewport, gpu_driven_enabled, RSE::ViewportGPUDrivenQuality(gpu_driven_quality));
 	virtual_geometry_enabled = GLOBAL_GET("rendering/virtual_geometry/enabled");
 	virtual_geometry_error_threshold = GLOBAL_GET("rendering/virtual_geometry/error_threshold");
 	virtual_geometry_shadow_error_threshold = GLOBAL_GET("rendering/virtual_geometry/shadow_error_threshold");

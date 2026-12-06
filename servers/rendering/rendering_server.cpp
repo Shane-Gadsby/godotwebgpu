@@ -2433,6 +2433,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_virtual_geometry", "mesh", "surface", "data"), &RenderingServer::mesh_surface_set_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_virtual_geometry", "mesh", "surface"), &RenderingServer::mesh_surface_get_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("is_virtual_geometry_supported"), &RenderingServer::is_virtual_geometry_supported);
+	ClassDB::bind_method(D_METHOD("is_gpu_driven_supported"), &RenderingServer::is_gpu_driven_supported);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_attribute_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_attribute_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_skin_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_skin_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_index_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_index_region);
@@ -2782,6 +2783,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("particles_set_explosiveness_ratio", "particles", "ratio"), &RenderingServer::particles_set_explosiveness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_randomness_ratio", "particles", "ratio"), &RenderingServer::particles_set_randomness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_interp_to_end", "particles", "factor"), &RenderingServer::particles_set_interp_to_end);
+	ClassDB::bind_method(D_METHOD("particles_set_emission_interpolation", "particles", "enabled"), &RenderingServer::particles_set_emission_interpolation);
+	ClassDB::bind_method(D_METHOD("particles_set_lights", "particles", "count", "range", "energy", "color"), &RenderingServer::particles_set_lights);
+	ClassDB::bind_method(D_METHOD("particle_lights_set_quality", "quality"), &RenderingServer::particle_lights_set_quality);
+	ClassDB::bind_method(D_METHOD("particle_lights_get_quality"), &RenderingServer::particle_lights_get_quality);
+	ClassDB::bind_method(D_METHOD("is_particle_lights_supported"), &RenderingServer::is_particle_lights_supported);
 	ClassDB::bind_method(D_METHOD("particles_set_emitter_velocity", "particles", "velocity"), &RenderingServer::particles_set_emitter_velocity);
 	ClassDB::bind_method(D_METHOD("particles_set_custom_aabb", "particles", "aabb"), &RenderingServer::particles_set_custom_aabb);
 	ClassDB::bind_method(D_METHOD("particles_set_speed_scale", "particles", "scale"), &RenderingServer::particles_set_speed_scale);
@@ -2968,6 +2974,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_low_latency_mode"), &RenderingServer::get_low_latency_mode);
 	ClassDB::bind_method(D_METHOD("get_low_latency_backend"), &RenderingServer::get_low_latency_backend);
 	ClassDB::bind_method(D_METHOD("get_low_latency_statistics"), &RenderingServer::get_low_latency_statistics);
+	ClassDB::bind_method(D_METHOD("is_water_supported"), &RenderingServer::is_water_supported);
+	ClassDB::bind_method(D_METHOD("water_set_enabled", "enabled"), &RenderingServer::water_set_enabled);
+	ClassDB::bind_method(D_METHOD("water_is_enabled"), &RenderingServer::water_is_enabled);
+	ClassDB::bind_method(D_METHOD("water_set_quality", "quality"), &RenderingServer::water_set_quality);
+	ClassDB::bind_method(D_METHOD("water_get_quality"), &RenderingServer::water_get_quality);
 	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
 	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
 	ClassDB::bind_method(D_METHOD("streaming_get_quality"), &RenderingServer::streaming_get_quality);
@@ -3024,6 +3035,7 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("viewport_get_render_info", "viewport", "type", "info"), &RenderingServer::viewport_get_render_info);
 	ClassDB::bind_method(D_METHOD("viewport_set_debug_draw", "viewport", "draw"), &RenderingServer::viewport_set_debug_draw);
+	ClassDB::bind_method(D_METHOD("viewport_set_gpu_driven", "viewport", "enabled", "quality"), &RenderingServer::viewport_set_gpu_driven);
 	ClassDB::bind_method(D_METHOD("viewport_set_virtual_geometry", "viewport", "enabled", "error_threshold", "shadow_error_threshold"), &RenderingServer::viewport_set_virtual_geometry, DEFVAL(1.0));
 
 	ClassDB::bind_method(D_METHOD("viewport_set_measure_render_time", "viewport", "enable"), &RenderingServer::viewport_set_measure_render_time);
@@ -3051,6 +3063,10 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_NONE);
 	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_LIMITER);
 	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_NVIDIA_REFLEX);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_OFF);
 	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_RELAXED);
@@ -3138,6 +3154,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_ULTRA);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_MEDIUM);
@@ -3347,6 +3368,12 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
@@ -3834,6 +3861,9 @@ void RenderingServer::_bind_methods() {
 	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_REFLECTION_PROBES);
 	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_FSR2);
 	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_MOTION_BLUR);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_DLSS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_RAYTRACING);
 
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_KEEP);
@@ -3946,6 +3976,30 @@ Dictionary RenderingServer::get_low_latency_statistics() const {
 	return low_latency->get_statistics();
 }
 
+bool RenderingServer::is_water_supported() const {
+#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+	return false;
+#else
+	return RenderingDevice::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#endif
+}
+
+void RenderingServer::water_set_enabled(bool p_enabled) {
+	water_enabled = p_enabled;
+}
+
+bool RenderingServer::water_is_enabled() const {
+	return water_enabled;
+}
+
+void RenderingServer::water_set_quality(RSE::WaterQuality p_quality) {
+	water_quality = RSE::WaterQuality(CLAMP(int(p_quality), 0, int(RSE::WATER_QUALITY_ULTRA)));
+}
+
+RSE::WaterQuality RenderingServer::water_get_quality() const {
+	return water_quality;
+}
+
 bool RenderingServer::streaming_is_supported() const {
 	return streaming_budget->is_supported();
 }
@@ -4004,6 +4058,10 @@ void RenderingServer::init() {
 	low_latency->set_mode(RSE::LowLatencyMode(CLAMP(int(GLOBAL_GET("rendering/low_latency/mode")), 0, int(RSE::LOW_LATENCY_ON_BOOST))));
 
 	// Streaming budgets (RenderingStreamingBudget). Off by default, so a project opts in like it does for DLSS.
+	GLOBAL_DEF("rendering/water/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/water/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	water_enabled = GLOBAL_GET("rendering/water/enabled");
+	water_quality = RSE::WaterQuality(CLAMP(int(GLOBAL_GET("rendering/water/quality")), 0, int(RSE::WATER_QUALITY_ULTRA)));
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/streaming/quality", PROPERTY_HINT_ENUM, "Off,Relaxed,Balanced,Strict,Custom"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/upload_budget_mb", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:MB"), 12.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/free_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
@@ -4118,6 +4176,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/particle_lights/quality", PROPERTY_HINT_ENUM, "Off,Low (16 lights),Medium (48 lights),High (96 lights),Ultra (192 lights)"), 3);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.
 	GLOBAL_DEF_BASIC("rendering/viewport/hdr_2d", false);
@@ -4133,6 +4192,9 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF("rendering/anti_aliasing/quality/use_debanding", false);
 
+	GLOBAL_DEF("rendering/gpu_driven/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/max_instances_per_draw", PROPERTY_HINT_RANGE, "1024,16777216,1,or_greater"), 262144);
 	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);

@@ -1414,7 +1414,7 @@ public:
 	// Tells the screen's swap chain whether frame generation will be used, so it keeps the extra images it needs.
 	void screen_set_frame_generation_enabled(DisplayServerEnums::WindowID p_screen, bool p_enabled);
 
-	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.78). The screen is the window whose swap chain the
+	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.81). The screen is the window whose swap chain the
 	// driver sleeps and stamps frames on. All no-ops (and `screen_low_latency_is_supported()` false) on drivers without it.
 	bool screen_low_latency_is_supported() const;
 	void screen_low_latency_set_mode(DisplayServerEnums::WindowID p_screen, int p_mode, uint32_t p_minimum_interval_usec);

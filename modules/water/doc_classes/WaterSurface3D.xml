@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WaterSurface3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A sea: simulated waves with depth colour, refraction, reflections and foam, and a height query for floating things.
+	</brief_description>
+	<description>
+		A sea that fills the horizon around the camera at the height of this node. On the Forward+ renderer with a native Vulkan driver the waves are simulated on the GPU every frame as a spectrum of wind waves and swell (an FFT ocean, in four cascades from long swells down to ripples), drawn on a mesh that follows the camera so the detail is always close to you. The water is tinted by how deep it is, bends what lies under it, reflects the sky and what is on screen, and foams on breaking crests and along any shore.
+		Wherever the simulation cannot run ([method RenderingServer.is_water_supported] is [code]false[/code]: Forward Mobile, Compatibility, the web), or [method RenderingServer.water_set_enabled] has switched it off, the node draws a flat, simply shaded plane instead of nothing, so a scene still has water.
+		The height queries ([method get_height_at] and the others) are always available, whichever of the two is drawn. They are worked out on the CPU from the strongest waves, with the same random numbers the GPU uses, so they match the waves on screen to within a few percent of the wave height (0.05 m on a one metre sea, 0.14 m on a four metre storm, measured) and never wait for the GPU. Use them for buoyancy:
+		[codeblock]
+		func _physics_process(delta):
+		    var level = $Sea.get_height_at(global_position)
+		    var depth = level - global_position.y
+		    if depth &gt; 0.0:
+		        apply_central_force(Vector3.UP * depth * 600.0)
+		[/codeblock]
+		Only the node's height is used; its rotation and scale are ignored. The waves are in world space, so moving the node sideways does not move them.
+		The ocean's quality is a global setting, not a property of the node: see [method RenderingServer.water_set_quality] and [member ProjectSettings.rendering/water/quality].
+		[b]Note:[/b] The surface bends and reflects the screen, so it is drawn with the transparent objects. Reflections of the screen only show what is on screen; off screen, the sky and reflection probes are reflected. Wakes, spray, caustics and breaking shore waves are not part of the node yet.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_displacement_texture" qualifiers="const">
+			<return type="Texture2DArrayRD" />
+			<description>
+				The displacement of every cascade (RGBA16F, one layer per cascade, metres: x and z are the horizontal push of the crests, y the height), for custom shaders. Empty while the simulation is not running; see [method is_simulation_active]. Each cascade repeats over a tile whose size is [member tile_size] for the first cascade and a quarter of the one before for the next ones, and is sampled shifted by 0.37 and 0.61 tiles times its index.
+			</description>
+		</method>
+		<method name="get_height_at">
+			<return type="float" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				The height of the water surface in world space above or below [param world_position] (only its x and z are used), including the sideways push of the crests, so it is the height of the surface you see there. It uses the current [member wave_time]. A query costs a few microseconds.
+			</description>
+		</method>
+		<method name="get_heights_at">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="world_positions" type="PackedVector3Array" />
+			<description>
+				The same as [method get_height_at] for many points, which is cheaper than calling it in a loop from a script. Only the x and z of each point are used.
+			</description>
+		</method>
+		<method name="get_normal_at">
+			<return type="Vector3" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				The normal of the water surface above or below [param world_position], from the long waves the CPU evaluates.
+			</description>
+		</method>
+		<method name="get_normal_texture" qualifiers="const">
+			<return type="Texture2DArrayRD" />
+			<description>
+				The slopes of every cascade (RGBA16F, one layer per cascade: x and y are the slopes along x and z, z is the foam, w the Jacobian of the displacement, which is below zero where the surface folds over). Empty while the simulation is not running.
+			</description>
+		</method>
+		<method name="get_query_accuracy">
+			<return type="float" />
+			<description>
+				The share, from 0 to 1, of the wave energy of the two longest cascades that the height queries evaluate. The rest is small ripples. 0.997 means the queries carry 99.7% of that energy; on a one metre sea the largest miss measured was 0.18 m.
+			</description>
+		</method>
+		<method name="get_surface_position_at">
+			<return type="Vector3" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				Where the point of the surface that rests at [param world_position] in calm water is now, after the waves have moved it sideways and up. Useful for a thing that should ride one point of the water, such as a bobbing buoy chain.
+			</description>
+		</method>
+		<method name="get_water_level" qualifiers="const">
+			<return type="float" />
+			<description>
+				The height of calm water in world space: the node's global y.
+			</description>
+		</method>
+		<method name="is_simulation_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] when the GPU simulation is what is drawn, [code]false[/code] while the flat fallback plane is (including the first frame or two while the simulation is being created).
+			</description>
+		</method>
+		<method name="is_underwater">
+			<return type="bool" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				[code]true[/code] if [param world_position] is below the water surface.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="absorption" type="Vector3" setter="set_absorption" getter="get_absorption" default="Vector3(0.3, 0.055, 0.035)">
+			How fast each of red, green and blue is soaked up by the water, per metre. Red goes first, which is why shallows look turquoise and the deep blue.
+		</member>
+		<member name="ambient_glow" type="float" setter="set_ambient_glow" getter="get_ambient_glow" default="0.12">
+			How much of the water's own colour it gives off whatever the light, so it keeps its hue under a bright or dim sun instead of going grey. [code]0[/code] is lit by the scene only.
+		</member>
+		<member name="choppiness" type="float" setter="set_choppiness" getter="get_choppiness" default="1.0">
+			How far the crests are pushed together and the troughs spread out. [code]0[/code] is rolling sine-like swells, higher values give sharp crests that fold over and foam. Changing it changes [member sea_state] to [constant SEA_STATE_CUSTOM].
+		</member>
+		<member name="deep_color" type="Color" setter="set_deep_color" getter="get_deep_color" default="Color(0.01, 0.1, 0.2, 1)">
+			The colour of deep water, lit by the sun and the sky.
+		</member>
+		<member name="fetch" type="float" setter="set_fetch" getter="get_fetch" default="100.0">
+			How many kilometres of open water the wind has blown across. A long fetch gives long, high waves for the same wind speed.
+		</member>
+		<member name="foam_amount" type="float" setter="set_foam_amount" getter="get_foam_amount" default="1.0">
+			How easily crests break into foam. [code]0[/code] has none.
+		</member>
+		<member name="foam_color" type="Color" setter="set_foam_color" getter="get_foam_color" default="Color(0.92, 0.96, 1, 1)">
+			The colour of foam.
+		</member>
+		<member name="foam_persistence" type="float" setter="set_foam_persistence" getter="get_foam_persistence" default="1.5">
+			How many seconds foam takes to fade to a third of itself.
+		</member>
+		<member name="normal_strength" type="float" setter="set_normal_strength" getter="get_normal_strength" default="1.0">
+			A multiplier for the slope of the small waves in the shading. It changes how rough the water looks, not the waves themselves.
+		</member>
+		<member name="random_seed" type="int" setter="set_random_seed" getter="get_random_seed" default="0">
+			Chooses which of the many possible seas of this wind and fetch you get. The same seed gives the same waves on every device and on every quality setting for the long waves, which is what the height queries use.
+		</member>
+		<member name="receive_fog" type="bool" setter="set_receive_fog" getter="get_receive_fog" default="true">
+			If [code]true[/code], the water is hazed by the [Environment]'s fog like everything else. Turn it off when the fog's colour, which depth fog takes from the sky below the horizon, washes the far sea out; the water then keeps its own colour to the horizon.
+		</member>
+		<member name="reflection_strength" type="float" setter="set_reflection_strength" getter="get_reflection_strength" default="1.0">
+			How much of the screen the surface reflects, found by following the reflected ray through the depth buffer. [code]0[/code] turns it off and leaves the sky and reflection probes only.
+		</member>
+		<member name="refraction_strength" type="float" setter="set_refraction_strength" getter="get_refraction_strength" default="0.05">
+			How far the surface bends what lies under it.
+		</member>
+		<member name="scatter_rate" type="float" setter="set_scatter_rate" getter="get_scatter_rate" default="0.12">
+			How quickly the water goes from [member shallow_color] to [member deep_color] with depth, per metre of water in front of what you see.
+		</member>
+		<member name="sea_state" type="int" setter="set_sea_state" getter="get_sea_state" enum="WaterSurface3D.SeaState" default="1">
+			A starting point for the wave settings. Choosing [constant SEA_STATE_CALM], [constant SEA_STATE_CHOPPY] or [constant SEA_STATE_STORM] sets [member wind_speed], [member fetch], [member swell], [member choppiness] and [member foam_amount]; changing any wave property afterwards makes it [constant SEA_STATE_CUSTOM].
+		</member>
+		<member name="shallow_color" type="Color" setter="set_shallow_color" getter="get_shallow_color" default="Color(0.1, 0.5, 0.52, 1)">
+			The colour of the water over a pale bottom, and of the thin crest of a wave.
+		</member>
+		<member name="shore_foam" type="float" setter="set_shore_foam" getter="get_shore_foam" default="1.0">
+			How much foam lines the edge where the water meets the ground or an object. [code]0[/code] has none.
+		</member>
+		<member name="shore_foam_distance" type="float" setter="set_shore_foam_distance" getter="get_shore_foam_distance" default="1.5">
+			How deep, in metres, the water can be and still foam along the shore.
+		</member>
+		<member name="swell" type="float" setter="set_swell" getter="get_swell" default="0.3">
+			How much of the sea is long, smooth swell that travelled in from far away, compared with the waves the local wind is making.
+		</member>
+		<member name="swell_direction" type="float" setter="set_swell_direction" getter="get_swell_direction" default="40.0">
+			The direction the swell travels, in degrees in the horizontal plane (0 is towards +x, 90 towards +z).
+		</member>
+		<member name="tile_size" type="float" setter="set_tile_size" getter="get_tile_size" default="400.0">
+			The metres over which the longest cascade repeats. Longer allows longer waves; the repeat can be seen from high up if it is short.
+		</member>
+		<member name="time_scale" type="float" setter="set_time_scale" getter="get_time_scale" default="1.0">
+			A multiplier for how fast the waves move. [code]0[/code] freezes them.
+		</member>
+		<member name="view_distance" type="float" setter="set_view_distance" getter="get_view_distance" default="12000.0">
+			How far from the camera the surface mesh reaches, in metres. Past it there is no water, so keep it beyond the fog or the camera's far plane.
+		</member>
+		<member name="wave_height" type="float" setter="set_wave_height" getter="get_wave_height" default="1.0">
+			A multiplier for the height of every wave, on top of what the wind and fetch make.
+		</member>
+		<member name="wave_time" type="float" setter="set_wave_time" getter="get_wave_time">
+			The time, in seconds, that the waves have run for. It advances by the frame time times [member time_scale]. Set it to put the sea in a known state, for example to keep two players' seas in step, or read it to know what the height queries are using. The waves repeat after 512 seconds.
+		</member>
+		<member name="wind_direction" type="float" setter="set_wind_direction" getter="get_wind_direction" default="0.0">
+			The direction the wind blows, in degrees in the horizontal plane (0 is towards +x, 90 towards +z). Waves travel this way.
+		</member>
+		<member name="wind_speed" type="float" setter="set_wind_speed" getter="get_wind_speed" default="10.0">
+			The wind speed in metres per second, ten metres above the water. About 3 is a light breeze, 10 a fresh wind and 20 or more a gale.
+		</member>
+	</members>
+	<constants>
+		<constant name="SEA_STATE_CALM" value="0" enum="SeaState">
+			A light breeze and small waves, with a little swell.
+		</constant>
+		<constant name="SEA_STATE_CHOPPY" value="1" enum="SeaState">
+			A fresh wind: waves of about a metre with some white caps.
+		</constant>
+		<constant name="SEA_STATE_STORM" value="2" enum="SeaState">
+			A gale over a long fetch: big, steep waves, a heavy swell and a lot of foam.
+		</constant>
+		<constant name="SEA_STATE_CUSTOM" value="3" enum="SeaState">
+			The wave properties have been set one by one.
+		</constant>
+	</constants>
+</class>

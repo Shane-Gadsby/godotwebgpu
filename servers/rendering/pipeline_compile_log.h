@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/os/mutex.h"
+#include "core/os/os.h"
 #include "core/string/ustring.h"
 
 #include <cstdio>
@@ -44,6 +45,7 @@ public:
 		KIND_RENDER,
 		KIND_COMPUTE,
 		KIND_WAIT, // The caller blocked for a background compile to finish.
+		KIND_SETUP, // Other work a feature does the first time it is switched on (shader modules, NGX features), see Scope.
 		KIND_MAX
 	};
 
@@ -74,4 +76,23 @@ public:
 
 	static void record(Kind p_kind, const String &p_name, uint64_t p_duration_usec, uint32_t p_extra);
 	static void frame_end(uint64_t p_frame_index);
+
+	// Times a block of first-use work that is not a pipeline creation and logs it as KIND_SETUP; free when logging is off.
+	class Scope {
+		const char *name;
+		uint64_t start_usec = 0;
+
+	public:
+		_FORCE_INLINE_ explicit Scope(const char *p_name) :
+				name(p_name) {
+			if (PipelineCompileLog::is_enabled()) {
+				start_usec = OS::get_singleton()->get_ticks_usec();
+			}
+		}
+		_FORCE_INLINE_ ~Scope() {
+			if (start_usec != 0) {
+				PipelineCompileLog::record(KIND_SETUP, name, OS::get_singleton()->get_ticks_usec() - start_usec, 0);
+			}
+		}
+	};
 };

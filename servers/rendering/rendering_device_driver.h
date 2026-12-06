@@ -556,7 +556,7 @@ public:
 	// How many extra swap chain images a swap chain needs while frame generation is on.
 	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) {}
 
-	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.78). Vulkan with NVIDIA's VK_NV_low_latency2 (Reflex)
+	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.81). Vulkan with NVIDIA's VK_NV_low_latency2 (Reflex)
 	// implements it; every other driver keeps these defaults and RenderingLowLatency uses its own frame limiter instead.
 	enum LatencyMarker {
 		LATENCY_MARKER_SIMULATION_START,

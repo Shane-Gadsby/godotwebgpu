@@ -239,6 +239,7 @@ void ParticlesStorage::particles_free(RID p_rid) {
 
 	particles->dependency.deleted_notify(p_rid);
 	particles->update_list.remove_from_list();
+	light_emitter_set.erase(p_rid);
 
 	_particles_free_data(particles);
 	particles_owner.free(p_rid);
@@ -739,6 +740,85 @@ void ParticlesStorage::particles_set_interp_to_end(RID p_particles, float p_inte
 	particles->interp_to_end = p_interp;
 }
 
+void ParticlesStorage::particles_set_emission_interpolation(RID p_particles, bool p_enabled) {
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+
+	particles->interpolate_emission = p_enabled;
+	particles->prev_emission_origin_valid = false;
+}
+
+void ParticlesStorage::particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) {
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+
+	particles->light_count = MAX(p_count, 0);
+	particles->light_range = MAX(p_range, 0.01f);
+	particles->light_energy = MAX(p_energy, 0.0f);
+	particles->light_color = p_color;
+	if (particles->light_count > 0) {
+		light_emitter_set.insert(p_particles);
+	} else {
+		light_emitter_set.erase(p_particles);
+	}
+}
+
+void ParticlesStorage::particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) {
+	particle_lights_quality = RSE::ParticleLightsQuality(CLAMP(int(p_quality), 0, int(RSE::PARTICLE_LIGHTS_QUALITY_ULTRA)));
+}
+
+uint32_t ParticlesStorage::particle_lights_get_max_lights() const {
+	// Lights a frame, all emitters together. Each is a clustered omni light without shadows.
+	static const uint32_t max_lights[] = { 0, 16, 48, 96, 192 };
+	return max_lights[particle_lights_quality];
+}
+
+void ParticlesStorage::get_light_emitters(const Vector3 &p_camera, LocalVector<LightEmitter> &r_emitters) const {
+	r_emitters.clear();
+	if (light_emitter_set.is_empty() || particle_lights_quality == RSE::PARTICLE_LIGHTS_QUALITY_OFF) {
+		return;
+	}
+
+	// How far from the camera an emitter may be and still light anything, in metres.
+	static const float max_distance[] = { 0.0f, 60.0f, 150.0f, 300.0f, 600.0f };
+	const float distance_limit = max_distance[particle_lights_quality];
+	const uint32_t frame = RSG::rasterizer->get_frame_number();
+
+	for (const RID &rid : light_emitter_set) {
+		const Particles *particles = particles_owner.get_or_null(rid);
+		if (particles == nullptr || particles->mode != RSE::PARTICLES_MODE_3D || particles->particle_buffer.is_null() || particles->inactive) {
+			continue;
+		}
+		// Only emitters the renderer actually stepped recently: an emitter nothing draws keeps a stale buffer.
+		if (particles->last_processed_frame == UINT32_MAX || frame - particles->last_processed_frame > 1) {
+			continue;
+		}
+
+		LightEmitter e;
+		e.particle_buffer = particles->particle_buffer;
+		e.amount = particles->amount;
+		e.trail_size = (particles->trails_enabled && particles->trail_bind_poses.size() > 1) ? particles->trail_bind_poses.size() : 1;
+		e.particle_floats = (sizeof(ParticleData) / sizeof(float)) + 4 * particles->userdata_count;
+		e.count = particles->light_count;
+		e.range = particles->light_range;
+		e.energy = particles->light_energy;
+		e.color = particles->light_color;
+		e.xform = particles->use_local_coords ? particles->emission_transform : Transform3D();
+
+		const AABB world_aabb = particles->emission_transform.xform(particles->custom_aabb);
+		e.center = world_aabb.get_center();
+		e.radius = world_aabb.size.length() * 0.5f;
+
+		if (e.center.distance_to(p_camera) - e.radius > distance_limit) {
+			continue;
+		}
+		e.distance_sq = e.center.distance_squared_to(p_camera);
+		r_emitters.push_back(e);
+	}
+
+	r_emitters.sort_custom<LightEmitterNearest>();
+}
+
 int ParticlesStorage::particles_get_draw_passes(RID p_particles) const {
 	const Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL_V(particles, 0);
@@ -888,6 +968,29 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	frame_params.emitter_velocity[1] = p_particles->emitter_velocity.y;
 	frame_params.emitter_velocity[2] = p_particles->emitter_velocity.z;
 	frame_params.interp_to_end = p_particles->interp_to_end;
+
+	// Motion-interpolated emission: how fast the emitter moved since the previous step, so a particle born part way
+	// through this step can start where the emitter was at that moment.
+	frame_params.emission_motion[0] = 0.0f;
+	frame_params.emission_motion[1] = 0.0f;
+	frame_params.emission_motion[2] = 0.0f;
+	frame_params.flags = 0;
+	if (p_particles->interpolate_emission && !p_particles->use_local_coords && p_particles->mode == RSE::PARTICLES_MODE_3D) {
+		const Vector3 origin = p_particles->emission_transform.origin;
+		if (p_particles->prev_emission_origin_valid && !p_particles->clear && p_delta > 0.0) {
+			const Vector3 moved = origin - p_particles->prev_emission_origin;
+			// A teleport (respawn, a track wrap) is not motion: more than this in one step starts from the new place.
+			if (moved.length_squared() < MAX_EMISSION_MOTION_PER_STEP * MAX_EMISSION_MOTION_PER_STEP) {
+				const Vector3 velocity = moved / real_t(p_delta);
+				frame_params.emission_motion[0] = velocity.x;
+				frame_params.emission_motion[1] = velocity.y;
+				frame_params.emission_motion[2] = velocity.z;
+			}
+		}
+		p_particles->prev_emission_origin = origin;
+		p_particles->prev_emission_origin_valid = true;
+		frame_params.flags |= ParticlesFrameParams::FLAG_INTERPOLATE_EMISSION;
+	}
 
 	{ //collision and attractors
 
@@ -1499,6 +1602,8 @@ void ParticlesStorage::update_particles() {
 				continue;
 			}
 		}
+
+		particles->last_processed_frame = frame;
 
 		// TODO: Should use display refresh rate for all this.
 		float screen_hz = 60;

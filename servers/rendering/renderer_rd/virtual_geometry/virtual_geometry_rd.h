@@ -165,15 +165,19 @@ private:
 		uint64_t frame = 0;
 		float viewproj[16];
 		Size2i size;
+		// The pyramid built this frame, for whoever asks next (a frame builds it once).
+		uint64_t built_frame = UINT64_MAX;
+		RID built_texture;
+		float built_prev_viewproj[16];
+		uint32_t built_mips = 1;
+		Size2i built_size;
 	};
 	HashMap<ObjectID, HZBState> hzb_states;
 	VirtualGeometryHzbShaderRD hzb_shader;
 	RID hzb_shader_version;
 	RID hzb_pipeline;
+	void _dispatch_depth_pyramid(RenderSceneBuffersRD *rb, const Size2i &size, const Size2i &pyramid, uint32_t mips);
 	bool occlusion_enabled = true;
-
-	// Builds last frame's depth pyramid for this viewport if it is usable and returns its texture (all mips).
-	RID _build_hzb(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size);
 
 	struct PushConstant {
 		uint32_t instance_first;
@@ -257,6 +261,16 @@ public:
 		error_threshold = p_error_threshold;
 		shadow_error_threshold = p_shadow_error_threshold;
 	}
+	// Builds last frame's depth pyramid for this viewport if it is usable and returns its texture (all mips), with the
+	// previous frame's view projection (to look into it) and its size. Built once a frame, whoever asks first (the
+	// virtual geometry cull, the GPU-driven cull). An invalid RID when there is none: nothing is known about last
+	// frame's depth (the first frame, a resize, MSAA, multiview).
+	RID build_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size);
+	// The pyramid of the depth buffer as it is right now (two-phase occlusion builds it between its two passes), under the
+	// same conditions on the buffers (no MSAA, one view). Does not look at, or disturb, the last-frame bookkeeping above;
+	// both write one texture, so what built it last is what it holds.
+	bool can_build_current_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers) const;
+	RID build_current_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint32_t &r_mips, Size2i &r_size);
 	// Occlusion culling against the previous frame's depth (on by default).
 	void set_occlusion_enabled(bool p_enabled) { occlusion_enabled = p_enabled; }
 	bool is_enabled() const { return enabled; }

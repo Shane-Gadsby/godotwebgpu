@@ -229,7 +229,7 @@ void RenderingLowLatency::_limiter_wait(uint64_t p_blocked_usec) {
 	}
 	delay_usec = CLAMP(delay_usec, 0.0, 50000.0);
 	// Debugging: GODOT_LOW_LATENCY_FIXED_DELAY_US=<n> sleeps exactly that long and turns the controller off, which shows how
-	// the wait responds to a delay (webgpu_notes/TASKS.md section 2.78).
+	// the wait responds to a delay (webgpu_notes/TASKS.md section 2.81).
 	static const int64_t fixed_delay = OS::get_singleton()->has_environment("GODOT_LOW_LATENCY_FIXED_DELAY_US") ? OS::get_singleton()->get_environment("GODOT_LOW_LATENCY_FIXED_DELAY_US").to_int() : -1;
 	if (fixed_delay >= 0) {
 		delay_usec = double(fixed_delay);

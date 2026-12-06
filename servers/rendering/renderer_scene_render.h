@@ -224,6 +224,7 @@ public:
 	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
 	RendererEnvironmentStorage::Atmosphere environment_get_atmosphere(RID p_env) const;
 	virtual bool atmosphere_is_supported() const { return false; }
+	virtual bool particle_lights_is_supported() const { return false; }
 
 	virtual void environment_glow_set_use_bicubic_upscale(bool p_enable) = 0;
 
@@ -443,6 +444,7 @@ public:
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
 	virtual void set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {}
+	virtual void set_gpu_driven_settings(bool p_enabled, int p_quality) {}
 
 	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
 	virtual void gi_set_use_half_resolution(bool p_enable) = 0;

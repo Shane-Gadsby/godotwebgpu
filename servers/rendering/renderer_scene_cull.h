@@ -1338,6 +1338,7 @@ public:
 	PASS4(environment_set_atmosphere_look, RID, bool, const Color &, float)
 	PASS1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 	virtual bool atmosphere_is_supported() const override { return scene_render != nullptr && scene_render->atmosphere_is_supported(); }
+	virtual bool particle_lights_is_supported() const override { return scene_render != nullptr && scene_render->particle_lights_is_supported(); }
 	PASS1RC(Vector<float>, environment_get_glow_levels, RID)
 	PASS1RC(float, environment_get_glow_intensity, RID)
 	PASS1RC(float, environment_get_glow_strength, RID)
@@ -1449,6 +1450,7 @@ public:
 	/* Misc */
 	PASS1(set_debug_draw_mode, RSE::ViewportDebugDraw)
 	PASS3(set_virtual_geometry_settings, bool, float, float)
+	PASS2(set_gpu_driven_settings, bool, int)
 
 	PASS1(decals_set_filter, RSE::DecalFilter)
 	PASS1(light_projectors_set_filter, RSE::LightProjectorFilter)

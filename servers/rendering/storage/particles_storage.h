@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/color.h"
 #include "core/math/math_defs.h" // real_t
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -102,6 +103,12 @@ public:
 	virtual void particles_set_emission_transform(RID p_particles, const Transform3D &p_transform) = 0;
 	virtual void particles_set_emitter_velocity(RID p_particles, const Vector3 &p_velocity) = 0;
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp_to_end) = 0;
+
+	// Optional, native Vulkan Forward+ only: the other backends keep these no-ops.
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) {}
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) {}
+	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) {}
+	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const { return RSE::PARTICLE_LIGHTS_QUALITY_OFF; }
 
 	virtual int particles_get_draw_passes(RID p_particles) const = 0;
 	virtual RID particles_get_draw_pass_mesh(RID p_particles, int p_pass) const = 0;

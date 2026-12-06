@@ -102,6 +102,13 @@ private:
 	double emission_time = 0.0;
 	double active_time = 0.0;
 	float interp_to_end_factor = 0;
+	bool interpolate_emission = false;
+	bool particle_lights_enabled = false;
+	int particle_lights_count = 8;
+	float particle_lights_range = 3.0;
+	float particle_lights_energy = 4.0;
+	Color particle_lights_color = Color(1, 1, 1);
+	void _update_particle_lights();
 	Vector3 previous_velocity;
 	Vector3 previous_position;
 
@@ -138,6 +145,20 @@ public:
 	void set_trail_enabled(bool p_enabled);
 	void set_trail_lifetime(double p_seconds);
 	void set_interp_to_end(float p_interp);
+
+	void set_interpolate_emission(bool p_enabled);
+	bool get_interpolate_emission() const;
+
+	void set_particle_lights_enabled(bool p_enabled);
+	bool is_particle_lights_enabled() const;
+	void set_particle_lights_count(int p_count);
+	int get_particle_lights_count() const;
+	void set_particle_lights_range(float p_range);
+	float get_particle_lights_range() const;
+	void set_particle_lights_energy(float p_energy);
+	float get_particle_lights_energy() const;
+	void set_particle_lights_color(const Color &p_color);
+	Color get_particle_lights_color() const;
 
 	bool is_emitting() const;
 	int get_amount() const;
