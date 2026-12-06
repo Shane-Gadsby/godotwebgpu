@@ -192,6 +192,12 @@ void RaytracingEffects::_write_scene_ubo(const FrameParams &p_params) {
 	RD::get_singleton()->buffer_update(scene_ubo, 0, sizeof(SceneDataUBO), &ubo);
 }
 
+bool RaytracingEffects::has_history(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer) const {
+	const uint64_t history_key = uint64_t(p_render_buffers->get_instance_id()) ^ (uint64_t(p_context.hash()) << 1) ^ (uint64_t(p_layer) << 40);
+	const uint32_t *last_frame = history_frames.getptr(history_key);
+	return last_frame != nullptr && frame_params.frame - *last_frame == 1;
+}
+
 void RaytracingEffects::begin_frame(const FrameParams &p_params) {
 	frame_params = p_params;
 	_write_scene_ubo(p_params);
@@ -309,6 +315,7 @@ void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	push_constant.fade_add = p_settings.fade_from / fade_range + 1.0f;
 	push_constant.samples = MAX(p_settings.samples, 1u);
 	push_constant.frame = frame_params.frame;
+	push_constant.interleave = p_settings.interleave;
 
 	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
 	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
@@ -343,6 +350,8 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	push_constant.samples = MAX(p_settings.samples, 1u);
 	push_constant.frame = frame_params.frame;
 	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
+	push_constant.interleave = p_settings.interleave;
+	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -382,6 +391,8 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	push_constant.samples = MAX(p_settings.samples, 1u);
 	push_constant.frame = frame_params.frame;
 	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
+	push_constant.interleave = p_settings.interleave;
+	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -447,6 +458,7 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		push_constant.clamp_history = p_settings.clamp_history ? 1 : 0;
 		push_constant.rect_offset[0] = rect.position.x;
 		push_constant.rect_offset[1] = rect.position.y;
+		push_constant.interleave = history_valid ? p_settings.interleave : 1;
 
 		RD::Uniform u_noisy(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, noisy }));
 		RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, history_in }));

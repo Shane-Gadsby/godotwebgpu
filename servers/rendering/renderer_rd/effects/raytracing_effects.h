@@ -78,6 +78,7 @@ public:
 		float depth_tolerance = 0.05;
 		bool clamp_history = true;
 		int atrous_iterations = 3; // 0 turns the spatial filter off.
+		uint32_t interleave = 1; // What the trace pass used; the same value for both.
 		float depth_sigma = 0.02;
 		float normal_power = 32.0;
 		float signal_sigma = 0.0;
@@ -140,6 +141,8 @@ private:
 		float fade_add;
 		uint32_t samples;
 		uint32_t frame;
+		uint32_t interleave;
+		uint32_t pad[3];
 	};
 
 	struct ReflectionPushConstant {
@@ -150,7 +153,9 @@ private:
 		uint32_t samples;
 		uint32_t frame;
 		uint32_t last_frame_valid;
-		float pad;
+		uint32_t interleave;
+		uint32_t closest_hit;
+		uint32_t pad[3];
 	};
 
 	struct GIPushConstant {
@@ -161,7 +166,9 @@ private:
 		uint32_t samples;
 		uint32_t frame;
 		uint32_t last_frame_valid;
-		float pad;
+		uint32_t interleave;
+		uint32_t closest_hit;
+		uint32_t pad[3];
 	};
 
 	struct TemporalPushConstant {
@@ -170,7 +177,8 @@ private:
 		uint32_t history_valid;
 		uint32_t clamp_history;
 		int32_t rect_offset[2];
-		int32_t pad[2];
+		uint32_t interleave;
+		uint32_t pad;
 	};
 
 	struct AtrousPushConstant {
@@ -228,6 +236,10 @@ public:
 
 	void begin_frame(const FrameParams &p_params);
 
+	// Whether the denoiser has a usable history for this context and layer from the previous frame. Tracing is only
+	// interleaved when it does: the first frames trace every pixel.
+	bool has_history(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer = 0) const;
+
 	// Traces shadow rays for one light into the noisy texture's p_layer of the shadows context.
 	void trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const ShadowLight &p_light, uint32_t p_layer);
 
@@ -238,6 +250,7 @@ public:
 		float fade_from = 50.0; // Metres: the ambient occlusion fades out between these distances.
 		float fade_to = 300.0;
 		uint32_t samples = 1;
+		uint32_t interleave = 1; // Trace every pixel every frame (1), every other frame (2) or every fourth (4).
 	};
 
 	// Traces ambient occlusion rays into the noisy texture of the ambient occlusion context.
@@ -247,6 +260,8 @@ public:
 		float max_distance = 300.0; // Metres a reflected ray looks for a surface.
 		float roughness_cutoff = 0.7;
 		uint32_t samples = 1;
+		uint32_t interleave = 1;
+		bool closest_hit = false; // Find the nearest surface along a ray, not just any: several times the cost.
 	};
 
 	// Traces reflection rays into the noisy texture of the reflections context. p_last_frame is the previous frame's
@@ -257,6 +272,8 @@ public:
 		float max_distance = 20.0; // Metres a bounce ray looks for a surface.
 		float intensity = 1.0; // The Environment's SSIL intensity.
 		uint32_t samples = 1;
+		uint32_t interleave = 1;
+		bool closest_hit = false;
 	};
 
 	// Traces diffuse bounce rays into the noisy texture of the global illumination context.

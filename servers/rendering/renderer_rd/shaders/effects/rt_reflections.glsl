@@ -28,13 +28,21 @@ layout(push_constant, std430) uniform Params {
 	uint samples;
 	uint frame;
 	uint last_frame_valid;
-	float pad;
+	uint interleave;
+	uint closest_hit; // 1: find the nearest surface along the ray; 0: any surface is good enough (several times cheaper).
+	uint pad0;
+	uint pad1;
+	uint pad2;
 }
 params;
 
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
+		return;
+	}
+
+	if (!rt_pixel_traced(pixel, params.frame, params.interleave)) {
 		return;
 	}
 
@@ -85,7 +93,7 @@ void main() {
 		}
 
 		rayQueryEXT ray_query;
-		rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsOpaqueEXT, 0x80u, origin, 0.0, reflected, params.max_distance);
+		rayQueryInitializeEXT(ray_query, tlas, params.closest_hit != 0u ? gl_RayFlagsOpaqueEXT : (gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT), 0x80u, origin, 0.0, reflected, params.max_distance);
 		while (rayQueryProceedEXT(ray_query)) {
 		}
 

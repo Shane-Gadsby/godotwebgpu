@@ -27,12 +27,20 @@ layout(push_constant, std430) uniform Params {
 	float fade_add;
 	uint samples;
 	uint frame;
+	uint interleave;
+	uint pad0;
+	uint pad1;
+	uint pad2;
 }
 params;
 
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
+		return;
+	}
+
+	if (!rt_pixel_traced(pixel, params.frame, params.interleave)) {
 		return;
 	}
 

@@ -420,16 +420,18 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 	switch (quality) {
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
 			settings.samples = 1;
+			settings.interleave = 4;
 			denoise_settings.atrous_iterations = 2;
 			denoise_settings.max_history = 16.0;
 		} break;
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
-			settings.samples = 2;
+			settings.samples = 1;
+			settings.interleave = 2;
 			denoise_settings.atrous_iterations = 3;
 			denoise_settings.max_history = 24.0;
 		} break;
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
-			settings.samples = 4;
+			settings.samples = 2;
 			denoise_settings.atrous_iterations = 3;
 			denoise_settings.max_history = 32.0;
 		} break;
@@ -446,6 +448,10 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 		rb->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
 	}
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_ao(), 1);
+	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_ao())) {
+		settings.interleave = 1;
+	}
+	denoise_settings.interleave = settings.interleave;
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
@@ -467,6 +473,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	switch (quality) {
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
 			settings.samples = 1;
+			settings.interleave = 2;
 			denoise_settings.atrous_iterations = 2;
 			denoise_settings.max_history = 8.0;
 		} break;
@@ -486,12 +493,17 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 			denoise_settings.max_history = 24.0;
 		} break;
 	}
+	settings.closest_hit = quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH;
 	// A mirror must stay sharp: the filter only works where the history is short, and the signal term keeps edges.
 	denoise_settings.signal_sigma = 0.25;
 	denoise_settings.normal_power = 64.0;
 	denoise_settings.young_history = 2.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
+		settings.interleave = 1;
+	}
+	denoise_settings.interleave = settings.interleave;
 
 	RID last_frame;
 	if (rb->has_texture(RB_SCOPE_SSLF, RB_LAST_FRAME)) {
@@ -520,11 +532,13 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	switch (quality) {
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
 			settings.samples = 1;
+			settings.interleave = 4;
 			denoise_settings.atrous_iterations = 3;
 			denoise_settings.max_history = 16.0;
 		} break;
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
-			settings.samples = 2;
+			settings.samples = 1;
+			settings.interleave = 2;
 			denoise_settings.atrous_iterations = 3;
 			denoise_settings.max_history = 24.0;
 		} break;
@@ -539,10 +553,15 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 			denoise_settings.max_history = 48.0;
 		} break;
 	}
+	settings.closest_hit = quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH;
 	denoise_settings.signal_sigma = 0.5;
 	denoise_settings.normal_power = 16.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
+		settings.interleave = 1;
+	}
+	denoise_settings.interleave = settings.interleave;
 
 	RID last_frame;
 	if (rb->has_texture(RB_SCOPE_SSLF, RB_LAST_FRAME)) {

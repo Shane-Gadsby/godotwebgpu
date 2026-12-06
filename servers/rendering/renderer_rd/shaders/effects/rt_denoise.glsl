@@ -29,7 +29,8 @@ layout(push_constant, std430) uniform Params {
 	uint history_valid; // 0 when the history is stale (first frame, feature just switched on).
 	uint clamp_history; // Clamp the history to the range of the neighbourhood, against ghosting.
 	ivec2 rect_offset; // The dispatch covers a rectangle of the image starting here.
-	ivec2 pad;
+	uint interleave; // The trace pass only traced every this many pixels' worth this frame (see rt_pixel_traced()).
+	uint pad;
 }
 params;
 
@@ -89,6 +90,13 @@ void main() {
 	if (history_weight > 0.01) {
 		history /= history_weight;
 		history_count /= history_weight;
+
+		if (!rt_pixel_traced(pixel, uint(rt_scene.camera_world.w), params.interleave)) {
+			// Not traced this frame: the reprojected history stands in.
+			imageStore(output_signal, pixel, history);
+			imageStore(output_depth, pixel, vec4(linear_depth, history_count, 0.0, 0.0));
+			return;
+		}
 
 		if (params.clamp_history != 0u) {
 			vec3 lo = current.rgb;

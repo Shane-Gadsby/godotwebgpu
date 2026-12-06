@@ -29,6 +29,17 @@ vec2 rt_random2(ivec2 p_pixel, uint p_frame, uint p_sample) {
 	return vec2(float(a) * (1.0 / 4294967296.0), float(b) * (1.0 / 4294967296.0));
 }
 
+// Interleaved tracing: with p_interleave of 2 or 4 a pixel is traced only every 2nd or 4th frame (a checkerboard, or a
+// 2x2 block in turn) and the denoiser carries the history of the others forward. 1 traces every pixel every frame.
+bool rt_pixel_traced(ivec2 p_pixel, uint p_frame, uint p_interleave) {
+	if (p_interleave == 2u) {
+		return uint((p_pixel.x + p_pixel.y) & 1) == (p_frame & 1u);
+	} else if (p_interleave >= 4u) {
+		return uint((p_pixel.x & 1) + 2 * (p_pixel.y & 1)) == ((p_frame * 3u) & 3u);
+	}
+	return true;
+}
+
 vec3 rt_view_position(vec2 p_uv, float p_depth) {
 	vec4 p = rt_scene.inv_projection * vec4(p_uv * 2.0 - 1.0, p_depth, 1.0);
 	return p.xyz / p.w;

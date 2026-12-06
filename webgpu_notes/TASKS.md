@@ -3078,6 +3078,21 @@ get_normal_roughness()`, roughness decoded as `rt_decode_roughness()` in `rt_com
 (`RTSceneData`, current and previous frame). Motion vectors are not used by our filter (it reprojects from depth), so
 task 106 would turn them on for the viewport itself.
 
+**Frame cost** (RTX 4080 SUPER, 2560x1440, a dev build editor, GPU time as the viewport reports it; the card was shared with
+other workers throughout, so read these as best cases, +/- a few ms, and see trap 2.71-c). Quality levels: low and
+medium trace ambient occlusion, reflections and global illumination for a quarter or half of the pixels per frame (the
+denoiser carries the rest), low and medium take any hit along a ray for reflections and global illumination, high and
+ultra the nearest.
+- Scratch scene (10 meshes, sun and one omni light), raster 1.1 ms: shadows +1.3 (low), ambient occlusion +0.7
+  (medium), reflections +0.5 (low), global illumination +0.6 (low); everything on at ultra about +4.
+- The racing game (`ar-wing-racing`, 806k triangles over 589 surfaces, raster 7 to 10 ms): ambient occlusion low about +2,
+  shadows medium about +4, reflections medium (any hit) about +2, global illumination medium (any hit) about +5.
+  **Reflections high (nearest hit) cost about +80 ms and global illumination high about as much**: in that scene the
+  nearest hit is several times dearer than any hit even for 5 m rays (`GODOT_RT_SKIP`, ray length and removing the biggest
+  surface made no difference). Not understood yet; the suspects are the BLAS quality (built once, `PREFER_FAST_TRACE`,
+  not compacted) and the TLAS being rebuilt `PREFER_FAST_BUILD` with 589 overlapping instances. Until it is, the game
+  should use medium for those two.
+
 **Known limits, in the order they should be closed:**
 1. Skinned and blend shape meshes are not in the scene (no per-frame BLAS refit yet); MultiMesh and particles neither.
 2. Alpha tested (scissor, hash, discard) and translucent surfaces are left out; the first would need an any-hit alpha
@@ -3950,6 +3965,26 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Stale exports**: `scene_smoketest/run_scenes.mjs --export-only` needs `GODOT_EDITOR_BIN` and `GODOT_TEMPLATE_ZIP` or it exports
   nothing (default is the macOS editor); an editor without `webgpu=yes` bakes nothing; a commit after the build mismatches the
   baked cache. Check `baked > 0` and the template/editor version before trusting a number.
+
+- **Trap 2.71-a: `rayQueryEXT` is undeclared under `#version 450`.** glslang only declares the ray query types from
+  `#version 460`, whatever `#extension GL_EXT_ray_query : require` says, so a ray query compute shader starts
+  `#version 460`. The error ("'rayQueryEXT' : undeclared identifier") reads like a missing extension. spirv-reflect also
+  prints "OpTypeRayQueryKHR is not supported yet." for these shaders; it is harmless, the bindings reflect fine.
+- **Trap 2.71-b: judge shadows on a matte floor.** A glossy dark floor (roughness 0.1) shows a shadow only as a small
+  change in the specular term, so ray traced shadows looked missing for an hour while they were right. Use a rough floor
+  for shadow and global illumination A/B shots, and a glossy dark one only for reflections.
+- **Trap 2.71-c: frame cost on the shared 4080.** Other workers use the GPU: the same game frame measured 7 ms and 65 ms
+  inside one run, and a no-op change moved results by 3x. Take the minimum over several hundred frames per mode (the scratch
+  scene's `gpu_min`) and interleave the A and B runs; a mean tells you nothing. `GODOT_RT_SKIP=trace|denoise` leaves one
+  stage out and `GODOT_RT_DEBUG=1` prints the scene's size, for splitting a cost.
+- **Trap 2.71-e: the nearest hit can be 10x dearer than any hit.** `gl_RayFlagsTerminateOnFirstHitEXT` took a reflection
+  trace in the racing game from about 80 ms to about 12 ms at 1440p, with the same rays. Shadows and ambient occlusion
+  already use it (they only ask "is something there"), so they were cheap from the start and made the cost of
+  reflections and global illumination a surprise. Measure a trace stage with `GODOT_RT_SKIP=denoise` before touching
+  anything else, and vary one thing at a time (ray length, flags, which surfaces are in the scene).
+- **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
+  every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
+  GDScript (`.gdb`), so an edit to its capture harness uses braces.
 
 ## 4. Archive: completed work
 
