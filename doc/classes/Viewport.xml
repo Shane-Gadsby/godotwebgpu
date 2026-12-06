@@ -346,7 +346,7 @@
 			[b]Reflections[/b]: replaces screen space reflections. Needs [member Environment.ssr_enabled]. Rays find the surface exactly, including ones SSR cannot (off the depth buffer's view); the colour comes from the previous frame, so a surface that is not on screen falls back to the reflection probe or sky.
 			[b]Global illumination[/b]: replaces screen space indirect lighting. Needs [member Environment.ssil_enabled]; uses its radius and intensity. It adds the light that on-screen surfaces bounce onto each other.
 			Quality levels are [constant RAYTRACING_QUALITY_OFF] (the raster effect runs), then [constant RAYTRACING_QUALITY_LOW] to [constant RAYTRACING_QUALITY_ULTRA] (more rays per pixel and a longer denoiser history). Low and medium trace ambient occlusion, reflections and global illumination for only a half or a quarter of the pixels each frame and let the denoiser carry the rest. For reflections and global illumination, low and medium take the first surface a ray finds, high and ultra the nearest one: that is exact, but several times slower in a scene with a lot of geometry, so the cost of those two levels depends heavily on the scene.
-			Only meshes with opaque, non-alpha-tested materials are in the ray traced scene; skinned and blend shape meshes, MultiMesh and particles are not yet. Not available with multiview (XR). Check [method is_raytracing_supported] first.
+			Only meshes with opaque, non-alpha-tested materials are in the ray traced scene (skinned and blend shape meshes, and meshes edited in place, are); MultiMesh and particles are not yet. Not available with multiview (XR). Check [method is_raytracing_supported] first.
 			</description>
 		</method>
 		<method name="update_mouse_cursor_state">
