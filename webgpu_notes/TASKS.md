@@ -4033,7 +4033,7 @@ NVIDIA's own first-run kernels and the run is noisy (another job shared the GPU)
 The device lost once, 20 s after Ray Reconstruction came on with frame generation also on, under Xvfb on the shared GPU
 (`VK_ERROR_DEVICE_LOST`); a second identical run did not repeat it, and it is not related to compiles.
 
-### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07` *(AAA gap 3; work task 111)*
+### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07, TWO-PHASE OCCLUSION DONE 2026-12-07` *(AAA gap 3; work task 111)*
 
 Godot builds its draw lists on the CPU: a cull walks the scene, every surviving instance becomes a list element, the lists are
 sorted, and the draws are recorded. That is the usual limit with thousands of objects. This section extends what virtual
@@ -4124,8 +4124,9 @@ Nothing here is upstream; the changes are in new files plus small edits to `rend
   pass are not culled by the GPU**, because the CPU's per-light frustum cull is already exact for them and an occlusion
   test against the camera's depth would be wrong for a shadow caster.
 - **Quality.** `Viewport.gpu_driven_quality`: `GPU_DRIVEN_QUALITY_FRUSTUM` (the camera's frustum, and the frustum of each
-  shadow map for a MultiMesh), `GPU_DRIVEN_QUALITY_OCCLUSION` (default; also a depth pyramid of the previous frame,
-  built once per frame by `VirtualGeometryRD::build_depth_pyramid()` and shared with virtual geometry), and
+  shadow map for a MultiMesh), `GPU_DRIVEN_QUALITY_OCCLUSION` (default; also a depth pyramid, in two phases around the depth
+  pre-pass, see "Two-phase occlusion"; where that cannot be done, the previous frame's depth, built once per frame by
+  `VirtualGeometryRD::build_depth_pyramid()` and shared with virtual geometry), and
   `GPU_DRIVEN_QUALITY_MAX_CULLING` (also nothing under about three quarters of a pixel). The occlusion test looks up
   the box's screen rectangle, grown by how far its centre moved since last frame, in the pyramid's farthest depth.
 - **Off, unsupported, excluded.** Off by default. `RenderingServer.is_gpu_driven_supported()` is true where the device
@@ -4155,6 +4156,68 @@ a MultiMesh sheds instances; with most of the scene in view (from above) it is t
 quarter to a third. Costs: the CPU gathers bounds and sets the cull up, 0.2 to 0.6 ms in the stage timers for 6,000
 elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the three kernels, a stamp of `--gpu-profile`).
 
+**Two-phase occlusion (board task 126, 2026-12-07; native Vulkan, 4080 SUPER).** Phase 1 tested against the previous frame's
+depth and so showed anything a moving camera uncovered a frame late; a camera that went through a wall blanked the frame for
+two. The racing game flies at 300 m/s, so `OCCLUSION` is now a two-phase cull, and it draws what the normal path draws, frame
+for frame.
+- **Flow** (`RenderForwardClustered::render_scene()`, the opaque list, when there is a depth pre-pass and no 3D MSAA):
+  1. `GpuDrivenRD::cull_begin()` (phase 1): per instance, the frustum and the smallest-size test only, and the instance is
+     drawn when a persistent flag says it was drawn the last time this viewport rendered. The depth pre-pass draws those.
+  2. `cull_finish()` builds the depth pyramid from the depth that drew (`VirtualGeometryRD::build_current_depth_pyramid()`,
+     the same texture and kernel as the last-frame pyramid, no matrix movement to allow for) and runs phase 2: every
+     instance, against that pyramid; those that pass and were not drawn in phase 1 get their commands, and the flag of every
+     instance is rewritten to "passed" for next frame. A second depth pre-pass (`gpu_driven_phases = 2`, `gpu_driven_only`)
+     draws them into the same depth buffer, loaded, not cleared.
+  3. The colour pass draws both sets (`gpu_driven_phases = 3`). An instance that phase 1 drew and the pyramid then hides is
+     wasted work for one frame (its flag drops, so it is not drawn in phase 1 next frame).
+  What is drawn is exactly the set the pyramid does not hide, so no stale flag can drop something visible: with every flag
+  zero (first frame, a teleport, a camera through a wall) phase 2 simply draws all the survivors, which is what the CPU path
+  does too. A bad flag costs a draw, never a pixel.
+- **The flag.** One `uint` per mesh instance surface, by a stable id the surface cache carries (`gpu_driven_id`, from
+  `GpuDrivenRD::acquire_id()`, released in the cache's destructor; a rebuilt surface gets a new id and is drawn by phase 2
+  once), in one persistent buffer per viewport (by `RenderSceneBuffersRD`), and one buffer per MultiMesh draw (by the same id,
+  one `uint` per instance, freed after 120 unused frames). The buffers of a viewport that has not rendered for 600 frames go once more than eight viewports have been seen.
+- **MultiMesh.** One packed buffer as before: phase 1's survivors first, phase 2's after them. Three indirect commands per
+  draw: phase 1's (`firstInstance` 0), phase 2's (`firstInstance` = phase 1's count, which the scene shader adds to the
+  instance index as it does for a MultiMesh's own buffer) and the sum for the colour pass, which therefore draws one command
+  as before. A mesh instance run has two regions of streak commands and two counts; the colour pass issues two multi draws
+  (about 2 x 96 draws on the city).
+- **Motion list.** Not in the depth pre-pass (the motion pass draws it after the opaque colour pass), so it needs no flags:
+  one cull after the pre-pass, against the pyramid built between the two phases. That pyramid lacks phase 2's depth, which
+  only means a few more motion instances survive than need to. No lag at all.
+- **Shadow passes.** Unchanged and frustum-only (MultiMesh casters; mesh instance casters are still not culled by the GPU):
+  an occlusion test against the camera's depth is wrong for a caster.
+- **Falls back** to testing the previous frame's depth, as phase 1 did, when there is no depth pre-pass
+  (`rendering/driver/depth_prepass/enable` off and nothing forcing one), and with 3D MSAA (the pyramid needs a plain depth
+  texture; before, MSAA had no occlusion at all, and still has none there). No XR.
+- **One-phase mode.** Not a quality level. Phase 2 costs 0.0 to 0.1 ms of GPU and 0.04 to 0.06 ms of CPU on the city (below);
+  there is nothing worth that saves, and a setting that trades the picture for it would only be picked wrongly.
+  `GODOT_GPU_DRIVEN_ONE_PHASE=1` runs the old one-phase cull, to compare. `GODOT_GPU_DRIVEN_STATS=1` now also prints how many
+  instances each phase drew and how many of phase 1's were then found hidden.
+- **Evidence** (`webgpu_tests/gpu_driven/run.sh`, 1280x720, 90 frames each, RMSE against the normal path frame by frame):
+
+| Flight | one-phase: frames differing, worst frame | two-phase: frames differing |
+|---|---|---|
+| 300 m/s down a street (5 m a frame at 60 fps) | 57 of 90, 3.1% RMSE | 0 of 90 |
+| the same through a wall across the street | 60 of 90, 6.8% RMSE | 0 of 90 |
+| the same, the city as MultiMeshes | 57 of 90, 3.1% RMSE | 0 of 90 |
+
+  The street, aerial and 72 m/s flights are RMSE 0 too (phase 1's 0.4% at 72 m/s is gone). GPU time, the city of §2.76's
+  table at 1920 x 1080 with shadows, the 10th percentile of 300 frames, best of three runs of each arm in turn
+  (the 4080 shared, load average 25):
+
+| View | GPU ms normal | one-phase | two-phase | CPU ms one-phase | two-phase |
+|---|---|---|---|---|---|
+| street | 5.25 | 1.89 | 1.95 | 1.59 | 1.63 |
+| flying 72 m/s | 4.15 | 1.57 | 1.55 | 0.85 | 0.89 |
+| flying 300 m/s | 4.13 | 1.67 | 1.78 | 0.85 | 0.91 |
+| through a wall at 300 m/s | 4.26 | 1.62 | 1.70 | 1.06 | 0.89 |
+| from above | 5.36 | 3.96 | 3.99 | 1.76 | 1.81 |
+| street, city as MultiMeshes | 7.13 | 2.54 | 2.52 | 0.34 | 0.37 |
+
+  At 300 m/s the median is 2.9 ms against 1.95: two-phase draws what is uncovered each frame, which one-phase drew a frame
+  late (and wrongly absent for that frame), so that difference is real work and not overhead.
+
 **What is left (written down, not built).**
 - **Take the per-instance CPU work away for plain nodes.** The CPU cull and the list fill are 80% of the CPU in the
   normal path and run for every instance whatever the GPU later decides. A GPU-resident scene would do: static
@@ -4164,9 +4227,7 @@ elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the th
   voxel GI, SDFGI, lightmaps, the shadow caster lists) has to keep seeing, and a place for the per-instance fade, GI
   and lightmap data the element fill computes each frame. Until then, 10,000+ identical-material props want to be
   `MultiMesh`es, where the CPU cost is per MultiMesh.
-- **Two-phase occlusion.** Draw what was visible last frame, build the pyramid from that frame's own depth, test the rest
-  against it and draw what turns up. It removes the one frame of lag at speed (the racing game's 250 m/s) and needs a
-  second small depth pre-pass and a persistent per-instance visibility bit (a stable id for a plain node).
+- **Two-phase occlusion** is built, see "Two-phase occlusion" below (board task 126).
 - **Mesh instance casters in shadow passes** (a light's own pyramid, or a size test against the shadow map's texels) and
   **transparent surfaces** are not culled by the GPU.
 - Ordinary-run streaks fragment when visibility is random inside a run (worst case a command per two elements);
@@ -4174,7 +4235,15 @@ elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the th
 
 **Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
 
-- **Trap 2.76-a: occlusion against last frame's depth lags a frame at speed.** An instance that is just uncovered by the
+- **Trap 2.76-g: the two-phase cull has to know about the depth pre-pass before it begins.** `depth_pre_pass` is only known
+  late in `render_scene()` (after the SSAO, SSR and stencil flags and the framebuffer), well after where phase 1 ran its cull,
+  so the opaque cull moved to just before the pre-pass block. The motion list is culled after the pre-pass, against that
+  frame's pyramid. A test that did not use a depth pre-pass would have gone through the last-frame fallback unnoticed: the
+  statistics line shows "(N in phase 1, N in phase 2, ...)" only when both phases ran.
+- **Trap 2.76-h: `dev_mode=yes` builds `godot.linuxbsd.editor.x86_64`, not `.dev.`.** `webgpu_tests/gpu_driven/run.sh` takes
+  the editor as its first argument and falls back to the plain name.
+
+- **Trap 2.76-a: occlusion against last frame's depth lags a frame at speed (fixed by the two-phase cull, which is why it exists).** An instance that is just uncovered by the
   camera moving past an occluder was hidden in last frame's depth, so it is culled and appears a frame late (the fly-through's
   0.1% of pixels). Growing the looked-up rectangle by how far the instance's own centre moved helps little, since it is the
   occluder's parallax that opens the gap, not the instance's. The fix is the two-phase test above, not a margin. The worst case

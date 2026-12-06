@@ -216,6 +216,45 @@ void VirtualGeometryRD::_grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_ne
 	r_buffer = RD::get_singleton()->storage_buffer_create(r_capacity * p_element_size, Span<uint8_t>(), p_indirect ? RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT : 0);
 }
 
+void VirtualGeometryRD::_dispatch_depth_pyramid(RenderSceneBuffersRD *rb, const Size2i &size, const Size2i &pyramid, uint32_t mips) {
+	static const StringName context = SNAME("virtual_geometry");
+	static const StringName hzb_name = SNAME("hzb");
+
+	RenderingDevice *rd = RD::get_singleton();
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID shader_rid = hzb_shader.version_get_shader(hzb_shader_version, 0);
+	RID depth = rb->get_depth_texture();
+
+	rd->draw_command_begin_label("Virtual Geometry Depth Pyramid");
+	RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, hzb_pipeline);
+	for (uint32_t m = 0; m < mips; m++) {
+		const Size2i dest_size = Size2i(MAX(pyramid.x >> m, 1), MAX(pyramid.y >> m, 1));
+		const Size2i source_size = m == 0 ? size : Size2i(MAX(pyramid.x >> (m - 1), 1), MAX(pyramid.y >> (m - 1), 1));
+		RID source = m == 0 ? depth : rb->get_texture_slice(context, hzb_name, 0, m - 1, 1, 1);
+		RID dest = rb->get_texture_slice(context, hzb_name, 0, m, 1, 1);
+
+		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, source }));
+		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, dest);
+		rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_source), 0);
+		rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 1, u_dest), 1);
+
+		HZBPushConstant pc;
+		pc.dest_size[0] = dest_size.x;
+		pc.dest_size[1] = dest_size.y;
+		pc.source_size[0] = source_size.x;
+		pc.source_size[1] = source_size.y;
+		pc.copy = m == 0 ? 1 : 0;
+		pc.pad[0] = pc.pad[1] = pc.pad[2] = 0;
+		rd->compute_list_set_push_constant(list, &pc, sizeof(HZBPushConstant));
+		rd->compute_list_dispatch_threads(list, dest_size.x, dest_size.y, 1);
+		rd->compute_list_add_barrier(list);
+	}
+	rd->compute_list_end();
+	rd->draw_command_end_label();
+}
+
 RID VirtualGeometryRD::build_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size) {
 	static const StringName context = SNAME("virtual_geometry");
 	static const StringName hzb_name = SNAME("hzb");
@@ -248,39 +287,7 @@ RID VirtualGeometryRD::build_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_re
 		}
 		r_mips = mips;
 
-		RenderingDevice *rd = RD::get_singleton();
-		UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-		RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-		RID shader_rid = hzb_shader.version_get_shader(hzb_shader_version, 0);
-		RID depth = rb->get_depth_texture();
-
-		rd->draw_command_begin_label("Virtual Geometry Depth Pyramid");
-		RD::ComputeListID list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(list, hzb_pipeline);
-		for (uint32_t m = 0; m < mips; m++) {
-			const Size2i dest_size = Size2i(MAX(pyramid.x >> m, 1), MAX(pyramid.y >> m, 1));
-			const Size2i source_size = m == 0 ? size : Size2i(MAX(pyramid.x >> (m - 1), 1), MAX(pyramid.y >> (m - 1), 1));
-			RID source = m == 0 ? depth : rb->get_texture_slice(context, hzb_name, 0, m - 1, 1, 1);
-			RID dest = rb->get_texture_slice(context, hzb_name, 0, m, 1, 1);
-
-			RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, source }));
-			RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, dest);
-			rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_source), 0);
-			rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 1, u_dest), 1);
-
-			HZBPushConstant pc;
-			pc.dest_size[0] = dest_size.x;
-			pc.dest_size[1] = dest_size.y;
-			pc.source_size[0] = source_size.x;
-			pc.source_size[1] = source_size.y;
-			pc.copy = m == 0 ? 1 : 0;
-			pc.pad[0] = pc.pad[1] = pc.pad[2] = 0;
-			rd->compute_list_set_push_constant(list, &pc, sizeof(HZBPushConstant));
-			rd->compute_list_dispatch_threads(list, dest_size.x, dest_size.y, 1);
-			rd->compute_list_add_barrier(list);
-		}
-		rd->compute_list_end();
-		rd->draw_command_end_label();
+		_dispatch_depth_pyramid(rb, size, pyramid, mips);
 		result = rb->get_texture(context, hzb_name);
 	} else if (!had_texture && size.x > 1 && size.y > 1) {
 		const Size2i pyramid = Size2i(Math::next_power_of_2((uint32_t)size.x), Math::next_power_of_2((uint32_t)size.y));
@@ -321,6 +328,33 @@ RID VirtualGeometryRD::build_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_re
 		}
 	}
 	return result;
+}
+
+bool VirtualGeometryRD::can_build_current_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers) const {
+	const RenderSceneBuffersRD *rb = p_render_buffers.ptr();
+	const Size2i size = rb->get_internal_size();
+	return rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && rb->get_view_count() == 1 && size.x > 1 && size.y > 1;
+}
+
+RID VirtualGeometryRD::build_current_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint32_t &r_mips, Size2i &r_size) {
+	static const StringName context = SNAME("virtual_geometry");
+	static const StringName hzb_name = SNAME("hzb");
+
+	ERR_FAIL_COND_V(!can_build_current_depth_pyramid(p_render_buffers), RID());
+	RenderSceneBuffersRD *rb = p_render_buffers.ptr();
+	const Size2i size = rb->get_internal_size();
+	const Size2i pyramid = Size2i(Math::next_power_of_2((uint32_t)size.x), Math::next_power_of_2((uint32_t)size.y));
+	uint32_t mips = 1;
+	while ((pyramid.x >> mips) > 0 || (pyramid.y >> mips) > 0) {
+		mips++;
+	}
+	if (!rb->has_texture(context, hzb_name)) {
+		rb->create_texture(context, hzb_name, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, pyramid, 1, mips);
+	}
+	r_mips = mips;
+	r_size = pyramid;
+	_dispatch_depth_pyramid(rb, size, pyramid, mips);
+	return rb->get_texture(context, hzb_name);
 }
 
 uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view) const {
