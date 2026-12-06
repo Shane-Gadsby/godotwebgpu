@@ -3494,7 +3494,7 @@ GLSL compile, not the driver's pipeline compile; 4.4's ubershaders may already h
 8. Volumetric clouds (116). 9. Terrain and foliage at scale (117). 10. Async compute (118). 11. FSR 3 and XeSS (119).
 12. Weather and wet surfaces (120). 13. Long-distance shadows (121). 14. HDR output on Linux (122).
 
-### 2.74 Hitch-free world streaming: section loading and upload pacing on native Vulkan `IN PROGRESS` *(AAA item 1, board task 109)*
+### 2.74 Hitch-free world streaming: section loading and upload pacing on native Vulkan `BUILT 2026-12-07, release-build numbers still to take` *(AAA item 1, board task 109)*
 
 The brief was "Godot loads a scene whole and keeps every texture resident". Checked against this tree (4.8 base), that
 is half out of date, so the section is mostly about what is *still* missing.
@@ -3503,77 +3503,129 @@ is half out of date, so the section is mostly about what is *still* missing.
 
 | Piece | State |
 |---|---|
-| Texture mip streaming: `modules/texture_streaming` (`TextureStreaming` singleton), `StreamedTexture2D`, the "Texture2D Streamed" importer, shader feedback buffers in Forward+ and Mobile, `rendering/textures/streaming/*` (enabled, budget, min/max LOD, ops per second), `flush_texture_streaming()` | merged, godot#113429 (2026-08-27), fixes in #123656, #123662, #125910; experimental, off by default |
+| Texture mip streaming: `modules/texture_streaming` (`TextureStreaming` singleton), `StreamedTexture2D`, the "Texture2D Streamed" importer, shader feedback buffers in Forward+ and Mobile, `rendering/textures/streaming/*` (enabled, budget, min/max LOD, ops per second), `flush_texture_streaming()` | merged, godot#113429 (2026-08-27), fixes in #123656, #123662, #125910; experimental, off by default, turning it on needs a restart |
 | Async `ResourceLoader` (`load_threaded_request/get`), textures and meshes created from loader threads through `RenderingDevice` transfer workers (`RendererRD::can_create_resources_async()`) | in the engine; open follow-ups #109036 (non-blocking `load_threaded`), #120336 (loader deadlock), #104008 (token leak) |
 | Mesh streaming (godot-proposals#6109), level/world streaming (#1197, #2889, #7144, #11728 world partition), virtual/sparse textures (#1834) | proposals only, nothing merged |
 
-So there is no gap in texture mip streaming itself; what the brief called a gap is a gap in how the *rest* of a section
-reaches the screen.
+So there is no gap in texture mip streaming itself, and the first attempt at the brief's numbers showed the same for
+loading: a section loaded with `load_threaded_request` is already close to hitch-free. The work below is what the
+measurements still found.
 
-**Measured, 2026-12-07** (`stream/proj` in the scratchpad: 24 generated sections of 250 m, each 6 DXT 4096 textures
-with mips (67 MB), 80 meshes, a 20k triangle trimesh body and 3 lights, flown at 250 m/s, 1920x1080 in a SubViewport on
-Xvfb so the present path does not throttle, RTX 4080 SUPER, dev editor). Per-frame times are the main thread's own
-`Main::iteration()`, split by `GODOT_HITCH_LOG` (new, below), not wall time, because Xvfb adds its own jitter.
+**Test rig** (scratchpad `stream/`, not in the repo): 24 generated sections of 250 m, each six DXT 4096 textures with
+mips (67 MB), a 20k triangle ground mesh and trimesh body, props and three lights, flown at 250 m/s through a 1920x1080
+SubViewport inside a 160x90 window on Xvfb, RTX 4080 SUPER, **dev build** (no optimisation, so absolute times are
+several times a release build's; the shape is what counts). The "light" set has 85 nodes a section, the "heavy" one 500
+(400 props, 100 box bodies). Per-frame times come from `GODOT_HITCH_LOG=0` (below), five or more interleaved runs per
+configuration, medians quoted.
 
-| Mode (stock engine) | median | p99 | p99.9 | max | frames over 4 ms | over 8.3 ms (120 Hz) |
-|---|---|---|---|---|---|---|
-| `load()` on the main thread, one section ahead | 1.6 ms | 5.1 | 68.9 | 132.7 | 156 | 28 |
-| `load_threaded_request`, instantiate when ready | 1.8 ms | 2.5 | 7.2 | 11.5 | 32 | 1 |
+Two things about the rig cost most of the time, and are worth knowing before reading any number:
 
-What the 32 threaded spikes were made of (the `[hitch]` line lists the main thread's time in each piece):
+- **Xvfb has no DRI3**, so `vkQueuePresentKHR` blocks until the GPU has finished the frame and copied it to the X
+  server: 1 to 10 ms of every section frame, on the main thread, that a real display does not charge. It is the
+  `vk_present` slot in the log, and the first tables here were wrong until it was split out (the 3 to 5 ms "submit
+  the uploads" spike was this).
+- **The machine was busy** (load average 25 to 35, other workers' builds), which moves wall-clock percentiles by
+  2x between identical runs. The main thread's own CPU time per frame (`cpu` in the log, `CLOCK_THREAD_CPUTIME_ID`)
+  does not care who else is running, so that is the number used. Blocking waits then show up only in the wall columns.
 
-| Cause | Where | Size |
+**Where a frame spike came from, stock threaded loading** (the `[hitch]` line shows the main thread's time in each
+piece):
+
+| Cause | Where | Size (dev build) |
 |---|---|---|
-| `PackedScene.instantiate()` + `add_child()` of 87 nodes in one frame | script process phase | 1.1 to 2.5 ms, 9.0 ms on a frame that also freed a section |
-| First draw of a section submits all its transfer-worker copies and waits for them on the GPU | `_execute_frame` / `command_queue_execute_and_present` | 0.8 to 1.1 ms at 17 MB, 1.4 to 5.3 ms at 67 MB: scales with bytes |
-| Instance, material and light creation for the new nodes | `RenderingServer::draw`, outside RenderingDevice | about 2 ms |
-| Freeing a section's textures and buffers in one go | `RenderingDevice::_free_pending_resources` in `_begin_frame` | 2.5 to 6.0 ms |
+| `PackedScene.instantiate()` + `add_child()` of the section in one frame | script process phase | 1.1 to 2.5 ms (85 nodes), 2.5 to 4 ms (500) |
+| Freeing a section's textures and buffers in one go | `RenderingDevice::_free_pending_resources` in `_begin_frame` | 2.5 to 6 ms |
+| First draw of the new instances: instance updates | `RendererSceneCull::update` (`rs_scene_update`) | about 2.5 ms (500 nodes) |
+| First draw of the new instances: render lists, draw lists | `RendererViewport::draw_viewports` (`rs_viewports`) | 4 to 8 ms (500 nodes) on top of the steady 3 ms |
 | Anything first used: pipelines, shaders | `render_pipeline_create` | 14 pipelines = 10.7 ms in the first frame only (item 2 of §2.73) |
 | Naive synchronous `load()` | main thread | 16 ms (17 MB) to 130 ms (67 MB) a section |
 
-The racing game (`ar-wing-racing`) builds its whole track procedurally at start, so it has no streaming spikes to
-attribute apart from that start-up; the numbers above are from the synthetic section track, which is what its
-streamed worlds will look like.
+**Result** (heavy set, main thread CPU ms per frame, medians of five runs; the graph is the hand-off `hitch_graph.png`):
 
-**Design.** Three small, separable pieces, each with a switch, a supported query and a fallback to the stock path:
+| | p50 | p99 | p99.9 | max | frames over 8.3 ms (120 Hz), per 1000 |
+|---|---|---|---|---|---|
+| `load()` on the main thread (naive, one run) | 2.6 | 4.8 | 49.6 | 56.4 | 3.6 |
+| `load_threaded_request` (stock best practice) | 3.05 | 8.2 | 17.1 | 19.6 | 9.5 |
+| + upload pacing (`quality = Balanced`) | 2.9 | 7.1 | 20.0 | 22.0 | 9.1 |
+| `SectionStreamer`, no budgets | 3.7 | 10.5 | 15.5 | 17.0 | 15.7 |
+| `SectionStreamer` + `quality = Balanced` | 3.2 | 7.2 | 9.7 | 11.3 | 5.3 |
 
-1. **Upload pacing** (`RenderingDevice`, new `servers/rendering/rendering_streaming_budget.{h,cpp}`). Textures and
-   buffers created from a loader thread are throttled to a per-frame byte budget and finished *on the loader thread*:
-   the transfer worker is submitted straight away and fenced there, so by the time the main thread first draws the
-   resource its copy is long done and `_submit_transfer_workers()` has nothing to wait for. The wait for an allowance
-   is bounded (a loader that the main thread is blocking on can never deadlock) and a single resource bigger than the
-   budget still passes once per frame. Not used on the web (WebGPU's `buffer_map()` is a shadow copy, no transfer
-   workers worth the name), where the setting reports unsupported.
-2. **Budgeted resource frees** (`RenderingDevice::_free_pending_resources`): stops after a time budget and finishes on
-   later visits to the slot, so freeing a section's GPU memory is spread over frames. Safe because anything left over is
-   just freed later than strictly needed.
-3. **`SectionStreamer`** (new `scene/main/section_streamer.{h,cpp}`, a `Node`): loads a scene with the threaded loader,
-   instantiates it on a worker thread, and adds its children to the tree a few at a time under a per-frame main-thread
-   time budget; unloading removes and frees them the same way. This is the missing half of "background section
-   loading": the threaded loader alone leaves `instantiate()` and `add_child()` as one main-thread lump.
+The same configurations by wall time minus the present call (so including waits): stock p99.9 14.0 ms, max 22.8 ms,
+6.8 frames per 1000 over 8.3 ms; `SectionStreamer` + Balanced 8.1 ms, 9.5 ms, 0.8 per 1000. On the light set (before
+the pacing flag was fixed, so `SectionStreamer` with its attach budget only) the stock loader was at p99.9 8.6 ms,
+max 9.6 ms, 1.6 frames per 1000 over 8.3 ms, and `SectionStreamer` at 6.0 to 6.7 ms, max 7.3 to 7.9 ms, none over
+8.3 ms.
 
-Texture mip streaming stays upstream's; the three pieces above sit beside it and share its project-settings group
-(`rendering/streaming/`). What the fork adds to it is only the on/off, quality and supported-query surface on
-`RenderingServer` so a game's graphics menu can drive both.
+What that says, honestly:
 
-**API (house style, runtime switch plus project settings plus supported query).**
+- Each piece alone does little; **together they take about 40% off the worst frames** (p99.9 and max, CPU and wall)
+  and nearly all of the frames over a 120 Hz budget, in the dev build. Pacing alone does not help the CPU number
+  (it moves GPU copies off the main thread's submit, which this rig mostly hides); the attach budget alone spreads
+  the instance work but lets the uploads land together.
+- What is left (about 10 ms at the worst, 5 to 8 of it the renderer's own first-draw work for 500 new instances) is not
+  spread by the attach budget: it happens when the instances are first drawn, not when they are added, and
+  `attach_budget_ms` 0.2, 0.5 and 1.0 measure the same. Closing it needs the renderer to amortise its instance
+  set-up, which is not in this change. It is also where a release build will show the least, so the release-template
+  numbers are the open item.
+- The racing game builds its whole track at start, so it has no streaming spikes to attribute apart from that
+  start-up; the numbers are from the synthetic section track, which is what its streamed worlds will look like.
+- Texture mip streaming (upstream's) checked separately: six distant 4096 textures held 69.0 MB resident without it
+  and 6.0 MB with it, in the same project with `rendering/textures/streaming/enabled` flipped.
+
+**What was built.** Three small, separable pieces, each with a switch, a supported query and a fallback to the stock
+path:
+
+1. **Upload pacing** (`RenderingDevice`, `servers/rendering/rendering_streaming_budget.{h,cpp}`). Textures and buffers
+   (16 KB and up) created from a loader thread wait for a per-frame byte allowance and are then finished *on the
+   loader thread*: the transfer worker is submitted straight away and fenced there, so by the time the main thread
+   first draws the resource its copy is long done and `_submit_transfer_workers()` has nothing to wait for. The wait is
+   bounded (30 ms, so a loader the main thread is blocking on cannot deadlock) and one resource bigger than the budget
+   still passes once per frame. At Balanced the loader threads held 138 uploads (1.5 GB) to at most 11.2 MB a frame
+   and waited 1.7 s in total over a 22 s flight. Not used on the web: `RenderingDevice::supports_streaming_pacing()`
+   is false where `buffer_map()` is a shadow copy.
+2. **Budgeted resource frees** (`RenderingDevice::_free_pending_resources(frame, force)`): stops after a time budget and
+   goes on the next time the frame slot comes round; the teardown in `finalize()` forces it. Safe because anything left
+   is only freed later than strictly needed. In the runs above it never had to defer at 1 ms (`frees_deferred` 0): the
+   2.5 to 6 ms frees were the dev build under load; the code is there for sections with more resources.
+3. **`SectionStreamer`** (`scene/main/section_streamer.{h,cpp}`, a `Node`): loads with the threaded loader,
+   instantiates on a worker thread, adds the root empty and then the children a few at a time within the per-frame
+   budget; unloading removes and frees them the same way. A script on the root that wants its children in `_ready()`
+   gets them from `_section_ready()` instead (called once all are in).
+
+Texture mip streaming stays upstream's. What this adds to it is the surface a graphics menu needs:
+`TextureStreaming.is_supported()` (not the Compatibility renderer) and `is_enabled()`; a runtime "off" is
+`min_lod_override = max_lod_override = 0` plus `flush_texture_streaming()`, documented on `is_enabled()`. Turning it on
+stays a restart, because the shaders are built with the feedback writes at start.
+
+**API (house style: runtime switch, project settings, supported query).**
 
 - `RenderingServer.streaming_is_supported() -> bool`, `streaming_set_quality(StreamingQuality)`,
   `streaming_get_quality()`, `streaming_set_upload_budget_mb(float)`, `streaming_get_upload_budget_mb()`,
-  `streaming_set_free_budget_ms(float)`, `streaming_get_free_budget_ms()`, `streaming_get_stats() -> Dictionary`.
-  `StreamingQuality`: `STREAMING_QUALITY_OFF` (stock behaviour), `_RELAXED` (32 MB and 2 ms a frame), `_BALANCED`
-  (12 MB, 1 ms), `_STRICT` (4 MB, 0.5 ms), `_CUSTOM` (what the two setters leave behind).
-- Project settings `rendering/streaming/quality`, `rendering/streaming/upload_budget_mb`,
-  `rendering/streaming/free_budget_ms`, `rendering/streaming/section_attach_budget_ms`.
+  `streaming_set_free_budget_ms(float)`, `streaming_get_free_budget_ms()`, `streaming_set_attach_budget_ms(float)`,
+  `streaming_get_attach_budget_ms()`, `streaming_get_stats() -> Dictionary`. `StreamingQuality`:
+  `STREAMING_QUALITY_OFF` (stock), `_RELAXED` (32 MB, 2 ms), `_BALANCED` (12 MB, 1 ms), `_STRICT` (4 MB, 0.5 ms),
+  `_CUSTOM` (what the setters leave behind). Off is the default.
+- Project settings `rendering/streaming/quality`, `upload_budget_mb`, `free_budget_ms`, `section_attach_budget_ms`
+  (the last three apply with quality Custom).
 - `SectionStreamer`: `load_section(path, parent = null, transform = Transform3D()) -> int`, `unload_section(id)`,
-  `is_section_ready(id)`, `get_section_node(id)`, `get_pending_count()`, `attach_budget_ms`, signals
-  `section_ready(id, node)` and `section_unloaded(id)`, `static is_supported()`.
-- Virtual geometry phase 3 hook (§2.72): its page loader asks `RenderingServer.streaming_*` through
-  `RenderingStreamingBudget::wait_for_upload(bytes)` before it uploads a page, so geometry pages obey the same
-  per-frame byte budget as textures and meshes, and `streaming_get_stats()` counts them.
-- `GODOT_HITCH_LOG=<ms>` (environment): prints `[hitch]` and `[gap]` lines for frames over the threshold with the
-  physics, process, sync and draw split and the main thread's time in each RenderingDevice call that can stall
-  (`servers/rendering/rd_hitch_stats.h`). This is how the table above was made.
+  `has_section(id)`, `is_section_ready(id)`, `get_section_state(id)`, `get_section_node(id)`, `get_pending_count()`,
+  `get_section_ids()`, `attach_budget_ms` (negative follows the engine setting), signals `section_ready(id, node)`,
+  `section_unloaded(id)`, `section_failed(id, path)`, `static is_supported()`; docs in `doc/classes/SectionStreamer.xml`.
+- **Virtual geometry phase 3 hook (§2.72):** its page loader calls
+  `RenderingStreamingBudget::get_singleton()->try_consume_upload(bytes)` before it uploads a page (false means try next
+  frame), so geometry pages share the per-frame byte budget with textures and meshes and show in
+  `streaming_get_stats()` as `page_uploads` and `page_upload_bytes`. Nothing calls it yet.
+- `GODOT_HITCH_LOG=<ms>` (environment): prints `[hitch]` lines for frames over the threshold (0 = every frame) with
+  the physics, process, sync and draw split, the main thread's own CPU time, and its time in each call that can stall
+  (`servers/rendering/rd_hitch_stats.h`: RenderingDevice, Vulkan submit and present, the renderer's scene update and
+  viewport draws), plus `[gap]` lines for time spent outside `Main::iteration()`. This is how the tables above were made.
+
+**Not done, and why.** Release-template numbers (a long build, and the dev numbers are inflated); the renderer's own
+first-draw cost for a section's instances (above); a pop-in measure (how late a section arrives with pacing on: the
+bounded 30 ms wait means it never deadlocks, but a Strict budget on a slow disk can arrive after the camera); a
+`SectionStreamer` that decides which sections to load from a position (the game does that, with `load_section`); web
+(unsupported by design, and the web build was not rebuilt: `drivers/webgpu` sees none of it, but `rendering_device.cpp`
+is shared, so a web compile is the check to run before merging).
 
 ## 3. Traps and lessons: read before debugging
 
@@ -4494,6 +4546,27 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
+- **Trap 2.74-a: Xvfb's present blocks, so a section frame looks like an upload stall.** With no DRI3, `vkQueuePresentKHR`
+  waits for the GPU and copies the frame to the X server, 1 to 10 ms of the frame the new section's content first
+  renders. It looked exactly like "the main thread waits for the transfer workers" (`execute_frame`) and cost hours of
+  tuning the wrong thing. `GODOT_HITCH_LOG` splits it out (`vk_present`); judge by the `cpu` column, or wall time minus
+  `vk_present`. Render into a SubViewport and keep the window tiny, or the present of a 1080p window caps the frame
+  rate at 16 fps.
+- **Trap 2.74-b: wall-clock percentiles on a shared machine are noise.** Load average 25 to 35 (other workers' builds)
+  moved identical runs from p99.9 7 ms to 30 ms. Use the main thread's own CPU time (`CLOCK_THREAD_CPUTIME_ID`),
+  interleave the configurations, run five each and quote medians.
+- **Trap 2.74-c: the display server creates the rendering device before the rendering server exists.** A flag set from
+  `RenderingDevice::initialize()` onto an object `RenderingServer`'s constructor makes is never set: the server
+  reported streaming unsupported and the pacing never ran, which showed as "pacing does nothing" in three matrices.
+  Ask the device from `RenderingServer::init()`, and print `streaming_get_stats()` at the end of any run that is meant
+  to exercise a feature, so a switch that never engaged shows as zeros.
+- **Trap 2.74-d: adding a child whose `owner` is its new parent warns in a dev build, and the warnings stall the
+  frame.** `Node::add_child()` checks that the owner is an ancestor of the child, which a child detached from its owner
+  never is, so re-adding the children of an instantiated scene one by one printed 85 warnings a section; with the
+  printing under load that was 0.1 to 3.5 s on the first `add_child`, seemingly at random. Unset the owner around the
+  add and set it back (`SectionStreamer` does).
+- **Trap 2.74-e: `pkill -f godot...` kills the other workers' runs.** Three workers' engines share the machine; stop a
+  benchmark by the pid of its own script and of the one process whose command line has your scratch path in it.
 
 ## 4. Archive: completed work
 
