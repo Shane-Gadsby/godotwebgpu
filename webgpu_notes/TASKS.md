@@ -3164,7 +3164,7 @@ at queue time; (6) a game-facing switch `Viewport.dlss_frame_generation` plus `i
 and the frame-rate figures `Engine.get_frames_per_second()` and `OS` frame time have to say what they count. UI that
 is drawn at the display rate should go through `pUI`/`pHudless` when available. Effort: about 1-2 weeks, mostly (3)-(5);
 (4) touches `RenderingDevice::swap_buffers` and the swapchain code, so it is the part to do on its own branch.
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 1 DONE 2026-12-06` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 2 DONE 2026-12-07` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -3222,11 +3222,34 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   **Generate > Virtual Geometry** (per mesh, default off), two `Viewport.DebugDraw` values
   (`DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS`, `_LEVELS`, also in the editor's 3D viewport Display menu), project settings
   `rendering/virtual_geometry/enabled`, `error_threshold`, `max_clusters_per_instance`.
-- **Shadows, skinned meshes, transparency (phase 1).** Anything not in the camera's opaque list draws the normal full
-  mesh: shadow maps, transparent and alpha-blended surfaces, skinned or blend-shaped meshes (not built), multimesh and
-  particles. A VG surface therefore costs its full triangle count in shadow maps until phase 2 (the same cull pass, run
-  once per shadow view with the light's matrices and no HZB). Motion vectors for TAA/FSR 2 work as the element is an
-  ordinary one (previous transform is in the instance data).
+- **What draws through the cull, and what does not.** The camera's opaque list, the **motion list** (the moving surfaces
+  FSR 2 and DLSS draw in a pass of their own, with motion vectors from the element's previous transform as for any
+  element), **reflection probes**, and since phase 2 the **shadow maps** of directional lights (every cascade), omni
+  lights in cube mode (every face) and spot lights. Transparent and alpha-blended surfaces, skinned or blend-shaped
+  meshes (not built), multimesh, particles, XR (multiview) and shadow maps made with dual paraboloid projection (omni
+  lights in that mode, area lights) draw the normal full mesh.
+- **Shadows (phase 2).** Each shadow view is one more entry in the array of views the cull reads (`views[]`, a storage
+  buffer; each cull instance names its view), so every shadow view of a batch (`_render_shadow_begin()` to
+  `_render_shadow_end()`: the sun's cascades and the spot lights together, one omni cube light on its own) goes through a
+  single `VirtualGeometryRD::cull()` in `_render_shadow_process()`, before the passes draw. Frustum planes and camera are
+  the light's (a directional light's near plane is dropped: casters between it and the map still shade what is in it);
+  the pixel scale is the shadow map's, so the LOD cut follows the **shadow map's texels** (`Viewport.virtual_geometry_shadow_error_threshold`,
+  default 1 texel; project setting `rendering/virtual_geometry/shadow_error_threshold`), not what the camera sees. No
+  depth pyramid. The shadow pass draws the surface's full vertex buffers (the shadow variant's positions-only buffer has
+  other indices), as the depth pass already did. The camera, shadow and motion culls keep their own buffers
+  (`VirtualGeometryRD::Context`), because the shadow passes draw between the camera's cull and the camera's draws. A shadow
+  view gives an instance a region sized from its size on the map (the many small ones cost little), capped by
+  `rendering/virtual_geometry/max_clusters_per_shadow_view` (default 2048); clusters that do not fit are counted by the
+  cull and warned about once, so a hole is not silent.
+- **Fewer clusters tested.** The clusters of a level sit together in the array, so for an instance in a view the cull can
+  tell from each level's smallest own error and largest parent error which levels could hold a drawn cluster, and tests
+  only that run of levels (`_cluster_range()`); the region of commands is never bigger than the run. In the 20 x 20 field
+  with the sun's shadows the shadow cull tests 4.6 M of 7.8 M clusters. A workgroup adds to the instance's count and to
+  the statistics once, through shared counters, not once per cluster.
+- **The rendering info says what the GPU drew.** The cull counts clusters and triangles into a small buffer, read back
+  asynchronously (`RD::buffer_get_data_async`), and `RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME` (visible and shadow) takes
+  the GPU's figure, as of a few frames ago, in place of what the CPU counted for the same elements. Keyed by the viewport's
+  render info. A surface that draws at a coarser mesh LOD is left as the CPU counted it.
 - **Debug views.** Cluster colour and LOD-level colour, through a small dedicated pipeline: in the debug modes the
   opaque passes skip VG elements, the cull writes each cluster's index as the draw's `firstInstance`, and one extra
   draw list on the colour-only framebuffer (the pattern the VoxelGI debug view uses) draws them flat-shaded.
@@ -3236,7 +3259,7 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   from a Vulkan editor does not bake them; they are not in `wgsl_precompile.py`'s list either. A mesh carrying VG data
   loaded on the web draws normally (the data just rides along in the surface; leave the import option off for web-only
   projects).
-- **Later phases (written down, not built).** Phase 2: shadow culling; cluster BVH so culling is O(visible). Phase 3:
+- **Later phases (written down, not built).** Cluster BVH so culling is O(visible) (see the limits below). Phase 3:
   streaming: pages of clusters (a group and its parents together) loaded on demand by a feedback buffer of requested
   pages, with the coarsest levels resident, so a mesh needs only its screen-visible detail in VRAM; the index data
   moves to 8-bit meshlet-local triangles plus a vertex table, which also shrinks the blob about 3x. Phase 4: a compute
@@ -3274,24 +3297,53 @@ virtual geometry at 1 pixel against the normal path differs by about 2 to 4% RMS
 rocks, no silhouette change; at 24 pixels (very coarse) there are no cracks between clusters of different detail.
 The look hand-off `vg-look-1` has stills and clips of each variant.
 
-Known limits of phase 1 (each is a deliberate cut, listed so the next phase starts from them):
-- **Shadow maps draw the full mesh.** With shadows on, a VG mesh costs what it does today in the shadow passes (the 15.4
-  ms above is mostly that). Phase 2: run the same cull once per shadow view (the light's matrices, the shadow map's texels
-  as the pixel size, no pyramid).
-- Transparent, alpha-blended, skinned and blend-shaped surfaces, MultiMesh, particles, the motion-vector list (TAA/FSR 2
-  scenes put moving surfaces there), XR and reflection probes draw the full mesh.
-- The cull tests every cluster of the DAG for every instance (no BVH): fine to a few thousand clusters times a few hundred
-  instances, wasteful beyond. The draw's buffer region is a fixed `max_clusters_per_instance` (default 4096) per
-  instance, so a huge mesh seen very closely at a tiny threshold can lose clusters (holes): raise the setting.
+**Status 2026-12-07 (phase 2, same machine).** Built: the shadow cull above, the motion list and reflection probes
+through the cull, the level run, the GPU triangle count in the rendering info, the builder on `LocalVector` (its output
+is byte for byte the same: the md5 of the saved resource matches before and after on a 16,000 and a 361,000 triangle
+mesh). The scratch project is `webgpu_tests/virtual_geometry` (`light=omni|spot`, `animate=1`, `closeup=1`, `fsr2=1`,
+`spin=1`, `probe=1`, `thrs=<texels>`); best of three, GPU ms of the viewport's measured render time, 1280x720, one
+directional light:
+
+| Scene | Triangles reported, normal path | Triangles reported, VG | GPU ms, normal | GPU ms, VG |
+|---|---|---|---|---|
+| 20 x 20 rocks, sun shadows on (380 in view) | 428 M | 12.2 M (3.6 M visible + 8.6 M shadow) | 26.3 | 4.3 |
+| the same, shadow error 3 texels | 428 M | 6.6 M | 26.3 | 2.2 |
+| 20 x 20, no shadows | 137 M | 3.6 M | 12.6 | 2.0 |
+| 10 x 10, omni light shadow (cube) | 92 M | 3.1 M | 8.5 | 0.9 |
+| 10 x 10, spot light shadow | 72 M | 3.0 M | 7.0 | 2.1 |
+
+The "20 x 20, shadows on" row of phase 1 read 26.3 ms normal and 15.4 ms VG, mostly the full mesh in every cascade; it is
+now 4.3. The GPU was shared, so the no-shadow normal figure moves between runs (16.6 in phase 1, 12.6 now): compare
+within a table, not across. Picture checks (RMSE against the normal path, 6% allowed): sun 3.1%, omni 3.2%, spot 3.4%,
+FSR 2 with spinning rocks (the motion pass) 2.6%, a reflection probe 2.7%; the close-up stills show no wobble or acne that I could see at the default threshold. The look hand-off `vg-shadow-look-1` has stills of each and clips of the camera sweeping.
+Of the 4.3 ms, the shadow cull itself is about 1 ms (GPU stamps "Virtual Geometry Shadow Cull" in `--gpu-profile`; it is
+not the thread count that costs, so the level run saved little time, only room), which is the argument for the BVH below.
+
+Known limits (each a deliberate cut, listed so the next phase starts from them):
+- Transparent, alpha-blended, skinned and blend-shaped surfaces, MultiMesh, particles, XR, and shadow maps made with dual
+  paraboloid projection (omni lights in that mode, area lights) draw the full mesh.
+- **No cluster BVH yet.** An instance still tests every cluster of its level run (the cull is O(clusters of the DAG), not
+  O(visible)); a level's smallest and largest error span too much geometry for the run to be tight (about 60% of all clusters
+  are tested in the field above). A BVH over the DAG (nodes carrying the smallest self error and largest parent error of
+  what is below, a traversal that stops at a node the view or the error test rejects) is the next step, and is a format
+  change (rebuild existing data). Worth doing when a mesh passes some tens of thousands of clusters, or shadow views multiply.
+- Shadow detail follows the shadow map, so a shadow can sit up to the threshold in texels off the surface it shades;
+  at 1 texel the usual shadow bias covers it, a coarse value can show as self-shadowing (see the property's description).
+- The draw's buffer region has a fixed ceiling: `max_clusters_per_instance` (default 4096) for the camera and the motion list,
+  `max_clusters_per_shadow_view` (default 2048) for a shadow view. A mesh close up at a tiny threshold can want more:
+  clusters past the room are not drawn and a warning says so once.
+- The rendering info's GPU count lags a few frames and leaves a surface at a coarser mesh LOD as the CPU counted it.
 - The index data is 32-bit global indices for every level (about 2x the source indices, 20 bytes a draw command): phase 3
   compresses it. No streaming yet: the whole DAG is resident.
 - Occlusion is against last frame's depth, no second pass to repair what it culled wrongly, so disocclusion can lag a
   frame. No cone (backface cluster) culling yet; the cluster cones are not stored.
 - Precision: single-precision scenes only (`precision=double` is not handled), and LOD error ignores vertex shader
   displacement (wind, displacement maps) and non-uniform scale beyond its largest axis.
-Tested by `webgpu_tests/virtual_geometry/run.sh` (the importer path, then three renders of the rock field: normal, virtual
-geometry, virtual geometry with the occlusion test off; all pass on the 4080 under Xvfb) and by a `dev_mode=yes` native
-editor build (`warnings=extra werror=yes`, clean) on 2026-12-06.
+Tested by `webgpu_tests/virtual_geometry/run.sh` (the importer path; the rock field drawn normal, virtual geometry, and
+virtual geometry without the occlusion test; the same with the sun, an omni light and a spot light casting shadows,
+checking that the shadow cull drew something, the picture and that the reported triangles are the GPU's; FSR 2 with
+spinning rocks; a reflection probe; all pass on the 4080 under Xvfb) and by a `dev_mode=yes` native editor build
+(`warnings=extra werror=yes`).
 
 - The bake-key and web templates were not rebuilt for this change (the shader baker only gained the one requirement
   bit); run `webgpu_tests/bake_key/run.sh` and a web template build before merging to `webgpu-4.8`.
@@ -3316,6 +3368,20 @@ editor build (`warnings=extra werror=yes`, clean) on 2026-12-06.
   at `nvidia-smi` first. Frame time on the hidden Xvfb display is about 20 ms whatever the scene.
 - **Trap 2.72-e: `has_environment()` counts an empty variable.** `GODOT_VG_NO_HZB=` with nothing after the `=` still turns
   the pyramid off, so an A/B loop over `1 ""` ran two identical arms.
+- **Trap 2.72-f: a positional light draws its shadow map again only when something changed.** A static scene with an
+  omni or spot light renders that shadow in the first frames and never again, so a measurement (or the primitives count)
+  sees no shadow cost at all and looks as if the shadow cull did nothing. The sun re-renders every frame. Nudge the light
+  or a caster each frame (`animate=1` in the scratch project) before timing a positional shadow.
+- **Trap 2.72-g: a script that fails to parse leaves the engine running an empty scene for ever.** `var x := args.get(...)`
+  on an untyped dictionary is a parse error ("cannot infer the type"); run.sh then waited 18 minutes on a run that was
+  never going to quit. Type the variable (`var shadows: bool = ...`), and read the first lines of a hung run's log.
+- **Trap 2.72-h: a moving surface is in two render lists and was counted twice.** With FSR 2 or DLSS a surface that moved
+  is in the opaque list (depth pre-pass) and the motion list (colour), so the cull of both lists chose its clusters; the
+  rendering info had counted it once. Correcting the count for both lists subtracted its normal triangles twice and
+  clamped the frame at 0. Only the opaque list's cull corrects the count.
+- **Trap 2.72-i: GPU stamps (`--gpu-profile`) are the way to cost one pass.** A timer on the viewport includes everything.
+  `RENDER_TIMESTAMP("...")` around a pass, with `godot --gpu-profile`, shows its time; skipping only the dispatch (a
+  temporary environment variable) showed the shadow cull's 1 ms is the dispatch, not the buffer updates around it.
 
 
 ### 2.73 AAA gap list for native Vulkan Forward+ `OPEN` *(agreed with the user 2026-12-06; board tasks 109-122, tag `aaa`)*
