@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Two-sided trimeshes on Box3D (ConcavePolygonShape3D.backface_collision, TASKS §2.23): rays, a falling ball and a
-# CharacterBody3D inside a closed trimesh room, run on Box3D, Jolt and GodotPhysics3D. Box3D must match the other two.
+# CharacterBody3D inside a closed trimesh room, plus rays starting inside convex shapes (hit_from_inside), run on
+# Box3D, Jolt and GodotPhysics3D. Box3D must match the other two.
 # Usage: run.sh [godot binary]   (default bin/godot.linuxbsd.editor.x86_64)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -13,9 +14,9 @@ OUT="$WORK/results.txt"
 for engine in "Box3D Physics" "Jolt Physics" "GodotPhysics3D"; do
 	dir="$WORK/${engine// /_}"
 	mkdir -p "$dir"
-	cp "$HERE/trimesh.gd" "$HERE/character.gd" "$dir/"
+	cp "$HERE/trimesh.gd" "$HERE/character.gd" "$HERE/ray_inside.gd" "$dir/"
 	printf 'config_version=5\n[application]\nconfig/name="box3d_backface"\n[physics]\n3d/physics_engine="%s"\n' "$engine" > "$dir/project.godot"
-	for script in trimesh.gd character.gd; do
+	for script in trimesh.gd character.gd ray_inside.gd; do
 		timeout 300 "$GODOT" --headless --path "$dir" -s "$script" 2>&1 | grep '^RESULT' | tee -a "$OUT"
 	done
 done
@@ -35,4 +36,14 @@ check "Box3D ball lands on a tessellated floor" "^RESULT Box3D Physics backface=
 on="$(grep '^RESULT Box3D Physics backface=true roll_floor' "$OUT" | cut -d' ' -f5-)"
 off="$(grep '^RESULT Box3D Physics backface=false roll_floor' "$OUT" | cut -d' ' -f5-)"
 if [[ -n "$on" && "$on" == "$off" ]]; then echo "PASS Box3D rolling ball is unchanged by backface_collision"; else echo "FAIL Box3D rolling ball differs: on='$on' off='$off'"; fail=1; fi
+# Rays starting inside a convex shape (ray_inside.gd): Box3D must answer as Jolt does, shape for shape.
+box3d_inside="$(grep '^RESULT Box3D Physics ray_inside' "$OUT" | cut -d' ' -f5-)"
+jolt_inside="$(grep '^RESULT Jolt Physics ray_inside' "$OUT" | cut -d' ' -f5-)"
+if [[ -n "$box3d_inside" && "$box3d_inside" == "$jolt_inside" ]]; then
+	echo "PASS Box3D rays starting inside a shape match Jolt (ignored without hit_from_inside, hit at the origin with it)"
+else
+	echo "FAIL Box3D rays starting inside a shape differ from Jolt:"
+	diff <(echo "$jolt_inside") <(echo "$box3d_inside") || true
+	fail=1
+fi
 exit $fail

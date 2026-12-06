@@ -1,0 +1,170 @@
+# Spatial Audio with Traced Rays: Design
+
+**Status (2026-12-06): measured, design proposed, no audio code yet.** This is step 2 of board task 98 (HRTF panning,
+dynamic occlusion and path-traced reverb for 3D sound). The dated status lives in `webgpu_notes/TASKS.md` §2.69;
+this document holds the design. The measurement tool is `webgpu_tests/audio_rays/` (`run.sh`; raw results under
+`results/<date>/`).
+
+The one-paragraph version: physics rays are cheap enough. One ray through `intersect_ray_into()` costs about 1 µs on
+Box3D in a furnished room, 1.2 µs in a web export (the web costs 15–35% more than native), so occlusion for
+thirty sources and a coarse reverb estimate fit in well under a millisecond a frame even on a web build with no
+threads. The tracer belongs in engine C++, runs between physics steps (Box3D and Jolt refuse queries while they
+step), spreads its rays over the worker pool as **high-priority** group tasks when there are threads, and traces
+against the physics colliders with an acoustic material per collider. HRTF panning needs no rays and comes first.
+
+---
+
+## 1. What is being built, and the rule that shapes it
+
+| feature | rays | what it drives |
+|---|---|---|
+| **HRTF panning** | none | Per-ear filtering of each 3D voice, replacing the stereo/surround pan. |
+| **Dynamic occlusion** | a few per source per update, source to listener | Gain and a low-pass per voice: a wall between you and a sound muffles it. |
+| **Path-traced reverb** | hundreds from the listener, a few bounces each, at a low rate | An impulse response per listener (or per zone), crossfaded as the listener moves. |
+
+Web exports play 3D sounds as **Samples** through Web Audio, not through `AudioServer`'s mixer (`CLAUDE.md`, "Web
+audio"), so every one of these must exist twice: once in `AudioServer` for native and Stream playback, once in
+`GodotSampleDriver` (`library_godot_audio.js`), and the two must sound the same. That is the parity rule the web-audio
+tier enforces (`webgpu_tests/web_audio/`), and it decides several choices below: the same HRTF data on both sides,
+the same occlusion filter curve, the same impulse response. The tracer itself is shared (it runs in the engine, on
+either platform); only what consumes its results is duplicated.
+
+## 2. Measurements
+
+`webgpu_tests/audio_rays/` builds a closed 20 × 6 × 20 m two-sided trimesh room (6348 triangles) with 200 rotated
+boxes in it and casts 200k rays two ways: **reverb** rays (anywhere in the room, 60 m in a random direction, so every
+one hits) and **occlusion** rays (a segment between two random points; about 69% blocked). Each method is the fastest
+of three runs. Ryzen 9 7900X (12 cores, 24 threads); Chrome with the real GPU under Xvfb; release templates.
+
+Microseconds a ray, one thread (`into` is `intersect_ray_into()` with one reused result object, `dict` is
+`intersect_ray()` returning a `Dictionary`, `loop` is the GDScript loop that sets the parameters and calls nothing):
+
+| engine | set | native `loop` | native `dict` | native `into` | web `dict` | web `into` |
+|---|---|---|---|---|---|---|
+| Box3D | reverb | 0.04 | 1.52 | **1.02** | 1.83 | **1.18** |
+| Box3D | occlusion | 0.04 | 1.37 | **1.01** | 1.64 | **1.17** |
+| Jolt | reverb | 0.04 | 1.13 | **0.61** | 1.47 | **0.79** |
+| Jolt | occlusion | 0.04 | 0.95 | **0.57** | 1.25 | **0.76** |
+| GodotPhysics3D | reverb | 0.04 | 3.87 | **3.35** | 4.76 | **4.11** |
+| GodotPhysics3D | occlusion | 0.04 | 4.39 | **4.02** | 5.12 | **4.64** |
+
+What these say:
+
+- **The web is not the problem.** wasm costs 1.15–1.35x native for the same query. A design that fits natively fits
+  on the web.
+- **The Dictionary costs 0.35–0.65 µs a ray**, up to as much again as the query itself. Never use `intersect_ray()` in a tracer.
+- **The GDScript loop is 4–8% of the query.** A C++ tracer does not win much on one thread; it wins on threads (below)
+  and by feeding the audio side without crossing into Variants.
+- **Jolt is 1.7–1.8x faster than Box3D per ray**, in the same scene. Box3D is the default engine, so that gap is worth
+  closing on its own (§6).
+
+Spread over `WorkerThreadPool` (one chunk a thread, `add_group_task(..., high_priority = true)`), Box3D reverb rays
+(`AUDIO_RAYS_THREADS=<n>` sets the count):
+
+| threads | 1 | 2 | 4 | 8 | 12 | 16 | 24 |
+|---|---|---|---|---|---|---|---|
+| native µs/ray | 1.01 | 0.52 | 0.26 | 0.23 | 0.21 | 0.50 | 0.74 |
+
+and on the web, 4 pool threads (the export's default `threads/godot_pool_size`): Box3D 0.33–0.37, Jolt 0.24–0.34 µs a
+ray, against 1.16–1.17 and 0.77–0.82 on one thread in the same export, so 2.4–3.5x.
+
+- **Linear to 4 threads, flat to 12, then worse.** Past the 12 physical cores, 24 threads are three times slower
+  than 12. That is contention, not SMT alone; the cause is not profiled (perf is not permitted on this machine). The
+  tracer caps its threads (§3.3).
+- **Group tasks must be high priority.** A low-priority group task is limited to `low_priority_thread_ratio` of the
+  pool: on the web 4 × 0.3, i.e. **one** thread, so the first threaded web run was no faster than one thread. Natively
+  it was 7 of 24 threads.
+- **GodotPhysics3D's queries are not thread-safe.** Threaded runs lose hits (136036 of 137067, run to run) and are no
+  faster. On GodotPhysics3D the tracer runs on one thread.
+- Box3D and Jolt return identical hits threaded and unthreaded.
+
+Native and web agree with each other, and (since the fix in `TASKS.md` §4.118) all three engines agree on every hit
+count. Before that fix Box3D counted a ray that starts inside a box as blocked at distance 0, which would have made
+every sound whose source sits inside a collider (a speaker in a crate, a voice inside a trigger box with a solid
+shape) silent behind its own collider.
+
+## 3. Decisions
+
+### 3.1 The tracer is engine C++
+
+Not GDScript and not a GDExtension: its results are per-voice parameters (`AudioServer`'s playback state, and the
+integer playback handles the JS driver already uses, see `CLAUDE.md`), it must run threaded, and GDScript calls are
+where the threaded contention shows. It calls `PhysicsDirectSpaceState3D::intersect_ray(const RayParameters &,
+RayResult &)` directly, one `RayParameters` per worker, so nothing is allocated per ray.
+
+Where it lives: a module (proposed name `modules/acoustics`), registering a server-side singleton that owns the
+listener's state and is ticked from the physics frame, plus the nodes that configure it (§3.4). It must build and work
+with the module disabled, like Box3D's module does for physics.
+
+### 3.2 It runs between physics steps
+
+Box3D and Jolt both refuse queries while their space steps (`ERR_FAIL_COND_V_MSG(space->is_stepping(), ...)`). So the
+tracer dispatches its rays after a physics step and waits for them before the next one. With
+`physics/common/physics_ticks_per_second` at 60 that is one budget a tick; occlusion updates every tick, reverb every
+few. A tracer that kept its own copy of the geometry (a BVH snapshot) could run any time, but it would duplicate what
+the physics engine already keeps current, including moving doors. Not worth it until §5 step 6.
+
+`physics/3d/run_on_separate_thread` moves the step to its own thread; the tracer must then sync to that thread's
+step, not the main loop's. Check this when the tracer exists; it is not measured here.
+
+### 3.3 Threads
+
+When the build has threads: one high-priority group task a tick, chunks of rays, at most `min(pool size, 8)` workers
+(the flat part of the native curve, and above the web's default pool of 4). Without threads (the default web export)
+everything runs on one thread, so the budgets below are set for that case. GodotPhysics3D always gets one thread.
+
+### 3.4 Geometry is the physics colliders, with an acoustic material per collider
+
+Colliders are what is already in the physics world and they are coarse, which suits sound: wavelengths at speech
+frequencies are 0.1–3 m, so a collider's level of detail is the right one. Each collider needs an acoustic material:
+absorption in a few frequency bands, and transmission (how much passes through, for occlusion). How a collider gets one
+is open (§7): a resource on a new node or a metadata key, or a table per collision layer. A collider with none uses a
+project-wide default.
+
+### 3.5 Budget
+
+One thread, web, Box3D, 1.2 µs a ray:
+
+| use | rays a second | ms each second | ms a frame at 60 fps |
+|---|---|---|---|
+| occlusion: 32 sources × 9 rays (one direct, eight around the edges), 30 Hz | 8.6k | 10 | 0.17 |
+| reverb: 512 rays × 3 bounces, 10 Hz | 15.4k | 18 | 0.31 |
+
+Half a millisecond a frame with no threads, about a sixth of that with four. Room to grow before step 6 (GPU tracing)
+is worth its cost.
+
+## 4. The two halves of each feature
+
+| feature | native (`AudioServer`) | web (`GodotSampleDriver`) |
+|---|---|---|
+| HRTF | Own convolution with a fixed HRIR set | `PannerNode` with `panningModel = 'HRTF'` uses the browser's own set, which differs per browser. For parity, convolve with the same HRIR set in an `AudioWorklet` or `ConvolverNode` pair rather than trusting `PannerNode`. |
+| occlusion | A per-voice gain and one-pole low-pass, ramped over a mix block like the existing volume ramps | `GainNode` and `BiquadFilterNode` per voice, with the same curve and ramp |
+| reverb | Partitioned convolution on a bus effect | `ConvolverNode` on the bus; crossfade two when the impulse response changes |
+
+The occlusion parameters cross into JS only when they change, as every other per-frame Sample update does
+(`CLAUDE.md`, web audio rules).
+
+## 5. Order (from the 2026-11-10 hand-off, step 1 and 2 done)
+
+1. ~~Box3D two-sided trimeshes~~ (`TASKS.md` §4.114).
+2. ~~Design and measurements~~ (this document; the Box3D ray-start fix, §4.118).
+3. **HRTF panning**: needs no rays, quickest audible win; the HRIR set is the decision to make first.
+4. **Dynamic occlusion**: the tracer (§3) and the gain and low-pass on both sides, with parity tests in the style of
+   `web_audio/run_tests.mjs`.
+5. **Path-traced reverb**: impulse responses from the listener at a low rate, crossfaded.
+6. Only if the CPU budget runs out: trace on the GPU with the BVH from `RAY_TRACING_DESIGN.md`.
+
+## 6. Follow-ups found on the way
+
+- **Box3D rays cost 1.7–1.8x Jolt's.** `b3World_CastRay` walks three trees (static, kinematic, dynamic) and our
+  callback looks up the shape's instance and runs the Godot filter on every candidate. Profile before guessing.
+- **The web reports two processors** whatever the machine has (`godot_js_os_hw_concurrency_get()` in
+  `library_godot_os.js`, an upstream TODO about spawning too many threads). Code sizing work by
+  `OS.get_processor_count()` gets two chunks on the web.
+- **Threaded scaling past 12 threads** (§2): profile when the C++ tracer exists, since GDScript's calls may be the
+  whole cause.
+
+## 7. Open questions for the user
+
+- How a collider gets its acoustic material (§3.4): a node, metadata, or a per-layer table.
+- Which HRIR set (licence matters: it ships in every export that uses HRTF).

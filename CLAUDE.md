@@ -127,8 +127,13 @@ node gpu_time.mjs --dir <export> --uncapped [--passes]
 # (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
 node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
 
-# Box3D two-sided trimeshes (backface_collision) against Jolt and GodotPhysics3D, headless (needs the editor):
+# Box3D two-sided trimeshes (backface_collision) and rays starting inside convex shapes against Jolt and
+# GodotPhysics3D, headless (needs the editor):
 webgpu_tests/box3d_backface/run.sh
+
+# Physics ray cost for spatial audio, natively and in nothreads/threads web exports on all three engines, threaded and
+# not (npm install once; ~5 min; AUDIO_RAYS_THREADS=<n> for the scaling sweep). The source of SPATIAL_AUDIO_DESIGN.md §2:
+webgpu_tests/audio_rays/run.sh
 
 # Load-ramp benchmark -- the source of README.md's performance table: each ramp adds content until 20 fps, on native
 # Vulkan/Compatibility, stock WebGL 4.7.2, WebGPU Mobile/Forward+ and Firefox (~63 min, needs an idle real GPU), then
@@ -319,6 +324,7 @@ upstream change to these files is tagged `// GDB`. Rules that cost time:
 - `webgpu_notes/TASKS.md`: **the** task/status doc, and the only one: §1 current state and build traps, §2 outstanding work ordered by criticality with effort estimates, §3 the traps and lessons that have cost time, §4 the archive of completed phases, §5 what the retired notes docs were and how to read them out of git history. Read §1-§3 when picking the work up cold. Keep it updated: move an item out of §2 into §4 when it closes, and add a §3 entry for anything that cost an hour and would again.
 - `webgpu_site/ARCHITECTURE_AND_DESIGN.md`, `TECHNICAL_REFERENCE.md`, `PERFORMANCE_AND_OPTIMIZATION.md`, `CORRECTNESS_AND_COMPATIBILITY.md`: in-depth docs on the areas their names suggest.
 - `webgpu_site/RAY_TRACING_DESIGN.md`: ray and path tracing on WebGPU Forward+: software BVH traversal by necessity (WebGPU has no hardware RT), the hybrid tiers (RT AO and shadows first, desktop-class opt-in, off on mobile), and the full path tracer saved for later (§7). Measured by `webgpu_tests/raytracing_probe/` (desktop 1.9–2.3 Grays/s incoherent, Razr 60 19 Mrays/s); status in `webgpu_notes/TASKS.md` §2.34.
+- `webgpu_site/SPATIAL_AUDIO_DESIGN.md`: HRTF, dynamic occlusion and path-traced reverb for 3D sound: physics rays measured cheap enough on the web (Box3D ~1.2 µs a ray in a wasm export), a C++ tracer between physics steps on high-priority pool threads, both halves (AudioServer and the web Sample driver) kept in parity; status in `webgpu_notes/TASKS.md` §2.69.
 - `drivers/webgpu/README.md`: driver-local notes.
 - **Editor update check**: `EngineUpdateLabel` asks this fork's GitHub releases (`FORK_RELEASES_REPO`), not
   godotengine.org; a release is newer when its `main-<sha>` commit is not the build's and was committed later

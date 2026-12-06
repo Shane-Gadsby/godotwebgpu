@@ -3001,6 +3001,25 @@ guard against any mismatch and a full in-app update. Done so far, on webgpu-4.8:
 
 Left: the macOS and Windows install paths need a run on those systems.
 
+### 2.69 Spatial audio: HRTF, dynamic occlusion, path-traced reverb `IN PROGRESS` *(user request 2026-11-10; board task 98)*
+
+The design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md`; this entry keeps the status. Step 1 (Box3D two-sided trimeshes,
+§4.114) and step 2 (design and measurements, 2026-12-06) are done. Measured with `webgpu_tests/audio_rays/run.sh`
+(native and web, nothreads and threads, all three engines): `intersect_ray_into()` costs 1.0 µs a ray on Box3D, 0.6 on
+Jolt, 3.4–4.0 on GodotPhysics3D natively, 15–35% more in a web export; `intersect_ray()`'s Dictionary adds another
+0.35–0.65 µs. Four high-priority pool threads give 2.4–3.5x on the web; natively the gain is flat from 8 to 12
+threads and worse past 12 (cause unprofiled). GodotPhysics3D loses hits under concurrent queries. The bench also found
+Box3D reporting a ray that starts inside a convex shape as blocked at its origin (§4.118, fixed).
+
+Decided in the design: the tracer is engine C++ (a module), runs between physics steps (Box3D and Jolt refuse queries
+mid-step), uses at most `min(pool, 8)` high-priority workers (trap 119), and traces the physics colliders with an
+acoustic material per collider. Budget on one web thread: occlusion for 32 sources plus a 10 Hz reverb estimate is
+about 0.5 ms a frame.
+
+Next: step 3, HRTF panning (no rays). Open for the user: how a collider gets its acoustic material, and which HRIR set
+(its licence ships in every export). Follow-ups: Box3D rays cost 1.7–1.8x Jolt's; profile the threaded contention once
+the C++ tracer exists.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -3834,6 +3853,12 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
     template rebuild). `webgpu_tests/bake_key/run.sh` (in `local_ci.sh`) fails when a key's bytes change against
     `reference.txt` and reports STALE (exit 3) after a deliberate toolchain change: refresh it in that commit
     (`WRITE_REFERENCE=1`). It only sees what the Forward+ fixture bakes.
+119. **A low-priority group task runs on one thread on the web** (2026-12-06, §2.69). `WorkerThreadPool.add_group_task()`
+    defaults to `high_priority = false`, and low-priority work is limited to `low_priority_thread_ratio` (0.3) of the
+    pool: the web's default pool is 4 threads (`threads/godot_pool_size`), so that is one, and a "threaded" ray bench
+    ran no faster than a plain loop (natively it is 7 of 24, which merely looks like poor scaling). Pass
+    `high_priority = true` for work that must spread, and print `OS.get_thread_caller_id()` per chunk before blaming
+    the work itself. Also: the web's `OS.get_processor_count()` is 2 whatever the machine has.
 
 ### Measurement traps (found 2026-10-15)
 
@@ -6472,6 +6497,23 @@ it bakes the fixture and fails when any cache key shared with `reference.txt` ho
 input is missing from the list (proved failing with one altered reference hash; STALE, exit 3, when no key is shared).
 Unit tests: `*EngineUpdateLabel*` 5 cases, 53 assertions. Not done: the Linux exporter has no template
 check (its templates are not zips; `get_template_bake_match()` reads a bare binary with no members given).
+
+### 4.118 Box3D rays that start inside a convex shape (December 2026) *(board task 98, found by §2.69's ray bench)*
+
+`intersect_ray()` on Box3D reported a ray whose origin is inside a box, sphere, capsule, cylinder or convex hull as a
+hit at its origin with a zero normal, whatever `hit_from_inside` said. Box3D's hull ray cast does that for an origin
+inside, and `_ray_callback()` took any hit (its context carried `hit_from_inside` but nothing read it). Godot's rule,
+which Jolt and GodotPhysics3D follow, is that without `hit_from_inside` the shape is ignored and the ray finds what lies
+beyond it; Box3D's own closest-hit callback ignores such an "initial overlap" too. Now a fraction-0 hit with no normal
+is filtered (`return -1`) unless `hit_from_inside` is set, in which case `intersect_ray()` has already answered from an
+overlap test. The separation-ray path keeps the old behaviour on purpose (a buried separation ray's full length is its
+depth). In the spatial-audio bench 16608 of 200k occlusion rays started inside a box and Box3D called nearly all of
+them blocked (142186 hits against Jolt's and GodotPhysics3D's 137067); now all three agree. For sound it would have
+silenced every source inside its own collider.
+
+`webgpu_tests/box3d_backface/ray_inside.gd` (in its `run.sh`) casts from the centre of each convex shape type towards a
+wall, with `hit_from_inside` off and on; Box3D must print what Jolt prints. Before the fix it reported z = 0 for all
+five shapes with the flag off.
 
 ## 5. References: retired docs
 
