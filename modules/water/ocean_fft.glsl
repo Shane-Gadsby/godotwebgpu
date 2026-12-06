@@ -16,7 +16,7 @@
 // of them has a Hermitian spectrum: the real part of the result is the first field and the imaginary part the second.
 //   F1 height              F2 displacement x     F3 displacement z    F4 slope x (dh/dx)
 //   F5 slope z (dh/dz)     F6 dDx/dx             F7 dDz/dz            F8 dDx/dz
-// See webgpu_notes/TASKS.md section 2.78.
+// See webgpu_notes/TASKS.md section 2.79.
 
 #define PI 3.14159265359
 

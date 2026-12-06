@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "water_shaders.h"
 
 // The surface shader of the FFT ocean. The mesh is a set of nested rings around the camera (see
@@ -60,6 +59,7 @@ uniform float shore_foam = 1.0;
 uniform float shore_foam_distance = 1.5;
 uniform float refraction_strength = 0.05;
 uniform float normal_strength = 1.0;
+uniform float body_glow = 0.12;
 uniform int ssr_steps = 16;
 uniform float reflection_strength = 1.0;
 
@@ -78,8 +78,8 @@ void vertex() {
 	// Vertices on the hole's edge move onto the finer ring's edge, which was snapped to half this spacing.
 	if (UV.x != 0.0 || UV.y != 0.0) {
 		float fs = s * 0.5;
-		vec2 fo = floor(cam / fs + 0.5) * fs;
-		vec2 d = fo - o;
+		vec2 fine_o = floor(cam / fs + 0.5) * fs;
+		vec2 d = fine_o - o;
 		p += vec2(UV.x != 0.0 ? d.x : 0.0, UV.y != 0.0 ? d.y : 0.0);
 	}
 	float dist = length(p - cam);
@@ -194,16 +194,16 @@ void fragment() {
 
 	// Foam: wave crests where the surface folds, and a line along the shore where the water is shallow.
 	float detail = vnoise(p * 1.7 + vec2(TIME * 0.05, 0.0)) * 0.6 + vnoise(p * 6.0 - vec2(0.0, TIME * 0.1)) * 0.4;
-	float wave_foam = smoothstep(0.15, 0.9, foam * foam_amount) * smoothstep(0.1, 0.7, detail + foam * 0.4);
+	float wave_foam = smoothstep(0.15, 0.9, foam) * smoothstep(0.1, 0.7, detail + foam * 0.4);
 	float shore = (1.0 - smoothstep(0.0, shore_foam_distance, thick)) * shore_foam * smoothstep(0.1, 0.8, vnoise(p * 2.5 + vec2(TIME * 0.2, TIME * 0.12)) + 0.15);
 	float foam_mask = clamp(wave_foam + shore, 0.0, 1.0);
 
 	vec3 lit_body = body_color * (1.0 - dot(trans, vec3(0.3333)));
 	ALBEDO = mix(lit_body, foam_color * (0.75 + 0.25 * detail), foam_mask);
-	EMISSION = (bg * trans * (1.0 - fres) * (1.0 - foam_mask) + refl * fres * refl_conf * (1.0 - foam_mask)) * 1.0;
+	EMISSION = (bg * trans * (1.0 - fres) + refl * fres * refl_conf + body_color * body_glow * (1.0 - body * 0.5)) * (1.0 - foam_mask);
 	METALLIC = 0.0;
 	ROUGHNESS = clamp(mix(0.03 + lost * 0.9, 0.75, foam_mask), 0.02, 0.9);
-	SPECULAR = 0.55 * (1.0 - refl_conf) * (1.0 - foam_mask);
+	SPECULAR = 0.55 * min(reflection_strength, 1.0) * (1.0 - refl_conf) * (1.0 - foam_mask);
 	ALPHA = clamp(thick / 0.08, 0.0, 1.0);
 }
 )GDSHADER";

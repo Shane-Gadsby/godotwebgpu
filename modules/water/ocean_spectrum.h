@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "core/math/vector2.h"
@@ -38,7 +37,7 @@
 
 // The statistics of the sea: a JONSWAP wind sea and a swell, split into cascades of an FFT grid, and the small set of
 // strongest modes the CPU evaluates for height queries. The GPU simulation (OceanGPU) and the CPU queries read the
-// same h0 values, so a buoyancy query lands on the same wave the player sees. See webgpu_notes/TASKS.md section 2.78.
+// same h0 values, so a buoyancy query lands on the same wave the player sees. See webgpu_notes/TASKS.md section 2.79.
 struct OceanSettings {
 	int resolution = 256; // Texels per cascade side: 128, 256 or 512.
 	int cascade_count = 4; // 2 to 4.

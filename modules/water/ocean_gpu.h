@@ -28,16 +28,16 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
-#include "modules/water/ocean_fft.glsl.gen.h"
-#include "modules/water/ocean_spectrum.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
 #include "servers/rendering/rendering_device.h"
 
+#include "modules/water/ocean_fft.glsl.gen.h"
+#include "modules/water/ocean_spectrum.h"
+
 // The GPU half of the ocean: it turns the initial spectrum into displacement and slope textures, every frame, in two
-// compute passes per cascade set. Every method runs on the render thread. See webgpu_notes/TASKS.md section 2.78.
+// compute passes per cascade set. Every method runs on the render thread. See webgpu_notes/TASKS.md section 2.79.
 class OceanGPU {
 public:
 	struct FrameParams {

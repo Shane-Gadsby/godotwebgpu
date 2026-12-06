@@ -1171,7 +1171,7 @@ public:
 	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
 	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
 	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
-	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.78.
+	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
 	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its
 	// FFT ocean. When it returns false (Mobile, Compatibility, the web) a WaterSurface3D draws a flat, simply shaded plane.
 	bool is_water_supported() const;

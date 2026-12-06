@@ -28,19 +28,19 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "water_surface_3d.h"
-
-#include "modules/water/ocean_gpu.h"
-#include "modules/water/water_shaders.h"
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "servers/rendering/rendering_server.h"
 
+#include "modules/water/ocean_gpu.h"
+#include "modules/water/water_shaders.h"
+
 Ref<Shader> WaterSurface3D::surface_shader;
 Ref<Shader> WaterSurface3D::fallback_shader;
+Ref<Shader> WaterSurface3D::surface_shader_no_fog;
 HashMap<uint64_t, Ref<ArrayMesh>> WaterSurface3D::mesh_cache;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -274,6 +274,10 @@ void WaterSurface3D::_update_material_params() {
 	fallback_material->set_shader_parameter("shallow_color", shallow_color);
 	fallback_material->set_shader_parameter("deep_color", deep_color);
 	Ref<ShaderMaterial> m = material;
+	Ref<Shader> wanted = receive_fog ? surface_shader : surface_shader_no_fog;
+	if (m->get_shader() != wanted) {
+		m->set_shader(wanted);
+	}
 	m->set_shader_parameter("ocean_disp", displacement_texture);
 	m->set_shader_parameter("ocean_norm", normal_texture);
 	const OceanSettings &s = spectrum.get_settings();
@@ -286,6 +290,7 @@ void WaterSurface3D::_update_material_params() {
 	m->set_shader_parameter("deep_color", deep_color);
 	m->set_shader_parameter("absorption", absorption);
 	m->set_shader_parameter("scatter_rate", scatter_rate);
+	m->set_shader_parameter("body_glow", ambient_glow);
 	m->set_shader_parameter("foam_color", foam_color);
 	m->set_shader_parameter("foam_amount", foam_amount);
 	m->set_shader_parameter("shore_foam", shore_foam);
@@ -404,8 +409,8 @@ void WaterSurface3D::set_sea_state(SeaState p_state) {
 			wind_speed = 22.0f;
 			fetch = 400.0f;
 			swell = 0.6f;
-			choppiness = 1.4f;
-			foam_amount = 1.6f;
+			choppiness = 1.1f;
+			foam_amount = 1.2f;
 			break;
 		case SEA_STATE_CUSTOM:
 			break;
@@ -490,6 +495,8 @@ Color WaterSurface3D::get_foam_color() const {
 }
 
 WATER_LOOK_PROPERTY(set_scatter_rate, get_scatter_rate, float, scatter_rate)
+WATER_LOOK_PROPERTY(set_ambient_glow, get_ambient_glow, float, ambient_glow)
+WATER_LOOK_PROPERTY(set_receive_fog, get_receive_fog, bool, receive_fog)
 WATER_LOOK_PROPERTY(set_foam_amount, get_foam_amount, float, foam_amount)
 WATER_LOOK_PROPERTY(set_shore_foam, get_shore_foam, float, shore_foam)
 WATER_LOOK_PROPERTY(set_shore_foam_distance, get_shore_foam_distance, float, shore_foam_distance)
@@ -606,6 +613,7 @@ float WaterSurface3D::get_query_accuracy() {
 
 void WaterSurface3D::cleanup_statics() {
 	surface_shader.unref();
+	surface_shader_no_fog.unref();
 	fallback_shader.unref();
 	mesh_cache.clear();
 }
@@ -614,6 +622,8 @@ WaterSurface3D::WaterSurface3D() {
 	if (surface_shader.is_null()) {
 		surface_shader.instantiate();
 		surface_shader->set_code(water_get_surface_shader_code());
+		surface_shader_no_fog.instantiate();
+		surface_shader_no_fog->set_code(String(water_get_surface_shader_code()).replace("cull_back;", "cull_back, fog_disabled;"));
 		fallback_shader.instantiate();
 		fallback_shader->set_code(water_get_fallback_shader_code());
 	}
@@ -668,6 +678,10 @@ void WaterSurface3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_absorption"), &WaterSurface3D::get_absorption);
 	ClassDB::bind_method(D_METHOD("set_scatter_rate", "rate"), &WaterSurface3D::set_scatter_rate);
 	ClassDB::bind_method(D_METHOD("get_scatter_rate"), &WaterSurface3D::get_scatter_rate);
+	ClassDB::bind_method(D_METHOD("set_ambient_glow", "glow"), &WaterSurface3D::set_ambient_glow);
+	ClassDB::bind_method(D_METHOD("get_ambient_glow"), &WaterSurface3D::get_ambient_glow);
+	ClassDB::bind_method(D_METHOD("set_receive_fog", "enabled"), &WaterSurface3D::set_receive_fog);
+	ClassDB::bind_method(D_METHOD("get_receive_fog"), &WaterSurface3D::get_receive_fog);
 	ClassDB::bind_method(D_METHOD("set_foam_color", "color"), &WaterSurface3D::set_foam_color);
 	ClassDB::bind_method(D_METHOD("get_foam_color"), &WaterSurface3D::get_foam_color);
 	ClassDB::bind_method(D_METHOD("set_foam_amount", "amount"), &WaterSurface3D::set_foam_amount);
@@ -719,6 +733,8 @@ void WaterSurface3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "deep_color"), "set_deep_color", "get_deep_color");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "absorption"), "set_absorption", "get_absorption");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scatter_rate", PROPERTY_HINT_RANGE, "0,2,0.001,or_greater"), "set_scatter_rate", "get_scatter_rate");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ambient_glow", PROPERTY_HINT_RANGE, "0,1,0.01,or_greater"), "set_ambient_glow", "get_ambient_glow");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "receive_fog"), "set_receive_fog", "get_receive_fog");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "refraction_strength", PROPERTY_HINT_RANGE, "0,0.5,0.001,or_greater"), "set_refraction_strength", "get_refraction_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "reflection_strength", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_reflection_strength", "get_reflection_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "normal_strength", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_normal_strength", "get_normal_strength");
@@ -733,6 +749,8 @@ void WaterSurface3D::_bind_methods() {
 
 	ADD_GROUP("Mesh", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "view_distance", PROPERTY_HINT_RANGE, "500,100000,1,or_greater,suffix:m"), "set_view_distance", "get_view_distance");
+
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "wave_time", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_wave_time", "get_wave_time");
 
 	ADD_PROPERTY_DEFAULT("sea_state", SEA_STATE_CHOPPY);
 

@@ -28,16 +28,16 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
-#include "modules/water/ocean_spectrum.h"
 #include "core/templates/safe_refcount.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/node_3d.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 #include "scene/resources/texture_rd.h"
+
+#include "modules/water/ocean_spectrum.h"
 
 class OceanGPU;
 
@@ -53,7 +53,7 @@ public:
 
 // A sea: an FFT ocean on native Vulkan Forward+ (cascaded displacement, normals and foam from compute shaders, depth
 // colour, refraction, screen space reflections), a flat shaded plane elsewhere, and a CPU height query that matches the
-// waves on screen whichever of the two is drawn. See webgpu_notes/TASKS.md section 2.78.
+// waves on screen whichever of the two is drawn. See webgpu_notes/TASKS.md section 2.79.
 class WaterSurface3D : public Node3D {
 	GDCLASS(WaterSurface3D, Node3D);
 
@@ -84,6 +84,8 @@ private:
 	Color deep_color = Color(0.01, 0.10, 0.20);
 	Vector3 absorption = Vector3(0.30, 0.055, 0.035);
 	float scatter_rate = 0.12f;
+	float ambient_glow = 0.12f;
+	bool receive_fog = true;
 	Color foam_color = Color(0.92, 0.96, 1.0);
 	float foam_amount = 1.0f;
 	float foam_persistence = 1.5f;
@@ -123,6 +125,7 @@ private:
 
 	static Ref<Shader> surface_shader;
 	static Ref<Shader> fallback_shader;
+	static Ref<Shader> surface_shader_no_fog;
 	static HashMap<uint64_t, Ref<ArrayMesh>> mesh_cache;
 	static Ref<ArrayMesh> _build_mesh(const QualityLevel &p_level, float p_view_distance);
 
@@ -172,6 +175,10 @@ public:
 	Vector3 get_absorption() const;
 	void set_scatter_rate(float p_rate);
 	float get_scatter_rate() const;
+	void set_ambient_glow(float p_glow);
+	float get_ambient_glow() const;
+	void set_receive_fog(bool p_enabled);
+	bool get_receive_fog() const;
 	void set_foam_color(const Color &p_color);
 	Color get_foam_color() const;
 	void set_foam_amount(float p_amount);

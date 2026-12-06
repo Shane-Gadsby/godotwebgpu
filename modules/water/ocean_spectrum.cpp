@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "ocean_spectrum.h"
 
 #include "core/math/random_pcg.h"
@@ -211,9 +210,9 @@ Vector<uint8_t> OceanSpectrum::get_h0_bytes(int p_cascade) const {
 	return bytes;
 }
 
-// The strongest modes of the long cascades, as many as carry 99.5% of their wave energy (and at most MAX_QUERY_MODES).
+// The strongest modes of the long cascades, as many as carry 99.9% of their wave energy (and at most MAX_QUERY_MODES).
 void OceanSpectrum::_select_query_modes() {
-	static constexpr int MAX_QUERY_MODES = 2500;
+	static constexpr int MAX_QUERY_MODES = 4000;
 	struct Candidate {
 		float energy;
 		int cascade;
@@ -249,7 +248,7 @@ void OceanSpectrum::_select_query_modes() {
 		max_index[c] = 0;
 	}
 	double taken = 0.0;
-	for (uint32_t i = 0; i < candidates.size() && (int)modes.size() < MAX_QUERY_MODES && taken < 0.995 * total; i++) {
+	for (uint32_t i = 0; i < candidates.size() && (int)modes.size() < MAX_QUERY_MODES && taken < 0.999 * total; i++) {
 		const Candidate &cd = candidates[i];
 		const int xi = cd.x < n / 2 ? cd.x : cd.x - n;
 		const int zi = cd.y < n / 2 ? cd.y : cd.y - n;
