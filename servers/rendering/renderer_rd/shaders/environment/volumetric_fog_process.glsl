@@ -284,6 +284,9 @@ void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max,
 
 	item_from = item_min >> 5;
 	item_to = (item_max == 0) ? 0 : ((item_max - 1) >> 5) + 1; //side effect of how it is stored, as item_max 0 means no elements
+	// Never above the real maximum, which the data cannot exceed anyway: a loop whose trip count the compiler can bound
+	// stays fast on Mesa NVK's compiler (NAK) for Maxwell, where these loops took seconds per frame with no lights at all.
+	item_to = min(item_to, params.max_cluster_element_count_div_32);
 }
 
 uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {

@@ -542,6 +542,12 @@ else
     echo "    Testing whatever is already in scene_smoketest/exports/."
 fi
 
+# Baked shaders are keyed on the shader toolchain, not the commit (servers/rendering/shader_toolchain.py): the same key
+# must always hold the same bytes, or a template from another commit loads a stale shader. Exit 3 (reference out of
+# date after a toolchain change) counts as a failure: refresh it in the commit that changed the toolchain.
+run_test "Shader bake key (same key, same bytes)" \
+    "$SCRIPT_DIR/bake_key" \
+    ./run.sh
 run_test "Scene smoketest — Chrome (22 scenes)" \
     "$SCRIPT_DIR/scene_smoketest" \
     node run_scenes.mjs --browser chrome --timeout 30000

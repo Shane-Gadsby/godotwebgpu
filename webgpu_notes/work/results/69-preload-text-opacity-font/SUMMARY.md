@@ -11,10 +11,10 @@
   JSON has `14.4`, not a float32 tail, because the constant is a double.
 - Both default shells: `#status-preload` loses `opacity: 0.85`. It gets `color: #c4c4c4` and
   `text-shadow ... rgba(0,0,0,0.51)`, since the 85% layer also faded the 0.6 shadow, and 0.6 x 0.85 = 0.51. It also
-  gets **`opacity: 0.999`**, and the CSS comment says why. That value only keeps Chrome's grayscale text antialiasing.
+  gets **`opacity: 0.999`**, and the CSS comment says why. That value only keeps Chrome's greyscale text antialiasing.
   Chrome draws fully opaque text over an opaque background with subpixel (LCD) antialiasing, which gave colour fringes
   up to 75 levels against the old line. 0.1% of any background is under half a level, so the colour still comes out
-  exactly: the exact-pixel checks below pass. `will-change` would also give grayscale, but it moves the line onto its own
+  exactly: the exact-pixel checks below pass. `will-change` would also give greyscale, but it moves the line onto its own
   layer, which snaps to whole pixels and shifted the text by up to 91 levels. The script applies `fontFamily` and
   `fontSize` (as px) when the config has them, so an old or custom config keeps the CSS defaults.
 - Documentation is in `config.js` (`preloadText` keys and defaults) and in `EditorExportPlatformWeb.xml` (two new

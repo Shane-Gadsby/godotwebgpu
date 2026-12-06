@@ -50,7 +50,7 @@ independent model of the passes' sampling arithmetic (`tools/sim.py`):
 ## Verification (numbers.txt has every row)
 
 1. **Halation size vs model**, 2D fit (task 40's metric), point-like source (a ~2 px sphere at every height):
-   - Forward+ half resolution, centered and 9 points: **within 3.2% at every height and radius** (most within 2%);
+   - Forward+ half resolution, centred and 9 points: **within 3.2% at every height and radius** (most within 2%);
      before -22% to +9% (1080p and 2160p ran about 10% small, as task 40 found).
    - Forward+ full resolution: within 2.7% at radius 2 and up everywhere, and from radius 1 at 900p and up.
      Exceptions, all halos between lod 0 (1.9 px) and lod 1 (4.4 px): radius 1 at 720p +9.0%, radius 0.5 at
@@ -58,13 +58,13 @@ independent model of the passes' sampling arithmetic (`tools/sim.py`):
      the 2 px test source being as wide as the blur (a blend of two lods is not a Gaussian, so its fitted size depends
      on the source's). Before: -24% to +9%.
    - Mobile, 9 points: within 3.4% from radius 1 up, except radius 1 at 720p (+7.9%, between lod 0 and 1 as above);
-     radius 0.5 +5 to +13% (same). Before: -32% to +16%. A single centered point reads up to ~8% larger (the raster
+     radius 0.5 +5 to +13% (same). Before: -32% to +16%. A single centred point reads up to ~8% larger (the raster
      levels' shape, not their variance, moves with sub-texel position, simulated). The registration fix: radius 16
-     halo center offsets 11/1/30/22/60 px (720-2160p) -> 0.2/0.6/0.2/0.2/0.7 px.
+     halo centre offsets 11/1/30/22/60 px (720-2160p) -> 0.2/0.6/0.2/0.2/0.7 px.
    - The marginal-fit metric reads blends a few percent wider (up to 9%), as a different norm on a non-Gaussian blend
      must; integer lods agree within 1-2% on both.
 2. **Diffusion filter** (strength 1, normal and black, fitted size factor on the four octaves): Forward+ both chains
-   -0.2 to +1.7% (normal), +1.3 to +3.9% (black); before -22% to +16%. Mobile +3 to +12% (single centered source, see
+   -0.2 to +1.7% (normal), +1.3 to +3.9% (black); before -22% to +16%. Mobile +3 to +12% (single centred source, see
    above); before -10% to +23%. **Lens flare** ghost blur (ghosts 1 and 2, single source): Forward+ -9 to +1% (mean
    about -3%, not systematic, unexplained), Mobile -3 to +8%; before -26% to +28%.
 3. **Defaults bit-identical** against the pre-change editor (`tools/ident.py`): 27 captures, 3 renderers, 1280x720:
@@ -73,7 +73,7 @@ independent model of the passes' sampling arithmetic (`tools/sim.py`):
    veiling-only scenes** (glare, unchanged by design): **all max diff 0**.
 4. **WebGPU** (system Chrome headed with the required Vulkan flags; adapter nvidia/lovelace, not fallback,
    maxSampledTexturesPerShaderStage 48; engine log "WebGPU 1.0 - Forward+"), halation on a 0.5 card edge, 1280x720,
-   8-bit, vs native Forward+: halation-off frame identical except the card's edge column (max 6, rasterization);
+   8-bit, vs native Forward+: halation-off frame identical except the card's edge column (max 6, rasterisation);
    with halation radius 4, 16 and HQ radius 1, max diff 4 in the halo, fitted halo sigma web/native 14.41/13.95,
    56.47/55.81 and 3.83/3.53 px (3%, 1%, 8%; the last a 10 px halo resolved in 1-level 8-bit steps). The export's
    template has the placeholder Mobile constant (-0.19, 0.44); Forward+ is unaffected.

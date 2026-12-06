@@ -40,7 +40,7 @@ Properties:
 - `rolling_shutter_readout_time`: milliseconds from the top row to the bottom row (default 20). CMOS stills and video
   cameras read out in 5-30 ms (phones are slow, cinema sensors with fast readout short); a global shutter is 0.
 
-The middle row shows the frame's moment, so the frame stays centered; rows above it are earlier and rows below later.
+The middle row shows the frame's moment, so the frame stays centred; rows above it are earlier and rows below later.
 With motion blur on too, each row is blurred around its own moment.
 
 ### Example
@@ -75,5 +75,5 @@ WebGPU in Chrome matches native Vulkan.
 - **Compatibility**: not supported; the image is unchanged.
 - Like every screen-space motion blur: transparent objects blur with what is behind them; each pixel blurs along the
   dominant motion of its neighborhood (two objects crossing in different directions near each other share one
-  direction); content a moving object uncovers is estimated from neighboring pixels, and the rolling shutter repeats
+  direction); content a moving object uncovers is estimated from neighbouring pixels, and the rolling shutter repeats
   the nearest pixels there. A rotating object blurs along straight lines, not arcs.

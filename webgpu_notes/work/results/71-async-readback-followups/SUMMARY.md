@@ -26,7 +26,7 @@ Shape chosen: a method returning a `Signal`, rather than a new class (`SceneTree
 because it gives exactly `var image = await texture.method()`. Under the hood
 (`RenderingServer::create_image_request()`, static, shared by both): a plain `RefCounted` with a `completed(image)`
 user signal; the read's callback is a `callable_mp_static` bound to that `Ref`, so the request lives exactly until it is
-emitted. GDScript's analyzer treats a `Signal`-typed call as awaitable (no REDUNDANT_AWAIT warning) and types the result
+emitted. GDScript's analyser treats a `Signal`-typed call as awaitable (no REDUNDANT_AWAIT warning) and types the result
 Variant, so `var image: Image = await ...` works with static typing.
 
 ## The warning
@@ -74,7 +74,7 @@ export and none in a release export (the project prints `debug=` so the runner k
 ## Skipped (user's test scope)
 
 Forward+ matrix, scene smoketest, perf_guard, `smoke.sh` (no shader or interface change), threaded/dlink templates, the
-bit-identical check (no existing code path changes behavior: the warning is compiled out natively and in release, and the
+bit-identical check (no existing code path changes behaviour: the warning is compiled out natively and in release, and the
 new methods are additive).
 
 ## Risks

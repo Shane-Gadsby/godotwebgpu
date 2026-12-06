@@ -11,7 +11,7 @@ diffraction softening and focus breathing, in Forward+, Mobile, Compatibility an
   std140, 512 bytes: `uvec4 header` (x lens bits, y glare bits, z exposure-automation bits, w free), `vec4 lens[8]`,
   `vec4 glare[6]` (task 35), `vec4 exposure[2]` (task 36), `vec4 reserved[15]`. Forward+ tonemap set 1 binding 1
   (next to the exposure texture; set 3 is shared with push-constant emulation on WebGPU), Mobile tonemap set 0 binding
-  5, Compatibility post pass UBO binding 16 behind the `USE_CAMERA_EFFECTS` specialization. Filled per tonemap pass by
+  5, Compatibility post pass UBO binding 16 behind the `USE_CAMERA_EFFECTS` specialisation. Filled per tonemap pass by
   `RendererCameraAttributes::camera_attributes_fill_effects_buffer()` (one entry point calling `_fill_effects_lens/
   _glare/_exposure`; the last two are stubs), owned per viewport (`CameraEffectsBufferRD`, render-buffers custom data)
   and uploaded only when its contents change; with no effect on, the passes bind a shared all-zero buffer, and every
@@ -47,6 +47,6 @@ diffraction softening and focus breathing, in Forward+, Mobile, Compatibility an
      narrower field of view.
 2. **Chromatic aberration and the aperture.** The task asked for CA "stronger wide open". Lateral CA physically does not
    change with the aperture (it is a chief-ray aberration), so it does not here; what does shrink when stopping down is
-   longitudinal CA (out-of-focus color fringing).
+   longitudinal CA (out-of-focus colour fringing).
    - **Physical: lateral only, aperture-independent (default, built)**; longitudinal CA as a later DOF-pass task.
    - Fake an aperture dependence on the lateral fringe for the look.

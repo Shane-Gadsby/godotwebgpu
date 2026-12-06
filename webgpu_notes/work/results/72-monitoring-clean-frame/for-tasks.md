@@ -4,7 +4,7 @@
 
 ### 4.xx Camera3D clean frame: the image without the monitoring overlays (October 2026) *(work task 72; camera-sim spec)*
 
-Merged `<sha>`. camera-sim rendered a second view of the scene for "Download Image" because zebras, false color and
+Merged `<sha>`. camera-sim rendered a second view of the scene for "Download Image" because zebras, false colour and
 focus peaking are drawn into the camera's image. Now `Camera3D.monitoring_clean_texture_enabled` (default off) and
 `get_monitoring_clean_texture()` (a Texture2D, `null` while off): while enabled, each frame the camera renders is copied
 before the overlays and before 2D (after tonemapping, NR and sharpening) into a texture of the camera's; disabling frees

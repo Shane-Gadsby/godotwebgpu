@@ -1,12 +1,12 @@
-# Task 45: Environment color grading (one baked 3D LUT in the color correction slot)
+# Task 45: Environment colour grading (one baked 3D LUT in the colour correction slot)
 
 Branch `work/45` on webgpu-4.8 at f3ed4b3852. Worker-45, 2026-10-28.
 
 ## What changed
 
-- **Environment, new group "Color Grading"** (`grading_*`, 28 properties, all off/neutral by default): color filter,
+- **Environment, new group "Color Grading"** (`grading_*`, 28 properties, all off/neutral by default): colour filter,
   hue shift, vibrance; lift/gamma/gain; shadows/midtones/highlights + 4 range values; channel mixer (3 x Vector3);
-  split toning (2 colors + balance); curves as `Curve` resources (master, R, G, B, hue-vs-hue, hue-vs-sat, sat-vs-sat,
+  split toning (2 colours + balance); curves as `Curve` resources (master, R, G, B, hue-vs-hue, hue-vs-sat, sat-vs-sat,
   lum-vs-sat; the scene samples each 256 times over its domain, a curve without points is off). RS:
   `environment_set_color_grading()`, `_shadows_midtones_highlights()`, `_channel_mixer()`, `_split_toning()`,
   `_curves()`. Class reference for all of it (Environment, RenderingServer; doctool run, unrelated CameraAttributes.xml
@@ -24,12 +24,12 @@ Branch `work/45` on webgpu-4.8 at f3ed4b3852. Worker-45, 2026-10-28.
   made by a small compute shader (`shaders/effects/color_grading.glsl`, variants user_lut_3d / user_lut_1d) that
   composes grade -> user LUT exactly as the tonemap would sample it (same sampler, sRGB view for linear output), only
   when the bake or the user LUT changes. It runs from `render_scene()` before any render pass (Mobile's subpass tonemap
-  cannot dispatch); the tonemap path only looks it up. The finished LUT goes in the existing color correction slot:
+  cannot dispatch); the tonemap path only looks it up. The finished LUT goes in the existing colour correction slot:
   **no new binding, tonemap interfaces unchanged**. The tonemap samples it at lattice points through Forward+ push
   constant flag bit 24 (`FLAG_COLOR_CORRECTION_LATTICE`; `CAMERA_LUT_PARAMS` now masks bits 8-23) and Mobile's former
   `pad[0]` (`color_correction_lattice`); user LUTs keep their texel-center mapping. Grading with adjustments off turns
   BCS on with neutral values. The user LUT applies only with adjustments enabled, as before.
-- **Compatibility**: `USE_COLOR_GRADING` post specialization, the grading LUT at texunit 5 (GL RGBA16F 3D texture,
+- **Compatibility**: `USE_COLOR_GRADING` post specialisation, the grading LUT at texunit 5 (GL RGBA16F 3D texture,
   uploaded on version change), applied before the user LUT (two lookups, no compose needed); grading forces the post
   pass.
 - `wgsl_precompile.py`: the two color_grading variants (294 modules). Interface + scan references regenerated: **only
@@ -55,7 +55,7 @@ LUT, all + 1D user LUT, all + BCS + 3D LUT, user LUT alone, off, neutral.
 - Final code (parallel bake, vibrance clamp) re-rendered: identical bytes to the earlier renders for off, neutral, all,
   all_user3d, vibrance_min on all three renderers.
 - **Bake time** (verbose, every control on, hue shift animated, 120 frames, Forward+): 1.51 ms median parallel
-  (5.65 ms first); 4.60 ms single-threaded before parallelizing (what a threads=no web export pays per change).
+  (5.65 ms first); 4.60 ms single-threaded before parallelising (what a threads=no web export pays per change).
 - Web: export from the dev_mode editor with the work/45 template_debug nothreads (unbaked), system Chrome headed with
   the required flags; adapter asserted nvidia/lovelace, not fallback, maxSampledTexturesPerShaderStage 48 (twice).
 - **Compatibility note** (not this task's bug, identical in the base editor): this chart's readback in Compatibility

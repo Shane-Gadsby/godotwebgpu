@@ -22,7 +22,7 @@ User answer `web-buffer-get-data-empty` = "Return empty".
 | ↳ `mesh_surface_get_lods`, `mesh_surface_get_blend_shape_arrays`, `_mesh_get_surface`, `ArrayMesh::_get_surfaces` | zeros | already safe: sizes are taken from the arrays (empty dict/array) |
 | ↳ `SoftBodyRenderingServerHandler::prepare` (`scene/3d/physics/soft_body_3d.cpp`) | zeros, then overwritten | **guarded**: an empty vertex array would have been an out-of-bounds write in `set_vertex()`/`set_normal()`; it starts from zeros of the uncompressed size (`(vertex_stride + normal_stride) * vertex_count`), exactly what it got before |
 | `MeshStorage::_multimesh_set_mesh` AABB rebuild | AABB from zeros | **guarded**: an out-of-bounds read; skips the rebuild (keeps the current AABB) when the buffer is short |
-| `MeshStorage::_multimesh_make_local` | zeros | **guarded**: copy `min(size, cache)`, zero the rest (uninitialized memory otherwise; same zeros as before) |
+| `MeshStorage::_multimesh_make_local` | zeros | **guarded**: copy `min(size, cache)`, zero the rest (uninitialised memory otherwise; same zeros as before) |
 | `MeshStorage::_multimesh_get_buffer` (`multimesh_get_buffer`, `MultiMesh.buffer`) | zeros | **guarded**: an out-of-bounds read; returns an empty array |
 | `ParticlesStorage::particles_get_current_aabb` (`capture_aabb`) | AABB of zeros | was already safe (size `ERR_FAIL`); web-only quiet `AABB()` instead of the error when empty |
 | `GI::voxel_gi_get_octree_cells` / `voxel_gi_get_data_cells` | zeros | already safe: pass-through to the caller (VoxelGIData save, editor) |

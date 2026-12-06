@@ -168,6 +168,9 @@ void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max,
 
 	item_from = item_min >> 5;
 	item_to = (item_max == 0) ? 0 : ((item_max - 1) >> 5) + 1; //side effect of how it is stored, as item_max 0 means no elements
+	// Never above the real maximum, which the data cannot exceed anyway: a loop whose trip count the compiler can bound
+	// stays fast on Mesa NVK's compiler (NAK) for Maxwell, where these loops took seconds per frame with no lights at all.
+	item_to = min(item_to, implementation_data.max_cluster_element_count_div_32);
 }
 
 uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
@@ -1149,6 +1152,9 @@ void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max,
 
 	item_from = item_min >> 5;
 	item_to = (item_max == 0) ? 0 : ((item_max - 1) >> 5) + 1; //side effect of how it is stored, as item_max 0 means no elements
+	// Never above the real maximum, which the data cannot exceed anyway: a loop whose trip count the compiler can bound
+	// stays fast on Mesa NVK's compiler (NAK) for Maxwell, where these loops took seconds per frame with no lights at all.
+	item_to = min(item_to, implementation_data.max_cluster_element_count_div_32);
 }
 
 uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
@@ -1578,8 +1584,10 @@ void fragment_shader(in SceneData scene_data) {
 
 		cluster_get_item_range(cluster_decal_offset + implementation_data.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
 
+#ifndef CLUSTER_RANGE_PER_INVOCATION // Set where this costs more than it saves, see render_forward_clustered.cpp.
 		item_from = subgroupBroadcastFirst(subgroupMin(item_from));
 		item_to = subgroupBroadcastFirst(subgroupMax(item_to));
+#endif
 
 		for (uint i = item_from; i < item_to; i++) {
 			uint mask = cluster_buffer.data[cluster_decal_offset + i];
@@ -1818,6 +1826,12 @@ void fragment_shader(in SceneData scene_data) {
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
 	//radiance
+
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	// Micro shadows read the material's own AO (texture and decals), not SSAO, as HDRP does in its forward path.
+	// Declared outside the GI block: the directional light reads it under ambient_light_disabled too.
+	float micro_shadow_ao = ao;
+#endif
 
 /// GI ///
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
@@ -2109,9 +2123,6 @@ void fragment_shader(in SceneData scene_data) {
 	}
 #endif // !USE_LIGHTMAP
 
-	// Micro shadows read the material's own AO (texture and decals), not SSAO, as HDRP does in its forward path.
-	float micro_shadow_ao = ao;
-
 	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO)) {
 #ifdef USE_MULTIVIEW
 		float ssao = texture(sampler2DArray(ao_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex)).r;
@@ -2139,8 +2150,10 @@ void fragment_shader(in SceneData scene_data) {
 
 		cluster_get_item_range(cluster_reflection_offset + implementation_data.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
 
+#ifndef CLUSTER_RANGE_PER_INVOCATION // Set where this costs more than it saves, see render_forward_clustered.cpp.
 		item_from = subgroupBroadcastFirst(subgroupMin(item_from));
 		item_to = subgroupBroadcastFirst(subgroupMax(item_to));
+#endif
 
 #ifdef LIGHT_ANISOTROPY_USED
 		// https://google.github.io/filament/Filament.html#lighting/imagebasedlights/anisotropy
@@ -2830,8 +2843,10 @@ void fragment_shader(in SceneData scene_data) {
 
 		cluster_get_item_range(cluster_omni_offset + implementation_data.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
 
+#ifndef CLUSTER_RANGE_PER_INVOCATION // Set where this costs more than it saves, see render_forward_clustered.cpp.
 		item_from = subgroupBroadcastFirst(subgroupMin(item_from));
 		item_to = subgroupBroadcastFirst(subgroupMax(item_to));
+#endif
 
 		for (uint i = item_from; i < item_to; i++) {
 			uint mask = cluster_buffer.data[cluster_omni_offset + i];
@@ -2891,8 +2906,10 @@ void fragment_shader(in SceneData scene_data) {
 
 		cluster_get_item_range(cluster_spot_offset + implementation_data.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
 
+#ifndef CLUSTER_RANGE_PER_INVOCATION // Set where this costs more than it saves, see render_forward_clustered.cpp.
 		item_from = subgroupBroadcastFirst(subgroupMin(item_from));
 		item_to = subgroupBroadcastFirst(subgroupMax(item_to));
+#endif
 
 		for (uint i = item_from; i < item_to; i++) {
 			uint mask = cluster_buffer.data[cluster_spot_offset + i];
@@ -2952,8 +2969,10 @@ void fragment_shader(in SceneData scene_data) {
 
 		cluster_get_item_range(cluster_area_offset + implementation_data.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
 
+#ifndef CLUSTER_RANGE_PER_INVOCATION // Set where this costs more than it saves, see render_forward_clustered.cpp.
 		item_from = subgroupBroadcastFirst(subgroupMin(item_from));
 		item_to = subgroupBroadcastFirst(subgroupMax(item_to));
+#endif
 
 		for (uint i = item_from; i < item_to; i++) {
 			uint mask = cluster_buffer.data[cluster_area_offset + i];

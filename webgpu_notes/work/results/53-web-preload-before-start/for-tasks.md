@@ -4,7 +4,7 @@
 
 ### 4.xx Web start screen downloads the game while it waits (October 2026) *(work task 53; §2.51)*
 
-`html/start_button/preload` (on) and `html/start_button/preload_progress` (on; shown only while `preload` is) — both
+`html/start_button/preload` (on) and `html/start_button/preload_progress` (on; shown only while `preload` is): both
 shown only with `html/start_button/enabled`, both passed as `GODOT_CONFIG.startButton.preload` / `.preloadProgress`
 (forced `false` without the button). New engine API `Engine.prototype.prefetch(onProgress)`: fetches, through the
 `Preloader`, exactly what `startGame()` will ask for (`<exe>.wasm`, the main pack, `shaderPack`, `shaderExtras` at low

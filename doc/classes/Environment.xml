@@ -270,7 +270,7 @@
 			Rotates the hue of every color by this many degrees.
 		</member>
 		<member name="grading_lift" type="Color" setter="set_grading_lift" getter="get_grading_lift" default="Color(0, 0, 0, 1)">
-			Raises the black level of each channel toward this color, leaving white unchanged: [code]v = gain * (x + lift * (1 - x))[/code]. Black ([code]Color(0, 0, 0)[/code]) leaves the image unchanged.
+			Raises the black level of each channel toward this color, leaving white unchanged: [code]v = gain * (x + lift * (1 - x))[/code]. Black ([code]Color(0, 0, 0)[/code]) leaves the image unchanged. Unlike [member grading_gain] and [member grading_gamma], whose neutral value is white, lift is neutral at black: it is a fraction of the way to white, not a multiplier, so a value near [code]1.0[/code] turns the whole image white.
 		</member>
 		<member name="grading_midtones" type="Color" setter="set_grading_midtones" getter="get_grading_midtones" default="Color(1, 1, 1, 1)">
 			Multiplies the midtones, the pixels that are neither shadows nor highlights, by this color (linear light). White leaves them unchanged.

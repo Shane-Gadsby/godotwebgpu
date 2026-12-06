@@ -3,7 +3,7 @@
 State: integrated (lead: results merged; questions pp-* on the hand-offs page)
 Owner: worker-41
 Claimed: 2026-10-28
-Needs: — (no build, no GPU; read code and docs)
+Needs:: (no build, no GPU; read code and docs)
 Branch: work/41
 Results: webgpu_notes/work/results/41-postprocess-survey/
 

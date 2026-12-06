@@ -27,7 +27,7 @@ Two switches, both needed:
 | `light_shafts_intensity` | `1.0` | Brightness of the shafts. At `1.0` a pixel looking straight at the sun gets as much light again as the sky there. |
 | `light_shafts_threshold` | `1.0` | Only sky brighter than this casts shafts (linear scene light before exposure and tonemapping, like glow's HDR threshold). Raise it to keep the shafts to the sun and its glare; lower it to let the whole sky cast them. |
 | `light_shafts_decay` | `2.0` | How fast the shafts fade with distance, per frame height. `1 / decay` is their mean length as a fraction of the frame height: `2.0` gives shafts about half the screen long, `0.5` shafts that cross the whole frame. |
-| `light_shafts_tint` | white | Multiplies the shafts' color, which is otherwise the color of the sky that casts them. |
+| `light_shafts_tint` | white | Multiplies the shafts' colour, which is otherwise the colour of the sky that casts them. |
 
 Quality is a project setting, **Rendering > Environment > Light Shafts > Quality**
 (`rendering/environment/light_shafts/quality`): Low (16 samples per pixel), Medium (32, the default) or High (64). The

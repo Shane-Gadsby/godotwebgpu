@@ -1,4 +1,4 @@
-# Standalone reproducer — **does not currently reproduce the bug**
+# Standalone reproducer: **does not currently reproduce the bug**
 
 This is kept as a record of what was tried, not as a working test. Read this
 before spending time on it again.
@@ -37,7 +37,7 @@ cost a round, so they are worth keeping:
   racing ("Tried to spawn a new thread, but the thread pool is exhausted").
 
 The generated `main.js` shows the structural hazard exactly as the real build
-does — `addEmAsm`'s `ASM_CONSTS[start]` write sits ~930KB *ahead* of the
+does: `addEmAsm`'s `ASM_CONSTS[start]` write sits ~930KB *ahead* of the
 `var ASM_CONSTS = {...}` initializer. And yet it runs clean: `WORKER_RESULT 42`.
 
 ## Variants tried, all clean
@@ -49,8 +49,8 @@ does — `addEmAsm`'s `ASM_CONSTS[start]` write sits ~930KB *ahead* of the
 ## Untested hypothesis for why it does not fire
 
 In this reproducer the side module has to be **fetched** on the worker, so by the
-time instantiation happens the module's top-level JS — including the
-`ASM_CONSTS` initializer — has already run to completion. Godot's workers receive
+time instantiation happens the module's top-level JS (including the
+`ASM_CONSTS` initializer) has already run to completion. Godot's workers receive
 an **already-compiled** `WebAssembly.Module` from the main thread and instantiate
 it synchronously inside their early bootstrap, which would put `addEmAsm` before
 the initializer. Other untried differences: `-sSIDE_MODULE=2` (what this fork
@@ -77,7 +77,7 @@ the module never finishes loading. On a patched one the engine reports
 
 - `threads/emscripten_pool_size` must be **8** (the engine's default), not `-1`.
   The link flag is `-sPTHREAD_POOL_SIZE="Module['emscriptenPoolSize']||8"`, and
-  `-1 || 8` is `-1`, which wedges *every* threaded build — including
+  `-1 || 8` is `-1`, which wedges *every* threaded build: including
   `dlink_enabled=no`, which otherwise works. Always run `dlink_enabled=no` as a
   control: if it fails too, the harness is wrong, not the subject.
 - Playwright's `page.on('console')` does **not** forward worker-target output, and

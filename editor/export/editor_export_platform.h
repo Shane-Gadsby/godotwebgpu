@@ -31,7 +31,9 @@
 #pragma once
 
 #include "core/os/process_id.h"
+#include "core/version.h"
 #include "editor/export/editor_export_preset.h"
+#include "servers/rendering/shader_toolchain.h"
 
 class DirAccess;
 class EditorExportPlugin;
@@ -202,6 +204,24 @@ protected:
 
 	bool exists_export_template(const String &p_template_file_name, String *r_err) const;
 	String find_export_template(const String &p_template_file_name, String *r_err = nullptr) const;
+
+public:
+	// WebGPU fork: whether the shaders this editor bakes will load in the template p_template. Baked shaders are keyed
+	// on the shader toolchain id (servers/rendering/shader_toolchain.h), which every engine binary carries as one
+	// string; this finds it in the first of p_members (e.g. "godot.side.wasm", "godot.wasm") that the template archive
+	// holds, or in p_template itself when p_members is empty, and compares it with p_toolchain_id. A binary with no id
+	// predates the toolchain key (its bake key was the commit), so it is a mismatch. MATCH_UNKNOWN when it cannot
+	// tell: an unreadable file or none of the members. Results are cached per file, size and modification time.
+	enum TemplateBakeMatch {
+		TEMPLATE_BAKE_MATCH,
+		TEMPLATE_BAKE_MISMATCH,
+		TEMPLATE_BAKE_MATCH_UNKNOWN,
+	};
+	static TemplateBakeMatch get_template_bake_match(const String &p_template, const Vector<String> &p_members, const String &p_toolchain_id = GODOT_SHADER_TOOLCHAIN_ID);
+	// The shader toolchain id in an engine binary, or an empty string.
+	static String find_shader_toolchain_id(const Vector<uint8_t> &p_binary);
+
+protected:
 	Vector<String> gen_export_flags(BitField<EditorExportPlatform::DebugFlags> p_flags);
 
 	virtual void zip_folder_recursive(zipFile &p_zip, const String &p_root_path, const String &p_folder, const String &p_pkg_name);

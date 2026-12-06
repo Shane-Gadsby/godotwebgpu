@@ -423,7 +423,9 @@ void ProjectExportDialog::_edit_preset(int p_index) {
 		}
 
 		export_error->hide();
-		export_templates_error->hide();
+		// WebGPU fork: templates that are there but were built from another commit than this editor (the warning
+		// above says which) also get the link to the template manager.
+		export_templates_error->set_visible(needs_templates);
 #ifndef ANDROID_ENABLED
 		android_sdk_error_container->hide();
 #endif

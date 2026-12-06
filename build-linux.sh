@@ -104,10 +104,25 @@
 #                        skipped when missing, so a nonexistent path opts out)
 #   TPZ_COPY_DIR=path    Where the .tpz is also copied (default:
 #                        /mnt/109313D2109313D2/godot-editors/templates; same rule)
+#   APP_DIR=path         Where a successful run finally installs the editor as
+#                        this machine's Godot, replacing what is there, with a
+#                        launcher in ~/.local/share/applications (default:
+#                        /mnt/109313D2109313D2/applications/godot-webgpu;
+#                        skipped when its parent folder is missing)
+#   GODOT_OVERLAYS=list  Overlay repos to link in, colon-separated (default:
+#                        ../godotwebgpu-switch beside the main checkout, when it
+#                        exists). See "Overlays" below.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The checkout the user works from. A run from a git worktree (.claude/worktrees/<name>) installs into the
+# main checkout's builds/ and shares its ccache, so a build handed over for testing lands in the same
+# builds/<version>/editor and templates folders as every other run, not in a builds/ inside the worktree.
+MAIN_ROOT="$REPO_ROOT"
+case "$REPO_ROOT" in
+*/.claude/worktrees/*) MAIN_ROOT="${REPO_ROOT%%/.claude/worktrees/*}" ;;
+esac
 cd "$REPO_ROOT"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
@@ -136,12 +151,15 @@ JOBS="$(nproc 2>/dev/null || echo 4)"
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 SCONS_VERSION="4.10.1"
-GDB_RIDER_DIR="${GDB_RIDER_DIR:-$REPO_ROOT/../godot-gdb-rider}"
-GDB_VSCODE_DIR="${GDB_VSCODE_DIR:-$REPO_ROOT/../godot-gdb-vscode}"
+GDB_RIDER_DIR="${GDB_RIDER_DIR:-$MAIN_ROOT/../godot-gdb-rider}"
+GDB_VSCODE_DIR="${GDB_VSCODE_DIR:-$MAIN_ROOT/../godot-gdb-vscode}"
+USE_OVERLAYS=1
+GODOT_OVERLAYS="${GODOT_OVERLAYS-$MAIN_ROOT/../godotwebgpu-switch}"
 # Installs outside this tree. Overridable so a test run from a second worktree
 # does not replace the editor and templates the user exports with.
 EDITORS_DIR="${EDITORS_DIR:-/mnt/109313D2109313D2/godot-editors/editors}"
 TPZ_COPY_DIR="${TPZ_COPY_DIR:-/mnt/109313D2109313D2/godot-editors/templates}"
+APP_DIR="${APP_DIR:-/mnt/109313D2109313D2/applications/godot-webgpu}"
 # Pinned so a run doesn't ask the npm registry for the newest vsce every time.
 VSCE_VERSION="3.9.2"
 
@@ -174,6 +192,8 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             as upstream (GH-70621). On by default (TASKS.md 2.45);
                             --web-raycast is accepted and does nothing.
   --skip-editor-plugins     Don't build the Rider plugin or the VS Code .vsix.
+  --no-overlays             Build the plain fork: unlink any overlay repo
+                            (GODOT_OVERLAYS) instead of linking it in.
   --plugins-only            Build ONLY the Rider plugin and the VS Code .vsix
                             (no prerequisites, no SCons, no templates); safe
                             while another build runs in this tree.
@@ -194,7 +214,7 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
   --jobs N                  Parallel jobs (default: nproc).
 
 Env overrides: EMSDK_DIR, EMSDK_VERSION, CCACHE_MAXSIZE, LINKER, USE_CCACHE,
-GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR.
+GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR, APP_DIR.
 EOF
 }
 
@@ -234,6 +254,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--skip-editor-plugins)
 			SKIP_EDITOR_PLUGINS=1
+			shift
+			;;
+		--no-overlays)
+			USE_OVERLAYS=0
 			shift
 			;;
 		--plugins-only)
@@ -515,7 +539,7 @@ PYEOF
 }
 
 VERSION="$(get_version)"
-OUT_DIR="$REPO_ROOT/builds/$VERSION"
+OUT_DIR="$MAIN_ROOT/builds/$VERSION"
 
 # Packages whatever template dirs currently exist under $OUT_DIR
 # (templates/, templates_linux/, templates_windows/, templates_macos/ --
@@ -686,6 +710,27 @@ if [[ "$PLUGINS_ONLY" -eq 1 ]]; then
 	exit 0
 fi
 
+# --- Overlays ----------------------------------------------------------------
+
+# An overlay is a separate local repo that adds folders to this tree: its overlay.sh links them in at the same paths
+# (listed in this repo's .git/info/exclude, so git never sees them), and builds its own export templates after the
+# Linux ones. The fork builds and works the same without one. Linked before the first SCons run, so the editor
+# picks up what an overlay adds (a platform and its exporter, say); --no-overlays unlinks them for a plain build.
+OVERLAY_DIRS=()
+IFS=':' read -r -a overlay_candidates <<< "$GODOT_OVERLAYS"
+for overlay in "${overlay_candidates[@]}"; do
+	[[ -n "$overlay" && -x "$overlay/overlay.sh" ]] || continue
+	overlay="$(cd "$overlay" && pwd)"
+	if [[ "$USE_OVERLAYS" -eq 1 ]]; then
+		"$overlay/overlay.sh" link "$REPO_ROOT" || die "Linking the overlay $overlay failed (see above), or pass --no-overlays."
+		OVERLAY_DIRS+=("$overlay")
+		ok "Overlay linked in: $("$overlay/overlay.sh" name) ($overlay)"
+	else
+		"$overlay/overlay.sh" unlink "$REPO_ROOT"
+		warn "Overlay left out (--no-overlays): $overlay"
+	fi
+done
+
 # --- Build accelerators + matrix validation ---------------------------------
 
 # Validate the matrix filters before anything expensive runs, so a typo'd
@@ -741,7 +786,7 @@ setup_ccache() {
 	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-50G}"
 	# Kept inside the checkout so the objects live on the project drive, not in
 	# ~/.cache on the system disk.
-	export CCACHE_DIR="${CCACHE_DIR:-$REPO_ROOT/.ccache}"
+	export CCACHE_DIR="${CCACHE_DIR:-$MAIN_ROOT/.ccache}"
 	CCACHE_ACTIVE=1
 	return 0
 }
@@ -1025,6 +1070,15 @@ else
 	warn "Skipping the Linux export templates (--skip-native-templates)."
 fi
 
+# Each overlay's own templates, into the export templates folder beside the others (so the editor finds them and
+# the .tpz carries them), with the same gdscript_braces as the editor so it never exports scripts they cannot load.
+for overlay in "${OVERLAY_DIRS[@]}"; do
+	step "Building $("$overlay/overlay.sh" name) export templates (overlay)..."
+	"$overlay/overlay.sh" build "$REPO_ROOT" "$OUT_DIR/templates" "$JOBS" gdscript_braces="$GDSCRIPT_BRACES" \
+		|| die "The overlay $overlay failed to build its templates (see above), or pass --no-overlays."
+	ok "$("$overlay/overlay.sh" name) templates -> $OUT_DIR/templates"
+done
+
 if [[ "$SKIP_WEB" -eq 0 ]]; then
 	# The rest of the web template matrix: GDExtension/dlink support x thread
 	# support x debug/release (8 builds with the pair above), so every
@@ -1056,6 +1110,50 @@ else
 fi
 
 package_tpz
+
+# The run's last step, so the app only changes once everything else built: the
+# editor becomes this machine's installed Godot, under a fixed name so each run
+# replaces the last, with wgsl_convert_cli beside it (the baker looks for it
+# there) and a launcher. StartupWMClass is the X11 class the editor and the
+# project manager set, which is how the desktop matches their windows to the
+# launcher's name and icon.
+install_app() {
+	if [[ ! -d "$(dirname "$APP_DIR")" ]]; then
+		warn "$(dirname "$APP_DIR") not found -- not installing the app."
+		return
+	fi
+	step "Installing the editor as the app in $APP_DIR..."
+	mkdir -p "$APP_DIR"
+	local staged
+	staged="$(mktemp -d)"
+	cp "$EDITOR_BIN" "$staged/godot-webgpu"
+	install_binary "$staged/godot-webgpu" "$APP_DIR" || die "Could not install the editor into $APP_DIR."
+	rm -rf "$staged"
+	if [[ -f bin/wgsl_convert_cli ]]; then
+		install_binary bin/wgsl_convert_cli "$APP_DIR" || die "Could not install wgsl_convert_cli into $APP_DIR."
+	fi
+	cp misc/logo/icon.svg "$APP_DIR/godot-webgpu.svg"
+
+	local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+	mkdir -p "$desktop_dir"
+	cat > "$desktop_dir/godot-webgpu.desktop" <<- DESKTOP
+		[Desktop Entry]
+		Name=Godot WebGPU
+		GenericName=Game engine
+		Comment=Godot Engine with the WebGPU web export ($VERSION)
+		Exec="$APP_DIR/godot-webgpu" %f
+		Icon=$APP_DIR/godot-webgpu.svg
+		Terminal=false
+		Type=Application
+		Categories=Development;IDE;
+		MimeType=application/x-godot-project;
+		StartupWMClass=Godot
+		StartupNotify=true
+	DESKTOP
+	command -v update-desktop-database > /dev/null && update-desktop-database "$desktop_dir" 2> /dev/null || true
+	ok "App -> $APP_DIR/godot-webgpu (launcher: $desktop_dir/godot-webgpu.desktop)"
+}
+install_app
 
 print_timings
 

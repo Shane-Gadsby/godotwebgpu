@@ -2,7 +2,7 @@
 
 The live board is **Project Boards**, https://project-boards.shanegadsby.com/#/godotwebgpu (since 2026-10-30, `README.md` "The board"). This file keeps the per-batch history and merge hashes.
 
-## 2026-10-28 — camera realism batch (tasks 33-38; user request after grain §4.47 and LUTs §4.48)
+## 2026-10-28: camera realism batch (tasks 33-38; user request after grain §4.47 and LUTs §4.48)
 
 Conventions for all six: `camera-batch.md`. Wave 1 runs in parallel; wave 2 needs task 33's CameraEffects UBO.
 
@@ -14,19 +14,19 @@ Conventions for all six: `camera-batch.md`. Wave 1 runs in parallel; wave 2 need
 | 38 | Camera3D autofocus, stabilization / handheld shake | 1 | worker-38 (retired); **merged `c2d0987359`**, verified on the merged tree, smoke OK; TASKS §4.49; question `shake-in-editor` on the hand-offs page |
 | 35 | aperture blades, cat's eye, tilt-shift, starburst, halation; Environment lens flare, veiling glare, diffusion | 2 | worker-35 (retired); **merged `ec882a87c2`**, verified, TASKS §4.54; questions `starburst-default-strength`, `halation-min-size`, look `look-bokeh-glare` |
 | 36 | AE metering modes, auto white balance | 2 | worker-36 (retired); **merged**, verified, TASKS §4.53; questions `metering-statistic`, `average-dropped-edges`, `awb-neutral` |
-| 39 | user answers: zebra colors user-selectable; editor tick boxes (default off) for motion blur and handheld shake; shake presets | 2 | worker-39 (retired); **merged**, verified, TASKS §4.55 |
+| 39 | user answers: zebra colours user-selectable; editor tick boxes (default off) for motion blur and handheld shake; shake presets | 2 | worker-39 (retired); **merged**, verified, TASKS §4.55 |
 | 40 | user answers on 35/36: fix Average's dropped edges; log-average option; sharper halation option; starburst default 20 | 3 | worker-40 (retired); **merged `c5cca53fdd`**, verified, TASKS §4.58; question `glare-lod-calibration` |
 | 41 | post-processing survey (TASKS §2.48) | 4 | worker-41 (retired); **merged** (results); 10 `pp-*` questions on the hand-offs page |
-| 42 | web loading bar toggle + colors (TASKS §2.49) | 4 | worker-42 (retired); **merged**, TASKS §4.56, §3 trap 79 |
+| 42 | web loading bar toggle + colours (TASKS §2.49) | 4 | worker-42 (retired); **merged**, TASKS §4.56, §3 trap 79 |
 | 43 | wiki audit: pages for additions that have none | 4 | worker-43 (retired); **merged** (results); wiki 823092f (Exporting with WebGPU page, WebRTC notable fixes, shader baking, building, Home) |
 | 44 | longitudinal CA; Forward+ matrix arms for camera features; Mobile physical DOF (`mobile-dof-physical`) | 4 | worker-44 (retired); **merged**, TASKS §4.57, matrix now 97 arms |
-| 45 | post-processing: color grading on Environment (`pp-grading`) | 5 | worker-45 (retired); **merged `d3c42be832`**, verified, TASKS §4.65, trap 86; questions `grading-hdr`, `grading-look` |
+| 45 | post-processing: colour grading on Environment (`pp-grading`) | 5 | worker-45 (retired); **merged `d3c42be832`**, verified, TASKS §4.65, trap 86; questions `grading-hdr`, `grading-look` |
 | 46 | post-processing: screen-space light shafts (`pp-light-shafts`) | 5 | worker-46 (retired); **merged `6d9a215a37`**, verified, TASKS §4.64, traps 84-85 |
 | 47 | post-processing: Panini projection (`pp-panini`) | 5 | worker-47 (retired); **merged `f49785ccf7`**, verified, TASKS §4.66, trap 87; questions `panini-*` |
 | 48 | post-processing: GTAO (`pp-gtao`) | 5 | worker-48 (retired); **merged `9b98c505c7`**, verified, matrix 99/99 parity unbaked and baked, TASKS §4.68, trap 89 |
 | 49 | post-processing: micro shadows (`pp-micro-shadows`) | 5 | worker-49 (retired); **merged**, TASKS §4.59, matrix 98 arms, wiki page |
 | 50 | build scripts: no-threads non-dlink web templates first (TASKS §2.50) | 5 | worker-50 (retired); **merged**, TASKS §4.60, §3 trap 81 |
-| 51 | web Start button screen with customizable look (camera-sim spec + user styling; TASKS §2.51) | 5 | worker-51 (retired); **merged**, TASKS §4.61; questions `start-button-*` |
+| 51 | web Start button screen with customisable look (camera-sim spec + user styling; TASKS §2.51) | 5 | worker-51 (retired); **merged**, TASKS §4.61; questions `start-button-*` |
 | 52 | web `window_set_size()` never emits `size_changed` (camera-sim; TASKS §2.52) | 5 | worker-52 (retired); **merged `ab4cf70927`**, verified (resize test, 3 policies), TASKS §4.62, trap 82 |
 | 53 | web preload before start (`Engine.prefetch()`), after 51 (camera-sim; TASKS §2.51) | 6 | worker-53 (retired); **merged `f8d0124b46`**, verified (Chrome + Firefox), TASKS §4.63, trap 83 |
 | 54 | web fullscreen from the embedding page, after 52 (camera-sim; TASKS §2.53) | 6 | worker-54 (retired); **merged `f750ce90b9`**, verified (Chrome, Firefox on rerun), TASKS §4.67, trap 88 |
@@ -61,7 +61,7 @@ Conventions for all six: `camera-batch.md`. Wave 1 runs in parallel; wave 2 need
 
 When all are integrated: user-facing wiki pages under Engine Additions from each `for-docs.md` (user request).
 
-## 2026-10-26 late evening — docs pass for tasks 24–30 (task 31, `work/31`)
+## 2026-10-26 late evening: docs pass for tasks 24–30 (task 31, `work/31`)
 
 Every task of the day is merged (24 `449f085aa6`, 25 `fd53d6d657`, 26 `0f0dfd50fe`, 27 `756b99bf6f`, 28 `287109ddfd`,
 29 `add69b409d`, 30 `4b4bd00e62`), and the 87-arm Forward+ matrix is **87/87 at parity unbaked and baked** on the
@@ -74,7 +74,7 @@ CORRECTNESS_AND_COMPATIBILITY.md; the baker's scoped capability override documen
 TECHNICAL_REFERENCE §4.5. Details: `results/31-docs/SUMMARY.md`; wiki: nothing stale, two optional additions in
 `results/31-docs/for-wiki.md`.
 
-## 2026-10-26 evening — tasks 28–30 out (user decisions on the hand-offs page; 30 a user request)
+## 2026-10-26 evening: tasks 28–30 out (user decisions on the hand-offs page; 30 a user request)
 
 | task | what | owner |
 |---|---|---|
@@ -82,7 +82,7 @@ TECHNICAL_REFERENCE §4.5. Details: `results/31-docs/SUMMARY.md`; wiki: nothing 
 | 29 | White balance range 2000–10000 K and tint -150..150 (`wb-range`, `wb-tint-units`) | worker-29 (retired); **merged `add69b409d`**: ±150 = old ±1 (0.05 Duv), arm tint 30 renders the old frame (0 px); lead: in the 87/87 run; TASKS §4.42 |
 | 30 | The editor's "new version" check looks at this fork's GitHub releases instead of godotengine.org (user request) | worker-30 (retired); **merged `4b4bd00e62`**: newer = later commit date of the release's `main-<sha>`; live check screenshots in results; lead: unit tests pass, merged editor compiles; TASKS §4.45; questions `update-newer-rule`, `update-repo` on the hand-offs page |
 
-## 2026-10-26 — tasks 24–27 out (user requests)
+## 2026-10-26: tasks 24–27 out (user requests)
 
 | task | what | owner |
 |---|---|---|
@@ -91,7 +91,7 @@ TECHNICAL_REFERENCE §4.5. Details: `results/31-docs/SUMMARY.md`; wiki: nothing 
 | 26 | MetaHuman strand shader writes a NaN (camera-sim, 4.80 m / 1.63 m), bokeh DOF spreads it into a black hexagon: fix the source and make DOF NaN-proof | worker-26 (retired); **merged `0f0dfd50fe`**: zero-width lash tips, `pow()` of -1e-9; lead smoke OK, dof_nan 0 failures, metahuman verify + nan 0 failures after a fresh import (trap 71: `run.sh` now reimports when the editor is newer); TASKS §4.41, traps 70–71; **84/84 parity unbaked and baked** (bake gate ceiling 130 → 150, `ae97d95c38`) |
 | 27 | FSR 2 on a web export: "Mismatch uniform type ... Expected 'Image', supplied: 'StorageBuffer'" every frame, FSR 2 draws nothing | worker-27 (retired); **merged `756b99bf6f`**: the errors were the *editor's* frames during the bake (the baker's WebGPU capability answers leaked to them); override now scoped to the baker's calls, FSR 2 variants as groups; lead: bake_isolation PASS, FSR 2 cache misses 7 → 0, camera-sim Chrome + Firefox 0 translated, fsr2/taa parity both; TASKS §4.43, trap 73 |
 
-## 2026-10-26 — tasks 20–23 (branches `work/20`..`work/23`, no task files)
+## 2026-10-26: tasks 20–23 (branches `work/20`..`work/23`, no task files)
 
 | task | what | outcome |
 |---|---|---|
@@ -103,7 +103,7 @@ TECHNICAL_REFERENCE §4.5. Details: `results/31-docs/SUMMARY.md`; wiki: nothing 
 Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki published (separate repo, local clone
 `../godotwebgpu.wiki`); trap 68 (stale native shader cache in the parity fixture, `8acda4dfa9`).
 
-## 2026-10-25 20:45 — 09 and 10 integrated; Tint is gone
+## 2026-10-25 20:45: 09 and 10 integrated; Tint is gone
 
 - **09 merged** (d3cf5ff893): thirdparty/tint and every Tint path deleted, `tint_convert_cli` → `wgsl_convert_cli`.
   Lead rebuild (editor + wgsl_convert_cli + release nothreads template, 2:00) clean; smoke OK (276/276 interface vs the
@@ -115,7 +115,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
 - Open with the user: rename `lower_tint_unsupported_ops` / `tint_crash_inputs.frag` (board, default keep). Board
   retirement waits on §2.38 (smoke.sh lives here and CLAUDE.md points at it).
 
-## 2026-10-25 18:50 — 19 integrated; build-time measurement
+## 2026-10-25 18:50: 19 integrated; build-time measurement
 
 - **19 integrated**: merged tree builds (editor + web release template, 1:30), smoke OK, driver unit 379/0, fixture export
   clean with `fullscreenOnFirstTap: true` in the shell config.
@@ -124,7 +124,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
   + driver objects cold plus the precompile step, no link: 41.9 s (380 TUs) vs 10.7 s (20 TUs), ~31 s per web variant,
   ~4 min across build-linux.sh's 8. With a warm ccache the difference is small (task 03: 121 vs 102 s relink).
 
-## 2026-10-25 18:45 — 11 and 19 merged; the bar holds; 09 (remove Tint) out
+## 2026-10-25 18:45: 11 and 19 merged; the bar holds; 09 (remove Tint) out
 
 - **11 integrated** (harness only): Firefox desktop (Linux, Playwright Firefox 155, wgpu pinned to Vulkan) works on
   SPIRV-Cross exactly as on Tint: Forward+ `--parity` 69/71 on both (SDFGI 0.277 in Firefox for both: Firefox-only,
@@ -138,7 +138,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
   Firefox desktop works and is as fast, Chrome for Android works and is as fast. **Task 09 (remove Tint, rename the CLI)
   started.** Task 10 (docs) after it.
 
-## 2026-10-25 17:45 — user answers (board)
+## 2026-10-25 17:45: user answers (board)
 
 - cameraSim look: **Matches** (user). The Tint-deletion bar now waits only on task 11 (Firefox timing with 0019).
 - cameraSim preset: both VRAM compression options on (user); the lead set `for_desktop`/`for_mobile` = true in the user's
@@ -146,7 +146,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
 - Task 19: orientation default follows the project setting; the shell enters fullscreen on the first tap on phones (export
   option to turn it off). worker-19 told.
 
-## 2026-10-25 17:45 — lead verification of 0019; 18 merged; 19 blocked on the phone lock
+## 2026-10-25 17:45: lead verification of 0019; 18 merged; 19 blocked on the phone lock
 
 - **0019 verified on the merged tree**: editor + web release template built (2:07, table re-baked), smoke OK (276/0, no
   `for` left), desktop `--parity --baked` **71/71** (bake gate pre-existing). **12 integrated.**
@@ -156,7 +156,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
   adapter); phone checks wait on the PIN lock. Two design questions on the board (orientation default, fullscreen on
   first tap).
 
-## 2026-10-25 17:10 — task 12 merged; 19 out; 11 re-times with 0019
+## 2026-10-25 17:10: task 12 merged; 19 out; 11 re-times with 0019
 
 - **12 merged** (worker-12, finished by worker-12b): Chrome for Android on the Razr 60 works with SPIRV-Cross and is as
   fast or faster than Tint with **SPIRV-Cross patch 0019** (never emit WGSL `for`: Mali-G615 / Chrome 155 ran
@@ -173,19 +173,19 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
 - For TASKS (task 10): SSS on the phone is 11.1 from desktop Vulkan with both converters (pre-existing, §2.9);
   `fetch` keepalive 64 KB cap trap; phone_bench.mjs README note.
 
-## 2026-10-25 14:55 — user answers; 12 resumed on the phone
+## 2026-10-25 14:55: user answers; 12 resumed on the phone
 
 - User: Firefox for Android is out of scope ("I only care about Firefox for desktop"; Linux Firefox needs the Vulkan /
   WebGPU prefs). Task 12 is Chrome for Android only; nothing installed on the phone.
 - User: FSR2 after the reactive-mask fix matches Vulkan by eye.
 - Razr 60 attached (ZY22LHCBJ6). worker-12 resumed: merge webgpu-4.8, re-export both sets (pre-fix exports), run.
 
-## 2026-10-25 14:25 — task 17 integrated
+## 2026-10-25 14:25: task 17 integrated
 
 - **17 merged**: FSR2's softness on WebGPU was not the capture phase. FSR2 read its reactive mask through
   `get_internal_texture_reactive()`, an alpha-swizzled view; WebGPU views cannot swizzle and the driver drops it
   silently, so reactivity was the scene's red channel. amd-fsr2 patch 0005 (`FFX_FSR2_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA`)
-  reads `.a` and forward clustered passes the plain color view; native byte-identical. fsr2_1 Laplacian 13.35 vs 13.34
+  reads `.a` and forward clustered passes the plain colour view; native byte-identical. fsr2_1 Laplacian 13.35 vs 13.34
   (was 11.03), mean diff 0.142. FSR2 jitter at scale 0.5 has 32 phases: `JITTER_PERIOD` 32, fsr2 parityTol 0.3.
   Worker's full baked matrix 71/71.
 - Lead on top: `drivers/webgpu/SCsub` now makes the precompiled table depend on `thirdparty/amd-fsr{,2}` shader sources
@@ -195,7 +195,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
 - Lead trap, fixed: the first lead run failed fsr2 (0.578) and volumetric_fog (0.071) because `--baked` reads
   `export_baked/`, which only `BAKE=1 ./export.sh` refreshes; it was from 11:28. `run_forward_plus.mjs` now refuses an
   export older than the template, the editor or `fp_scene.gd` (`--allow-stale-export` to override). §3 trap for task 10.
-- Follow-ups for TASKS (task 10): trap "texture view swizzles silently dropped on WebGPU" — audit other swizzled
+- Follow-ups for TASKS (task 10): trap "texture view swizzles silently dropped on WebGPU". Audit other swizzled
   views (`texture_storage.cpp`); FSR2 accumulate and scene set 1 binding 24 get the blank depth fallback (check with a
   moving camera and sky).
 - FSR2 before/after look posted on the board.
@@ -204,11 +204,11 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
   from e99b18555e, before 17's FSR2 fix: the relaunch re-exports from the then-current tree with `export_all.sh` first.
   Board: phone-attach, and whether to install Firefox Nightly if release Firefox for Android has no WebGPU.
 
-## 2026-10-25 14:10 — task 08 integrated; 11 and 12 out
+## 2026-10-25 14:10: task 08 integrated; 11 and 12 out
 
 - **08 integrated**: desktop Chrome (4080 SUPER) GPU time, SPIRV-Cross everywhere vs Tint everywhere (a Tint-runtime
   template built at 62a570d31f): heavy Forward+ 1.43 vs 1.47 ms/frame median, baked and unbaked; perf_guard scenes
-  (Forward Mobile) equal except benchmark_postfx +2% (0.014 ms/frame) — watch on Android. SSIL const-array: a
+  (Forward Mobile) equal except benchmark_postfx +2% (0.014 ms/frame). Watch on Android. SSIL const-array: a
   `var<private>` patch measured no effect, kept unapplied as `results/08-gpu-timing/lut-var-private.candidate.patch`.
   Method for 11/12: `results/08-gpu-timing/compare.sh` + `summarize.mjs` (rotated order, GPU-free check per launch).
 - Trap candidates for TASKS §3 (task 10): a `webgpu_wgsl_backend=tint` template also needs `WGSL_BACKEND=tint` in the
@@ -216,13 +216,13 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
 - The phone now has its own lease (`phone`), separate from `gpu`, so 12 can run beside 11 and 17.
 - Out: 11 (Firefox desktop, gpu), 12 (Razr 60, phone). The phone was not attached at 14:10 (`adb devices` empty).
 
-## 2026-10-25 13:00 — task 13 integrated
+## 2026-10-25 13:00: task 13 integrated
 
 - **13 integrated**: `run_pipeline()` validates its input (SPIRV-Tools, Vulkan 1.2) and rejects invalid modules cleanly;
-  every optimizer pass checks `check_ir_preconditions()` first; `rewrite_copy_logical` capped (a valid 1e8-element
+  every optimiser pass checks `check_ir_preconditions()` first; `rewrite_copy_logical` capped (a valid 1e8-element
   OpCopyLogical took 6.2 GB / 51 s, now 8 MB); fuzzers instrument the passes (~5000 edges, all 27 passes), 10 min each
   clean. Cost of validation: ~2.3 ms a module, CLI corpus +15%.
-- **Lead change on top (e99b18555e):** the in-engine runtime (`spirv_to_wgsl.cpp`) skips full validation — its input is
+- **Lead change on top (e99b18555e):** the in-engine runtime (`spirv_to_wgsl.cpp`) skips full validation: its input is
   the engine's own glslang output, and on the web it would be pure load time against the user's performance bar. The
   converter tool and fuzzers keep validating; size and per-pass checks stay everywhere.
 - Merged tree: editor + web release template build (1:50), smoke OK, preprocessing 291/0/1.
@@ -230,7 +230,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
   run `run_spec_ops.sh` (gpu) at the next lead GPU slot and fix the probe or its expected list.
 - `bin/` pair is now from e99b18555e.
 
-## 2026-10-25 12:45 — task 14 integrated
+## 2026-10-25 12:45: task 14 integrated
 
 - **14 integrated**: `freeze_spec_constant_ops()` evaluates CompositeExtract / CompositeInsert / VectorShuffle and
   vector ops on constant composites per component, and SRem/SMod with Vulkan's values; an op it cannot evaluate warns and
@@ -238,7 +238,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
   shader is frozen, so engine output is unchanged (smoke identical). Merged tree: smoke OK, preprocessing 291/0/1,
   spec_constant_overrides 8/8, driver unit 379/0.
 
-## 2026-10-25 12:40 — task 16: the fog "race" was the capture phase
+## 2026-10-25 12:40: task 16: the fog "race" was the capture phase
 
 - **16 integrated**: volumetric fog (and TAA/FSR2) jitter on `frame % 16`; the fixture captured on phase 0 or 1 depending
   on which boot frame the harness's first hash write landed in. Vulkan against itself gives the same 0.045 / 0.082.
@@ -249,7 +249,7 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
 - Task 17 (FSR2 softness) may be partly the same artifact: the measured frames were on different phases; re-measure
   first.
 
-## 2026-10-25 12:20 — second wave out: 13, 14, 16, 08
+## 2026-10-25 12:20: second wave out: 13, 14, 16, 08
 
 - Workers now run with `model: "opus"` (Opus 5.5) on each Agent call, effort medium: the user's settings set
   `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`, so workers 01-06 ran on Sonnet. Tasks 13/14/16/17 had been held waiting for a
@@ -257,13 +257,13 @@ Also today, by the lead: README rewritten (`6b82ff35aa`) and the GitHub wiki pub
 - Out: 13 (harden passes), 14 (spec composite fold), 16 (baked fog race, gpu), 08 (desktop timing, gpu). 08 and 16 share
   the gpu lease. Next: 11 (Firefox), 12 (Android), 17 (FSR2 sharpness) when the GPU frees up.
 
-## 2026-10-25 12:10 — the user's looks
+## 2026-10-25 12:10: the user's looks
 
 FSR2, SSIL/SSAO, contact shadows/SSR: match. Fog: "can't tell them apart" but wants the race fixed (task 16 stays).
 FSR2: "a little more pixelated" on web → measured: identical with Tint before the swap (Laplacian 11.04 vs native
 12.82), so not the swap → task 17.
 
-## 2026-10-25 12:05 — Forward+ parity: 71/71 with every shader converted by SPIRV-Cross
+## 2026-10-25 12:05: Forward+ parity: 71/71 with every shader converted by SPIRV-Cross
 
 - Pair rebuilt from 62a570d31f (editor + web release nothreads). **Unbaked export (every stage converted at runtime by
   SPIRV-Cross): 71/71 at parity with native Vulkan.** That is also task 03's real-GPU boot check → 02, 03 integrated.
@@ -273,7 +273,7 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
 - Frames (Vulkan beside SPIRV-Cross WebGPU) for FSR2, SSIL, SSAO, contact shadows, SSR and fog are on the hand-offs page.
 - GPU lease dropped.
 
-## 2026-10-25 11:25 — task 07 first reading; task 15 fixed by the lead
+## 2026-10-25 11:25: task 07 first reading; task 15 fixed by the lead
 
 - **Task 07, old template (2026-10-23 pair), exports baked by each converter:** Tint 71/71 at parity. SPIRV-Cross 0/71,
   because the contact-shadow module (line 241, barrier uniformity) errors on every page load and the harness fails a
@@ -286,7 +286,7 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   2566/2566 valid and interface-identical (was 2562).
 - Next: re-export fp_check baked + unbaked with a pair rebuilt from this commit, `--parity` again.
 
-## 2026-10-25 11:12 — user: ccache 50 GB; MetaHuman = cameraSim's Ava
+## 2026-10-25 11:12: user: ccache 50 GB; MetaHuman = cameraSim's Ava
 
 - ccache config set to 50 GB, matching build-linux.sh's `CCACHE_MAXSIZE=50G` (base_dir shared across worktrees).
 - MetaHuman: cameraSim's main scene has Ava (`character/Ava/head.dna`); task 05 exported it with all_resources, so its
@@ -296,7 +296,7 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   template converts 8 Forward+ scene groups at runtime), so the SPIRV-Cross reading on the old template is partial.
   Next: re-export with the merged pair (2c2ebe96a1, runtime converter = SPIRV-Cross), baked and unbaked.
 
-## 2026-10-25 11:10 — 03 and 02 merged; merged tree builds and smokes
+## 2026-10-25 11:10: 03 and 02 merged; merged tree builds and smokes
 
 - **03 merged** (e05c777b8d): in-engine converter on SPIRV-Cross (`webgpu_wgsl_backend=spirv-cross|tint`,
   `-fwasm-exceptions` on its TUs + link), all 8 web variants linked on its branch; release nothreads wasm 1.6% smaller
@@ -308,9 +308,9 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   smoke OK (276/276 valid, interface identical); `wgsl_text_scan/run_tests.sh` 276/276 both modes.
 - `bin/` now holds the editor + template from 2c2ebe96a1 (the parity run in flight uses copies of the 2026-10-23 pair).
 - ccache: build-linux.sh already exports `CCACHE_MAXSIZE=50G`; the config limit only bit SCons runs outside it (now 20 GB,
-  before 5 GB — why the cache sat full). Question on the page: match 50 GB.
+  before 5 GB: why the cache sat full). Question on the page: match 50 GB.
 
-## 2026-10-25 11:05 — task 05 merged
+## 2026-10-25 11:05: task 05 merged
 
 - **05 merged** (5ec31c3aa4; smoke after the parity run frees the GPU). Real projects through both converters: fp_check
   882 stages, sewer-shift 1224, cameraSim 1318, smoketest projects 1936 (2566 unique): SPIRV-Cross converts every stage
@@ -321,7 +321,7 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   `var<private>`); a Forward+ feature, so expect parity to flag contact shadows.
 - Question for the user (on the page): a MetaHuman export to add to the corpus, or skip.
 
-## 2026-10-25 10:50 — the user's answers (hand-offs page, all twelve)
+## 2026-10-25 10:50: the user's answers (hand-offs page, all twelve)
 
 - GPU: game closed, go ahead → task 07 parity running (gpu lease: lead), Tint baseline then SPIRV-Cross.
 - Acceptance bar widened (README goal): + Firefox, + Razr 60, + cameraSim by eye; Firefox and Android Chrome must be
@@ -330,13 +330,13 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
 - Harden the passes against malformed SPIR-V now → task 13. Fix the spec-composite fold inside the swap → task 14.
 - Workers: Opus 5, effort medium. The Agent tool cannot select Opus 5; the user sets the default sub-agent model in
   /config. New workers (13, 14, then 08, 11, 12) wait for that.
-- ccache: 20 GB (`ccache -M 20G`; the user asked whether 20 is enough instead of 40 — start at 20, watch evictions) and
+- ccache: 20 GB (`ccache -M 20G`; the user asked whether 20 is enough instead of 40: start at 20, watch evictions) and
   `base_dir=/mnt/109313D2109313D2/godot-editors` so worktrees share it. Before: 5.6 GB used, 72% hits.
 - Worktrees removed after merge (branches kept): -01, -04, -06.
 - sewer-shift: `/mnt/109313D2109313D2/godot-game-dev/sewer-shift`; cameraSim: `~/Downloads/cameraSim_2026-09-09_10-26-06/testing`
   → sent to worker-05.
 
-## 2026-10-25 10:15 — task 06 integrated
+## 2026-10-25 10:15: task 06 integrated
 
 - **06 integrated** (merge bead486f41). On the merged tree: smoke OK (276/276 valid, interface identical);
   preprocessing_tests 291 passed / 1 skipped with both converters (32 assertions had matched Tint's spelling); driver
@@ -348,7 +348,7 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   (SSIL hoist, §2.30) → task 08 checks it first.
 - Not run anywhere yet: every render tier (GPU busy with the game).
 
-## 2026-10-25 10:00 — task 04 integrated
+## 2026-10-25 10:00: task 04 integrated
 
 - **04 integrated** (merge f62806e2e3): `spec_constants_overridable()` unchanged on evidence; engine: 183 variants
   without spec constants, 93 overridable (216 overrides), 0 frozen, same under both backends. 44 probe modules mapped
@@ -358,7 +358,7 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   VectorShuffle of a spec composite to 0 (same with Tint). No engine shader takes that path; a user shader could.
   Goes into TASKS.md §2 at task 10 unless a worker picks it up first.
 
-## 2026-10-25 09:58 — task 01 integrated
+## 2026-10-25 09:58: task 01 integrated
 
 - **01 integrated** (merge 6bfc543fd2): SPIRV-Cross patch 0001, barrier/load/barrier on a workgroup variable becomes
   `workgroupUniformLoad`; smoke on the merged tree 276/276 valid in Chrome, interface identical, expected-invalid list
@@ -367,7 +367,7 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   when a worktree has no node_modules; `build.sh` throws away SPIRV-Cross objects after any SPIRV-Cross header edit
   (stale objects gave `free(): invalid pointer`). Workers on older bases: merge webgpu-4.8 into your branch for these.
 
-## 2026-10-25 09:50 — workers 01-06 out; first exports
+## 2026-10-25 09:50: workers 01-06 out; first exports
 
 - Workers spawned 09:41 for tasks 01-06 (one worktree each, `../godotwebgpu-0N`, branch `work/N`).
 - Their six first `build.sh` runs at once peaked at ~250 compilers, 26 GB, load 147 (available memory fell to ~10 GB
@@ -377,11 +377,11 @@ FSR2: "a little more pixelated" on web → measured: identical with Tint before 
   `index.shaders.pck` 29.6 MB raw / 4.43 MB gzip -9; SPIRV-Cross 34.8 MB raw / **3.70 MB gzip** (−17% compressed).
   Parity runs wait for the GPU (the game holds ~8-10 GB VRAM).
 
-## 2026-10-25 09:40 — board opened
+## 2026-10-25 09:40: board opened
 
 Foundation integrated (task 00, see its file): `thirdparty/spirv-cross-wgsl` vendored, `spirv_cross_wrapper`,
 `tint_convert_cli` builds on SPIRV-Cross by default (`WGSL_BACKEND=tint` for the reference), `smoke.sh` OK on the lead
-tree (276/276 converted, interface identical, 275/276 valid — FSR2, task 01).
+tree (276/276 converted, interface identical, 275/276 valid: FSR2, task 01).
 
 | task | what | state | owner |
 |---|---|---|---|
