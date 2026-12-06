@@ -113,6 +113,7 @@ private:
 	float normal_strength = 1.0f;
 	float reflection_strength = 1.0f;
 	float slope_filtering = 1.0f;
+	float glitter_strength = 0.6f;
 	float crest_scattering = 1.0f;
 	Color crest_color = Color(0.10, 0.62, 0.45);
 	float caustics = 1.0f;
@@ -282,6 +283,8 @@ public:
 	float get_caustics() const;
 	void set_sun_path(const NodePath &p_path);
 	NodePath get_sun_path() const;
+	void set_glitter_strength(float p_amount);
+	float get_glitter_strength() const;
 	void set_slope_filtering(float p_amount);
 	float get_slope_filtering() const;
 	void set_crest_scattering(float p_amount);

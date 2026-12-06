@@ -387,9 +387,10 @@ void WaterSurface3D::_update_material_params() {
 	m->set_shader_parameter("slope_xz", wave_slope_xz);
 	m->set_shader_parameter("height_rms", wave_height_rms);
 	m->set_shader_parameter("slope_filtering", slope_filtering);
+	m->set_shader_parameter("glitter", glitter_strength);
 	m->set_shader_parameter("crest_scatter", crest_scattering);
 	m->set_shader_parameter("crest_color", crest_color);
-	m->set_shader_parameter("caustics", caustics);
+	m->set_shader_parameter("caustics", gpu_quality >= 1 ? caustics : 0.0f); // Low does without.
 	m->set_shader_parameter("shore_ground", shore_ground_texture);
 	m->set_shader_parameter("shore_wave", shore_wave_texture);
 	const float shore_on = (shore_active && shore_have_center) ? 1.0f : 0.0f;
@@ -814,6 +815,7 @@ WATER_LOOK_PROPERTY(set_refraction_strength, get_refraction_strength, float, ref
 WATER_LOOK_PROPERTY(set_normal_strength, get_normal_strength, float, normal_strength)
 WATER_LOOK_PROPERTY(set_reflection_strength, get_reflection_strength, float, reflection_strength)
 WATER_LOOK_PROPERTY(set_caustics, get_caustics, float, caustics)
+WATER_LOOK_PROPERTY(set_glitter_strength, get_glitter_strength, float, glitter_strength)
 WATER_LOOK_PROPERTY(set_slope_filtering, get_slope_filtering, float, slope_filtering)
 WATER_LOOK_PROPERTY(set_crest_scattering, get_crest_scattering, float, crest_scattering)
 
@@ -1107,6 +1109,8 @@ void WaterSurface3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_caustics"), &WaterSurface3D::get_caustics);
 	ClassDB::bind_method(D_METHOD("set_sun_path", "path"), &WaterSurface3D::set_sun_path);
 	ClassDB::bind_method(D_METHOD("get_sun_path"), &WaterSurface3D::get_sun_path);
+	ClassDB::bind_method(D_METHOD("set_glitter_strength", "amount"), &WaterSurface3D::set_glitter_strength);
+	ClassDB::bind_method(D_METHOD("get_glitter_strength"), &WaterSurface3D::get_glitter_strength);
 	ClassDB::bind_method(D_METHOD("set_slope_filtering", "amount"), &WaterSurface3D::set_slope_filtering);
 	ClassDB::bind_method(D_METHOD("get_slope_filtering"), &WaterSurface3D::get_slope_filtering);
 	ClassDB::bind_method(D_METHOD("set_crest_scattering", "amount"), &WaterSurface3D::set_crest_scattering);
@@ -1157,6 +1161,7 @@ void WaterSurface3D::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "caustics", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_caustics", "get_caustics");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "sun_path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "DirectionalLight3D"), "set_sun_path", "get_sun_path");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "glitter_strength", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_glitter_strength", "get_glitter_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "slope_filtering", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_slope_filtering", "get_slope_filtering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "crest_scattering", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_crest_scattering", "get_crest_scattering");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "crest_color"), "set_crest_color", "get_crest_color");

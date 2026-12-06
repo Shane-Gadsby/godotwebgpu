@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SandMaterial3D" inherits="ShaderMaterial" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Beach sand that the sea wets: it darkens, glosses and gathers foam where the waves have run up it.
+	</brief_description>
+	<description>
+		A material for sand. Where a [WaterSurface3D] with shore waves is running, the sand reads how high the water has lately been over every spot (the swash map, published as global shader parameters) and works out the rest itself:
+		- [b]Wet and dry.[/b] Sand below the highest recent water is wet: its albedo drops as a power (wet, porous sand scatters its light deeper and loses more of it, as in Lagarde's and Jensen's wet materials), its roughness falls, and the edge of the wet area is the sea's own, with a little noise so it is not a clean line. It dries from the top as the sea stays away ([member WaterSurface3D.swash_dry_rate]).
+		- [b]A film.[/b] Sand the water has just left carries a thin film that is smooth and glossy for a moment, and flattens the ripples under it, so it picks up the sun and the sky.
+		- [b]Foam.[/b] A lace of foam is left at the top of the swash where the water has gone back down.
+		- [b]Dry sand.[/b] Wind ripples (crests across the wind, bent and broken by noise, no tiling), a grain normal, and glints: a few grains in each patch whose faces catch the sun, which fade out with distance where they would only sparkle.
+		Without a sea it is dry sand; [code]wetness_override[/code] wets it by hand (rain, a tide you animate yourself). The class is a [ShaderMaterial] whose shader it owns, so its settings are the shader's parameters. [method get_shader_source] returns the shader if you want the look in a material of your own; a shader that declares [code]global uniform sampler2D water_shore_swash;[/code], [code]global uniform vec4 water_shore_rect;[/code] and [code]global uniform float water_sea_level;[/code] can use the same data (see [member WaterSurface3D.shore_publish] for what they hold).
+		[b]Note:[/b] Footprints, tracks and scattered shells are not part of this material.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_shader_source" qualifiers="static">
+			<return type="String" />
+			<description>
+				The source of the sand shader, a plain spatial shader that reads the global shader parameters the water publishes.
+			</description>
+		</method>
+	</methods>
+</class>

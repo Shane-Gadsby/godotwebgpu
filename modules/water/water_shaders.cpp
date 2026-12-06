@@ -70,6 +70,7 @@ uniform vec4 slope_xz = vec4(0.0);
 uniform float height_rms = 1.0;
 uniform float slope_filtering = 1.0;
 uniform float crest_scatter = 1.0;
+uniform float glitter = 0.6;
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0); // World space, towards the sun.
 uniform float sun_visible = 0.0;
 uniform float caustics = 1.0;
@@ -173,7 +174,7 @@ vec3 caustic_gain(vec3 seabed, float depth, float t) {
 		vec2 u = q / cell + vec2(float(ch) - 1.0, 0.0) * 0.035;
 		r[ch] = caustic_layer(u * 1.7 + vec2(0.0, t * 0.2), t * 0.9) * 0.5 + caustic_layer(u * 1.3 - vec2(t * 0.17, 0.0) + 7.3, t * 0.7 + 3.0) * 0.5;
 	}
-	return vec3(0.82) + r * 2.4;
+	return clamp(vec3(0.82) + r * 2.4, vec3(0.0), vec3(6.0));
 }
 
 float hash21(vec2 p) {
@@ -277,9 +278,10 @@ void fragment() {
 		vec3 seabed = (INV_VIEW_MATRIX * vec4(sv.xyz / sv.w, 1.0)).xyz;
 		float surf_y = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).y;
 		float depth = max(surf_y - seabed.y, 0.0);
-		vec3 gain = caustic_gain(seabed, depth, TIME * 0.6);
 		float k = caustics * sun_visible * (1.0 - smoothstep(4.0, 16.0, depth)) * exp(-depth * 0.12) * smoothstep(0.05, 0.4, thick);
-		bg *= mix(vec3(1.0), gain, k);
+		if (k > 0.001 && raw1 > 1.0e-6) {
+			bg *= mix(vec3(1.0), caustic_gain(seabed, depth, TIME * 0.6), k);
+		}
 	}
 	vec3 trans = exp(-absorption * path);
 	float body = 1.0 - exp(-path * scatter_rate);
@@ -400,7 +402,10 @@ void light() {
 		float g = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
 		float vh = clamp(dot(V, H), 0.0, 1.0);
 		float f = 0.02 + 0.98 * pow(1.0 - vh, 5.0);
-		SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * (d * g * f / (4.0 * nv)) * foam_k;
+		// A sea's glitter is far brighter than anything else in view; rolling it off softly keeps the path luminous without
+		// a white slab, and keeps its sparkle (the ratio between its bright and dim parts) from clipping.
+		vec3 spec = LIGHT_COLOR * ATTENUATION * (d * g * f / (4.0 * nv)) * glitter;
+		SPECULAR_LIGHT += spec / (vec3(1.0) + spec * 0.4) * foam_k;
 	}
 	// Light that comes through a thin crest towards the eye: the sun behind the wave, the normal bending the lobe.
 	float through = pow(clamp(dot(V, -(L + N * 0.6)), 0.0, 1.0), 3.0);

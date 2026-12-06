@@ -337,12 +337,17 @@ void OceanGPU::shore_update(const ShoreParams &p_params) {
 	pc.cascades = cascades;
 	shore_reanchor = false;
 
+	// A developer aid like the one in update(): GODOT_WATER_SHORE_BENCH_REPEAT=N runs the pass N times a frame.
+	static const int bench_repeat = MAX(1, OS::get_singleton()->get_environment("GODOT_WATER_SHORE_BENCH_REPEAT").to_int());
 	rd->draw_command_begin_label("Water shore waves");
 	RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, shore_shared->pipelines[1]);
-	rd->compute_list_bind_uniform_set(cl, shore_sim_set, 0);
-	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, (shore_size + 7) / 8, (shore_size + 7) / 8, 1);
+	for (int i = 0; i < bench_repeat; i++) {
+		rd->compute_list_bind_compute_pipeline(cl, shore_shared->pipelines[1]);
+		rd->compute_list_bind_uniform_set(cl, shore_sim_set, 0);
+		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
+		rd->compute_list_dispatch(cl, (shore_size + 7) / 8, (shore_size + 7) / 8, 1);
+		rd->compute_list_add_barrier(cl);
+	}
 	rd->compute_list_end();
 	rd->draw_command_end_label();
 }
