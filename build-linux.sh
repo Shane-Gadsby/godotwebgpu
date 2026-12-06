@@ -1148,7 +1148,11 @@ install_app() {
 	# them it reports DLSS unsupported. Old copies go first, so a removed library never lingers after a --no-dlss run.
 	rm -f "$APP_DIR"/libnvidia-ngx-dlss*.so.* "$APP_DIR"/dlss/rel/libnvidia-ngx-dlss*.so.*
 	if [[ "$DLSS_ARG" == "dlss=yes" ]]; then
-		for lib in bin/libnvidia-ngx-dlss*.so.*; do
+		# The app editor runs games, so it gets the "rel" library too: the "dev" one SCons copies into bin/ for editor
+		# builds stamps "DO NOT DISTRIBUTE" across every DLSS frame. bin/ is the fallback when no rel copy exists.
+		local dlss_src=bin
+		compgen -G "bin/dlss/rel/libnvidia-ngx-dlss*.so.*" >/dev/null && dlss_src=bin/dlss/rel
+		for lib in "$dlss_src"/libnvidia-ngx-dlss*.so.*; do
 			[[ -f "$lib" ]] && cp "$lib" "$APP_DIR/"
 		done
 		# The "rel" libraries the editor's export ships with a game (dlss/rel beside the editor).
