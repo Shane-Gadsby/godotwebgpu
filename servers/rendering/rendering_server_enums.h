@@ -956,6 +956,15 @@ enum EnvironmentAtmosphereQuality {
 	ENV_ATMOSPHERE_QUALITY_ULTRA,
 };
 
+// How much the ocean of a WaterSurface3D simulates and draws: the FFT cascades and their resolution, the density of the
+// surface mesh and the steps of its screen-space reflection. See RenderingServer::water_set_quality().
+enum WaterQuality {
+	WATER_QUALITY_LOW,
+	WATER_QUALITY_MEDIUM,
+	WATER_QUALITY_HIGH,
+	WATER_QUALITY_ULTRA,
+};
+
 enum CameraAttributesMotionBlurQuality {
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_LOW,
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_MEDIUM,
@@ -1147,6 +1156,22 @@ enum StreamingQuality {
 	STREAMING_QUALITY_STRICT,
 	STREAMING_QUALITY_CUSTOM, // Whatever the individual budgets were last set to.
 	STREAMING_QUALITY_MAX,
+};
+
+// Low latency mode. See RenderingLowLatency.
+enum LowLatencyMode {
+	LOW_LATENCY_DISABLED,
+	LOW_LATENCY_ON,
+	LOW_LATENCY_ON_BOOST, // Also keeps the GPU clocks up (NVIDIA Reflex Boost) or spins the last stretch of the wait (the limiter).
+	LOW_LATENCY_MAX,
+};
+
+// What does the work while the low latency mode is on.
+enum LowLatencyBackend {
+	LOW_LATENCY_BACKEND_NONE, // Nothing: no rendering device.
+	LOW_LATENCY_BACKEND_LIMITER, // The engine's own vendor-neutral frame limiter.
+	LOW_LATENCY_BACKEND_NVIDIA_REFLEX, // NVIDIA Reflex through VK_NV_low_latency2.
+	LOW_LATENCY_BACKEND_MAX,
 };
 
 #ifndef DISABLE_DEPRECATED

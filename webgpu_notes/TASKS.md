@@ -3325,6 +3325,11 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
   the crop, mean 8.8/255, against 2.9k and 0.5 now); see trap 2.70-o. Shadows, ambient occlusion and global illumination
   at medium measured the same as two runs with it off (within the 1 to 1.6/255 and 2.5 to 6k pixel noise of the race's
   autopilot), so only reflections needed it.
+- **Whole-frame flicker with ray traced ambient occlusion and DLSS (board task 125, fixed 2026-12-07).** The user saw a
+  flicker in both halves of the Super Resolution against Ray Reconstruction clips (rr-look-4, rr-look-5). The picture's
+  mean brightness dipped 2 to 4 levels for three frames in every nine. Bisected per effect: raster, DLSS alone and the
+  other three effects with DLSS were steady; ambient occlusion with DLSS dipped 42 times in 130 frames. The ray traced
+  passes rebuilt positions from the jittered depth buffer through an unjittered projection; see trap 121.
 - **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
   motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
   guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default (preset D, the first transformer model,
@@ -4033,7 +4038,7 @@ NVIDIA's own first-run kernels and the run is noisy (another job shared the GPU)
 The device lost once, 20 s after Ray Reconstruction came on with frame generation also on, under Xvfb on the shared GPU
 (`VK_ERROR_DEVICE_LOST`); a second identical run did not repeat it, and it is not related to compiles.
 
-### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07` *(AAA gap 3; work task 111)*
+### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07, TWO-PHASE OCCLUSION DONE 2026-12-07` *(AAA gap 3; work task 111)*
 
 Godot builds its draw lists on the CPU: a cull walks the scene, every surviving instance becomes a list element, the lists are
 sorted, and the draws are recorded. That is the usual limit with thousands of objects. This section extends what virtual
@@ -4124,8 +4129,9 @@ Nothing here is upstream; the changes are in new files plus small edits to `rend
   pass are not culled by the GPU**, because the CPU's per-light frustum cull is already exact for them and an occlusion
   test against the camera's depth would be wrong for a shadow caster.
 - **Quality.** `Viewport.gpu_driven_quality`: `GPU_DRIVEN_QUALITY_FRUSTUM` (the camera's frustum, and the frustum of each
-  shadow map for a MultiMesh), `GPU_DRIVEN_QUALITY_OCCLUSION` (default; also a depth pyramid of the previous frame,
-  built once per frame by `VirtualGeometryRD::build_depth_pyramid()` and shared with virtual geometry), and
+  shadow map for a MultiMesh), `GPU_DRIVEN_QUALITY_OCCLUSION` (default; also a depth pyramid, in two phases around the depth
+  pre-pass, see "Two-phase occlusion"; where that cannot be done, the previous frame's depth, built once per frame by
+  `VirtualGeometryRD::build_depth_pyramid()` and shared with virtual geometry), and
   `GPU_DRIVEN_QUALITY_MAX_CULLING` (also nothing under about three quarters of a pixel). The occlusion test looks up
   the box's screen rectangle, grown by how far its centre moved since last frame, in the pyramid's farthest depth.
 - **Off, unsupported, excluded.** Off by default. `RenderingServer.is_gpu_driven_supported()` is true where the device
@@ -4155,6 +4161,68 @@ a MultiMesh sheds instances; with most of the scene in view (from above) it is t
 quarter to a third. Costs: the CPU gathers bounds and sets the cull up, 0.2 to 0.6 ms in the stage timers for 6,000
 elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the three kernels, a stamp of `--gpu-profile`).
 
+**Two-phase occlusion (board task 126, 2026-12-07; native Vulkan, 4080 SUPER).** Phase 1 tested against the previous frame's
+depth and so showed anything a moving camera uncovered a frame late; a camera that went through a wall blanked the frame for
+two. The racing game flies at 300 m/s, so `OCCLUSION` is now a two-phase cull, and it draws what the normal path draws, frame
+for frame.
+- **Flow** (`RenderForwardClustered::render_scene()`, the opaque list, when there is a depth pre-pass and no 3D MSAA):
+  1. `GpuDrivenRD::cull_begin()` (phase 1): per instance, the frustum and the smallest-size test only, and the instance is
+     drawn when a persistent flag says it was drawn the last time this viewport rendered. The depth pre-pass draws those.
+  2. `cull_finish()` builds the depth pyramid from the depth that drew (`VirtualGeometryRD::build_current_depth_pyramid()`,
+     the same texture and kernel as the last-frame pyramid, no matrix movement to allow for) and runs phase 2: every
+     instance, against that pyramid; those that pass and were not drawn in phase 1 get their commands, and the flag of every
+     instance is rewritten to "passed" for next frame. A second depth pre-pass (`gpu_driven_phases = 2`, `gpu_driven_only`)
+     draws them into the same depth buffer, loaded, not cleared.
+  3. The colour pass draws both sets (`gpu_driven_phases = 3`). An instance that phase 1 drew and the pyramid then hides is
+     wasted work for one frame (its flag drops, so it is not drawn in phase 1 next frame).
+  What is drawn is exactly the set the pyramid does not hide, so no stale flag can drop something visible: with every flag
+  zero (first frame, a teleport, a camera through a wall) phase 2 simply draws all the survivors, which is what the CPU path
+  does too. A bad flag costs a draw, never a pixel.
+- **The flag.** One `uint` per mesh instance surface, by a stable id the surface cache carries (`gpu_driven_id`, from
+  `GpuDrivenRD::acquire_id()`, released in the cache's destructor; a rebuilt surface gets a new id and is drawn by phase 2
+  once), in one persistent buffer per viewport (by `RenderSceneBuffersRD`), and one buffer per MultiMesh draw (by the same id,
+  one `uint` per instance, freed after 120 unused frames). The buffers of a viewport that has not rendered for 600 frames go once more than eight viewports have been seen.
+- **MultiMesh.** One packed buffer as before: phase 1's survivors first, phase 2's after them. Three indirect commands per
+  draw: phase 1's (`firstInstance` 0), phase 2's (`firstInstance` = phase 1's count, which the scene shader adds to the
+  instance index as it does for a MultiMesh's own buffer) and the sum for the colour pass, which therefore draws one command
+  as before. A mesh instance run has two regions of streak commands and two counts; the colour pass issues two multi draws
+  (about 2 x 96 draws on the city).
+- **Motion list.** Not in the depth pre-pass (the motion pass draws it after the opaque colour pass), so it needs no flags:
+  one cull after the pre-pass, against the pyramid built between the two phases. That pyramid lacks phase 2's depth, which
+  only means a few more motion instances survive than need to. No lag at all.
+- **Shadow passes.** Unchanged and frustum-only (MultiMesh casters; mesh instance casters are still not culled by the GPU):
+  an occlusion test against the camera's depth is wrong for a caster.
+- **Falls back** to testing the previous frame's depth, as phase 1 did, when there is no depth pre-pass
+  (`rendering/driver/depth_prepass/enable` off and nothing forcing one), and with 3D MSAA (the pyramid needs a plain depth
+  texture; before, MSAA had no occlusion at all, and still has none there). No XR.
+- **One-phase mode.** Not a quality level. Phase 2 costs 0.0 to 0.1 ms of GPU and 0.04 to 0.06 ms of CPU on the city (below);
+  there is nothing worth that saves, and a setting that trades the picture for it would only be picked wrongly.
+  `GODOT_GPU_DRIVEN_ONE_PHASE=1` runs the old one-phase cull, to compare. `GODOT_GPU_DRIVEN_STATS=1` now also prints how many
+  instances each phase drew and how many of phase 1's were then found hidden.
+- **Evidence** (`webgpu_tests/gpu_driven/run.sh`, 1280x720, 90 frames each, RMSE against the normal path frame by frame):
+
+| Flight | one-phase: frames differing, worst frame | two-phase: frames differing |
+|---|---|---|
+| 300 m/s down a street (5 m a frame at 60 fps) | 57 of 90, 3.1% RMSE | 0 of 90 |
+| the same through a wall across the street | 60 of 90, 6.8% RMSE | 0 of 90 |
+| the same, the city as MultiMeshes | 57 of 90, 3.1% RMSE | 0 of 90 |
+
+  The street, aerial and 72 m/s flights are RMSE 0 too (phase 1's 0.4% at 72 m/s is gone). GPU time, the city of §2.76's
+  table at 1920 x 1080 with shadows, the 10th percentile of 300 frames, best of three runs of each arm in turn
+  (the 4080 shared, load average 25):
+
+| View | GPU ms normal | one-phase | two-phase | CPU ms one-phase | two-phase |
+|---|---|---|---|---|---|
+| street | 5.25 | 1.89 | 1.95 | 1.59 | 1.63 |
+| flying 72 m/s | 4.15 | 1.57 | 1.55 | 0.85 | 0.89 |
+| flying 300 m/s | 4.13 | 1.67 | 1.78 | 0.85 | 0.91 |
+| through a wall at 300 m/s | 4.26 | 1.62 | 1.70 | 1.06 | 0.89 |
+| from above | 5.36 | 3.96 | 3.99 | 1.76 | 1.81 |
+| street, city as MultiMeshes | 7.13 | 2.54 | 2.52 | 0.34 | 0.37 |
+
+  At 300 m/s the median is 2.9 ms against 1.95: two-phase draws what is uncovered each frame, which one-phase drew a frame
+  late (and wrongly absent for that frame), so that difference is real work and not overhead.
+
 **What is left (written down, not built).**
 - **Take the per-instance CPU work away for plain nodes.** The CPU cull and the list fill are 80% of the CPU in the
   normal path and run for every instance whatever the GPU later decides. A GPU-resident scene would do: static
@@ -4164,9 +4232,7 @@ elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the th
   voxel GI, SDFGI, lightmaps, the shadow caster lists) has to keep seeing, and a place for the per-instance fade, GI
   and lightmap data the element fill computes each frame. Until then, 10,000+ identical-material props want to be
   `MultiMesh`es, where the CPU cost is per MultiMesh.
-- **Two-phase occlusion.** Draw what was visible last frame, build the pyramid from that frame's own depth, test the rest
-  against it and draw what turns up. It removes the one frame of lag at speed (the racing game's 250 m/s) and needs a
-  second small depth pre-pass and a persistent per-instance visibility bit (a stable id for a plain node).
+- **Two-phase occlusion** is built, see "Two-phase occlusion" below (board task 126).
 - **Mesh instance casters in shadow passes** (a light's own pyramid, or a size test against the shadow map's texels) and
   **transparent surfaces** are not culled by the GPU.
 - Ordinary-run streaks fragment when visibility is random inside a run (worst case a command per two elements);
@@ -4174,7 +4240,15 @@ elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the th
 
 **Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
 
-- **Trap 2.76-a: occlusion against last frame's depth lags a frame at speed.** An instance that is just uncovered by the
+- **Trap 2.76-g: the two-phase cull has to know about the depth pre-pass before it begins.** `depth_pre_pass` is only known
+  late in `render_scene()` (after the SSAO, SSR and stencil flags and the framebuffer), well after where phase 1 ran its cull,
+  so the opaque cull moved to just before the pre-pass block. The motion list is culled after the pre-pass, against that
+  frame's pyramid. A test that did not use a depth pre-pass would have gone through the last-frame fallback unnoticed: the
+  statistics line shows "(N in phase 1, N in phase 2, ...)" only when both phases ran.
+- **Trap 2.76-h: `dev_mode=yes` builds `godot.linuxbsd.editor.x86_64`, not `.dev.`.** `webgpu_tests/gpu_driven/run.sh` takes
+  the editor as its first argument and falls back to the plain name.
+
+- **Trap 2.76-a: occlusion against last frame's depth lags a frame at speed (fixed by the two-phase cull, which is why it exists).** An instance that is just uncovered by the
   camera moving past an occluder was hidden in last frame's depth, so it is culled and appears a frame late (the fly-through's
   0.1% of pixels). Growing the looked-up rectangle by how far the instance's own centre moved helps little, since it is the
   occluder's parallax that opens the gap, not the instance's. The fix is the two-phase test above, not a margin. The worst case
@@ -4482,6 +4556,253 @@ A game wanting thousands of sub-sparks should draw them as quads or tiny billboa
 - Particle lights have no shadows and no fog scatter; a spark light inside volumetric fog will not scatter.
 - The shader bake key reference (`webgpu_tests/bake_key/reference.txt`) needs a refresh on the merged tree: this branch
   changes `shader_rd.h`, which is a toolchain input, and the check needs a release editor plus a web template.
+
+### 2.79 An ocean and water system on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07 (native Forward+)` *(AAA list item 5, board task 113, tag `aaa`)*
+
+The racing game's sea is a spatial shader on a 24 km plane (`src/env/shaders/water.gdshader`): five summed sines for the
+normals, a colour picked from the distance to the coast, hand-placed foam. It has no real waves to ride, no depth, no
+refraction and nothing a craft can read a height from. This is the engine's answer: a `WaterSurface3D` node with a
+simulated sea and a height query that matches it. Native Vulkan Forward+ only; the web build keeps compiling and never
+sees the simulation.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.** There is no water node, no FFT or Gerstner ocean and no height
+query anywhere in the engine (`grep` for ocean, water and Gerstner finds only docs and the navigation area names).
+Upstream, searched with `gh search` on 2026-12-07 in godotengine/godot and godot-proposals: no pull request for an
+ocean or water system; the nearest proposals are #2094 (real-time fluid simulation, open, a different problem) and
+#15705 (a downsampled depth buffer readable from shaders, open, which would make a cheaper reflection search). Nothing
+to build on, nothing to collide with.
+
+**Where it lives.** A module, `modules/water/`, not renderer code: the sea needs no change to the scene shaders, so
+none of the Forward+ files other work is editing are touched.
+
+- `ocean_spectrum.{h,cpp}`: the statistics of the sea. A JONSWAP wind sea plus a narrow swell (wind speed, fetch,
+  directions), split into up to four cascades (tile 400 m, 100 m, 25 m, 6.25 m by default) that hold the wave numbers
+  in turn without overlapping, so each cascade's grid resolves what it carries. Every mode's random numbers come from
+  a hash of (seed, cascade, lattice index), not a stream, so the long waves are the same on every quality.
+- `ocean_fft.glsl`, `ocean_gpu.{h,cpp}`: the simulation. Two compute passes per frame over all cascades: rows (evolve
+  the spectrum to the current time, derive the eight real fields, transform each row in shared memory) and columns
+  (transform, write displacement and slopes, accumulate foam from the Jacobian). Eight real fields are packed two to a
+  complex transform, so four transforms do the work of eight. Output is two RGBA16F texture arrays, one layer per
+  cascade, handed to the surface shader as `Texture2DArrayRD`.
+- `water_surface_3d.{h,cpp}`, `water_shaders.cpp`: the node. A top-level `MeshInstance3D` carries a geometry clipmap of
+  nested rings (each twice as coarse as the one inside), snapped per ring to its own grid by the vertex shader from the
+  camera position it reads itself (`INV_VIEW_MATRIX`), so the editor's viewports, split screen and cameras need nothing
+  from the node. The surface shader is a spatial shader built from a string; the node owns the material.
+- The shader: displacement from the cascades (each fades out with the local vertex spacing, so no ring edge has a
+  crack to speak of), per pixel normals from the cascades the pixel can resolve (the rest roughens the surface),
+  depth colour (the screen's depth buffer gives the water's thickness; red is absorbed first), refraction through the
+  screen texture, a short reflection search through the depth buffer with the engine's own sky and light specular
+  faded out where it finds something, foam from the stored Jacobian plus a shore line where the thickness goes to
+  zero, and an alpha that melts the edge into the ground.
+
+**The CPU query.** `get_height_at(Vector3)` and friends do not read the GPU back. The spectrum is made on the CPU (the
+GPU is handed the same h0 texture), so the CPU sums the strongest modes of the two long cascades (as many as carry
+99.9% of their energy, at most 4000) directly: every mode sits on an integer lattice, so its phasor at a point is a
+product of two precomputed powers and a query is one complex multiply per mode (a few microseconds). The sideways push
+of the crests is undone by three fixed point iterations, so the height is the height of the surface you see above that
+point. The waves repeat every 512 s (wave speeds are rounded to a multiple of 2 pi / 512, which keeps the phase of
+every wave exact however long a race has run).
+
+**The switches.** `RenderingServer.water_set_enabled()`, `water_is_enabled()`, `water_set_quality()`,
+`water_get_quality()` (`WATER_QUALITY_LOW/MEDIUM/HIGH/ULTRA`), `is_water_supported()`; project settings
+`rendering/water/enabled` and `rendering/water/quality`. A quality change rebuilds the ocean (a shader and texture
+creation, a few frames of the fallback plane). Off, or where `is_water_supported()` is false (Mobile, Compatibility, the
+web), the node draws a flat plane with a three sine ripple shader and no compute at all, and the height queries still
+work, so gameplay does not change with the graphics menu.
+
+| Quality | cascades x texels | mesh cells per ring (spacing) | reflection steps |
+| --- | --- | --- | --- |
+| Low | 2 x 128 | 64 (1 m) | 8 |
+| Medium | 3 x 256 | 96 (0.75 m) | 16 |
+| High | 4 x 256 | 128 (0.5 m) | 24 |
+| Ultra | 4 x 512 | 192 (0.35 m) | 32 |
+
+**The node.** `WaterSurface3D` (Node3D): waves `sea_state` (`SEA_STATE_CALM/CHOPPY/STORM/CUSTOM`), `wind_speed`,
+`wind_direction`, `fetch`, `swell`, `swell_direction`, `wave_height`, `choppiness`, `tile_size`, `random_seed`,
+`time_scale`, `wave_time`; look `shallow_color`, `deep_color`, `absorption`, `scatter_rate`, `ambient_glow`,
+`reflection_strength`, `refraction_strength`, `normal_strength`, `receive_fog`, `foam_color`, `foam_amount`,
+`foam_persistence`, `shore_foam`, `shore_foam_distance`, `view_distance`. Queries `get_height_at(Vector3)`,
+`get_heights_at(PackedVector3Array)`, `get_normal_at()`, `get_surface_position_at()`, `is_underwater()`,
+`get_water_level()`, `get_query_accuracy()`; state `is_simulation_active()`, `get_displacement_texture()`,
+`get_normal_texture()`.
+
+**Keeping the web build alone.** `OceanGPU::device_supported()` is the atmosphere's test (`SUPPORTS_TEXTURE_ARRAY_BINDINGS`,
+which every native driver reports and WebGPU does not) plus compute limits for the transform's shared memory; the
+`ShaderRD` for the simulation is only created where it holds. Its group carries `GROUP_BAKE_REQUIRES_WATER` (`1 << 12`),
+which the shader baker sets as unmet for a target that reports no optional feature, so a web export never bakes it.
+The module compiles in the web template (so a scene with a `WaterSurface3D` loads there and shows the flat plane); its
+GLSL is not in `wgsl_precompile.py`'s list.
+
+**What was measured** (RTX 4080 SUPER, driver 620.73, 1920x1080, a horizon view that is half water, the GPU shared with
+other sessions; best of three runs by 10th percentile of 300 frames):
+
+- **The surface and the mesh** (water drawn minus the flat fallback plane, the same view). On the idle card (clocks
+  low, which is the worst case): **Low 0.25 ms, Medium 0.38, High 0.49, Ultra 0.66**. With 1500 layers of overdraw in
+  front of the camera so the clocks stay up (the fixed load makes frames 22 ms, and the ocean's work then hides in it):
+  -0.09, 0.11, 0.20, 0.32 ms, noise about 0.3. Read it as under a millisecond at every quality.
+- **The simulation passes.** The viewport's GPU timer does not see them (they run between frames, from the render
+  thread), so `GODOT_WATER_BENCH_REPEAT=N` (a developer aid in `OceanGPU::update`) runs them N times a frame and the
+  frame's wall time at N=401 against N=1 gives the cost of one run, 720p, idle clocks: **Low 0.01 ms, Medium 0.03,
+  High 0.05, Ultra 0.12** (noise about 0.02).
+- **The query.** `get_height_at()` 2.5 us a call from GDScript on a storm sea (it includes the script call),
+  `get_heights_at()` 2.6 us a point; the CPU modes are 4000 at most and are summed three times for the sideways push
+  of the crests.
+
+**Verified.** The CPU height against what the GPU wrote (`texture_get_data` of the two long cascades at a frozen wave
+time, 400 random points over a 1 km square, medium quality): Choppy sea, choppiness 0: the GPU's height has an RMS of 1.01 m; the CPU's differs by 0.053 m RMS, 0.18 m at worst
+(the modes it leaves out are 0.26% of the energy: 0.053^2 / 1.01^2 = 0.28%, as it should be). Storm sea with
+choppiness 1.0, compared as surface points (the GPU lattice point moved by its displacement): GPU RMS 4.26 m, CPU
+error 0.138 m RMS (3%), 0.45 m at worst, 99.9% of the energy carried; at choppiness 1.4 the same 0.141 m, so the
+inversion of the sideways push holds. The test is the `--verify` mode of the scratch scene's `main.gd`, which reads
+the displacement texture back with `texture_get_data()`.
+
+**Evidence.** Scratch scene (`/tmp/.../water/proj`: a beach, rocks, a pier, a tower and a buoy riding `get_height_at`)
+at calm, choppy and storm, and a scratch copy of the racing game with the stand-in shader replaced: hand-offs
+`water-look-scratch` (with a video of the waves moving) and `water-look-game`.
+
+**In the racing game.** The stand-in's palette goes in as `shallow_color` and `deep_color`. Three things the scratch
+copy showed: the game's depth fog takes its colour from the sky below the horizon (a mauve) and washes the far sea
+out, so set `receive_fog = false` or give the sky a ground colour that is sea; the sandbars of `height_at()` stand
+0.5 m above y = 0, which the stand-in hides with its own swell, so put the node at about 0.6 m; and `ambient_glow`
+keeps the hue under the game's bright sun.
+
+**Not done in phase 1, and why.**
+
+- **Wakes and spray from craft.** Needs a dynamic displacement and foam texture a craft writes into; the cascades are
+  read-only to the scene today. The query and the foam texture (`get_normal_texture()`, `.z`) are the seams for it.
+- **Caustics and underwater.** The surface is culled from below and there is no underwater fog or caustic projection.
+- **Shoreline breakers.** The foam line at zero thickness is there; waves that rise and break on a slope are not.
+- **Reflections from ray tracing.** The surface is drawn with the transparent objects, after the opaque pass where
+  SSR and the ray traced reflections of 2.71 are resolved, so it cannot read them. It does its own short screen space
+  search and falls back to the sky and reflection probes. Joining the ray traced reflection buffer is the follow-up.
+- **Mip maps of the cascades.** There are none: a cascade fades out of the normal by pixel footprint instead. Fast
+  fly-bys over the finest cascade will sparkle a little at the fade.
+- **Several seas at once** each run their own simulation; sharing one between nodes of the same settings is easy but
+  not done.
+- **Pipeline warm-up.** The surface shader and the compute pipelines compile on first use (a few hundred ms on the
+  render thread when a `WaterSurface3D` first appears); `precompile_pipelines()` of 2.75 does not know about them.
+- **Rotation and scale of the node** are ignored; only its height matters.
+
+**Files.** `modules/water/*`; `servers/rendering/rendering_server{.h,.cpp}`, `rendering_server_enums.h` (the switch);
+`servers/rendering/renderer_rd/shader_rd.h` and `editor/export/shader_baker/shader_baker_export_plugin.cpp` (the bake
+bit); docs in `modules/water/doc_classes/WaterSurface3D.xml`, `RenderingServer.xml`, `ProjectSettings.xml`.
+
+### 2.81 Low latency: NVIDIA Reflex and a vendor-neutral limiter on native Vulkan `BUILT 2026-12-07; no gain measurable on the one test setup` *(AAA list item 7, board task 115)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here is built for the web: `drivers/webgpu`
+never sees it, and `RenderingDevice` answers "not supported" on every driver but Vulkan.
+
+**Facts, with where they came from.**
+- **Reflex on Linux Vulkan is `VK_NV_low_latency2`, and the installed driver has it.** `vulkaninfo` lists
+  `VK_NV_low_latency2` revision 3 (and `VK_NV_low_latency` revision 2) on 620.73.04. The extension is in the Khronos
+  registry (https://registry.khronos.org/vulkan/specs/latest/man/html/VK_NV_low_latency2.html), so its types are already in
+  `thirdparty/vulkan` and volk; **no NVIDIA SDK is needed and nothing proprietary comes into the tree**: no fetch script, no
+  build flag, no overlay. It needs `VK_KHR_present_id` (feature `presentId`) and a timeline semaphore (Vulkan 1.2 core).
+- **The Reflex SDK (`NvLowLatencyVk`) and Streamline are not usable here, and not needed.** Research through Antigravity
+  (not checked by me against the repositories): `NvLowLatencyVk` is a Windows DLL under the NVIDIA RTX SDK licence
+  (https://github.com/NVIDIA-RTX/REFLEX), so it could not be bundled in an open-source engine anyway; Streamline is Windows
+  only; on Linux native apps call the Vulkan extension directly, which is what DXVK-NVAPI and vkd3d-proton do under Proton.
+  The same research says driver 615.71.09 fixed `VK_NV_low_latency2` on Wayland swap chains; 620.73 is newer.
+- **The shape of the API** (read from the registry text and the headers, confirmed by running it): the swap chain is
+  created with `VkSwapchainLatencyCreateInfoNV{latencyModeEnable}` in its `pNext`; `vkSetLatencySleepModeNV` turns the
+  mode (and Boost, and a minimum interval) on; `vkLatencySleepNV` **returns at once** and signals a timeline semaphore when
+  input should be sampled, so the app waits on it with `vkWaitSemaphores`; `vkSetLatencyMarkerNV` stamps simulation,
+  render submit, present and input sample against a present id; `VkLatencySubmissionPresentIdNV` on the submit and
+  `VkPresentIdKHR` on the present tie the GPU work to that id; `vkGetLatencyTimingsNV` hands back the stamps.
+- **Frame generation and Reflex.** NVIDIA's DLSS-FG programming guide (`DLSS-FG Programming Guide.pdf`, in the SDK
+  `doc/` folder `install_dlss.py` fetches) says the real frame is held back to make room for the generated one, which adds
+  latency, and that "DLSS-FG works with NVIDIA Reflex" to keep the game responsive. **The NGX API itself takes no latency
+  markers**: no header in `include/` mentions Reflex, latency or present ids. So FG needs nothing from Reflex to run; Reflex
+  is the app's way to claw the delay back. Our FG presenter is the app, so it carries the frame's present id and the present
+  markers on the real frame's present (on its own thread); the generated frame is presented without an id.
+
+**API (all of it exists on every driver; only the answers change).**
+- `RenderingServer.set_low_latency_mode(mode)`, `get_low_latency_mode()`, enum `LowLatencyMode`: `LOW_LATENCY_DISABLED`,
+  `LOW_LATENCY_ON`, `LOW_LATENCY_ON_BOOST`. Project setting `rendering/low_latency/mode` (default off).
+- `RenderingServer.is_low_latency_supported()` (a rendering device is there, so at least the limiter works),
+  `is_reflex_supported()` (`VK_NV_low_latency2` is), `get_low_latency_backend()`, enum `LowLatencyBackend`:
+  `LOW_LATENCY_BACKEND_NONE`, `_LIMITER`, `_NVIDIA_REFLEX`.
+- `RenderingServer.get_low_latency_statistics()`: the last 240 frames' interval, its standard deviation and maximum, CPU
+  work, time blocked, time slept, frame start to present; with Reflex also the driver's `reflex_*` stamps.
+- Project setting `rendering/low_latency/use_vendor_path` (default true): false keeps the limiter on NVIDIA, to compare.
+- Global, not per viewport: the sleep belongs to a swap chain, so it applies to the main window.
+
+**Where the code is.** `servers/rendering/rendering_low_latency.{h,cpp}` (`RenderingLowLatency`, owned by
+`RenderingServer`), called from `Main::iteration()`: `frame_begin()` first (input sample and simulation-start markers),
+`simulation_end()`, `render_submit_begin()/end()` around the draw, then `work_end()` and `frame_wait()` after
+`OS::add_frame_delay()`, i.e. right before the next frame's input is polled. `RenderingDevice::screen_low_latency_*` and
+`take_blocked_usec()` (fence waits, swap chain acquire, plus the driver's time inside the present call) reach the Vulkan
+driver (`swap_chain_low_latency_*`, `low_latency` struct, present ids on `command_queue_execute_and_present()`). The sleep
+wait happens outside the device lock. `DLSSVulkan::PresentRequest` carries the id and marker function for the real frame.
+
+**The limiter.** On anything but Reflex, the CPU's blocked time each frame (frame fences, acquire, present) is how far
+ahead of the GPU and the display it is. It sleeps before the next frame's input for that much minus a margin (0.6 ms plus
+three times the CPU frame time's deviation; 0.25 ms in boost, which also spins the last 300 us of the sleep). **A wait is
+only slack if it shrinks when the delay grows**, so the delay is raised in probes of six frames and a probe that did not
+shrink the wait by at least 40% of its step is undone and not retried for 16, 32, ... windows; a frame that blocked less
+than the margin backs the delay off at once. A first version that just chased the blocked time ran away to its 50 ms cap on
+the test setup (below), because most of the wait there is not slack.
+
+**Measured, and what it does and does not show.** The racing game (a scratch rsync copy, `.godot` imported there, game
+settings as shipped: DLSS Quality, V-Sync on) at 1920x1080 in a private headless GNOME Shell on a 120 Hz virtual monitor
+(`GODOT_DLSS_FG_LOG`; the engine's own `GODOT_DLSS_FG_LOG` gives frame start, GPU done and real present per frame). Latency
+here is engine frame start (input polled just before it) to the GPU finishing the frame, or, with frame generation, to the
+real frame's present call; **not photons**: the virtual monitor has no scan-out. The machine was shared (load average 20
+to 25 on 24 cores, other builds, other GPU users), so single runs differ by 5 ms; the table is the median of the per-run
+means.
+
+| Frame gen | Mode | Start to GPU done, ms | Start to real present, ms |
+|---|---|---|---|
+| off | off | 13.4 (5 runs; 9.5 to 14.6) | same |
+| off | Reflex on | 13.4 (8.6 to 14.2) | same |
+| off | limiter on | 13.3 (10.3 to 13.9) | same |
+| on | off | 11.6 | 20.8 |
+| on | Reflex on | 12.4 | 21.3 |
+| on | Reflex on + boost | 11.3 | 20.0 |
+| on | limiter on | 10.7 | 19.4 |
+| on | limiter on + boost | 11.6 | 20.9 |
+
+- **No mode changes latency by more than the noise (about 1 ms) on this setup.** The reason is in the numbers: the game
+  runs at the display's 120 Hz with the CPU idle about 4 ms a frame, and that 4 ms sits inside `vkQueuePresentKHR`, constant,
+  whatever the delay (`GODOT_LOW_LATENCY_FIXED_DELAY_US` sleeps a fixed time: 1, 2, 3.5, 5 ms of delay left the blocked time
+  at 4.2, 4.3, 5.4, 7.8 ms against 4.3 with none, and made the frame slower, not faster). It is the headless compositor taking the frame, not a
+  queue of frames ahead, so there is no slack for either backend to take. Start to GPU done is already about one frame in
+  every mode. A deeper queue (`frame_queue_size` 4, 5 swap chain images) did not make one form either.
+- **Frame generation adds about 9 ms** between GPU done and the real present in every mode (the half real frame the
+  presenter holds the real frame back for). Neither Reflex nor the limiter removed it, because the hold is the presenter's
+  and the frames are not queued ahead of it.
+- **Pacing at 120 Hz.** Frame interval spread with FG off: standard deviation 1.4 to 1.7 ms in the quiet runs of every mode,
+  5 to 8 ms in the busy ones, with no consistent difference between modes. The existing pacing was not uneven in a way a
+  mode fixes, so no pacing change was made and there is no frame-time graph.
+- **Not shown, so not claimed:** a gain on a real X11 or Wayland desktop with a display that queues frames. That is the case
+  Reflex is built for, and checking it needs a run on the user's own
+  display with a photodiode or a high-speed camera, which I could not do without touching the desktop. The code paths
+  (sleep, markers, ids, timings, limiter probe) are exercised and behave: with Reflex on, `vkGetLatencyTimingsNV` returns
+  64 finished frames with every stamp filled.
+- **The driver's stamps do not match the fence measure and I have not found out why.** `reflex_input_to_gpu_end_ms` is
+  23 to 35 ms where the fence says the GPU was done 7 to 13 ms after frame start; the per-frame dump (run with
+  `GODOT_LOW_LATENCY_LOG=1`) puts the driver start of the frame about 10 ms after the present ends and the GPU 4 ms later
+  again. Possibly the driver's stamps include the compositor hand-off on Wayland, or a clock offset; until that is
+  understood, treat `reflex_*` as the driver's own view, not as input to photon.
+
+**Debug switches** (environment variables, none needed in use): `GODOT_LOW_LATENCY_LOG=1` (limiter windows and the
+driver's last frames' stamps), `GODOT_LOW_LATENCY_FIXED_DELAY_US=<n>` (sleep exactly that, controller off).
+
+**Not done.** Per-viewport or per-window mode; Direct3D 12 and Metal; `vkQueueNotifyOutOfBandNV` for work outside the frame
+loop (the transfer workers' submits are not tagged); a Reflex "flash" marker for a latency analyser; `present_wait`
+based pacing; syncing the limiter with variable refresh rate; running it on the real desktop display.
+
+**Trap 2.81-a: a delay is not free.** Sleeping lets the CPU and GPU clocks fall: with a fixed delay the CPU's own work
+grew from 4.6 ms (1 ms of delay) to 7.9 ms (5 ms) and the frame got slower, not faster. That is why Boost exists, and why the limiter takes only the
+slack it can prove (probe and undo).
+
+**Trap 2.81-b: the headless test display throttles in `vkQueuePresentKHR`.** About 4 ms of every frame, constant. A
+controller that treats every blocked millisecond as slack ratchets its delay up for ever. Test any change to the limiter
+with `GODOT_LOW_LATENCY_FIXED_DELAY_US` first: if the blocked time does not shrink as the delay grows, it is not slack.
+
+**Files.** `servers/rendering/rendering_low_latency.{h,cpp}`, `main/main.cpp`; `rendering_device{,_driver}.{h,cpp}`,
+`rendering_server{,_enums}.{h,cpp}`; `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}`, `dlss_vulkan.{h,cpp}`; docs
+in `RenderingServer.xml`, `ProjectSettings.xml`.
 
 ### 2.82 Terrain and foliage: a heightmap terrain with a geometry clipmap on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07` *(AAA list item, board task 117, tag `aaa`)*
 
@@ -5689,6 +6010,44 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   list, and a decal or probe added after a reserved GPU range would be written over it. Reserve after every
   `add_light()`/`add_box()` of the frame and before the bake, and never write the omni light buffer past the CPU's
   `omni_light_count` before `update_light_buffers()` has run (its `buffer_update` writes the CPU's lights first).
+
+- **Trap 2.79-a: a GPU time on this shared card swings eightfold, and the viewport timer does not see compute.** The same
+  scene read 0.43 ms and 3.6 ms on the 4080 depending on whether another session was running (idle clocks are 210 MHz).
+  A differential with extra copies of the surface measured nothing (the copies fail the depth test of the first). What
+  worked: a fixed load of overdraw in front of the camera (`--burn`) to hold the clocks, and for the simulation, whose
+  passes run between frames and so are outside `viewport_get_measured_render_time_gpu()`, repeating them (`GODOT_WATER_BENCH_REPEAT`)
+  and reading the frame's wall time. Do both before believing a water figure.
+- **Trap 2.79-b: the sign of the wave's time phase decides which way it travels.** With `h(k,t) = h0(k) e^{+i w t} + conj(h0(-k)) e^{-i w t}`
+  (Tessendorf's form) the wave of `h0(k)` moves toward `-k`; an anisotropic spectrum (wind sea, swell) then runs against
+  the wind. The shader and the CPU use `e^{-i w t}` for `h0(k)`. Change one and the buoy, which reads the CPU, rides
+  waves that are not the ones drawn.
+- **Trap 2.79-c: the CPU and the GPU must sample each cascade at the same shift.** The shader reads cascade `c` at
+  `p / L + (0.37, 0.61) * c` so the cascades' repeats do not line up; `OceanSpectrum::CASCADE_OFFSET_*` is the same
+  number. Leave it out of the CPU and cascade 1 (100 m) is 37 m away from what is on screen, with no error to say so;
+  only `--verify` (the height read back from the texture against the query) finds it.
+- **Trap 2.79-d: a module's compute shader needs `RD_GLSL`, not `GLSL_HEADER`.** `GLSL_HEADER` makes a raw string array
+  and no `ShaderRD` class; the build passes and the first compile says the class name does not exist. Wrap it in
+  `if "RD_GLSL" in env["BUILDERS"]:` as the renderer's own SCsub files do.
+- **Trap 2.79-e: the sea looked mauve in the racing game because of the fog, not the water.** With the surface's
+  albedo, emission and specular all zeroed it was still mauve; `render_mode fog_disabled` made it blue. Depth fog with
+  `fog_aerial_perspective` takes its colour from the sky's radiance in the view direction, which below the horizon is
+  the sky's ground colour. `WaterSurface3D.receive_fog` switches it off per node (a second shader, chosen by the node).
+- **Trap 2.79-f: bake the random numbers into the mode, not into a stream.** The first spectrum drew its noise from a
+  seeded generator laid out over the grid, so changing the quality changed every wave. A hash of (seed, cascade,
+  lattice index) gives the same phase at any grid size; gameplay's buoyancy no longer depends on the graphics menu.
+
+120. **Two engine builds running one project deleted each other's shader caches** (2026-12-07, board task 123).
+  `ShaderRD::initialize()` removed every cache group directory the running build would never ask for, so two worker
+  builds testing copies that share `user://` (or an editor beside an exported run) pruned each other mid-run: dozens of
+  `f.is_null()` errors at `shader_rd.cpp`'s cache save and a full recompile on every start, which looked like a bug in
+  whichever branch was under test. A group is now pruned only when its newest file is a day old, and a save recreates a
+  directory pruned under it.
+121. **Ray traced passes must use the frame's jitter when they rebuild positions from depth** (2026-12-07, §2.70).
+  `scene_data->view_projection` carries no TAA/DLSS/FSR 2 jitter (the renderer adds it when it writes the scene UBO,
+  `RenderSceneDataRD::get_cam_projection()`), but the depth buffer was rendered with it. Positions came out up to half a
+  pixel off, grazing floors started ambient occlusion rays inside themselves, and DLSS's jitter sequence turned that into
+  a dip every ninth frame. `RaytracingEffects::FrameParams` takes `jitter` and `prev_jitter` now; any new pass that
+  reconstructs from depth must go through the RT scene UBO, not its own matrix.
 
 ## 4. Archive: completed work
 

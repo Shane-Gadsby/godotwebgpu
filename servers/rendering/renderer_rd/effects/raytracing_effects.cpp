@@ -186,8 +186,12 @@ void RaytracingEffects::_write_scene_ubo(const FrameParams &p_params) {
 
 	Projection correction;
 	correction.set_depth_correction(true);
+	correction.add_jitter_offset(p_params.jitter);
+	Projection prev_correction;
+	prev_correction.set_depth_correction(true);
+	prev_correction.add_jitter_offset(p_params.prev_jitter);
 	Projection projection = correction * p_params.projection;
-	Projection prev_projection = correction * p_params.prev_projection;
+	Projection prev_projection = prev_correction * p_params.prev_projection;
 
 	Projection view_to_world = Projection(p_params.camera_transform);
 	Projection world_to_view = Projection(p_params.camera_transform.affine_inverse());

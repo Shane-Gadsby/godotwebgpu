@@ -1,6 +1,8 @@
 extends Node3D
 # Args after "--": gd=0|1 (GPU-driven rendering)  side=105 (grid side, side*side buildings)  mm=50000 (multimesh instances in total)
 # shadows=0|1  view=street|aerial|fly  frames=300  shot=path  omni=0|1 (a few shadowed omni lights)  seed=7
+# fly: speed=5 (metres a frame, 60 fps: 300 m/s; without it the flight is 1.2 a frame and loops)  wall=1 (a wall across the
+# street the flight passes through)  seq=dir (a PNG of each of the next seqn=90 frames)
 
 var args := {}
 var camera: Camera3D
@@ -131,6 +133,16 @@ func _ready() -> void:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
 
+	if args.get("wall", "0") == "1":
+		# A wall across the street, which a flight at speed=S passes through 45 frames after the warm-up.
+		var wall := MeshInstance3D.new()
+		var wall_mesh := BoxMesh.new()
+		wall_mesh.size = Vector3(14.0, 40.0, 1.0)
+		wall.mesh = wall_mesh
+		wall.material_override = mats[2]
+		wall.position = Vector3((3 - side * 0.5) * SPACING, 20.0, side * SPACING * 0.5 - 20.0 - 45.0 * float(args.get("speed", "1.2")))
+		add_child(wall)
+
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(side * SPACING * 1.4, side * SPACING * 1.4)
@@ -187,7 +199,10 @@ func _place_camera(f: int) -> void:
 			# Down a street at 72 m/s, a little over the low roofs, weaving a bit (never through a wall).
 			var t := f * 0.02
 			var x := (3 - side * 0.5) * SPACING + sin(t * 0.7) * 2.0
-			camera.position = Vector3(x, 8.0 + sin(t * 0.5) * 2.0, side * SPACING * 0.5 - 20.0 - fmod(f * 1.2, side * SPACING - 60.0))
+			var travelled := fmod(f * 1.2, side * SPACING - 60.0)
+			if args.has("speed"):
+				travelled = maxf(f - warm, 0.0) * float(args["speed"])
+			camera.position = Vector3(x, 8.0 + sin(t * 0.5) * 2.0, side * SPACING * 0.5 - 20.0 - travelled)
 			camera.rotation_degrees = Vector3(-3, sin(t) * 6.0, 0)
 
 func _process(_d: float) -> void:

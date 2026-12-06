@@ -176,6 +176,7 @@ private:
 	VirtualGeometryHzbShaderRD hzb_shader;
 	RID hzb_shader_version;
 	RID hzb_pipeline;
+	void _dispatch_depth_pyramid(RenderSceneBuffersRD *rb, const Size2i &size, const Size2i &pyramid, uint32_t mips);
 	bool occlusion_enabled = true;
 
 	struct PushConstant {
@@ -265,6 +266,11 @@ public:
 	// virtual geometry cull, the GPU-driven cull). An invalid RID when there is none: nothing is known about last
 	// frame's depth (the first frame, a resize, MSAA, multiview).
 	RID build_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size);
+	// The pyramid of the depth buffer as it is right now (two-phase occlusion builds it between its two passes), under the
+	// same conditions on the buffers (no MSAA, one view). Does not look at, or disturb, the last-frame bookkeeping above;
+	// both write one texture, so what built it last is what it holds.
+	bool can_build_current_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers) const;
+	RID build_current_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint32_t &r_mips, Size2i &r_size);
 	// Occlusion culling against the previous frame's depth (on by default).
 	void set_occlusion_enabled(bool p_enabled) { occlusion_enabled = p_enabled; }
 	bool is_enabled() const { return enabled; }
