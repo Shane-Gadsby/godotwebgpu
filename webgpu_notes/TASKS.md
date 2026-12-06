@@ -3231,21 +3231,31 @@ ultra the nearest.
   (medium), reflections +0.5 (low), global illumination +0.6 (low); everything on at ultra about +4.
 - The racing game (`ar-wing-racing`, 806k triangles over 589 surfaces, raster 7 to 10 ms): ambient occlusion low about +2,
   shadows medium about +4, reflections medium (any hit) about +2, global illumination medium (any hit) about +5.
-  **Reflections high (nearest hit) cost about +80 ms and global illumination high about as much**: in that scene the
-  nearest hit is several times dearer than any hit even for 5 m rays (`GODOT_RT_SKIP`, ray length and removing the biggest
-  surface made no difference). Not understood yet; the suspects are the BLAS quality (built once, `PREFER_FAST_TRACE`,
-  not compacted) and the TLAS being rebuilt `PREFER_FAST_BUILD` with 589 overlapping instances. Until it is, the game
-  should use medium for those two.
+  **That +80 ms for reflections and global illumination at high was a bug, not the nearest hit** (follow-up, see trap
+  2.71-f): meshes imported with compressed attributes were built into the scene from the wrong data, so the structure held
+  giant random triangles and a nearest hit had to test all of them. With the fix (min GPU ms over 12 frames at 1440p,
+  interleaved runs, the card shared): raster 8.5, reflections medium 8.3, reflections high 9.1 to 10, global illumination
+  medium 8.1 to 9.3, global illumination high 9.9 to 10.5, so high now costs about +1 to +2 ms in the game.
 
 **Known limits, in the order they should be closed:**
-1. Skinned and blend shape meshes are not in the scene (no per-frame BLAS refit yet); MultiMesh and particles neither.
+1. MultiMesh and particles are not in the scene. A MultiMesh keeps its transforms in a GPU buffer and `tlas_build()` takes
+   them from the CPU, so each instance would need a CPU copy or a compute pass that writes the instance buffer; not cheap,
+   left out. (Skinned and blend shape meshes are in since the follow-up: the structure is built from the instance's own
+   deformed vertex buffer and rebuilt only on frames it is deformed.)
 2. Alpha tested (scissor, hash, discard) and translucent surfaces are left out; the first would need an any-hit alpha
    test with the material's texture, which means binding per instance textures.
 3. Reflections and global illumination take their colour from the last frame where the hit is on screen. A surface the
    camera cannot see (behind the camera, or hidden) falls back to the probe or sky for reflections and adds nothing for
-   global illumination. Shading hits properly needs a per instance material proxy or a surface cache.
+   global illumination. **Decision (follow-up): kept as it is.** Shading an off-screen hit from the surface's average
+   albedo and a flat sun term would be a guess without the triangle's normal or its texture, and it would disagree with the
+   lit picture the rest of the frame shows, which reads worse than the probe. The way to do it properly: enable
+   `VK_KHR_ray_tracing_position_fetch` (a geometric normal at the hit, with a BLAS flag `ALLOW_DATA_ACCESS` that
+   `RD::AccelerationStructureFlagBits` does not have yet), a per instance table of albedo, emission and a texture handle
+   filled each frame beside the instance list, one shadow ray to the sun, and the same probe fallback for the ambient
+   term. Or a world space radiance cache fed by the last frame, which also catches what is behind the camera.
 4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
-5. A mesh surface edited in place (`surface_update_vertex_region`) keeps its old BLAS; the key is the vertex buffer.
+5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
+   structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
 ### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 1 DONE 2026-12-06` *(user request, lowest priority of three; work task 108)*
@@ -4307,10 +4317,30 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   scene's `gpu_min`) and interleave the A and B runs; a mean tells you nothing. `GODOT_RT_SKIP=trace|denoise` leaves one
   stage out and `GODOT_RT_DEBUG=1` prints the scene's size, for splitting a cost.
 - **Trap 2.71-e: the nearest hit can be 10x dearer than any hit.** `gl_RayFlagsTerminateOnFirstHitEXT` took a reflection
-  trace in the racing game from about 80 ms to about 12 ms at 1440p, with the same rays. Shadows and ambient occlusion
-  already use it (they only ask "is something there"), so they were cheap from the start and made the cost of
-  reflections and global illumination a surprise. Measure a trace stage with `GODOT_RT_SKIP=denoise` before touching
-  anything else, and vary one thing at a time (ray length, flags, which surfaces are in the scene).
+  trace in the racing game from about 80 ms to about 12 ms at 1440p, with the same rays, because the scene held garbage
+  geometry (trap 2.71-f). Shadows and ambient occlusion already use it (they only ask "is something there"). Once the
+  geometry was right the difference was about 1 ms. If it comes back, measure a trace stage with `GODOT_RT_SKIP=denoise`
+  before touching anything else, vary one thing at a time (ray length, flags, which surfaces are in the scene), and check
+  the scene itself before blaming the flags.
+- **Trap 2.71-f: a surface's vertex buffer is not always float3.** A surface made with `ARRAY_FLAG_COMPRESS_ATTRIBUTES`
+  (most imported meshes) keeps positions as four unorm16 values inside the surface's AABB, 8 bytes a vertex, and the scene
+  shader multiplies them by the AABB size and adds its position. The first ray tracing scene copied 12 bytes a vertex and
+  built from nonsense: one wing in the racing game shadowed 68 percent of the screen (which read as "the lights lost their
+  specular and the grading changed"), and every nearest hit cost 10x. Primitive meshes are never compressed, so the scratch
+  scene could not show it; only a real project could. The structure is now built as `R16G16B16A16_UNORM` with the AABB in
+  the instance transform. To find a wrong occluder, write `rayQueryGetIntersectionInstanceCustomIndexEXT()` into a spare
+  channel of the noisy shadow texture, read it back and print the surface behind the most pixels (what found this);
+  `texture_get_data()` needs `TEXTURE_USAGE_CAN_COPY_FROM_BIT` on the texture.
+- **Trap 2.71-g: judge a render A/B from a held frame.** The racing game's autopilot runs in real time, so two runs are
+  never the same frame (a difference map of two shots at speed is just two different pictures). Hold the grid with the
+  capture harness's `--hold` (the countdown stops, the camera and ships stay put) and wait several seconds before the shot
+  so the history is full. `Engine.time_scale` near zero does not work: the frame rate falls to 1 fps. For noise, count
+  isolated bright pixels (a pixel more than 40 levels above all eight neighbours) over the orbit video's frames: 23 a frame
+  before the outlier clamp, 4 after, 1.6 for raster.
+- **Trap 2.71-h: the edge stopping filter keeps speckles.** The a trous filter weights a tap down by how far its colour is
+  from the centre's, so one very bright pixel (a ray that hit a lamp's bulb) ignores all its neighbours and stays as it
+  is, and the temporal pass then keeps feeding it. The fix is in the temporal pass: a reflection or global illumination
+  sample may be at most twice its brightest 3x3 neighbour (`DenoiseSettings::firefly`), and a reflected hit is capped at 16.
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
