@@ -2653,10 +2653,13 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_MULTIVIEW
 						float sscs_shadow = textureLod(sampler2DArray(sscs_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, sscs_layer), 0.0).r;
 
+#ifdef RT_SHADOWS_SUPPORTED
 						if (directional_lights.data[i].rt_shadow != 0u) {
 							// A ray traced shadow replaces the shadow map's, fading out with it.
 							shadow = mix(sscs_shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z));
-						} else {
+						} else
+#endif
+						{
 							shadow = min(shadow, sscs_shadow);
 						}
 					}

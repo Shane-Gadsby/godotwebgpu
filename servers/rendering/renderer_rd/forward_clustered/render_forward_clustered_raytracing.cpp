@@ -177,6 +177,24 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 	const uint64_t frame = Engine::get_singleton()->get_frames_drawn();
 	rt.tlas = rt.scene->update(rt.pending_scenario, rt.surfaces, frame);
 	if (OS::get_singleton()->get_environment("GODOT_RT_DEBUG") == "1" && frame % 120 == 0) {
+		uint64_t tris = 0;
+		uint32_t biggest = 0;
+		for (const RendererRD::RaytracingScene::Surface &surf : rt.surfaces) {
+			const uint32_t t = (surf.index_count ? surf.index_count : surf.vertex_count) / 3;
+			tris += t;
+			biggest = MAX(biggest, t);
+		}
+		{
+			RD *rd = RD::get_singleton();
+			const uint32_t count = rd->get_captured_timestamps_count();
+			uint64_t previous = 0;
+			for (uint32_t i = 0; i < count; i++) {
+				const uint64_t t = rd->get_captured_timestamp_gpu_time(i);
+				print_line(vformat("RT TS %7.3f  +%6.3f  %s", double(t) / 1e6, double(t - previous) / 1e6, rd->get_captured_timestamp_name(i)));
+				previous = t;
+			}
+		}
+		print_line(vformat("RT triangles: %d total over instances, biggest surface %d", (int64_t)tris, (int)biggest));
 		print_line(vformat("RT scene: %d cull instances, %d surfaces, tlas %s, blas %d", (int)rt.pending_instances.size(), (int)rt.surfaces.size(), rt.tlas.is_valid() ? "ok" : "none", (int)rt.scene->get_blas_count()));
 	}
 	if (rt.tlas.is_null()) {

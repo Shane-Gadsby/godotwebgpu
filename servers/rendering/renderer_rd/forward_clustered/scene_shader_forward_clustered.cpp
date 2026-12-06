@@ -667,6 +667,17 @@ String SceneShaderForwardClustered::_sdf_variant_define(const String &p_base_def
 	return p_base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_SDF\n" + no_image_atomics_define + needs_dummy_attachment_define;
 }
 
+String SceneShaderForwardClustered::_raytracing_define() {
+	return RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) ? "\n#define RT_SHADOWS_SUPPORTED\n" : "";
+}
+
+void SceneShaderForwardClustered::_refresh_general_defines() {
+	if (singleton == nullptr) {
+		return;
+	}
+	singleton->shader.set_general_defines(singleton->base_general_defines + _raytracing_define());
+}
+
 void SceneShaderForwardClustered::_refresh_sdf_variant_defines() {
 	if (singleton == nullptr) {
 		return;
@@ -765,7 +776,8 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		Vector<uint64_t> dynamic_buffers;
 		dynamic_buffers.push_back(ShaderRD::DynamicBuffer::encode(RenderForwardClustered::RENDER_PASS_UNIFORM_SET, 2));
-		shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
+		base_general_defines = p_defines;
+		shader.initialize(shader_versions, p_defines + _raytracing_define(), Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
 		shader.set_group_bake_requirements(SHADER_GROUP_ADVANCED, ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED);
 		shader.set_group_bake_requirements(SHADER_GROUP_MULTIVIEW, ShaderRD::GROUP_BAKE_REQUIRES_XR);
 		shader.set_group_bake_requirements(SHADER_GROUP_ADVANCED_MULTIVIEW, ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED | ShaderRD::GROUP_BAKE_REQUIRES_XR);
@@ -774,6 +786,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		// baker has to be able to recompute them for the export target rather than
 		// bake the editor's flavor. See TASKS.md Task 31.
 		ShaderRD::add_general_defines_refresh_callback(&SceneShaderForwardClustered::_refresh_sdf_variant_defines);
+		ShaderRD::add_general_defines_refresh_callback(&SceneShaderForwardClustered::_refresh_general_defines);
 
 		if (RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			shader.enable_group(SHADER_GROUP_MULTIVIEW);

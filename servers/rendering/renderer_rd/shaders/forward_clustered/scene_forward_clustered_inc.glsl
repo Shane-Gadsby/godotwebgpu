@@ -516,8 +516,12 @@ layout(set = 1, binding = 35) uniform texture2D ssr_buffer;
 layout(set = 1, binding = 36) uniform texture2D ssr_mip_level_buffer;
 layout(set = 1, binding = 37) uniform texture2DArray sscs_buffer;
 
-// Ray traced omni and spot shadows are read from the same texture (the layers after the directional lights').
+// Ray traced omni and spot shadows are read from the same texture (the layers after the directional lights'). Hardware
+// ray tracing is native Vulkan only, so a device without ray queries (WebGPU above all, where shader code costs even
+// when a branch skips it) never compiles the code that reads them.
+#ifdef RT_SHADOWS_SUPPORTED
 #define RT_POSITIONAL_SHADOWS
+#endif
 #endif // USE_MULTIVIEW
 
 #endif

@@ -30,6 +30,7 @@
 
 #include "raytracing_effects.h"
 
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
@@ -62,6 +63,12 @@ const StringName &RaytracingEffects::context_reflections() {
 const StringName &RaytracingEffects::context_gi() {
 	static const StringName name = "rb_rt_gi";
 	return name;
+}
+
+// Debugging aid for frame cost work: GODOT_RT_SKIP=trace or denoise leaves that stage out.
+static bool _skip_stage(const char *p_stage) {
+	static String skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP");
+	return skip == p_stage;
 }
 
 static void _store_matrix(const Projection &p_mtx, float *p_array) {
@@ -237,6 +244,9 @@ RID RaytracingEffects::get_noisy_texture(Ref<RenderSceneBuffersRD> p_render_buff
 }
 
 void RaytracingEffects::trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const ShadowLight &p_light, uint32_t p_layer) {
+	if (_skip_stage("trace")) {
+		return;
+	}
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	ERR_FAIL_COND(frame_params.tlas.is_null());
@@ -279,6 +289,9 @@ void RaytracingEffects::trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers,
 }
 
 void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const AOSettings &p_settings) {
+	if (_skip_stage("trace")) {
+		return;
+	}
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	ERR_FAIL_COND(frame_params.tlas.is_null());
@@ -312,6 +325,9 @@ void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 }
 
 void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const ReflectionSettings &p_settings) {
+	if (_skip_stage("trace")) {
+		return;
+	}
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	ERR_FAIL_COND(frame_params.tlas.is_null());
@@ -348,6 +364,9 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 }
 
 void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const GISettings &p_settings) {
+	if (_skip_stage("trace")) {
+		return;
+	}
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	ERR_FAIL_COND(frame_params.tlas.is_null());
@@ -384,6 +403,9 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 }
 
 void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8, const Rect2i &p_rect) {
+	if (_skip_stage("denoise")) {
+		return;
+	}
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 
