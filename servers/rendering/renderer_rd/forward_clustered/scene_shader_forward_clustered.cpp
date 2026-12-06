@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "scene_shader_forward_clustered.h"
 
 #include "core/config/project_settings.h"
@@ -674,7 +675,8 @@ String SceneShaderForwardClustered::_sdf_variant_define(const String &p_base_def
 }
 
 String SceneShaderForwardClustered::_raytracing_define() {
-	return RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) ? "\n#define RT_SHADOWS_SUPPORTED\n" : "";
+	// Also the define for the physically based atmosphere's aerial perspective, which only a native device has.
+	return String(RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) ? "\n#define RT_SHADOWS_SUPPORTED\n" : "") + RendererRD::Atmosphere::shader_define();
 }
 
 void SceneShaderForwardClustered::_refresh_general_defines() {

@@ -50,6 +50,29 @@ public:
 		uint32_t sample_count = 32;
 	};
 
+	// Physically based atmosphere (Environment.atmosphere_*): the sky, the sun's colour and aerial perspective from one
+	// model (Hillaire 2020). Distances are in meters here; the renderer converts to kilometers. See atmosphere.h.
+	struct Atmosphere {
+		bool enabled = false;
+		float planet_radius = 6360000.0; // m
+		float atmosphere_height = 100000.0; // m
+		float ground_altitude = 0.0; // m above sea level at world y = 0
+		Color ground_albedo = Color(0.3, 0.3, 0.3);
+		float intensity = 1.0;
+		float sun_disc_intensity = 100.0;
+		Color rayleigh_scattering = Color(0.1753, 0.4096, 1.0); // Relative to rayleigh_density.
+		float rayleigh_density = 1.0;
+		float mie_density = 1.0;
+		float mie_anisotropy = 0.8;
+		float ozone_density = 1.0;
+		float aerial_perspective = 1.0;
+		float aerial_distance_scale = 1.0;
+		bool affects_sky = true; // false: a custom sky shader draws the sky untouched; only geometry haze and sun tint remain.
+		Color aerial_color = Color(1, 1, 1); // Linear, scaled to luminance 1. Inscatter is mixed towards it by aerial_color_mix.
+		float aerial_color_mix = 0.0;
+		uint32_t quality = 1; // The storage's, from the project quality.
+	};
+
 	union TonemapParameters {
 		// Shader vec4:
 		float tonemapper_params[4];
@@ -94,6 +117,7 @@ private:
 	static RendererEnvironmentStorage *singleton;
 
 	uint32_t light_shafts_sample_count = 32; // From ProjectSettings rendering/environment/light_shafts/quality.
+	uint32_t atmosphere_quality = 1; // From ProjectSettings rendering/environment/atmosphere/quality.
 
 	// Environment
 	struct Environment {
@@ -180,6 +204,9 @@ private:
 
 		// Light shafts (sample_count is the storage's, from the project quality).
 		LightShafts light_shafts;
+
+		// Physically based atmosphere (quality is the storage's, from the project quality).
+		Atmosphere atmosphere;
 
 		// SSR
 		bool ssr_enabled = false;
@@ -366,6 +393,14 @@ public:
 	void environment_set_light_shafts(RID p_env, bool p_enable, float p_intensity, float p_threshold, float p_decay, const Color &p_tint);
 	void environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality p_quality);
 	LightShafts environment_get_light_shafts(RID p_env) const;
+
+	// Atmosphere
+	void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity);
+	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
+	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
+	void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality);
+	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
+	Atmosphere environment_get_atmosphere(RID p_env) const;
 
 	// Where the sun is on screen for one view, as the shaders' sun parameter (xy: the sun in uv, z = 1; or, for an
 	// orthogonal camera, z = 0 and xy the direction toward it in frame-height units; w: the aspect), and how much of

@@ -80,6 +80,22 @@ layout(set = 0, binding = 2, std140) uniform SkySceneData {
 	uint directional_light_count; // 4 - 56
 	bool fog_use_legacy_blending; // 4 - 60
 	uint pad1; // 4 - 64
+
+#ifdef ATMOSPHERE_ENABLED
+	bool atmosphere_enabled;
+	float atmosphere_bottom_radius;
+	float atmosphere_camera_radius;
+	float atmosphere_intensity;
+
+	vec3 atmosphere_sun_direction;
+	float atmosphere_sun_radius;
+
+	vec3 atmosphere_illumination;
+	float atmosphere_pad0;
+
+	vec3 atmosphere_disc_radiance;
+	float atmosphere_pad1;
+#endif
 }
 sky_scene_data;
 
@@ -115,6 +131,12 @@ layout(set = 2, binding = 2) uniform texture2D quarter_res;
 #endif
 
 layout(set = 3, binding = 0) uniform texture3D volumetric_fog_texture;
+
+#ifdef ATMOSPHERE_ENABLED
+// The physically based atmosphere's sky-view LUT (environment/atmosphere.cpp, shaders/environment/atmosphere.glsl): the
+// light scattered toward the camera per unit of sun illumination, and in alpha how much of space shows through.
+layout(set = 0, binding = 16) uniform texture2D atmosphere_sky_view;
+#endif
 
 #ifdef USE_CUBEMAP_PASS
 #define AT_CUBEMAP_PASS true
@@ -200,6 +222,39 @@ float atan2_approx(float y, float x) {
 	return r;
 }
 
+#ifdef ATMOSPHERE_ENABLED
+vec4 atmosphere_sky(vec3 dir) {
+	float r = sky_scene_data.atmosphere_camera_radius;
+	float bottom = sky_scene_data.atmosphere_bottom_radius;
+
+	// The LUT's frame: the azimuth is measured from the sun's.
+	vec3 sun = sky_scene_data.atmosphere_sun_direction;
+	vec2 sun_h = sun.xz;
+	float sun_h_length = length(sun_h);
+	sun_h = sun_h_length > 1e-4 ? sun_h / sun_h_length : vec2(1.0, 0.0);
+	vec2 view_h = dir.xz;
+	float view_h_length = length(view_h);
+	view_h = view_h_length > 1e-4 ? view_h / view_h_length : sun_h;
+	float light_view_cos = clamp(dot(view_h, sun_h), -1.0, 1.0);
+
+	// Hillaire's non-linear mapping, dense around the horizon whose angle depends on the camera's height.
+	float beta = acos(sqrt(max(r * r - bottom * bottom, 0.0)) / r);
+	float zenith_horizon_angle = M_PI - beta;
+	float view_zenith_angle = acos(clamp(dir.y, -1.0, 1.0));
+	vec2 lut_uv;
+	if (view_zenith_angle <= zenith_horizon_angle) {
+		float coord = 1.0 - view_zenith_angle / zenith_horizon_angle;
+		lut_uv.y = (1.0 - sqrt(coord)) * 0.5;
+	} else {
+		float coord = (view_zenith_angle - zenith_horizon_angle) / beta;
+		lut_uv.y = sqrt(coord) * 0.5 + 0.5;
+	}
+	lut_uv.x = sqrt(0.5 - 0.5 * light_view_cos);
+
+	return textureLod(sampler2D(atmosphere_sky_view, SAMPLER_LINEAR_CLAMP), lut_uv, 0.0);
+}
+#endif // ATMOSPHERE_ENABLED
+
 void main() {
 	vec2 uv = uv_interp * 0.5 + 0.5;
 	vec3 cube_normal;
@@ -269,6 +324,20 @@ void main() {
 	{
 #CODE : SKY
 	}
+
+#ifdef ATMOSPHERE_ENABLED
+	if (sky_scene_data.atmosphere_enabled && !AT_HALF_RES_PASS && !AT_QUARTER_RES_PASS) {
+		// What the sky shader drew is what lies beyond the atmosphere (stars, say): seen through it, with its light on top.
+		vec4 atmosphere = atmosphere_sky(cube_normal);
+		color = color * atmosphere.a + atmosphere.rgb * sky_scene_data.atmosphere_illumination * sky_scene_data.atmosphere_intensity;
+
+		// The sun's disc, already dimmed and reddened by the air in front of it.
+		float cos_angle = dot(cube_normal, sky_scene_data.atmosphere_sun_direction);
+		float cos_radius = cos(sky_scene_data.atmosphere_sun_radius);
+		float edge = max(1.0 - cos_radius, 1e-7);
+		color += sky_scene_data.atmosphere_disc_radiance * smoothstep(-0.3 * edge, 0.3 * edge, cos_angle - cos_radius);
+	}
+#endif
 
 	frag_color.rgb = color;
 	frag_color.a = alpha;

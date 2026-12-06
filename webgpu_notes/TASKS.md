@@ -4019,6 +4019,138 @@ NVIDIA's own first-run kernels and the run is noisy (another job shared the GPU)
 The device lost once, 20 s after Ray Reconstruction came on with frame generation also on, under Xvfb on the shared GPU
 (`VK_ERROR_DEVICE_LOST`); a second identical run did not repeat it, and it is not related to compiles.
 
+### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 4, board task 112, tag `aaa`)*
+
+Distant terrain and towers should haze and tint with distance and sun angle, and the sky, the sun's colour and the haze
+should come from one model, so a time-of-day sweep changes all three together. Native Vulkan Forward+ only; the web
+build keeps compiling and never sees any of it.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.**
+
+- `PhysicalSkyMaterial` (`scene/resources/3d/sky_material.cpp`) is a `shader_type sky` shader: an analytic Rayleigh and
+  Mie sky, evaluated per sky pixel. It knows nothing about geometry, so it adds no haze to anything drawn in front of it,
+  has no multiple scattering and no ground, and its sun is not what lights the scene.
+- `Environment.fog_*` (depth and height fog) is a distance fog with a flat colour. `fog_aerial_perspective` mixes in
+  the sky's blurred radiance cubemap, which is a tint, not a scattering integral: it has no sun-angle dependence beyond
+  what the cubemap already has, no in-scatter that grows with distance in the right way, and no transmittance.
+- Volumetric fog (`environment/fog.cpp`) is a local froxel volume, tens to hundreds of metres deep, for participating
+  media you author. It does not model the air itself and does not reach the kilometres a racer sees.
+- The sun's colour: a `DirectionalLight3D` keeps its authored colour and energy at every elevation. Nothing reddens it at
+  sunset or darkens it when the planet is in the way.
+- Upstream, searched with `gh search issues` on 2026-12-07: no pull request or proposal for a LUT-based atmosphere or Hillaire's
+  method (no hit for "Hillaire" in either repo). What exists is the symptom list: godot-proposals #999 (closed, became
+  `fog_aerial_perspective`), #5535 (open, improve `PhysicalSkyMaterial`), #13189 (open, let fog fade into the sky),
+  #15052 (open, consistent aerial perspective fog at large scales) and godot #97803 (open, fog aerial perspective does not
+  blend into the sky). None of them has code.
+
+**Model (Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", EGSR).** Four
+look-up textures, all computed on the GPU in compute passes, in `servers/rendering/renderer_rd/shaders/environment/atmosphere.glsl`:
+
+1. **Transmittance LUT** (256 x 64 RGBA16F): the fraction of light that survives a straight path to the top of the
+   atmosphere, indexed by height and the cosine of the zenith angle (Bruneton's parametrisation). Depends on the
+   planet and the medium only.
+2. **Multiple scattering LUT** (32 x 32): the second and higher orders of scattering, as an isotropic source found from
+   64 directions and summed as a geometric series. Same dependence, so these two recompute only when a medium
+   property changes.
+3. **Sky-view LUT** (192 x 108 at Medium): the sky as seen from the camera's height, in latitude and longitude about
+   the camera with a non-linear mapping that is dense at the horizon and in azimuth around the sun. It depends on the
+   sun and the camera's altitude, so it is redone when either moves; the sun's colour and energy are multiplied in
+   at lookup, so they never trigger it. The alpha is how much of space shows through.
+4. **Aerial perspective volume** (48 x 48 x 32 at Medium, RGBA16F): in-scattering and transmittance from the camera to
+   each froxel along the view ray, marched cumulatively down each column. Slices are planes at a view depth, spaced
+   `depth = length * w^2` so detail is near the camera, and the scene shaders read it at `-vertex.z` just as they read
+   the volumetric fog.
+
+Units are kilometres inside the passes and the planet is round: the camera sits at `planet_radius + altitude` on the
+world's +Y, the world is a flat patch above it. Hillaire's Earth is the default (radius 6360 km, 100 km of air, Rayleigh
+scale height 8 km, Mie 1.2 km, ozone 10 to 40 km).
+
+**What it drives.**
+
+- **The sky.** `sky.glsl` (under `ATMOSPHERE_ENABLED`) reads the sky-view LUT for a direction, adds it to whatever the
+  sky shader drew attenuated by the LUT's alpha (so a stars shader can sit behind it, and an empty Sky draws black space),
+  and adds the sun's disc, already reddened. The radiance cubemap is drawn by the same shader, so reflections and
+  ambient follow the time of day with no extra work; the sky redraws its radiance map when the sun has moved
+  0.6 degrees or the camera 50 m of altitude.
+- **The sun reaching the scene.** `LightStorage::update_light_buffers` multiplies every directional light's colour by
+  the atmosphere's transmittance along the light's direction, computed on the CPU (64 steps, the same medium), with the
+  planet's shadow as a soft edge as wide as the sun's disc. The volumetric fog reads the same buffer, so its light is
+  attenuated too.
+- **Distance haze.** `scene_forward_clustered.glsl` composes the aerial perspective volume as the outermost medium after
+  the depth and height fog and the volumetric fog: `fog.rgb = fog.rgb * T + L; fog.a *= T`. Opaque and transparent
+  surfaces get it by the same code path. Screen-space light shafts (`light_shafts`) run on the colour afterwards and
+  compose without any change; the volumetric fog keeps its own shafts.
+
+**The switches.** Per Environment: `Environment.atmosphere_enabled`, `atmosphere_intensity`,
+`atmosphere_sun_disc_intensity`, `atmosphere_planet_radius`, `atmosphere_height`, `atmosphere_ground_altitude`,
+`atmosphere_ground_albedo`, `atmosphere_rayleigh_scattering`, `atmosphere_rayleigh_density`, `atmosphere_mie_density`,
+`atmosphere_mie_anisotropy`, `atmosphere_ozone_density`, `atmosphere_aerial_perspective`,
+`atmosphere_aerial_distance_scale`; the same through `RenderingServer.environment_set_atmosphere()` and
+`environment_set_atmosphere_scattering()`. Global quality: `RenderingServer.environment_set_atmosphere_quality()` with
+`ENV_ATMOSPHERE_QUALITY_LOW/MEDIUM/HIGH/ULTRA`, default from the project setting
+`rendering/environment/atmosphere/quality` (Medium). Query: `RenderingServer.is_atmosphere_supported()`. When the query
+is false (Mobile, Compatibility, the web) or the Environment has it off, the sky and fog the Environment already has
+are used unchanged. The sun is the brightest `DirectionalLight3D` whose sky mode is not Light Only.
+
+**Reflection probes** draw the atmosphere's sky (so they do not see black space) and get no aerial perspective.
+
+**Keeping the web build alone.** The atmosphere class is created only where `Atmosphere::device_supported()` is true,
+which is `has_feature(SUPPORTS_TEXTURE_ARRAY_BINDINGS)`: every native driver reports it and WebGPU does not, and the
+shader baker's web target answers false for every feature. The scene and sky shaders declare their extra binding and code
+under a general define that is empty on the web (`ATMOSPHERE_ENABLED`, refreshed for the baker through
+`add_general_defines_refresh_callback`), so the web shader interfaces are byte for byte what they were; the atmosphere's own
+shader group carries a new bake requirement, `GROUP_BAKE_REQUIRES_ATMOSPHERE` (`1 << 11`), which the baker sets as unmet when
+the target lacks that feature. The new GLSL is not in `wgsl_precompile.py`'s list.
+
+**What was measured (RTX 4080 SUPER, driver 620.73, 2026-12-07).**
+
+- **The passes.** `GODOT_ATMOSPHERE_BENCH_REPEAT=N` (a developer aid in `Atmosphere::dispatch`) repeats the sky-view and
+  aerial perspective passes N times a frame; the cost of one run is (frame GPU time at N=21 minus at N=1) / 20, the median
+  of 600 frames each, in a 640 x 360 scratch scene with the sun and the camera moving every frame (the worst case: nothing is
+  cached). Both passes together: **Low 0.023 ms, Medium 0.025 ms, High 0.042 ms, Ultra 0.080 ms**, noise about 0.01 ms.
+  The transmittance and multiple scattering LUTs run only when a medium property changes. In a still scene the sky-view
+  pass is skipped too (compared against last frame's parameters), and the aerial perspective pass reruns only when the
+  camera or the sun moves.
+- **The frame.** The scene-side cost (one 3D texture fetch per fragment, in the fog block of the opaque and transparent
+  passes) is not measurable in a light scene: the frame time of the 1080p scratch scene swung between 0.3 and 2.4 ms from
+  run to run whatever was on, and the game copy's single frames (5.8 to 40 ms) are under the same noise. Treat it as
+  one filtered texel per pixel until a real frame can be timed with the GPU clocks locked.
+
+**Custom sky shaders (added 2026-12-07 for the racing game).** By default the sky pass treats a `shader_type sky`
+shader's output as what lies beyond the air (dimmed by transmittance, inscatter and a sun disc added), and the radiance
+map follows. `Environment.atmosphere_affects_sky = false` leaves the sky and its radiance map exactly as the shader draws
+them; only the geometry haze and the sun's colour through the air remain. The haze then fades towards the physical
+atmosphere's blue, not the art-directed horizon, so `atmosphere_aerial_color` + `atmosphere_aerial_color_mix` pull the
+inscatter's hue towards a colour while keeping its brightness (the colour is stored linear and scaled to luminance 1).
+RS: `environment_set_atmosphere_look(env, affects_sky, aerial_color, aerial_color_mix)`. Look: `atmos-look-customsky`.
+
+**Evidence.** Scratch scene (`/tmp/.../atmos/scene`, a 60 km plane and 140 towers from 300 m to 24 km) and a scratch copy of the
+racing game, at noon, golden hour and sunset with and without the atmosphere, plus a sun sweep video, as hand-offs
+`atmos-look-scratch` and `atmos-look-game`.
+
+**Not done, and why.**
+
+- **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_atmosphere_supported()` is false and the
+  Environment's own sky and fog are used.
+- **XR (multiview) and orthogonal cameras.** One perspective view only; they fall back to the Environment's own sky and fog.
+- **Shadowed light shafts in the aerial perspective volume.** Hillaire samples the sun's shadow map per froxel; this does
+  not. The haze is the same inside a shadow as outside it. The volumetric fog and the screen-space light shafts give the
+  shafts today.
+- **More than one sun.** The LUTs use the brightest directional light; the others only have their colour attenuated.
+- **Clouds** are item 8 of §2.73 and will need the same LUTs.
+- **A `PIPELINE_FEATURE_` flag for §2.75.** The scene shaders gained no variant (one general define, no new specialisation
+  constant, no extra pipeline), so `precompile_pipelines()` needs nothing for the atmosphere.
+- **The Sky resource.** An Environment still needs a `Sky` to draw the background; an empty one is black space.
+  Making `BG_SKY` without a Sky draw the atmosphere is a small follow-up.
+- **Frame time A/B** with the GPU clocks locked (see above).
+
+**Files.** `servers/rendering/renderer_rd/environment/atmosphere.{h,cpp}`, `atmosphere_sun.h`,
+`shaders/environment/atmosphere.glsl`; hooks in `sky.{h,cpp}`, `sky.glsl`, `render_forward_clustered.{h,cpp}`,
+`scene_forward_clustered{,_inc}.glsl`, `scene_shader_forward_clustered.cpp`, `light_storage.cpp`, `render_data_rd.h`;
+plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_cull.h`, `rendering_method.h`,
+`rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
+`ProjectSettings.xml`.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -5012,6 +5144,23 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   literals, or a `String`, fails with "cannot convert to Span<char>"; use an `if`.
 - **Trap 2.70-n: Ray Reconstruction wants independent samples in every pixel of every frame.** So the "trace a quarter of the pixels, let the history fill the rest"
   quality levels must be off with it. They are, in `render_forward_clustered_raytracing.cpp`.
+
+- **Trap 2.77-a: a native-only shader feature must leave the web shaders byte for byte alone.** The scene and sky shaders
+  gained a binding, a function and a call; the web target must not see any of it, or the interface references, the baked
+  cache keys and the pack size all move. The pattern that works: the GLSL is under `#ifdef ATMOSPHERE_ENABLED`; that define is
+  part of the shader's *general defines*, filled from `Atmosphere::device_supported()` (a capability every native driver has
+  and WebGPU, and the baker's web target, does not) and refreshed through `ShaderRD::add_general_defines_refresh_callback()` so
+  the baker asks for it again under its overrides; the C++ uniform buffer structs keep their new fields unconditionally
+  (a bigger buffer than the block is fine; the other way round is not); a uniform set creates the new binding only where
+  the define is on, or `uniform_set_create` fails on the extra one. The feature's own compute shaders go in a group whose
+  bake requirement (`GROUP_BAKE_REQUIRES_ATMOSPHERE`) the baker marks unmet for that target, and are never created at run time
+  there. No existing `RD::Features` value says "not WebGPU", so `SUPPORTS_TEXTURE_ARRAY_BINDINGS` stands in; do not add an
+  enum value for it while other branches add theirs next to the sentinel.
+- **Trap 2.77-b: a sky that lights the scene must redraw its radiance map when the *sun* moves, and only then.** The sky
+  decides whether the radiance cubemap is stale from what it knows (time, its material, the fog settings); a sun that moves
+  through a directional light is none of those. The atmosphere bumps a revision counter when the sky-view LUT moves 0.6 degrees
+  or the camera 50 m of altitude, and `SkyRD::setup_sky()` compares it, so ambient light and reflections follow the time of
+  day without the radiance map being redrawn every frame.
 
 ## 4. Archive: completed work
 

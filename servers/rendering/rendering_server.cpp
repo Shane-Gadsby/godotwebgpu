@@ -3235,6 +3235,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_diffusion_filter", "env", "enable", "strength", "black"), &RenderingServer::environment_set_diffusion_filter);
 	ClassDB::bind_method(D_METHOD("environment_set_light_shafts", "env", "enable", "intensity", "threshold", "decay", "tint"), &RenderingServer::environment_set_light_shafts);
 	ClassDB::bind_method(D_METHOD("environment_set_light_shafts_quality", "quality"), &RenderingServer::environment_set_light_shafts_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere", "env", "enable", "planet_radius", "atmosphere_height", "ground_altitude", "ground_albedo", "intensity", "sun_disc_intensity"), &RenderingServer::environment_set_atmosphere);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
+	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom", "env", "slope", "toe", "shoulder", "black_clip", "white_clip"), &RenderingServer::environment_set_tonemap_custom);
@@ -3327,6 +3332,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_75_PERCENT);
@@ -4064,6 +4074,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssil/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.
 	GLOBAL_DEF_BASIC("rendering/viewport/hdr_2d", false);

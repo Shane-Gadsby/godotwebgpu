@@ -930,10 +930,27 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 
 	scene_state.ubo.gi_upscale_for_msaa = false;
 	scene_state.ubo.volumetric_fog_enabled = false;
+	scene_state.ubo.atmosphere_enabled = false;
 
 	if (rd.is_valid()) {
 		if (rd->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
 			scene_state.ubo.gi_upscale_for_msaa = true;
+		}
+
+		if (rd->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+			Ref<RendererRD::Atmosphere::RenderBuffersAtmosphere> atmosphere_data = rd->get_custom_data(RB_SCOPE_ATMOSPHERE);
+			if (atmosphere_data->active && atmosphere_data->aerial_active) {
+				scene_state.ubo.atmosphere_enabled = true;
+				scene_state.ubo.atmosphere_inv_length = atmosphere_data->aerial_inv_length;
+				scene_state.ubo.atmosphere_depth_exponent = atmosphere_data->aerial_depth_exponent;
+				scene_state.ubo.atmosphere_strength = atmosphere_data->aerial_strength;
+				for (int i = 0; i < 3; i++) {
+					scene_state.ubo.atmosphere_illumination[i] = atmosphere_data->sun_illumination[i] * atmosphere_data->intensity;
+				}
+				for (int i = 0; i < 4; i++) {
+					scene_state.ubo.atmosphere_aerial_color[i] = atmosphere_data->aerial_color[i];
+				}
+			}
 		}
 
 		if (rd->has_custom_data(RB_SCOPE_FOG)) {
@@ -2481,6 +2498,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	p_render_data->scene_data->emissive_exposure_normalization = -1.0;
 
 	RD::get_singleton()->draw_command_begin_label("Render Setup");
+
+	if (atmosphere != nullptr) {
+		// Before the light buffers and the scene's uniform buffer read what it decides about the sun.
+		atmosphere->prepare(p_render_data);
+		atmosphere->dispatch(p_render_data);
+	}
 
 	_setup_lightmaps(p_render_data, *p_render_data->lightmaps, p_render_data->scene_data->cam_transform);
 	_setup_voxelgis(*p_render_data->voxel_gi_instances);
@@ -4524,6 +4547,20 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.append_id(vfog);
 		uniforms.push_back(u);
 	}
+	if (RendererRD::Atmosphere::device_supported()) {
+		RD::Uniform u;
+		u.binding = 39;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		RID aerial;
+		if (rb_data.is_valid() && rb->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+			Ref<RendererRD::Atmosphere::RenderBuffersAtmosphere> atmosphere_data = rb->get_custom_data(RB_SCOPE_ATMOSPHERE);
+			if (atmosphere_data->active && atmosphere_data->aerial_active) {
+				aerial = atmosphere_data->aerial;
+			}
+		}
+		u.append_id(aerial.is_valid() ? aerial : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+		uniforms.push_back(u);
+	}
 	{
 		RD::Uniform u;
 		u.binding = 34;
@@ -6088,6 +6125,11 @@ RenderForwardClustered::RenderForwardClustered() {
 		virtual_geometry = memnew(RendererRD::VirtualGeometryRD);
 	}
 
+	// The physically based atmosphere: native devices only, never a web build.
+	if (RendererRD::Atmosphere::device_supported()) {
+		atmosphere = memnew(RendererRD::Atmosphere);
+	}
+
 	/* SCENE SHADER */
 
 	{
@@ -6266,6 +6308,10 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (atmosphere != nullptr) {
+		memdelete(atmosphere);
+		atmosphere = nullptr;
+	}
 	if (virtual_geometry != nullptr) {
 		memdelete(virtual_geometry);
 		virtual_geometry = nullptr;
