@@ -33,10 +33,12 @@
 #include "core/config/project_settings.h"
 #include "core/debugger/engine_debugger.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "scene/resources/audio/audio_stream.h"
 #include "scene/scene_string_names.h"
+#include "servers/audio/acoustic_material.h"
 #include "servers/audio/audio_bus_layout.h"
 #include "servers/audio/audio_driver.h"
 #include "servers/audio/audio_frame.h"
@@ -233,6 +235,15 @@ void AudioServer::_mix_step() {
 				const Vector3 direction(playback->hrtf_direction_x.get(), playback->hrtf_direction_y.get(), playback->hrtf_direction_z.get());
 				playback->hrtf_voice.set_target(*hrtf, direction, (AuSE::HRTFQuality)hrtf_quality.get(), hrtf_on);
 				playback->hrtf_voice.process(buf, buf, buffer_size);
+			}
+		}
+
+		// Dynamic occlusion: the gain and low-pass the tracer measured for this sound. A sound that takes no part
+		// (cutoff 0) costs nothing, until it has once, and then keeps its settled filter.
+		{
+			const float occlusion_cutoff = playback->occlusion_cutoff_hz.get();
+			if (occlusion_cutoff > 0.0f || playback->occlusion_filter.is_active()) {
+				playback->occlusion_filter.process(buf, buffer_size, playback->occlusion_gain.get(), occlusion_cutoff, get_mix_rate());
 			}
 		}
 
@@ -1301,6 +1312,119 @@ void AudioServer::set_playback_hrtf(Ref<AudioStreamPlayback> p_playback, bool p_
 	}
 }
 
+void AudioServer::set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz) {
+	ERR_FAIL_COND(p_playback.is_null());
+	// A sound that takes no part in occlusion is not attenuated either.
+	const float cutoff_hz = p_cutoff_hz > 0.0f ? p_cutoff_hz : 0.0f;
+	const float gain = cutoff_hz > 0.0f ? CLAMP(p_gain, 0.0f, 1.0f) : 1.0f;
+
+	// Samples.
+	if (p_playback->get_is_sample() && p_playback->get_sample_playback().is_valid()) {
+		AudioDriver::get_singleton()->set_sample_playback_occlusion(p_playback->get_sample_playback(), gain, cutoff_hz);
+		return;
+	}
+
+	AudioStreamPlaybackListNode *playback_node = _find_playback_list_node(p_playback);
+	if (!playback_node) {
+		return;
+	}
+
+	playback_node->occlusion_gain.set(gain);
+	playback_node->occlusion_cutoff_hz.set(cutoff_hz);
+}
+
+void AudioServer::set_occlusion_enabled(bool p_enabled) {
+	if (p_enabled) {
+		occlusion_enabled.set();
+	} else {
+		occlusion_enabled.clear();
+	}
+}
+
+bool AudioServer::is_occlusion_enabled() const {
+	return occlusion_enabled.is_set();
+}
+
+void AudioServer::set_occlusion_quality(AuSE::OcclusionQuality p_quality) {
+	ERR_FAIL_INDEX((int)p_quality, (int)AuSE::OCCLUSION_QUALITY_MAX);
+	occlusion_quality.set((int)p_quality);
+}
+
+AuSE::OcclusionQuality AudioServer::get_occlusion_quality() const {
+	return (AuSE::OcclusionQuality)occlusion_quality.get();
+}
+
+bool AudioServer::is_occlusion_supported() const {
+#ifdef PHYSICS_3D_DISABLED
+	return false;
+#else
+	return AudioDriver::get_singleton() && AudioDriver::get_singleton()->is_occlusion_supported();
+#endif
+}
+
+bool AudioServer::is_occlusion_active() const {
+	return occlusion_enabled.is_set() && is_occlusion_supported();
+}
+
+void AudioServer::set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec) {
+	occlusion_stats_sources = p_sources;
+	occlusion_stats_rays = p_rays;
+	occlusion_stats_usec = p_usec;
+}
+
+Dictionary AudioServer::get_occlusion_stats() const {
+	Dictionary stats;
+	stats["sources"] = occlusion_stats_sources;
+	stats["rays"] = occlusion_stats_rays;
+	stats["usec"] = occlusion_stats_usec;
+	return stats;
+}
+
+void AudioServer::_occlusion_material_changed() {
+	occlusion_materials_version++;
+}
+
+void AudioServer::set_occlusion_layer_material(int p_layer_number, const Ref<AcousticMaterial> &p_material) {
+	ERR_FAIL_COND_MSG(p_layer_number < 1 || p_layer_number > 32, "Physics layer number must be between 1 and 32 inclusive.");
+	Ref<AcousticMaterial> &slot = occlusion_layer_materials[p_layer_number - 1];
+	if (slot == p_material) {
+		return;
+	}
+	const Callable changed = callable_mp(this, &AudioServer::_occlusion_material_changed);
+	if (slot.is_valid()) {
+		slot->disconnect_changed(changed);
+	}
+	slot = p_material;
+	if (slot.is_valid()) {
+		slot->connect_changed(changed);
+	}
+	_occlusion_material_changed();
+}
+
+Ref<AcousticMaterial> AudioServer::get_occlusion_layer_material(int p_layer_number) const {
+	ERR_FAIL_COND_V_MSG(p_layer_number < 1 || p_layer_number > 32, Ref<AcousticMaterial>(), "Physics layer number must be between 1 and 32 inclusive.");
+	return occlusion_layer_materials[p_layer_number - 1];
+}
+
+void AudioServer::set_occlusion_default_material(const Ref<AcousticMaterial> &p_material) {
+	if (occlusion_default_material == p_material) {
+		return;
+	}
+	const Callable changed = callable_mp(this, &AudioServer::_occlusion_material_changed);
+	if (occlusion_default_material.is_valid()) {
+		occlusion_default_material->disconnect_changed(changed);
+	}
+	occlusion_default_material = p_material;
+	if (occlusion_default_material.is_valid()) {
+		occlusion_default_material->connect_changed(changed);
+	}
+	_occlusion_material_changed();
+}
+
+Ref<AcousticMaterial> AudioServer::get_occlusion_default_material() const {
+	return occlusion_default_material;
+}
+
 void AudioServer::_ensure_hrtf_set() {
 	if (hrtf_set_ref.is_valid()) {
 		return;
@@ -1457,6 +1581,26 @@ void AudioServer::init() {
 	hrtf_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_hrtf_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::HRTF_QUALITY_MEDIUM));
 	if (GLOBAL_DEF("audio/general/3d_hrtf", false)) {
 		set_hrtf_enabled(true);
+	}
+
+	occlusion_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::OCCLUSION_QUALITY_MEDIUM));
+	set_occlusion_enabled(GLOBAL_DEF("audio/general/3d_occlusion", false));
+	{
+		// The acoustic material of each physics layer: a resource path, or none for the default material.
+		const PropertyInfo material_info(Variant::STRING, "", PROPERTY_HINT_FILE, "*.tres,*.res");
+		PropertyInfo info = material_info;
+		info.name = "audio/acoustics/default_material";
+		const String default_path = GLOBAL_DEF(info, "");
+		if (!default_path.is_empty()) {
+			set_occlusion_default_material(ResourceLoader::load(default_path, "AcousticMaterial"));
+		}
+		for (int layer = 1; layer <= 32; layer++) {
+			info.name = vformat("audio/acoustics/layer_materials/layer_%d", layer);
+			const String path = GLOBAL_DEF(info, "");
+			if (!path.is_empty()) {
+				set_occlusion_layer_material(layer, ResourceLoader::load(path, "AcousticMaterial"));
+			}
+		}
 	}
 }
 
@@ -2108,6 +2252,18 @@ void AudioServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_hrtf_supported"), &AudioServer::is_hrtf_supported);
 	ClassDB::bind_method(D_METHOD("is_hrtf_active"), &AudioServer::is_hrtf_active);
 
+	ClassDB::bind_method(D_METHOD("set_occlusion_enabled", "enabled"), &AudioServer::set_occlusion_enabled);
+	ClassDB::bind_method(D_METHOD("is_occlusion_enabled"), &AudioServer::is_occlusion_enabled);
+	ClassDB::bind_method(D_METHOD("set_occlusion_quality", "quality"), &AudioServer::set_occlusion_quality);
+	ClassDB::bind_method(D_METHOD("get_occlusion_quality"), &AudioServer::get_occlusion_quality);
+	ClassDB::bind_method(D_METHOD("is_occlusion_supported"), &AudioServer::is_occlusion_supported);
+	ClassDB::bind_method(D_METHOD("is_occlusion_active"), &AudioServer::is_occlusion_active);
+	ClassDB::bind_method(D_METHOD("set_occlusion_layer_material", "layer_number", "material"), &AudioServer::set_occlusion_layer_material);
+	ClassDB::bind_method(D_METHOD("get_occlusion_layer_material", "layer_number"), &AudioServer::get_occlusion_layer_material);
+	ClassDB::bind_method(D_METHOD("set_occlusion_default_material", "material"), &AudioServer::set_occlusion_default_material);
+	ClassDB::bind_method(D_METHOD("get_occlusion_default_material"), &AudioServer::get_occlusion_default_material);
+	ClassDB::bind_method(D_METHOD("get_occlusion_stats"), &AudioServer::get_occlusion_stats);
+
 	ClassDB::bind_method(D_METHOD("is_stream_registered_as_sample", "stream"), &AudioServer::is_stream_registered_as_sample);
 	ClassDB::bind_method(D_METHOD("register_stream_as_sample", "stream"), &AudioServer::register_stream_as_sample);
 
@@ -2120,6 +2276,9 @@ void AudioServer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "playback_speed_scale"), "set_playback_speed_scale", "get_playback_speed_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "hrtf_enabled"), "set_hrtf_enabled", "is_hrtf_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "hrtf_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_hrtf_quality", "get_hrtf_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "occlusion_enabled"), "set_occlusion_enabled", "is_occlusion_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_occlusion_quality", "get_occlusion_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "occlusion_default_material", PROPERTY_HINT_RESOURCE_TYPE, "AcousticMaterial"), "set_occlusion_default_material", "get_occlusion_default_material");
 
 	ADD_SIGNAL(MethodInfo("bus_layout_changed"));
 	ADD_SIGNAL(MethodInfo("bus_renamed", PropertyInfo(Variant::INT, "bus_index"), PropertyInfo(Variant::STRING_NAME, "old_name"), PropertyInfo(Variant::STRING_NAME, "new_name")));
@@ -2137,6 +2296,10 @@ void AudioServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(AuSE::HRTF_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(AuSE::HRTF_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(AuSE::HRTF_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(AuSE::OCCLUSION_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(AuSE::OCCLUSION_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(AuSE::OCCLUSION_QUALITY_HIGH);
 }
 
 AudioServer::AudioServer() {

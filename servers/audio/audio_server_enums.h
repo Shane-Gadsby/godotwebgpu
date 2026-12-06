@@ -56,6 +56,14 @@ enum HRTFQuality {
 	HRTF_QUALITY_MAX
 };
 
+// How much work dynamic occlusion does: how many rays each 3D sound traces and how often.
+enum OcclusionQuality {
+	OCCLUSION_QUALITY_LOW,
+	OCCLUSION_QUALITY_MEDIUM,
+	OCCLUSION_QUALITY_HIGH,
+	OCCLUSION_QUALITY_MAX
+};
+
 #ifndef DISABLE_DEPRECATED
 // Graveyard.
 #endif

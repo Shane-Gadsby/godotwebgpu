@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_rd/shaders/effects/rt_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_denoise.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_gi.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/rt_guides.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_shadows.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
@@ -108,6 +109,8 @@ private:
 		DENOISE_MODE_TEMPORAL,
 		DENOISE_MODE_ATROUS,
 		DENOISE_MODE_ATROUS_R8,
+		DENOISE_MODE_COPY,
+		DENOISE_MODE_COPY_R8,
 		DENOISE_MODE_MAX,
 	};
 
@@ -208,6 +211,17 @@ private:
 	RtReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
 	RID reflections_pipeline;
+	RID reflections_hit_distance_pipeline;
+
+	struct CopyPushConstant {
+		int32_t rect_offset[2];
+		float firefly;
+		float pad;
+	};
+
+	RtGuidesShaderRD guides_shader;
+	RID guides_shader_version;
+	RID guides_pipeline;
 
 	RtDenoiseShaderRD denoise_shader;
 	RID denoise_shader_version;
@@ -264,6 +278,7 @@ public:
 		uint32_t samples = 1;
 		uint32_t interleave = 1;
 		bool closest_hit = false; // Find the nearest surface along a ray, not just any: several times the cost.
+		RID hit_distance_output; // Optional R16F image: the distance each ray hit at, 65504 for a miss (for DLSS Ray Reconstruction).
 	};
 
 	// Traces reflection rays into the noisy texture of the reflections context. p_last_frame is the previous frame's
@@ -280,6 +295,14 @@ public:
 
 	// Traces diffuse bounce rays into the noisy texture of the global illumination context.
 	void trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const GISettings &p_settings);
+
+	// Hand-off to an external denoiser (DLSS Ray Reconstruction): copies the noisy texture of p_layer into p_target as it is,
+	// where denoise() would have filtered it, so the scene is lit with the raw signal. The tracing must not be interleaved.
+	void passthrough(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, RID p_target, bool p_target_is_r8, const Rect2i &p_rect = Rect2i(), float p_firefly = 0.0);
+
+	// Writes the normal and roughness guide an external denoiser reads into p_output (RGBA16F at the render size): world
+	// space normals in xyz, linear roughness in w, 0 on sky. Needs begin_frame() for the camera.
+	void build_normal_roughness_guide(RID p_depth, RID p_normal_roughness, RID p_output);
 
 	// Accumulates the noisy texture of p_layer over time and filters it spatially into p_target (a 2D image: R8 when
 	// p_target_is_r8, RGBA16F otherwise).

@@ -3058,14 +3058,69 @@ sounds great: look `hrtf-look-1`). The design is `webgpu_site/SPATIAL_AUDIO_DESI
 - **Hand-off clips.** `webgpu_tests/web_audio/hrtf_clips/make_native.sh` (native, Dummy driver capture of the Master
   bus) and `hrtf_clips.mjs` (web, offline render) make the listening clips.
 
-Decided by the user on 2026-12-06 (board answer `acoustic-material-per-collider`) for step 4: a collider's acoustic
-material comes from a **per physics layer table, plus an optional node that overrides it for one collider**. Step 4 is
-not built yet.
+**Step 4, dynamic occlusion, done 2026-12-07** (board task 98; look `occlusion-look-1` waits for the user's ears). The
+design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the material model on 2026-12-06 (board answer
+`acoustic-material-per-collider`): a per physics layer table, plus an optional node that overrides it for one collider.
 
-Next: step 4, dynamic occlusion (the C++ tracer and the gain and low-pass on both sides). Follow-ups: Box3D rays cost
-1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists; a SOFA import for a project's own HRIR
+- **API.** `AudioServer.occlusion_enabled`, `occlusion_quality` (`OCCLUSION_QUALITY_LOW/MEDIUM/HIGH`),
+  `is_occlusion_supported()`, `is_occlusion_active()`, `occlusion_default_material`,
+  `set_occlusion_layer_material(layer_number, material)` / `get_occlusion_layer_material(layer_number)`,
+  `get_occlusion_stats()` (sources, rays and microseconds of the last update); project settings
+  `audio/general/3d_occlusion` (default off), `audio/general/3d_occlusion_quality` (Medium),
+  `audio/acoustics/default_material`, `audio/acoustics/layer_materials/layer_1` to `layer_32` (paths to
+  `AcousticMaterial` resources), `audio/acoustics/collision_mask` (default every layer); `AcousticMaterial`
+  (`transmission`, `cutoff_frequency`), `AcousticSurface3D` (`material`, a child of a `CollisionObject3D`),
+  `AudioStreamPlayer3D.use_occlusion` (default on, an opt-out per node), `get_occlusion_gain()`,
+  `get_occlusion_cutoff_frequency()`. All documented in `doc/classes`.
+- **Code.** `servers/audio/audio_occlusion.{h,cpp}` (rounding, ray combining, smoothing, `AudioOcclusionFilter`),
+  `servers/audio/acoustic_material.{h,cpp}`, `scene/3d/audio_occlusion_tracer.{h,cpp}`,
+  `scene/3d/acoustic_surface_3d.{h,cpp}`, the hooks in `AudioServer` and `AudioStreamPlayer3D`, and on the web
+  `AudioDriverWeb::set_sample_playback_occlusion()` and `setOcclusion()` in `library_godot_audio.js`. Not a module (the
+  design proposed `modules/acoustics`): the tracer talks to the player nodes both ways, so it sits beside them.
+- **Evidence.** `[AudioOcclusion]` unit tests (8 cases; `--test --test-case="*AudioOcclusion*"`). A scratch project
+  with a wall, two walls, a half-covered source, a closed trimesh, the layer table, `AcousticSurface3D`, the mask, a
+  listener inside a volume and 33 sources, run under Box3D, Jolt and GodotPhysics3D: every check passes on all three
+  (two walls of 0.3 give 0.094, a closed trimesh counts once, the layer glass 0.8 and 6000 Hz and the vault 0.05 and
+  300 Hz come out as set to within a quantisation step). The web driver against the native filter,
+  `webgpu_tests/web_audio/run_tests.mjs --filter occlusion` (5 cases): 7e-5 over a run whose targets change every few
+  blocks, 3e-8 where it had settled, a pure gain change identical to the formula, and controls that fail (cutoff x1.3
+  0.155, gain x0.8 0.084, no occlusion 0.786). The fixture's `_occlusion()` (wall, quality levels, layer table,
+  override node, opt-out, wall removed, switched off) passes natively and in a web export (`run_e2e.mjs --only nothreads`, release template of this tree, headed Chrome on Xvfb): the gain and cutoff the tracer measured are the same numbers on both (0.3 and 1512 Hz for the default wall, 0.8 for the layer glass), and the export made 33 low-pass nodes, so the Sample driver really used them. The threaded export was not built or run.
+- **Cost** (the dev build, -O0, on a machine at load 20 or more, so upper bounds; `AudioServer.get_occlusion_stats()`
+  over 120 physics frames, 33 sources behind one wall): Box3D Low 8 rays, 58 us a frame; Medium 83 rays, 84 us; High 297
+  rays, 152 us. Jolt 133, 654 and 969 us (spikes to 5 ms are the pool waking on a busy machine); GodotPhysics3D
+  (main thread only) 99, 290 and 767 us. The filter itself: 12.7 us a block settled, 27 us a block while its cutoff
+  moves every block (dev build; 0.12% and 0.25% of a core a voice). In the web export (nothreads release template, so everything on the main thread): 42, 68 and 145 us a frame for the same 33 sources (8, 83 and 297 rays, about 0.5 us a ray), so occlusion at High for 33 sources is under a hundredth of a 60 fps frame; the native e2e run of the same fixture gave 52, 143 and 209 us in the dev build. The web filter's cost is on the audio thread, not measured.
+- **Choices worth knowing.** The tracer runs on `SceneTree.physics_frame`, which is between the step and the nodes'
+  physics processing; each ray goes through up to 3, 4 or 6 colliders (by quality) and a hit that leaves a collider the
+  ray just entered is free, so a closed volume counts once; the nearest body above the source and above the listener
+  are left out and rays ignore a start inside a shape, so a camera in a capsule hears the world; the filter's
+  parameters settle with a time constant of a quarter of a mix block per sample on both sides, which is what
+  `setTargetAtTime()` does, so a transition matches as well as a steady state does.
+- **Not done.** No diffraction (a source behind a corner is as muffled as one behind a wall, except through the
+  jitter rays); no per-frequency-band absorption (one cutoff, not a curve); no occlusion of the `AudioStreamPlayer2D`;
+  Firefox and Safari not run (the filter's Q is chosen so the spec formula and Chrome's agree, but only Chrome ran).
+
+Next: step 5, path-traced reverb. Follow-ups: Box3D rays cost
+1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists (the first numbers above are the C++
+tracer's, and show no cliff at 8 threads on Box3D, where GDScript's calls were the contention); a SOFA import for a project's own HRIR
 set (`AudioHRTFSet::create_from_grid()` is the hook; the web side takes whatever table C++ gives it); HRTF for the
 reverb send and for surround speakers is not done; a threaded export has not been run through `run_e2e.mjs`.
+
+**Occlusion traps (2.69-g to 2.69-i; the coordinator renumbers):**
+
+- **2.69-g. `BiquadFilterNode` changes its coefficients every sample while a parameter automates, so a native copy must
+  too.** The first native filter recomputed them every 16 frames and differed from Chrome by 3% of every transition
+  (the steady state matched to 1e-8, which hid it). A parameter-by-parameter experiment (gain alone matched the formula
+  exactly; then the cutoff against a double precision biquad with coefficients per sample, per 8, 16, 32, 64 and 128
+  frames, at the start, middle and end of each step) found the per-sample one at 1.6e-7 and every coarser one worse.
+- **2.69-h. A lowpass `BiquadFilterNode`'s Q is in dB and the browsers do not all read it alike.** In Chrome (checked
+  with `getFrequencyResponse()`) Q = 0 gives a 1.0 gain at the cutoff, so a Butterworth needs -3.0103 dB, which is also
+  what the spec's formula asks for. Do not try Q = 0 as a Butterworth.
+- **2.69-i. A ray that goes through several colliders must not exclude the ones it has hit.** Excluding a hit
+  collider's RID is the obvious way to find the next one, and it counts a level modelled as one trimesh as one wall
+  however many the ray crosses. Move the origin past the hit instead, and treat a hit on the back of the collider the
+  ray just entered (`normal . direction > 0`, same RID) as the way out, which costs nothing.
 
 **HRTF traps (2.69-a to 2.69-e; the coordinator renumbers):**
 
@@ -3198,41 +3253,125 @@ says only that DLSS costs about what native TAA does there. A runtime mix of mod
 every 20 frames, and a camera cut with `reset_temporal_history()`, run clean. A `dlss=no` build (dev_mode, werror) and a
 `dlss=yes webgpu=yes` build (dev_mode, werror) both compile; the former reports `is_dlss_supported() == false` and falls back.
 
-**Still open on Super Resolution.** A true exposure texture (the tonemapper's multiplier, auto exposure included) for
-presets J/K; HDR output (the display path is untouched); XR (a viewport with more than one view falls back to FSR 2, so nothing is lost, but there is no stereo DLSS); Windows (`dlss_sdk_path` and the
-Windows libs are not wired, Linux x86_64 only); `NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_*` choice (default presets
-now); an export plugin that ships `libnvidia-ngx-dlss.so` with a game (today: copy it by hand).
+**Super Resolution follow-ups (2026-12-06).** The exposure texture: a context made without auto exposure (the camera does
+not use it) gets the environment's exposure as a 1x1 float texture each frame (`EvalParams::exposure`, written by the
+CPU, four bytes); a camera with auto exposure keeps NGX's own estimate, because the luminance is metered after the
+upscale, from its output, and turning that into a multiplier needs a GPU pass the engine does not have there.
+`GODOT_DLSS_AUTO_EXPOSURE=1` forces the estimate, for comparing. Scratch scene, 1280x720, Quality, 60 frames against the
+2x supersampled reference: static camera exposure texture 35.36 dB / auto 35.28 dB / FSR 2 33.01 dB / DLAA 38.53 dB;
+150 m/s 28.56 / 28.63 / 28.07 dB. So the texture is neutral to a hair better, and **the softness the first worker
+measured (27.3 dB static, 24.7 at 150 m/s, worse than FSR 2) was the `dev` library's on-screen indicator in the frame, not
+the model**: with the `rel` libraries DLSS Quality beats FSR 2 at every speed tried, and DLAA is 3 dB above Quality. The
+texture mip bias was swept with the viewport's own `texture_mipmap_bias` on top of NVIDIA's rule: -1 / -0.5 / +0.5 / +1
+give 28.48 / 28.52 / 28.54 / 28.41 dB at speed, all within noise of the default, so the bias stays as it is. There is no
+sharpening to tune: the SDK dropped it (`NVSDK_NGX_DLSS_Feature_Flags_DoSharpening` is deprecated). Preset hints are not
+set (K is the default for DLAA, Balanced and Quality). Still open: HDR output, XR (falls back to FSR 2), Windows
+(`dlss_sdk_path` and its libs are not wired, Linux x86_64 only), auto exposure from the engine's own value.
 
-**Ray Reconstruction: design, not built (waits for task 107's branch).** NGX offers it here
-(`SuperSamplingDenoising.Available = 1`; the driver ships `libnvidia-ngx-builtin-dlssd.so`; the SDK's
-`libnvidia-ngx-dlssd.so` is fetched by `install_dlss.py --with-rr`). RR replaces the SR evaluation in the same slot
-(same render sizes, no dynamic resolution) and wants, at render resolution: the noisy ray-traced colour, diffuse albedo,
-specular albedo, normals (+ roughness, packed in alpha or separate), motion vectors, depth, and specular motion
-vectors (or specular hit distance plus two matrices). Godot's Forward+ has none of the guide buffers today: they would
-come from extra attachments of the colour pass (albedo and specular albedo from the material, normal+roughness already
-exists for SSR/SSAO in `PASS_MODE_DEPTH_NORMAL_ROUGHNESS`; the specular albedo is the split-sum environment BRDF term),
-sky pixels cleared to the guide's defaults (albedo 0.5, specular 0, normal 0, roughness 0). What RR denoises is whatever
-task 107 leaves noisy in the colour buffer: hybrid RT shadows/AO are separate buffers, so only a noisy RT reflection or
-GI term in the colour feeds RR; SR stays the right tool for the rest. Plumbing to add after that merge:
-`Viewport.dlss_ray_reconstruction` (bool, only with `dlss_quality` and the RT feature on), `DLSSVulkan::EvalParams`
-gaining the guide RIDs, a second NGX feature (`NVSDK_NGX_VULKAN_CreateFeature` with `NVSDK_NGX_Feature_RayReconstruction`,
-`nvsdk_ngx_helpers_dlssd_vk.h`), and a guide-buffer pass that exists only while it is on.
+**Shipping the libraries.** `DLSSExportPlugin` (`editor/export/dlss_export_plugin.*`, built only with `dlss=yes`)
+adds the `rel` libraries (`libnvidia-ngx-dlss.so.*`, and `libnvidia-ngx-dlssg.so.*` for Frame Generation) beside a Linux
+x86_64 export when the project uses DLSS (`rendering/scaling_3d/mode` is DLSS or frame generation is on; the export option
+`dlss/runtime_libraries` is Automatic, Always or Never). They come from `GODOT_DLSS_PATH/rel` or `dlss/rel` beside the
+editor (SCons copies them there; `build-linux.sh` installs them beside the app editor), else from the `dev` ones beside
+the editor, with a warning that those draw an indicator and a watermark. The export log says the template must be built
+with `dlss=yes`, and what NVIDIA asks: tell them before a commercial release (https://developer.nvidia.com/sw-notification)
+and carry their terms into your end user licence agreement. Not run end to end here (no export template was built).
 
-**Frame Generation: plan (feasible, not built).** Because the SDK does not pace, the work is in the presenting, not in
-NGX (feature create/evaluate are two helper calls, `NGX_VK_CREATE_DLSSG` / `NGX_VK_EVALUATE_DLSSG`, 2x only on this
-GPU). Needed, in order: (1) a second `DLSSVulkan` context for the `FrameGeneration` feature, created at the display
-size with the swapchain's native format; (2) the inputs: the final colour *with* the UI (backbuffer) as it would be
-presented, the hudless colour (the frame after post, before the 2D canvas), depth and motion vectors (the same
-resources SR used; the guide says to halve a motion-blur effect for 2x), camera matrices without jitter and the reset
-flag; (3) an interpolated-frame image plus a ring of "real frame" copies, so frame N-1 is still there when N is done;
-(4) a presenting change in the Vulkan driver: after a frame is rendered, present the previous real frame, then the
-interpolated one half a frame time later, then hold the new real one for the next round (one rendered frame of extra
-latency, which Reflex-style markers would hide; `VK_NV_low_latency2` is worth checking on this driver); (5) frame
-pacing from `VK_KHR_present_wait` / `present_id` or the timing the loop already has, because `vkQueuePresent` returns
-at queue time; (6) a game-facing switch `Viewport.dlss_frame_generation` plus `is_dlss_frame_generation_supported()`,
-and the frame-rate figures `Engine.get_frames_per_second()` and `OS` frame time have to say what they count. UI that
-is drawn at the display rate should go through `pUI`/`pHudless` when available. Effort: about 1-2 weeks, mostly (3)-(5);
-(4) touches `RenderingDevice::swap_buffers` and the swapchain code, so it is the part to do on its own branch.
+**Ray Reconstruction (built 2026-12-07, board task 106).** `NVSDK_NGX_Feature_RayReconstruction` takes the Super Resolution
+pass's place and the hardware ray tracing effects' own denoiser's (§2.71). Native Linux Vulkan, Forward+, `dlss=yes`,
+needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-rr`) beside the executable or in
+`GODOT_DLSS_PATH`.
+- **API.** `Viewport.dlss_ray_reconstruction` (bool, `set_dlss_ray_reconstruction()` / `is_dlss_ray_reconstruction_enabled()`),
+  `RenderingServer.viewport_set_dlss_ray_reconstruction()`, `RenderingServer.is_dlss_ray_reconstruction_supported()` (DLSS
+  supported, `SUPPORTS_RAY_QUERY`, the library found; the `dlss_ray_reconstruction` feature tag), project setting
+  `rendering/scaling_3d/dlss_ray_reconstruction`. It does something only with `SCALING_3D_MODE_DLSS`, one view, no VoxelGI and
+  at least one ray tracing quality on; otherwise the viewport renders as it does with it off (Super Resolution, our
+  denoiser). The editor's 3D view never asks for it. The export plugin ships the dlssd library only when the setting is on.
+- **What feeds it** (render size, `RenderForwardClustered`, `render_forward_clustered_raytracing.cpp`, `RaytracingEffects`):
+  - *Colour*: the lit, noisy, pre-tonemap image. Each ray tracing pass still traces into its `rt_noisy` texture, but
+    `RaytracingEffects::passthrough()` copies it to the texture the scene shader reads in place of `denoise()` (colour
+    signals get the same firefly clamp as before, so one stray bright ray does not become a detail the network keeps). Every
+    pixel is traced every frame: the interleaved quality levels (a quarter of the pixels per frame, history carries the
+    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5).
+  - *Depth, motion vectors, jitter*: the ones Super Resolution already used. Jitter phases are at least 32 with it on (guide 3.6).
+  - *Normals and roughness*: `rt_guides.glsl` turns the depth pass's best-fit view space normals into world space normals
+    with the roughness in alpha (`NVSDK_NGX_DLSS_Roughness_Mode_Packed`), sky 0.
+  - *Diffuse albedo and specular albedo*: written by the depth pass itself. `MODE_RENDER_RR_GUIDE`
+    (`scene_forward_clustered.glsl`) adds two attachments beside normal and roughness: albedo times one minus metallic, and
+    the split sum environment term (Karis's analytic fit, with the same f0 as the scene shader). Cleared to 0.5 and 0 for the sky.
+    It is the new shader version `SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE` in its own group,
+    `SHADER_GROUP_RAYTRACING_GUIDES`, with `GROUP_BAKE_REQUIRES_RAY_QUERY`: only enabled when a viewport uses it, never baked
+    for WebGPU, and in no precompile table. `SHADER_VERSION_COLOR_PASS` moved from 9 to 10 to make room.
+  - *Specular hit distance* plus the world to view and view to clip matrices: `rt_reflections.glsl` (variant
+    `WRITE_HIT_DISTANCE`) writes how far each reflection ray went, 65504 for a miss, and the buffer is cleared to 65504
+    when reflections are off (probe and sky reflections are at infinity). NGX works the reflection's motion out from it. The
+    matrices are row-major as in the frame generation inputs; `GODOT_RR_NO_HIT_DISTANCE=1` leaves the guide out to compare.
+- **Frame cost** (RTX 4080 SUPER, scratch scene, 2560x1440 output, DLSS Quality, all four effects at medium; min GPU ms over
+  frames 30 to 300, three interleaved rounds, the card shared so only minimums mean anything): raster plus Super Resolution
+  1.38, ray tracing plus Super Resolution plus our denoiser 3.12, ray tracing plus Ray Reconstruction 3.14, ray tracing at
+  native resolution with our denoiser 5.10. So Ray Reconstruction's network costs about what our filter and the
+  interleaving saved did, and it is cheaper than tracing at native resolution. The racing game's frame times were too
+  noisy to quote while other workers used the GPU (25 to 90 ms for the same raster frame).
+- **Looks.** Stills and a video of ours against Ray Reconstruction, scratch scene and racing game (board look hand-offs
+  `rr-look-1` and onward). Reflections hold their detail and sharpness in motion where our filter smears them, and the
+  speckles are gone; the hit distance guide made no difference I could see in the orbit video, so the matrix convention
+  (view and clip, depth correction as the frame generation inputs) is passed on trust and not proven.
+- **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
+  motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
+  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default; no XR; Ray Reconstruction with VoxelGI
+  falls back to Super Resolution; the reflection and global illumination rays read last frame's colour, which is the
+  noisy lit image here (a short feedback loop the network copes with, not measured against a clean one).
+
+**Frame Generation 2x (built 2026-12-06).** The engine renders a frame, NGX invents the one before it, and the Vulkan
+driver presents the invented frame at once and the real one half a real frame later. The SDK does not pace, so the work
+is in the presenting.
+- **API.** `Viewport.dlss_frame_generation` (`Viewport.DLSSFrameGeneration`: `DLSS_FRAME_GENERATION_DISABLED`, `_2X`;
+  project setting `rendering/scaling_3d/dlss_frame_generation`), `RenderingServer.viewport_set_dlss_frame_generation()`,
+  `RenderingServer.is_dlss_frame_generation_supported()`, `RenderingServer.get_dlss_frame_generation_statistics()`
+  (`presented_fps`, `real_fps`, `latency_ms`; empty when it is off). It takes effect on a viewport that is shown on a
+  window and renders with DLSS (DLAA for native resolution): the dense motion vectors the interpolation follows come from
+  the DLSS path. Unsupported or unable (window size differs from the viewport's, HDR or 10-bit output): nothing happens,
+  one warning. `Engine.get_frames_per_second()` and `_process` keep counting real frames.
+- **Where the code is.** `RendererRD::DLSSFrameGeneration` (`servers/rendering/renderer_rd/effects/dlss_frame_generation.*`)
+  holds the per-viewport textures (two finished-frame copies in a ring, a hudless copy, the interpolated frame) and the
+  NGX context; `RenderForwardClustered` hands it depth, dense motion vectors and both cameras after the DLSS upscale and
+  asks for the hudless copy once the post stack is done; `RendererViewport::_draw_viewport` draws the canvas a second time
+  into its own transparent render target (premultiplied colour and opacity, NGX's `pUI`) and calls `finish_viewport()`
+  when 3D and 2D are done. `RenderingDevice::screen_set_generated_frame()` passes the interpolated texture to the swap
+  chain (`RDD::swap_chain_set_generated_frame()`, a no-op on every driver but Vulkan). `DLSSVulkan::FGContext` and
+  `DLSSVulkan::FramePresenter` (`drivers/vulkan/dlss_vulkan.*`) are the NGX feature and the presenter.
+- **Presenting.** In `command_queue_execute_and_present()`, after the frame's commands are submitted: acquire a second
+  swap chain image, blit the interpolated texture into it in a small command buffer of the presenter's own, present it;
+  the real image's present is handed to the presenter's thread, which waits for the GPU to finish the copy, then until
+  half the smoothed real frame interval has passed, then presents it. The main thread never sleeps, so a CPU-bound game
+  still gains. A swap chain with frame generation on is made with two extra images; the image count is recreated when
+  the setting changes. A frame without a valid interpolated partner (first frame, NGX failure, a window resize) flushes
+  the presenter and presents as usual.
+- **Interface.** `hudless` (the 3D image after post, before any 2D) and `ui` go to NGX with the feature created for user
+  interface recomposition, so the HUD is drawn once per real frame and not smeared by the interpolation. A canvas item
+  that reads `SCREEN_TEXTURE` sees an empty target in the second pass.
+- **Cameras.** Row-major NGX layout is Godot's column-major `Projection::columns` copied as they are; the depth
+  correction is the one FSR 2 uses; matrices are without jitter and the jitter goes in on its own. `reset` comes from the
+  same place as DLSS's (first frame, `reset_temporal_history()`, a camera switch, a gap of frames), so a cut does not
+  blend. NGX's `mvecScale` is the render size in pixels (the guide's pixel units, not the header comment's normalised
+  ones): the interpolated frames follow the motion, which a wrong scale would not.
+- **Not done.** Multi frame generation (the 4080 SUPER has 2x only), HDR, a window whose size is not the viewport's, a
+  motion blur halved for generated frames (the guide asks it; set the camera's blur lower yourself), Reflex or
+  `VK_NV_low_latency2` to claw the extra half frame back, `present_wait` pacing (the pacing is from the GPU finishing
+  the copy), VRR-aware pacing.
+
+**How it was measured.** Xvfb cannot present a Vulkan swap chain (no DRI3), so the work runs in a private headless GNOME
+Shell (`dlss-fg/wl.sh` in the scratchpad: `gnome-shell --headless --wayland --virtual-monitor 1920x1080` on its own
+socket and dbus session, Godot `--display-driver wayland`); the user's desktop is never touched. That compositor offers
+FIFO only (`--disable-vsync` falls back to V-Sync enabled), is not locked to a refresh rate, and has no real display
+behind it, so frame pacing against a vblank is NOT verified; what is measured is real vs presented frame counts, the GPU
+completing each copy, and the engine frame start to the real frame's present call (`GODOT_DLSS_FG_LOG`, below).
+Debug switches (all environment variables, none of them needed in use): `GODOT_DLSS_FG_LOG=<file>` writes one line per
+frame (`fg|plain frame_start_us gpu_done_us presented_us`), frame generation off included; `GODOT_DLSS_FG_PASSTHROUGH=1`
+runs everything but the extra present (the cost of the NGX work alone); `GODOT_DLSS_FG_DUMP=<dir>` with
+`GODOT_DLSS_FG_DUMP_RANGE=a-b,c-d` writes the real and the generated frames as PNGs; `GODOT_VULKAN_HEADLESS_SURFACE=1`
+presents to `VK_EXT_headless_surface` (X11 build only; it crashed inside the NVIDIA driver at
+`vkGetPhysicalDeviceSurfaceSupportKHR`, so it is useless here; the Wayland route works).
 ### 2.71 Hardware ray tracing on native Vulkan: shadows, ambient occlusion, reflections, global illumination `IN PROGRESS` *(request from the racing game, approved by the user; board task 107)*
 
 Native Vulkan, Forward+, `VK_KHR_ray_query` (the RTX 4080 SUPER here). Nothing here runs on the web: the web build compiles
@@ -3361,7 +3500,24 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 1 DONE 2026-12-06` *(user request, lowest priority of three; work task 108)*
+**Frame Generation results (2026-12-06, RTX 4080 SUPER, driver 620.73; the GPU was at 100% from other workers the whole
+time, so every figure is the best of three runs and the spread is large).**
+- Presented frames are 2.0 times the real ones, every second. Racing game, 1280x720, DLSS Quality, best of 3: off 51 fps
+  (engine frame start to the GPU finishing it, lowest run 14.5 ms); on 43 real / 86 presented fps (frame start to the real
+  frame's present, lowest run 30.9 ms). Light scratch scene, same settings, best of 3: off 329 fps, on 268 real / 611
+  presented (the NGX work alone, `GODOT_DLSS_FG_PASSTHROUGH=1`: 352 fps, so the evaluate, copies and the second 2D pass
+  are cheap there; the rest is the presenter and the compositor), latency median off 2.4 ms, on 5.5 ms at the best run.
+  The extra latency is the half real frame the real image waits, plus a little; it is not hidden by Reflex.
+- Image: the scratch scene is deterministic, so a run at 120 fps is the truth for a run at 60 fps with the generated
+  frames. Against it the generated frame is 23.4 dB, the previous real frame 20.9, the next 20.9 and a 50/50 blend 22.7:
+  NGX beats copying and blending. In the racing game the generated frames at the start straight and in the corkscrew are
+  the in-between pictures; the HUD stays sharp (user answered the look hand-off `dlss-fg-look-1`: looks good). A lap
+  timer digit that changes between two frames doubles up in the generated one.
+- A runtime mix (modes, quality levels, window sizes every 20 frames) with frame generation on, and switching it off and
+  on every second with a camera reset in between, ran with no error. V-Sync off could not be tried (the private
+  compositor only offers FIFO).
+
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 2 DONE 2026-12-07` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -3419,11 +3575,34 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   **Generate > Virtual Geometry** (per mesh, default off), two `Viewport.DebugDraw` values
   (`DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS`, `_LEVELS`, also in the editor's 3D viewport Display menu), project settings
   `rendering/virtual_geometry/enabled`, `error_threshold`, `max_clusters_per_instance`.
-- **Shadows, skinned meshes, transparency (phase 1).** Anything not in the camera's opaque list draws the normal full
-  mesh: shadow maps, transparent and alpha-blended surfaces, skinned or blend-shaped meshes (not built), multimesh and
-  particles. A VG surface therefore costs its full triangle count in shadow maps until phase 2 (the same cull pass, run
-  once per shadow view with the light's matrices and no HZB). Motion vectors for TAA/FSR 2 work as the element is an
-  ordinary one (previous transform is in the instance data).
+- **What draws through the cull, and what does not.** The camera's opaque list, the **motion list** (the moving surfaces
+  FSR 2 and DLSS draw in a pass of their own, with motion vectors from the element's previous transform as for any
+  element), **reflection probes**, and since phase 2 the **shadow maps** of directional lights (every cascade), omni
+  lights in cube mode (every face) and spot lights. Transparent and alpha-blended surfaces, skinned or blend-shaped
+  meshes (not built), multimesh, particles, XR (multiview) and shadow maps made with dual paraboloid projection (omni
+  lights in that mode, area lights) draw the normal full mesh.
+- **Shadows (phase 2).** Each shadow view is one more entry in the array of views the cull reads (`views[]`, a storage
+  buffer; each cull instance names its view), so every shadow view of a batch (`_render_shadow_begin()` to
+  `_render_shadow_end()`: the sun's cascades and the spot lights together, one omni cube light on its own) goes through a
+  single `VirtualGeometryRD::cull()` in `_render_shadow_process()`, before the passes draw. Frustum planes and camera are
+  the light's (a directional light's near plane is dropped: casters between it and the map still shade what is in it);
+  the pixel scale is the shadow map's, so the LOD cut follows the **shadow map's texels** (`Viewport.virtual_geometry_shadow_error_threshold`,
+  default 1 texel; project setting `rendering/virtual_geometry/shadow_error_threshold`), not what the camera sees. No
+  depth pyramid. The shadow pass draws the surface's full vertex buffers (the shadow variant's positions-only buffer has
+  other indices), as the depth pass already did. The camera, shadow and motion culls keep their own buffers
+  (`VirtualGeometryRD::Context`), because the shadow passes draw between the camera's cull and the camera's draws. A shadow
+  view gives an instance a region sized from its size on the map (the many small ones cost little), capped by
+  `rendering/virtual_geometry/max_clusters_per_shadow_view` (default 2048); clusters that do not fit are counted by the
+  cull and warned about once, so a hole is not silent.
+- **Fewer clusters tested.** The clusters of a level sit together in the array, so for an instance in a view the cull can
+  tell from each level's smallest own error and largest parent error which levels could hold a drawn cluster, and tests
+  only that run of levels (`_cluster_range()`); the region of commands is never bigger than the run. In the 20 x 20 field
+  with the sun's shadows the shadow cull tests 4.6 M of 7.8 M clusters. A workgroup adds to the instance's count and to
+  the statistics once, through shared counters, not once per cluster.
+- **The rendering info says what the GPU drew.** The cull counts clusters and triangles into a small buffer, read back
+  asynchronously (`RD::buffer_get_data_async`), and `RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME` (visible and shadow) takes
+  the GPU's figure, as of a few frames ago, in place of what the CPU counted for the same elements. Keyed by the viewport's
+  render info. A surface that draws at a coarser mesh LOD is left as the CPU counted it.
 - **Debug views.** Cluster colour and LOD-level colour, through a small dedicated pipeline: in the debug modes the
   opaque passes skip VG elements, the cull writes each cluster's index as the draw's `firstInstance`, and one extra
   draw list on the colour-only framebuffer (the pattern the VoxelGI debug view uses) draws them flat-shaded.
@@ -3433,7 +3612,7 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   from a Vulkan editor does not bake them; they are not in `wgsl_precompile.py`'s list either. A mesh carrying VG data
   loaded on the web draws normally (the data just rides along in the surface; leave the import option off for web-only
   projects).
-- **Later phases (written down, not built).** Phase 2: shadow culling; cluster BVH so culling is O(visible). Phase 3:
+- **Later phases (written down, not built).** Cluster BVH so culling is O(visible) (see the limits below). Phase 3:
   streaming: pages of clusters (a group and its parents together) loaded on demand by a feedback buffer of requested
   pages, with the coarsest levels resident, so a mesh needs only its screen-visible detail in VRAM; the index data
   moves to 8-bit meshlet-local triangles plus a vertex table, which also shrinks the blob about 3x. Phase 4: a compute
@@ -3471,24 +3650,53 @@ virtual geometry at 1 pixel against the normal path differs by about 2 to 4% RMS
 rocks, no silhouette change; at 24 pixels (very coarse) there are no cracks between clusters of different detail.
 The look hand-off `vg-look-1` has stills and clips of each variant.
 
-Known limits of phase 1 (each is a deliberate cut, listed so the next phase starts from them):
-- **Shadow maps draw the full mesh.** With shadows on, a VG mesh costs what it does today in the shadow passes (the 15.4
-  ms above is mostly that). Phase 2: run the same cull once per shadow view (the light's matrices, the shadow map's texels
-  as the pixel size, no pyramid).
-- Transparent, alpha-blended, skinned and blend-shaped surfaces, MultiMesh, particles, the motion-vector list (TAA/FSR 2
-  scenes put moving surfaces there), XR and reflection probes draw the full mesh.
-- The cull tests every cluster of the DAG for every instance (no BVH): fine to a few thousand clusters times a few hundred
-  instances, wasteful beyond. The draw's buffer region is a fixed `max_clusters_per_instance` (default 4096) per
-  instance, so a huge mesh seen very closely at a tiny threshold can lose clusters (holes): raise the setting.
+**Status 2026-12-07 (phase 2, same machine).** Built: the shadow cull above, the motion list and reflection probes
+through the cull, the level run, the GPU triangle count in the rendering info, the builder on `LocalVector` (its output
+is byte for byte the same: the md5 of the saved resource matches before and after on a 16,000 and a 361,000 triangle
+mesh). The scratch project is `webgpu_tests/virtual_geometry` (`light=omni|spot`, `animate=1`, `closeup=1`, `fsr2=1`,
+`spin=1`, `probe=1`, `thrs=<texels>`); best of three, GPU ms of the viewport's measured render time, 1280x720, one
+directional light:
+
+| Scene | Triangles reported, normal path | Triangles reported, VG | GPU ms, normal | GPU ms, VG |
+|---|---|---|---|---|
+| 20 x 20 rocks, sun shadows on (380 in view) | 428 M | 12.2 M (3.6 M visible + 8.6 M shadow) | 26.3 | 4.3 |
+| the same, shadow error 3 texels | 428 M | 6.6 M | 26.3 | 2.2 |
+| 20 x 20, no shadows | 137 M | 3.6 M | 12.6 | 2.0 |
+| 10 x 10, omni light shadow (cube) | 92 M | 3.1 M | 8.5 | 0.9 |
+| 10 x 10, spot light shadow | 72 M | 3.0 M | 7.0 | 2.1 |
+
+The "20 x 20, shadows on" row of phase 1 read 26.3 ms normal and 15.4 ms VG, mostly the full mesh in every cascade; it is
+now 4.3. The GPU was shared, so the no-shadow normal figure moves between runs (16.6 in phase 1, 12.6 now): compare
+within a table, not across. Picture checks (RMSE against the normal path, 6% allowed): sun 3.1%, omni 3.2%, spot 3.4%,
+FSR 2 with spinning rocks (the motion pass) 2.6%, a reflection probe 2.7%; the close-up stills show no wobble or acne that I could see at the default threshold. The look hand-off `vg-shadow-look-1` has stills of each and clips of the camera sweeping.
+Of the 4.3 ms, the shadow cull itself is about 1 ms (GPU stamps "Virtual Geometry Shadow Cull" in `--gpu-profile`; it is
+not the thread count that costs, so the level run saved little time, only room), which is the argument for the BVH below.
+
+Known limits (each a deliberate cut, listed so the next phase starts from them):
+- Transparent, alpha-blended, skinned and blend-shaped surfaces, MultiMesh, particles, XR, and shadow maps made with dual
+  paraboloid projection (omni lights in that mode, area lights) draw the full mesh.
+- **No cluster BVH yet.** An instance still tests every cluster of its level run (the cull is O(clusters of the DAG), not
+  O(visible)); a level's smallest and largest error span too much geometry for the run to be tight (about 60% of all clusters
+  are tested in the field above). A BVH over the DAG (nodes carrying the smallest self error and largest parent error of
+  what is below, a traversal that stops at a node the view or the error test rejects) is the next step, and is a format
+  change (rebuild existing data). Worth doing when a mesh passes some tens of thousands of clusters, or shadow views multiply.
+- Shadow detail follows the shadow map, so a shadow can sit up to the threshold in texels off the surface it shades;
+  at 1 texel the usual shadow bias covers it, a coarse value can show as self-shadowing (see the property's description).
+- The draw's buffer region has a fixed ceiling: `max_clusters_per_instance` (default 4096) for the camera and the motion list,
+  `max_clusters_per_shadow_view` (default 2048) for a shadow view. A mesh close up at a tiny threshold can want more:
+  clusters past the room are not drawn and a warning says so once.
+- The rendering info's GPU count lags a few frames and leaves a surface at a coarser mesh LOD as the CPU counted it.
 - The index data is 32-bit global indices for every level (about 2x the source indices, 20 bytes a draw command): phase 3
   compresses it. No streaming yet: the whole DAG is resident.
 - Occlusion is against last frame's depth, no second pass to repair what it culled wrongly, so disocclusion can lag a
   frame. No cone (backface cluster) culling yet; the cluster cones are not stored.
 - Precision: single-precision scenes only (`precision=double` is not handled), and LOD error ignores vertex shader
   displacement (wind, displacement maps) and non-uniform scale beyond its largest axis.
-Tested by `webgpu_tests/virtual_geometry/run.sh` (the importer path, then three renders of the rock field: normal, virtual
-geometry, virtual geometry with the occlusion test off; all pass on the 4080 under Xvfb) and by a `dev_mode=yes` native
-editor build (`warnings=extra werror=yes`, clean) on 2026-12-06.
+Tested by `webgpu_tests/virtual_geometry/run.sh` (the importer path; the rock field drawn normal, virtual geometry, and
+virtual geometry without the occlusion test; the same with the sun, an omni light and a spot light casting shadows,
+checking that the shadow cull drew something, the picture and that the reported triangles are the GPU's; FSR 2 with
+spinning rocks; a reflection probe; all pass on the 4080 under Xvfb) and by a `dev_mode=yes` native editor build
+(`warnings=extra werror=yes`).
 
 - The bake-key and web templates were not rebuilt for this change (the shader baker only gained the one requirement
   bit); run `webgpu_tests/bake_key/run.sh` and a web template build before merging to `webgpu-4.8`.
@@ -3513,6 +3721,20 @@ editor build (`warnings=extra werror=yes`, clean) on 2026-12-06.
   at `nvidia-smi` first. Frame time on the hidden Xvfb display is about 20 ms whatever the scene.
 - **Trap 2.72-e: `has_environment()` counts an empty variable.** `GODOT_VG_NO_HZB=` with nothing after the `=` still turns
   the pyramid off, so an A/B loop over `1 ""` ran two identical arms.
+- **Trap 2.72-f: a positional light draws its shadow map again only when something changed.** A static scene with an
+  omni or spot light renders that shadow in the first frames and never again, so a measurement (or the primitives count)
+  sees no shadow cost at all and looks as if the shadow cull did nothing. The sun re-renders every frame. Nudge the light
+  or a caster each frame (`animate=1` in the scratch project) before timing a positional shadow.
+- **Trap 2.72-g: a script that fails to parse leaves the engine running an empty scene for ever.** `var x := args.get(...)`
+  on an untyped dictionary is a parse error ("cannot infer the type"); run.sh then waited 18 minutes on a run that was
+  never going to quit. Type the variable (`var shadows: bool = ...`), and read the first lines of a hung run's log.
+- **Trap 2.72-h: a moving surface is in two render lists and was counted twice.** With FSR 2 or DLSS a surface that moved
+  is in the opaque list (depth pre-pass) and the motion list (colour), so the cull of both lists chose its clusters; the
+  rendering info had counted it once. Correcting the count for both lists subtracted its normal triangles twice and
+  clamped the frame at 0. Only the opaque list's cull corrects the count.
+- **Trap 2.72-i: GPU stamps (`--gpu-profile`) are the way to cost one pass.** A timer on the viewport includes everything.
+  `RENDER_TIMESTAMP("...")` around a pass, with `godot --gpu-profile`, shows its time; skipping only the dispatch (a
+  temporary environment variable) showed the shadow cull's 1 ms is the dispatch, not the buffer updates around it.
 
 
 ### 2.73 AAA gap list for native Vulkan Forward+ `OPEN` *(agreed with the user 2026-12-06; board tasks 109-122, tag `aaa`)*
@@ -4458,6 +4680,32 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.71-d: run the game from a copy.** A run writes `.godot/` into the project, and the first run of a copy imports
   every asset (minutes: do `--headless --import` first, or a capture run times out). The racing game's scripts are braced
   GDScript (`.gdb`), so an edit to its capture harness uses braces.
+- **Trap 2.70-g: Xvfb cannot present a Vulkan swap chain** (`vulkan: No DRI3 support detected - required for
+  presentation`), so nothing that depends on presenting (frame generation, pacing) can be tested on the hidden display
+  the other tiers use; `VK_EXT_headless_surface` crashes inside the NVIDIA driver. A private headless GNOME Shell does
+  work: `dbus-run-session -- gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --wayland-display
+  wayland-fg` with its own `XDG_RUNTIME_DIR`, then Godot with `--display-driver wayland` and the same environment. It
+  offers FIFO only.
+- **Trap 2.70-h: the `dev` dlssg library stamps "DLSSG SDK - DO NOT DISTRIBUTE" on every generated frame, and the `dev`
+  dlss one draws its indicator into the upscaled frame.** Both wrecked a quality comparison (a 23.8 dB "difference" that
+  was one white banner; DLSS 3 to 8 dB below FSR 2 that was the overlay). Measure with `GODOT_DLSS_PATH` on the `rel` folder.
+- **Trap 2.70-i: a dumped real frame has alpha around 0.15** (the render target's alpha is not 1 under the 3D). Viewers that
+  composite on a background show black or white; drop the alpha (`convert -alpha off`) before judging a still. The screen
+  ignores it, and NGX read the colour fine.
+- **Trap 2.70-j: `pgrep -f`/`pkill -f` with the pattern inside a `bash -c` wait loop matches the loop itself** and never
+  ends; wait on a log line instead.
+
+- **Trap 2.70-k: `nvsdk_ngx_helpers_dlssd_vk.h` must come after `nvsdk_ngx_helpers_vk.h`.** It uses that header's
+  `NVSDK_NGX_VK_GBuffer` and `NVSDK_NGX_ENSURE_VK_IMAGEVIEW` without including it, so an alphabetical include order gives a
+  screen of errors that look like a wrong SDK version.
+- **Trap 2.70-l: a new depth pass variant touches the version numbering.** `SHADER_VERSION_COLOR_PASS` is the number of depth
+  versions, the ubershader copies start there, and the vertex input mask array is sized from it; adding one means
+  bumping it and adding the version to both ubershader loop bodies. Missing the second shifts every colour pass by one and
+  every pipeline compiles the wrong shader.
+- **Trap 2.70-m: `RENDER_TIMESTAMP()` and `draw_command_begin_label()` take string literals only.** A ternary of two
+  literals, or a `String`, fails with "cannot convert to Span<char>"; use an `if`.
+- **Trap 2.70-n: Ray Reconstruction wants independent samples in every pixel of every frame.** So the "trace a quarter of the pixels, let the history fill the rest"
+  quality levels must be off with it. They are, in `render_forward_clustered_raytracing.cpp`.
 
 ## 4. Archive: completed work
 

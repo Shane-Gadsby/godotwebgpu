@@ -111,6 +111,12 @@ public:
 		SCALING_3D_MODE_MAX
 	};
 
+	enum DLSSFrameGeneration {
+		DLSS_FRAME_GENERATION_DISABLED,
+		DLSS_FRAME_GENERATION_2X,
+		DLSS_FRAME_GENERATION_MAX
+	};
+
 	enum DLSSQuality {
 		DLSS_QUALITY_DLAA,
 		DLSS_QUALITY_QUALITY,
@@ -387,12 +393,15 @@ private:
 	uint32_t scaling_3d_dynamic_mode_polls = 0;
 	float fsr_sharpness = 0.2f;
 	DLSSQuality dlss_quality = DLSS_QUALITY_QUALITY;
+	DLSSFrameGeneration dlss_frame_generation = DLSS_FRAME_GENERATION_DISABLED;
+	bool dlss_ray_reconstruction = false;
 	float texture_mipmap_bias = 0.0f;
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
 	bool use_debanding = false;
 	float mesh_lod_threshold = 1.0;
 	bool virtual_geometry_enabled = true;
 	float virtual_geometry_error_threshold = 1.0;
+	float virtual_geometry_shadow_error_threshold = 1.0;
 	bool use_occlusion_culling = false;
 
 	Ref<ViewportTexture> default_texture;
@@ -705,6 +714,10 @@ public:
 
 	void set_dlss_quality(DLSSQuality p_quality);
 	DLSSQuality get_dlss_quality() const;
+	void set_dlss_ray_reconstruction(bool p_enabled);
+	bool is_dlss_ray_reconstruction_enabled() const;
+	void set_dlss_frame_generation(DLSSFrameGeneration p_mode);
+	DLSSFrameGeneration get_dlss_frame_generation() const;
 	void reset_temporal_history();
 
 	void set_texture_mipmap_bias(float p_texture_mipmap_bias);
@@ -721,6 +734,8 @@ public:
 	bool is_virtual_geometry_enabled() const;
 	void set_virtual_geometry_error_threshold(float p_pixels);
 	float get_virtual_geometry_error_threshold() const;
+	void set_virtual_geometry_shadow_error_threshold(float p_texels);
+	float get_virtual_geometry_shadow_error_threshold() const;
 	float get_mesh_lod_threshold() const;
 
 	void set_use_occlusion_culling(bool p_us_occlusion_culling);
@@ -1063,6 +1078,7 @@ public:
 };
 VARIANT_ENUM_CAST(Viewport::Scaling3DMode);
 VARIANT_ENUM_CAST(Viewport::DLSSQuality);
+VARIANT_ENUM_CAST(Viewport::DLSSFrameGeneration);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicState);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicSource);
 VARIANT_ENUM_CAST(SubViewport::UpdateMode);

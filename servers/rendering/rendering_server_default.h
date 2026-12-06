@@ -812,6 +812,8 @@ public:
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const override { return RSG::viewport->viewport_get_scaling_3d_dynamic_source(p_viewport); }
 	FUNC2(viewport_set_fsr_sharpness, RID, float)
 	FUNC2(viewport_set_dlss_quality, RID, RSE::ViewportDLSSQuality)
+	FUNC2(viewport_set_dlss_ray_reconstruction, RID, bool)
+	FUNC2(viewport_set_dlss_frame_generation, RID, RSE::ViewportDLSSFrameGeneration)
 	FUNC1(viewport_reset_temporal_history, RID)
 	FUNC2(viewport_set_texture_mipmap_bias, RID, float)
 	FUNC2(viewport_set_anisotropic_filtering_level, RID, RSE::ViewportAnisotropicFiltering)
@@ -859,7 +861,7 @@ public:
 	FUNC1(viewport_set_occlusion_rays_per_thread, int)
 	FUNC1(viewport_set_occlusion_culling_build_quality, RSE::ViewportOcclusionCullingBuildQuality)
 	FUNC2(viewport_set_mesh_lod_threshold, RID, float)
-	FUNC3(viewport_set_virtual_geometry, RID, bool, float)
+	FUNC4(viewport_set_virtual_geometry, RID, bool, float, float)
 
 	FUNC3R(int, viewport_get_render_info, RID, RSE::ViewportRenderInfoType, RSE::ViewportRenderInfo)
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
@@ -1358,6 +1360,9 @@ public:
 
 	virtual bool is_low_end() const override;
 	virtual bool is_dlss_supported() const override;
+	virtual bool is_dlss_frame_generation_supported() const override;
+	virtual bool is_dlss_ray_reconstruction_supported() const override;
+	virtual Dictionary get_dlss_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;

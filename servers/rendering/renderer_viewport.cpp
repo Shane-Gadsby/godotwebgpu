@@ -43,6 +43,9 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_method.h"
 #include "servers/rendering/rendering_server_globals.h"
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+#include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
+#endif
 #include "servers/rendering/storage/texture_storage.h"
 
 #ifndef XR_DISABLED
@@ -313,6 +316,10 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				// Implementation has been copied from ffxFsr2GetJitterPhaseCount.
 				// Also used for MetalFX Temporal scaling.
 				jitter_phase_count = uint32_t(8.0f * std::pow(float(target_width) / render_width, 2.0f));
+				if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction) {
+					// NVIDIA's Ray Reconstruction guide (3.6): no reason to limit the jitter positions, at least 32 is recommended.
+					jitter_phase_count = MAX(jitter_phase_count, 32u);
+				}
 			} else if (use_taa) {
 				// Default jitter count for TAA.
 				jitter_phase_count = 16;
@@ -339,6 +346,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
 			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
 			rb_config.set_dlss_quality(p_viewport->dlss_quality);
+			rb_config.set_dlss_ray_reconstruction(scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction);
 			rb_config.set_texture_mipmap_bias(texture_mipmap_bias);
 			rb_config.set_anisotropic_filtering_level(p_viewport->anisotropic_filtering_level);
 			rb_config.set_use_taa(use_taa);
@@ -1124,6 +1132,32 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			scenario_draw_canvas_bg = false;
 		}
 
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		// DLSS Frame Generation wants the 2D on its own, as colour and opacity: drawn a second time, over nothing, into a
+		// render target of its own. The image the window shows is still the one drawn over the 3D.
+		const bool frame_generation_ui = !scenario_draw_canvas_bg && RendererRD::DLSSFrameGeneration::is_requested(p_viewport->render_target);
+		RID canvas_ui_target;
+		if (frame_generation_ui) {
+			if (p_viewport->dlss_frame_generation_ui_target.is_null()) {
+				p_viewport->dlss_frame_generation_ui_target = RSG::texture_storage->render_target_create();
+				RSG::texture_storage->render_target_set_transparent(p_viewport->dlss_frame_generation_ui_target, true);
+			}
+			canvas_ui_target = p_viewport->dlss_frame_generation_ui_target;
+			RSG::texture_storage->render_target_set_size(canvas_ui_target, p_viewport->size.x, p_viewport->size.y, 1);
+			RSG::texture_storage->render_target_request_clear(canvas_ui_target, Color(0, 0, 0, 0));
+		}
+		const int canvas_passes = frame_generation_ui ? 2 : 1;
+#else
+		const int canvas_passes = 1;
+#endif
+
+		for (int canvas_pass = 0; canvas_pass < canvas_passes; canvas_pass++) {
+		RID canvas_target = p_viewport->render_target;
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		if (canvas_pass == 1) {
+			canvas_target = canvas_ui_target;
+		}
+#endif
 		int canvas_idx = 0;
 		for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
 			RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
@@ -1153,7 +1187,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 
 			RENDER_TIMESTAMP("> Render Canvas " + itos(canvas_idx));
 
-			RSG::canvas->render_canvas(p_viewport->render_target, canvas, xform, canvas_lights, canvas_directional_lights, clip_rect, p_viewport->texture_filter, p_viewport->texture_repeat, p_viewport->snap_2d_transforms_to_pixel, p_viewport->snap_2d_vertices_to_pixel, p_viewport->canvas_cull_mask, &p_viewport->render_info);
+			RSG::canvas->render_canvas(canvas_target, canvas, xform, canvas_lights, canvas_directional_lights, clip_rect, p_viewport->texture_filter, p_viewport->texture_repeat, p_viewport->snap_2d_transforms_to_pixel, p_viewport->snap_2d_vertices_to_pixel, p_viewport->canvas_cull_mask, &p_viewport->render_info);
 
 			RENDER_TIMESTAMP("< Render Canvas " + itos(canvas_idx));
 
@@ -1175,6 +1209,15 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			}
 
 			canvas_idx++;
+		}
+
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		if (canvas_pass == 1) {
+			// An empty canvas never cleared it.
+			RSG::texture_storage->render_target_do_clear_request(canvas_ui_target);
+			RendererRD::DLSSFrameGeneration::set_ui_render_target(p_viewport->render_target, canvas_ui_target);
+		}
+#endif
 		}
 
 		if (scenario_draw_canvas_bg) {
@@ -1383,7 +1426,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 				// render...
 				RSG::scene->set_debug_draw_mode(vp->debug_draw);
-				RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
+				RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold, vp->virtual_geometry_shadow_error_threshold);
 
 				// and draw viewport
 				_draw_viewport(vp);
@@ -1411,10 +1454,22 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 #endif // XR_DISABLED
 		{
 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
-			RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold);
+			RSG::scene->set_virtual_geometry_settings(vp->virtual_geometry_enabled, vp->virtual_geometry_error_threshold, vp->virtual_geometry_shadow_error_threshold);
+
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+			const bool frame_generation = _dlss_frame_generation_wanted(vp);
+			RendererRD::DLSSFrameGeneration::set_requested(vp->render_target, vp->viewport_to_screen, frame_generation);
+#endif
 
 			// render standard mono camera
 			_draw_viewport(vp);
+
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+			if (frame_generation && p_swap_buffers) {
+				// 3D and 2D are drawn: this is the real frame, and the one NGX invents the frame before it from.
+				RendererRD::DLSSFrameGeneration::finish_viewport(vp->render_target, vp->viewport_to_screen, Engine::get_singleton()->get_frame_ticks());
+			}
+#endif
 
 			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && (!vp->viewport_render_direct_to_screen || !RSG::rasterizer->is_low_end())) {
 				//copy to screen if set as such
@@ -1574,6 +1629,46 @@ void RendererViewport::viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDL
 			_dynamic_scale_restart(viewport, false);
 		}
 		_configure_3d_render_buffers(viewport);
+	}
+}
+
+void RendererViewport::viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	if (viewport->dlss_ray_reconstruction == p_enabled) {
+		return;
+	}
+	viewport->dlss_ray_reconstruction = p_enabled;
+	if (p_enabled && !RSG::utilities->has_os_feature("dlss_ray_reconstruction")) {
+		WARN_PRINT_ONCE("DLSS Ray Reconstruction is not supported by this renderer, GPU, driver or engine build. Check RenderingServer.is_dlss_ray_reconstruction_supported() and hide the option.");
+	}
+	if (viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+		// It sets the number of jitter positions, and what the 3D buffers are made of.
+		_configure_3d_render_buffers(viewport);
+	}
+}
+
+bool RendererViewport::_dlss_frame_generation_wanted(const Viewport *p_viewport) const {
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+	// A viewport that is shown on a window and renders with DLSS: the dense motion vectors come from there.
+	return p_viewport->dlss_frame_generation != RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED && p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && p_viewport->view_count == 1 && !p_viewport->disable_3d && RSG::utilities->has_os_feature("dlss_frame_generation");
+#else
+	return false;
+#endif
+}
+
+void RendererViewport::viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	ERR_FAIL_INDEX(p_mode, RSE::VIEWPORT_DLSS_FRAME_GENERATION_MAX);
+
+	if (viewport->dlss_frame_generation == p_mode) {
+		return;
+	}
+	viewport->dlss_frame_generation = p_mode;
+	if (p_mode != RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED && !RSG::utilities->has_os_feature("dlss_frame_generation")) {
+		WARN_PRINT_ONCE("DLSS Frame Generation is not supported by this renderer, GPU, driver or engine build. Check RenderingServer.is_dlss_frame_generation_supported() and hide the option.");
 	}
 }
 
@@ -2179,12 +2274,13 @@ void RendererViewport::viewport_set_occlusion_culling_build_quality(RSE::Viewpor
 	RendererSceneOcclusionCull::get_singleton()->set_build_quality(p_quality);
 }
 
-void RendererViewport::viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold) {
+void RendererViewport::viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 
 	viewport->virtual_geometry_enabled = p_enabled;
 	viewport->virtual_geometry_error_threshold = p_error_threshold;
+	viewport->virtual_geometry_shadow_error_threshold = p_shadow_error_threshold;
 }
 
 void RendererViewport::viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels) {
@@ -2315,6 +2411,12 @@ bool RendererViewport::free(RID p_rid) {
 	if (viewport_owner.owns(p_rid)) {
 		Viewport *viewport = viewport_owner.get_or_null(p_rid);
 
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+		RendererRD::DLSSFrameGeneration::set_requested(viewport->render_target, viewport->viewport_to_screen, false);
+		if (viewport->dlss_frame_generation_ui_target.is_valid()) {
+			RSG::texture_storage->render_target_free(viewport->dlss_frame_generation_ui_target);
+		}
+#endif
 		RSG::texture_storage->render_target_free(viewport->render_target);
 		RSG::light_storage->shadow_atlas_free(viewport->shadow_atlas);
 		if (viewport->render_buffers.is_valid()) {

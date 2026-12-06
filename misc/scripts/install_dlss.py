@@ -8,8 +8,8 @@ repository, and accepts the licence by passing --accept-nvidia-license (or setti
 Every file is checked against the SHA-256 pinned below. See webgpu_notes/TASKS.md 2.70 for the licence reading.
 
 Usage: python misc/scripts/install_dlss.py --accept-nvidia-license [--force] [--with-rr] [--with-fg]
-  --with-rr / --with-fg also fetch the Ray Reconstruction / Frame Generation runtime libraries (the engine does not
-  use them yet).
+  --with-rr / --with-fg also fetch the Ray Reconstruction / Frame Generation runtime libraries (Viewport.dlss_ray_reconstruction
+  and Viewport.dlss_frame_generation need them).
 """
 
 if __name__ != "__main__":

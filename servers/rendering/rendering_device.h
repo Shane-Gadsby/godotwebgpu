@@ -1408,6 +1408,11 @@ public:
 	ColorSpace screen_get_color_space(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	bool screen_get_hdr_output_supported(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	Error screen_free(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
+	// Frame generation (see RenderingDeviceDriver::swap_chain_set_generated_frame): the texture shown between this
+	// frame's predecessor and the frame the screen presents next. A no-op on drivers without it.
+	void screen_set_generated_frame(DisplayServerEnums::WindowID p_screen, RID p_texture, const void *p_context, uint64_t p_frame_start_usec);
+	// Tells the screen's swap chain whether frame generation will be used, so it keeps the extra images it needs.
+	void screen_set_frame_generation_enabled(DisplayServerEnums::WindowID p_screen, bool p_enabled);
 
 private:
 	/********************************/

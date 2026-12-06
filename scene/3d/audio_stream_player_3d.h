@@ -42,6 +42,7 @@ struct AudioFrame;
 class AudioStream;
 class AudioStreamPlayback;
 class AudioStreamPlayerInternal;
+struct AudioOcclusionQuery;
 class VelocityTracker3D;
 
 class AudioStreamPlayer3D : public Node3D {
@@ -127,6 +128,12 @@ private:
 	// What the last _update_panning() decided, for a playback that starts after it.
 	bool hrtf_applied = false;
 	Vector3 hrtf_direction;
+	// Dynamic occlusion: what the tracer last measured for this sound (a cutoff of 0: nothing yet), and the Stream or
+	// Sample playbacks are told in _update_panning().
+	bool use_occlusion = true;
+	float occlusion_gain = 1.0f;
+	float occlusion_cutoff_hz = 0.0f;
+	void _apply_occlusion(const Ref<AudioStreamPlayback> &p_playback);
 	float cached_global_panning_strength = 0.5f;
 
 	/// Hash map storing the bus volumes during the panning update.
@@ -215,6 +222,17 @@ public:
 
 	void set_use_hrtf(bool p_enable);
 	bool is_using_hrtf() const;
+
+	void set_use_occlusion(bool p_enable);
+	bool is_using_occlusion() const;
+	float get_occlusion_gain() const;
+	float get_occlusion_cutoff_frequency() const;
+#ifndef PHYSICS_3D_DISABLED
+	// For AudioOcclusionTracer: where this sound and the listener that hears it are, or false when there is nothing to
+	// trace (not playing, out of range, opted out).
+	bool get_occlusion_query(AudioOcclusionQuery &r_query) const;
+#endif
+	void set_occlusion_result(float p_gain, float p_cutoff_hz);
 
 	bool has_stream_playback();
 	Ref<AudioStreamPlayback> get_stream_playback();

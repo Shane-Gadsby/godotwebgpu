@@ -35,6 +35,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/audio_listener_3d.h"
+#include "scene/3d/audio_occlusion_tracer.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/velocity_tracker_3d.h"
 #include "scene/audio/audio_stream_player_internal.h"
@@ -266,11 +267,23 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 	internal->notification(p_what);
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+#ifndef PHYSICS_3D_DISABLED
+			if (AudioOcclusionTracer::get_singleton()) {
+				AudioOcclusionTracer::get_singleton()->register_player(this);
+			}
+#endif
 			velocity_tracker->reset(get_global_transform().origin);
 			AudioServer::get_singleton()->add_listener_changed_callback(_listener_changed_cb, this);
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
+#ifndef PHYSICS_3D_DISABLED
+			if (AudioOcclusionTracer::get_singleton()) {
+				AudioOcclusionTracer::get_singleton()->unregister_player(this);
+			}
+#endif
+			occlusion_gain = 1.0f;
+			occlusion_cutoff_hz = 0.0f;
 			AudioServer::get_singleton()->remove_listener_changed_callback(_listener_changed_cb, this);
 		} break;
 
@@ -294,6 +307,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 				bus_map[_get_actual_bus()] = volume_vector;
 				AudioServer::get_singleton()->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz);
 				AudioServer::get_singleton()->set_playback_hrtf(setplayback, hrtf_applied, hrtf_direction);
+				_apply_occlusion(setplayback);
 				setplayback.unref();
 				setplay.set(-1);
 			}
@@ -568,6 +582,9 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	}
 
 	if (has_any_listener_in_range) {
+		for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
+			_apply_occlusion(playback);
+		}
 		hrtf_applied = hrtf_requested;
 		hrtf_direction = hrtf_direction_local.length_squared() > 1e-12f ? hrtf_direction_local.normalized() : Vector3(0, 0, -1);
 		for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
@@ -844,6 +861,84 @@ void AudioStreamPlayer3D::set_panning_strength(float p_panning_strength) {
 	panning_strength = p_panning_strength;
 }
 
+void AudioStreamPlayer3D::_apply_occlusion(const Ref<AudioStreamPlayback> &p_playback) {
+	// A sound that takes no part sends a cutoff of 0; the tracer's first result for it is what starts it.
+	const bool taking_part = use_occlusion && AudioServer::get_singleton()->is_occlusion_active() && occlusion_cutoff_hz > 0.0f;
+	AudioServer::get_singleton()->set_playback_occlusion(p_playback, taking_part ? occlusion_gain : 1.0f, taking_part ? occlusion_cutoff_hz : 0.0f);
+}
+
+void AudioStreamPlayer3D::set_use_occlusion(bool p_enable) {
+	use_occlusion = p_enable;
+	force_update_panning = true;
+}
+
+bool AudioStreamPlayer3D::is_using_occlusion() const {
+	return use_occlusion;
+}
+
+float AudioStreamPlayer3D::get_occlusion_gain() const {
+	return occlusion_cutoff_hz > 0.0f ? occlusion_gain : 1.0f;
+}
+
+float AudioStreamPlayer3D::get_occlusion_cutoff_frequency() const {
+	return occlusion_cutoff_hz > 0.0f ? occlusion_cutoff_hz : AudioOcclusion::OPEN_CUTOFF_HZ;
+}
+
+void AudioStreamPlayer3D::set_occlusion_result(float p_gain, float p_cutoff_hz) {
+	if (occlusion_gain == p_gain && occlusion_cutoff_hz == p_cutoff_hz) {
+		return;
+	}
+	occlusion_gain = p_gain;
+	occlusion_cutoff_hz = p_cutoff_hz;
+	force_update_panning = true;
+}
+
+#ifndef PHYSICS_3D_DISABLED
+bool AudioStreamPlayer3D::get_occlusion_query(AudioOcclusionQuery &r_query) const {
+	if (!use_occlusion || !internal->active.is_set() || internal->stream.is_null() || !is_inside_tree()) {
+		return false;
+	}
+	Ref<World3D> world_3d = get_world_3d();
+	if (world_3d.is_null()) {
+		return false;
+	}
+	const Vector3 source = get_global_transform().origin;
+	HashSet<Camera3D *> cameras(world_3d->get_cameras());
+	cameras.insert(get_viewport()->get_camera_3d());
+
+	// The nearest listener that can hear this sound.
+	float nearest = Math::INF;
+	for (Camera3D *camera : cameras) {
+		if (!camera) {
+			continue;
+		}
+		Viewport *vp = camera->get_viewport();
+		if (!vp || !vp->is_audio_listener_3d()) {
+			continue;
+		}
+		Node3D *listener_node = camera;
+		AudioListener3D *listener = vp->get_audio_listener_3d();
+		if (listener) {
+			listener_node = listener;
+		}
+		const float distance = (listener_node->get_global_transform().origin - source).length();
+		if ((max_distance > 0 && distance > max_distance) || distance >= nearest) {
+			continue;
+		}
+		nearest = distance;
+		r_query.listener_position = listener_node->get_global_transform().origin;
+		r_query.listener_node = listener_node;
+	}
+	if (nearest == Math::INF) {
+		return false;
+	}
+	r_query.source_position = source;
+	r_query.source_node = this;
+	r_query.space = world_3d->get_space();
+	return true;
+}
+#endif // PHYSICS_3D_DISABLED
+
 void AudioStreamPlayer3D::set_use_hrtf(bool p_enable) {
 	use_hrtf = p_enable;
 	force_update_panning = true;
@@ -955,6 +1050,10 @@ void AudioStreamPlayer3D::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_use_hrtf", "enable"), &AudioStreamPlayer3D::set_use_hrtf);
 	ClassDB::bind_method(D_METHOD("is_using_hrtf"), &AudioStreamPlayer3D::is_using_hrtf);
+	ClassDB::bind_method(D_METHOD("set_use_occlusion", "enable"), &AudioStreamPlayer3D::set_use_occlusion);
+	ClassDB::bind_method(D_METHOD("is_using_occlusion"), &AudioStreamPlayer3D::is_using_occlusion);
+	ClassDB::bind_method(D_METHOD("get_occlusion_gain"), &AudioStreamPlayer3D::get_occlusion_gain);
+	ClassDB::bind_method(D_METHOD("get_occlusion_cutoff_frequency"), &AudioStreamPlayer3D::get_occlusion_cutoff_frequency);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "stream", PROPERTY_HINT_RESOURCE_TYPE, AudioStream::get_class_static()), "set_stream", "get_stream");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "attenuation_model", PROPERTY_HINT_ENUM, "Inverse,Inverse Square,Logarithmic,Disabled"), "set_attenuation_model", "get_attenuation_model");
@@ -970,6 +1069,7 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_polyphony", PROPERTY_HINT_NONE, ""), "set_max_polyphony", "get_max_polyphony");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "panning_strength", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_panning_strength", "get_panning_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hrtf"), "set_use_hrtf", "is_using_hrtf");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion"), "set_use_occlusion", "is_using_occlusion");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "bus", PROPERTY_HINT_AUDIO_BUS), "set_bus", "get_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "area_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_area_mask", "get_area_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "playback_type", PROPERTY_HINT_ENUM, "Default,Stream,Sample"), "set_playback_type", "get_playback_type");

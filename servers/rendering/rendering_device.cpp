@@ -6177,6 +6177,28 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	return OK;
 }
 
+void RenderingDevice::screen_set_generated_frame(DisplayServerEnums::WindowID p_screen, RID p_texture, const void *p_context, uint64_t p_frame_start_usec) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it == screen_swap_chains.end()) {
+		return;
+	}
+	Texture *texture = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL(texture);
+	driver->swap_chain_set_generated_frame(it->value, texture->driver_id, p_context, p_frame_start_usec);
+}
+
+void RenderingDevice::screen_set_frame_generation_enabled(DisplayServerEnums::WindowID p_screen, bool p_enabled) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it == screen_swap_chains.end()) {
+		return;
+	}
+	driver->swap_chain_set_frame_generation_enabled(it->value, p_enabled);
+}
+
 /*******************/
 /**** DRAW LIST ****/
 /*******************/

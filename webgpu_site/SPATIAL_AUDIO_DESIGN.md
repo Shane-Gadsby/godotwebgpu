@@ -1,6 +1,6 @@
 # Spatial Audio with Traced Rays: Design
 
-**Status (2026-12-06): HRTF panning is built (§3.6); occlusion and reverb are designed and measured, not built.** This is board task 98 (HRTF panning,
+**Status (2026-12-07): HRTF panning (§3.6) and dynamic occlusion (§3.7) are built; reverb is designed and measured, not built.** This is board task 98 (HRTF panning,
 dynamic occlusion and path-traced reverb for 3D sound). The dated status lives in `webgpu_notes/TASKS.md` §2.69;
 this document holds the design. The measurement tool is `webgpu_tests/audio_rays/` (`run.sh`; raw results under
 `results/<date>/`).
@@ -161,12 +161,65 @@ as a per-node opt-out.
 - **Not covered.** The reverb send is not filtered. Surround output keeps its own panning. A SOFA import for a
   project's own set goes through `AudioHRTFSet::create_from_grid()`.
 
+### 3.7 Dynamic occlusion (built)
+
+What it is: a wall between a 3D sound and the listener makes the sound quieter and duller. Switchable at run time
+(`AudioServer.occlusion_enabled`, `occlusion_quality`), with the project settings `audio/general/3d_occlusion` and
+`3d_occlusion_quality` as the start values and `AudioStreamPlayer3D.use_occlusion` as a per-node opt-out.
+
+- **Where it lives (differs from 3.1's proposal).** Not a module: the tracer is `scene/3d/audio_occlusion_tracer.{h,cpp}`
+  (a plain C++ singleton made in `register_scene_types()`, compiled out with `PHYSICS_3D_DISABLED`), because it
+  asks the players where they and their listener are and tells them what it found, and a module would have needed a hook
+  for each. `AcousticMaterial` (a resource) and the DSP are in `servers/audio/` (`acoustic_material`, `audio_occlusion`),
+  so `AudioServer` can hold the material table and the two platforms' filters can share one set of constants.
+- **Materials (the user's decision, 2026-12-06).** An `AcousticMaterial` is two numbers: `transmission` (how much of the
+  level, as an amplitude, gets through; 0.3 is about -10 dB) and `cutoff_frequency` (the low-pass a sound that has been
+  through it gets). A collider gets its material from an `AcousticSurface3D` child if it has one, else from the table
+  with one material per physics layer (`AudioServer.set_occlusion_layer_material()`, the settings
+  `audio/acoustics/layer_materials/layer_N`; the most blocking one when it is on several layers with entries), else from
+  `occlusion_default_material` (built in: 0.3 and 1500 Hz). `audio/acoustics/collision_mask` says which layers block
+  sound at all, so characters and pickups need not.
+- **The tracer.** Once per physics frame, from `SceneTree.physics_frame` (so between the step and the nodes' physics
+  processing, where Box3D and Jolt accept queries), for each sound that is playing and within the listener's reach:
+  `rays` rays from the nearest listener to the source (the first through the middle, the rest on a 0.3 m circle round
+  it, so a sound half behind a corner is half as quiet). A ray goes through up to `max_hits` colliders: each hit adds
+  the material's transmission (multiplied) and 1/cutoff^2 (added, which is what cascaded low-passes do), and the next
+  starts 1 cm past it. A hit that leaves a collider the ray just entered costs nothing, so a closed volume counts once.
+  The sound's own body and the listener's body (the nearest `CollisionObject3D` above each node) are excluded, and
+  `hit_from_inside` is off, so a camera inside a character's capsule hears the world.
+- **Quality.** Low: 1 ray at 15 Hz. Medium: 5 rays at 30 Hz (centre, then up, down, left, right). High: 9 rays at 60
+  Hz. A source is due when its own timer says so, and the first traces of different sources are staggered, so the rays do
+  not all land in one frame. The rate is in physics time, so it holds when the game runs slowly.
+- **Threads.** The sources due in a frame become jobs of a high-priority `WorkerThreadPool` group task (`min(pool, 8)`
+  workers, trap 119), run when a frame has 48 rays or more; GodotPhysics3D traces on the main thread, because it loses
+  hits under concurrent queries (`webgpu_tests/audio_rays`). A threadless export runs the jobs inline.
+- **Smoothing and rounding.** The result of a trace is smoothed in time (gain linearly, the cutoff in octaves; it falls
+  with a 60 ms time constant and recovers with 150 ms, the first result is taken as it is), then rounded: the gain to
+  1/128, the cutoff to 1/16 octave. So a settled sound's numbers stop changing, which is what lets the web driver
+  cross into JS only when something did.
+- **Applying it.** `AudioServer.set_playback_occlusion(playback, gain, cutoff)` (cutoff 0 means the sound takes no part
+  and costs nothing). Native: `AudioOcclusionFilter` in `_mix_step()`, a Butterworth biquad low-pass and a gain whose
+  parameters settle exponentially with a time constant of a quarter of a mix block, per sample, and whose coefficients
+  follow the cutoff every sample (Chrome's `BiquadFilterNode` does; a coarser step differed by a few percent of a
+  transition). Web: a `BiquadFilterNode` (lowpass, Q of -3.01 dB, which is a Butterworth in every browser) and a
+  `GainNode` after the playback's fader, made when the sound first asks, with `setTargetAtTime()` at the same time
+  constant. A sound that stops taking part settles back to open and gain 1 and keeps its nodes until it ends, so both
+  sides stay equal.
+- **Parity.** `occlusion_reference.bin` is a run of `AudioOcclusionFilter` on noise (unit test `[AudioOcclusion] The
+  reference run for the web driver`, `occlusion_reference.sh`): the web driver matches it to 7e-5 over the run, where
+  the targets change every few blocks, and to 3e-8 once settled. Controls (a cutoff 1.3 times too high, a gain 0.8
+  times too low, no occlusion) differ by 0.16, 0.08 and 0.79.
+- **Not covered.** Sound does not bend round corners (no diffraction, so a source just behind a corner is as muffled as
+  one deep behind a wall, apart from the jitter rays); a collider's thickness does not matter (a wall costs the same
+  whatever it is made of, so thick and thin walls differ only through their materials); an `Area3D` reverb send is
+  occluded with the dry sound, though it carries the room more than the line to the source.
+
 ## 4. The two halves of each feature
 
 | feature | native (`AudioServer`) | web (`GodotSampleDriver`) |
 |---|---|---|
 | HRTF (built) | `AudioHRTFVoice` in `AudioServer::_mix_step()` | The same voice in an `AudioWorklet`, from the same table (§3.6): `PannerNode`'s own set differs per browser. |
-| occlusion | A per-voice gain and one-pole low-pass, ramped over a mix block like the existing volume ramps | `GainNode` and `BiquadFilterNode` per voice, with the same curve and ramp |
+| occlusion (built) | `AudioOcclusionFilter` in `AudioServer::_mix_step()`: a per-voice gain and Butterworth low-pass whose parameters settle over a mix block (§3.7) | `GainNode` and `BiquadFilterNode` per voice, the same curve and settling |
 | reverb | Partitioned convolution on a bus effect | `ConvolverNode` on the bus; crossfade two when the impulse response changes |
 
 The occlusion parameters cross into JS only when they change, as every other per-frame Sample update does
@@ -177,8 +230,7 @@ The occlusion parameters cross into JS only when they change, as every other per
 1. ~~Box3D two-sided trimeshes~~ (`TASKS.md` §4.114).
 2. ~~Design and measurements~~ (this document; the Box3D ray-start fix, §4.118).
 3. ~~HRTF panning~~ (§3.6; `TASKS.md` §2.69).
-4. **Dynamic occlusion**: the tracer (§3) and the gain and low-pass on both sides, with parity tests in the style of
-   `web_audio/run_tests.mjs`.
+4. ~~Dynamic occlusion~~ (§3.7; `TASKS.md` §2.69).
 5. **Path-traced reverb**: impulse responses from the listener at a low rate, crossfaded.
 6. Only if the CPU budget runs out: trace on the GPU with the BVH from `RAY_TRACING_DESIGN.md`.
 
@@ -198,4 +250,4 @@ Decided:
 
 - **Which HRIR set (2026-12-06):** SADIE II subject D1 (§3.6).
 - **How a collider gets its acoustic material (2026-12-06):** from a **table per physics layer**, plus an **optional node
-  that overrides it for one collider**. Step 4 builds it.
+  that overrides it for one collider**. Built in step 4 (§3.7).

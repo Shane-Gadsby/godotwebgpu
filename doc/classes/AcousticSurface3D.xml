@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="AcousticSurface3D" inherits="Node" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Sets the acoustic material of the collider it is a child of.
+	</brief_description>
+	<description>
+		Gives the [CollisionObject3D] it is a child of an [AcousticMaterial] of its own for dynamic occlusion, instead of the material its physics layer has in the table ([method AudioServer.set_occlusion_layer_material]). Use it for the one glass door in a wall that is otherwise brick, a curtain that lets sound through, or a vault door that does not.
+		It applies to every shape of its parent. It does nothing when its parent is not a [CollisionObject3D].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="material" type="AcousticMaterial" setter="set_material" getter="get_material">
+			The acoustic material of the parent collider. If it is [code]null[/code], the parent uses the material of its physics layer.
+		</member>
+	</members>
+</class>
