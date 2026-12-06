@@ -3191,6 +3191,9 @@ void Node3DEditorViewport::_project_settings_changed() {
 	const float fsr_sharpness = GLOBAL_GET("rendering/scaling_3d/fsr_sharpness");
 	viewport->set_fsr_sharpness(fsr_sharpness);
 
+	const Viewport::DLSSQuality dlss_quality = Viewport::DLSSQuality(int(GLOBAL_GET("rendering/scaling_3d/dlss_quality")));
+	viewport->set_dlss_quality(dlss_quality);
+
 	const float texture_mipmap_bias = GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias");
 	viewport->set_texture_mipmap_bias(texture_mipmap_bias);
 
@@ -4644,6 +4647,8 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 		case VIEW_DISPLAY_DEBUG_PSSM_SPLITS:
 		case VIEW_DISPLAY_DEBUG_DECAL_ATLAS:
 		case VIEW_DISPLAY_DEBUG_AREA_LIGHT_ATLAS:
+		case VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_CLUSTERS:
+		case VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_LEVELS:
 		case VIEW_DISPLAY_DEBUG_SDFGI:
 		case VIEW_DISPLAY_DEBUG_SDFGI_PROBES:
 		case VIEW_DISPLAY_DEBUG_GI_BUFFER:
@@ -4676,6 +4681,8 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 				VIEW_DISPLAY_DEBUG_PSSM_SPLITS,
 				VIEW_DISPLAY_DEBUG_DECAL_ATLAS,
 				VIEW_DISPLAY_DEBUG_AREA_LIGHT_ATLAS,
+				VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_CLUSTERS,
+				VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_LEVELS,
 				VIEW_DISPLAY_DEBUG_SDFGI,
 				VIEW_DISPLAY_DEBUG_SDFGI_PROBES,
 				VIEW_DISPLAY_DEBUG_CLUSTER_OMNI_LIGHTS,
@@ -4708,6 +4715,8 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 				Viewport::DEBUG_DRAW_PSSM_SPLITS,
 				Viewport::DEBUG_DRAW_DECAL_ATLAS,
 				Viewport::DEBUG_DRAW_AREA_LIGHT_ATLAS,
+				Viewport::DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS,
+				Viewport::DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS,
 				Viewport::DEBUG_DRAW_SDFGI,
 				Viewport::DEBUG_DRAW_SDFGI_PROBES,
 				Viewport::DEBUG_DRAW_CLUSTER_OMNI_LIGHTS,
@@ -7024,6 +7033,11 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	display_submenu->add_separator();
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Decal Atlas"), VIEW_DISPLAY_DEBUG_DECAL_ATLAS, SupportedRenderingMethods::FORWARD_PLUS_MOBILE);
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("AreaLight3D Atlas"), VIEW_DISPLAY_DEBUG_AREA_LIGHT_ATLAS, SupportedRenderingMethods::FORWARD_PLUS_MOBILE);
+	display_submenu->add_separator();
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Virtual Geometry Clusters"), VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_CLUSTERS, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Colors every cluster of a mesh with virtual geometry data.\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Virtual Geometry Levels"), VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_LEVELS, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Colors a mesh with virtual geometry data by level of detail, from blue (full detail) to red (coarsest).\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
 	display_submenu->add_separator();
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("VoxelGI Lighting"), VIEW_DISPLAY_DEBUG_VOXEL_GI_LIGHTING, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Requires a visible VoxelGI node that has been baked to have a visible effect."));

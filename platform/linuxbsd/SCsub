@@ -47,5 +47,15 @@ elif env["library_type"] == "shared_library":
 else:
     prog = env.add_program("#bin/godot", common_linuxbsd)
 
+if env["dlss"]:
+    # NGX loads its DLSS model from a library that sits next to the executable (the "dev" one shows the on-screen
+    # indicator and logs; export the "rel" one with a game). DLSSVulkan also searches GODOT_DLSS_PATH.
+    import glob
+    import os
+
+    dlss_flavour = "rel" if env["target"] == "template_release" else "dev"
+    for dlss_lib in glob.glob(os.path.join(env["dlss_sdk_path"], "lib", dlss_flavour, "libnvidia-ngx-dlss*.so.*")):
+        env.Depends(prog, env.Command("#bin/" + os.path.basename(dlss_lib), dlss_lib, Copy("$TARGET", "$SOURCE")))
+
 if env["debug_symbols"] and env["separate_debug_symbols"]:
     env.AddPostAction(prog, env.Run(platform_linuxbsd_builders.make_debug_linuxbsd))

@@ -2629,10 +2629,22 @@
 				[b]Warning:[/b] This function is primarily intended for editor usage. For in-game use cases, prefer physics collision.
 			</description>
 		</method>
+		<method name="is_dlss_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2.
+			</description>
+		</method>
 		<method name="is_on_render_thread">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
+			</description>
+		</method>
+		<method name="is_virtual_geometry_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can draw virtual geometry: the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], meshes with virtual geometry data draw as ordinary meshes.
 			</description>
 		</method>
 		<method name="light_area_set_normalize_energy">
@@ -3227,6 +3239,14 @@
 				Returns an invalid [RID] if the surface has no vertex buffer or if the rendering backend does not expose [RenderingDevice] [RID]s (such as the OpenGL backend).
 			</description>
 		</method>
+		<method name="mesh_surface_get_virtual_geometry" qualifiers="const">
+			<return type="PackedByteArray" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<description>
+				Returns the virtual geometry data of the surface, or an empty array if it has none. The bytes are an engine-internal format.
+			</description>
+		</method>
 		<method name="mesh_surface_remove">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />
@@ -3242,6 +3262,15 @@
 			<param index="2" name="material" type="RID" />
 			<description>
 				Sets a mesh's surface's material.
+			</description>
+		</method>
+		<method name="mesh_surface_set_virtual_geometry">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<param index="2" name="data" type="PackedByteArray" />
+			<description>
+				Sets the virtual geometry data of the surface (what [method mesh_surface_get_virtual_geometry] returned, or an empty array to remove it). It must have been built for exactly this surface's vertices. See [method ArrayMesh.generate_virtual_geometry].
 			</description>
 		</method>
 		<method name="mesh_surface_update_attribute_region">
@@ -4800,6 +4829,13 @@
 				Detaches a viewport from a canvas.
 			</description>
 		</method>
+		<method name="viewport_reset_temporal_history">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<description>
+				Makes the viewport's temporal upscaler (DLSS) drop its accumulated history on the next frame. Call it on a camera cut, a teleport or a new level, so the previous scene does not ghost into the new one. A switch to another [Camera3D] does this by itself.
+			</description>
+		</method>
 		<method name="viewport_set_active">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
@@ -4894,6 +4930,14 @@
 			<param index="1" name="disable" type="bool" />
 			<description>
 				If [code]true[/code], the viewport's 3D elements are not rendered.
+			</description>
+		</method>
+		<method name="viewport_set_dlss_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="quality" type="int" enum="RenderingServer.ViewportDLSSQuality" />
+			<description>
+				Sets the quality level used when the viewport's scaling mode is [constant VIEWPORT_SCALING_3D_MODE_DLSS].
 			</description>
 		</method>
 		<method name="viewport_set_environment_mode">
@@ -5166,6 +5210,15 @@
 			<param index="1" name="use_xr" type="bool" />
 			<description>
 				If [code]true[/code], the viewport uses augmented or virtual reality technologies. See [XRInterface].
+			</description>
+		</method>
+		<method name="viewport_set_virtual_geometry">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="error_threshold" type="float" />
+			<description>
+				Equivalent to setting [member Viewport.virtual_geometry_enabled] and [member Viewport.virtual_geometry_error_threshold].
 			</description>
 		</method>
 		<method name="viewport_set_vrs_mode">
@@ -6078,8 +6131,30 @@
 			Use nearest-neighbor filtering for the viewport's 3D buffer. This looks crisper than [constant VIEWPORT_SCALING_3D_MODE_BILINEAR] and has no additional rendering cost. The amount of scaling can be set using [member Viewport.scaling_3d_scale]. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] disables scaling.
 			[b]Note:[/b] When using the [b]Nearest[/b] scaling mode, to avoid uneven pixel scaling, it's highly recommended to use a value equal to an integer divisor with a dividend of [code]1[/code]. For example, it's best to use a scale of [code]0.5[/code] (1/2), [code]0.3333[/code] (1/3), [code]0.25[/code] (1/4), [code]0.2[/code] (1/5), and so on.
 		</constant>
-		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="6" enum="ViewportScaling3DMode">
+		<constant name="VIEWPORT_SCALING_3D_MODE_DLSS" value="6" enum="ViewportScaling3DMode">
+			Use NVIDIA DLSS Super Resolution for the viewport's 3D buffer. The render resolution comes from [member Viewport.dlss_quality], not from [member Viewport.scaling_3d_scale] (unless dynamic 3D resolution is on, which then picks it). DLSS is a temporal upscaler like FSR 2: it needs the camera's jitter and motion vectors, so it replaces TAA and is incompatible with 3D MSAA.
+			[b]Note:[/b] Needs the Forward+ renderer on the Vulkan driver, an NVIDIA RTX GPU, a driver that offers it, and an engine built with [code]dlss=yes[/code] (the NVIDIA SDK is not part of the engine's source or its releases). Check [method RenderingServer.is_dlss_supported] before offering it. Where it is not supported, the viewport renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] instead.
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_DLAA" value="0" enum="ViewportDLSSQuality">
+			DLAA: DLSS at the native resolution, as an anti-aliasing pass (render scale 1.0).
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_QUALITY" value="1" enum="ViewportDLSSQuality">
+			Quality: renders at about 67% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_BALANCED" value="2" enum="ViewportDLSSQuality">
+			Balanced: renders at about 58% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_PERFORMANCE" value="3" enum="ViewportDLSSQuality">
+			Performance: renders at 50% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE" value="4" enum="ViewportDLSSQuality">
+			Ultra Performance: renders at one third of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_MAX" value="5" enum="ViewportDLSSQuality">
+			Represents the size of the [enum ViewportDLSSQuality] enum.
 		</constant>
 		<constant name="VIEWPORT_SCALING_3D_DYNAMIC_STATE_OFF" value="0" enum="ViewportScaling3DDynamicState">
 			Dynamic 3D resolution is off.
@@ -6361,6 +6436,12 @@
 		<constant name="VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER" value="26" enum="ViewportDebugDraw">
 			Internal buffer is drawn instead of regular scene so you can see the per-pixel output that will be used by post-processing effects.
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS" value="29" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per cluster, so you can see how the surface is cut up and which clusters were chosen.
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS" value="30" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per level of detail, from blue (the full detail level) to red (the coarsest).
 		</constant>
 		<constant name="VIEWPORT_VRS_DISABLED" value="0" enum="ViewportVRSMode">
 			Variable rate shading is disabled.

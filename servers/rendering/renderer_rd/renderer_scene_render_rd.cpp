@@ -39,6 +39,7 @@
 #include "servers/rendering/renderer_rd/shaders/scene_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/shader_include_db.h"
@@ -654,7 +655,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	bool can_use_storage = _render_buffers_can_be_storage();
 
 	RSE::ViewportScaling3DMode scale_mode = rb->get_scaling_3d_mode();
-	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
+	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS);
 	SpatialUpscaler *spatial_upscaler = nullptr;
 	if (can_use_effects) {
 		if (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
@@ -1808,6 +1809,7 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		scene_data.prev_cam_transform = p_prev_camera_data->main_transform;
 		scene_data.prev_cam_projection = p_prev_camera_data->main_projection;
 		scene_data.prev_taa_jitter = p_prev_camera_data->taa_jitter;
+		scene_data.camera_cut = p_prev_camera_data->monitoring.camera != p_camera_data->monitoring.camera;
 
 		for (uint32_t v = 0; v < p_camera_data->view_count; v++) {
 			scene_data.prev_view_projection[v] = p_prev_camera_data->view_projection[v];
@@ -2000,6 +2002,12 @@ bool RendererSceneRenderRD::free(RID p_rid) {
 	}
 
 	return true;
+}
+
+void RendererSceneRenderRD::set_virtual_geometry_settings(bool p_enabled, float p_error_threshold) {
+	if (RendererRD::VirtualGeometryRD *vg = RendererRD::VirtualGeometryRD::get_singleton()) {
+		vg->set_settings(p_enabled, p_error_threshold);
+	}
 }
 
 void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
