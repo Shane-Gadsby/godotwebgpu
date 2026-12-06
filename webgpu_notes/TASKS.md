@@ -3292,7 +3292,11 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
     `RaytracingEffects::passthrough()` copies it to the texture the scene shader reads in place of `denoise()` (colour
     signals get the same firefly clamp as before, so one stray bright ray does not become a detail the network keeps). Every
     pixel is traced every frame: the interleaved quality levels (a quarter of the pixels per frame, history carries the
-    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5).
+    rest) are switched off, because Ray Reconstruction wants independent samples (its guide 3.5). Reflections are the one
+    signal that does not go through `passthrough()` unchanged: they are denoised by our filter first, and
+    `RaytracingEffects::mix_noisy_by_roughness()` (`MODE_MIX_RAW` in `rt_denoise.glsl`) mixes the noisy trace back in only
+    where roughness is under 0.2 (all of it below 0.05), because a rough surface's hit-or-probe reflection biases the network
+    (trap 2.70-o). Shadows, ambient occlusion and global illumination still go straight through.
   - *Depth, motion vectors, jitter*: the ones Super Resolution already used. Jitter phases are at least 32 with it on (guide 3.6).
   - *Normals and roughness*: `rt_guides.glsl` turns the depth pass's best-fit view space normals into world space normals
     with the roughness in alpha (`NVSDK_NGX_DLSS_Roughness_Mode_Packed`), sky 0.
@@ -3316,11 +3320,21 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
   `rr-look-1` and onward). Reflections hold their detail and sharpness in motion where our filter smears them, and the
   speckles are gone; the hit distance guide made no difference I could see in the orbit video, so the matrix convention
   (view and clip, depth correction as the frame generation inputs) is passed on trust and not proven.
+- **Rough reflections darkened or brightened by Ray Reconstruction (board task 125, fixed 2026-12-07).** The racing game's
+  road under the craft at the start line came out up to a quarter darker with it on (97k pixels more than 12/255 darker in
+  the crop, mean 8.8/255, against 2.9k and 0.5 now); see trap 2.70-o. Shadows, ambient occlusion and global illumination
+  at medium measured the same as two runs with it off (within the 1 to 1.6/255 and 2.5 to 6k pixel noise of the race's
+  autopilot), so only reflections needed it.
 - **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
   motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
-  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default; no XR; Ray Reconstruction with VoxelGI
-  falls back to Super Resolution; the reflection and global illumination rays read last frame's colour, which is the
-  noisy lit image here (a short feedback loop the network copes with, not measured against a clean one).
+  guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default (preset D, the first transformer model,
+  settled the road 3 times faster than the default model in the unfixed state, 5.0 against 1.7/255 over the first 100 frames,
+  and has not been looked at for anything else); no XR; Ray Reconstruction with VoxelGI falls back to Super Resolution;
+  the global illumination passthrough has the same hit-or-probe shape as reflections had and was not seen to bias (its
+  rays do not mix two sources the way a reflection ray and the probe do), but only the race scene was measured; the
+  reflection and global illumination rays read last frame's colour, which is the noisy lit image here (a short feedback
+  loop the network copes with; switching it off for reflections removed the whole bias in the race, but only because it
+  removes the reflections).
 
 **Frame Generation 2x (built 2026-12-06).** The engine renders a frame, NGX invents the one before it, and the Vulkan
 driver presents the invented frame at once and the real one half a real frame later. The SDK does not pace, so the work
@@ -3963,12 +3977,61 @@ call costs a few seconds of background compile once per machine and nothing afte
 
 **Limits of the numbers.** The machine ran at a load average near 25 (the other AAA workers' builds), and Xvfb presents
 at 8 to 12 fps, so absolute frame times and compile times are about double what an idle machine gives. Which pipelines were
-compiled in the foreground, and how many, do not depend on that. DLSS and hardware ray tracing are on other branches and
-were not measured; their pipelines go through `compute_pipeline_create()` on first use, so the log shows them with no
-changes, and a `PIPELINE_FEATURE_DLSS` / `_RAYTRACING` flag belongs next to the FSR 2 one when those branches merge.
+compiled in the foreground, and how many, do not depend on that. DLSS, ray tracing and virtual geometry were measured
+afterwards (board task 124, next section).
 **Not built:** a recorded playthrough replayed at load (a PSO precache file). The driver's cache already is that for a
 machine that has run the game once; replaying would only help the first run, which `precompile_pipelines()` already
 moves behind a loading screen without a file to gather, ship and keep in step with the shaders.
+
+**DLSS, hardware ray tracing and virtual geometry (board task 124, 2026-12-07).** Same harness, on the racing game with
+`--do=<seconds>:<expression>` added to the scratch copy's `race.gdb` (it runs `Expression` on the root viewport `vp` and logs
+a `TOGGLE` line, so `toggles_report.py` reads it): DLSS SR (`vp.set_scaling_3d_mode(6)`), frame generation, then each ray traced
+feature at medium (`vp.set_raytracing_quality(0..3, 2)`), then Ray Reconstruction, 12 s apart, from `aa=off` so no motion
+vector variant is compiled yet, SSR, SSAO, GI and fog off. `GODOT_PIPELINE_LOG` gained a fifth line kind, `setup`
+(`PipelineCompileLog::Scope`): first-use work that is not a pipeline (shader modules, NGX features, a constructor). It is
+listed beside the pipelines and not added to them, because it often encloses some. Machine as above (shared GPU, a frame is 80
+to 150 ms here), so read the foreground compile column, not the frame times. Before the flags, foreground cost per toggle:
+
+| toggle | pcold: foreground compile, worst frame | cold: foreground compile, worst frame |
+|---|---|---|
+| DLSS SR (no TAA before) | 3,387 ms (3 waits, largest 3,145), 4,402 ms | 2,489 ms (6 waits, largest 1,669), 9,047 ms |
+| DLSS frame generation | none, NGX feature 29 ms | none, NGX feature 26 ms |
+| ray tracing, first of the four on | 298 ms of pipelines (14 compute), inside a 321 ms constructor, frame 499 ms | 293 ms inside a 604 ms constructor (the shadows shader module alone 313 ms), 741 to 876 ms |
+| ray traced AO, reflections, GI after that | none | none |
+| DLSS Ray Reconstruction | 83 ms wait on 35 background compiles, NGX feature 49 ms, 332 ms | 172 ms, NGX 41 ms, 575 ms |
+| virtual geometry on (25 sphere instances, 65k triangles each) | none (the cull and depth pyramid pipelines are made at start-up, 22 and 10 ms), flat 19 to 21 ms frames | same |
+
+What that says. **Ray tracing is one cost, not four**: `RaytracingEffects` makes the shadows, ambient occlusion, reflections,
+global illumination, denoiser and guide pipelines in one constructor, on the first frame any of them is on; the other three
+features then cost nothing (the pipelines exist, only textures are made), so there is one flag, `PIPELINE_FEATURE_RAYTRACING`,
+not four. **Super Resolution costs what motion vectors cost**: its 2.5 to 3.4 s are the motion vector variants of every
+material (the same ones TAA needs; measured from TAA it is 0, which is why a baseline with TAA on hides it), plus a 38 to 48
+ms NGX feature. **Frame generation compiles nothing.** **Virtual geometry compiles nothing on enable**: it needs a draw count
+read from a buffer, so its constructor (at start-up) is the only place pipelines are made, and the debug view's pipeline is
+the one lazy one. **Ray Reconstruction** adds its own scene shader group (the depth pass with the albedo guides,
+`SHADER_GROUP_RAYTRACING_GUIDES`, compiled when enabled) and 35 pipelines per toggle.
+
+New flags (`PipelineFeature`): `PIPELINE_FEATURE_DLSS` = 512 (the motion vector variants, only where DLSS can run),
+`PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION` = 1024 (enables the guide shader group, compiles the guide, normal and roughness and
+motion vector variants, and makes the ray tracing passes; only where Ray Reconstruction can run) and `PIPELINE_FEATURE_RAYTRACING`
+= 2048 (the ray tracing constructor, in the call, on the calling thread: about 0.3 s, 0.6 s when the shaders were never compiled on the machine). A flag for a
+feature the GPU lacks is ignored without a message. There is no flag for frame generation or virtual geometry, because there
+is nothing to compile. The NGX features are not made ahead: a feature belongs to a viewport's render and display size and NGX
+makes it inside the first evaluate, with a command buffer, so a throwaway one would warm nothing a real one needs, for 30 to 50 ms.
+With `precompile_pipelines(DLSS | DLSS_RAY_RECONSTRUCTION | RAYTRACING)` (3584) at the start of the race scene, same toggles:
+
+| toggle | pcold before | pcold after | cold before | cold after |
+|---|---|---|---|---|
+| DLSS SR | 3,387 ms, frame 4,402 ms | 8.6 ms (a 2D blit), 153 ms | 2,489 ms, 9,047 ms | 8 ms, 150 ms |
+| ray tracing on | 298 ms in a 321 ms constructor, frame 499 ms | 0, 220 ms | 293 ms in 604 ms, 741 ms | 0, 401 ms (noisy) |
+| Ray Reconstruction | 83 ms, frame 332 ms | 0, 255 ms (the NGX feature is left) | 172 ms, 575 ms | 0, 571 ms |
+| frame generation, AO, reflections, GI | 0 | 0 | 0 | 0 |
+
+The cost moves to the call: the loading frame is 10.4 s with it against 8.4 s without (pcold), of which the ray tracing
+constructor is 0.39 s. The cold Ray Reconstruction frame did not improve although its compiles did: that frame also pays for
+NVIDIA's own first-run kernels and the run is noisy (another job shared the GPU), so treat that cell as unresolved.
+The device lost once, 20 s after Ray Reconstruction came on with frame generation also on, under Xvfb on the shared GPU
+(`VK_ERROR_DEVICE_LOST`); a second identical run did not repeat it, and it is not related to compiles.
 
 ### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07` *(AAA gap 3; work task 111)*
 
@@ -4444,6 +4507,14 @@ inserted into its group and the rest shift. If you insert one, re-check the refe
    on the main thread. Also split the first frame (the whole scene load lands in it) from gameplay, or a cold run reads as
    "everything stutters"; and do not read a toggle's frame from the frame that follows it, since the script's wall clock and
    the log's differ by the load. Timestamp the toggles with `Time.get_ticks_usec()` and the log's `start_ticks_usec` header.
+2.75-b. **A pipeline for a shader group nobody enabled does not fail where you look.** `PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION`
+   set `use_rr_guide` and the surfaces' pipelines compiled, 16 of them logging "Pre-raster shader (vertex shader) is not provided
+   for pipeline creation" and nothing drawing: the depth pass with Ray Reconstruction's guides is `SHADER_GROUP_RAYTRACING_GUIDES`,
+   which the renderer enables in the frame that uses it. A flag that sets a `GlobalPipelineData` bit must also enable that
+   bit's shader group (`scene_shader.enable_*_shader_group()`), as the motion vector and separate specular ones do.
+2.75-c. **A toggle's cost depends on what the baseline already switched on.** DLSS Super Resolution measured from TAA cost 8
+   ms, from no anti-aliasing 2.5 to 3.4 s, because its motion vector variants are TAA's. Measure each toggle from the state a
+   player's lower setting leaves, and say which it was.
 
 1. **A software adapter is not this fork's renderer.** Under headless swiftshader every pixel-based
    assertion fails identically whatever the engine drew, because nothing presents to a capturable
@@ -5405,6 +5476,25 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   literals, or a `String`, fails with "cannot convert to Span<char>"; use an `if`.
 - **Trap 2.70-n: Ray Reconstruction wants independent samples in every pixel of every frame.** So the "trace a quarter of the pixels, let the history fill the rest"
   quality levels must be off with it. They are, in `render_forward_clustered_raytracing.cpp`.
+- **Trap 2.70-o: Ray Reconstruction biases a rough reflection that is hit-or-probe per pixel; it is not a guide, the firefly
+  clamp or the feedback.** The reflection signal is a ray's hit colour where a ray hits something the last frame showed and
+  the probe's smooth lobe where it does not (alpha 1 or 0 per pixel, composited in the scene shader). On a rough surface
+  those two alternate pixel to pixel, which is not noise around one value, and the network keeps the outliers: the racing
+  game's road lost up to a quarter of its brightness for the first 3 seconds (it creeps back over about 190 frames; with
+  SDFGI off, the game's ramping GI, there was no gap at all), and a scratch floor under a bright slab gained a smeared
+  blob and speckles (plane mean 41.7 against 39.5/255 with it off, rough 0.5; at 0.05 the gap was 0.1, at 0.15 0.4, at 0.25
+  1.1, at 0.5 3.3). What was ruled out, one change at a time on the race's 60 fps fixed-step movie (mean of off minus on over
+  frames 20 to 110, 5.0 is the bug, about 0 is fixed): specular albedo set to 0, 0.3 or 1 (4.7 to 5.3), diffuse albedo
+  0, 0.3 or 1, both guides as 16-bit float instead of 8-bit (4.5), no hit distance (4.8) or hit distance forced to a miss
+  (4.7), pre-exposure 0.25, 4 or 16 and the exposure scale (4.4 to 4.8), the firefly clamp off or the hit clamp 1, 4 or
+  16 (4.7), the bias-current-colour mask (4.9), 4 samples per pixel with closest hit (4.1 against 5.0 for 1), only the
+  noisy copy feeding the scene shader without the network (1.3 on the single 3 s shot, where the bug read 8.8, so the signal itself is fine). What worked: reflections
+  rays reading no last frame (the signal gone, -0.3); NGX preset D (1.7); and, the one kept, feeding the network our
+  denoiser's reflections (0.5; the other roughness ends agree to 0.03 in the scratch scene). **How to check it again:**
+  the scene shader only uses ray traced reflections when the environment has `ssr_enabled` on (they take SSR's place), so a
+  scratch scene without it traces nothing and shows no difference at all (the first scratch scene here did exactly that).
+  `--fixed-fps 60 --write-movie` makes the race deterministic; the autopilot at real speed is not (it ran 8 to 17 fps on a
+  shared GPU, and the craft was in a different place at "3 s" in each run).
 
 - **Trap 2.77-a: a native-only shader feature must leave the web shaders byte for byte alone.** The scene and sky shaders
   gained a binding, a function and a call; the web target must not see any of it, or the interface references, the baked

@@ -31,6 +31,7 @@
 #include "raytracing_scene.h"
 
 #include "core/os/os.h"
+#include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
@@ -461,6 +462,7 @@ RaytracingScene::RaytracingScene() {
 	// WebGPU shader baker never compiles it.
 	Vector<ShaderRD::VariantDefine> modes;
 	modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+	PipelineCompileLog::Scope log_scope("rt_multimesh_shader");
 	multimesh_shader.initialize(modes);
 	multimesh_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 	multimesh_shader.enable_group(0);

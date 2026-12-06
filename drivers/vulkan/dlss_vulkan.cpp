@@ -32,6 +32,8 @@
 
 #include "dlss_vulkan.h"
 
+#include "nvsdk_ngx_helpers_vk.h"
+
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -41,12 +43,11 @@
 #include "core/string/print_string.h"
 #include "core/templates/local_vector.h"
 #include "core/version.h"
-
-#include <atomic>
 #include "drivers/vulkan/rendering_device_driver_vulkan.h"
+#include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/rendering_device.h"
 
-#include "nvsdk_ngx_helpers_vk.h"
+#include <atomic>
 // After the Super Resolution helpers: its header uses their GBuffer type and image view check.
 #include "nvsdk_ngx_helpers_dlssd_vk.h"
 #include "nvsdk_ngx_helpers_dlssg_vk.h"
@@ -257,6 +258,7 @@ bool ensure_feature(Context *p_context, VkCommandBuffer p_cmd) {
 	if (p_context->failed) {
 		return false;
 	}
+	PipelineCompileLog::Scope log_scope(p_context->params.ray_reconstruction ? "ngx_create_dlss_rr" : "ngx_create_dlss_sr");
 	if (!p_context->ngx_params) {
 		NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_AllocateParameters(&p_context->ngx_params);
 		if (NVSDK_NGX_FAILED(r)) {
@@ -712,6 +714,7 @@ bool ensure_fg_feature(FGContext *p_context, VkCommandBuffer p_cmd) {
 	if (p_context->failed) {
 		return false;
 	}
+	PipelineCompileLog::Scope log_scope("ngx_create_dlss_fg");
 	if (!p_context->ngx_params) {
 		NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_AllocateParameters(&p_context->ngx_params);
 		if (NVSDK_NGX_FAILED(r)) {

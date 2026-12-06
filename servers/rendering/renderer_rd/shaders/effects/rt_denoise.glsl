@@ -238,13 +238,16 @@ void main() {
 
 #endif // MODE_ATROUS
 
-#if defined(MODE_COPY) || defined(MODE_COPY_R8)
+#if defined(MODE_COPY) || defined(MODE_COPY_R8) || defined(MODE_MIX_RAW)
 
 // No denoising: the noisy signal goes to the texture the scene shader reads, as it is, for a denoiser that comes later
 // (DLSS Ray Reconstruction works on the lit image).
 layout(set = 1, binding = 0) uniform sampler2D input_signal;
 #ifdef MODE_COPY_R8
 layout(r8, set = 1, binding = 1) uniform restrict writeonly image2D output_signal;
+#elif defined(MODE_MIX_RAW)
+// In place: the target holds the denoised signal, and the noisy one is mixed back into it by roughness.
+layout(rgba16f, set = 1, binding = 1) uniform restrict image2D output_signal;
 #else
 layout(rgba16f, set = 1, binding = 1) uniform restrict writeonly image2D output_signal;
 #endif
@@ -252,7 +255,11 @@ layout(rgba16f, set = 1, binding = 1) uniform restrict writeonly image2D output_
 layout(push_constant, std430) uniform Params {
 	ivec2 rect_offset;
 	float firefly; // As the temporal pass's: a sample this many times brighter than its brightest neighbour is cut down (0: off).
+	float rough_low; // MODE_MIX_RAW: the noisy signal below this roughness...
+	float rough_high; // ...and the denoised one from this roughness up.
 	float pad0;
+	float pad1;
+	float pad2;
 }
 params;
 
@@ -285,6 +292,10 @@ void main() {
 			current.rgb *= limit / luma;
 		}
 	}
+#endif
+#ifdef MODE_MIX_RAW
+	float roughness = rt_decode_roughness(texelFetch(normal_roughness_buffer, pixel, 0).w);
+	current = mix(current, imageLoad(output_signal, pixel), smoothstep(params.rough_low, params.rough_high, roughness));
 #endif
 	imageStore(output_signal, pixel, current);
 }
