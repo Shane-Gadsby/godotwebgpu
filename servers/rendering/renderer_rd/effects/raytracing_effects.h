@@ -33,6 +33,7 @@
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/hash_map.h"
+#include "servers/rendering/renderer_rd/effects/raytracing_alpha.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -65,6 +66,7 @@ public:
 
 	struct FrameParams {
 		RID tlas;
+		RaytracingAlpha *alpha = nullptr; // What the shadow and ambient occlusion passes alpha test with.
 		Projection projection; // The view's projection, as the renderer gives it.
 		Projection prev_projection;
 		Transform3D camera_transform;

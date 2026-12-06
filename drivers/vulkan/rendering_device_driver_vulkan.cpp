@@ -6547,6 +6547,17 @@ void RenderingDeviceDriverVulkan::_acceleration_structure_create(VkAccelerationS
 #endif
 }
 
+uint64_t RenderingDeviceDriverVulkan::acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) {
+#if VULKAN_RAYTRACING_ENABLED
+	const AccelerationStructureInfo *accel_info = (const AccelerationStructureInfo *)p_acceleration_structure.id;
+	ERR_FAIL_NULL_V_MSG(accel_info, 0, "Vulkan raytracing acceleration structure input parameter is not valid.");
+	// An instance record names a structure by the address of the buffer it lives in, as acceleration_structure_instance_write() does.
+	return buffer_get_device_address(accel_info->buffer);
+#else
+	return 0;
+#endif
+}
+
 void RenderingDeviceDriverVulkan::acceleration_structure_free(AccelerationStructureID p_acceleration_structure) {
 #if VULKAN_RAYTRACING_ENABLED
 	AccelerationStructureInfo *accel_info = (AccelerationStructureInfo *)p_acceleration_structure.id;

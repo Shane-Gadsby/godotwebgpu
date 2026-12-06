@@ -619,6 +619,92 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 	return OK;
 }
 
+uint32_t RenderingDevice::tlas_instance_size() const {
+	return driver->api_trait_get(RDD::API_TRAIT_ACCELERATION_STRUCTURE_INSTANCE_SIZE);
+}
+
+Error RenderingDevice::tlas_instances_write(Span<AccelerationStructureInstance> p_instances, uint8_t *r_data) {
+	const uint32_t instance_size = tlas_instance_size();
+	for (uint32_t i = 0; i < p_instances.size(); i++) {
+		const AccelerationStructureInstance &rd_instance = p_instances[i];
+
+		RDD::AccelerationStructureInstance rdd_instance;
+		rdd_instance.transform = rd_instance.transform;
+		rdd_instance.id = rd_instance.id;
+		rdd_instance.mask = rd_instance.mask;
+		rdd_instance.hit_sbt_offset = _decode_hit_sbt_range_offset(rd_instance.hit_sbt_range);
+		rdd_instance.flags = rd_instance.flags;
+
+		if (rd_instance.blas.is_valid()) {
+			AccelerationStructure *blas = acceleration_structure_owner.get_or_null(rd_instance.blas);
+			ERR_FAIL_NULL_V(blas, ERR_INVALID_PARAMETER);
+			ERR_FAIL_COND_V(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, ERR_INVALID_PARAMETER);
+			rdd_instance.blas = blas->driver_id;
+		}
+
+		driver->acceleration_structure_instance_write(r_data + instance_size * i, rdd_instance);
+	}
+	return OK;
+}
+
+uint64_t RenderingDevice::blas_get_device_address(RID p_blas) {
+	AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
+	ERR_FAIL_NULL_V_MSG(blas, 0, "BLAS argument is not valid.");
+	ERR_FAIL_COND_V(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, 0);
+	return driver->acceleration_structure_get_device_address(blas->driver_id);
+}
+
+Error RenderingDevice::tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer, uint32_t p_instance_count, Span<RID> p_blases) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Building TLAS is forbidden during creation of a draw list.");
+	ERR_FAIL_COND_V_MSG(compute_list.active, ERR_INVALID_PARAMETER, "Building TLAS is forbidden during creation of a compute list.");
+	ERR_FAIL_COND_V_MSG(raytracing_list.active, ERR_INVALID_PARAMETER, "Building TLAS is forbidden during creation of a raytracing list.");
+
+	AccelerationStructure *tlas = acceleration_structure_owner.get_or_null(p_tlas);
+	ERR_FAIL_NULL_V_MSG(tlas, ERR_INVALID_PARAMETER, "TLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(p_instance_count > tlas->max_instance_count, ERR_INVALID_PARAMETER, "Exceeded the maximum amount of instances allowed in the TLAS.");
+
+	Buffer *instance_buffer = _get_buffer_from_owner(p_instance_buffer);
+	ERR_FAIL_NULL_V_MSG(instance_buffer, ERR_INVALID_PARAMETER, "The instance buffer is not valid.");
+	ERR_FAIL_COND_V_MSG(uint64_t(p_instance_count) * tlas_instance_size() > instance_buffer->size, ERR_INVALID_PARAMETER, "The instance buffer is smaller than the instances it should hold.");
+
+	Error err = _acceleration_structure_scratch_buffer_create(tlas);
+	ERR_FAIL_COND_V(err != OK, err);
+
+	_tlas_remove_blas_dependencies(tlas, p_tlas);
+
+	thread_local LocalVector<RDG::ResourceTracker *> draw_trackers;
+	draw_trackers.clear();
+
+	// The instance records, written by the GPU, are read by the build, which the buffer's own tracker orders after the shader.
+	if (instance_buffer->draw_tracker != nullptr) {
+		draw_trackers.push_back(instance_buffer->draw_tracker);
+	}
+
+	for (const RID &blas_id : p_blases) {
+		AccelerationStructure *blas = acceleration_structure_owner.get_or_null(blas_id);
+		ERR_FAIL_NULL_V(blas, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V_MSG(blas->invalidated, ERR_INVALID_PARAMETER, "BLAS either has not been built yet, or has been invalidated by an operation and needs to be rebuilt.");
+
+		if (!tlas->acceleration_structure_dependencies.has(blas_id)) {
+			tlas->acceleration_structure_dependencies.insert(blas_id);
+			blas->acceleration_structure_dependencies.insert(p_tlas);
+
+			if (blas->draw_tracker != nullptr) {
+				draw_trackers.push_back(blas->draw_tracker);
+			}
+		}
+	}
+
+	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer->driver_id, 0, p_instance_count, tlas->draw_tracker, draw_trackers);
+
+	tlas->invalidated = false;
+
+	return OK;
+}
+
 /**********************************/
 /**** HIT SHADER BINDING TABLE ****/
 /**********************************/

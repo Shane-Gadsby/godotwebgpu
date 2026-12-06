@@ -9,6 +9,7 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #include "rt_common_inc.glsl"
+#include "rt_alpha_inc.glsl"
 
 layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
 layout(set = 0, binding = 2) uniform sampler2D depth_buffer;
@@ -77,10 +78,9 @@ void main() {
 		vec3 direction = basis * rt_cosine_hemisphere(xi);
 
 		rayQueryEXT ray_query;
-		// Only what the scene shows (MASK_GEOMETRY, 0x80) occludes ambient light.
-		rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0x80u, origin, 0.0, direction, params.radius);
-		while (rayQueryProceedEXT(ray_query)) {
-		}
+		// Only what the scene shows occludes ambient light: MASK_GEOMETRY (0x80) and MASK_ALPHA (0x40), whose triangles are tested.
+		rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsTerminateOnFirstHitEXT, 0xC0u, origin, 0.0, direction, params.radius);
+		RT_ALPHA_TRACE(ray_query)
 
 		if (rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
 			open += 1.0;

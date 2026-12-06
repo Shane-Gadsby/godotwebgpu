@@ -65,10 +65,10 @@ const StringName &RaytracingEffects::context_gi() {
 	return name;
 }
 
-// Debugging aid for frame cost work: GODOT_RT_SKIP=trace or denoise leaves that stage out.
+// Debugging aid for frame cost work: GODOT_RT_SKIP=trace or denoise leaves that stage out (a comma separated list works).
 static bool _skip_stage(const char *p_stage) {
 	static String skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP");
-	return skip == p_stage;
+	return skip.split(",").has(String(p_stage));
 }
 
 static void _store_matrix(const Projection &p_mtx, float *p_array) {
@@ -289,6 +289,9 @@ void RaytracingEffects::trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers,
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, shadows_pipelines[mode]);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy), 0);
+	if (frame_params.alpha != nullptr) {
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader), 1);
+	}
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, rect.size.x, rect.size.y, 1);
 	RD::get_singleton()->compute_list_end();
@@ -326,6 +329,9 @@ void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ao_pipeline);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy), 0);
+	if (frame_params.alpha != nullptr) {
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader), 1);
+	}
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
 	RD::get_singleton()->compute_list_end();

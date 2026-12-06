@@ -882,6 +882,9 @@ public:
 	virtual AccelerationStructureID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags) = 0;
 	virtual void acceleration_structure_instance_write(uint8_t *r_driver_instance, const AccelerationStructureInstance &p_instance) = 0;
 
+	// The address an instance record names a bottom level structure by (0 where the driver has no such thing).
+	virtual uint64_t acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) { return 0; }
+
 	virtual void acceleration_structure_free(AccelerationStructureID p_acceleration_structure) = 0;
 	virtual uint32_t acceleration_structure_get_scratch_size_bytes(AccelerationStructureID p_acceleration_structure) = 0;
 
