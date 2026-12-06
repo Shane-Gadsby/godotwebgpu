@@ -219,7 +219,7 @@
 			<return type="void" />
 			<param index="0" name="enabled" type="bool" />
 			<description>
-				If [code]true[/code], [method get_mesh] builds virtual geometry data for every static triangle surface, as [method ArrayMesh.generate_virtual_geometry] does. The scene importer sets it from the mesh option [b]Generate > Virtual Geometry[/b].
+				If [code]true[/code], [method get_mesh] builds virtual geometry data for every static triangle surface, as [method ArrayMesh.generate_virtual_geometry] does. The scene importer sets it from the mesh option [b]Generate &gt; Virtual Geometry[/b].
 			</description>
 		</method>
 	</methods>

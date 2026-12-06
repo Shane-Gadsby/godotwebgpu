@@ -274,7 +274,8 @@ private:
 		bool use_directional_soft_shadow = false;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		bool use_material_feedback = false;
-		// Set on the opaque list's passes: what virtualized geometry decided to draw for its elements.
+		// Set on the opaque list's passes and on the shadow passes: what virtualized geometry decided to draw for its
+		// elements.
 		const RendererRD::VirtualGeometryRD::Result *virtual_geometry = nullptr;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
@@ -1025,9 +1026,25 @@ public:
 	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
 	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_motion_result; // The motion list's.
 	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.
-	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers);
+	// Culls the virtualized geometry elements of one render list. Occlusion needs the viewport's own depth from last frame.
+	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::VirtualGeometryRD::Context p_context, RendererRD::VirtualGeometryRD::Result &r_result, bool p_use_occlusion);
 	bool _virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	// What the normal path would have counted as primitives for this element, for the rendering info.
+	uint32_t _virtual_geometry_cpu_primitives(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	// The shadow maps of one batch (_render_shadow_begin() to _render_shadow_end()): each pass adds its view and its
+	// virtualized geometry casters, one cull in _render_shadow_process() serves them all.
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_shadow_result;
+	LocalVector<RendererRD::VirtualGeometryRD::View> virtual_geometry_shadow_views;
+	LocalVector<RendererRD::VirtualGeometryRD::CullInstance> virtual_geometry_shadow_instances;
+	uint64_t virtual_geometry_shadow_key = 0;
+	// Across the frame's batches: what the normal path counted for the casters virtual geometry drew instead.
+	int64_t virtual_geometry_shadow_cpu_primitives = 0;
+	bool virtual_geometry_shadow_active = false;
+	void _virtual_geometry_add_shadow_view(const Projection &p_projection, const Transform3D &p_transform, const Size2i &p_pixels, uint32_t p_from, uint32_t p_count, RenderingServerTypes::RenderInfo *p_render_info);
+	void _virtual_geometry_shadow_cull();
+	void _virtual_geometry_shadow_info(RenderingServerTypes::RenderInfo *p_render_info);
 	// Order the opaque list by mesh before material (see RenderList::SortByKeyGeometryFirst); tied to API_TRAIT_BATCH_INSTANCE_DRAWS for now.
 	bool geometry_first_sort = false;
 

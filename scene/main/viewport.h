@@ -401,6 +401,7 @@ private:
 	float mesh_lod_threshold = 1.0;
 	bool virtual_geometry_enabled = true;
 	float virtual_geometry_error_threshold = 1.0;
+	float virtual_geometry_shadow_error_threshold = 1.0;
 	bool use_occlusion_culling = false;
 
 	Ref<ViewportTexture> default_texture;
@@ -733,6 +734,8 @@ public:
 	bool is_virtual_geometry_enabled() const;
 	void set_virtual_geometry_error_threshold(float p_pixels);
 	float get_virtual_geometry_error_threshold() const;
+	void set_virtual_geometry_shadow_error_threshold(float p_texels);
+	float get_virtual_geometry_shadow_error_threshold() const;
 	float get_mesh_lod_threshold() const;
 
 	void set_use_occlusion_culling(bool p_us_occlusion_culling);

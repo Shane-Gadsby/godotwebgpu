@@ -3852,6 +3852,12 @@
 		<member name="rendering/virtual_geometry/max_clusters_per_instance" type="int" setter="" getter="" default="4096">
 			The most clusters one instance of a virtual geometry mesh can draw in a frame. An indirect draw needs a buffer region of known size, so every instance gets this many clusters of room, or as many as the mesh has at its finest level if that is fewer (about 100 to 200 triangles each, 20 bytes of room each). A mesh close to the camera at a small [member Viewport.virtual_geometry_error_threshold] can want more than the default; clusters past the limit are not drawn, so raise it if holes appear. Read when the project starts.
 		</member>
+		<member name="rendering/virtual_geometry/max_clusters_per_shadow_view" type="int" setter="" getter="" default="2048">
+			The most clusters one instance of a virtual geometry mesh can draw into one shadow map (one cascade of a directional light, one face of an omnidirectional light, one spot light). Like [member rendering/virtual_geometry/max_clusters_per_instance], and as a ceiling only: a shadow map gives each instance room for an estimate of what its size on the map needs, so the many small ones cost little. Clusters past the room are not drawn (holes in the shadow), so raise it if shadows of close-up meshes show holes. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/shadow_error_threshold" type="float" setter="" getter="" default="1.0">
+			The starting value of [member Viewport.virtual_geometry_shadow_error_threshold] for new viewports, in shadow map texels.
+		</member>
 		<member name="rendering/vrs/mode" type="int" setter="" getter="" default="0">
 			Set the default Variable Rate Shading (VRS) mode for the main viewport. See [member Viewport.vrs_mode] to change this at runtime, and [enum Viewport.VRSMode] for possible values.
 		</member>
