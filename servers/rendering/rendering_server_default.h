@@ -424,6 +424,7 @@ public:
 	FUNC3(mesh_surface_set_virtual_geometry, RID, int, const Vector<uint8_t> &)
 	FUNC2RC(Vector<uint8_t>, mesh_surface_get_virtual_geometry, RID, int)
 	FUNC0RC(bool, is_virtual_geometry_supported)
+	FUNC0RC(bool, is_gpu_driven_supported)
 	FUNC4(mesh_surface_update_attribute_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_skin_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_index_region, RID, int, int, const Vector<uint8_t> &)
@@ -866,6 +867,7 @@ public:
 	FUNC1(viewport_set_occlusion_culling_build_quality, RSE::ViewportOcclusionCullingBuildQuality)
 	FUNC2(viewport_set_mesh_lod_threshold, RID, float)
 	FUNC4(viewport_set_virtual_geometry, RID, bool, float, float)
+	FUNC3(viewport_set_gpu_driven, RID, bool, RSE::ViewportGPUDrivenQuality)
 
 	FUNC3R(int, viewport_get_render_info, RID, RSE::ViewportRenderInfoType, RSE::ViewportRenderInfo)
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)

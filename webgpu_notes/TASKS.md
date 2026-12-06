@@ -3970,6 +3970,173 @@ changes, and a `PIPELINE_FEATURE_DLSS` / `_RAYTRACING` flag belongs next to the 
 machine that has run the game once; replaying would only help the first run, which `precompile_pipelines()` already
 moves behind a loading screen without a file to gather, ship and keep in step with the shaders.
 
+### 2.76 GPU-driven culling and indirect draws for all meshes `PHASE 1 DONE 2026-12-07` *(AAA gap 3; work task 111)*
+
+Godot builds its draw lists on the CPU: a cull walks the scene, every surviving instance becomes a list element, the lists are
+sorted, and the draws are recorded. That is the usual limit with thousands of objects. This section extends what virtual
+geometry (§2.72) does for clusters, GPU culling and indirect draws, to ordinary mesh instances and MultiMesh instances,
+in the camera's passes and the shadow passes. Native Vulkan Forward+ only; it is off by default, per viewport, and the
+CPU path is the fallback whenever it is off or the GPU cannot do it.
+
+**The gap, measured (2026-12-07, 4080 SUPER, 1920 x 1080).** A city of 8,100 `MeshInstance3D` (8 meshes from 24 to 9,000
+triangles, 8 materials, buildings 3 to 30 m tall on a 6 m grid with streets every seventh row) plus 50,000 tree
+instances in four `MultiMesh`es, a sun with four cascades casting shadows. Scratch project
+`webgpu_tests/gpu_driven` (arguments in `main.gd`). Times are the viewport's measured CPU time (cull included) and GPU time,
+the best of three runs' medians, normal path against `gpu_driven_enabled`:
+
+| Scene and view | CPU ms, normal | CPU ms, GPU driven | GPU ms, normal | GPU ms, GPU driven |
+|---|---|---|---|---|
+| 8,100 nodes + 50,000 tree instances, from a street, shadows | 6.4 | 7.4 | 6.5 | 2.3 |
+| the same, no shadows | 2.6 | 3.1 | 2.6 | 0.32 |
+| the same, from above (most of it in view) | 8.4 | 7.7 | 6.6 | 4.7 |
+| the same, flying down a street at 72 m/s | 3.6 | 2.7 | 5.3 | 2.1 |
+| the same from a street, every building its own material (5,362 draws) | 8.4 | 9.4 | 14.5 | 10.6 |
+| the 8,100 buildings as 64 MultiMeshes (125 draws), street | 0.58 | 0.86 | 4.0 | 1.55 |
+| the same, from above | 0.54 | 0.81 | 3.9 | 3.0 |
+| the same, flying | 0.57 | 0.85 | 3.8 | 1.55 |
+
+(The 10th percentile of 300 frames, best over three runs of each arm run in turn, because the 4080 was shared with other
+sessions and the machine's load average sat near 30: the medians of the same runs were up to three times higher for both
+arms, 15.3 against 11.2 ms of GPU in the street. Compare within a row. The CPU column is the viewport's measured render
+time, cull and recording included, not the frame.) The picture is identical to the normal path's pixel for pixel in the
+street, from above, and with the MultiMesh city (RMSE 0), and 0.4% RMSE flying down a street at 72 m/s (49 of 90 frames differ at all, on average 0.05% of the pixels, the worst frame
+2.4%), which is the occlusion test's one frame of lag (trap 2.76-a).
+
+
+Where the CPU goes in the normal path (stage timers behind `GODOT_GPU_DRIVEN_PROFILE=1`, ms a frame, street view with shadows):
+scene cull 1.4, building and sorting the camera's lists 2.8, building the four cascades' lists 2.6, recording every pass
+0.3 (275 draws: the engine already batches equal elements into one instanced draw). Give every building its own material
+(5,300 draws) and recording grows to 6.4, the lists stay about the same. So **the CPU cost is per instance, in the cull
+and the list building, and per draw in the recording; it is not in the GPU command stream**.
+
+**What it does not do, and why that is the honest result.** The GPU culling here chooses which instances of a draw
+reach the GPU; it does not take the per-instance work off the CPU, because the CPU still culls the scene, builds the
+elements and fills the instance data before the GPU can be asked anything. A `MeshInstance3D` scene therefore
+spends the same CPU with it on (the stage timers add 0.2 to 1 ms for gathering the bounds), and wins on the GPU: occluded
+instances are never shaded, and `MultiMesh` instances are culled one by one for the first time (the engine tests a whole
+`MultiMesh` by one AABB). The CPU gain is for scenes made of `MultiMesh`es: the 8,100 buildings as 64 `MultiMesh`es
+(one per mesh and material) cost 0.6 ms of CPU against 6.4 ms as nodes, with the GPU doing the per-instance work.
+Taking the per-instance CPU work away for plain nodes needs a GPU-resident scene (see "Next").
+
+**Upstream status** (looked up 2026-12-07 through the Gemini Neon research model; the numbers are its and unchecked
+by me beyond the engine's own source). Godot 4.4 added `RenderingDevice.draw_list_draw_indirect()` (PR 97247) and
+`multimesh_allocate_data(use_indirect)` with `multimesh_get_command_buffer_rd_rid()` (PR 99455), the building blocks for a
+user's own compute culling of a `MultiMesh`. There is no GPU frustum or HZB culling of `MeshInstance3D` or `MultiMesh`
+in 4.5 to 4.7, `MultiMesh` is tested as one AABB (proposal 10669 asks for per-instance culling), and the indirect
+draw with a GPU-written count is an open proposal (13652; this fork added `draw_list_draw_indexed_indirect_count` for §2.72).
+Virtualised geometry is proposal 2793, mesh shaders 6822, sub-pixel culling 4799, occlusion by proxy meshes 3914.
+Nothing here is upstream; the changes are in new files plus small edits to `render_forward_clustered.*`.
+
+**Design (as built).**
+- **What the CPU still does, and what moved.** The scene cull, the render lists and their sort are untouched, so every draw
+  keeps its material, its pipeline, its place in the batching order and its depth pre-pass. What the GPU now decides,
+  per instance, is whether the instance is drawn: a compute pass runs before the depth pre-pass and writes what to draw
+  into buffers the CPU never reads, and the draws read their instance counts from them (`RenderingDevice`'s multi draw
+  indirect with a count, §2.72, and a plain indirect draw). When it is off, or the GPU lacks the feature, nothing of
+  this runs and the lists draw as before.
+- **A run of mesh instances.** The renderer already draws a run of equal elements (same mesh, material and pipeline,
+  consecutive in the sorted list) as one instanced draw, element `i + k` reading instance data `base + k`. A thread per
+  element tests its world bounds (which `_fill_instance_data()` keeps while the feature is on, since it has the instance
+  in hand) against the camera's frustum, last frame's depth and a smallest size; a second pass turns every streak of
+  drawn neighbours into one indexed indirect command (`instanceCount` = the streak, `firstInstance` = its start, which
+  the scene shader adds to the push constant's base index). A run drawn whole is still one instanced draw; a run half
+  hidden is a few. The commands are one multi draw indirect with the count in a buffer (`draw_list_draw_indexed_indirect_count`).
+  Instance data is not moved: the scene's instance buffer is a persistent upload buffer the GPU should not write, and
+  streaks are what keep instancing without that.
+- **A MultiMesh.** One thread per instance, working the world bounds out from the transform in the MultiMesh's own
+  buffer (owner transform times instance transform, the mesh surface's AABB). Survivors are packed to the front of a
+  buffer of their own (colour, custom data and the previous frame's copy of an interpolated MultiMesh included), the draw's
+  `instanceCount` is the survivor count (an atomic on the draw's command), and the element binds a uniform set over the packed
+  buffer in place of the MultiMesh's (`transforms_uniform_set` is per element, so nothing in the scene shader changes). One
+  instanced draw however many survive. A shader that reads `INSTANCE_ID` keeps its MultiMesh out of this (packing renumbers
+  the instances; `ShaderData::uses_instance_id`), as do 2D transforms, indirect MultiMeshes, particles and fewer than 16
+  instances; `rendering/gpu_driven/max_instances_per_draw` (default 262,144) caps the packed copy (a buffer the size of
+  the MultiMesh per draw per view).
+- **Passes.** The opaque list's depth pre-pass and colour pass share one cull; the motion list (what FSR 2 and DLSS draw
+  moving surfaces in) has its own; every shadow pass of a batch of lights (cascades, spot lights, cube faces) goes
+  through one `_gpu_driven_shadow_cull()` like virtual geometry's. The depth pre-pass of a GPU-driven draw uses the
+  surface's full vertex buffers, not the shadow variant's position-only ones (the commands carry one index count), as
+  virtual geometry's draws do. Shadow passes cull `MultiMesh` casters against the light's frustum (a directional light's
+  near plane dropped, so casters between it and the map stay) and nothing else; **mesh instance casters in a shadow
+  pass are not culled by the GPU**, because the CPU's per-light frustum cull is already exact for them and an occlusion
+  test against the camera's depth would be wrong for a shadow caster.
+- **Quality.** `Viewport.gpu_driven_quality`: `GPU_DRIVEN_QUALITY_FRUSTUM` (the camera's frustum, and the frustum of each
+  shadow map for a MultiMesh), `GPU_DRIVEN_QUALITY_OCCLUSION` (default; also a depth pyramid of the previous frame,
+  built once per frame by `VirtualGeometryRD::build_depth_pyramid()` and shared with virtual geometry), and
+  `GPU_DRIVEN_QUALITY_MAX_CULLING` (also nothing under about three quarters of a pixel). The occlusion test looks up
+  the box's screen rectangle, grown by how far its centre moved since last frame, in the pyramid's farthest depth.
+- **Off, unsupported, excluded.** Off by default. `RenderingServer.is_gpu_driven_supported()` is true where the device
+  reads a draw count from a buffer (`SUPPORTS_DRAW_INDIRECT_COUNT`: native Vulkan); the object and the shader exist
+  only then, and the shader carries `GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT`, so a web export never bakes or
+  converts it. It does not touch transparent or alpha-blended surfaces, skinned and blend-shaped meshes, particles,
+  virtualised geometry (its own cull), emulated point size, reflection probes, XR, the firstInstance path of the web
+  drivers, or the debug views of virtual geometry; those draw as they always did.
+- **API.** `Viewport.gpu_driven_enabled`, `Viewport.gpu_driven_quality` (`Viewport.GPUDrivenQuality`),
+  `RenderingServer.viewport_set_gpu_driven()`, `RenderingServer.is_gpu_driven_supported()`
+  (`RenderingServer.ViewportGPUDrivenQuality`), project settings `rendering/gpu_driven/enabled`, `.../quality` and
+  `.../max_instances_per_draw`. Debug: `GODOT_GPU_DRIVEN_STATS=1` prints what the cull tested, removed and drew every
+  120 frames (read back asynchronously); `GODOT_GPU_DRIVEN_PROFILE=1` prints the CPU time of each stage
+  (`servers/rendering/gpu_driven_profile.h`).
+- **Where.** `servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.*`, `shaders/gpu_driven/gpu_driven_cull.glsl`
+  (three kernels), `forward_clustered/render_forward_clustered_gpu_driven.cpp`, and small edits in
+  `render_forward_clustered.*` (the draw loop, `_fill_instance_data()`, the shadow batch hooks), `mesh_storage.*`
+  (index count at a LOD, MultiMesh stride), `virtual_geometry_rd.*` (the shared pyramid), the viewport plumbing.
+
+**Status 2026-12-07 (phase 1, native Vulkan, RTX 4080 SUPER).** Built and working: the three kernels, both draw kinds,
+the camera passes (depth pre-pass, colour pass, the motion list) and the shadow passes (MultiMesh casters), the
+quality levels, the API, the class reference, a `dev_mode=yes` editor build (`werror`). `webgpu_tests/gpu_driven/run.sh`
+(a small city under Xvfb: frustum culling is pixel for pixel the normal frame, the depth pyramid changes nothing from
+the street or above, the cull really culls, the MultiMesh city matches, the shadow passes cull MultiMesh casters) passes.
+The look hand-off is `gpu-driven-look-1`. The GPU time falls wherever something is hidden (the street, a fly-through) or
+a MultiMesh sheds instances; with most of the scene in view (from above) it is the depth pyramid alone that wins, a
+quarter to a third. Costs: the CPU gathers bounds and sets the cull up, 0.2 to 0.6 ms in the stage timers for 6,000
+elements; the GPU spends 0.1 to 0.5 ms in the cull (the depth pyramid and the three kernels, a stamp of `--gpu-profile`).
+
+**What is left (written down, not built).**
+- **Take the per-instance CPU work away for plain nodes.** The CPU cull and the list fill are 80% of the CPU in the
+  normal path and run for every instance whatever the GPU later decides. A GPU-resident scene would do: static
+  instances registered once into persistent buffers grouped by mesh and material (the renderer already hears of each
+  instance's transform and surface changes), culled on the GPU in cells, and drawn as a few elements per cell instead of
+  one per instance. It means skipping them in `RendererSceneCull`, which every other consumer of that list (probes,
+  voxel GI, SDFGI, lightmaps, the shadow caster lists) has to keep seeing, and a place for the per-instance fade, GI
+  and lightmap data the element fill computes each frame. Until then, 10,000+ identical-material props want to be
+  `MultiMesh`es, where the CPU cost is per MultiMesh.
+- **Two-phase occlusion.** Draw what was visible last frame, build the pyramid from that frame's own depth, test the rest
+  against it and draw what turns up. It removes the one frame of lag at speed (the racing game's 250 m/s) and needs a
+  second small depth pre-pass and a persistent per-instance visibility bit (a stable id for a plain node).
+- **Mesh instance casters in shadow passes** (a light's own pyramid, or a size test against the shadow map's texels) and
+  **transparent surfaces** are not culled by the GPU.
+- Ordinary-run streaks fragment when visibility is random inside a run (worst case a command per two elements);
+  sorting a run's elements spatially would keep them long. The rendering info's primitive counts are what the CPU counted.
+
+**Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
+
+- **Trap 2.76-a: occlusion against last frame's depth lags a frame at speed.** An instance that is just uncovered by the
+  camera moving past an occluder was hidden in last frame's depth, so it is culled and appears a frame late (the fly-through's
+  0.1% of pixels). Growing the looked-up rectangle by how far the instance's own centre moved helps little, since it is the
+  occluder's parallax that opens the gap, not the instance's. The fix is the two-phase test above, not a margin. The worst case
+  is a camera that passes through a wall: the wall filled last frame's depth, so the whole frame behind it is culled (my
+  first fly path went through buildings and lost 70% of the picture in two frames; the shipped one stays in the street).
+- **Trap 2.76-b: one indirect command per surviving instance is slower than the instanced draw it replaces.** The first
+  version wrote one command of one instance for every survivor (the instance number in `firstInstance`, which keeps
+  `INSTANCE_ID` stable). On the MultiMesh city from above the GPU went from 4.6 to 15.8 ms: 8,100 + 4 x 8,000 shadow draws at
+  about 0.25 us each. Streaks of neighbours for a run, and packing the survivors for a MultiMesh, brought it to 3.0.
+- **Trap 2.76-c: the scene's instance buffer cannot be compacted by the GPU.** It is a dynamic persistent upload buffer
+  (`BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT`, bound as `UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC`), written by the CPU through a
+  mapped pointer; packing survivors into it from a compute pass would fight that. Hence streaks for runs, and a separate
+  packed buffer plus a transform set swap for MultiMeshes.
+- **Trap 2.76-d: packing a MultiMesh renumbers its instances.** `INSTANCE_ID` is `gl_InstanceIndex`; a shader that reads it
+  (per-instance colour variation, say) would flicker as neighbours come and go. `ShaderData::uses_instance_id` keeps such a
+  MultiMesh out. The depth pre-pass of a GPU-driven draw also binds the full surface, not the shadow variant, because the
+  commands carry one index count.
+- **Trap 2.76-e: `perf` is not allowed here, and a shared GPU hides small wins.** `perf_event_paranoid` forbids it, so
+  `GODOT_GPU_DRIVEN_PROFILE=1` times the stages itself. With the load average near 30 and other sessions on the 4080, the
+  median of a run was often twice the clean figure for both arms; take the 10th percentile of many frames, run the arms
+  in turn, and wait for `nvidia-smi` to show the GPU quiet (`waitgpu.sh` in the scratch folder did).
+- **Trap 2.76-f: the three kernels share one source and one set of bindings.** A buffer a kernel does not touch might drop
+  out of its reflection, and a uniform set that still lists it could be refused; I did not test whether glslang does that,
+  and each kernel references every binding in a branch that never runs, as a precaution.
+
 ### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 4, board task 112, tag `aaa`)*
 
 Distant terrain and towers should haze and tint with distance and sun angle, and the sky, the sun's colour and the haze
