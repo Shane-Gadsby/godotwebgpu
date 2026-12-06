@@ -32,11 +32,10 @@
 // acceleration structures (RaytracingScene), the ray traced passes (RaytracingEffects) and the raster passes they replace.
 // The shaders live in shaders/effects/rt_*.glsl.
 
-#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
-
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_viewport.h"
@@ -80,6 +79,34 @@ static uint32_t rt_skipped_masked = 0;
 static uint32_t rt_skipped_translucent = 0;
 static uint32_t rt_skipped_alpha_failed = 0;
 
+// A material parameter as the material sets it, or the shader's default when the material leaves it unset.
+static Variant _raytracing_material_param(const SceneShaderForwardClustered::ShaderData *p_shader, RID p_material, const StringName &p_name) {
+	const Variant value = RendererRD::MaterialStorage::get_singleton()->material_get_param(p_material, p_name);
+	if (value.get_type() != Variant::NIL) {
+		return value;
+	}
+	const ShaderLanguage::ShaderNode::Uniform *uniform = p_shader->uniforms.getptr(p_name);
+	if (uniform == nullptr || uniform->default_value.is_empty()) {
+		return Variant();
+	}
+	return ShaderLanguage::constant_value_to_variant(uniform->default_value, uniform->type, uniform->array_size, uniform->hint);
+}
+
+// A custom shader that cuts its holes in code (discard, procedural or noise masks) cannot be followed by a ray query. It
+// may declare `uniform sampler2D rt_alpha_mask;` (coverage in alpha, in the mesh's first UV) and optionally
+// `uniform float rt_alpha_threshold;` and `uniform vec4 rt_alpha_uv_transform;` (mask UV = UV * xy + zw; give the mask
+// repeat_disable to clamp it to the edge), keep its discard for raster, and the ray traced scene tests that mask instead. One whose holes cannot
+// be put in a UV mask (3D noise) may declare `uniform bool rt_treat_as_opaque = true;` to be traced as solid.
+static bool _raytracing_shader_has_alpha_mask(const SceneShaderForwardClustered::ShaderData *p_shader) {
+	for (int i = 0; i < p_shader->texture_uniforms.size(); i++) {
+		const ShaderCompiler::GeneratedCode::Texture &texture = p_shader->texture_uniforms[i];
+		if (texture.array_size == 0 && texture.type == ShaderLanguage::TYPE_SAMPLER2D && String(texture.name) == "rt_alpha_mask") {
+			return true;
+		}
+	}
+	return false;
+}
+
 static bool _raytracing_alpha_material(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material, RendererRD::RaytracingAlpha::Request &r_request) {
 	if (p_material == nullptr) {
 		return false;
@@ -90,6 +117,8 @@ static bool _raytracing_alpha_material(const SceneShaderForwardClustered::Shader
 
 	// The index of the albedo texture among the material's textures, counted as the material storage fills them.
 	int albedo_index = -1;
+	int mask_index = -1;
+	bool mask_clamp = false;
 	int source_color_index = -1;
 	int source_color_count = 0;
 	int index = 0;
@@ -100,6 +129,10 @@ static bool _raytracing_alpha_material(const SceneShaderForwardClustered::Shader
 		}
 		const String name = String(texture.name).to_lower();
 		if (texture.array_size == 0 && texture.type == ShaderLanguage::TYPE_SAMPLER2D) {
+			if (String(texture.name) == "rt_alpha_mask") {
+				mask_index = index;
+				mask_clamp = texture.repeat == ShaderLanguage::REPEAT_DISABLE;
+			}
 			if (name == "texture_albedo" || (albedo_index < 0 && name.contains("albedo"))) {
 				albedo_index = index;
 			}
@@ -112,6 +145,25 @@ static bool _raytracing_alpha_material(const SceneShaderForwardClustered::Shader
 	}
 	if (albedo_index < 0 && source_color_count == 1) {
 		albedo_index = source_color_index;
+	}
+	if (mask_index >= 0) {
+		// An explicit mask wins over the albedo texture, with its own threshold and no albedo colour alpha.
+		if (mask_index >= textures.size()) {
+			return false;
+		}
+		r_request.albedo_texture = textures[mask_index];
+		const Variant mask_threshold = _raytracing_material_param(p_shader, material, "rt_alpha_threshold");
+		r_request.threshold = (mask_threshold.get_type() == Variant::FLOAT || mask_threshold.get_type() == Variant::INT) ? float(mask_threshold) : 0.5f;
+		r_request.albedo_alpha = 1.0f;
+		r_request.uv_clamp = mask_clamp;
+		const Variant uv_transform = _raytracing_material_param(p_shader, material, "rt_alpha_uv_transform");
+		if (uv_transform.get_type() == Variant::VECTOR4) {
+			r_request.uv_material = uv_transform;
+		} else if (uv_transform.get_type() == Variant::PLANE) {
+			const Plane plane = uv_transform;
+			r_request.uv_material = Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.d);
+		}
+		return true;
 	}
 	if (albedo_index < 0 || albedo_index >= textures.size()) {
 		// A shader whose alpha does not come from an albedo texture is left out: the alpha test could not follow it.
@@ -185,8 +237,14 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		// Translucent surfaces neither occlude nor reflect as solids and stay out of the scene. An alpha tested one (alpha
 		// scissor or hash, ALPHA_SCISSOR_THRESHOLD or ALPHA_HASH_SCALE) goes in with an alpha test of its albedo texture, which
 		// the shadow and ambient occlusion passes run; any other way of cutting holes (discard, depth prepass alpha) stays out.
-		const bool masked = shader->uses_alpha_clip || shader->uses_discard || shader->uses_depth_prepass_alpha || shader->uses_alpha_antialiasing;
-		const bool alpha_tested = shader->uses_alpha_clip;
+		bool masked = shader->uses_alpha_clip || shader->uses_discard || shader->uses_depth_prepass_alpha || shader->uses_alpha_antialiasing;
+		const bool code_cut = shader->uses_discard || shader->uses_depth_prepass_alpha;
+		bool treat_as_opaque = false;
+		if (code_cut && !shader->uses_alpha_clip && shader->uniforms.has("rt_treat_as_opaque") && sd->material != nullptr) {
+			treat_as_opaque = bool(_raytracing_material_param(shader, sd->material->get_material_rid(), "rt_treat_as_opaque"));
+		}
+		const bool alpha_tested = !treat_as_opaque && (shader->uses_alpha_clip || (code_cut && _raytracing_shader_has_alpha_mask(shader)));
+		masked = masked && !treat_as_opaque;
 		// A shader that writes ALPHA next to an alpha scissor threshold is cut, not blended.
 		const bool translucent = shader->uses_blend_alpha || (shader->uses_alpha && !alpha_tested) || shader->uses_screen_texture || shader->uses_depth_texture || shader->uses_normal_texture;
 		rt_skipped_masked += (masked && !alpha_tested) ? 1 : 0;

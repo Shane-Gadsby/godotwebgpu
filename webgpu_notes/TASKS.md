@@ -3410,6 +3410,14 @@ range, because an instance traced only through ray queries has none (the same id
   (`alpha_scissor_threshold`, 0.5 otherwise) and the albedo alpha, and a layer of a 512x512 R8 mask array holding the albedo
   texture's alpha (resampled by a compute pass once per distinct texture, 63 at most). Only the shadow and ambient occlusion
   passes test alpha (set 1 of their shaders); reflections and global illumination use 0x80 and never see these surfaces.
+- **Shaders that cut holes in code** (2026-12-07, for the racing game's foliage): a ray query cannot run a shader's
+  `discard`, so such a surface stays out of the scene unless it declares one of two uniforms. `uniform sampler2D
+  rt_alpha_mask;` (coverage in alpha, first UV set; optional `rt_alpha_threshold` and `rt_alpha_uv_transform`, UV * xy + zw;
+  `repeat_disable` on the mask clamps it half a texel in) makes it alpha tested against that mask while raster keeps its
+  `discard`. `uniform bool rt_treat_as_opaque = true;` puts it in as solid, for holes no UV mask holds (3D noise canopies, a
+  town shader whose only discard is a fence branch). Unset parameters take the shader's declared default, and an unset mask
+  with `hint_default_white` is full coverage. Checked on the foliage scratch scene: the masked shader's RT shadows match
+  StandardMaterial3D's except at leaf edges, opaque gives solid cards, neither uniform gives no leaf shadows (`rt-mask-look-1`).
 - `renderer_scene_cull.cpp`: `_gather_raytracing_instances()` lists every visible mesh of the scenario (not only the
   culled ones: an off screen caster matters), only when the viewport has a feature on and the renderer says it wants them
   (`RendererSceneRender::raytracing_wants_scene()` / `raytracing_set_scene()`, default no-ops for the other renderers).

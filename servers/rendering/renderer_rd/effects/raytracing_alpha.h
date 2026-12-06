@@ -67,6 +67,7 @@ public:
 		uint32_t attribute_stride = 0; // Bytes.
 		uint32_t uv_offset = 0; // Bytes.
 		bool uv_compressed = false;
+		bool uv_clamp = false; // Clamp the mask UV to the texture instead of repeating it (an rt_alpha_mask).
 		Vector4 uv_decode;
 		RID albedo_texture; // Invalid: the material has none, only its colour's alpha counts.
 		float threshold = 0.5;
