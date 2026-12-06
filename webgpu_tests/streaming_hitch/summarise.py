@@ -56,8 +56,8 @@ if __name__ == "__main__":
             ))
         if not stats:
             continue
-        med = [statistics.median(s[i] for s in stats) for i in range(6)]
-        print("{:<34} {:6.2f} {:6.2f} {:7.2f} {:7.2f} {:7.1f} {:7.2f} {:5d}".format(label, *med, len(stats)))
+        med: list[float] = [statistics.median(s[i] for s in stats) for i in range(6)]
+        print("{:<34} {:6.2f} {:6.2f} {:7.2f} {:7.2f} {:7.1f} {:7.2f} {:>5}".format(label, *med, len(stats)))
         if os.environ.get("REPS"):
             for s in stats:
                 print(
