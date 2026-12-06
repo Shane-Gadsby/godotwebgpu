@@ -279,6 +279,15 @@ bool Utilities::has_os_feature(const String &p_feature) const {
 #endif
 	}
 
+	if (p_feature == "dlss_ray_reconstruction") {
+		// Ray Reconstruction denoises what the hardware ray tracing effects leave noisy, so it needs ray queries too.
+#ifdef DLSS_ENABLED
+		return DLSSVulkan::is_ray_reconstruction_available() && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#else
+		return false;
+#endif
+	}
+
 	if (p_feature == "dlss") {
 		return RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
 	}

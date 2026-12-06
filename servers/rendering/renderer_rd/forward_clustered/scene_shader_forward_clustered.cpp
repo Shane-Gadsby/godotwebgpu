@@ -286,6 +286,8 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS + ubershader_base;
 		case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI:
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI + ubershader_base;
+		case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE:
+			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE + ubershader_base;
 		case PIPELINE_VERSION_DEPTH_PASS_MULTIVIEW:
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_MULTIVIEW + ubershader_base;
 		case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_MULTIVIEW:
@@ -466,6 +468,10 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 			case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI:
 			case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW:
 				blend_state = blend_state_depth_normal_roughness_giprobe;
+				break;
+			case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE:
+				// Normal and roughness, diffuse albedo and specular albedo.
+				blend_state = RD::PipelineColorBlendState::create_disabled(3);
 				break;
 			case PIPELINE_VERSION_DEPTH_PASS_WITH_MATERIAL:
 				// Writes to normal and roughness in opaque way.
@@ -741,6 +747,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED_MULTIVIEW, base_define + "\n#define USE_MULTIVIEW\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n#define MODE_RENDER_VOXEL_GI\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW
 			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED, base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_MATERIAL\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL
 			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED, _sdf_variant_define(base_define), false)); // SHADER_VERSION_DEPTH_PASS_WITH_SDF
+			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_RAYTRACING_GUIDES, base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n#define MODE_RENDER_RR_GUIDE\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE
 		}
 
 		Vector<String> color_pass_flags = {
@@ -781,6 +788,8 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		shader.set_group_bake_requirements(SHADER_GROUP_ADVANCED, ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED);
 		shader.set_group_bake_requirements(SHADER_GROUP_MULTIVIEW, ShaderRD::GROUP_BAKE_REQUIRES_XR);
 		shader.set_group_bake_requirements(SHADER_GROUP_ADVANCED_MULTIVIEW, ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED | ShaderRD::GROUP_BAKE_REQUIRES_XR);
+		// Only ever enabled for a viewport that uses DLSS Ray Reconstruction (native Vulkan, ray queries): never baked for WebGPU.
+		shader.set_group_bake_requirements(SHADER_GROUP_RAYTRACING_GUIDES, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 
 		// The SDF variant's defines come from device capabilities, so the shader
 		// baker has to be able to recompute them for the export target rather than
@@ -1139,6 +1148,10 @@ void SceneShaderForwardClustered::enable_advanced_shader_group(bool p_needs_mult
 		shader.enable_group(SHADER_GROUP_ADVANCED_MULTIVIEW);
 	}
 	shader.enable_group(SHADER_GROUP_ADVANCED);
+}
+
+void SceneShaderForwardClustered::enable_raytracing_guides_shader_group() {
+	shader.enable_group(SHADER_GROUP_RAYTRACING_GUIDES);
 }
 
 bool SceneShaderForwardClustered::is_multiview_shader_group_enabled() const {

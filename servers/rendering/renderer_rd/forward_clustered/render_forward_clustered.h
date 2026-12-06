@@ -60,6 +60,11 @@
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
+// DLSS Ray Reconstruction's guide buffers (only exist while it is on).
+#define RB_TEX_RR_DIFFUSE_ALBEDO SNAME("rr_diffuse_albedo")
+#define RB_TEX_RR_SPECULAR_ALBEDO SNAME("rr_specular_albedo")
+#define RB_TEX_RR_NORMALS_ROUGHNESS SNAME("rr_normals_roughness")
+#define RB_TEX_RR_HIT_DISTANCE SNAME("rr_hit_distance")
 
 namespace RendererSceneRenderImplementation {
 
@@ -129,7 +134,8 @@ public:
 		enum DepthFrameBufferType {
 			DEPTH_FB,
 			DEPTH_FB_ROUGHNESS,
-			DEPTH_FB_ROUGHNESS_VOXELGI
+			DEPTH_FB_ROUGHNESS_VOXELGI,
+			DEPTH_FB_ROUGHNESS_RR_GUIDE
 		};
 
 		RID render_sdfgi_uniform_set;
@@ -153,12 +159,20 @@ public:
 		RID get_voxelgi(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI, p_layer, 0); }
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
+		// DLSS Ray Reconstruction's guides: the albedos are written by the depth pass next to the normal and roughness, the
+		// packed normals (world space, roughness in alpha) by a compute pass after it.
+		void ensure_rr_guides();
+		RID get_rr_diffuse_albedo(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_DIFFUSE_ALBEDO, p_layer, 0); }
+		RID get_rr_specular_albedo(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_SPECULAR_ALBEDO, p_layer, 0); }
+		RID get_rr_hit_distance(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_HIT_DISTANCE, p_layer, 0); }
+		RID get_rr_normals_roughness(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_NORMALS_ROUGHNESS, p_layer, 0); }
+
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
 
 #ifdef DLSS_ENABLED
 		// Makes (or keeps) the DLSS context for the buffers' sizes and quality. True when it is new: its first frame resets the history.
-		bool ensure_dlss(bool p_auto_exposure);
+		bool ensure_dlss(bool p_auto_exposure, bool p_ray_reconstruction);
 		DLSSVulkan::Context *get_dlss_context() const { return dlss_context; }
 #endif
 
@@ -182,6 +196,8 @@ public:
 		static uint32_t get_specular_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_normal_roughness_format();
 		static uint32_t get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+		static RD::DataFormat get_rr_guide_format();
+		static RD::DataFormat get_rr_normals_format();
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 	};
@@ -223,6 +239,7 @@ private:
 		PASS_MODE_DEPTH,
 		PASS_MODE_DEPTH_NORMAL_ROUGHNESS,
 		PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI,
+		PASS_MODE_DEPTH_NORMAL_ROUGHNESS_RR_GUIDE,
 		PASS_MODE_DEPTH_MATERIAL,
 		PASS_MODE_SDF,
 		PASS_MODE_MAX
@@ -695,6 +712,7 @@ private:
 				uint32_t use_32_bit_shadows : 1;
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
+				uint32_t use_rr_guide : 1;
 			};
 		};
 	};
@@ -907,6 +925,8 @@ private:
 
 		// The render in progress.
 		bool active = false;
+		// DLSS Ray Reconstruction denoises this frame: the passes below hand it their noisy signals instead of filtering them.
+		bool ray_reconstruction = false;
 		RID tlas;
 		RSE::ViewportRaytracingQuality quality[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = {};
 	} rt;

@@ -381,7 +381,11 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 		rt.effects->trace_shadow(rb, depth, normal_roughness, light, i);
 
 		RID target = rb->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, i * view_count, 0);
-		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, denoise_settings, target, true);
+		if (rt.ray_reconstruction) {
+			rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, target, true);
+		} else {
+			rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, denoise_settings, target, true);
+		}
 	}
 
 	for (uint32_t i = 0; i < candidates.size(); i++) {
@@ -411,7 +415,11 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 		}
 
 		rt.effects->trace_shadow(rb, depth, normal_roughness, light, layer);
-		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, denoise_settings, target, true, light.rect);
+		if (rt.ray_reconstruction) {
+			rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, target, true, light.rect);
+		} else {
+			rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, denoise_settings, target, true, light.rect);
+		}
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -464,14 +472,19 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 		rb->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
 	}
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_ao(), 1);
-	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_ao())) {
+	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_ao())) {
+		// Ray Reconstruction wants independent samples in every pixel of every frame, not a history to fill in the rest.
 		settings.interleave = 1;
 	}
 	denoise_settings.interleave = settings.interleave;
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
-	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, denoise_settings, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+	if (rt.ray_reconstruction) {
+		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+	} else {
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, denoise_settings, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+	}
 
 	RD::get_singleton()->draw_command_end_label();
 }
@@ -517,7 +530,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	denoise_settings.firefly = 2.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
-	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
+	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
 		settings.interleave = 1;
 	}
 	denoise_settings.interleave = settings.interleave;
@@ -527,9 +540,21 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 		last_frame = rb->get_texture(RB_SCOPE_SSLF, RB_LAST_FRAME);
 	}
 
+	if (rt.ray_reconstruction) {
+		// Ray Reconstruction follows a reflection from how far its ray went.
+		Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+		if (rb_data.is_valid() && rb->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_HIT_DISTANCE)) {
+			settings.hit_distance_output = rb_data->get_rr_hit_distance(0);
+		}
+	}
+
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
-	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false);
+	if (rt.ray_reconstruction) {
+		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false, Rect2i(), denoise_settings.firefly);
+	} else {
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false);
+	}
 
 	RD::get_singleton()->draw_command_end_label();
 }
@@ -576,7 +601,7 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	denoise_settings.firefly = 2.0;
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
-	if (!rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
+	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
 		settings.interleave = 1;
 	}
 	denoise_settings.interleave = settings.interleave;
@@ -588,7 +613,11 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
-	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false);
+	if (rt.ray_reconstruction) {
+		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false, Rect2i(), denoise_settings.firefly);
+	} else {
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false);
+	}
 
 	RD::get_singleton()->draw_command_end_label();
 }

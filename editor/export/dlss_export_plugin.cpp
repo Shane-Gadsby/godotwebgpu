@@ -40,7 +40,7 @@
 // The runtime libraries, in the order they are looked for: the "rel" ones in GODOT_DLSS_PATH/rel and in dlss/rel beside
 // the editor (the SDK's release build, no on-screen indicator, no watermark on generated frames), then whatever sits
 // beside the editor itself (the "dev" build the editor runs with, which draws NVIDIA's debugging aids).
-Vector<String> DLSSExportPlugin::_find_libraries(bool &r_release) {
+Vector<String> DLSSExportPlugin::_find_libraries(bool &r_release, bool p_ray_reconstruction) {
 	Vector<String> folders;
 	const String env_path = OS::get_singleton()->get_environment("GODOT_DLSS_PATH");
 	if (!env_path.is_empty()) {
@@ -58,7 +58,7 @@ Vector<String> DLSSExportPlugin::_find_libraries(bool &r_release) {
 		}
 		Vector<String> found;
 		for (const String &file : dir->get_files()) {
-			if (file.begins_with("libnvidia-ngx-dlss") && file.contains(".so.") && !file.begins_with("libnvidia-ngx-dlssd")) {
+			if (file.begins_with("libnvidia-ngx-dlss") && file.contains(".so.") && (p_ray_reconstruction || !file.begins_with("libnvidia-ngx-dlssd"))) {
 				found.push_back(folder.path_join(file));
 			}
 		}
@@ -96,7 +96,8 @@ void DLSSExportPlugin::_export_begin(const HashSet<String> &p_features, bool p_d
 	}
 
 	bool release = false;
-	const Vector<String> libraries = _find_libraries(release);
+	// Ray Reconstruction's own model library goes along only for a project that turns it on.
+	const Vector<String> libraries = _find_libraries(release, bool(ProjectSettings::get_singleton()->get_setting("rendering/scaling_3d/dlss_ray_reconstruction", false)));
 	if (libraries.is_empty()) {
 		get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("DLSS"), TTR("This project uses DLSS, but NVIDIA's runtime libraries (libnvidia-ngx-dlss.so) were not found beside the editor or in GODOT_DLSS_PATH, so none were exported. Without them the game falls back to FSR 2 and frame generation is off."));
 		return;

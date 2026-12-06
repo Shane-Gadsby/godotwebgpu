@@ -237,3 +237,56 @@ void main() {
 }
 
 #endif // MODE_ATROUS
+
+#if defined(MODE_COPY) || defined(MODE_COPY_R8)
+
+// No denoising: the noisy signal goes to the texture the scene shader reads, as it is, for a denoiser that comes later
+// (DLSS Ray Reconstruction works on the lit image).
+layout(set = 1, binding = 0) uniform sampler2D input_signal;
+#ifdef MODE_COPY_R8
+layout(r8, set = 1, binding = 1) uniform restrict writeonly image2D output_signal;
+#else
+layout(rgba16f, set = 1, binding = 1) uniform restrict writeonly image2D output_signal;
+#endif
+
+layout(push_constant, std430) uniform Params {
+	ivec2 rect_offset;
+	float firefly; // As the temporal pass's: a sample this many times brighter than its brightest neighbour is cut down (0: off).
+	float pad0;
+}
+params;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + params.rect_offset;
+	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
+		return;
+	}
+	// Set 0 is shared with the other modes: reading it keeps both bindings in this mode's layout too.
+	if (texelFetch(depth_buffer, pixel, 0).x < -1.0 || texelFetch(normal_roughness_buffer, pixel, 0).x < -1.0) {
+		return;
+	}
+	vec4 current = texelFetch(input_signal, pixel, 0);
+#ifndef MODE_COPY_R8
+	if (params.firefly > 0.0) {
+		// One ray in a thousand finds a very bright spot: left in, the network keeps it as a detail and it shows as a speck.
+		float neighbour_max = 0.0;
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				if (x == 0 && y == 0) {
+					continue;
+				}
+				ivec2 p = clamp(pixel + ivec2(x, y), ivec2(0), ivec2(rt_scene.size.xy) - 1);
+				neighbour_max = max(neighbour_max, rt_luminance(texelFetch(input_signal, p, 0).rgb));
+			}
+		}
+		float limit = neighbour_max * params.firefly + 0.05;
+		float luma = rt_luminance(current.rgb);
+		if (luma > limit) {
+			current.rgb *= limit / luma;
+		}
+	}
+#endif
+	imageStore(output_signal, pixel, current);
+}
+
+#endif // MODE_COPY

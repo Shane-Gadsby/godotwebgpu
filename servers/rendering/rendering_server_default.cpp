@@ -432,6 +432,10 @@ bool RenderingServerDefault::is_dlss_frame_generation_supported() const {
 	return has_os_feature("dlss_frame_generation");
 }
 
+bool RenderingServerDefault::is_dlss_ray_reconstruction_supported() const {
+	return has_os_feature("dlss_ray_reconstruction");
+}
+
 Dictionary RenderingServerDefault::get_dlss_frame_generation_statistics() const {
 	Dictionary stats;
 #if defined(RD_ENABLED) && defined(DLSS_ENABLED)
