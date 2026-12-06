@@ -75,6 +75,14 @@ uniform float sun_visible = 0.0;
 uniform float caustics = 1.0;
 uniform vec3 crest_color : source_color = vec3(0.10, 0.62, 0.45);
 
+// The shore: the ground under the sea (R height, GB slope, A 1 where known), and the waves that run on it (R height, GB
+// how far the crests lean, A foam), over a window of the world that starts at shore_rect.xy and is 1 / shore_rect.z wide.
+uniform sampler2D shore_ground : filter_linear, repeat_disable;
+uniform sampler2D shore_wave : filter_linear, repeat_disable;
+uniform vec4 shore_rect = vec4(0.0);
+uniform float shore_texel = 1.0;
+uniform float shore_foam_gain = 1.0;
+
 varying vec2 v_grid;
 varying float v_height;
 // Handed from fragment() to light().
@@ -84,6 +92,11 @@ varying float l_crest;
 
 vec2 cascade_offset(int c) {
 	return vec2(0.37, 0.61) * float(c);
+}
+
+// 1 where the sea's own waves keep their size, less in the shallows where the shore waves take over (water_shore.glsl).
+float sea_weight(float depth) {
+	return mix(0.15, 1.0, smoothstep(0.3, 5.0, depth));
 }
 
 void vertex() {
@@ -107,9 +120,22 @@ void vertex() {
 			disp += textureLod(ocean_disp, vec3(p / cascade_len[c] + cascade_offset(c), float(c)), 0.0).xyz * w;
 		}
 	}
+	vec2 suv = (p - shore_rect.xy) * shore_rect.z;
+	if (shore_rect.w > 0.5 && min(suv.x, suv.y) > 0.0 && max(suv.x, suv.y) < 1.0) {
+		float edge = smoothstep(0.0, 0.06, min(min(suv.x, suv.y), min(1.0 - suv.x, 1.0 - suv.y)));
+		vec4 gt = textureLod(shore_ground, suv, 0.0);
+		float depth = MODEL_MATRIX[3].y - gt.r;
+		disp *= mix(1.0, sea_weight(depth), edge * step(0.99, gt.a));
+		vec4 wv = textureLod(shore_wave, suv, 0.0);
+		disp += vec3(wv.g, wv.r, wv.b) * edge;
+	}
 	v_grid = p;
 	v_height = disp.y;
 	VERTEX = vec3(p.x + disp.x, disp.y, p.y + disp.z);
+	// The capture that finds the ground (see WaterSurface3D) is not a view of the water: draw nothing into it.
+	if ((CAMERA_VISIBLE_LAYERS & 0x40000000u) != 0u) {
+		VERTEX = vec3(0.0, 1.0e8, 0.0);
+	}
 }
 
 float lin_depth(vec2 uv, float d, mat4 inv_proj) {
@@ -190,6 +216,30 @@ void fragment() {
 		slope_r += n.xy * wr;
 		lost_r += (1.0 - wr * wr) * vec3(slope_xx[c], slope_zz[c], slope_xz[c]);
 		lost_cov += (1.0 - w * w) * vec3(slope_xx[c], slope_zz[c], slope_xz[c]);
+	}
+	// The shore: the sea's own waves shrink in the shallows, and the shore waves add their slope and their foam.
+	vec2 shore_slope = vec2(0.0);
+	float shore_foam_here = 0.0;
+	vec2 shore_uv = (p - shore_rect.xy) * shore_rect.z;
+	if (shore_rect.w > 0.5 && min(shore_uv.x, shore_uv.y) > 0.0 && max(shore_uv.x, shore_uv.y) < 1.0) {
+		float edge = smoothstep(0.0, 0.06, min(min(shore_uv.x, shore_uv.y), min(1.0 - shore_uv.x, 1.0 - shore_uv.y)));
+		vec4 gt = textureLod(shore_ground, shore_uv, 0.0);
+		float fwt = mix(1.0, sea_weight(MODEL_MATRIX[3].y - gt.r), edge * step(0.99, gt.a));
+		slope *= fwt;
+		slope_r *= fwt;
+		foam *= fwt;
+		lost_cov *= fwt * fwt;
+		lost_r *= fwt * fwt;
+		float du = shore_texel * shore_rect.z;
+		float hr = textureLod(shore_wave, shore_uv + vec2(du, 0.0), 0.0).r;
+		float hl = textureLod(shore_wave, shore_uv - vec2(du, 0.0), 0.0).r;
+		float hu = textureLod(shore_wave, shore_uv + vec2(0.0, du), 0.0).r;
+		float hd = textureLod(shore_wave, shore_uv - vec2(0.0, du), 0.0).r;
+		shore_slope = vec2(hr - hl, hu - hd) / (2.0 * shore_texel) * edge;
+		shore_foam_here = textureLod(shore_wave, shore_uv, 0.0).a * edge * shore_foam_gain;
+		slope += shore_slope;
+		slope_r += shore_slope;
+		foam += shore_foam_here * 0.7;
 	}
 	slope *= normal_strength;
 	slope_r *= normal_strength;

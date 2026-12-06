@@ -41,6 +41,7 @@
 #include "modules/water/ocean_spectrum.h"
 
 class OceanGPU;
+class RenderData;
 
 // The ocean of one node, created and used on the render thread. The node only reads the flags.
 class WaterGPUHandle : public RefCounted {
@@ -50,6 +51,22 @@ public:
 	OceanGPU *ocean = nullptr;
 	SafeFlag ready;
 	SafeFlag failed;
+
+	// The shore capture, read by the compositor callback of the capture viewport (render thread). The node sets it
+	// before it asks for a capture.
+	struct ShoreCapture {
+		bool active = false;
+		float origin_x = 0.0f;
+		float origin_z = 0.0f;
+		float texel = 1.0f;
+		float camera_y = 0.0f;
+		float near_d = 0.1f;
+		float far_d = 400.0f;
+	};
+	ShoreCapture capture;
+	SafeNumeric<uint32_t> captures_done;
+
+	void shore_render_callback(int p_effect_callback_type, const RenderData *p_render_data);
 };
 
 // A sea: an FFT ocean on native Vulkan Forward+ (cascaded displacement, normals and foam from compute shaders, depth
@@ -99,6 +116,15 @@ private:
 	float crest_scattering = 1.0f;
 	Color crest_color = Color(0.10, 0.62, 0.45);
 	float caustics = 1.0f;
+
+	// Shore.
+	float shore_waves = 1.0f;
+	float shore_wave_height = 1.0f;
+	float shore_wave_period = 7.0f;
+	float shore_extent = 1024.0f;
+	uint32_t shore_capture_mask = 0xFFFFF;
+	float swash_dry_rate = 0.004f;
+	bool shore_publish = true;
 	NodePath sun_path;
 	ObjectID sun_light;
 	float view_distance = 12000.0f;
@@ -121,6 +147,25 @@ private:
 	Ref<ShaderMaterial> fallback_material;
 	Ref<Texture2DArrayRD> displacement_texture;
 	Ref<Texture2DArrayRD> normal_texture;
+	Ref<Texture2DRD> shore_ground_texture;
+	Ref<Texture2DRD> shore_wave_texture;
+	Ref<Texture2DRD> shore_swash_texture;
+
+	// The shore capture: a top down orthographic render of the scene's opaque geometry, made rarely, whose depth the
+	// OceanGPU turns into a ground map.
+	bool shore_active = false;
+	RID shore_viewport;
+	RID shore_camera;
+	RID shore_effect;
+	RID shore_compositor;
+	int shore_size = 0;
+	Vector2 shore_center;
+	Vector2 shore_origin_applied;
+	bool shore_have_center = false;
+	bool shore_capture_dirty = true;
+	double shore_last_capture = -100.0;
+	uint32_t shore_captures_seen = 0;
+	bool shore_globals_added = false;
 
 	Ref<WaterGPUHandle> gpu;
 	int gpu_quality = -1;
@@ -133,6 +178,7 @@ private:
 		int grid_cells;
 		float spacing;
 		int ssr_steps;
+		int shore_size; // Texels of the shore window a side, 0 for none.
 	};
 	static QualityLevel _get_quality_level(int p_quality);
 
@@ -144,6 +190,10 @@ private:
 
 	void _update_state(float p_delta);
 	void _update_sun();
+	void _start_shore();
+	void _stop_shore();
+	void _update_shore(float p_delta, double p_wrapped_time);
+	void _publish_shore_globals();
 	DirectionalLight3D *_find_sun(Node *p_node, int p_depth) const;
 	void _start_gpu(int p_quality);
 	void _stop_gpu(bool p_update_visuals = true);
@@ -210,6 +260,24 @@ public:
 	float get_normal_strength() const;
 	void set_reflection_strength(float p_strength);
 	float get_reflection_strength() const;
+	void set_shore_waves(float p_amount);
+	float get_shore_waves() const;
+	void set_shore_wave_height(float p_meters);
+	float get_shore_wave_height() const;
+	void set_shore_wave_period(float p_seconds);
+	float get_shore_wave_period() const;
+	void set_shore_extent(float p_meters);
+	float get_shore_extent() const;
+	void set_shore_capture_mask(uint32_t p_mask);
+	uint32_t get_shore_capture_mask() const;
+	void set_swash_dry_rate(float p_rate);
+	float get_swash_dry_rate() const;
+	void set_shore_publish(bool p_enabled);
+	bool get_shore_publish() const;
+	void request_shore_capture();
+	Ref<Texture2DRD> get_shore_ground_texture() const;
+	Ref<Texture2DRD> get_shore_wave_texture() const;
+	Ref<Texture2DRD> get_shore_swash_texture() const;
 	void set_caustics(float p_amount);
 	float get_caustics() const;
 	void set_sun_path(const NodePath &p_path);
@@ -237,6 +305,7 @@ public:
 	Ref<Texture2DArrayRD> get_displacement_texture() const;
 	Ref<Texture2DArrayRD> get_normal_texture() const;
 	float get_query_accuracy();
+	Vector3 get_slope_variance();
 
 	static void cleanup_statics();
 

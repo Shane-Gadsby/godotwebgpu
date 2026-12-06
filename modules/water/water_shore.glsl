@@ -203,7 +203,7 @@ void main() {
 	float h_free = min(h0 * shoal, 1.8 * h0);
 	float h_break = params.gamma * d_eff;
 	// Close to the waterline the surf stops getting smaller: what arrives is a bore that runs up the beach.
-	float h_swash = 0.7 * h0 * (1.0 - smoothstep(0.0, 1.2, depth));
+	float h_swash = 0.7 * h0 * (1.0 - smoothstep(0.0, 1.0, depth));
 	float h = max(min(h_free, h_break), h_swash);
 	float breaking = smoothstep(0.55, 1.0, h_free / max(h_break, 1.0e-3));
 
@@ -234,7 +234,7 @@ void main() {
 	vec2 lean = shoreward * (max(eta_s, 0.0) * breaking * 0.9);
 
 	// Foam: the crest of a breaking wave, then the trail it leaves.
-	float crest_mask = smoothstep(0.35, 0.95, prof * 0.5 + 0.5) * breaking * presence * beach_fade;
+	float crest_mask = smoothstep(0.78, 1.0, prof * 0.5 + 0.5) * breaking * presence * beach_fade;
 	float foam = max(wave_old.a * exp(-params.dt * params.foam_decay), crest_mask * params.shore_amount);
 
 	// The reach of the water: the highest water that was over this spot lately.

@@ -8,6 +8,7 @@ def configure(env):
 
 def get_doc_classes():
     return [
+        "SandMaterial3D",
         "WaterSurface3D",
     ]
 

@@ -34,10 +34,15 @@
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "core/os/time.h"
+#include "scene/3d/camera_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/3d/primitive_meshes.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/storage/render_data.h"
+#include "servers/rendering/storage/render_scene_data.h"
 
 #include "modules/water/ocean_gpu.h"
 #include "modules/water/water_shaders.h"
@@ -94,6 +99,63 @@ static void _water_rt_update(Ref<WaterGPUHandle> p_handle, PackedFloat32Array p_
 	p_handle->ocean->update(params);
 }
 
+static void _water_rt_create_shore(Ref<WaterGPUHandle> p_handle, int p_size, Ref<Texture2DRD> p_ground, Ref<Texture2DRD> p_wave, Ref<Texture2DRD> p_swash) {
+	if (p_handle->ocean == nullptr || !p_handle->ocean->create_shore(p_size)) {
+		return;
+	}
+	p_ground->set_texture_rd_rid(p_handle->ocean->get_shore_ground_texture());
+	p_wave->set_texture_rd_rid(p_handle->ocean->get_shore_wave_texture());
+	p_swash->set_texture_rd_rid(p_handle->ocean->get_shore_swash_texture());
+}
+
+static void _water_rt_set_capture(Ref<WaterGPUHandle> p_handle, Vector2 p_origin, float p_texel, float p_camera_y, float p_near, float p_far) {
+	p_handle->capture.active = true;
+	p_handle->capture.origin_x = p_origin.x;
+	p_handle->capture.origin_z = p_origin.y;
+	p_handle->capture.texel = p_texel;
+	p_handle->capture.camera_y = p_camera_y;
+	p_handle->capture.near_d = p_near;
+	p_handle->capture.far_d = p_far;
+}
+
+static void _water_rt_shore_update(Ref<WaterGPUHandle> p_handle, PackedFloat32Array p_params) {
+	if (p_handle->ocean == nullptr || !p_handle->ocean->has_shore() || p_params.size() < 16) {
+		return;
+	}
+	OceanGPU::ShoreParams params;
+	for (int c = 0; c < OceanSpectrum::MAX_CASCADES; c++) {
+		params.tile_length[c] = p_params[c];
+	}
+	params.time = p_params[4];
+	params.dt = p_params[5];
+	params.level = p_params[6];
+	params.wave_height = p_params[7];
+	params.period = p_params[8];
+	params.breaker_index = p_params[9];
+	params.dry_rate = p_params[10];
+	params.foam_decay = p_params[11];
+	params.shore_amount = p_params[12];
+	params.fft_floor = p_params[13];
+	p_handle->ocean->shore_update(params);
+}
+
+void WaterGPUHandle::shore_render_callback(int p_effect_callback_type, const RenderData *p_render_data) {
+	if (ocean == nullptr || !capture.active || p_render_data == nullptr) {
+		return;
+	}
+	Ref<RenderSceneBuffersRD> rb = p_render_data->get_render_scene_buffers();
+	if (rb.is_null()) {
+		return;
+	}
+	RenderSceneData *scene_data = p_render_data->get_render_scene_data();
+	if (scene_data == nullptr) {
+		return;
+	}
+	capture.active = false;
+	ocean->shore_gather(rb->get_depth_texture(), scene_data->get_cam_projection(), capture.camera_y, capture.near_d, capture.far_d, capture.texel, Vector2(capture.origin_x, capture.origin_z));
+	captures_done.increment();
+}
+
 static void _water_rt_destroy(Ref<WaterGPUHandle> p_handle) {
 	if (p_handle->ocean != nullptr) {
 		OceanGPU::destroy(p_handle->ocean);
@@ -106,10 +168,10 @@ static void _water_rt_destroy(Ref<WaterGPUHandle> p_handle) {
 
 WaterSurface3D::QualityLevel WaterSurface3D::_get_quality_level(int p_quality) {
 	static const QualityLevel levels[4] = {
-		{ 128, 2, 64, 1.0f, 8 },
-		{ 256, 3, 96, 0.75f, 16 },
-		{ 256, 4, 128, 0.5f, 24 },
-		{ 512, 4, 192, 0.35f, 32 },
+		{ 128, 2, 64, 1.0f, 8, 0 },
+		{ 256, 3, 96, 0.75f, 16, 512 },
+		{ 256, 4, 128, 0.5f, 24, 1024 },
+		{ 512, 4, 192, 0.35f, 32, 1024 },
 	};
 	return levels[CLAMP(p_quality, 0, 3)];
 }
@@ -255,6 +317,9 @@ void WaterSurface3D::_stop_gpu(bool p_update_visuals) {
 	if (gpu.is_null() || RS::get_singleton() == nullptr) {
 		return;
 	}
+	if (shore_active) {
+		_stop_shore();
+	}
 	displacement_texture->set_texture_rd_rid(RID());
 	normal_texture->set_texture_rd_rid(RID());
 	RS::get_singleton()->call_on_render_thread(callable_mp_static(&_water_rt_destroy).bind(gpu));
@@ -325,6 +390,12 @@ void WaterSurface3D::_update_material_params() {
 	m->set_shader_parameter("crest_scatter", crest_scattering);
 	m->set_shader_parameter("crest_color", crest_color);
 	m->set_shader_parameter("caustics", caustics);
+	m->set_shader_parameter("shore_ground", shore_ground_texture);
+	m->set_shader_parameter("shore_wave", shore_wave_texture);
+	const float shore_on = (shore_active && shore_have_center) ? 1.0f : 0.0f;
+	m->set_shader_parameter("shore_rect", Vector4(shore_origin_applied.x, shore_origin_applied.y, shore_size > 0 ? 1.0f / shore_extent : 0.0f, shore_on));
+	m->set_shader_parameter("shore_texel", shore_size > 0 ? shore_extent / (float)shore_size : 1.0f);
+	m->set_shader_parameter("shore_foam_gain", shore_waves);
 }
 
 void WaterSurface3D::_update_transform() {
@@ -332,6 +403,163 @@ void WaterSurface3D::_update_transform() {
 		return;
 	}
 	mesh_instance->set_transform(Transform3D(Basis(), Vector3(0.0f, get_global_position().y, 0.0f)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The shore: a capture of the ground, and the waves and swash that run on it.
+
+void WaterSurface3D::_start_shore() {
+	RS *rs = RS::get_singleton();
+	const QualityLevel level = _get_quality_level(gpu_quality);
+	if (gpu.is_null() || level.shore_size <= 0 || !is_inside_tree()) {
+		return;
+	}
+	shore_size = level.shore_size;
+	rs->call_on_render_thread(callable_mp_static(&_water_rt_create_shore).bind(gpu, shore_size, shore_ground_texture, shore_wave_texture, shore_swash_texture));
+
+	shore_viewport = rs->viewport_create();
+	rs->viewport_set_size(shore_viewport, shore_size, shore_size);
+	rs->viewport_set_update_mode(shore_viewport, RSE::VIEWPORT_UPDATE_DISABLED);
+	rs->viewport_set_clear_mode(shore_viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+	rs->viewport_set_scenario(shore_viewport, get_world_3d()->get_scenario());
+	rs->viewport_set_msaa_3d(shore_viewport, RSE::VIEWPORT_MSAA_DISABLED);
+	rs->viewport_set_screen_space_aa(shore_viewport, RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED);
+	rs->viewport_set_use_taa(shore_viewport, false);
+	rs->viewport_set_use_occlusion_culling(shore_viewport, false);
+	rs->viewport_set_positional_shadow_atlas_size(shore_viewport, 0);
+	rs->viewport_set_debug_draw(shore_viewport, RSE::VIEWPORT_DEBUG_DRAW_UNSHADED);
+	rs->viewport_set_active(shore_viewport, true);
+
+	shore_camera = rs->camera_create();
+	rs->camera_set_environment(shore_camera, RID());
+	// Bit 30 tells the water's own shader to draw nothing into this capture (CAMERA_VISIBLE_LAYERS).
+	rs->camera_set_cull_mask(shore_camera, (shore_capture_mask & 0xFFFFF) | (1u << 30));
+	rs->viewport_attach_camera(shore_viewport, shore_camera);
+
+	shore_effect = rs->compositor_effect_create();
+	rs->compositor_effect_set_callback(shore_effect, RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, callable_mp(gpu.ptr(), &WaterGPUHandle::shore_render_callback));
+	rs->compositor_effect_set_enabled(shore_effect, true);
+	shore_compositor = rs->compositor_create();
+	TypedArray<RID> effects;
+	effects.push_back(shore_effect);
+	rs->compositor_set_compositor_effects(shore_compositor, effects);
+	rs->camera_set_compositor(shore_camera, shore_compositor);
+
+	shore_active = true;
+	shore_capture_dirty = true;
+	shore_have_center = false;
+	shore_captures_seen = 0;
+	params_dirty = true;
+}
+
+void WaterSurface3D::_stop_shore() {
+	RS *rs = RS::get_singleton();
+	if (rs != nullptr) {
+		RID rids[] = { shore_viewport, shore_camera, shore_compositor, shore_effect };
+		for (RID rid : rids) {
+			if (rid.is_valid()) {
+				rs->free_rid(rid);
+			}
+		}
+		shore_ground_texture->set_texture_rd_rid(RID());
+		shore_wave_texture->set_texture_rd_rid(RID());
+		shore_swash_texture->set_texture_rd_rid(RID());
+		if (shore_globals_added && shore_publish) {
+			rs->global_shader_parameter_set("water_shore_rect", Vector4(0, 0, 0, 0));
+		}
+	}
+	shore_viewport = RID();
+	shore_camera = RID();
+	shore_effect = RID();
+	shore_compositor = RID();
+	shore_active = false;
+	shore_size = 0;
+	shore_have_center = false;
+	params_dirty = true;
+}
+
+void WaterSurface3D::request_shore_capture() {
+	shore_capture_dirty = true;
+}
+
+// Publishes the swash map as global shader parameters, so a material that is not the water (a beach) can read how far
+// the sea reaches. water_shore_rect holds the window's corner (xz), 1 / its extent and 1 where the map is live;
+// water_shore_swash is the map (R highest recent water above the sea level, G the water now, B where it has just left),
+// water_sea_level the rest height of the sea.
+void WaterSurface3D::_publish_shore_globals() {
+	RS *rs = RS::get_singleton();
+	if (!shore_publish) {
+		return;
+	}
+	shore_globals_added = true;
+	const float extent = (float)shore_size * (shore_extent / (float)shore_size);
+	rs->global_shader_parameter_set("water_shore_rect", Vector4(shore_origin_applied.x, shore_origin_applied.y, 1.0f / MAX(extent, 1.0f), shore_have_center ? 1.0f : 0.0f));
+	rs->global_shader_parameter_set("water_sea_level", get_water_level());
+	if (shore_swash_texture->get_rid().is_valid()) {
+		rs->global_shader_parameter_set("water_shore_swash", shore_swash_texture->get_rid());
+	}
+}
+
+void WaterSurface3D::_update_shore(float p_delta, double p_wrapped_time) {
+	RS *rs = RS::get_singleton();
+	const double now = Time::get_singleton()->get_ticks_msec() / 1000.0;
+	const float texel = shore_extent / (float)shore_size;
+
+	// A capture that finished: the window is the new one from now on.
+	const uint32_t done = gpu->captures_done.get();
+	if (done != shore_captures_seen) {
+		shore_captures_seen = done;
+		shore_origin_applied = shore_center - Vector2(shore_extent, shore_extent) * 0.5f;
+		shore_have_center = true;
+		params_dirty = true;
+	}
+
+	// Where the camera is: the window follows it, in whole texels, once it has strayed a quarter of the window.
+	Vector3 focus = get_global_position();
+	if (Viewport *vp = get_viewport()) {
+		if (Camera3D *cam = vp->get_camera_3d()) {
+			focus = cam->get_global_position();
+		}
+	}
+	const Vector2 want = Vector2(Math::round(focus.x / texel) * texel, Math::round(focus.z / texel) * texel);
+	const bool strayed = !shore_have_center || (want - shore_center).length() > shore_extent * 0.25f;
+	if ((shore_capture_dirty || strayed) && now - shore_last_capture > 0.4) {
+		shore_last_capture = now;
+		shore_capture_dirty = false;
+		shore_center = want;
+		const float level_y = get_water_level();
+		const float camera_y = level_y + 150.0f;
+		const float near_d = 0.5f;
+		const float far_d = 330.0f;
+		const Vector2 origin = want - Vector2(shore_extent, shore_extent) * 0.5f;
+		rs->call_on_render_thread(callable_mp_static(&_water_rt_set_capture).bind(gpu, origin, texel, camera_y, near_d, far_d));
+		rs->camera_set_orthogonal(shore_camera, shore_extent, near_d, far_d);
+		rs->camera_set_transform(shore_camera, Transform3D(Basis::looking_at(Vector3(0, -1, 0), Vector3(0, 0, -1)), Vector3(want.x, camera_y, want.y)));
+		rs->camera_set_cull_mask(shore_camera, (shore_capture_mask & 0xFFFFF) | (1u << 30));
+		rs->viewport_set_update_mode(shore_viewport, RSE::VIEWPORT_UPDATE_ONCE);
+	}
+
+	PackedFloat32Array params;
+	params.resize(16);
+	float *w = params.ptrw();
+	for (int c = 0; c < OceanSpectrum::MAX_CASCADES; c++) {
+		w[c] = spectrum.get_tile_length(c);
+	}
+	// The waves' phase has to be continuous: wrap the clock at a whole number of periods.
+	const double wrap = (double)shore_wave_period * Math::round(600.0 / (double)shore_wave_period);
+	w[4] = (float)Math::fmod(wave_time, wrap);
+	w[5] = p_delta * time_scale;
+	w[6] = get_water_level();
+	w[7] = shore_wave_height * wave_height;
+	w[8] = shore_wave_period;
+	w[9] = 0.78f;
+	w[10] = swash_dry_rate;
+	w[11] = 0.6f;
+	w[12] = shore_waves;
+	w[13] = 0.15f;
+	rs->call_on_render_thread(callable_mp_static(&_water_rt_shore_update).bind(gpu, params));
+	(void)p_wrapped_time;
+	_publish_shore_globals();
 }
 
 // The first visible directional light below p_node, found by walking the tree (the sun, when nobody named one).
@@ -416,6 +644,15 @@ void WaterSurface3D::_update_state(float p_delta) {
 	}
 	if (gpu_ok) {
 		_update_sun();
+		const bool want_shore = shore_waves > 0.0f && _get_quality_level(gpu_quality).shore_size > 0 && is_inside_tree();
+		if (want_shore && !shore_active) {
+			_start_shore();
+		} else if (!want_shore && shore_active) {
+			_stop_shore();
+		}
+		if (shore_active) {
+			_update_shore(p_delta, 0.0);
+		}
 		const double wrapped = Math::fmod(wave_time, (double)OceanSpectrum::LOOP_PERIOD);
 		PackedFloat32Array params;
 		params.resize(9);
@@ -580,6 +817,43 @@ WATER_LOOK_PROPERTY(set_caustics, get_caustics, float, caustics)
 WATER_LOOK_PROPERTY(set_slope_filtering, get_slope_filtering, float, slope_filtering)
 WATER_LOOK_PROPERTY(set_crest_scattering, get_crest_scattering, float, crest_scattering)
 
+WATER_LOOK_PROPERTY(set_shore_wave_height, get_shore_wave_height, float, shore_wave_height)
+WATER_LOOK_PROPERTY(set_shore_wave_period, get_shore_wave_period, float, shore_wave_period)
+WATER_LOOK_PROPERTY(set_swash_dry_rate, get_swash_dry_rate, float, swash_dry_rate)
+WATER_LOOK_PROPERTY(set_shore_waves, get_shore_waves, float, shore_waves)
+WATER_LOOK_PROPERTY(set_shore_publish, get_shore_publish, bool, shore_publish)
+
+void WaterSurface3D::set_shore_extent(float p_meters) {
+	shore_extent = CLAMP(p_meters, 128.0f, 8192.0f);
+	shore_capture_dirty = true;
+	params_dirty = true;
+}
+
+float WaterSurface3D::get_shore_extent() const {
+	return shore_extent;
+}
+
+void WaterSurface3D::set_shore_capture_mask(uint32_t p_mask) {
+	shore_capture_mask = p_mask;
+	shore_capture_dirty = true;
+}
+
+uint32_t WaterSurface3D::get_shore_capture_mask() const {
+	return shore_capture_mask;
+}
+
+Ref<Texture2DRD> WaterSurface3D::get_shore_ground_texture() const {
+	return shore_ground_texture;
+}
+
+Ref<Texture2DRD> WaterSurface3D::get_shore_wave_texture() const {
+	return shore_wave_texture;
+}
+
+Ref<Texture2DRD> WaterSurface3D::get_shore_swash_texture() const {
+	return shore_swash_texture;
+}
+
 void WaterSurface3D::set_sun_path(const NodePath &p_path) {
 	sun_path = p_path;
 	sun_light = ObjectID();
@@ -698,6 +972,13 @@ Ref<Texture2DArrayRD> WaterSurface3D::get_normal_texture() const {
 	return normal_texture;
 }
 
+Vector3 WaterSurface3D::get_slope_variance() {
+	if (spectrum_dirty || !spectrum_ready) {
+		_apply_spectrum();
+	}
+	return Vector3(wave_slope_xx.x + wave_slope_xx.y + wave_slope_xx.z + wave_slope_xx.w, wave_slope_zz.x + wave_slope_zz.y + wave_slope_zz.z + wave_slope_zz.w, wave_slope_xz.x + wave_slope_xz.y + wave_slope_xz.z + wave_slope_xz.w);
+}
+
 float WaterSurface3D::get_query_accuracy() {
 	if (spectrum_dirty || !spectrum_ready) {
 		_apply_spectrum();
@@ -736,6 +1017,9 @@ WaterSurface3D::WaterSurface3D() {
 	fallback_material->set_shader(fallback_shader);
 	displacement_texture.instantiate();
 	normal_texture.instantiate();
+	shore_ground_texture.instantiate();
+	shore_wave_texture.instantiate();
+	shore_swash_texture.instantiate();
 
 	mesh_instance = memnew(MeshInstance3D);
 	mesh_instance->set_as_top_level(true);
@@ -801,6 +1085,24 @@ void WaterSurface3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_normal_strength"), &WaterSurface3D::get_normal_strength);
 	ClassDB::bind_method(D_METHOD("set_reflection_strength", "strength"), &WaterSurface3D::set_reflection_strength);
 	ClassDB::bind_method(D_METHOD("get_reflection_strength"), &WaterSurface3D::get_reflection_strength);
+	ClassDB::bind_method(D_METHOD("set_shore_waves", "amount"), &WaterSurface3D::set_shore_waves);
+	ClassDB::bind_method(D_METHOD("get_shore_waves"), &WaterSurface3D::get_shore_waves);
+	ClassDB::bind_method(D_METHOD("set_shore_wave_height", "meters"), &WaterSurface3D::set_shore_wave_height);
+	ClassDB::bind_method(D_METHOD("get_shore_wave_height"), &WaterSurface3D::get_shore_wave_height);
+	ClassDB::bind_method(D_METHOD("set_shore_wave_period", "seconds"), &WaterSurface3D::set_shore_wave_period);
+	ClassDB::bind_method(D_METHOD("get_shore_wave_period"), &WaterSurface3D::get_shore_wave_period);
+	ClassDB::bind_method(D_METHOD("set_shore_extent", "meters"), &WaterSurface3D::set_shore_extent);
+	ClassDB::bind_method(D_METHOD("get_shore_extent"), &WaterSurface3D::get_shore_extent);
+	ClassDB::bind_method(D_METHOD("set_shore_capture_mask", "mask"), &WaterSurface3D::set_shore_capture_mask);
+	ClassDB::bind_method(D_METHOD("get_shore_capture_mask"), &WaterSurface3D::get_shore_capture_mask);
+	ClassDB::bind_method(D_METHOD("set_swash_dry_rate", "rate"), &WaterSurface3D::set_swash_dry_rate);
+	ClassDB::bind_method(D_METHOD("get_swash_dry_rate"), &WaterSurface3D::get_swash_dry_rate);
+	ClassDB::bind_method(D_METHOD("set_shore_publish", "enabled"), &WaterSurface3D::set_shore_publish);
+	ClassDB::bind_method(D_METHOD("get_shore_publish"), &WaterSurface3D::get_shore_publish);
+	ClassDB::bind_method(D_METHOD("request_shore_capture"), &WaterSurface3D::request_shore_capture);
+	ClassDB::bind_method(D_METHOD("get_shore_ground_texture"), &WaterSurface3D::get_shore_ground_texture);
+	ClassDB::bind_method(D_METHOD("get_shore_wave_texture"), &WaterSurface3D::get_shore_wave_texture);
+	ClassDB::bind_method(D_METHOD("get_shore_swash_texture"), &WaterSurface3D::get_shore_swash_texture);
 	ClassDB::bind_method(D_METHOD("set_caustics", "amount"), &WaterSurface3D::set_caustics);
 	ClassDB::bind_method(D_METHOD("get_caustics"), &WaterSurface3D::get_caustics);
 	ClassDB::bind_method(D_METHOD("set_sun_path", "path"), &WaterSurface3D::set_sun_path);
@@ -825,6 +1127,7 @@ void WaterSurface3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_water_level"), &WaterSurface3D::get_water_level);
 	ClassDB::bind_method(D_METHOD("is_simulation_active"), &WaterSurface3D::is_simulation_active);
 	ClassDB::bind_method(D_METHOD("get_query_accuracy"), &WaterSurface3D::get_query_accuracy);
+	ClassDB::bind_method(D_METHOD("get_slope_variance"), &WaterSurface3D::get_slope_variance);
 	ClassDB::bind_method(D_METHOD("get_displacement_texture"), &WaterSurface3D::get_displacement_texture);
 	ClassDB::bind_method(D_METHOD("get_normal_texture"), &WaterSurface3D::get_normal_texture);
 
@@ -863,6 +1166,13 @@ void WaterSurface3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "foam_amount", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_foam_amount", "get_foam_amount");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "foam_persistence", PROPERTY_HINT_RANGE, "0.05,10,0.05,or_greater,suffix:s"), "set_foam_persistence", "get_foam_persistence");
 	ADD_GROUP("Shore", "shore_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_waves", PROPERTY_HINT_RANGE, "0,2,0.01,or_greater"), "set_shore_waves", "get_shore_waves");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_wave_height", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater,suffix:m"), "set_shore_wave_height", "get_shore_wave_height");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_wave_period", PROPERTY_HINT_RANGE, "2,20,0.1,suffix:s"), "set_shore_wave_period", "get_shore_wave_period");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_extent", PROPERTY_HINT_RANGE, "128,8192,1,or_greater,suffix:m"), "set_shore_extent", "get_shore_extent");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shore_capture_mask", PROPERTY_HINT_LAYERS_3D_RENDER), "set_shore_capture_mask", "get_shore_capture_mask");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "swash_dry_rate", PROPERTY_HINT_RANGE, "0,0.1,0.0005,suffix:m/s"), "set_swash_dry_rate", "get_swash_dry_rate");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "shore_publish"), "set_shore_publish", "get_shore_publish");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_foam", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_shore_foam", "get_shore_foam");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shore_foam_distance", PROPERTY_HINT_RANGE, "0.1,20,0.1,or_greater,suffix:m"), "set_shore_foam_distance", "get_shore_foam_distance");
 

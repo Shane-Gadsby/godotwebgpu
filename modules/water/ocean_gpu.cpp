@@ -148,6 +148,11 @@ void OceanGPU::_free_shore() {
 	if (rd == nullptr) {
 		return;
 	}
+	// The gather set holds the capture viewport's depth texture, which goes first when the viewport does, and takes the set
+	// with it.
+	if (shore_gather_set.is_valid() && !rd->uniform_set_is_valid(shore_gather_set)) {
+		shore_gather_set = RID();
+	}
 	RID *rids[] = { &shore_gather_set, &shore_sim_set, &shore_ground_tex, &shore_wave_tex, &shore_swash_tex, &shore_prev_wave_tex, &shore_prev_swash_tex, &shore_sampler_clamp, &shore_sampler_repeat };
 	for (RID *rid : rids) {
 		if (rid->is_valid()) {
@@ -252,8 +257,8 @@ void OceanGPU::shore_gather(RID p_depth, const Projection &p_projection, float p
 		return;
 	}
 	RD *rd = RD::get_singleton();
-	if (shore_gather_set.is_null() || shore_gather_depth != p_depth) {
-		if (shore_gather_set.is_valid()) {
+	if (shore_gather_set.is_null() || shore_gather_depth != p_depth || !rd->uniform_set_is_valid(shore_gather_set)) {
+		if (shore_gather_set.is_valid() && rd->uniform_set_is_valid(shore_gather_set)) {
 			rd->free_rid(shore_gather_set);
 		}
 		RID shader = shore_shared->shader.version_get_shader(shore_shared->version, 0);

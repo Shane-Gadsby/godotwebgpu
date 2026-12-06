@@ -30,18 +30,30 @@
 
 #include "register_types.h"
 
+#include "sand_material_3d.h"
 #include "water_surface_3d.h"
 
 #include "core/object/class_db.h"
+#include "servers/rendering/rendering_server.h"
 
 void initialize_water_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(WaterSurface3D);
+		GDREGISTER_CLASS(SandMaterial3D);
+		// The shore's data for materials that are not the water (a beach), as global shader parameters: a material that
+		// says `global uniform sampler2D water_shore_swash;` finds them whether or not a WaterSurface3D has started yet.
+		// A WaterSurface3D writes them (see WaterSurface3D::_publish_shore_globals()). Dormant, they hold zeros.
+		if (RS::get_singleton() != nullptr) {
+			RS::get_singleton()->global_shader_parameter_add("water_shore_rect", RSE::GLOBAL_VAR_TYPE_VEC4, Vector4(0, 0, 0, 0));
+			RS::get_singleton()->global_shader_parameter_add("water_shore_swash", RSE::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
+			RS::get_singleton()->global_shader_parameter_add("water_sea_level", RSE::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
+		}
 	}
 }
 
 void uninitialize_water_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		WaterSurface3D::cleanup_statics();
+		SandMaterial3D::cleanup_statics();
 	}
 }
