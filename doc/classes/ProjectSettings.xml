@@ -3773,6 +3773,12 @@
 		<member name="rendering/streaming/upload_budget_mb" type="float" setter="" getter="" default="12.0">
 			With [member rendering/streaming/quality] set to [b]Custom[/b]: the megabytes of resource uploads made by loader threads that may finish in one frame. See [method RenderingServer.streaming_set_upload_budget_mb].
 		</member>
+		<member name="rendering/terrain/layer_texture_size" type="int" setter="" getter="" default="2048">
+			The side, in texels, that the textures of a [HeightmapTerrain3D]'s [TerrainLayer]s are resized to when the terrain builds its texture arrays: 512, 1024, 2048 or 4096. The array uses the largest layer texture rounded up to a power of two, but never more than this. Lower values save video memory and load time.
+		</member>
+		<member name="rendering/terrain/quality" type="int" setter="" getter="" default="1">
+			The starting quality of every [HeightmapTerrain3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra. Quality sets how far each level of the terrain's geometry clipmap reaches (a block of 16, 32, 48 or 64 cells), how many layers a pixel blends (2, 4, 4 or 8), whether steep slopes are also mapped from the side (High and Ultra) and whether tiling is broken up (Ultra). Change it at run time with [method RenderingServer.terrain_set_quality].
+		</member>
 		<member name="rendering/textures/basis_universal/rdo_dict_size" type="int" setter="" getter="" default="1024">
 			The dictionary size for Rate-Distortion Optimization (RDO) when importing textures as Basis Universal and when RDO is enabled, ranging from [code]64[/code] to [code]65536[/code]. Higher values reduce the file sizes further, but make encoding times significantly longer.
 		</member>

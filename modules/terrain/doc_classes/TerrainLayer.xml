@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="TerrainLayer" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		One surface of a [HeightmapTerrain3D], with its textures and the rules that place it.
+	</brief_description>
+	<description>
+		A layer is a set of textures (albedo, normal, roughness, height) tiled over the terrain, and optionally rules that say where the terrain puts it by itself. [HeightmapTerrain3D] holds up to eight of them. Layer 0 is the base and takes whatever the other layers leave; when [member HeightmapTerrain3D.use_layer_rules] is on and no splat map is assigned, layers 1 to 7 take their share where their height and slope rules say so, the last layer first.
+		The normal texture uses the OpenGL convention (green up). Missing textures are replaced by white, a flat normal and a neutral height.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="evaluate_rule" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="height" type="float" />
+			<param index="1" name="slope_degrees" type="float" />
+			<param index="2" name="noise" type="float" />
+			<description>
+				Returns how much of this layer a point gets from its rules, from 0 to 1, for a [param height] in metres, a [param slope_degrees] and a [param noise] value from 0 to 1. Returns 0 while [member rule_enabled] is off.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="albedo" type="Texture2D" setter="set_albedo" getter="get_albedo">
+			The colour texture. Its colour is multiplied by [member tint].
+		</member>
+		<member name="height_influence" type="float" setter="set_height_influence" getter="get_height_influence" default="0.5">
+			How much this layer's [member height_texture] counts when layers blend: the higher a texel of the height texture, the more the layer shows through its neighbours. 0 blends by weight alone.
+		</member>
+		<member name="height_texture" type="Texture2D" setter="set_height_texture" getter="get_height_texture">
+			A greyscale height of the surface (bricks, pebbles) used for height blending. Optional.
+		</member>
+		<member name="normal" type="Texture2D" setter="set_normal" getter="get_normal">
+			The tangent-space normal map, OpenGL convention. Optional.
+		</member>
+		<member name="normal_strength" type="float" setter="set_normal_strength" getter="get_normal_strength" default="1.0">
+			Scales the effect of [member normal].
+		</member>
+		<member name="roughness" type="float" setter="set_roughness" getter="get_roughness" default="1.0">
+			Multiplies the layer's roughness.
+		</member>
+		<member name="roughness_texture" type="Texture2D" setter="set_roughness_texture" getter="get_roughness_texture">
+			A greyscale roughness texture, red channel. Optional; without it the layer is fully rough before [member roughness] is applied.
+		</member>
+		<member name="rule_enabled" type="bool" setter="set_rule_enabled" getter="is_rule_enabled" default="false">
+			If [code]true[/code], the terrain places this layer by the rules below. Ignored for layer 0.
+		</member>
+		<member name="rule_height_falloff" type="float" setter="set_height_falloff" getter="get_height_falloff" default="10.0">
+			How many metres outside [member rule_min_height] and [member rule_max_height] the rule fades out.
+		</member>
+		<member name="rule_max_height" type="float" setter="set_max_height" getter="get_max_height" default="100000.0">
+			The highest height, in metres in the terrain's own space, the layer is placed at.
+		</member>
+		<member name="rule_max_slope" type="float" setter="set_max_slope" getter="get_max_slope" default="90.0">
+			The steepest slope, in degrees, the layer is placed on.
+		</member>
+		<member name="rule_min_height" type="float" setter="set_min_height" getter="get_min_height" default="-100000.0">
+			The lowest height, in metres in the terrain's own space, the layer is placed at.
+		</member>
+		<member name="rule_min_slope" type="float" setter="set_min_slope" getter="get_min_slope" default="0.0">
+			The gentlest slope, in degrees, the layer is placed on.
+		</member>
+		<member name="rule_noise" type="float" setter="set_rule_noise" getter="get_rule_noise" default="0.15">
+			How much value noise roughens the edges of the rule, 0 to 1. 0 leaves contour lines.
+		</member>
+		<member name="rule_noise_scale" type="float" setter="set_rule_noise_scale" getter="get_rule_noise_scale" default="24.0">
+			The size of the noise's largest features, in metres.
+		</member>
+		<member name="rule_slope_falloff" type="float" setter="set_slope_falloff" getter="get_slope_falloff" default="5.0">
+			How many degrees outside the slope range the rule fades out.
+		</member>
+		<member name="rule_strength" type="float" setter="set_rule_strength" getter="get_rule_strength" default="1.0">
+			Scales how much of the terrain this layer takes where its rules match. 1 takes all of what the layers below it have left.
+		</member>
+		<member name="tile_size" type="float" setter="set_tile_size" getter="get_tile_size" default="4.0">
+			How many metres one repeat of the textures covers.
+		</member>
+		<member name="tint" type="Color" setter="set_tint" getter="get_tint" default="Color(1, 1, 1, 1)">
+			Multiplies [member albedo].
+		</member>
+	</members>
+</class>

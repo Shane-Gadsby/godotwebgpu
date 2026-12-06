@@ -940,6 +940,15 @@ enum ParticleLightsQuality {
 	PARTICLE_LIGHTS_QUALITY_ULTRA,
 };
 
+// How much a HeightmapTerrain3D spends: the detail of each clipmap level, how many layers a pixel blends and whether steep
+// slopes are mapped from the side. See RenderingServer::terrain_set_quality().
+enum TerrainQuality {
+	TERRAIN_QUALITY_LOW,
+	TERRAIN_QUALITY_MEDIUM,
+	TERRAIN_QUALITY_HIGH,
+	TERRAIN_QUALITY_ULTRA,
+};
+
 enum EnvironmentAtmosphereQuality {
 	ENV_ATMOSPHERE_QUALITY_LOW,
 	ENV_ATMOSPHERE_QUALITY_MEDIUM,

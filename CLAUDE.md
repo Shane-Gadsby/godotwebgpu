@@ -133,6 +133,10 @@ node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume
 # GodotPhysics3D, headless (needs the editor):
 webgpu_tests/box3d_backface/run.sh
 
+# HeightmapTerrain3D (modules/terrain, TASKS.md 2.82) on native Vulkan Forward+: unit tests, collision against get_height_at()
+# on all three physics engines, ring cracks and LOD pops at speed; `bench`, `shots` and `video` as the second argument:
+webgpu_tests/terrain/run.sh bin/godot.linuxbsd.editor.dev.x86_64
+
 # Physics ray cost for spatial audio, natively and in nothreads/threads web exports on all three engines, threaded and
 # not (npm install once; ~5 min; AUDIO_RAYS_THREADS=<n> for the scaling sweep). The source of SPATIAL_AUDIO_DESIGN.md §2:
 webgpu_tests/audio_rays/run.sh

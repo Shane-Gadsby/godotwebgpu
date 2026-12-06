@@ -2967,6 +2967,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
 	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("terrain_set_quality", "quality"), &RenderingServer::terrain_set_quality);
+	ClassDB::bind_method(D_METHOD("terrain_get_quality"), &RenderingServer::terrain_get_quality);
+	ClassDB::bind_method(D_METHOD("is_terrain_supported"), &RenderingServer::is_terrain_supported);
 	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
 	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
 	ClassDB::bind_method(D_METHOD("streaming_get_quality"), &RenderingServer::streaming_get_quality);
@@ -3350,6 +3353,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
@@ -3927,6 +3935,22 @@ RenderingServer::RenderingServer() {
 	streaming_budget = memnew(RenderingStreamingBudget);
 }
 
+void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
+	ERR_FAIL_INDEX(p_quality, 4);
+	terrain_quality = p_quality;
+}
+
+RSE::TerrainQuality RenderingServer::terrain_get_quality() const {
+	if (terrain_quality < 0) {
+		terrain_quality = CLAMP(int(GLOBAL_GET("rendering/terrain/quality")), 0, 3);
+	}
+	return RSE::TerrainQuality(terrain_quality);
+}
+
+bool RenderingServer::is_terrain_supported() const {
+	return OS::get_singleton()->get_current_rendering_method() != "dummy";
+}
+
 bool RenderingServer::streaming_is_supported() const {
 	return streaming_budget->is_supported();
 }
@@ -4093,6 +4117,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/terrain/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/particle_lights/quality", PROPERTY_HINT_ENUM, "Off,Low (16 lights),Medium (48 lights),High (96 lights),Ultra (192 lights)"), 3);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.

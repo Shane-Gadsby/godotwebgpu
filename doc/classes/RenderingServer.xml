@@ -2734,6 +2734,12 @@
 				Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries and the renderer is Forward+ on Vulkan. See [method Viewport.is_raytracing_supported].
 			</description>
 		</method>
+		<method name="is_terrain_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [HeightmapTerrain3D] can draw: every renderer except the dummy one used by headless runs. Where it returns [code]false[/code] a terrain still loads its heightmap, answers [method HeightmapTerrain3D.get_height_at] and builds its collision, and draws nothing.
+			</description>
+		</method>
 		<method name="is_virtual_geometry_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -4625,6 +4631,19 @@
 			<param index="1" name="depth_scale" type="float" />
 			<description>
 				Sets the [member ProjectSettings.rendering/environment/subsurface_scattering/subsurface_scattering_scale] and [member ProjectSettings.rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale] to use when rendering materials that have subsurface scattering enabled.
+			</description>
+		</method>
+		<method name="terrain_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.TerrainQuality" />
+			<description>
+				Returns the terrain quality set by [method terrain_set_quality], or by the project setting [member ProjectSettings.rendering/terrain/quality] until then.
+			</description>
+		</method>
+		<method name="terrain_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.TerrainQuality" />
+			<description>
+				Sets the quality of every [HeightmapTerrain3D]. [constant TERRAIN_QUALITY_LOW] to [constant TERRAIN_QUALITY_ULTRA] raise how far each level of the geometry clipmap reaches and how many layers a pixel blends, and add slope mapping from the side and tiling breakup. The terrain rebuilds its meshes and shader on its next frame after a change.
 			</description>
 		</method>
 		<method name="texture_2d_create">
@@ -6979,6 +6998,18 @@
 		</constant>
 		<constant name="PARTICLE_LIGHTS_QUALITY_ULTRA" value="4" enum="ParticleLightsQuality">
 			At most 192 lights a frame, from emitters up to 600 m from the camera.
+		</constant>
+		<constant name="TERRAIN_QUALITY_LOW" value="0" enum="TerrainQuality">
+			Clipmap blocks of 16 cells, the two strongest layers a pixel blends, no side mapping.
+		</constant>
+		<constant name="TERRAIN_QUALITY_MEDIUM" value="1" enum="TerrainQuality">
+			Blocks of 32 cells, the four strongest layers.
+		</constant>
+		<constant name="TERRAIN_QUALITY_HIGH" value="2" enum="TerrainQuality">
+			Blocks of 48 cells, four layers, and steep slopes are also mapped from the side so cliffs do not stretch.
+		</constant>
+		<constant name="TERRAIN_QUALITY_ULTRA" value="3" enum="TerrainQuality">
+			Blocks of 64 cells, all eight layers, side mapping, and a second, rotated lookup per layer so a tile does not visibly repeat.
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_LOW" value="0" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 128 x 72 with 12 steps, aerial perspective volume of 32 x 32 x 16 with 1 step per slice.

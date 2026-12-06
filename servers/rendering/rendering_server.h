@@ -69,6 +69,7 @@ class RenderingServer : public Object {
 
 	static RenderingServer *singleton;
 	RenderingStreamingBudget *streaming_budget = nullptr;
+	mutable int terrain_quality = -1; // -1: not read from `rendering/terrain/quality` yet.
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -1175,6 +1176,13 @@ public:
 	// draw. When it returns false the sky and fog the Environment already has are used instead.
 	virtual bool is_atmosphere_supported() const = 0;
 
+	// Terrain: the quality HeightmapTerrain3D nodes read. Not virtual: the terrain draws through ordinary meshes and a
+	// spatial shader, so the only server state is this value (the project setting `rendering/terrain/quality` at start).
+	void terrain_set_quality(RSE::TerrainQuality p_quality);
+	RSE::TerrainQuality terrain_get_quality() const;
+	// True unless the renderer is the dummy one (headless, no drawing). The terrain then keeps its collision and queries.
+	bool is_terrain_supported() const;
+
 	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
 	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
 	bool streaming_is_supported() const;
@@ -1332,6 +1340,7 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::C
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ParticleLightsQuality, RenderingServer::ParticleLightsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::TerrainQuality, RenderingServer::TerrainQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

@@ -4483,6 +4483,170 @@ A game wanting thousands of sub-sparks should draw them as quads or tiny billboa
 - The shader bake key reference (`webgpu_tests/bake_key/reference.txt`) needs a refresh on the merged tree: this branch
   changes `shader_rd.h`, which is a toolchain input, and the check needs a release editor plus a web template.
 
+### 2.82 Terrain and foliage: a heightmap terrain with a geometry clipmap on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07` *(AAA list item, board task 117, tag `aaa`)*
+
+The racing game flies over open ground at 100 to 300 m/s with a wide field of view. The engine has no terrain: a scene
+that wants hills today imports one big mesh, which has no level of detail, no layered material and no collision that
+follows it. This item adds the terrain first, then the things that sit on it. It is split into phases below; **phase 1
+(the terrain itself) is built**, the rest are written down and not started.
+
+**What exists, surveyed 2026-12-07.**
+
+- Upstream: godot-proposals #445 ("Add a built-in terrain system", open since 2019) and #6121 ("Implement Terrain", open).
+  Neither has a pull request behind it. `HeightMapShape3D` (collision only) and `GridMap` are all the engine ships.
+- [Terrain3D](https://github.com/TokisanGames/Terrain3D) (MIT, a C++ GDExtension by Tokisan Games) is the add-on people
+  use. Geometry clipmap, regions of up to 2048 texels, a control map that picks up to 32 textures per texel, height
+  blending, an instancer that scatters `MultiMesh` foliage, an editor with brushes.
+
+**Decision: build it into the fork, as a module, and do not integrate Terrain3D.** The reasons, in order of weight:
+
+1. It is a GDExtension, and the fork's web templates and its own rendering settings are the point of the fork.
+   An add-on on `godot-cpp` cannot read `RenderingServer.terrain_get_quality()`, cannot be baked by the WebGPU shader
+   baker, and breaks whenever the fork changes an engine API (the `Color` enum trap, §3 trap 112, is the same
+   kind of break).
+2. Its data model is regions of files with its own editor. The racing game wants one heightmap, a handful of layers and
+   a rule-based paint, driven from a script. Terrain3D's strength (an in-editor sculpting workflow) is a second project;
+   its cost (a control-map format, a region system) is paid even by a user who only wants to fly over a heightmap.
+3. The LOD scheme is the part the game depends on, and it needs to be understood to the vertex: no popping or cracks at
+   300 m/s. Owning it is cheaper than auditing someone else's.
+
+Ideas taken from Terrain3D, not code: the clipmap, layer texture arrays, height blending, `MultiMesh` instancing for the
+foliage phase. A game that already uses Terrain3D keeps using it; the class names do not collide (`HeightmapTerrain3D`,
+`TerrainLayer`).
+
+#### Phases
+
+| Phase | What | Status |
+|---|---|---|
+| 1 | `HeightmapTerrain3D`: clipmap LOD with geomorphing, `HeightMapShape3D` collision, layered splat material with height blending, rule-based layers, `rendering/terrain/quality` | **DONE** |
+| 2 | Sculpt and paint: runtime edits to height and splat maps (dirty-rectangle texture updates, collision patching), an editor plugin with brushes, a road/decal layer painted into the splat map | open |
+| 3 | Runtime virtual texturing for the layered material (one page table, a tile cache, roads and decals baked into pages) so that a layer count above 8 and long view distances cost a fixed number of samples | open |
+| 4 | Foliage: GPU-instanced grass and trees from the terrain's rules (a compute pass writes a visible-instance list per chunk), wind from one shared field, craft interaction (a pushed-grass texture written by nearby bodies), density from the splat layers | open |
+| 5 | Impostors for trees at distance (octahedral atlases baked from a mesh), and a hierarchical LOD for distant scenery (merged proxy meshes per terrain tile) | open |
+
+Phases 4 and 5 depend on §2.76 (GPU-driven culling) for their draw counts, and on the terrain exposing chunk bounds,
+which phase 1 does not do on purpose (see "What phase 1 does not do").
+
+#### Phase 1: how it works
+
+**Node and resources** (`modules/terrain/`, class docs in `modules/terrain/doc_classes/`):
+
+- `HeightmapTerrain3D` (`Node3D`): `heightmap` (a `Texture2D`, red channel), `height_scale` (metres per unit of the
+  channel), `texel_size` (metres per texel), `layers` (up to 8 `TerrainLayer`), `splat_map_a` / `splat_map_b` (optional
+  painted weights), `use_layer_rules`, `height_blend`, `cast_shadows`, `visual_layers`, and the collision group
+  (`collision_enabled`, `collision_downsample`, `collision_layer`, `collision_mask`). Queries: `get_height_at()`,
+  `get_normal_at()`, `is_position_inside()`, `get_terrain_size()`, `get_height_range()`, `get_clipmap_info()`.
+  Only the node's position is used; rotation and scale are ignored.
+- `TerrainLayer` (`Resource`): `albedo`, `normal`, `roughness_texture`, `height_texture`, `tint`, `tile_size`,
+  `roughness`, `normal_strength`, `height_influence`, and the placement rules `rule_enabled`, `rule_min_height`,
+  `rule_max_height`, `rule_height_falloff`, `rule_min_slope`, `rule_max_slope`, `rule_slope_falloff`, `rule_noise`,
+  `rule_noise_scale`, `rule_strength`.
+- `RenderingServer.terrain_set_quality()` / `terrain_get_quality()` / `is_terrain_supported()` and the project settings
+  `rendering/terrain/quality` and `rendering/terrain/layer_texture_size`. `is_terrain_supported()` is false only on the
+  dummy renderer; the terrain then keeps its data, queries and collision and draws nothing. The shader is an ordinary
+  spatial shader with vertex texture fetch, so it needs no bake requirement bit, no renderer code and runs on Mobile and
+  Compatibility too (not measured there).
+
+**Geometry clipmap.** The terrain is drawn as nested square rings of grid cells around the camera. Ring `L` has cells
+`2^L` texels across, is `4 * block` cells on a side with a hole `2 * block` cells on a side where ring `L - 1` sits.
+Level 0 has no hole. The block is 16, 32, 48 or 64 (quality Low to Ultra), so a ring covers `2 * block * 2^L` texels
+either side of the camera. The number of levels is the least that reaches the far end of the map.
+
+- A ring is four strips (bottom, top, left, right) of meshes made once and shared by every level and every placement;
+  the strip sizes are `4 * block` by `block - 1, block, block + 1` and `block - 1, block, block + 1` by `2 * block`.
+  Each frame, ring `L` is centred on the camera rounded to a multiple of `2 * 2^L` texels. The finer ring is then off
+  centre in its hole by -1, 0 or +1 cells, which is why the strips change size by one cell and nothing else. All of the
+  layout is `HeightmapTerrain3D::compute_layout()`, which the unit test checks for gaps and overlaps at ten camera
+  positions on two block sizes.
+- **Cracks.** Every vertex of every ring is computed by the same function of its position in texel space: the heightmap
+  is fetched with `texelFetch` and interpolated by hand, so the same position gets the same height whichever ring draws
+  it. A ring's outer edge lies on the next ring's lattice.
+- **Popping.** In the outer band of a ring (from about 70 % of the way to its outer edge) a vertex on an odd lattice line
+  slides back one cell towards the coarser lattice, by a factor that is a function of the *camera's* distance, not of the
+  snapped ring centre. At the outer edge every vertex is where the coarser ring has one, so the surfaces are identical;
+  inside the band the change is continuous in camera position, so the ring snapping each `2 * 2^L` texels moves no
+  visible surface. The band starts beyond the finer ring's furthest hole edge, so the inner edge of a ring is never
+  morphed. Shading does not depend on the ring: the normal comes from a normal texture sampled per pixel, not from the
+  vertices.
+- **Culling.** Each strip is an instance with a custom AABB from the height range, so the frustum culls strips that are
+  behind or beside the camera. Strips wholly outside the map are hidden.
+- **Motion vectors.** The strip's position is an instance shader parameter, not its transform, so the previous-frame
+  evaluation that TAA and FSR 2 use sees the same lattice and reports zero motion for the ground, instead of a
+  whole-cell jump each time a ring snaps.
+
+**Material.** One `ShaderMaterial` for the whole terrain.
+
+- The per-texel data is two textures: heights as `RF` (nearest, read with `texelFetch`) and the unit normal's x and z as
+  `RG8` (linear). Both are made on the CPU at load, in parallel, from the heightmap: a 2049 by 2049 map takes well under
+  a second. Heights are also kept on the CPU for the queries and the collision.
+- The layers are two `Texture2DArray`s built at load: albedo with roughness in alpha, and normal (x, y) with height
+  in blue. Textures are resized to the biggest layer texture, capped by `rendering/terrain/layer_texture_size`
+  (default 2048), and given mipmaps.
+- Weights come from two `RGBA8` splat textures (8 layers). With no `splat_map_a`, they are generated from the layers'
+  rules on the CPU: layer 0 is the base and takes what is left; layers 7 down to 1 take their share by height band,
+  slope band and a two-octave value noise that roughens the edges. Painted maps take over when assigned.
+- The pixel shader keeps the strongest 2, 4, 4 or 8 layers (Low to Ultra), samples each with explicit gradients so the
+  branch is safe, and blends them with height blending (a layer's weight plus its height texture's value, kept within
+  `height_blend` of the highest). Detail normals are combined with the terrain normal as a world-space offset.
+- High and Ultra map steep slopes (normal.y below 0.82) from the side as well, so cliffs do not stretch the top-down
+  projection; Ultra adds a second, rotated, lower-frequency lookup per layer blended by a low-frequency noise so a tile
+  does not repeat visibly.
+
+**Collision.** A `StaticBody3D` with a `HeightMapShape3D`, built in a game (not in the editor), as an internal child.
+`collision_downsample` samples every `n`th texel (resampled so the shape covers the same area when the map size minus
+one is not a multiple of `n`). The shape is scaled by the texel size through the `CollisionShape3D`'s transform.
+
+#### Quality table
+
+Measured 2026-12-07 on the RTX 4080 SUPER, native Vulkan Forward+, 1920 x 1080, field of view 100, the 2049 x 2049
+map at 4 m a texel (an 8 km square with 700 m of relief), a directional light with a 600 m shadow cascade, flying at
+250 m/s along `webgpu_tests/terrain/project/main.gd`'s path. Cost is `viewport_get_measured_render_time_gpu()`, the
+**10th percentile** of 800 frames, over two runs (both runs agree to 0.01 ms at Low, Medium and High, 0.03 at Ultra). The
+GPU was shared with other builds and tests while this ran, so the medians and 90th percentiles are not worth quoting;
+p10 is the figure that survives that. The scene without the terrain costs 0.07 ms, so the last column is the terrain's own.
+
+| Quality | Clipmap block | Levels | Draws | Triangles in view | Layers a pixel blends | GPU p10 | Terrain's share |
+|---|---|---|---|---|---|---|---|
+| Low | 16 | 8 | 22 | 40 k | 2 | 0.32 ms | 0.25 ms |
+| Medium (default) | 32 | 7 | 19 | 143 k | 4 | 0.37 ms | 0.30 ms |
+| High | 48 | 6 | 16 | 286 k | 4 + side mapping | 0.46 ms | 0.39 ms |
+| Ultra | 64 | 6 | 15 | 476 k | 8 + side mapping + anti-tiling | 0.53 to 0.56 ms | 0.46 to 0.49 ms |
+
+The cost is nearly all pixel work: the terrain covers most of the screen, and its vertex cost is a few hundred thousand
+triangles with four texel fetches each. That it is under half a millisecond at Ultra is the reason to leave the default at
+Medium rather than Low: Low saves 0.05 ms and shows the clipmap's rings at 32 cells instead of 64.
+
+**Checks** (`webgpu_tests/terrain/run.sh`; unit tests in `modules/terrain/tests/test_terrain.h`):
+
+- *Rings tile.* `compute_layout()` against ten camera positions on two block sizes: no gaps, no overlaps, every strip on
+  its ring's lattice. A unit test, so a regression is caught without a GPU.
+- *Cracks.* A 640 x 360 fly-over at 750 m/s equivalent (12.5 m a frame) with a pure magenta background: a magenta pixel
+  below a column's skyline is a gap in the surface. Low: 2 stray pixels in 45 frames (both single anti-aliased pixels at
+  a spire's tip, beside white snow), High and Ultra 0. **To prove the check can fail**, the morph was switched off in a
+  scratch build: 559 pixels. Nothing was left in the tree.
+- *Pops.* The same view 0.0005 texel either side of the camera position where ring `K` snaps, against a control that
+  moves as far without crossing a snap, K = 0 to 4. With the morph: across the snap 33, 25, 37, 28, 6 differing pixels
+  against 39, 29, 26, 28, 13 for the control, so the snap is not seen. Without the morph (the same scratch build): 131
+  against 31 at K = 2, so the check can see a pop. The residual 10 to 40 pixels in the control is the shadow cascades and
+  the camera moving 2 mm.
+- *Collision.* 400 vertical rays at random points against `get_height_at()`: worst error 0.3 mm at
+  `collision_downsample` 1 on Box3D (the default), Jolt and GodotPhysics3D alike (selected through the project setting;
+  the `--physics-engine` flag is not enough here, the script prints the setting), 1.2 m at 2 on this very rough map.
+- *Editor.* The editor opens a scene holding a `HeightmapTerrain3D` headless without an error.
+
+**Look**: the hand-off screenshots and the fly-over video are on the board, task 117.
+
+
+#### What phase 1 does not do
+
+- No chunks, so no per-chunk occlusion culling or streaming: the heightmap lives whole in GPU memory (about 14 bytes a
+  texel plus the splat maps) and on the CPU (4 bytes a texel). A map of 4097 by 4097 is 230 MB; the limit is 64 million
+  texels.
+- Editing at run time (phase 2): changing the heightmap rebuilds everything.
+- The terrain does not receive decals or roads except by painting the splat maps by hand (phase 2 and 3).
+- Not measured on the web: the module builds there (no native-only code), the shader uses only features WebGPU has, but
+  the task is native Vulkan Forward+ only.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
