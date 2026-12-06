@@ -210,6 +210,33 @@ Vector<uint8_t> OceanSpectrum::get_h0_bytes(int p_cascade) const {
 	return bytes;
 }
 
+Vector4 OceanSpectrum::get_wave_statistics(int p_cascade) const {
+	ERR_FAIL_INDEX_V(p_cascade, settings.cascade_count, Vector4());
+	const int n = settings.resolution;
+	const double dk = TAU_D / tile_len[p_cascade];
+	double xx = 0.0;
+	double zz = 0.0;
+	double xz = 0.0;
+	double hh = 0.0;
+	for (int y = 0; y < n; y++) {
+		const int zi = y < n / 2 ? y : y - n;
+		for (int x = 0; x < n; x++) {
+			const int xi = x < n / 2 ? x : x - n;
+			const float *a = h0[p_cascade].ptr() + ((size_t)y * n + x) * 4;
+			const float *b = h0[p_cascade].ptr() + ((size_t)((n - y) & (n - 1)) * n + ((n - x) & (n - 1))) * 4;
+			// Both travelling directions of the mode, averaged over time: the cross term turns with the wave and cancels.
+			const double e = (double)a[0] * a[0] + (double)a[1] * a[1] + (double)b[0] * b[0] + (double)b[1] * b[1];
+			const double kx = dk * xi;
+			const double kz = dk * zi;
+			xx += kx * kx * e;
+			zz += kz * kz * e;
+			xz += kx * kz * e;
+			hh += e;
+		}
+	}
+	return Vector4((real_t)xx, (real_t)zz, (real_t)xz, (real_t)hh);
+}
+
 // The strongest modes of the long cascades, as many as carry 99.9% of their wave energy (and at most MAX_QUERY_MODES).
 void OceanSpectrum::_select_query_modes() {
 	static constexpr int MAX_QUERY_MODES = 4000;

@@ -31,7 +31,11 @@
 #include "water_surface_3d.h"
 
 #include "core/object/callable_mp.h"
+#include "core/io/file_access.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -205,8 +209,20 @@ void WaterSurface3D::_apply_spectrum() {
 		level = _get_quality_level(gpu_quality);
 	}
 	spectrum.set_settings(_make_settings(level.resolution, level.cascades));
+	wave_slope_xx = wave_slope_zz = wave_slope_xz = Vector4();
+	float height_variance = 0.0f;
+	for (int c = 0; c < level.cascades; c++) {
+		const Vector4 stats = spectrum.get_wave_statistics(c);
+		wave_slope_xx[c] = stats.x;
+		wave_slope_zz[c] = stats.y;
+		wave_slope_xz[c] = stats.z;
+		height_variance += stats.w;
+	}
+	wave_height_rms = Math::sqrt(height_variance);
 	spectrum_dirty = false;
 	spectrum_ready = true;
+	spectrum_upload = true;
+	params_dirty = true;
 }
 
 void WaterSurface3D::_start_gpu(int p_quality) {
@@ -221,6 +237,7 @@ void WaterSurface3D::_start_gpu(int p_quality) {
 		h0.push_back(spectrum.get_h0_bytes(c));
 	}
 	RS::get_singleton()->call_on_render_thread(callable_mp_static(&_water_rt_create).bind(gpu, level.resolution, level.cascades, displacement_texture, normal_texture, h0));
+	spectrum_upload = false;
 
 	const uint64_t key = ((uint64_t)p_quality << 32) | (uint32_t)(int)view_distance;
 	Ref<ArrayMesh> mesh;
@@ -299,6 +316,15 @@ void WaterSurface3D::_update_material_params() {
 	m->set_shader_parameter("normal_strength", normal_strength);
 	m->set_shader_parameter("ssr_steps", reflection_strength > 0.0f ? level.ssr_steps : 0);
 	m->set_shader_parameter("reflection_strength", reflection_strength);
+	// What each cascade's waves add to the roughness of a pixel that cannot resolve them.
+	m->set_shader_parameter("slope_xx", wave_slope_xx);
+	m->set_shader_parameter("slope_zz", wave_slope_zz);
+	m->set_shader_parameter("slope_xz", wave_slope_xz);
+	m->set_shader_parameter("height_rms", wave_height_rms);
+	m->set_shader_parameter("slope_filtering", slope_filtering);
+	m->set_shader_parameter("crest_scatter", crest_scattering);
+	m->set_shader_parameter("crest_color", crest_color);
+	m->set_shader_parameter("caustics", caustics);
 }
 
 void WaterSurface3D::_update_transform() {
@@ -306,6 +332,51 @@ void WaterSurface3D::_update_transform() {
 		return;
 	}
 	mesh_instance->set_transform(Transform3D(Basis(), Vector3(0.0f, get_global_position().y, 0.0f)));
+}
+
+// The first visible directional light below p_node, found by walking the tree (the sun, when nobody named one).
+DirectionalLight3D *WaterSurface3D::_find_sun(Node *p_node, int p_depth) const {
+	if (DirectionalLight3D *light = Object::cast_to<DirectionalLight3D>(p_node)) {
+		if (light->is_visible_in_tree()) {
+			return light;
+		}
+	}
+	if (p_depth > 6) {
+		return nullptr;
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		if (DirectionalLight3D *found = _find_sun(p_node->get_child(i), p_depth + 1)) {
+			return found;
+		}
+	}
+	return nullptr;
+}
+
+// Tells the surface shader where the sun is (caustics need it; the lighting itself comes from the engine).
+void WaterSurface3D::_update_sun() {
+	DirectionalLight3D *sun = Object::cast_to<DirectionalLight3D>(ObjectDB::get_instance(sun_light));
+	if (sun == nullptr || !sun->is_visible_in_tree()) {
+		sun = nullptr;
+		if (!sun_path.is_empty()) {
+			sun = Object::cast_to<DirectionalLight3D>(get_node_or_null(sun_path));
+		} else if (--sun_search_countdown <= 0 && is_inside_tree()) {
+			sun_search_countdown = 120;
+			sun = _find_sun(get_tree()->get_root(), 0);
+		}
+		sun_light = sun ? sun->get_instance_id() : ObjectID();
+	}
+	Vector3 dir = Vector3(0, 1, 0);
+	float visible = 0.0f;
+	if (sun != nullptr) {
+		dir = sun->get_global_transform().basis.get_column(2).normalized();
+		visible = CLAMP((dir.y - 0.05f) / 0.15f, 0.0f, 1.0f);
+	}
+	if (!dir.is_equal_approx(sun_dir_sent) || visible != sun_visible_sent) {
+		sun_dir_sent = dir;
+		sun_visible_sent = visible;
+		material->set_shader_parameter("sun_dir", dir);
+		material->set_shader_parameter("sun_visible", visible);
+	}
 }
 
 void WaterSurface3D::_update_state(float p_delta) {
@@ -324,15 +395,15 @@ void WaterSurface3D::_update_state(float p_delta) {
 
 	if (spectrum_dirty || !spectrum_ready) {
 		_apply_spectrum();
-		if (gpu.is_valid() && gpu->ready.is_set()) {
-			const QualityLevel level = _get_quality_level(gpu_quality);
-			Array h0;
-			for (int c = 0; c < level.cascades; c++) {
-				h0.push_back(spectrum.get_h0_bytes(c));
-			}
-			RS::get_singleton()->call_on_render_thread(callable_mp_static(&_water_rt_set_spectrum).bind(gpu, h0));
+	}
+	if (spectrum_upload && gpu.is_valid() && gpu->ready.is_set()) {
+		const QualityLevel level = _get_quality_level(gpu_quality);
+		Array h0;
+		for (int c = 0; c < level.cascades; c++) {
+			h0.push_back(spectrum.get_h0_bytes(c));
 		}
-		params_dirty = true;
+		RS::get_singleton()->call_on_render_thread(callable_mp_static(&_water_rt_set_spectrum).bind(gpu, h0));
+		spectrum_upload = false;
 	}
 
 	const bool gpu_ok = gpu.is_valid() && gpu->ready.is_set();
@@ -341,8 +412,10 @@ void WaterSurface3D::_update_state(float p_delta) {
 	}
 	if (params_dirty) {
 		_update_material_params();
+		sun_dir_sent = Vector3(0, 0, 0);
 	}
 	if (gpu_ok) {
+		_update_sun();
 		const double wrapped = Math::fmod(wave_time, (double)OceanSpectrum::LOOP_PERIOD);
 		PackedFloat32Array params;
 		params.resize(9);
@@ -503,6 +576,29 @@ WATER_LOOK_PROPERTY(set_shore_foam_distance, get_shore_foam_distance, float, sho
 WATER_LOOK_PROPERTY(set_refraction_strength, get_refraction_strength, float, refraction_strength)
 WATER_LOOK_PROPERTY(set_normal_strength, get_normal_strength, float, normal_strength)
 WATER_LOOK_PROPERTY(set_reflection_strength, get_reflection_strength, float, reflection_strength)
+WATER_LOOK_PROPERTY(set_caustics, get_caustics, float, caustics)
+WATER_LOOK_PROPERTY(set_slope_filtering, get_slope_filtering, float, slope_filtering)
+WATER_LOOK_PROPERTY(set_crest_scattering, get_crest_scattering, float, crest_scattering)
+
+void WaterSurface3D::set_sun_path(const NodePath &p_path) {
+	sun_path = p_path;
+	sun_light = ObjectID();
+	sun_search_countdown = 0;
+	sun_dir_sent = Vector3(0, 0, 0);
+}
+
+NodePath WaterSurface3D::get_sun_path() const {
+	return sun_path;
+}
+
+void WaterSurface3D::set_crest_color(const Color &p_value) {
+	crest_color = p_value;
+	params_dirty = true;
+}
+
+Color WaterSurface3D::get_crest_color() const {
+	return crest_color;
+}
 
 void WaterSurface3D::set_foam_persistence(float p_seconds) {
 	foam_persistence = p_seconds;
@@ -620,10 +716,17 @@ void WaterSurface3D::cleanup_statics() {
 
 WaterSurface3D::WaterSurface3D() {
 	if (surface_shader.is_null()) {
+		// A developer aid: GODOT_WATER_SHADER names a file that replaces the surface shader, so a look can be tuned
+		// without relinking the editor.
+		String surface_code = water_get_surface_shader_code();
+		const String override_path = OS::get_singleton()->get_environment("GODOT_WATER_SHADER");
+		if (!override_path.is_empty()) {
+			surface_code = FileAccess::get_file_as_string(override_path);
+		}
 		surface_shader.instantiate();
-		surface_shader->set_code(water_get_surface_shader_code());
+		surface_shader->set_code(surface_code);
 		surface_shader_no_fog.instantiate();
-		surface_shader_no_fog->set_code(String(water_get_surface_shader_code()).replace("cull_back;", "cull_back, fog_disabled;"));
+		surface_shader_no_fog->set_code(surface_code.replace("cull_back;", "cull_back, fog_disabled;"));
 		fallback_shader.instantiate();
 		fallback_shader->set_code(water_get_fallback_shader_code());
 	}
@@ -698,6 +801,16 @@ void WaterSurface3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_normal_strength"), &WaterSurface3D::get_normal_strength);
 	ClassDB::bind_method(D_METHOD("set_reflection_strength", "strength"), &WaterSurface3D::set_reflection_strength);
 	ClassDB::bind_method(D_METHOD("get_reflection_strength"), &WaterSurface3D::get_reflection_strength);
+	ClassDB::bind_method(D_METHOD("set_caustics", "amount"), &WaterSurface3D::set_caustics);
+	ClassDB::bind_method(D_METHOD("get_caustics"), &WaterSurface3D::get_caustics);
+	ClassDB::bind_method(D_METHOD("set_sun_path", "path"), &WaterSurface3D::set_sun_path);
+	ClassDB::bind_method(D_METHOD("get_sun_path"), &WaterSurface3D::get_sun_path);
+	ClassDB::bind_method(D_METHOD("set_slope_filtering", "amount"), &WaterSurface3D::set_slope_filtering);
+	ClassDB::bind_method(D_METHOD("get_slope_filtering"), &WaterSurface3D::get_slope_filtering);
+	ClassDB::bind_method(D_METHOD("set_crest_scattering", "amount"), &WaterSurface3D::set_crest_scattering);
+	ClassDB::bind_method(D_METHOD("get_crest_scattering"), &WaterSurface3D::get_crest_scattering);
+	ClassDB::bind_method(D_METHOD("set_crest_color", "color"), &WaterSurface3D::set_crest_color);
+	ClassDB::bind_method(D_METHOD("get_crest_color"), &WaterSurface3D::get_crest_color);
 	ClassDB::bind_method(D_METHOD("set_view_distance", "meters"), &WaterSurface3D::set_view_distance);
 	ClassDB::bind_method(D_METHOD("get_view_distance"), &WaterSurface3D::get_view_distance);
 
@@ -738,6 +851,12 @@ void WaterSurface3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "refraction_strength", PROPERTY_HINT_RANGE, "0,0.5,0.001,or_greater"), "set_refraction_strength", "get_refraction_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "reflection_strength", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_reflection_strength", "get_reflection_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "normal_strength", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_normal_strength", "get_normal_strength");
+
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "caustics", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_caustics", "get_caustics");
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "sun_path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "DirectionalLight3D"), "set_sun_path", "get_sun_path");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "slope_filtering", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_slope_filtering", "get_slope_filtering");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "crest_scattering", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_crest_scattering", "get_crest_scattering");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "crest_color"), "set_crest_color", "get_crest_color");
 
 	ADD_GROUP("Foam", "foam_");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "foam_color"), "set_foam_color", "get_foam_color");

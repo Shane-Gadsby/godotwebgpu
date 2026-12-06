@@ -32,6 +32,7 @@
 
 #include "core/templates/safe_refcount.h"
 #include "scene/3d/mesh_instance_3d.h"
+#include "scene/3d/light_3d.h"
 #include "scene/3d/node_3d.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
@@ -94,6 +95,12 @@ private:
 	float refraction_strength = 0.05f;
 	float normal_strength = 1.0f;
 	float reflection_strength = 1.0f;
+	float slope_filtering = 1.0f;
+	float crest_scattering = 1.0f;
+	Color crest_color = Color(0.10, 0.62, 0.45);
+	float caustics = 1.0f;
+	NodePath sun_path;
+	ObjectID sun_light;
 	float view_distance = 12000.0f;
 
 	// State.
@@ -102,6 +109,12 @@ private:
 	bool params_dirty = true;
 	double wave_time = 0.0;
 	bool spectrum_ready = false;
+	int sun_search_countdown = 0;
+	Vector3 sun_dir_sent;
+	float sun_visible_sent = -1.0f;
+	bool spectrum_upload = false; // The GPU has not seen the latest spectrum yet.
+	Vector4 wave_slope_xx, wave_slope_zz, wave_slope_xz; // Per cascade, from the spectrum.
+	float wave_height_rms = 1.0f;
 
 	MeshInstance3D *mesh_instance = nullptr;
 	Ref<ShaderMaterial> material;
@@ -130,6 +143,8 @@ private:
 	static Ref<ArrayMesh> _build_mesh(const QualityLevel &p_level, float p_view_distance);
 
 	void _update_state(float p_delta);
+	void _update_sun();
+	DirectionalLight3D *_find_sun(Node *p_node, int p_depth) const;
 	void _start_gpu(int p_quality);
 	void _stop_gpu(bool p_update_visuals = true);
 	void _apply_spectrum();
@@ -195,6 +210,16 @@ public:
 	float get_normal_strength() const;
 	void set_reflection_strength(float p_strength);
 	float get_reflection_strength() const;
+	void set_caustics(float p_amount);
+	float get_caustics() const;
+	void set_sun_path(const NodePath &p_path);
+	NodePath get_sun_path() const;
+	void set_slope_filtering(float p_amount);
+	float get_slope_filtering() const;
+	void set_crest_scattering(float p_amount);
+	float get_crest_scattering() const;
+	void set_crest_color(const Color &p_color);
+	Color get_crest_color() const;
 	void set_view_distance(float p_meters);
 	float get_view_distance() const;
 

@@ -32,6 +32,7 @@
 
 #include "core/math/vector2.h"
 #include "core/math/vector3.h"
+#include "core/math/vector4.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
 
@@ -118,6 +119,11 @@ public:
 
 	// The cascade's initial spectrum as the bytes of an RGBA32F image (resolution^2 texels).
 	Vector<uint8_t> get_h0_bytes(int p_cascade) const;
+
+	// The statistics of one cascade's waves, time averaged: the mean square slope (xx, zz, xz in the world's axes) in
+	// x, y and z, and the mean square height in w. The slope part is what a pixel that cannot resolve the cascade sees as
+	// roughness (Parseval: the sum of k_i k_j |h|^2 over its modes).
+	Vector4 get_wave_statistics(int p_cascade) const;
 
 	// Fraction of the first cascades' wave energy the query modes carry, and how many modes that took.
 	float get_query_energy_fraction() const { return query_energy_fraction; }

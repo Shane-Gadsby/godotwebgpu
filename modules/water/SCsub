@@ -8,6 +8,7 @@ env_water = env_modules.Clone()
 
 if "RD_GLSL" in env["BUILDERS"]:
     env_water.RD_GLSL("ocean_fft.glsl")
+    env_water.RD_GLSL("water_shore.glsl")
 
 # Godot source files
 env_water.add_source_files(env.modules_sources, "*.cpp")
