@@ -2428,6 +2428,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_clear", "mesh"), &RenderingServer::mesh_clear);
 
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_vertex_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_vertex_region);
+	ClassDB::bind_method(D_METHOD("mesh_surface_set_virtual_geometry", "mesh", "surface", "data"), &RenderingServer::mesh_surface_set_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("mesh_surface_get_virtual_geometry", "mesh", "surface"), &RenderingServer::mesh_surface_get_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("is_virtual_geometry_supported"), &RenderingServer::is_virtual_geometry_supported);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_attribute_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_attribute_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_skin_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_skin_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_index_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_index_region);
@@ -2992,6 +2995,7 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("viewport_get_render_info", "viewport", "type", "info"), &RenderingServer::viewport_get_render_info);
 	ClassDB::bind_method(D_METHOD("viewport_set_debug_draw", "viewport", "draw"), &RenderingServer::viewport_set_debug_draw);
+	ClassDB::bind_method(D_METHOD("viewport_set_virtual_geometry", "viewport", "enabled", "error_threshold"), &RenderingServer::viewport_set_virtual_geometry);
 
 	ClassDB::bind_method(D_METHOD("viewport_set_measure_render_time", "viewport", "enable"), &RenderingServer::viewport_set_measure_render_time);
 	ClassDB::bind_method(D_METHOD("viewport_get_measured_render_time_cpu", "viewport"), &RenderingServer::viewport_get_measured_render_time_cpu);
@@ -3108,6 +3112,8 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_OCCLUDERS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_VRS_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_VRS_TEXTURE);
@@ -3943,6 +3949,10 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/quality/smaa_edge_detection_threshold", PROPERTY_HINT_RANGE, "0.01,0.2,0.01"), 0.05);
 
 	GLOBAL_DEF("rendering/anti_aliasing/quality/use_debanding", false);
+
+	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 4096);
 
 	{
 		String mode_hints;

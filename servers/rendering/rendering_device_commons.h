@@ -1073,6 +1073,9 @@ public:
 		// found (a real bug: WebGPU's driver previously bound only the first array
 		// element for every such uniform, silently discarding the runtime index).
 		SUPPORTS_TEXTURE_ARRAY_BINDINGS,
+		// Whether draw_list_draw_indexed_indirect_count() can read how many draws to make from a buffer the GPU wrote
+		// (vkCmdDrawIndexedIndirectCount). True on Vulkan with VK_KHR_draw_indirect_count; false on WebGPU.
+		SUPPORTS_DRAW_INDIRECT_COUNT,
 		// Sentinel, so code that has to answer for every feature (the shader
 		// baker's target capability override) stays correct when one is added.
 		// Deliberately not BIND_ENUM_CONSTANT'd: it is not a feature.

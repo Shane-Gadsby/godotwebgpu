@@ -1,0 +1,198 @@
+/**************************************************************************/
+/*  virtual_geometry_rd.h                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+
+#pragma once
+
+#include "core/math/plane.h"
+#include "core/math/transform_3d.h"
+#include "core/templates/local_vector.h"
+#include "core/math/projection.h"
+#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_cull.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_debug.glsl.gen.h"
+#include "servers/rendering/rendering_device.h"
+#include "servers/rendering/virtual_geometry_data.h"
+
+namespace RendererRD {
+
+// Virtualised geometry on the RenderingDevice renderers (native Vulkan Forward+ only; see TASKS.md 2.72).
+//
+// A mesh surface that carries a cluster DAG (servers/rendering/virtual_geometry_data.h) stays an ordinary element of
+// the scene's opaque render list, so its material and lighting are the normal ones. Before the passes, cull() runs a
+// compute shader over every (instance, cluster) pair and writes the clusters to draw as indirect commands, one region
+// per instance, with a count the draw reads on the GPU. The scene renderer then draws that region instead of the
+// surface's normal index buffer, from the same vertex buffers.
+class VirtualGeometryRD {
+public:
+	// The GPU copy of one surface's DAG. Owned by the mesh surface (freed by free_surface_data()).
+	struct SurfaceGPU {
+		bool valid = false;
+		RID clusters;
+		RID index_buffer;
+		RID index_array;
+		uint32_t cluster_count = 0;
+		uint32_t leaf_cluster_count = 0;
+		uint32_t index_count = 0;
+		uint32_t level_count = 0;
+		uint32_t source_triangle_count = 0;
+	};
+
+	struct CullInstance {
+		void *surface = nullptr; // RendererRD::MeshStorage::Mesh::Surface *
+		Transform3D transform;
+		uint32_t list_index = 0; // The element's index in the render list.
+		uint32_t base_index = 0; // Its index in the scene's instance data (the draw's firstInstance).
+	};
+
+	struct View {
+		Plane planes[6]; // Outward normals, as Projection::get_projection_planes() returns them.
+		Vector3 camera_position;
+		float near = 0.05f;
+		float pixel_scale = 1.0f; // Pixels per unit at distance 1 (per unit when orthographic).
+		bool orthogonal = false;
+		float error_threshold = 1.0f; // Pixels.
+	};
+
+	struct Draw {
+		RID index_array;
+		RID command_buffer;
+		RID count_buffer;
+		uint32_t command_offset = 0; // Bytes.
+		uint32_t count_offset = 0; // Bytes.
+		uint32_t max_draw_count = 0;
+		uint32_t cluster_count = 0; // In the surface's DAG: for statistics.
+		// For the debug view, which draws the elements itself.
+		void *surface = nullptr;
+		Transform3D transform;
+		RID clusters;
+		uint32_t level_count = 0;
+	};
+
+	struct Result {
+		LocalVector<int32_t> draw_for_element; // By render list index, -1 when the element draws normally.
+		LocalVector<Draw> draws;
+		bool is_empty() const { return draws.is_empty(); }
+	};
+
+	static constexpr uint32_t COMMAND_STRIDE = 20; // VkDrawIndexedIndirectCommand.
+
+private:
+	struct InstanceGPU {
+		float xform[12];
+		float max_scale;
+		uint32_t base_index;
+		uint32_t region_offset;
+		uint32_t region_capacity;
+		uint32_t count_slot;
+		uint32_t pad[3];
+	};
+	static_assert(sizeof(InstanceGPU) == 80, "Must match the shader.");
+
+	struct ViewGPU {
+		float planes[6][4];
+		float camera_near[4];
+		float params[4];
+	};
+
+	struct PushConstant {
+		uint32_t instance_first;
+		uint32_t instance_count;
+		uint32_t cluster_count;
+		uint32_t debug; // 1: the draw's firstInstance is the cluster's index, for the debug view.
+	};
+
+	struct DebugPushConstant {
+		float projection[16];
+		float xform[12];
+		uint32_t mode;
+		uint32_t level_count;
+		uint32_t pad[2];
+	};
+	static_assert(sizeof(DebugPushConstant) == 128, "Must match the debug shader.");
+
+	static VirtualGeometryRD *singleton;
+
+	VirtualGeometryCullShaderRD shader;
+	RID shader_version;
+	RID pipeline;
+
+	VirtualGeometryDebugShaderRD debug_shader;
+	RID debug_shader_version;
+	PipelineCacheRD debug_pipeline;
+
+	RID instance_buffer;
+	uint32_t instance_buffer_capacity = 0; // In instances.
+	RID command_buffer;
+	uint32_t command_buffer_capacity = 0; // In commands.
+	RID count_buffer;
+	uint32_t count_buffer_capacity = 0; // In counts.
+	RID view_buffer;
+	RID stats_buffer;
+
+	uint32_t max_clusters_per_instance = 4096;
+	bool print_statistics = false;
+	uint64_t frame_counter = 0;
+
+	bool enabled = true;
+	float error_threshold = 1.0f;
+
+	SurfaceGPU *_get_surface(void *p_surface);
+	static void _grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_element_size, bool p_indirect);
+
+public:
+	static VirtualGeometryRD *get_singleton() { return singleton; }
+	// True when this device can run it (the singleton exists only then).
+	static bool is_supported() { return singleton != nullptr; }
+	// Releases the GPU copy of a surface (a SurfaceGPU * kept as the surface's void *).
+	static void free_surface_data(void *p_data);
+
+	// Per viewport settings, set before each viewport renders.
+	void set_settings(bool p_enabled, float p_error_threshold) {
+		enabled = p_enabled;
+		error_threshold = p_error_threshold;
+	}
+	bool is_enabled() const { return enabled; }
+	float get_error_threshold() const { return error_threshold; }
+
+	// Whether a surface can be drawn this way (a valid DAG for its current vertex count).
+	bool surface_is_usable(void *p_surface);
+
+	// Chooses the clusters to draw for these instances in this view.
+	// p_debug makes the commands carry cluster indices for draw_debug(), which then replaces the normal draw.
+	void cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, Result &r_result);
+
+	// The debug view: every culled element drawn with a flat colour per cluster (p_mode 0) or per level (1).
+	// p_view_projection is the depth corrected projection times the camera's inverse transform.
+	void draw_debug(RD::DrawListID p_list, RD::FramebufferFormatID p_framebuffer_format, const Result &p_result, const Projection &p_view_projection, uint32_t p_mode);
+
+	VirtualGeometryRD();
+	~VirtualGeometryRD();
+};
+
+} // namespace RendererRD

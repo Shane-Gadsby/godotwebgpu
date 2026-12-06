@@ -151,6 +151,11 @@ private:
 			uint64_t particles_render_pass = 0;
 
 			RID uniform_set;
+
+			// Virtualised geometry: the serialised cluster DAG, and the renderer's GPU copy of it (made on first use,
+			// owned by RendererRD::VirtualGeometry, freed with the surface).
+			Vector<uint8_t> virtual_geometry;
+			void *virtual_geometry_gpu = nullptr;
 		};
 
 		uint32_t blend_shape_count = 0;
@@ -421,6 +426,9 @@ public:
 	virtual RSE::BlendShapeMode mesh_get_blend_shape_mode(RID p_mesh) const override;
 
 	virtual void mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
+	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) override;
+	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const override;
+	virtual bool is_virtual_geometry_supported() const override;
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
@@ -513,6 +521,10 @@ public:
 	_FORCE_INLINE_ uint64_t mesh_surface_get_format(void *p_surface) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->format;
+	}
+
+	_FORCE_INLINE_ bool mesh_surface_has_virtual_geometry(void *p_surface) const {
+		return !reinterpret_cast<Mesh::Surface *>(p_surface)->virtual_geometry.is_empty();
 	}
 
 	_FORCE_INLINE_ Vector4 mesh_surface_get_uv_scale(void *p_surface) {

@@ -41,6 +41,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
+#include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 
 #ifdef METAL_ENABLED
 #include "servers/rendering/renderer_rd/effects/metal_fx.h"
@@ -242,6 +243,8 @@ private:
 		bool use_directional_soft_shadow = false;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		bool use_material_feedback = false;
+		// Set on the opaque list's passes: what virtualised geometry decided to draw for its elements.
+		const RendererRD::VirtualGeometryRD::Result *virtual_geometry = nullptr;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -948,6 +951,13 @@ public:
 
 	// Cached API_TRAIT_FIRST_INSTANCE_INDEX (see _render_list_template).
 	bool use_first_instance = false;
+
+	// Virtualised geometry (TASKS.md 2.72): null unless this device can run it.
+	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
+	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.
+	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Size2i &p_internal_size);
+	bool _virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
 	// Order the opaque list by mesh before material (see RenderList::SortByKeyGeometryFirst); tied to API_TRAIT_BATCH_INSTANCE_DRAWS for now.
 	bool geometry_first_sort = false;
 

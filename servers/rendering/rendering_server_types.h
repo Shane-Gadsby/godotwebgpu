@@ -107,6 +107,9 @@ struct SurfaceData {
 
 	Vector4 uv_scale;
 
+	// The cluster DAG of virtualised geometry (servers/rendering/virtual_geometry_data.h), empty when the surface has none.
+	Vector<uint8_t> virtual_geometry;
+
 	RID material;
 };
 

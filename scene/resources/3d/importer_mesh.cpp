@@ -34,6 +34,7 @@
 #include "core/math/random_pcg.h"
 #include "core/object/class_db.h"
 #include "scene/resources/surface_tool.h"
+#include "servers/rendering/rendering_server.h"
 
 #ifndef PHYSICS_3D_DISABLED
 #include "core/math/convex_hull.h"
@@ -856,6 +857,14 @@ bool ImporterMesh::has_mesh() const {
 	return mesh.is_valid();
 }
 
+void ImporterMesh::set_virtual_geometry(bool p_enabled) {
+	virtual_geometry = p_enabled;
+}
+
+bool ImporterMesh::get_virtual_geometry() const {
+	return virtual_geometry;
+}
+
 Ref<ArrayMesh> ImporterMesh::get_mesh(const Ref<ArrayMesh> &p_base) {
 	ERR_FAIL_COND_V(surfaces.is_empty(), Ref<ArrayMesh>());
 
@@ -894,6 +903,14 @@ Ref<ArrayMesh> ImporterMesh::get_mesh(const Ref<ArrayMesh> &p_base) {
 			}
 			if (!surfaces[i].name.is_empty()) {
 				mesh->surface_set_name(mesh->get_surface_count() - 1, surfaces[i].name);
+			}
+			// Virtualised geometry is built from the very arrays the surface was made from, so the clusters index its vertices.
+			// Only static triangle surfaces: skinned and blend-shaped ones change shape, which the cluster DAG cannot follow.
+			if (virtual_geometry && ArrayMesh::build_virtual_geometry_func && surfaces[i].primitive == Mesh::PRIMITIVE_TRIANGLES && bs_data.is_empty() && surfaces[i].arrays.size() == Mesh::ARRAY_MAX && surfaces[i].arrays[Mesh::ARRAY_BONES].get_type() == Variant::NIL) {
+				Vector<uint8_t> data = ArrayMesh::build_virtual_geometry_from_arrays(surfaces[i].arrays);
+				if (!data.is_empty()) {
+					RS::get_singleton()->mesh_surface_set_virtual_geometry(mesh->get_rid(), mesh->get_surface_count() - 1, data);
+				}
 			}
 		}
 
@@ -1570,6 +1587,8 @@ void ImporterMesh::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_surface_material", "surface_idx", "material"), &ImporterMesh::set_surface_material);
 
 	ClassDB::bind_method(D_METHOD("generate_lods", "normal_merge_angle", "normal_split_angle", "bone_transform_array"), &ImporterMesh::_generate_lods_bind);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry", "enabled"), &ImporterMesh::set_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("get_virtual_geometry"), &ImporterMesh::get_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("get_mesh", "base_mesh"), &ImporterMesh::get_mesh, DEFVAL(Ref<ArrayMesh>()));
 	ClassDB::bind_static_method("ImporterMesh", D_METHOD("from_mesh", "mesh"), &ImporterMesh::from_mesh);
 	ClassDB::bind_method(D_METHOD("clear"), &ImporterMesh::clear);

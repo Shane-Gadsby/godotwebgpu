@@ -1,0 +1,366 @@
+/**************************************************************************/
+/*  virtual_geometry_rd.cpp                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+
+#include "virtual_geometry_rd.h"
+
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
+#include <algorithm>
+
+using namespace RendererRD;
+
+VirtualGeometryRD *VirtualGeometryRD::singleton = nullptr;
+
+VirtualGeometryRD::VirtualGeometryRD() {
+	singleton = this;
+
+	Vector<String> shader_modes;
+	shader_modes.push_back("");
+	shader.initialize(shader_modes);
+	shader_version = shader.version_create();
+	pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 0));
+
+	{
+		Vector<String> debug_modes;
+		debug_modes.push_back("");
+		debug_shader.initialize(debug_modes);
+		debug_shader_version = debug_shader.version_create();
+
+		RD::PipelineRasterizationState rs;
+		rs.cull_mode = RD::POLYGON_CULL_DISABLED;
+		RD::PipelineDepthStencilState ds;
+		ds.enable_depth_test = true;
+		ds.enable_depth_write = true;
+		ds.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
+		debug_pipeline.setup(debug_shader.version_get_shader(debug_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, rs, RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(1), 0);
+	}
+
+	max_clusters_per_instance = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_instance"));
+	print_statistics = OS::get_singleton()->has_environment("GODOT_VG_STATS");
+
+	view_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(ViewGPU));
+	stats_buffer = RD::get_singleton()->storage_buffer_create(4 * sizeof(uint32_t));
+}
+
+VirtualGeometryRD::~VirtualGeometryRD() {
+	RD::get_singleton()->free_rid(view_buffer);
+	RD::get_singleton()->free_rid(stats_buffer);
+	if (instance_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(instance_buffer);
+	}
+	if (command_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(command_buffer);
+	}
+	if (count_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(count_buffer);
+	}
+	shader.version_free(shader_version);
+	debug_pipeline.clear();
+	debug_shader.version_free(debug_shader_version);
+	singleton = nullptr;
+}
+
+void VirtualGeometryRD::free_surface_data(void *p_data) {
+	SurfaceGPU *s = static_cast<SurfaceGPU *>(p_data);
+	if (!s) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	if (rd) {
+		if (s->index_array.is_valid()) {
+			rd->free_rid(s->index_array);
+		}
+		if (s->index_buffer.is_valid()) {
+			rd->free_rid(s->index_buffer);
+		}
+		if (s->clusters.is_valid()) {
+			rd->free_rid(s->clusters);
+		}
+	}
+	memdelete(s);
+}
+
+VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) {
+	MeshStorage::Mesh::Surface *surface = static_cast<MeshStorage::Mesh::Surface *>(p_surface);
+	if (surface->virtual_geometry_gpu) {
+		SurfaceGPU *gpu = static_cast<SurfaceGPU *>(surface->virtual_geometry_gpu);
+		return gpu->valid ? gpu : nullptr;
+	}
+	if (surface->virtual_geometry.is_empty()) {
+		return nullptr;
+	}
+
+	// First use: upload. A DAG that does not fit the surface is kept as an invalid marker, so it is not parsed again.
+	SurfaceGPU *gpu = memnew(SurfaceGPU);
+	surface->virtual_geometry_gpu = gpu;
+
+	VirtualGeometry::View view;
+	if (!VirtualGeometry::parse(surface->virtual_geometry, view) || !view.is_valid()) {
+		WARN_PRINT_ONCE("Virtual geometry data on a mesh surface is not valid; it is drawn as an ordinary mesh.");
+		return nullptr;
+	}
+	if (view.header.source_vertex_count != surface->vertex_count || surface->primitive != RSE::PRIMITIVE_TRIANGLES) {
+		WARN_PRINT_ONCE("Virtual geometry data does not match its mesh surface (the surface changed after it was built); it is drawn as an ordinary mesh.");
+		return nullptr;
+	}
+
+	RD *rd = RD::get_singleton();
+	gpu->cluster_count = view.header.cluster_count;
+	gpu->leaf_cluster_count = view.header.leaf_cluster_count;
+	gpu->index_count = view.header.index_count;
+	gpu->level_count = view.header.level_count;
+	gpu->source_triangle_count = view.header.source_triangle_count;
+	gpu->clusters = rd->storage_buffer_create(view.header.cluster_count * sizeof(VirtualGeometry::Cluster), Span<uint8_t>((const uint8_t *)view.clusters, view.header.cluster_count * sizeof(VirtualGeometry::Cluster)));
+	gpu->index_buffer = rd->index_buffer_create(view.header.index_count, RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>((const uint8_t *)view.indices, view.header.index_count * sizeof(uint32_t)));
+	gpu->index_array = rd->index_array_create(gpu->index_buffer, 0, view.header.index_count);
+	gpu->valid = true;
+	return gpu;
+}
+
+bool VirtualGeometryRD::surface_is_usable(void *p_surface) {
+	return _get_surface(p_surface) != nullptr;
+}
+
+void VirtualGeometryRD::_grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_element_size, bool p_indirect) {
+	if (p_needed <= r_capacity && r_buffer.is_valid()) {
+		return;
+	}
+	if (r_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(r_buffer);
+	}
+	r_capacity = MAX(p_needed, MAX(r_capacity * 2, 1024u));
+	r_buffer = RD::get_singleton()->storage_buffer_create(r_capacity * p_element_size, Span<uint8_t>(), p_indirect ? RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT : 0);
+}
+
+void VirtualGeometryRD::cull(const View &p_view, const LocalVector<CullInstance> &p_instances, uint32_t p_list_count, bool p_debug, Result &r_result) {
+	r_result.draws.clear();
+	r_result.draw_for_element.resize(p_list_count);
+	for (uint32_t i = 0; i < p_list_count; i++) {
+		r_result.draw_for_element[i] = -1;
+	}
+	if (p_instances.is_empty()) {
+		return;
+	}
+
+	struct Item {
+		SurfaceGPU *surface;
+		uint32_t instance;
+	};
+	LocalVector<Item> items;
+	for (uint32_t i = 0; i < p_instances.size(); i++) {
+		SurfaceGPU *s = _get_surface(p_instances[i].surface);
+		if (s) {
+			items.push_back({ s, i });
+		}
+	}
+	if (items.is_empty()) {
+		return;
+	}
+	// Instances of the same surface together: one dispatch each.
+	std::stable_sort(items.ptr(), items.ptr() + items.size(), [](const Item &a, const Item &b) { return a.surface < b.surface; });
+
+	LocalVector<InstanceGPU> gpu_instances;
+	gpu_instances.resize(items.size());
+	uint32_t total_commands = 0;
+	for (uint32_t k = 0; k < items.size(); k++) {
+		const CullInstance &ci = p_instances[items[k].instance];
+		const SurfaceGPU *s = items[k].surface;
+		InstanceGPU &g = gpu_instances[k];
+
+		const Transform3D &t = ci.transform;
+		g.xform[0] = t.basis.rows[0][0];
+		g.xform[1] = t.basis.rows[0][1];
+		g.xform[2] = t.basis.rows[0][2];
+		g.xform[3] = t.origin.x;
+		g.xform[4] = t.basis.rows[1][0];
+		g.xform[5] = t.basis.rows[1][1];
+		g.xform[6] = t.basis.rows[1][2];
+		g.xform[7] = t.origin.y;
+		g.xform[8] = t.basis.rows[2][0];
+		g.xform[9] = t.basis.rows[2][1];
+		g.xform[10] = t.basis.rows[2][2];
+		g.xform[11] = t.origin.z;
+		const Vector3 scale = t.basis.get_scale_abs();
+		g.max_scale = MAX(scale.x, MAX(scale.y, scale.z));
+		g.base_index = ci.base_index;
+		g.region_offset = total_commands;
+		// A draw's offset must be known on the CPU, so each instance owns a fixed-size region. The most clusters a
+		// cut can hold is the number at the finest level.
+		g.region_capacity = MIN(s->leaf_cluster_count, max_clusters_per_instance);
+		g.count_slot = k;
+		g.pad[0] = g.pad[1] = g.pad[2] = 0;
+		total_commands += g.region_capacity;
+
+		Draw d;
+		d.index_array = s->index_array;
+		d.command_offset = g.region_offset * COMMAND_STRIDE;
+		d.count_offset = k * sizeof(uint32_t);
+		d.max_draw_count = g.region_capacity;
+		d.cluster_count = s->cluster_count;
+		d.surface = ci.surface;
+		d.transform = ci.transform;
+		d.clusters = s->clusters;
+		d.level_count = s->level_count;
+		r_result.draw_for_element[ci.list_index] = r_result.draws.size();
+		r_result.draws.push_back(d);
+	}
+	for (Draw &d : r_result.draws) {
+		d.command_buffer = RID(); // Filled in below, once the buffers have their final size.
+	}
+
+	RD *rd = RD::get_singleton();
+	_grow(instance_buffer, instance_buffer_capacity, items.size(), sizeof(InstanceGPU), false);
+	_grow(command_buffer, command_buffer_capacity, total_commands, COMMAND_STRIDE, true);
+	_grow(count_buffer, count_buffer_capacity, items.size(), sizeof(uint32_t), true);
+	for (Draw &d : r_result.draws) {
+		d.command_buffer = command_buffer;
+		d.count_buffer = count_buffer;
+	}
+
+	rd->buffer_update(instance_buffer, 0, items.size() * sizeof(InstanceGPU), gpu_instances.ptr());
+	rd->buffer_clear(count_buffer, 0, items.size() * sizeof(uint32_t));
+	rd->buffer_clear(stats_buffer, 0, 4 * sizeof(uint32_t));
+
+	ViewGPU v;
+	for (int i = 0; i < 6; i++) {
+		// The shader's convention is dot(n, p) + w > radius when outside; Plane's is dot(n, p) - d.
+		v.planes[i][0] = p_view.planes[i].normal.x;
+		v.planes[i][1] = p_view.planes[i].normal.y;
+		v.planes[i][2] = p_view.planes[i].normal.z;
+		v.planes[i][3] = -p_view.planes[i].d;
+	}
+	v.camera_near[0] = p_view.camera_position.x;
+	v.camera_near[1] = p_view.camera_position.y;
+	v.camera_near[2] = p_view.camera_position.z;
+	v.camera_near[3] = p_view.near;
+	v.params[0] = p_view.pixel_scale;
+	v.params[1] = p_view.error_threshold;
+	v.params[2] = p_view.orthogonal ? 1.0f : 0.0f;
+	v.params[3] = 0.0f;
+	rd->buffer_update(view_buffer, 0, sizeof(ViewGPU), &v);
+
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	RID shader_rid = shader.version_get_shader(shader_version, 0);
+
+	RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, pipeline);
+
+	uint32_t group_start = 0;
+	while (group_start < items.size()) {
+		SurfaceGPU *s = items[group_start].surface;
+		uint32_t group_end = group_start;
+		while (group_end < items.size() && items[group_end].surface == s) {
+			group_end++;
+		}
+
+		RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, s->clusters);
+		RD::Uniform u_instances(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer);
+		RD::Uniform u_commands(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, command_buffer);
+		RD::Uniform u_counts(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, count_buffer);
+		RD::Uniform u_view(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 4, view_buffer);
+		RD::Uniform u_stats(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, stats_buffer);
+		rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats), 0);
+
+		// The y dimension of a dispatch is capped at 65535 groups.
+		for (uint32_t first = group_start; first < group_end; first += 65535) {
+			PushConstant pc;
+			pc.instance_first = first;
+			pc.instance_count = MIN(group_end - first, 65535u);
+			pc.cluster_count = s->cluster_count;
+			pc.debug = p_debug ? 1 : 0;
+			rd->compute_list_set_push_constant(list, &pc, sizeof(PushConstant));
+			rd->compute_list_dispatch(list, (s->cluster_count + 63) / 64, pc.instance_count, 1);
+		}
+		group_start = group_end;
+	}
+	rd->compute_list_end();
+
+	frame_counter++;
+	if (print_statistics && frame_counter % 120 == 0) {
+		// Debug only: reading the buffer back stalls the frame.
+		Vector<uint8_t> data = rd->buffer_get_data(stats_buffer);
+		if (data.size() >= 12) {
+			const uint32_t *st = reinterpret_cast<const uint32_t *>(data.ptr());
+			print_line(vformat("VG stats: %d instances, %d clusters drawn, %d triangles drawn", (int)items.size(), (int)st[1], (int)st[2]));
+		}
+	}
+}
+
+void VirtualGeometryRD::draw_debug(RD::DrawListID p_list, RD::FramebufferFormatID p_framebuffer_format, const Result &p_result, const Projection &p_view_projection, uint32_t p_mode) {
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	RID shader_rid = debug_shader.version_get_shader(debug_shader_version, 0);
+	RD *rd = RD::get_singleton();
+
+	DebugPushConstant pc;
+	for (int i = 0; i < 4; i++) {
+		for (int j = 0; j < 4; j++) {
+			pc.projection[i * 4 + j] = p_view_projection.columns[i][j];
+		}
+	}
+	pc.mode = p_mode;
+	pc.pad[0] = pc.pad[1] = 0;
+
+	for (const Draw &d : p_result.draws) {
+		RID vertex_array;
+		RD::VertexFormatID vertex_format = RD::INVALID_ID;
+		// Positions are all it needs (attribute 0).
+		mesh_storage->mesh_surface_get_vertex_arrays_and_format(d.surface, 1, false, false, vertex_array, vertex_format);
+		RID pipeline_rid = debug_pipeline.get_render_pipeline(vertex_format, p_framebuffer_format);
+		if (pipeline_rid.is_null()) {
+			continue;
+		}
+
+		const Transform3D &t = d.transform;
+		pc.xform[0] = t.basis.rows[0][0];
+		pc.xform[1] = t.basis.rows[0][1];
+		pc.xform[2] = t.basis.rows[0][2];
+		pc.xform[3] = t.origin.x;
+		pc.xform[4] = t.basis.rows[1][0];
+		pc.xform[5] = t.basis.rows[1][1];
+		pc.xform[6] = t.basis.rows[1][2];
+		pc.xform[7] = t.origin.y;
+		pc.xform[8] = t.basis.rows[2][0];
+		pc.xform[9] = t.basis.rows[2][1];
+		pc.xform[10] = t.basis.rows[2][2];
+		pc.xform[11] = t.origin.z;
+		pc.level_count = d.level_count;
+
+		RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, d.clusters);
+		rd->draw_list_bind_render_pipeline(p_list, pipeline_rid);
+		rd->draw_list_bind_vertex_array(p_list, vertex_array);
+		rd->draw_list_bind_index_array(p_list, d.index_array);
+		rd->draw_list_bind_uniform_set(p_list, cache->get_cache(shader_rid, 0, u_clusters), 0);
+		rd->draw_list_set_push_constant(p_list, &pc, sizeof(DebugPushConstant));
+		rd->draw_list_draw_indexed_indirect_count(p_list, d.command_buffer, d.command_offset, d.count_buffer, d.count_offset, d.max_draw_count, COMMAND_STRIDE);
+	}
+}
