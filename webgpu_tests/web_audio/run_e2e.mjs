@@ -95,6 +95,23 @@ async function runWeb(browser, name, isolated) {
 		}
 	});
 	page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+	// Counts the HRTF worklet nodes the driver makes: its pool is 8 voices, and each voice a playback takes is replaced.
+	await page.addInitScript(() => {
+		window.hrtfWorklet = { table: 0, voices: 0 };
+		const Original = window.AudioWorkletNode;
+		if (Original) {
+			window.AudioWorkletNode = class extends Original {
+				constructor(context, name, options) {
+					super(context, name, options);
+					if (name === 'godot-hrtf-table') {
+						window.hrtfWorklet.table++;
+					} else if (name === 'godot-hrtf-voice') {
+						window.hrtfWorklet.voices++;
+					}
+				}
+			};
+		}
+	});
 	await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
 	const deadline = Date.now() + 90000;
 	// Web Audio waits for a user gesture; main.gd waits for the audio clock to move.
@@ -104,10 +121,11 @@ async function runWeb(browser, name, isolated) {
 	while (Date.now() < deadline && !lines.some((l) => l.includes('AUDIOTEST done'))) {
 		await page.waitForTimeout(250);
 	}
+	const hrtfWorklet = await page.evaluate(() => window.hrtfWorklet).catch(() => ({ table: 0, voices: 0 }));
 	await page.close();
 	server.close();
 	const verdict = lines.find((l) => l.includes('[AUDIO-CHECK]')) ?? '';
-	return { results: parse(lines), errors, verdict };
+	return { results: parse(lines), errors, verdict, hrtfWorklet };
 }
 
 // Engine warnings a web run must print exactly once (main.gd's _limitation_warnings()); any other fails.
@@ -134,6 +152,11 @@ function compare(label, native, web) {
 		failed += pass ? 0 : 1;
 		console.log(`${pass ? 'PASS' : 'FAIL'}  [${label}] ${key}: web ${w ?? '(missing)'}, native ${n}`);
 	}
+	// main.gd turns HRTF on with a 3D Sample player playing: the worklet has its table and has given a voice out
+	// (the pool is 8 and is topped up when one is taken).
+	const usedWorklet = web.hrtfWorklet.table === 1 && web.hrtfWorklet.voices > 8;
+	failed += usedWorklet ? 0 : 1;
+	console.log(`${usedWorklet ? 'PASS' : 'FAIL'}  [${label}] HRTF worklet used: ${web.hrtfWorklet.table} table holder, ${web.hrtfWorklet.voices} voices made`);
 	if (!web.verdict.includes('PASS')) {
 		failed++;
 	}

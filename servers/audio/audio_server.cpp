@@ -224,6 +224,18 @@ void AudioServer::_mix_step() {
 			}
 		}
 
+		// HRTF panning: a voice that has it on replaces its stereo signal with the two ears' filtered signals (the
+		// volumes then only scale it). It only exists on stereo output; a voice that is not on costs a copy at most.
+		if (channel_count == 1) {
+			AudioHRTFSet *hrtf = hrtf_set.load();
+			if (hrtf) {
+				const bool hrtf_on = playback->hrtf_enabled.is_set() && !fading_out;
+				const Vector3 direction(playback->hrtf_direction_x.get(), playback->hrtf_direction_y.get(), playback->hrtf_direction_z.get());
+				playback->hrtf_voice.set_target(*hrtf, direction, (AuSE::HRTFQuality)hrtf_quality.get(), hrtf_on);
+				playback->hrtf_voice.process(buf, buf, buffer_size);
+			}
+		}
+
 		// Get the bus details for this playback. This contains information about which buses the playback is assigned to and the volume of the playback on each bus.
 		AudioStreamPlaybackBusDetails *bus_details_ptr = playback->bus_details.load();
 		ERR_FAIL_NULL(bus_details_ptr);
@@ -1265,6 +1277,76 @@ void AudioServer::set_playback_highshelf_params(Ref<AudioStreamPlayback> p_playb
 	playback_node->highshelf_gain.set(p_gain);
 }
 
+void AudioServer::set_playback_hrtf(Ref<AudioStreamPlayback> p_playback, bool p_enabled, const Vector3 &p_direction) {
+	ERR_FAIL_COND(p_playback.is_null());
+
+	// Samples.
+	if (p_playback->get_is_sample() && p_playback->get_sample_playback().is_valid()) {
+		AudioDriver::get_singleton()->set_sample_playback_hrtf(p_playback->get_sample_playback(), p_enabled, p_direction);
+		return;
+	}
+
+	AudioStreamPlaybackListNode *playback_node = _find_playback_list_node(p_playback);
+	if (!playback_node) {
+		return;
+	}
+
+	playback_node->hrtf_direction_x.set(p_direction.x);
+	playback_node->hrtf_direction_y.set(p_direction.y);
+	playback_node->hrtf_direction_z.set(p_direction.z);
+	if (p_enabled) {
+		playback_node->hrtf_enabled.set();
+	} else {
+		playback_node->hrtf_enabled.clear();
+	}
+}
+
+void AudioServer::_ensure_hrtf_set() {
+	if (hrtf_set_ref.is_valid()) {
+		return;
+	}
+	hrtf_set_ref = AudioHRTFSet::create_builtin((int)get_mix_rate());
+	ERR_FAIL_COND(hrtf_set_ref.is_null());
+	hrtf_set.store(hrtf_set_ref.ptr());
+	if (AudioDriver::get_singleton()) {
+		AudioDriver::get_singleton()->set_sample_hrtf_set(hrtf_set_ref);
+		AudioDriver::get_singleton()->set_sample_hrtf_quality((AuSE::HRTFQuality)hrtf_quality.get());
+	}
+}
+
+void AudioServer::set_hrtf_enabled(bool p_enabled) {
+	if (p_enabled) {
+		_ensure_hrtf_set();
+		hrtf_enabled.set();
+	} else {
+		hrtf_enabled.clear();
+	}
+}
+
+bool AudioServer::is_hrtf_enabled() const {
+	return hrtf_enabled.is_set();
+}
+
+void AudioServer::set_hrtf_quality(AuSE::HRTFQuality p_quality) {
+	ERR_FAIL_INDEX((int)p_quality, (int)AuSE::HRTF_QUALITY_MAX);
+	hrtf_quality.set((int)p_quality);
+	if (hrtf_set_ref.is_valid() && AudioDriver::get_singleton()) {
+		AudioDriver::get_singleton()->set_sample_hrtf_quality(p_quality);
+	}
+}
+
+AuSE::HRTFQuality AudioServer::get_hrtf_quality() const {
+	return (AuSE::HRTFQuality)hrtf_quality.get();
+}
+
+bool AudioServer::is_hrtf_supported() const {
+	return AudioDriver::get_singleton() && AudioDriver::get_singleton()->is_hrtf_supported();
+}
+
+bool AudioServer::is_hrtf_active() const {
+	return hrtf_enabled.is_set() && is_hrtf_supported() && get_speaker_mode() == AuSE::SPEAKER_MODE_STEREO;
+}
+
 bool AudioServer::is_playback_active(Ref<AudioStreamPlayback> p_playback) {
 	ERR_FAIL_COND_V(p_playback.is_null(), false);
 
@@ -1371,6 +1453,11 @@ void AudioServer::init() {
 #endif
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "audio/video/video_delay_compensation_ms", PROPERTY_HINT_RANGE, "-1000,1000,1,suffix:ms"), 0);
+
+	hrtf_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_hrtf_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::HRTF_QUALITY_MEDIUM));
+	if (GLOBAL_DEF("audio/general/3d_hrtf", false)) {
+		set_hrtf_enabled(true);
+	}
 }
 
 void AudioServer::update() {
@@ -2014,6 +2101,13 @@ void AudioServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_enable_tagging_used_audio_streams", "enable"), &AudioServer::set_enable_tagging_used_audio_streams);
 
+	ClassDB::bind_method(D_METHOD("set_hrtf_enabled", "enabled"), &AudioServer::set_hrtf_enabled);
+	ClassDB::bind_method(D_METHOD("is_hrtf_enabled"), &AudioServer::is_hrtf_enabled);
+	ClassDB::bind_method(D_METHOD("set_hrtf_quality", "quality"), &AudioServer::set_hrtf_quality);
+	ClassDB::bind_method(D_METHOD("get_hrtf_quality"), &AudioServer::get_hrtf_quality);
+	ClassDB::bind_method(D_METHOD("is_hrtf_supported"), &AudioServer::is_hrtf_supported);
+	ClassDB::bind_method(D_METHOD("is_hrtf_active"), &AudioServer::is_hrtf_active);
+
 	ClassDB::bind_method(D_METHOD("is_stream_registered_as_sample", "stream"), &AudioServer::is_stream_registered_as_sample);
 	ClassDB::bind_method(D_METHOD("register_stream_as_sample", "stream"), &AudioServer::register_stream_as_sample);
 
@@ -2024,6 +2118,8 @@ void AudioServer::_bind_methods() {
 	// Override for class reference generation purposes.
 	ADD_PROPERTY_DEFAULT("input_device", "Default");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "playback_speed_scale"), "set_playback_speed_scale", "get_playback_speed_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "hrtf_enabled"), "set_hrtf_enabled", "is_hrtf_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "hrtf_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_hrtf_quality", "get_hrtf_quality");
 
 	ADD_SIGNAL(MethodInfo("bus_layout_changed"));
 	ADD_SIGNAL(MethodInfo("bus_renamed", PropertyInfo(Variant::INT, "bus_index"), PropertyInfo(Variant::STRING_NAME, "old_name"), PropertyInfo(Variant::STRING_NAME, "new_name")));
@@ -2037,6 +2133,10 @@ void AudioServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(AuSE::PLAYBACK_TYPE_STREAM);
 	BIND_ENUM_CONSTANT(AuSE::PLAYBACK_TYPE_SAMPLE);
 	BIND_ENUM_CONSTANT(AuSE::PLAYBACK_TYPE_MAX);
+
+	BIND_ENUM_CONSTANT(AuSE::HRTF_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(AuSE::HRTF_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(AuSE::HRTF_QUALITY_HIGH);
 }
 
 AudioServer::AudioServer() {

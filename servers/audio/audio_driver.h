@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/vector3.h"
 #include "core/templates/vector.h"
 #include "core/variant/variant.h"
 #include "servers/audio/audio_server_enums.h"
@@ -39,6 +40,7 @@ class AudioDriverDummy;
 class AudioSample;
 class AudioStream;
 class AudioSamplePlayback;
+class AudioHRTFSet;
 
 class AudioDriver {
 	static AudioDriver *singleton;
@@ -140,6 +142,13 @@ public:
 	virtual void update_sample_playback_pitch_scale(const Ref<AudioSamplePlayback> &p_playback, float p_pitch_scale = 0.0f) {}
 	virtual void set_sample_playback_bus_volumes_linear(const Ref<AudioSamplePlayback> &p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes) {}
 	virtual void set_sample_playback_highshelf_params(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_attenuation_cutoff_hz) {}
+
+	// HRTF panning of Sample playbacks, for drivers that do not mix them in AudioServer (the web's). p_set is what
+	// AudioServer uses for Stream playbacks, at the driver's mix rate, so that both sound the same.
+	virtual bool is_hrtf_supported() const { return true; }
+	virtual void set_sample_hrtf_set(const Ref<AudioHRTFSet> &p_set) {}
+	virtual void set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) {}
+	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) {}
 
 	virtual void set_sample_bus_count(int p_count) {}
 	virtual void remove_sample_bus(int p_bus) {}

@@ -3004,7 +3004,7 @@ Left: the macOS and Windows install paths need a run on those systems.
 ### 2.69 Spatial audio: HRTF, dynamic occlusion, path-traced reverb `IN PROGRESS` *(user request 2026-11-10; board task 98)*
 
 The design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md`; this entry keeps the status. Step 1 (Box3D two-sided trimeshes,
-§4.114) and step 2 (design and measurements, 2026-12-06) are done. Measured with `webgpu_tests/audio_rays/run.sh`
+§4.114), step 2 (design and measurements, 2026-12-06) and step 3 (HRTF panning, below) are done. The ray costs were measured with `webgpu_tests/audio_rays/run.sh`
 (native and web, nothreads and threads, all three engines): `intersect_ray_into()` costs 1.0 µs a ray on Box3D, 0.6 on
 Jolt, 3.4–4.0 on GodotPhysics3D natively, 15–35% more in a web export; `intersect_ray()`'s Dictionary adds another
 0.35–0.65 µs. Four high-priority pool threads give 2.4–3.5x on the web; natively the gain is flat from 8 to 12
@@ -3016,9 +3016,78 @@ mid-step), uses at most `min(pool, 8)` high-priority workers (trap 119), and tra
 acoustic material per collider. Budget on one web thread: occlusion for 32 sources plus a 10 Hz reverb estimate is
 about 0.5 ms a frame.
 
-Next: step 3, HRTF panning (no rays). Open for the user: how a collider gets its acoustic material, and which HRIR set
-(its licence ships in every export). Follow-ups: Box3D rays cost 1.7–1.8x Jolt's; profile the threaded contention once
-the C++ tracer exists.
+**Step 3, HRTF panning, done 2026-12-06** (board task 98; the user listened to native and web, off and on, and said it
+sounds great: look `hrtf-look-1`). The design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.6. In short:
+
+- **API.** `AudioServer.hrtf_enabled` and `hrtf_quality` (`HRTF_QUALITY_LOW/MEDIUM/HIGH`), `is_hrtf_supported()`,
+  `is_hrtf_active()`; project settings `audio/general/3d_hrtf` (default off) and `audio/general/3d_hrtf_quality`
+  (default Medium); `AudioStreamPlayer3D.use_hrtf` (default on, an opt-out per node). It replaces the stereo pan of a 3D
+  player on stereo output; surround keeps its own panning. Switching on and off, and changing quality, crossfades over
+  one 512 frame mix block.
+- **Data.** SADIE II V2-2, subject D1 (Neumann KU100), Apache 2.0, from `D1_48K_24bit_256tap_FIR_SOFA.sofa`. The build
+  script `misc/scripts/build_hrtf_table.py` turns the 8802 measurements into 412 directions (10 degree rings) of 128-tap
+  minimum-phase filters plus one interaural delay each, written to `thirdparty/sadie_ii/sadie_d1_hrtf.h` (485 KB of
+  source, about 215 KB in the binary; the script reproduces the committed file byte for byte from the SHA-256 it names).
+  The notice, the licence text and the "data was modified" statement are in `thirdparty/README.md`,
+  `COPYRIGHT.txt` and `thirdparty/sadie_ii/`. The interaural delay comes out at 0.70 ms at 90 degrees; the levels are
+  scaled so a filter pair averages the energy of a constant-power pan.
+- **Code.** `servers/audio/audio_hrtf.{h,cpp}`: `AudioHRTFSet` (the grid at the mix rate, with `create_from_grid()` so a
+  later SOFA import can supply its own) and `AudioHRTFVoice` (mono downmix, fractional delay per ear, FIR, crossfade
+  between the old and new filters over one block). `AudioServer::_mix_step()` runs it in place before the bus loop; the
+  voice lives in the playback list node. `AudioStreamPlayer3D` sends the direction in the listener's frame (the loudest
+  listener's) and uses (m, m) for the volume, m being the distance attenuation.
+- **Web.** The same voice runs in an `AudioWorklet` that `GodotSampleDriver` loads from a Blob (no extra file in an
+  export), made ahead in a pool of 8 because a worklet node is silent until its processor exists. `AudioHRTFSet` ships
+  its table to JS once (`godot_audio_sample_hrtf_set_table`), directions cross only when they change
+  (`AudioDriverWeb::set_sample_playback_hrtf`). A browser without `AudioWorklet` reports `is_hrtf_supported()` false.
+- **Parity.** `webgpu_tests/web_audio/run_tests.mjs` (46 of 46) replays a run of the engine's own C++ voice
+  (`hrtf_reference.bin`, written by `hrtf_reference.sh` from the unit test `[AudioHRTF] The reference run for the web
+  driver`) in the worklet: the largest difference is 6e-8 at Low and 1.2e-6 at Medium and High, with controls (mirrored
+  direction, dry, 0.15 higher) that differ by 0.16 to 0.9. `run_e2e.mjs --only nothreads` passes against an export
+  (the HRTF checks in the fixture, and the worklet made 1 table holder and 9 voices); the threaded export was not run.
+  Native: `bin/godot... --test --test-case="*AudioHRTF*"` (6 cases) and the fixture with `--audio-driver PulseAudio`
+  (all HRTF checks pass; `mp3_loop_position` fails as it always has there).
+- **Cost** (`webgpu_tests/web_audio/hrtf_cost.mjs` for the web; native by building `audio_hrtf.cpp` at -O2 against
+  libcore, since `[AudioHRTF] Cost of a voice` runs in the dev build; the machine was at load 25 to 30, so read these
+  as upper bounds). Native, one voice, per 512 frame block (10.7 ms): Low 8 to 12 us, Medium 12 to 19, High 16 to 22,
+  twice that on a block that crossfades (a source moving every block); 0.1 to 0.2% of a core a voice, so 30 voices at
+  High cost 3 to 12% of one core. Web worklet: about 0.7 to 1.5% of a core a voice (Low about 0.7, Medium about 1,
+  High about 1.2 to 1.5), five to eight times native, on the audio thread, not the wasm thread, so a threadless export
+  loses nothing on its main thread; 30 voices at Medium is a third of a core there. Wasm SIMD in the worklet, or
+  fewer taps, are the levers if that proves too much (Low halves it). Default Medium.
+- **Hand-off clips.** `webgpu_tests/web_audio/hrtf_clips/make_native.sh` (native, Dummy driver capture of the Master
+  bus) and `hrtf_clips.mjs` (web, offline render) make the listening clips.
+
+Decided by the user on 2026-12-06 (board answer `acoustic-material-per-collider`) for step 4: a collider's acoustic
+material comes from a **per physics layer table, plus an optional node that overrides it for one collider**. Step 4 is
+not built yet.
+
+Next: step 4, dynamic occlusion (the C++ tracer and the gain and low-pass on both sides). Follow-ups: Box3D rays cost
+1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists; a SOFA import for a project's own HRIR
+set (`AudioHRTFSet::create_from_grid()` is the hook; the web side takes whatever table C++ gives it); HRTF for the
+reverb send and for surround speakers is not done; a threaded export has not been run through `run_e2e.mjs`.
+
+**HRTF traps (2.69-a to 2.69-e; the coordinator renumbers):**
+
+- **2.69-a. AudioWorklet needs a secure context, and `about:blank` is not one.** `ctx.audioWorklet` is undefined there,
+  so the driver reports no HRTF and every worklet test fails identically (the voice never applies). `harness.mjs` serves
+  its page from `http://localhost/` through `page.route`.
+- **2.69-b. A worklet node is silent until its processor exists on the worklet's thread.** Making one when a playback
+  asks gives the start of the sound a gap. The driver keeps 8 made ahead and waits for each one's `ready` message; the
+  ready handler must only serve playbacks that have no node yet, or it re-sends every playback's last direction at the
+  current time over what was scheduled (this made a test fail in the blocks before it should).
+- **2.69-c. Changes made while an `OfflineAudioContext` is suspended reach the worklet a quantum late, now and then.**
+  It depends on a race with the render thread (block 7 of 12 was always late, the rest on time); `suspend()` also rounds
+  up a time that is a quantum plus a rounding error. For a test, schedule every `AudioParam` event before
+  `startRendering()` (`playback.setHrtf(..., when)`).
+- **2.69-d. A generated file named `*.gen.h` is git-ignored.** `thirdparty/sadie_ii/sadie_d1_hrtf.h` is committed
+  because it cannot be rebuilt without the 38 MB download.
+- **2.69-e. A top-level `const` in `library_godot_audio.js` does not reach the export.** Emscripten copies the library's
+  function bodies, not the module scope around them, so `HRTF_WORKLET_SOURCE` was undefined in the page (the test
+  harness loads the file whole and passed). It lives inside `GodotSampleDriver()`.
+- **2.69-f. Resampling a minimum-phase filter cuts its pre-ringing.** Sampling the band-limited reconstruction from
+  t = 0 loses what rings before the first tap (29% of the low frequencies at 96 kHz). The resampled filter starts a few
+  samples early (`AudioHRTFSet::get_resample_lead()`).
 
 ### 2.70 NVIDIA DLSS on native Vulkan: Super Resolution, Ray Reconstruction (design), Frame Generation (work task 106)
 

@@ -4,19 +4,15 @@
  * Loads GodotSampleDriver straight from platform/web/js/libs/library_godot_audio.js (no engine build, no
  * export) into a Chrome page and runs sample_driver_tests.js there: every test renders the driver in an
  * OfflineAudioContext and compares the samples with ports of the native AudioServer / AudioStreamPlaybackWAV
- * behavior (loop modes, volume ramps and fades, bus sends/solo/mute/move, positions, the 3D high shelf).
+ * behavior (loop modes, volume ramps and fades, bus sends/solo/mute/move, positions, the 3D high shelf), and in
+ * hrtf_tests.js the HRTF worklet against a stored run of the engine's C++ voice (hrtf_reference.bin).
  *
  * Usage:
  *   node run_tests.mjs [--filter <substring>] [--chrome <path>]
  * Needs Playwright (npm install here); uses system Chrome when present, Playwright's Chromium otherwise.
  */
 
-import { existsSync, readFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { fileURLToPath } from 'url';
-
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, '..', '..');
+import { openPage } from './harness.mjs';
 
 const args = process.argv.slice(2);
 const option = (name) => {
@@ -24,28 +20,7 @@ const option = (name) => {
 	return i >= 0 ? args[i + 1] : undefined;
 };
 const filter = option('--filter');
-const chromePath = option('--chrome') ?? ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome'].find((p) => existsSync(p));
-
-const { chromium } = await import('playwright');
-const browser = await chromium.launch({
-	headless: true,
-	...(chromePath ? { executablePath: chromePath } : {}),
-	args: ['--autoplay-policy=no-user-gesture-required'],
-});
-const page = await browser.newPage();
-page.on('pageerror', (e) => console.error('page error:', e.message));
-await page.goto('about:blank');
-
-// The library file is an Emscripten JS library: stub the few globals it uses at load time.
-await page.addScriptTag({
-	content: `
-		var LibraryManager = { library: {} };
-		function mergeInto(library, object) { Object.assign(library, object); }
-		function autoAddDeps() {}
-	`,
-});
-await page.addScriptTag({ content: readFileSync(join(root, 'platform/web/js/libs/library_godot_audio.js'), 'utf8') });
-await page.addScriptTag({ content: readFileSync(join(here, 'sample_driver_tests.js'), 'utf8') });
+const { browser, page } = await openPage(option('--chrome'));
 
 const results = await page.evaluate((f) => runTests(f), filter);
 await browser.close();

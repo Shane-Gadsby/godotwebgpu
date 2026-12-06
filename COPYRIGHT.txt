@@ -583,6 +583,17 @@ Comment: RVO2
 Copyright: 2016, University of North Carolina at Chapel Hill
 License: Apache-2.0
 
+Files: thirdparty/sadie_ii/*
+Comment: SADIE II HRTF database (subject D1, Neumann KU100). The data was modified:
+ converted to minimum-phase filters with separate interaural delays, regridded,
+ shortened, rescaled and quantised (misc/scripts/build_hrtf_table.py).
+ .
+ SADIE Database Copyright 2018 The University of York.
+ This product includes data developed at The Audio Lab, University of York, UK
+ (Cal Armstrong, Lewis Thresh, Gavin Kearney) as part of the SADIE Project.
+Copyright: 2018, The University of York
+License: Apache-2.0
+
 Files: thirdparty/sdl/*
 Comment: SDL
 Copyright: 1997-2026, Sam Lantinga

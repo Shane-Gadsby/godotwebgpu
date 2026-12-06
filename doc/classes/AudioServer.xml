@@ -224,6 +224,18 @@
 				If [code]true[/code], the bus at index [param bus_idx] is in solo mode.
 			</description>
 		</method>
+		<method name="is_hrtf_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [AudioStreamPlayer3D] nodes are being panned with HRTF filters right now: [member hrtf_enabled] is [code]true[/code], the platform supports it (see [method is_hrtf_supported]) and the output is stereo ([method get_speaker_mode] is [constant SPEAKER_MODE_STEREO]). HRTF is not used with surround speakers, which keep their own panning.
+			</description>
+		</method>
+		<method name="is_hrtf_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this platform can do HRTF panning. It always can natively; on the web it needs [code]AudioWorklet[/code], which every current browser has. Use it to hide the option from a graphics or audio menu when it would do nothing.
+			</description>
+		</method>
 		<method name="is_stream_registered_as_sample" experimental="">
 			<return type="bool" />
 			<param index="0" name="stream" type="AudioStream" />
@@ -379,6 +391,14 @@
 		<member name="bus_count" type="int" setter="set_bus_count" getter="get_bus_count" default="1">
 			Number of available audio buses.
 		</member>
+		<member name="hrtf_enabled" type="bool" setter="set_hrtf_enabled" getter="is_hrtf_enabled" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF filters instead of the stereo pan, as long as the output is stereo (see [method is_hrtf_active]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_hrtf]. A node can opt out with [member AudioStreamPlayer3D.use_hrtf]. Switching it on or off while sounds play crossfades over one mixing block (about 10 ms).
+			HRTF (head-related transfer function) panning gives each ear its own filtered and delayed copy of a 3D sound, so a sound seems to come from a direction around the head, including above, below and behind, which plain stereo panning cannot do. It is meant for headphones. The filters are built in (the SADIE II database, subject D1, a Neumann KU100 dummy head), and every platform uses the same ones, so a sound pans the same natively and in a web export.
+			[b]Note:[/b] On the web it applies to [AudioStreamPlayer3D] nodes that use Sample playback as well as Stream playback, and sounds the same in both.
+		</member>
+		<member name="hrtf_quality" type="int" setter="set_hrtf_quality" getter="get_hrtf_quality" enum="AudioServer.HRTFQuality" default="1">
+			How much work HRTF panning does for each sound, see [enum HRTFQuality]. A lower quality uses shorter filters and does not blend the filters of neighbouring directions. Changing it while sounds play crossfades to the new filters. See also [member ProjectSettings.audio/general/3d_hrtf_quality].
+		</member>
 		<member name="input_device" type="String" setter="set_input_device" getter="get_input_device" default="&quot;Default&quot;">
 			Name of the current device for audio input (see [method get_input_device_list]). On systems with multiple audio inputs (such as analog, USB and HDMI audio), this can be used to select the audio input device. The value [code]"Default"[/code] will record audio on the system-wide default audio input. If an invalid device name is set, the value will be reverted back to [code]"Default"[/code].
 			[b]Note:[/b] [member ProjectSettings.audio/driver/enable_input] must be [code]true[/code] for audio input to work. See also that setting's description for caveats related to permissions and operating system privacy settings.
@@ -431,6 +451,15 @@
 		</constant>
 		<constant name="PLAYBACK_TYPE_MAX" value="3" enum="PlaybackType" experimental="">
 			Represents the size of the [enum PlaybackType] enum.
+		</constant>
+		<constant name="HRTF_QUALITY_LOW" value="0" enum="HRTFQuality">
+			Short filters (about 1 ms), each direction takes the nearest filter of the built-in set. Cheapest. The filters change in steps as a sound moves from one direction of the set to the next (crossfaded, so without clicks). Meant for many voices on weak hardware.
+		</constant>
+		<constant name="HRTF_QUALITY_MEDIUM" value="1" enum="HRTFQuality">
+			Medium filters (about 2 ms), the filters of the four nearest directions of the built-in set are blended. The default.
+		</constant>
+		<constant name="HRTF_QUALITY_HIGH" value="2" enum="HRTFQuality">
+			Long filters (about 2.7 ms) and blending of the four nearest directions. The most accurate, at a third more work than [constant HRTF_QUALITY_MEDIUM].
 		</constant>
 	</constants>
 </class>
