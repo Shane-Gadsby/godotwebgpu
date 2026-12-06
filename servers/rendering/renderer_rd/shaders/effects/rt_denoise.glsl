@@ -30,7 +30,7 @@ layout(push_constant, std430) uniform Params {
 	uint clamp_history; // Clamp the history to the range of the neighbourhood, against ghosting.
 	ivec2 rect_offset; // The dispatch covers a rectangle of the image starting here.
 	uint interleave; // The trace pass only traced every this many pixels' worth this frame (see rt_pixel_traced()).
-	uint pad;
+	float firefly; // 0 leaves the sample as it is; above 0, a sample brighter than this many times its brightest neighbour is cut down to that.
 }
 params;
 
@@ -47,6 +47,27 @@ void main() {
 		imageStore(output_signal, pixel, current);
 		imageStore(output_depth, pixel, vec4(0.0, 1.0, 0.0, 0.0));
 		return;
+	}
+
+	if (params.firefly > 0.0) {
+		// One ray in a thousand finds a very bright spot (a sun glint, a lamp), and the edge stopping filter then keeps
+		// that pixel as it is, a speckle that outlives the frame. A sample far brighter than anything around it is
+		// brought down to just above its brightest neighbour before it goes anywhere.
+		float neighbour_max = 0.0;
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				if (x == 0 && y == 0) {
+					continue;
+				}
+				ivec2 p = clamp(pixel + ivec2(x, y), ivec2(0), ivec2(rt_scene.size.xy) - 1);
+				neighbour_max = max(neighbour_max, rt_luminance(texelFetch(noisy_signal, p, 0).rgb));
+			}
+		}
+		float limit = neighbour_max * params.firefly + 0.05;
+		float luma = rt_luminance(current.rgb);
+		if (luma > limit) {
+			current.rgb *= limit / luma;
+		}
 	}
 
 	vec2 uv = (vec2(pixel) + 0.5) * rt_scene.size.zw;

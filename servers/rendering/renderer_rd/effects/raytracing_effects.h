@@ -83,6 +83,7 @@ public:
 		float normal_power = 32.0;
 		float signal_sigma = 0.0;
 		float young_history = 4.0;
+		float firefly = 0.0; // Colour signals: how many times brighter than its brightest neighbour a sample may be (0: no limit).
 	};
 
 	struct ShadowLight {
@@ -178,7 +179,7 @@ private:
 		uint32_t clamp_history;
 		int32_t rect_offset[2];
 		uint32_t interleave;
-		uint32_t pad;
+		float firefly;
 	};
 
 	struct AtrousPushConstant {

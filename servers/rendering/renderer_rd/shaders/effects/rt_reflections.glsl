@@ -143,6 +143,9 @@ void main() {
 		float edge_fade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
 
 		vec3 hit_color = textureLod(last_frame_color, prev_uv, 0.0).rgb;
+		// A lamp's bulb or the sun's disc seen in a rough surface is hit by one ray in a few hundred; capped, it still
+		// reads as pure white once tonemapped, and it can't leave a speckle.
+		hit_color = min(hit_color, vec3(16.0));
 		color_sum += hit_color * edge_fade;
 		weight_sum += edge_fade;
 	}

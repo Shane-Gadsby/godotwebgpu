@@ -128,6 +128,9 @@ private:
 
 			AABB aabb;
 
+			// Counts changes to the vertex buffer made in place (surface_update_vertex_region), for the ray tracing scene.
+			uint64_t geometry_version = 0;
+
 			Vector<AABB> bone_aabbs;
 
 			// Transform used in runtime bone AABBs compute.
@@ -516,6 +519,26 @@ public:
 	_FORCE_INLINE_ AABB mesh_surface_get_aabb(void *p_surface) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->aabb;
+	}
+
+	_FORCE_INLINE_ uint64_t mesh_surface_get_geometry_version(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->geometry_version;
+	}
+
+	// The buffer a mesh instance (skinned or blend shaped) deforms one surface's vertices into, with a number that changes
+	// each time it is deformed, for the ray tracing scene. A null RID means the surface is drawn from the mesh's own buffer.
+	_FORCE_INLINE_ RID mesh_instance_surface_get_deformed_buffer(RID p_mesh_instance, uint32_t p_surface, RID &r_stable_buffer, uint64_t &r_version) const {
+		MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+		if (mi == nullptr || p_surface >= mi->surfaces.size()) {
+			return RID();
+		}
+		const MeshInstance::Surface &mis = mi->surfaces[p_surface];
+		if (mis.last_change == 0 || mis.vertex_buffer[mis.current_buffer].is_null() || mis.vertex_buffer[0].is_null()) {
+			return RID();
+		}
+		r_stable_buffer = mis.vertex_buffer[0];
+		r_version = mis.last_change;
+		return mis.vertex_buffer[mis.current_buffer];
 	}
 
 	_FORCE_INLINE_ uint64_t mesh_surface_get_format(void *p_surface) {

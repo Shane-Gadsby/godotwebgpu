@@ -33,6 +33,7 @@
 #include "core/os/os.h"
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -116,10 +117,15 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 }
 
 #ifdef DLSS_ENABLED
-bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss() {
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss(bool p_auto_exposure) {
 	// Like FSR 2's, the context is made at the largest render size dynamic 3D resolution will ask for.
 	const Size2i render_size = render_buffers->get_internal_size().max(render_buffers->get_max_internal_size());
 	if (dlss_context != nullptr && (DLSSVulkan::context_get_max_render_size(dlss_context).x < render_size.x || DLSSVulkan::context_get_max_render_size(dlss_context).y < render_size.y)) {
+		DLSSVulkan::context_free(dlss_context);
+		dlss_context = nullptr;
+	}
+	if (dlss_context != nullptr && DLSSVulkan::context_get_auto_exposure(dlss_context) != p_auto_exposure) {
+		// What the feature is created with (who supplies the exposure) cannot change over its life.
 		DLSSVulkan::context_free(dlss_context);
 		dlss_context = nullptr;
 	}
@@ -134,7 +140,7 @@ bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss() {
 	// pass), so they do not hold the projection jitter: telling DLSS they do blurs a static frame (measured, TASKS 2.70).
 	params.depth_inverted = true;
 	params.motion_vectors_jittered = false;
-	params.auto_exposure = true;
+	params.auto_exposure = p_auto_exposure;
 	dlss_context = DLSSVulkan::context_create(params);
 	return true;
 }
@@ -2998,7 +3004,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RD::get_singleton()->draw_command_end_label();
 		} else if (scale_type == SCALE_DLSS) {
 #ifdef DLSS_ENABLED
-			bool reset = rb_data->ensure_dlss() || rb->consume_temporal_reset() || p_render_data->scene_data->camera_cut;
+			// The camera's own exposure goes to NGX when it is fixed; with auto exposure (metered after the upscale, from its
+			// output) the model estimates it.
+			const bool dlss_auto_exposure = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) || getenv("GODOT_DLSS_AUTO_EXPOSURE") != nullptr;
+			bool reset = rb_data->ensure_dlss(dlss_auto_exposure) || rb->consume_temporal_reset() || p_render_data->scene_data->camera_cut;
 			DLSSVulkan::Context *dlss_context = rb_data->get_dlss_context();
 
 			RD::get_singleton()->draw_command_begin_label("DLSS");
@@ -3020,7 +3029,26 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				params.motion_vector_scale = Vector2(internal_size);
 				params.reset = reset;
 				params.delta_time = float(time_step);
+				params.exposure = p_render_data->environment.is_valid() ? environment_get_exposure(p_render_data->environment) : 1.0f;
 				DLSSVulkan::evaluate(dlss_context, params);
+			}
+
+			if (dlss_context != nullptr && rb->get_view_count() == 1 && RendererRD::DLSSFrameGeneration::is_requested(rb->get_render_target())) {
+				// Frame generation interpolates what the post stack and the 2D draw from the same depth, motion vectors and cameras.
+				RendererRD::DLSSFrameGeneration::SceneInputs fg;
+				fg.depth = rb->get_depth_texture(0);
+				fg.motion_vectors = rb->get_velocity_buffer(false, 0);
+				fg.render_size = internal_size;
+				fg.projection = p_render_data->scene_data->cam_projection;
+				fg.previous_projection = p_render_data->scene_data->prev_cam_projection;
+				fg.transform = p_render_data->scene_data->cam_transform;
+				fg.previous_transform = p_render_data->scene_data->prev_cam_transform;
+				fg.z_near = p_render_data->scene_data->z_near;
+				fg.z_far = p_render_data->scene_data->z_far;
+				fg.jitter = p_render_data->scene_data->taa_jitter;
+				fg.reset = reset;
+				fg.orthogonal = p_render_data->scene_data->cam_orthogonal;
+				RendererRD::DLSSFrameGeneration::set_scene_inputs(rb->get_render_target(), fg);
 			}
 
 			RD::get_singleton()->draw_command_end_label();
@@ -3072,6 +3100,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (rb_data.is_valid()) {
 		_render_buffers_debug_draw(p_render_data);
+#ifdef DLSS_ENABLED
+		// The 3D image is final here, and no 2D has been drawn over it.
+		RendererRD::DLSSFrameGeneration::capture_hudless(rb->get_render_target());
+#endif
 
 		if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI && rb->has_custom_data(RB_SCOPE_SDFGI)) {
 			Ref<RendererRD::GI::SDFGI> sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);

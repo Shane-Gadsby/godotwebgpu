@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/aabb.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
@@ -49,12 +50,22 @@ public:
 	// One traceable mesh surface of one instance.
 	struct Surface {
 		RID vertex_buffer; // The mesh surface's vertex buffer: tightly packed float3 positions come first.
+		// What the structure is cached under (0: the vertex buffer's own id) and a number that changes whenever the positions
+		// do; a surface whose number moved is copied and built again. Deformed meshes (skinned, blend shaped) draw from a
+		// per instance buffer, so they take their instance's.
+		int64_t key = 0;
+		uint64_t version = 0;
 		RID index_buffer;
 		uint32_t vertex_count = 0;
 		uint32_t index_count = 0;
 		Transform3D transform;
 		// The 8-bit RT instance mask. See the MASK_* constants.
 		uint8_t mask = 0;
+		// Meshes imported with compressed attributes keep positions as four 16 bit unsigned normalised values inside the
+		// surface's AABB (RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES): the structure is built from those as they are and the
+		// instance transform carries the AABB's scale and offset.
+		bool compressed = false;
+		AABB aabb;
 	};
 
 	// Instance mask bits. Shadow rays carry a mask built from the light's shadow caster mask (bits 0 to 6, the 20 render
@@ -73,6 +84,8 @@ private:
 		RID blas;
 		uint32_t vertex_count = 0;
 		uint32_t index_count = 0;
+		bool compressed = false;
+		uint64_t version = 0;
 		RID source_index_buffer;
 		uint64_t last_used_frame = 0;
 	};
