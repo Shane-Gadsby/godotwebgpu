@@ -425,6 +425,10 @@ bool RenderingServerDefault::is_dlss_supported() const {
 	return has_os_feature("dlss");
 }
 
+bool RenderingServerDefault::is_raytracing_supported() const {
+	return RSG::scene != nullptr && RSG::scene->raytracing_is_supported();
+}
+
 Size2i RenderingServerDefault::get_maximum_viewport_size() const {
 	if (RSG::utilities) {
 		return RSG::utilities->get_maximum_viewport_size();

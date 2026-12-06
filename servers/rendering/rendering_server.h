@@ -645,6 +645,8 @@ public:
 
 	virtual void viewport_set_use_taa(RID p_viewport, bool p_use_taa) = 0;
 
+	virtual void viewport_set_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature, RSE::ViewportRaytracingQuality p_quality) = 0;
+
 	virtual void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding) = 0;
 
 	virtual void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors) = 0;
@@ -1138,6 +1140,9 @@ public:
 
 	// Whether DLSS Super Resolution can run: this build has NVIDIA's SDK, its runtime library was found, and the GPU and driver offer it (Vulkan, Forward+).
 	virtual bool is_dlss_supported() const = 0;
+	// True when the device has hardware ray tracing (ray queries) and the active renderer is Forward+, i.e. when
+	// viewport_set_raytracing_quality() can have an effect.
+	virtual bool is_raytracing_supported() const = 0;
 
 	virtual void set_print_gpu_profile(bool p_enable) = 0;
 
@@ -1240,6 +1245,8 @@ VARIANT_ENUM_CAST_EXT(RSE::ViewportEnvironmentMode, RenderingServer::ViewportEnv
 VARIANT_ENUM_CAST_EXT(RSE::ViewportMSAA, RenderingServer::ViewportMSAA);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportAnisotropicFiltering, RenderingServer::ViewportAnisotropicFiltering);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScreenSpaceAA, RenderingServer::ViewportScreenSpaceAA);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingFeature, RenderingServer::ViewportRaytracingFeature);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingQuality, RenderingServer::ViewportRaytracingQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfo, RenderingServer::ViewportRenderInfo);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfoType, RenderingServer::ViewportRenderInfoType);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDebugDraw, RenderingServer::ViewportDebugDraw);

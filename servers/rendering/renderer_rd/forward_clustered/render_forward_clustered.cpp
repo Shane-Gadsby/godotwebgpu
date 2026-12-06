@@ -169,6 +169,10 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_GTAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_SSCS);
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_shadows());
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_ao());
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_reflections());
+		render_buffers->clear_context(RendererRD::RaytracingEffects::context_gi());
 	}
 
 	if (cluster_builder) {
@@ -924,13 +928,18 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 				Ref<RenderBufferDataForwardClustered> rb_data;
 				if (rd->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
 					rb_data = rd->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
-					ss_flags |= (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size) ? SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR : 0;
+					ss_flags |= (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size && !_raytracing_reflections_active()) ? SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR : 0;
 				}
 			}
 		}
 		scene_state.ubo.ss_effects_flags = ss_flags;
 	} else {
 		scene_state.ubo.ss_effects_flags = 0;
+	}
+
+	if (p_opaque_render_buffers && p_render_data->reflection_probe.is_null() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && _raytracing_shadows_active()) {
+		// Works without an Environment, unlike the screen space effects above.
+		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS;
 	}
 
 	if (uniform_buffer_index >= scene_state.implementation_uniform_buffers.size()) {
@@ -1796,7 +1805,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 				if (rb_data.is_valid() && ss_effects) {
 					// Add contact shadows to be processed
-					if (p_render_data->render_shadows[i].pass == 0 && light_storage->light_get_allow_contact_shadows(base)) {
+					if (p_render_data->render_shadows[i].pass == 0 && (_raytracing_shadows_active() || light_storage->light_get_allow_contact_shadows(base))) {
 						// Contact shadows only need one pass
 						p_render_data->contact_shadows.push_back(i);
 					}
@@ -1875,32 +1884,48 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		}
 
 		// GTAO: replaces ASSAO and prepares its own depth, so the shared downsample only runs for ASSAO or SSIL.
-		const bool use_gtao = p_use_ssao && ss_effects->ssao_get_method() == RSE::ENV_SSAO_METHOD_GTAO;
+		// Ray traced ambient occlusion takes the place of ASSAO and GTAO; the Environment's SSAO switch and settings still apply.
+		const bool use_rt_ao = p_use_ssao && _raytracing_ao_active();
+		const bool use_gtao = p_use_ssao && !use_rt_ao && ss_effects->ssao_get_method() == RSE::ENV_SSAO_METHOD_GTAO;
+		if (use_rt_ao) {
+			_raytracing_process_ao(p_render_data, p_normal_roughness_slices[0]);
+		}
 		if (use_gtao) {
 			_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
 		}
 
-		if ((p_use_ssao && !use_gtao) || p_use_ssil) {
+		// Ray traced global illumination takes the place of SSIL, and like it needs the Environment's SSIL switch on.
+		const bool use_rt_gi = p_use_ssil && _raytracing_gi_active();
+		if ((p_use_ssao && !use_gtao && !use_rt_ao) || (p_use_ssil && !use_rt_gi)) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
 			}
 
-			if (p_use_ssao && !use_gtao) {
+			if (p_use_ssao && !use_gtao && !use_rt_ao) {
 				_process_ssao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection);
 			}
 
-			if (p_use_ssil) {
+			if (p_use_ssil && !use_rt_gi) {
 				_process_ssil(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform);
 			}
 		}
 
-		if (p_use_sscs) {
+		if (use_rt_gi) {
+			_raytracing_process_gi(p_render_data, p_normal_roughness_slices[0]);
+		}
+
+		if (p_use_sscs && _raytracing_shadows_active()) {
+			_raytracing_process_shadows(p_render_data, p_render_data->contact_shadows);
+		} else if (p_use_sscs) {
 			_process_sscs(rb, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, p_render_data->contact_shadows, p_render_data->render_shadows, p_render_data->scene_data->taa_frame_count);
 		}
 
-		if (p_use_ssr) {
+		if (p_use_ssr && _raytracing_reflections_active()) {
+			// Ray traced reflections take SSR's place and write the texture the scene shader composites it from.
+			_raytracing_process_reflections(p_render_data, p_normal_roughness_slices[0]);
+		} else if (p_use_ssr) {
 			_process_ssr(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform);
 		}
 	}
@@ -1929,6 +1954,10 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	uint32_t directional_light_count = 0;
 	uint32_t positional_light_count = 0;
+	light_storage->set_raytraced_directional_shadows(_raytracing_shadows_active());
+	if (!_raytracing_shadows_active()) {
+		light_storage->set_raytraced_positional_shadow_layers(HashMap<RID, uint32_t>());
+	}
 	light_storage->update_light_buffers(p_render_data, *p_render_data->lights, p_render_data->scene_data->cam_transform, p_render_data->shadow_atlas, using_shadows, directional_light_count, positional_light_count, p_render_data->directional_light_soft_shadows);
 	texture_storage->update_decal_buffer(*p_render_data->decals, p_render_data->scene_data->cam_transform);
 
@@ -2046,6 +2075,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
 	bool is_multiview = rb->get_view_count() > 1;
+
+	_raytracing_begin(p_render_data, is_reflection_probe);
 
 	// Clamped against the driver's real API-level sample-count cap (e.g. WebGPU only
 	// ever accepts 1 or 4, never 2x/8x -- see API_TRAIT_MAX_SUPPORTED_TEXTURE_SAMPLES's
@@ -2271,6 +2302,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 
 		if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) {
+			using_sscs = true;
+		}
+
+		if (_raytracing_shadows_active()) {
+			// Ray traced shadows reach the scene shader through the contact shadow texture.
 			using_sscs = true;
 		}
 
@@ -3072,8 +3108,8 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, true);
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSIL && rb->has_texture(RB_SCOPE_SSIL, RB_FINAL)) {
-		RID final = rb->get_texture_slice(RB_SCOPE_SSIL, RB_FINAL, 0, 0);
+	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSIL && (rb->has_texture(RB_SCOPE_SSIL, RB_FINAL) || (_raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi())))) {
+		RID final = _raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi()) ? RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()) : rb->get_texture_slice(RB_SCOPE_SSIL, RB_FINAL, 0, 0);
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false);
 	}
@@ -4243,6 +4279,9 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.binding = 34;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID ssil = rb.is_valid() && rb->has_texture(RB_SCOPE_SSIL, RB_FINAL) ? rb->get_texture(RB_SCOPE_SSIL, RB_FINAL) : RID();
+		if (rb.is_valid() && _raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi())) {
+			ssil = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi());
+		}
 		RID texture = ssil.is_valid() ? ssil : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 		u.append_id(texture);
 		uniforms.push_back(u);
@@ -4253,7 +4292,9 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 
 		RID ssr;
-		if (rb_data.is_valid()) {
+		if (rb_data.is_valid() && _raytracing_reflections_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_reflections())) {
+			ssr = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections());
+		} else if (rb_data.is_valid()) {
 			if (rb_data->ss_effects_data.ssr.half_size) {
 				if (rb->has_texture(RB_SCOPE_SSR, RB_FINAL)) {
 					ssr = rb->get_texture(RB_SCOPE_SSR, RB_FINAL);
@@ -5885,6 +5926,14 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (virtual_geometry != nullptr) {
 		memdelete(virtual_geometry);
 		virtual_geometry = nullptr;
+	}
+	if (rt.effects != nullptr) {
+		memdelete(rt.effects);
+		rt.effects = nullptr;
+	}
+	if (rt.scene != nullptr) {
+		memdelete(rt.scene);
+		rt.scene = nullptr;
 	}
 
 	if (ss_effects != nullptr) {

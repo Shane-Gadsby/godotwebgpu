@@ -391,6 +391,13 @@ public:
 	// export target rather than fixed at editor startup (TASKS.md Task 31).
 	static String _sdf_variant_define(const String &p_base_define);
 	static void _refresh_sdf_variant_defines();
+
+	// Hardware ray tracing reaches the scene shader through two small blocks (ray traced shadows read from the contact
+	// shadow texture). The define that compiles them in is the target device's answer, so a WebGPU shader bake from an
+	// editor with ray queries leaves them out, and WebGPU rendering never pays for them.
+	String base_general_defines;
+	static String _raytracing_define();
+	static void _refresh_general_defines();
 	void set_default_specialization(const ShaderSpecialization &p_specialization);
 	void enable_multiview_shader_group();
 	void enable_advanced_shader_group(bool p_needs_multiview = false);

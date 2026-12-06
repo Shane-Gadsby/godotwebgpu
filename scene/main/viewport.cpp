@@ -3901,6 +3901,27 @@ Viewport::ScreenSpaceAA Viewport::get_screen_space_aa() const {
 	return screen_space_aa;
 }
 
+void Viewport::set_raytracing_quality(RaytracingFeature p_feature, RaytracingQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_feature, RAYTRACING_FEATURE_MAX);
+	ERR_FAIL_INDEX(p_quality, RAYTRACING_QUALITY_MAX);
+	if (raytracing_quality[p_feature] == p_quality) {
+		return;
+	}
+	raytracing_quality[p_feature] = p_quality;
+	RS::get_singleton()->viewport_set_raytracing_quality(viewport, RSE::ViewportRaytracingFeature(p_feature), RSE::ViewportRaytracingQuality(p_quality));
+}
+
+Viewport::RaytracingQuality Viewport::get_raytracing_quality(RaytracingFeature p_feature) const {
+	ERR_READ_THREAD_GUARD_V(RAYTRACING_QUALITY_OFF);
+	ERR_FAIL_INDEX_V(p_feature, RAYTRACING_FEATURE_MAX, RAYTRACING_QUALITY_OFF);
+	return raytracing_quality[p_feature];
+}
+
+bool Viewport::is_raytracing_supported() const {
+	return RS::get_singleton()->is_raytracing_supported();
+}
+
 void Viewport::set_use_taa(bool p_use_taa) {
 	ERR_MAIN_THREAD_GUARD;
 	if (use_taa == p_use_taa) {
@@ -5534,6 +5555,9 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_screen_space_aa", "screen_space_aa"), &Viewport::set_screen_space_aa);
 	ClassDB::bind_method(D_METHOD("get_screen_space_aa"), &Viewport::get_screen_space_aa);
 
+	ClassDB::bind_method(D_METHOD("set_raytracing_quality", "feature", "quality"), &Viewport::set_raytracing_quality);
+	ClassDB::bind_method(D_METHOD("get_raytracing_quality", "feature"), &Viewport::get_raytracing_quality);
+	ClassDB::bind_method(D_METHOD("is_raytracing_supported"), &Viewport::is_raytracing_supported);
 	ClassDB::bind_method(D_METHOD("set_use_taa", "enable"), &Viewport::set_use_taa);
 	ClassDB::bind_method(D_METHOD("is_using_taa"), &Viewport::is_using_taa);
 
@@ -5744,6 +5768,12 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "msaa_3d", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Average),4× (Slow),8× (Slowest)")), "set_msaa_3d", "get_msaa_3d");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "screen_space_aa", PROPERTY_HINT_ENUM, "Disabled (Fastest),FXAA (Fast),SMAA (Average)"), "set_screen_space_aa", "get_screen_space_aa");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_taa"), "set_use_taa", "is_using_taa");
+	ADD_GROUP("Raytracing", "raytracing_");
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_shadows", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_SHADOWS);
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_ambient_occlusion", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_AMBIENT_OCCLUSION);
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_reflections", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_REFLECTIONS);
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_global_illumination", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_GLOBAL_ILLUMINATION);
+	ADD_GROUP("", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_debanding"), "set_use_debanding", "is_using_debanding");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion_culling"), "set_use_occlusion_culling", "is_using_occlusion_culling");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mesh_lod_threshold", PROPERTY_HINT_RANGE, "0,1024,0.1"), "set_mesh_lod_threshold", "get_mesh_lod_threshold");
@@ -5868,6 +5898,19 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCREEN_SPACE_AA_FXAA);
 	BIND_ENUM_CONSTANT(SCREEN_SPACE_AA_SMAA);
 	BIND_ENUM_CONSTANT(SCREEN_SPACE_AA_MAX);
+
+	BIND_ENUM_CONSTANT(RAYTRACING_SHADOWS);
+	BIND_ENUM_CONSTANT(RAYTRACING_AMBIENT_OCCLUSION);
+	BIND_ENUM_CONSTANT(RAYTRACING_REFLECTIONS);
+	BIND_ENUM_CONSTANT(RAYTRACING_GLOBAL_ILLUMINATION);
+	BIND_ENUM_CONSTANT(RAYTRACING_FEATURE_MAX);
+
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RENDER_INFO_OBJECTS_IN_FRAME);
 	BIND_ENUM_CONSTANT(RENDER_INFO_PRIMITIVES_IN_FRAME);

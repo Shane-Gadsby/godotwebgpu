@@ -173,6 +173,23 @@ public:
 		SCREEN_SPACE_AA_MAX
 	};
 
+	enum RaytracingFeature {
+		RAYTRACING_SHADOWS,
+		RAYTRACING_AMBIENT_OCCLUSION,
+		RAYTRACING_REFLECTIONS,
+		RAYTRACING_GLOBAL_ILLUMINATION,
+		RAYTRACING_FEATURE_MAX
+	};
+
+	enum RaytracingQuality {
+		RAYTRACING_QUALITY_OFF,
+		RAYTRACING_QUALITY_LOW,
+		RAYTRACING_QUALITY_MEDIUM,
+		RAYTRACING_QUALITY_HIGH,
+		RAYTRACING_QUALITY_ULTRA,
+		RAYTRACING_QUALITY_MAX
+	};
+
 	enum RenderInfo {
 		RENDER_INFO_OBJECTS_IN_FRAME,
 		RENDER_INFO_PRIMITIVES_IN_FRAME,
@@ -351,6 +368,7 @@ private:
 	MSAA msaa_3d = MSAA_DISABLED;
 	ScreenSpaceAA screen_space_aa = SCREEN_SPACE_AA_DISABLED;
 	bool use_taa = false;
+	RaytracingQuality raytracing_quality[RAYTRACING_FEATURE_MAX] = {};
 
 	Scaling3DMode scaling_3d_mode = SCALING_3D_MODE_BILINEAR;
 	float scaling_3d_scale = 1.0;
@@ -647,6 +665,9 @@ public:
 	ScreenSpaceAA get_screen_space_aa() const;
 
 	void set_use_taa(bool p_use_taa);
+	void set_raytracing_quality(RaytracingFeature p_feature, RaytracingQuality p_quality);
+	RaytracingQuality get_raytracing_quality(RaytracingFeature p_feature) const;
+	bool is_raytracing_supported() const;
 	bool is_using_taa() const;
 
 	void set_use_oversampling(bool p_oversampling);
@@ -1049,6 +1070,8 @@ VARIANT_ENUM_CAST(Viewport::PositionalShadowAtlasQuadrantSubdiv);
 VARIANT_ENUM_CAST(Viewport::MSAA);
 VARIANT_ENUM_CAST(Viewport::AnisotropicFiltering);
 VARIANT_ENUM_CAST(Viewport::ScreenSpaceAA);
+VARIANT_ENUM_CAST(Viewport::RaytracingFeature);
+VARIANT_ENUM_CAST(Viewport::RaytracingQuality);
 VARIANT_ENUM_CAST(Viewport::DebugDraw);
 VARIANT_ENUM_CAST(Viewport::SDFScale);
 VARIANT_ENUM_CAST(Viewport::SDFOversize);

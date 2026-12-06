@@ -2170,6 +2170,20 @@ SceneTree::SceneTree() {
 	const bool use_taa = GLOBAL_DEF_BASIC("rendering/anti_aliasing/quality/use_taa", false);
 	root->set_use_taa(use_taa);
 
+	{
+		// Startup defaults for the root viewport's ray tracing features; a game changes them at run time with
+		// Viewport.set_raytracing_quality(). Ignored (nothing runs) when the GPU has no ray queries.
+		const char *rt_hint = "Off,Low,Medium,High,Ultra";
+		const int rt_shadows = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/shadows/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		const int rt_ao = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/ambient_occlusion/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		const int rt_reflections = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/reflections/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		const int rt_gi = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/global_illumination/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		root->set_raytracing_quality(Viewport::RAYTRACING_SHADOWS, Viewport::RaytracingQuality(CLAMP(rt_shadows, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+		root->set_raytracing_quality(Viewport::RAYTRACING_AMBIENT_OCCLUSION, Viewport::RaytracingQuality(CLAMP(rt_ao, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+		root->set_raytracing_quality(Viewport::RAYTRACING_REFLECTIONS, Viewport::RaytracingQuality(CLAMP(rt_reflections, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+		root->set_raytracing_quality(Viewport::RAYTRACING_GLOBAL_ILLUMINATION, Viewport::RaytracingQuality(CLAMP(rt_gi, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+	}
+
 	const bool use_debanding = GLOBAL_GET("rendering/anti_aliasing/quality/use_debanding");
 	root->set_use_debanding(use_debanding);
 
