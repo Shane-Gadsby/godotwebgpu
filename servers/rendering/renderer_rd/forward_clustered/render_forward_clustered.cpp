@@ -5907,7 +5907,8 @@ RenderForwardClustered::~RenderForwardClustered() {
 		memdelete(mfx_temporal_effect);
 		mfx_temporal_effect = nullptr;
 	}
-
+#endif
+#if defined(METAL_MFXTEMPORAL_ENABLED) || defined(DLSS_ENABLED)
 	if (motion_vectors_store) {
 		memdelete(motion_vectors_store);
 		motion_vectors_store = nullptr;

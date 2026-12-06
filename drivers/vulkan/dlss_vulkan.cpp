@@ -90,10 +90,12 @@ String project_id() {
 }
 
 void ngx_log_callback(const char *p_message, NVSDK_NGX_Logging_Level p_level, NVSDK_NGX_Feature) {
-	String message = String::utf8(p_message).strip_edges();
-	if (p_level == NVSDK_NGX_LOGGING_LEVEL_ON) {
-		print_verbose("NGX: " + message);
+	// Only ON-level lines are shown, and only in verbose mode, so most messages are never built. NGX's messages are not
+	// always valid UTF-8 (String::utf8() printed over a hundred parse errors a start), so they are read as Latin-1.
+	if (p_level != NVSDK_NGX_LOGGING_LEVEL_ON || !OS::get_singleton() || !OS::get_singleton()->is_stdout_verbose()) {
+		return;
 	}
+	print_verbose("NGX: " + String::latin1(Span(p_message, strlen(p_message))).strip_edges());
 }
 
 NVSDK_NGX_PerfQuality_Value ngx_quality(RSE::ViewportDLSSQuality p_quality) {
