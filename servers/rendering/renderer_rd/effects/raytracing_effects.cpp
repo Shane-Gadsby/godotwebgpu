@@ -36,6 +36,7 @@
 using namespace RendererRD;
 
 #define RB_RT_NOISY SNAME("rt_noisy")
+#define RB_RT_FINAL SNAME("rt_final")
 #define RB_RT_HISTORY_0 SNAME("rt_history_0")
 #define RB_RT_HISTORY_1 SNAME("rt_history_1")
 #define RB_RT_HISTORY_DEPTH_0 SNAME("rt_history_depth_0")
@@ -93,6 +94,16 @@ RaytracingEffects::RaytracingEffects() {
 	{
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		reflections_shader.initialize(modes);
+		reflections_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+		reflections_shader.enable_group(0);
+		reflections_shader_version = reflections_shader.version_create();
+		reflections_pipeline = rd->compute_pipeline_create(reflections_shader.version_get_shader(reflections_shader_version, 0));
+	}
+
+	{
+		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
 		ao_shader.initialize(modes);
 		ao_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		ao_shader.enable_group(0);
@@ -123,6 +134,7 @@ RaytracingEffects::~RaytracingEffects() {
 	shadows_shader.version_free(shadows_shader_version);
 	denoise_shader.version_free(denoise_shader_version);
 	ao_shader.version_free(ao_shader_version);
+	reflections_shader.version_free(reflections_shader_version);
 	if (scene_ubo.is_valid()) {
 		rd->free_rid(scene_ubo);
 	}
@@ -171,7 +183,7 @@ bool RaytracingEffects::has_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_
 	return p_render_buffers->has_texture(p_context, RB_RT_NOISY);
 }
 
-void RaytracingEffects::allocate_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layers) {
+void RaytracingEffects::allocate_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layers, RD::DataFormat p_final_format) {
 	p_layers = MAX(p_layers, 1u);
 
 	if (p_render_buffers->has_texture(p_context, RB_RT_NOISY)) {
@@ -188,13 +200,25 @@ void RaytracingEffects::allocate_denoiser_buffers(Ref<RenderSceneBuffersRD> p_re
 	for (const StringName &name : { RB_RT_NOISY, RB_RT_HISTORY_0, RB_RT_HISTORY_1, RB_RT_SCRATCH_0, RB_RT_SCRATCH_1 }) {
 		p_render_buffers->create_texture(p_context, name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, p_layers);
 	}
+	if (p_final_format != RD::DATA_FORMAT_MAX) {
+		RID final = p_render_buffers->create_texture(p_context, RB_RT_FINAL, p_final_format, usage, RD::TEXTURE_SAMPLES_1, size, 0);
+		RD::get_singleton()->texture_clear(final, Color(0, 0, 0, 0), 0, 1, 0, 1);
+	}
 	for (const StringName &name : { RB_RT_HISTORY_DEPTH_0, RB_RT_HISTORY_DEPTH_1 }) {
-		p_render_buffers->create_texture(p_context, name, RD::DATA_FORMAT_R32_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, p_layers);
+		p_render_buffers->create_texture(p_context, name, RD::DATA_FORMAT_R32G32_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, p_layers);
 	}
 
 	for (const StringName &name : { RB_RT_NOISY, RB_RT_HISTORY_0, RB_RT_HISTORY_1, RB_RT_SCRATCH_0, RB_RT_SCRATCH_1, RB_RT_HISTORY_DEPTH_0, RB_RT_HISTORY_DEPTH_1 }) {
 		RD::get_singleton()->texture_clear(p_render_buffers->get_texture(p_context, name), Color(0, 0, 0, 0), 0, 1, 0, p_layers);
 	}
+}
+
+bool RaytracingEffects::has_final_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) {
+	return p_render_buffers->has_texture(p_context, RB_RT_FINAL);
+}
+
+RID RaytracingEffects::get_final_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) {
+	return p_render_buffers->get_texture(p_context, RB_RT_FINAL);
 }
 
 RID RaytracingEffects::get_noisy_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer) {
@@ -271,6 +295,42 @@ void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ao_pipeline);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy), 0);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
+	RD::get_singleton()->compute_list_end();
+}
+
+void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const ReflectionSettings &p_settings) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	ERR_FAIL_COND(frame_params.tlas.is_null());
+
+	RID shader = reflections_shader.version_get_shader(reflections_shader_version, 0);
+	RID noisy = p_render_buffers->get_texture_slice(context_reflections(), RB_RT_NOISY, 0, 0);
+
+	ReflectionPushConstant push_constant = {};
+	push_constant.max_distance = p_settings.max_distance;
+	push_constant.bias = 0.02f;
+	push_constant.roughness_cutoff = p_settings.roughness_cutoff;
+	push_constant.depth_tolerance = 0.02f;
+	push_constant.samples = MAX(p_settings.samples, 1u);
+	push_constant.frame = frame_params.frame;
+	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
+
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID last_frame = p_last_frame.is_valid() ? p_last_frame : p_depth; // Any texture of the right kind; unused without a last frame.
+
+	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
+	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_depth }));
+	RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest_sampler, p_normal_roughness }));
+	RD::Uniform u_noisy(RD::UNIFORM_TYPE_IMAGE, 4, noisy);
+	RD::Uniform u_last(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ linear_sampler, last_frame }));
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, reflections_pipeline);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last), 0);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
 	RD::get_singleton()->compute_list_end();

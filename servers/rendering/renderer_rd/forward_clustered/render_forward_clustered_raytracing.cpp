@@ -435,3 +435,54 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 
 	RD::get_singleton()->draw_command_end_label();
 }
+
+void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+
+	RENDER_TIMESTAMP("Ray Traced Reflections");
+	RD::get_singleton()->draw_command_begin_label("Ray Traced Reflections");
+
+	const RSE::ViewportRaytracingQuality quality = rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS];
+
+	RendererRD::RaytracingEffects::ReflectionSettings settings;
+	RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+	switch (quality) {
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
+			settings.samples = 1;
+			denoise_settings.atrous_iterations = 2;
+			denoise_settings.max_history = 8.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
+			settings.samples = 1;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 12.0;
+		} break;
+		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
+			settings.samples = 2;
+			denoise_settings.atrous_iterations = 3;
+			denoise_settings.max_history = 16.0;
+		} break;
+		default: {
+			settings.samples = 4;
+			denoise_settings.atrous_iterations = 4;
+			denoise_settings.max_history = 24.0;
+		} break;
+	}
+	// A mirror must stay sharp: the filter only works where the history is short, and the signal term keeps edges.
+	denoise_settings.signal_sigma = 0.25;
+	denoise_settings.normal_power = 64.0;
+	denoise_settings.young_history = 2.0;
+
+	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+
+	RID last_frame;
+	if (rb->has_texture(RB_SCOPE_SSLF, RB_LAST_FRAME)) {
+		last_frame = rb->get_texture(RB_SCOPE_SSLF, RB_LAST_FRAME);
+	}
+
+	RID depth = rb->get_depth_texture(0);
+	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
+	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections()), false);
+
+	RD::get_singleton()->draw_command_end_label();
+}

@@ -902,6 +902,8 @@ private:
 	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
 	void _raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness);
 	bool _raytracing_ao_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	void _raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _raytracing_reflections_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	Rect2i _raytracing_light_screen_rect(RenderDataRD *p_render_data, const Vector3 &p_position, float p_radius);
 
 	/* Debug */

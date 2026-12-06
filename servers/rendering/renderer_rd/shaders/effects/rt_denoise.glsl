@@ -11,8 +11,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 1) uniform sampler2D depth_buffer;
 layout(set = 0, binding = 2) uniform sampler2D normal_roughness_buffer;
 
-// The denoiser works on RGBA16F signals: rgb is the signal (shadows and ambient occlusion use r only), a is how many frames
-// have been blended into it. A second R32F image keeps the linear depth each history texel was valid at.
+// The denoiser works on RGBA16F signals (shadows and ambient occlusion use r, and g for the hit distance; reflections and
+// global illumination use rgb, and a for how much of the pixel the traced result covers). A second RG32F image keeps the
+// linear depth each history texel was valid at in x and how many frames have been blended into it in y.
 
 #ifdef MODE_TEMPORAL
 
@@ -20,7 +21,7 @@ layout(set = 1, binding = 0) uniform sampler2D noisy_signal;
 layout(set = 1, binding = 1) uniform sampler2D history_signal;
 layout(set = 1, binding = 2) uniform sampler2D history_depth;
 layout(rgba16f, set = 1, binding = 3) uniform restrict writeonly image2D output_signal;
-layout(r32f, set = 1, binding = 4) uniform restrict writeonly image2D output_depth;
+layout(rg32f, set = 1, binding = 4) uniform restrict writeonly image2D output_depth;
 
 layout(push_constant, std430) uniform Params {
 	float max_history; // Frames the history is averaged over at most.
@@ -42,8 +43,8 @@ void main() {
 	vec4 current = texelFetch(noisy_signal, pixel, 0);
 
 	if (depth <= 0.0) {
-		imageStore(output_signal, pixel, vec4(current.rgb, 1.0));
-		imageStore(output_depth, pixel, vec4(0.0));
+		imageStore(output_signal, pixel, current);
+		imageStore(output_depth, pixel, vec4(0.0, 1.0, 0.0, 0.0));
 		return;
 	}
 
@@ -53,6 +54,7 @@ void main() {
 	float linear_depth = rt_view_depth(view_pos);
 
 	vec4 history = vec4(0.0);
+	float history_count = 0.0;
 	float history_weight = 0.0;
 
 	if (params.history_valid != 0u) {
@@ -69,12 +71,14 @@ void main() {
 				if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, ivec2(rt_scene.size.xy)))) {
 					continue;
 				}
-				float tap_depth = texelFetch(history_depth, tap, 0).x;
+				vec2 tap_depth_count = texelFetch(history_depth, tap, 0).xy;
+				float tap_depth = tap_depth_count.x;
 				if (abs(tap_depth - expected_depth) > params.depth_tolerance * expected_depth) {
 					continue;
 				}
 				float w = ((i & 1) != 0 ? f.x : 1.0 - f.x) * ((i >> 1) != 0 ? f.y : 1.0 - f.y);
 				history += texelFetch(history_signal, tap, 0) * w;
+				history_count += tap_depth_count.y * w;
 				history_weight += w;
 			}
 		}
@@ -84,6 +88,7 @@ void main() {
 	float count = 1.0;
 	if (history_weight > 0.01) {
 		history /= history_weight;
+		history_count /= history_weight;
 
 		if (params.clamp_history != 0u) {
 			vec3 lo = current.rgb;
@@ -101,15 +106,15 @@ void main() {
 			history.rgb = clamp(history.rgb, lo - margin, hi + margin);
 		}
 
-		count = min(history.a * (history_weight > 0.99 ? 1.0 : history_weight) + 1.0, params.max_history);
+		count = min(history_count + 1.0, params.max_history);
+		result = mix(history, current, 1.0 / count);
 		result.rgb = mix(history.rgb, current.rgb, 1.0 / count);
 	} else {
-		result.rgb = current.rgb;
+		result = current;
 	}
-	result.a = count;
 
 	imageStore(output_signal, pixel, result);
-	imageStore(output_depth, pixel, vec4(linear_depth));
+	imageStore(output_depth, pixel, vec4(linear_depth, count, 0.0, 0.0));
 }
 
 #endif // MODE_TEMPORAL
@@ -142,7 +147,9 @@ void main() {
 	}
 
 	vec4 center = texelFetch(input_signal, pixel, 0);
-	float center_depth = texelFetch(input_depth, pixel, 0).x;
+	vec2 center_depth_count = texelFetch(input_depth, pixel, 0).xy;
+	float center_depth = center_depth_count.x;
+	float center_count = center_depth_count.y;
 
 	if (center_depth <= 0.0) {
 		imageStore(output_signal, pixel, center);
@@ -153,14 +160,14 @@ void main() {
 
 	// Where the history is short the signal is noisy, so the kernel takes in more.
 	int step_size = params.step_size;
-	if (center.a < params.young_history) {
+	if (center_count < params.young_history) {
 		step_size = max(step_size, 1) * 2;
 	}
 
 	// B3 spline 5x5 kernel (1 4 6 4 1 / 16).
 	const float kernel[3] = float[](1.0, 2.0 / 3.0, 1.0 / 6.0);
 
-	vec3 sum = vec3(0.0);
+	vec4 sum = vec4(0.0);
 	float weight_sum = 0.0;
 
 	for (int y = -2; y <= 2; y++) {
@@ -186,18 +193,18 @@ void main() {
 
 			if (params.signal_sigma > 0.0) {
 				// Edges in the signal (a shadow's border) stay sharp once the history is long enough to trust it.
-				float sigma = params.signal_sigma * (1.0 + 8.0 / max(center.a, 1.0));
+				float sigma = params.signal_sigma * (1.0 + 8.0 / max(center_count, 1.0));
 				float d = length(tap.rgb - center.rgb);
 				w *= exp2(-d / sigma);
 			}
 
-			sum += tap.rgb * w;
+			sum += tap * w;
 			weight_sum += w;
 		}
 	}
 
-	vec3 result = weight_sum > 0.0 ? sum / weight_sum : center.rgb;
-	imageStore(output_signal, pixel, vec4(result, center.a));
+	vec4 result = weight_sum > 0.0 ? sum / weight_sum : center;
+	imageStore(output_signal, pixel, result);
 }
 
 #endif // MODE_ATROUS

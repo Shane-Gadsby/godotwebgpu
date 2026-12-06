@@ -38,6 +38,7 @@
 
 #include "servers/rendering/renderer_rd/shaders/effects/rt_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_denoise.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/rt_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_shadows.glsl.gen.h"
 
 namespace RendererRD {
@@ -140,6 +141,17 @@ private:
 		uint32_t frame;
 	};
 
+	struct ReflectionPushConstant {
+		float max_distance;
+		float bias;
+		float roughness_cutoff;
+		float depth_tolerance;
+		uint32_t samples;
+		uint32_t frame;
+		uint32_t last_frame_valid;
+		float pad;
+	};
+
 	struct TemporalPushConstant {
 		float max_history;
 		float depth_tolerance;
@@ -167,6 +179,10 @@ private:
 	RID ao_shader_version;
 	RID ao_pipeline;
 
+	RtReflectionsShaderRD reflections_shader;
+	RID reflections_shader_version;
+	RID reflections_pipeline;
+
 	RtDenoiseShaderRD denoise_shader;
 	RID denoise_shader_version;
 	RID denoise_pipelines[DENOISE_MODE_MAX];
@@ -187,7 +203,10 @@ public:
 
 	// Resources of the denoiser for one feature: a noisy signal texture, two accumulation textures with the depth they are
 	// valid at, and two scratch textures for the spatial filter, each with p_layers layers.
-	void allocate_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layers);
+	// p_final_format, when given, also creates the texture the scene shader reads the feature's result from (get_final_texture()).
+	void allocate_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layers, RD::DataFormat p_final_format = RD::DATA_FORMAT_MAX);
+	static bool has_final_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context);
+	static RID get_final_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context);
 	bool has_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) const;
 	RID get_noisy_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer);
 
@@ -207,6 +226,16 @@ public:
 
 	// Traces ambient occlusion rays into the noisy texture of the ambient occlusion context.
 	void trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const AOSettings &p_settings);
+
+	struct ReflectionSettings {
+		float max_distance = 300.0; // Metres a reflected ray looks for a surface.
+		float roughness_cutoff = 0.7;
+		uint32_t samples = 1;
+	};
+
+	// Traces reflection rays into the noisy texture of the reflections context. p_last_frame is the previous frame's
+	// colour (invalid when there is none yet): what the rays see is read from it.
+	void trace_reflections(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const ReflectionSettings &p_settings);
 
 	// Accumulates the noisy texture of p_layer over time and filters it spatially into p_target (a 2D image: R8 when
 	// p_target_is_r8, RGBA16F otherwise).
