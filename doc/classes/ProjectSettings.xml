@@ -3554,6 +3554,9 @@
 			A larger number is more efficient up to a limit, after that it will only waste RAM (maximum efficiency is achieved when there is no more than 1 pool per frame). A small number could end up with one pool per descriptor, which negatively impacts performance.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
+		<member name="rendering/scaling_3d/dlss_quality" type="int" setter="" getter="" default="1">
+			The DLSS quality level of the root viewport, used when [member rendering/scaling_3d/mode] is DLSS. [code]0[/code] is DLAA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.dlss_quality].
+		</member>
 		<member name="rendering/scaling_3d/dynamic" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the root viewport's 3D resolution scale is chosen at run time to hold [member rendering/scaling_3d/dynamic_target_fps]: it is lowered when the GPU cannot keep up and raised again when it has room, between [member rendering/scaling_3d/dynamic_min_scale] and [member rendering/scaling_3d/dynamic_max_scale]. [member rendering/scaling_3d/scale] is the starting scale. See [member Viewport.scaling_3d_dynamic]. Not applied in the editor.
 		</member>

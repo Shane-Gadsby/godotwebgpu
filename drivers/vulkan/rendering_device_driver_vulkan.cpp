@@ -35,6 +35,9 @@
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#ifdef DLSS_ENABLED
+#include "drivers/vulkan/dlss_vulkan.h"
+#endif
 
 #include <thirdparty/misc/smolv.h>
 
@@ -628,6 +631,17 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
+
+#ifdef DLSS_ENABLED
+	// NVIDIA's NGX (DLSS) lists the device extensions it needs for this GPU. Optional: without them DLSS stays off.
+	if (VulkanHooks::get_singleton() == nullptr) {
+		for (const CharString &dlss_extension : DLSSVulkan::get_required_device_extensions(context_driver->instance_get(), physical_device)) {
+			if (!requested_device_extensions.has(dlss_extension)) {
+				_register_requested_device_extension(dlss_extension, false);
+			}
+		}
+	}
+#endif
 
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
@@ -1544,6 +1558,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			vkGetDeviceQueue(vk_device, i, j, &queue_families[i][j].queue);
 		}
 	}
+
+#ifdef DLSS_ENABLED
+	if (VulkanHooks::get_singleton() == nullptr) {
+		DLSSVulkan::initialize(context_driver->instance_get(), physical_device, vk_device);
+	}
+#endif
 
 	const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
 	if (functions.GetDeviceProcAddr != nullptr) {
@@ -7502,6 +7522,12 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return true; // VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT + an explicit view-formats list, see texture_create().
 		case SUPPORTS_TEXTURE_ARRAY_BINDINGS:
 			return true; // VkDescriptorSetLayoutBinding::descriptorCount > 1.
+		case SUPPORTS_DLSS:
+#ifdef DLSS_ENABLED
+			return DLSSVulkan::is_available();
+#else
+			return false;
+#endif
 		case SUPPORTS_RAY_QUERY:
 			return acceleration_structure_capabilities.acceleration_structure_support && ray_query_support;
 		case SUPPORTS_RAYTRACING_PIPELINE:
@@ -7602,6 +7628,10 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 			}
 		}
 	}
+
+#ifdef DLSS_ENABLED
+	DLSSVulkan::shutdown(vk_device);
+#endif
 
 	if (vk_device != VK_NULL_HANDLE) {
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));

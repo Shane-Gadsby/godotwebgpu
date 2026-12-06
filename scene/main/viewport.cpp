@@ -5411,6 +5411,27 @@ float Viewport::get_fsr_sharpness() const {
 	return fsr_sharpness;
 }
 
+void Viewport::set_dlss_quality(DLSSQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, DLSS_QUALITY_MAX);
+	if (dlss_quality == p_quality) {
+		return;
+	}
+
+	dlss_quality = p_quality;
+	RS::get_singleton()->viewport_set_dlss_quality(viewport, (RSE::ViewportDLSSQuality)(int)p_quality);
+}
+
+Viewport::DLSSQuality Viewport::get_dlss_quality() const {
+	ERR_READ_THREAD_GUARD_V(DLSS_QUALITY_QUALITY);
+	return dlss_quality;
+}
+
+void Viewport::reset_temporal_history() {
+	ERR_MAIN_THREAD_GUARD;
+	RS::get_singleton()->viewport_reset_temporal_history(viewport);
+}
+
 void Viewport::set_texture_mipmap_bias(float p_texture_mipmap_bias) {
 	ERR_MAIN_THREAD_GUARD;
 	if (texture_mipmap_bias == p_texture_mipmap_bias) {
@@ -5661,6 +5682,9 @@ void Viewport::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_fsr_sharpness", "fsr_sharpness"), &Viewport::set_fsr_sharpness);
 	ClassDB::bind_method(D_METHOD("get_fsr_sharpness"), &Viewport::get_fsr_sharpness);
+	ClassDB::bind_method(D_METHOD("set_dlss_quality", "quality"), &Viewport::set_dlss_quality);
+	ClassDB::bind_method(D_METHOD("get_dlss_quality"), &Viewport::get_dlss_quality);
+	ClassDB::bind_method(D_METHOD("reset_temporal_history"), &Viewport::reset_temporal_history);
 
 	ClassDB::bind_method(D_METHOD("set_texture_mipmap_bias", "texture_mipmap_bias"), &Viewport::set_texture_mipmap_bias);
 	ClassDB::bind_method(D_METHOD("get_texture_mipmap_bias"), &Viewport::get_texture_mipmap_bias);
@@ -5702,11 +5726,12 @@ void Viewport::_bind_methods() {
 
 #ifndef _3D_DISABLED
 	ADD_GROUP("Scaling 3D", "");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4"), "set_scaling_3d_mode", "get_scaling_3d_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4,DLSS (NVIDIA - Slow):6"), "set_scaling_3d_mode", "get_scaling_3d_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), "set_scaling_3d_scale", "get_scaling_3d_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_texture_mipmap_bias", "get_texture_mipmap_bias");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropic_filtering_level", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Faster),4× (Fast),8× (Average),16x (Slow)")), "set_anisotropic_filtering_level", "get_anisotropic_filtering_level");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_fsr_sharpness", "get_fsr_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dlss_quality", PROPERTY_HINT_ENUM, "DLAA,Quality,Balanced,Performance,Ultra Performance"), "set_dlss_quality", "get_dlss_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "scaling_3d_dynamic"), "set_scaling_3d_dynamic", "is_scaling_3d_dynamic");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_target_fps", PROPERTY_HINT_RANGE, "10,360,1,or_greater,suffix:FPS"), "set_scaling_3d_dynamic_target_fps", "get_scaling_3d_dynamic_target_fps");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_min_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.01"), "set_scaling_3d_dynamic_min_scale", "get_scaling_3d_dynamic_min_scale");
@@ -5775,7 +5800,15 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_SPATIAL);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_NEAREST);
+	BIND_ENUM_CONSTANT(SCALING_3D_MODE_DLSS);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_DLAA);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_OFF);
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_STARTING);
@@ -5933,6 +5966,7 @@ Viewport::Viewport() {
 	set_scaling_3d_mode((Viewport::Scaling3DMode)(int)GLOBAL_GET("rendering/scaling_3d/mode"));
 	set_scaling_3d_scale(GLOBAL_GET("rendering/scaling_3d/scale"));
 	set_fsr_sharpness((float)GLOBAL_GET("rendering/scaling_3d/fsr_sharpness"));
+	set_dlss_quality((DLSSQuality)(int)GLOBAL_GET("rendering/scaling_3d/dlss_quality"));
 	set_texture_mipmap_bias((float)GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias"));
 	set_anisotropic_filtering_level((Viewport::AnisotropicFiltering)(int)GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"));
 #endif // _3D_DISABLED

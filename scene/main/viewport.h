@@ -107,7 +107,17 @@ public:
 		SCALING_3D_MODE_METALFX_SPATIAL,
 		SCALING_3D_MODE_METALFX_TEMPORAL,
 		SCALING_3D_MODE_NEAREST,
+		SCALING_3D_MODE_DLSS,
 		SCALING_3D_MODE_MAX
+	};
+
+	enum DLSSQuality {
+		DLSS_QUALITY_DLAA,
+		DLSS_QUALITY_QUALITY,
+		DLSS_QUALITY_BALANCED,
+		DLSS_QUALITY_PERFORMANCE,
+		DLSS_QUALITY_ULTRA_PERFORMANCE,
+		DLSS_QUALITY_MAX
 	};
 
 	enum Scaling3DDynamicState {
@@ -356,6 +366,7 @@ private:
 	Size2i scaling_3d_dynamic_window_size; // The display window's size at the last mode check.
 	uint32_t scaling_3d_dynamic_mode_polls = 0;
 	float fsr_sharpness = 0.2f;
+	DLSSQuality dlss_quality = DLSS_QUALITY_QUALITY;
 	float texture_mipmap_bias = 0.0f;
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
 	bool use_debanding = false;
@@ -666,6 +677,10 @@ public:
 
 	void set_fsr_sharpness(float p_fsr_sharpness);
 	float get_fsr_sharpness() const;
+
+	void set_dlss_quality(DLSSQuality p_quality);
+	DLSSQuality get_dlss_quality() const;
+	void reset_temporal_history();
 
 	void set_texture_mipmap_bias(float p_texture_mipmap_bias);
 	float get_texture_mipmap_bias() const;
@@ -1018,6 +1033,7 @@ public:
 	SubViewport();
 };
 VARIANT_ENUM_CAST(Viewport::Scaling3DMode);
+VARIANT_ENUM_CAST(Viewport::DLSSQuality);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicState);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicSource);
 VARIANT_ENUM_CAST(SubViewport::UpdateMode);

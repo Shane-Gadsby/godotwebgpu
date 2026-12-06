@@ -3020,6 +3020,151 @@ Next: step 3, HRTF panning (no rays). Open for the user: how a collider gets its
 (its licence ships in every export). Follow-ups: Box3D rays cost 1.7–1.8x Jolt's; profile the threaded contention once
 the C++ tracer exists.
 
+### 2.70 NVIDIA DLSS on native Vulkan: Super Resolution, Ray Reconstruction (design), Frame Generation (work task 106)
+
+Requested by the racing-game session, approved by the user, 2026-12-06. Native Linux, Vulkan, Forward+, RTX 4080 SUPER
+(driver 620.73). Not WebGPU: the web build must keep compiling and baking, and does (nothing here is built without
+`dlss=yes`, and `drivers/webgpu` never sees it).
+
+**Licence, and where the code lives (decision).** The SDK is the NGX SDK in `github.com/NVIDIA/DLSS`, under the
+"NVIDIA RTX SDKs LICENSE" (v. March 14, 2024; the file is `LICENSE.txt` there, mirrored beside the libraries by
+`install_dlss.py`). Clauses the decision rests on:
+- 1c: the SDK may be distributed only "as incorporated in object code format into a software application", and 2a says
+  that application must have "material additional functionality, beyond the included portions of the SDK". So the
+  headers (source) cannot be republished at all, and the libraries only inside an application.
+- 4b: "you may not copy, sell, rent, sublicense, transfer, distribute, modify, or create derivative works of any portion
+  of the SDK" except as the licence says, and not as a stand-alone product. A vendored `thirdparty/nvidia-ngx/` in this
+  public repository would be exactly that.
+- 4e: the SDK may not be used "in any manner that would cause it to become subject to an open source software
+  license", for example one that makes it "redistributable at no charge". A GitHub release of this fork (MIT) with the
+  SDK linked in would have to carry NVIDIA's terms over the whole binary (2c asks terms "at least as protective").
+- Supplement 1: for NVIDIA GPUs only. Supplement 4: tell NVIDIA before the commercial release of an application that
+  uses it (https://developer.nvidia.com/sw-notification). 8.2: the code that calls it is the user's own.
+Consequences: (1) **no NVIDIA file is committed or shipped by the fork, and no GitHub release contains DLSS.** (2) The
+integration code is our own (calls into NGX through its public API, no copied sample code) and lives in this repository:
+`drivers/vulkan/dlss_vulkan.{h,cpp}`, behind `#ifdef DLSS_ENABLED`. (3) `scons dlss=yes` needs the SDK, fetched from
+NVIDIA's own repository by `misc/scripts/install_dlss.py --accept-nvidia-license` into `bin/build_deps/dlss` (same place
+as AccessKit; only what is needed, every file against a pinned SHA-256; it refuses to run without the flag, which is the
+user accepting NVIDIA's licence). A private overlay repository is therefore **not** needed: the fork carries no
+restricted file. (4) Whoever ships a game with DLSS builds an export template with `dlss=yes` themselves, ships
+`libnvidia-ngx-dlss.so.<ver>` (the `rel` one, from `bin/build_deps/dlss/lib/rel`) beside the executable, tells NVIDIA, and
+puts NVIDIA's terms in their EULA (2c). The public engine side is vendor-neutral and exists without the SDK: the
+`Viewport.SCALING_3D_MODE_DLSS` mode, `dlss_quality`, `RenderingServer.is_dlss_supported()` and
+`RenderingDevice.SUPPORTS_DLSS`; with no SDK `is_dlss_supported()` is false and a viewport that asks for DLSS renders
+with FSR 2 (one warning).
+Streamline (`NVIDIAGameWorks/Streamline`, MIT headers) was looked at and is **not** used: it ships Windows binaries only
+(its releases and `external/ngx-sdk/lib` hold `Windows_x86_64` and nothing for Linux), so it cannot reach this platform.
+
+**Frame Generation on Linux Vulkan: available, through NGX directly (not Streamline).** Evidence (a standalone probe
+against the 620.73 driver, not the engine; the `libnvidia-ngx.so` core ships with the driver, the model libraries come
+with the SDK): `NVSDK_NGX_VULKAN_GetFeatureRequirements` answers `FeatureSupported = 0` (supported) with
+`MinHWArchitecture` 0x190 (Ada) for `NVSDK_NGX_Feature_FrameGeneration`; the capability map has
+`FrameGeneration.Available = 1`, `FrameGeneration.FeatureInitResult = 1`, `DLSSG.MultiFrameCountMax = 1` (2x only: the
+4080 SUPER has no multi frame generation, as expected), `SuperSampling.Available = 1`,
+`SuperSamplingDenoising.Available = 1` (Ray Reconstruction); and `NGX_VK_CREATE_DLSSG` and `NGX_VULKAN_CREATE_DLSS_EXT1`
+both return success on a real command buffer that submits and idles cleanly, and two `NGX_VK_EVALUATE_DLSSG` calls on
+real 1920x1080 images (a reset frame, then a normal one) return success and the queue submits and idles with no error.
+That shows the call chain runs on this driver; whether the interpolated image is any good is not judged yet. The SDK's own guide still lists
+Windows 10 as the OS, and puts the presenting on the application (the SDK does not pace: the game presents the
+interpolated frame between two real ones, with consistent spacing). So the plan below is real work, not a switch.
+
+**API (all of it exists in a build without the SDK; only `is_dlss_supported()` changes).**
+- `Viewport.SCALING_3D_MODE_DLSS` (= `RenderingServer.VIEWPORT_SCALING_3D_MODE_DLSS`, value 6, after NEAREST so no
+  existing value moves; also in `rendering/scaling_3d/mode`, whose editor list shows it only in a `dlss=yes` build).
+- `Viewport.dlss_quality` / `RenderingServer.viewport_set_dlss_quality()` and `Viewport.DLSSQuality`
+  (`DLSS_QUALITY_DLAA, _QUALITY, _BALANCED, _PERFORMANCE, _ULTRA_PERFORMANCE`; project setting
+  `rendering/scaling_3d/dlss_quality`). The level fixes the render scale (1, 1/1.5, 1/1.724, 0.5, 1/3, NVIDIA's table),
+  so `scaling_3d_scale` is ignored by DLSS; dynamic 3D resolution still picks the scale when it is on (the context is
+  made at the dynamic maximum, as FSR 2's is).
+- `RenderingServer.is_dlss_supported()`: build has it, Forward+ on Vulkan, the library was found, NGX reports
+  `SuperSampling.Available`. Backed by `RD::SUPPORTS_DLSS` (false on every other driver) through
+  `Utilities::has_os_feature("dlss")`.
+- `Viewport.reset_temporal_history()` / `RenderingServer.viewport_reset_temporal_history()`: the cut. A camera switch (or
+  the first frame) resets by itself, from `RenderSceneDataRD::camera_cut`; a context made new resets too.
+- A viewport that asks for DLSS where it is unsupported renders with FSR 2 at the quality's scale, one warning. If NGX
+  fails at run time the viewport takes FSR 2 from the next frame. 3D MSAA is switched off, as for MetalFX.
+
+**How it is wired.** `RenderForwardClustered` gets `SCALE_DLSS`, which follows MetalFX's path: `MotionVectorsStore` fills
+the velocity buffer for every pixel from depth (FSR 2 derives invalid vectors in its own shader; DLSS needs them
+dense), then dynamic objects draw theirs. The frame's graph gets a driver callback (`RD::driver_callback_add`, the
+same hook MetalFX uses) that records NGX's evaluate into the Vulkan command buffer, with the resources' barriers
+declared (inputs sampled, output storage). Colour is the pre-tonemap `RGBA16F` internal texture, exactly where FSR 2
+takes it, so everything after the upscaler (post stack, custom tonemapper, grading, glow, light shafts, motion blur,
+Panini) sees the DLSS output as it does FSR 2's. The NGX feature is made inside the first callback (it needs a command
+buffer), kept over a reconfigure like FSR 2's context, and released after `vkDeviceWaitIdle`. Instance/device
+extensions come from NGX itself (`NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements`: `VK_NVX_binary_import`,
+`VK_NVX_image_view_handle`, `VK_KHR_push_descriptor`, and buffer device address, which the driver already enables); the
+driver registers them as optional. The DLSS model library is `libnvidia-ngx-dlss.so.<ver>` and is searched in
+`GODOT_DLSS_PATH`, the executable's folder, and its `dlss/` folder; the build copies the `dev` one (on-screen indicator,
+logs) next to every `dlss=yes` binary (`rel` for template_release).
+
+**Inputs, and what was measured** (scratch scene `dlss-test`: textured ground, thin pickets and wires, a passing car, a
+spinning prop; 1280x720, Quality; metric = PSNR/MAE against a 2x supersampled reference, plus a frame-to-frame error
+flicker; the camera path is a function of the frame index so every mode renders the same frames):
+- **Jitter**: Godot's `taa_jitter` is NDC over the viewport, so pixels = `taa_jitter * render_size / 2` (inside +-0.5),
+  y down like the motion vectors. Flipping x, y or both was worse in every case (static scene 27.25 dB as is; 25.5, 24.9,
+  24.0 flipped).
+- **Motion vectors**: the velocity buffer holds previous minus current in UV; scale `(render_w, render_h)` positive gives
+  DLSS's pixels. A negated scale is worse. The store builds them from the *unjittered* cameras, so
+  `NVSDK_NGX_DLSS_Feature_Flags_MVJittered` must be **off**: with it on a static frame is visibly soft (25.1 dB, error
+  flicker 0.0167) and with it off it is as clean as FSR 2 (27.25 dB, flicker 0.0008, FSR 2's is 0.0012).
+- **Depth**: reversed Z, `DepthInverted`. **Exposure**: `AutoExposure` (the model estimates it), not the tonemapper's
+  value: the game's custom tonemapper, grading and local exposure make a single exposure number unknowable in the
+  renderer, and the colour is linear pre-exposure radiance. A true 1x1 exposure texture is a follow-up (below).
+- **Mip bias**: `log2(scale) - 1 + 0.001` for DLSS (NVIDIA's rule), added on top of the viewport's own bias.
+- **Reset**: first frame / new context / camera change / `reset_temporal_history()`.
+
+**Results (2026-12-06, after merging webgpu-4.8).** Against the 2x supersampled reference in the scratch scene (Quality,
+1280x720, 60 frames each): static camera FSR 2 32.8 dB / DLSS 27.3 dB / DLAA 27.6 dB, mean absolute error 0.0093 / 0.0093 /
+0.0070, error flicker 0.0011 / 0.0007 / 0.0005; 8 m/s 29.7 / 25.5 / 25.8 dB; 150 m/s 28.0 / 24.7 / 25.5 dB with error flicker
+0.0233 / 0.0219 / 0.0165. So on this scene DLSS is steadier than FSR 2 but scores lower on PSNR, i.e. it resolves the
+fine ground grid softer (worth a look at a texture-bias or sharpening setting, not done). In the racing game (full post
+stack, 1100 km/h) the difference is the other way and large: FSR 2 Quality smears the roadside and ghosts the craft and
+its trails, DLSS Quality and DLAA stay as clean as native TAA (stills and a 15 s video went to the user as look hand-offs
+`dlss-vs-fsr-2-at-1100-km-h-in-the-racing-game-gh`, `dlss-vs-fsr-2-vs-taa-over-time-the-first-15-s-of`,
+`dlss-quality-levels-on-thin-detail-scratch-fly-o`; the AI craft differ a little between runs, so judge the smear).
+GPU time was not measured cleanly: the GPU was shared with other workers (the same shot varied 7 to 49 ms); the lowest of
+four samples per mode in the racing scene was TAA 9.3 ms, FSR 2 7.1, DLSS Quality 9.2, Performance 8.9, DLAA 9.1, which
+says only that DLSS costs about what native TAA does there. A runtime mix of mode, quality, scale and window size changes
+every 20 frames, and a camera cut with `reset_temporal_history()`, run clean. A `dlss=no` build (dev_mode, werror) and a
+`dlss=yes webgpu=yes` build (dev_mode, werror) both compile; the former reports `is_dlss_supported() == false` and falls back.
+
+**Still open on Super Resolution.** A true exposure texture (the tonemapper's multiplier, auto exposure included) for
+presets J/K; HDR output (the display path is untouched); XR (a viewport with more than one view falls back to FSR 2, so nothing is lost, but there is no stereo DLSS); Windows (`dlss_sdk_path` and the
+Windows libs are not wired, Linux x86_64 only); `NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_*` choice (default presets
+now); an export plugin that ships `libnvidia-ngx-dlss.so` with a game (today: copy it by hand).
+
+**Ray Reconstruction: design, not built (waits for task 107's branch).** NGX offers it here
+(`SuperSamplingDenoising.Available = 1`; the driver ships `libnvidia-ngx-builtin-dlssd.so`; the SDK's
+`libnvidia-ngx-dlssd.so` is fetched by `install_dlss.py --with-rr`). RR replaces the SR evaluation in the same slot
+(same render sizes, no dynamic resolution) and wants, at render resolution: the noisy ray-traced colour, diffuse albedo,
+specular albedo, normals (+ roughness, packed in alpha or separate), motion vectors, depth, and specular motion
+vectors (or specular hit distance plus two matrices). Godot's Forward+ has none of the guide buffers today: they would
+come from extra attachments of the colour pass (albedo and specular albedo from the material, normal+roughness already
+exists for SSR/SSAO in `PASS_MODE_DEPTH_NORMAL_ROUGHNESS`; the specular albedo is the split-sum environment BRDF term),
+sky pixels cleared to the guide's defaults (albedo 0.5, specular 0, normal 0, roughness 0). What RR denoises is whatever
+task 107 leaves noisy in the colour buffer: hybrid RT shadows/AO are separate buffers, so only a noisy RT reflection or
+GI term in the colour feeds RR; SR stays the right tool for the rest. Plumbing to add after that merge:
+`Viewport.dlss_ray_reconstruction` (bool, only with `dlss_quality` and the RT feature on), `DLSSVulkan::EvalParams`
+gaining the guide RIDs, a second NGX feature (`NVSDK_NGX_VULKAN_CreateFeature` with `NVSDK_NGX_Feature_RayReconstruction`,
+`nvsdk_ngx_helpers_dlssd_vk.h`), and a guide-buffer pass that exists only while it is on.
+
+**Frame Generation: plan (feasible, not built).** Because the SDK does not pace, the work is in the presenting, not in
+NGX (feature create/evaluate are two helper calls, `NGX_VK_CREATE_DLSSG` / `NGX_VK_EVALUATE_DLSSG`, 2x only on this
+GPU). Needed, in order: (1) a second `DLSSVulkan` context for the `FrameGeneration` feature, created at the display
+size with the swapchain's native format; (2) the inputs: the final colour *with* the UI (backbuffer) as it would be
+presented, the hudless colour (the frame after post, before the 2D canvas), depth and motion vectors (the same
+resources SR used; the guide says to halve a motion-blur effect for 2x), camera matrices without jitter and the reset
+flag; (3) an interpolated-frame image plus a ring of "real frame" copies, so frame N-1 is still there when N is done;
+(4) a presenting change in the Vulkan driver: after a frame is rendered, present the previous real frame, then the
+interpolated one half a frame time later, then hold the new real one for the next round (one rendered frame of extra
+latency, which Reflex-style markers would hide; `VK_NV_low_latency2` is worth checking on this driver); (5) frame
+pacing from `VK_KHR_present_wait` / `present_id` or the timing the loop already has, because `vkQueuePresent` returns
+at queue time; (6) a game-facing switch `Viewport.dlss_frame_generation` plus `is_dlss_frame_generation_supported()`,
+and the frame-rate figures `Engine.get_frames_per_second()` and `OS` frame time have to say what they count. UI that
+is drawn at the display rate should go through `pUI`/`pHudless` when available. Effort: about 1-2 weeks, mostly (3)-(5);
+(4) touches `RenderingDevice::swap_buffers` and the swapchain code, so it is the part to do on its own branch.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -3881,6 +4026,25 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Stale exports**: `scene_smoketest/run_scenes.mjs --export-only` needs `GODOT_EDITOR_BIN` and `GODOT_TEMPLATE_ZIP` or it exports
   nothing (default is the macOS editor); an editor without `webgpu=yes` bakes nothing; a commit after the build mismatches the
   baked cache. Check `baked > 0` and the template/editor version before trusting a number.
+
+- **Trap 2.70-a (DLSS, 2026-12-06): a new temporal upscaler mode must also be added to `use_upscaled_texture` in
+  `RendererSceneRenderRD::_render_buffers_post_process_and_tonemap()`.** Without it the upscaler runs, the post stack reads the
+  low-resolution internal texture and the result is a bilinear-looking image that does not change at all when you change
+  the upscaler's parameters (identical bytes across jitter and motion-vector experiments; it cost an hour of "NGX
+  ignores my inputs"). When a parameter sweep gives identical frames, check the frame is the upscaler's output first.
+- **Trap 2.70-b: `MotionVectorsStore` was only created under `METAL_MFXTEMPORAL_ENABLED`.** Dense motion vectors for any
+  other vendor upscaler need it created too (null pointer inside `process()` otherwise, a crash on the first DLSS frame).
+- **Trap 2.70-c: `MVJittered` is off.** The vectors come from unjittered cameras; flagging them as jittered makes a static
+  frame soft. Test a parameter by rendering a static camera and a slow one against a 2x supersampled reference, not by
+  eye at speed, where every wrong setting looks like "ghosting".
+- **Trap 2.70-d: link the NGX static library through `LIBPATH` + `LIBS`, not `LINKFLAGS`.** Godot puts LINKFLAGS before
+  the objects, and a static archive listed before them resolves nothing (hundreds of `undefined reference` to
+  `NVSDK_NGX_*` that look like a missing library).
+- **Trap 2.70-e: workers share one scratchpad.** Name build logs and scratch outputs for the task (`dlss-build-A.log`), not
+  `build1.log`: another worker's `>` truncated mine and I read its compile errors as mine for twenty minutes.
+- **Trap 2.70-f: the `dev` NGX library prints and draws debugging aids; ship `rel`.** The build copies `dev` next to
+  `dev_build` binaries and `rel` next to `template_release`; the hotkeys and the on-screen indicator
+  (`__NGX_SHOW_INDICATOR=1`) exist only in `dev`.
 
 ## 4. Archive: completed work
 

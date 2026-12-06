@@ -1073,6 +1073,9 @@ public:
 		// found (a real bug: WebGPU's driver previously bound only the first array
 		// element for every such uniform, silently discarding the runtime index).
 		SUPPORTS_TEXTURE_ARRAY_BINDINGS,
+		// NVIDIA DLSS Super Resolution (NGX) is built into this engine, a runtime library was found and the driver
+		// offers it on this GPU. Vulkan only; every other driver answers false (webgpu_notes/TASKS.md §2.70).
+		SUPPORTS_DLSS,
 		// Sentinel, so code that has to answer for every feature (the shader
 		// baker's target capability override) stays correct when one is added.
 		// Deliberately not BIND_ENUM_CONSTANT'd: it is not a feature.
