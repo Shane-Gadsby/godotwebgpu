@@ -1,0 +1,349 @@
+/**************************************************************************/
+/*  audio_occlusion_tracer.cpp                                            */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "audio_occlusion_tracer.h"
+
+#ifndef PHYSICS_3D_DISABLED
+
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
+#include "core/object/callable_mp.h"
+#include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
+#include "scene/3d/audio_stream_player_3d.h"
+#include "scene/3d/physics/collision_object_3d.h"
+#include "scene/main/scene_tree.h"
+#include "servers/audio/acoustic_material.h"
+#include "servers/audio/audio_server.h"
+#include "servers/physics_3d/physics_server_3d.h"
+
+AudioOcclusionTracer *AudioOcclusionTracer::singleton = nullptr;
+
+namespace {
+// How far a ray moves past a hit before it looks for the next, in metres.
+constexpr float RAY_ADVANCE = 0.01f;
+// Fewer rays than this in a frame are not worth waking the pool for.
+constexpr int MIN_RAYS_FOR_THREADS = 48;
+// The flat part of the native scaling curve (webgpu_tests/audio_rays), and above the web's default pool of 4.
+constexpr int MAX_TRACE_THREADS = 8;
+} // namespace
+
+void AudioOcclusionTracer::create() {
+	// The physics layers a ray can be blocked by. A collider on a layer outside it is transparent to sound.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/acoustics/collision_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), (int64_t)UINT32_MAX);
+	if (!singleton) {
+		memnew(AudioOcclusionTracer);
+	}
+}
+
+void AudioOcclusionTracer::destroy() {
+	if (singleton) {
+		memdelete(singleton);
+	}
+}
+
+AudioOcclusionTracer::AudioOcclusionTracer() {
+	singleton = this;
+}
+
+AudioOcclusionTracer::~AudioOcclusionTracer() {
+	if (connected && SceneTree::get_singleton()) {
+		SceneTree::get_singleton()->disconnect(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update));
+	}
+	singleton = nullptr;
+}
+
+void AudioOcclusionTracer::register_player(AudioStreamPlayer3D *p_player) {
+	for (const Source &source : sources) {
+		if (source.player == p_player) {
+			return;
+		}
+	}
+	Source source;
+	source.player = p_player;
+	sources.push_back(source);
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!connected && tree) {
+		tree->connect(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update));
+		connected = true;
+	}
+}
+
+void AudioOcclusionTracer::unregister_player(AudioStreamPlayer3D *p_player) {
+	for (uint32_t i = 0; i < sources.size(); i++) {
+		if (sources[i].player == p_player) {
+			sources.remove_at_unordered(i);
+			return;
+		}
+	}
+}
+
+void AudioOcclusionTracer::set_surface_material(ObjectID p_collider_id, const Ref<AcousticMaterial> &p_material) {
+	if (p_material.is_null()) {
+		surfaces.erase(p_collider_id);
+		return;
+	}
+	Material material;
+	material.transmission = p_material->get_transmission();
+	material.inverse_square = AudioOcclusion::inverse_square_of_cutoff(p_material->get_cutoff_frequency());
+	material.set = true;
+	surfaces[p_collider_id] = material;
+}
+
+void AudioOcclusionTracer::_update_material_table() {
+	AudioServer *audio = AudioServer::get_singleton();
+	table_version = audio->get_occlusion_materials_version();
+
+	auto make = [](const Ref<AcousticMaterial> &p_material) {
+		Material material;
+		if (p_material.is_valid()) {
+			material.transmission = p_material->get_transmission();
+			material.inverse_square = AudioOcclusion::inverse_square_of_cutoff(p_material->get_cutoff_frequency());
+			material.set = true;
+		}
+		return material;
+	};
+	Material fallback;
+	fallback.transmission = AcousticMaterial::DEFAULT_TRANSMISSION;
+	fallback.inverse_square = AudioOcclusion::inverse_square_of_cutoff(AcousticMaterial::DEFAULT_CUTOFF_FREQUENCY);
+	fallback.set = true;
+	default_material = make(audio->get_occlusion_default_material());
+	if (!default_material.set) {
+		default_material = fallback;
+	}
+	for (int layer = 0; layer < 32; layer++) {
+		layer_materials[layer] = make(audio->get_occlusion_layer_material(layer + 1));
+	}
+}
+
+AudioOcclusionTracer::Material AudioOcclusionTracer::_get_material_for(ObjectID p_collider_id) const {
+	const Material *override_material = surfaces.getptr(p_collider_id);
+	if (override_material) {
+		return *override_material;
+	}
+	const CollisionObject3D *collider = Object::cast_to<CollisionObject3D>(ObjectDB::get_instance(p_collider_id));
+	if (collider) {
+		// On several layers: the most blocking of the ones that have a material.
+		const uint32_t layers = collider->get_collision_layer();
+		const Material *best = nullptr;
+		for (int layer = 0; layer < 32; layer++) {
+			if ((layers & (1u << layer)) && layer_materials[layer].set) {
+				if (!best || layer_materials[layer].transmission < best->transmission) {
+					best = &layer_materials[layer];
+				}
+			}
+		}
+		if (best) {
+			return *best;
+		}
+	}
+	return default_material;
+}
+
+void AudioOcclusionTracer::trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::RayParameters &p_params, int p_max_hits, float &r_gain, float &r_inverse_square, int &r_hits) const {
+	r_gain = 1.0f;
+	r_inverse_square = 0.0f;
+	r_hits = 0;
+	const Vector3 direction = (p_params.to - p_params.from).normalized();
+	PS3DT::RayResult result;
+	RID last_counted;
+	int counted = 0;
+	// The loop is bounded by what a ray can cross: each pass moves past a hit, and the exits of the volumes it entered
+	// are not counted but do take a pass.
+	for (int pass = 0; pass < p_max_hits * 2 && counted < p_max_hits; pass++) {
+		if (!p_space->intersect_ray(p_params, result)) {
+			break;
+		}
+		r_hits++;
+		const bool leaving = result.normal.dot(direction) > 0.0f;
+		if (!(leaving && result.rid == last_counted)) {
+			const Material material = _get_material_for(result.collider_id);
+			r_gain *= material.transmission;
+			r_inverse_square += material.inverse_square;
+			last_counted = result.rid;
+			counted++;
+		}
+		p_params.from = result.position + direction * RAY_ADVANCE;
+		if ((p_params.to - p_params.from).dot(direction) <= 0.0f) {
+			break;
+		}
+	}
+}
+
+void AudioOcclusionTracer::_trace_job_native(void *p_self, uint32_t p_index) {
+	static_cast<AudioOcclusionTracer *>(p_self)->_trace_job(p_index);
+}
+
+void AudioOcclusionTracer::_trace_job(uint32_t p_index) {
+	Job &job = jobs[p_index];
+	job.accumulator = AudioOcclusion::RayAccumulator();
+	job.hit_count = 0;
+
+	Vector3 axis = job.to - job.from;
+	const float distance = axis.length();
+	if (distance < 0.05f) {
+		job.accumulator.add_ray(1.0f, 0.0f);
+		return;
+	}
+	axis /= distance;
+	Vector3 u = axis.cross(Vector3(0, 1, 0));
+	if (u.length_squared() < 1e-4f) {
+		u = axis.cross(Vector3(1, 0, 0));
+	}
+	u.normalize();
+	const Vector3 v = axis.cross(u);
+
+	for (int ray = 0; ray < job.rays; ray++) {
+		Vector3 target = job.to;
+		if (ray > 0) {
+			// The rays after the first circle the source, from straight across (and, with 4, straight up and down).
+			const float angle = Math::TAU * (ray - 1) / (float)(job.rays - 1);
+			target += (u * Math::cos(angle) + v * Math::sin(angle)) * AudioOcclusion::SOURCE_RADIUS;
+		}
+		job.params.from = job.from;
+		job.params.to = target;
+		float gain, inverse_square;
+		int hits;
+		trace_ray(job.space, job.params, job.max_hits, gain, inverse_square, hits);
+		job.accumulator.add_ray(gain, inverse_square);
+		job.hit_count += hits;
+	}
+}
+
+void AudioOcclusionTracer::_add_ancestor_colliders(const Node *p_node, HashSet<RID> &r_exclude) {
+	// The nearest body above the node: a camera in a character's capsule, a sound on a crate. Not every ancestor, or
+	// a player placed under a level's static body would exclude the level.
+	for (const Node *node = p_node; node; node = node->get_parent()) {
+		const CollisionObject3D *body = Object::cast_to<CollisionObject3D>(node);
+		if (body) {
+			r_exclude.insert(body->get_rid());
+			return;
+		}
+	}
+}
+
+void AudioOcclusionTracer::_update() {
+	AudioServer *audio = AudioServer::get_singleton();
+	if (!audio || !audio->is_occlusion_active() || sources.is_empty()) {
+		return;
+	}
+	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
+	const double tick = 1.0 / MAX(1, Engine::get_singleton()->get_physics_ticks_per_second());
+	time += tick;
+	if (table_version != audio->get_occlusion_materials_version()) {
+		_update_material_table();
+	}
+	const AudioOcclusion::QualitySettings quality = AudioOcclusion::get_quality_settings(audio->get_occlusion_quality());
+	const double interval = 1.0 / quality.update_hz;
+	const uint32_t mask = (uint32_t)(int64_t)GLOBAL_GET("audio/acoustics/collision_mask");
+
+	// The jobs are kept between frames, with their exclude sets' storage.
+	uint32_t job_count = 0;
+	for (uint32_t i = 0; i < sources.size(); i++) {
+		Source &source = sources[i];
+		AudioOcclusionQuery query;
+		if (!source.player->get_occlusion_query(query)) {
+			if (source.has_result) {
+				// Not playing, out of range or opted out: the next time it is measured starts afresh.
+				source.has_result = false;
+				source.next_update_time = 0.0;
+				source.smoother = AudioOcclusion::Smoother();
+				source.player->set_occlusion_result(1.0f, 0.0f);
+			}
+			continue;
+		}
+		if (time + 1e-9 < source.next_update_time) {
+			continue;
+		}
+		PhysicsDirectSpaceState3D *space = PhysicsServer3D::get_singleton()->space_get_direct_state(query.space);
+		if (!space) {
+			continue;
+		}
+		// Sources are spread over the interval, so that their rays do not all land in the same frame.
+		const double phase = (source.has_result ? 0.0 : (double)(next_phase++ % MAX((uint32_t)1, (uint32_t)Math::round(interval / tick))) * tick);
+		source.next_update_time = time + interval + phase;
+
+		if (job_count == jobs.size()) {
+			jobs.push_back(Job());
+		}
+		Job &job = jobs[job_count++];
+		job.source_index = i;
+		job.space = space;
+		job.from = query.listener_position;
+		job.to = query.source_position;
+		job.rays = quality.rays;
+		job.max_hits = quality.max_hits;
+		job.params.collision_mask = mask;
+		job.params.collide_with_bodies = true;
+		job.params.collide_with_areas = false;
+		job.params.hit_from_inside = false;
+		job.params.exclude.clear();
+		_add_ancestor_colliders(query.listener_node, job.params.exclude);
+		_add_ancestor_colliders(query.source_node, job.params.exclude);
+	}
+
+	int total_rays = 0;
+	for (uint32_t i = 0; i < job_count; i++) {
+		total_rays += jobs[i].rays;
+	}
+	if (job_count > 0) {
+		bool threaded = false;
+#ifdef THREADS_ENABLED
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+		const int threads = MIN(pool ? pool->get_thread_count() : 0, MAX_TRACE_THREADS);
+		// GodotPhysics3D loses hits under concurrent queries (webgpu_tests/audio_rays).
+		if (threads > 1 && total_rays >= MIN_RAYS_FOR_THREADS && !jobs[0].space->is_class("GodotPhysicsDirectSpaceState3D")) {
+			// High priority: a low-priority group task runs on a third of the pool, one thread on the web's default.
+			const WorkerThreadPool::GroupID group = pool->add_native_group_task(&AudioOcclusionTracer::_trace_job_native, this, (int)job_count, MIN(threads, (int)job_count), true, "Audio occlusion");
+			pool->wait_for_group_task_completion(group);
+			threaded = true;
+		}
+#endif
+		if (!threaded) {
+			for (uint32_t i = 0; i < job_count; i++) {
+				_trace_job(i);
+			}
+		}
+	}
+
+	for (uint32_t i = 0; i < job_count; i++) {
+		Job &job = jobs[i];
+		Source &source = sources[job.source_index];
+		const double elapsed = source.has_result ? MAX(time - source.last_update_time, tick) : 0.0;
+		source.last_update_time = time;
+		source.has_result = true;
+		source.smoother.update(job.accumulator.get_gain(), job.accumulator.get_cutoff(), (float)elapsed);
+		source.player->set_occlusion_result(source.smoother.get_gain(), source.smoother.get_cutoff());
+	}
+
+	audio->set_occlusion_stats((int)job_count, total_rays, OS::get_singleton()->get_ticks_usec() - start_usec);
+}
+
+#endif // PHYSICS_3D_DISABLED

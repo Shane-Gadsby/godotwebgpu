@@ -392,6 +392,8 @@ void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_pla
 	playback->highshelf_gain = 0.0;
 	playback->highshelf_cutoff_hz = 0.0;
 	playback->hrtf_enabled = false;
+	playback->occlusion_gain = 1.0;
+	playback->occlusion_cutoff_hz = 0.0;
 	playback->buses.resize(1);
 	playback->buses[0] = bus;
 	playback->volumes.resize(real_max_channels);
@@ -535,6 +537,19 @@ void AudioDriverWeb::set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_
 		playback->hrtf_direction = p_direction;
 	}
 	godot_audio_sample_set_hrtf(playback->id, p_enabled, p_direction.x, p_direction.y, p_direction.z);
+}
+
+void AudioDriverWeb::set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	// The tracer rounds what it sends (AudioOcclusion::quantize_*), so a result that has settled is equal to the last
+	// one and does not cross into JS.
+	if (!playback || (playback->occlusion_gain == p_gain && playback->occlusion_cutoff_hz == p_cutoff_hz)) {
+		return;
+	}
+	playback->occlusion_gain = p_gain;
+	playback->occlusion_cutoff_hz = p_cutoff_hz;
+	godot_audio_sample_set_occlusion(playback->id, p_gain, p_cutoff_hz);
 }
 
 void AudioDriverWeb::set_sample_bus_count(int p_count) {
