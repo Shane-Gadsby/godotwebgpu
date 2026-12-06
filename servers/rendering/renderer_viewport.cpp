@@ -177,7 +177,8 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 
 			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
 #if defined(RD_ENABLED) && !defined(WEB_ENABLED)
-				const bool dlss_supported = OS::get_singleton()->get_current_rendering_method() == "forward_plus" && RD::get_singleton() && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS);
+				// One view only: stereo (XR) falls back to FSR 2.
+				const bool dlss_supported = p_viewport->view_count == 1 && OS::get_singleton()->get_current_rendering_method() == "forward_plus" && RD::get_singleton() && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS);
 #else
 				const bool dlss_supported = false;
 #endif

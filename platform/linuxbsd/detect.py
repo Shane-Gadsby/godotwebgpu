@@ -577,7 +577,8 @@ def configure(env: "SConsEnvironment"):
             )
             sys.exit(255)
         else:
-            env.Prepend(CPPPATH=[os.path.join(dlss_sdk, "include")])
+            # -isystem: NVIDIA's headers are not ours to make warning-free under werror.
+            env.Append(CCFLAGS=["-isystem", os.path.join(dlss_sdk, "include")])
             env.Append(CPPDEFINES=["DLSS_ENABLED"])
             env.Append(LIBPATH=[os.path.join(dlss_sdk, "lib")])
             env.Append(LIBS=["nvsdk_ngx", "dl", "stdc++"])
