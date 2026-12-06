@@ -122,6 +122,8 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 			continue;
 		}
 		surface.transform = geometry_instance->transform;
+		surface.compressed = (mesh_storage->mesh_surface_get_format(sd->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0;
+		surface.aabb = mesh_storage->mesh_surface_get_aabb(sd->surface);
 
 		const bool casts_shadows = p_instance.casts_shadows && shader->casts_shadows();
 		uint8_t mask = 0;

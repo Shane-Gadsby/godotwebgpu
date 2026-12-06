@@ -30,6 +30,8 @@
 
 #include "raytracing_scene.h"
 
+#include "core/os/os.h"
+
 using namespace RendererRD;
 
 RaytracingScene *RaytracingScene::singleton = nullptr;
@@ -59,7 +61,7 @@ const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_
 	const int64_t key = p_surface.vertex_buffer.get_id();
 	SurfaceBLAS *existing = blas_cache.getptr(key);
 	if (existing) {
-		if (existing->vertex_count == p_surface.vertex_count && existing->index_count == p_surface.index_count && existing->source_index_buffer == p_surface.index_buffer) {
+		if (existing->vertex_count == p_surface.vertex_count && existing->index_count == p_surface.index_count && existing->compressed == p_surface.compressed && existing->source_index_buffer == p_surface.index_buffer) {
 			existing->last_used_frame = frame;
 			return existing;
 		}
@@ -68,10 +70,12 @@ const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_
 		blas_cache.erase(key);
 	}
 
-	constexpr uint32_t position_stride = sizeof(float) * 3;
+	// Plain meshes keep tightly packed float3 positions first in the vertex buffer, compressed ones four unorm16 each.
+	const uint32_t position_stride = p_surface.compressed ? sizeof(uint16_t) * 4 : sizeof(float) * 3;
 	SurfaceBLAS entry;
 	entry.vertex_count = p_surface.vertex_count;
 	entry.index_count = p_surface.index_count;
+	entry.compressed = p_surface.compressed;
 	entry.source_index_buffer = p_surface.index_buffer;
 	entry.last_used_frame = frame;
 
@@ -91,7 +95,7 @@ const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_
 	geometry.vertex_offset = 0;
 	geometry.vertex_stride = position_stride;
 	geometry.vertex_count = p_surface.vertex_count;
-	geometry.vertex_format = RD::DATA_FORMAT_R32G32B32_SFLOAT;
+	geometry.vertex_format = p_surface.compressed ? RD::DATA_FORMAT_R16G16B16A16_UNORM : RD::DATA_FORMAT_R32G32B32_SFLOAT;
 
 	if (p_surface.index_buffer.is_valid() && p_surface.index_count > 0) {
 		// The mesh storage picks 16 bit indices for up to 65536 vertices.
@@ -185,6 +189,9 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 		}
 		RD::AccelerationStructureInstance instance;
 		instance.transform = surface.transform;
+		if (surface.compressed) {
+			instance.transform = surface.transform * Transform3D(Basis::from_scale(surface.aabb.size), surface.aabb.position);
+		}
 		instance.id = uint32_t(instance_scratch.size()) & 0xFFFFFF;
 		instance.mask = surface.mask;
 		instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT;
@@ -203,7 +210,8 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 			rd->free_rid(scenario.tlas);
 		}
 		scenario.capacity = MAX(1024u, uint32_t(instance_scratch.size()) + uint32_t(instance_scratch.size()) / 2);
-		scenario.tlas = rd->tlas_create(scenario.capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
+		static const String tlas_mode = OS::get_singleton()->get_environment("GODOT_RT_TLAS");
+		scenario.tlas = rd->tlas_create(scenario.capacity, tlas_mode == "trace" ? RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT : RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
 		ERR_FAIL_COND_V_MSG(scenario.tlas.is_null(), RID(), "Ray tracing: could not create the scene's top level acceleration structure.");
 	}
 
