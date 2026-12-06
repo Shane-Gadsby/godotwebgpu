@@ -76,7 +76,13 @@ const rendered = await page.evaluate(async () => {
 					}
 					if (mode === 'off') {
 						// The plain pan: the same volumes the engine sends the sample driver, a block at a time.
-						gains.forEach(([when, l, r], b) => at((b * 512) / QUANTUM - 1e-4, () => playback.setVolumes(Int32Array.of(0), volumes(l, r))));
+						gains.forEach(([, l, r], b) => {
+							if (b === 0) {
+								playback.setVolumes(Int32Array.of(0), volumes(l, r));
+							} else {
+								at((b * 512) / QUANTUM - 1e-4, () => playback.setVolumes(Int32Array.of(0), volumes(l, r)));
+							}
+						});
 					}
 				},
 			});

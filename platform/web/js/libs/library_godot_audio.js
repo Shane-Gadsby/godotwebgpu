@@ -29,13 +29,34 @@
 /**************************************************************************/
 
 /**
- * The AudioWorklet module that does HRTF panning for Sample playbacks. It is the same algorithm as AudioHRTFVoice in
- * servers/audio/audio_hrtf.cpp, which AudioServer uses for Stream playbacks, on the table AudioHRTFSet made for the
- * context's sample rate: that is what makes a 3D sound pan the same on both. Kept as text because a worklet runs a
- * module, and loaded from a Blob so that no extra file has to ship with an export.
- * @type {string}
+ * The Web Audio backend of AudioServer's sample playback (AudioStreamPlayer's playback_type = Sample).
+ *
+ * It reproduces what AudioServer::_mix_step() does with a stream playback, on a Web Audio graph:
+ *
+ *   AudioBufferSourceNode -> fader -> [high-shelf filter] -> one mixer per bus -> bus volume -> bus mute/solo -> send
+ *
+ * - Volumes ramp across one mix block when they change, a playback added to a bus starts at full volume, and a
+ *   playback removed from a bus, stopped or paused fades out over one block, as AudioServer does.
+ * - Buses follow AudioServer's routing rules: a send to a bus that does not exist or is not after the sender goes
+ *   to Master, and solo keeps the soloed buses and their send chains audible while ignoring mute.
+ * - Loops use the source's native loop points. Ping-pong and backward loops are unrolled into the buffer, so they
+ *   play like AudioStreamPlaybackWAV does.
+ * - Playback positions are computed from the context clock and the playback rate, not reported by a worklet.
+ *
+ * @param {!AudioContext} audioContext
  */
-const HRTF_WORKLET_SOURCE = `'use strict';
+function GodotSampleDriver(audioContext) {
+	/** @type {?AudioContext} */
+	let ctx = audioContext;
+
+	/**
+	 * The AudioWorklet module that does HRTF panning for Sample playbacks. It is the same algorithm as AudioHRTFVoice in
+	 * servers/audio/audio_hrtf.cpp, which AudioServer uses for Stream playbacks, on the table AudioHRTFSet made for the
+	 * context's sample rate: that is what makes a 3D sound pan the same on both. Kept as text because a worklet runs a
+	 * module, and loaded from a Blob so that no extra file has to ship with an export.
+	 * @type {string}
+	 */
+	const HRTF_WORKLET_SOURCE = `'use strict';
 // HRTF panning of one Sample playback: the same algorithm as AudioHRTFVoice in servers/audio/audio_hrtf.cpp, on the
 // table AudioHRTFSet made for this sample rate. Keep the two in step (webgpu_tests/web_audio checks them against each other).
 const RAMP_FRAMES = 512;
@@ -157,6 +178,31 @@ function copyState(to, from) {
 	to.taps[1].set(from.taps[1]);
 }
 
+/**
+ * out[i] = sum of taps[k] * x[base + i - (count - 1) + k] for k below count: the filter over the delayed signal, with the
+ * taps in the reversed order loadState() stores them in, so the loop runs forwards over both.
+ */
+function fir(x, base, taps, count, n, out) {
+	for (let i = 0; i < n; i++) {
+		const start = base + i - (count - 1);
+		let s0 = 0;
+		let s1 = 0;
+		let s2 = 0;
+		let s3 = 0;
+		let k = 0;
+		for (; k + 4 <= count; k += 4) {
+			s0 += taps[k] * x[start + k];
+			s1 += taps[k + 1] * x[start + k + 1];
+			s2 += taps[k + 2] * x[start + k + 2];
+			s3 += taps[k + 3] * x[start + k + 3];
+		}
+		for (; k < count; k++) {
+			s0 += taps[k] * x[start + k];
+		}
+		out[i] = (s0 + s1) + (s2 + s3);
+	}
+}
+
 class HrtfVoice {
 	constructor() {
 		this.states = [newState(), newState()];
@@ -172,6 +218,8 @@ class HrtfVoice {
 		this.delayed = [new Float32Array(MAX_TAPS - 1 + CHUNK_FRAMES), new Float32Array(MAX_TAPS - 1 + CHUNK_FRAMES)];
 		this.dryLeft = new Float32Array(CHUNK_FRAMES);
 		this.dryRight = new Float32Array(CHUNK_FRAMES);
+		this.wet = [new Float64Array(CHUNK_FRAMES), new Float64Array(CHUNK_FRAMES)];
+		this.wetPrev = [new Float64Array(CHUNK_FRAMES), new Float64Array(CHUNK_FRAMES)];
 	}
 
 	isActive() {
@@ -281,32 +329,29 @@ class HrtfVoice {
 				}
 			}
 
-			for (let i = 0; i < n; i++) {
-				const wet = [0, 0];
-				const t = ramping ? (this.rampPos + i) / RAMP_FRAMES : 0;
-				for (let e = 0; e < 2; e++) {
-					const x = this.delayed[e];
-					let yCur = 0;
-					const baseCur = history + i - (cur.tapCount - 1);
-					const tapsCur = cur.taps[e];
-					for (let k = 0; k < cur.tapCount; k++) {
-						yCur += tapsCur[k] * x[baseCur + k];
-					}
-					if (ramping) {
-						let yPrev = 0;
-						const basePrev = history + i - (prev.tapCount - 1);
-						const tapsPrev = prev.taps[e];
-						for (let k = 0; k < prev.tapCount; k++) {
-							yPrev += tapsPrev[k] * x[basePrev + k];
-						}
-						wet[e] = yPrev + (yCur - yPrev) * t;
-					} else {
-						wet[e] = yCur;
-					}
+			// The filtered signal of each ear (and, while a ramp runs, of the filters it comes from), then the mix.
+			for (let e = 0; e < 2; e++) {
+				fir(this.delayed[e], history, cur.taps[e], cur.tapCount, n, this.wet[e]);
+				if (ramping) {
+					fir(this.delayed[e], history, prev.taps[e], prev.tapCount, n, this.wetPrev[e]);
 				}
-				const w = ramping ? prev.weight + (cur.weight - prev.weight) * t : cur.weight;
-				outLeft[done + i] = dryL[i] + (wet[0] - dryL[i]) * w;
-				outRight[done + i] = dryR[i] + (wet[1] - dryR[i]) * w;
+			}
+			const wetL = this.wet[0];
+			const wetR = this.wet[1];
+			const prevL = this.wetPrev[0];
+			const prevR = this.wetPrev[1];
+			for (let i = 0; i < n; i++) {
+				let l = wetL[i];
+				let r = wetR[i];
+				let w = cur.weight;
+				if (ramping) {
+					const t = (this.rampPos + i) / RAMP_FRAMES;
+					l = prevL[i] + (l - prevL[i]) * t;
+					r = prevR[i] + (r - prevR[i]) * t;
+					w = prev.weight + (cur.weight - prev.weight) * t;
+				}
+				outLeft[done + i] = dryL[i] + (l - dryL[i]) * w;
+				outRight[done + i] = dryR[i] + (r - dryR[i]) * w;
 			}
 
 			for (let e = 0; e < 2; e++) {
@@ -412,27 +457,6 @@ class GodotHrtfVoice extends AudioWorkletProcessor {
 registerProcessor('godot-hrtf-table', GodotHrtfTable);
 registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 `;
-
-/**
- * The Web Audio backend of AudioServer's sample playback (AudioStreamPlayer's playback_type = Sample).
- *
- * It reproduces what AudioServer::_mix_step() does with a stream playback, on a Web Audio graph:
- *
- *   AudioBufferSourceNode -> fader -> [high-shelf filter] -> one mixer per bus -> bus volume -> bus mute/solo -> send
- *
- * - Volumes ramp across one mix block when they change, a playback added to a bus starts at full volume, and a
- *   playback removed from a bus, stopped or paused fades out over one block, as AudioServer does.
- * - Buses follow AudioServer's routing rules: a send to a bus that does not exist or is not after the sender goes
- *   to Master, and solo keeps the soloed buses and their send chains audible while ignoring mute.
- * - Loops use the source's native loop points. Ping-pong and backward loops are unrolled into the buffer, so they
- *   play like AudioStreamPlaybackWAV does.
- * - Playback positions are computed from the context clock and the playback rate, not reported by a worklet.
- *
- * @param {!AudioContext} audioContext
- */
-function GodotSampleDriver(audioContext) {
-	/** @type {?AudioContext} */
-	let ctx = audioContext;
 
 	/** @enum {string} */
 	const LoopMode = {

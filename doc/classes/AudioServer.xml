@@ -438,15 +438,6 @@
 		<constant name="SPEAKER_SURROUND_71" value="3" enum="SpeakerMode">
 			A 7.1 channel surround setup was detected.
 		</constant>
-		<constant name="HRTF_QUALITY_LOW" value="0" enum="HRTFQuality">
-			Short filters (about 1 ms), each direction takes the nearest filter of the built-in set. Cheapest, with coarse localisation of elevation and audible steps when a sound moves slowly. Meant for many voices on weak hardware.
-		</constant>
-		<constant name="HRTF_QUALITY_MEDIUM" value="1" enum="HRTFQuality">
-			Medium filters (about 2 ms), the filters of the four nearest directions of the built-in set are blended. The default.
-		</constant>
-		<constant name="HRTF_QUALITY_HIGH" value="2" enum="HRTFQuality">
-			Long filters (about 2.7 ms) and blending of the four nearest directions. The most accurate, at a third more work than [constant HRTF_QUALITY_MEDIUM].
-		</constant>
 		<constant name="PLAYBACK_TYPE_DEFAULT" value="0" enum="PlaybackType" experimental="">
 			The playback will be considered of the type declared at [member ProjectSettings.audio/general/default_playback_type].
 		</constant>
@@ -460,6 +451,15 @@
 		</constant>
 		<constant name="PLAYBACK_TYPE_MAX" value="3" enum="PlaybackType" experimental="">
 			Represents the size of the [enum PlaybackType] enum.
+		</constant>
+		<constant name="HRTF_QUALITY_LOW" value="0" enum="HRTFQuality">
+			Short filters (about 1 ms), each direction takes the nearest filter of the built-in set. Cheapest. The filters change in steps as a sound moves from one direction of the set to the next (crossfaded, so without clicks). Meant for many voices on weak hardware.
+		</constant>
+		<constant name="HRTF_QUALITY_MEDIUM" value="1" enum="HRTFQuality">
+			Medium filters (about 2 ms), the filters of the four nearest directions of the built-in set are blended. The default.
+		</constant>
+		<constant name="HRTF_QUALITY_HIGH" value="2" enum="HRTFQuality">
+			Long filters (about 2.7 ms) and blending of the four nearest directions. The most accurate, at a third more work than [constant HRTF_QUALITY_MEDIUM].
 		</constant>
 	</constants>
 </class>
