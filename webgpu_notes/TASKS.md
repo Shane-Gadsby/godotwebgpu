@@ -4094,6 +4094,136 @@ plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
 
+### 2.79 An ocean and water system on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07 (native Forward+)` *(AAA list item 5, board task 113, tag `aaa`)*
+
+The racing game's sea is a spatial shader on a 24 km plane (`src/env/shaders/water.gdshader`): five summed sines for the
+normals, a colour picked from the distance to the coast, hand-placed foam. It has no real waves to ride, no depth, no
+refraction and nothing a craft can read a height from. This is the engine's answer: a `WaterSurface3D` node with a
+simulated sea and a height query that matches it. Native Vulkan Forward+ only; the web build keeps compiling and never
+sees the simulation.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.** There is no water node, no FFT or Gerstner ocean and no height
+query anywhere in the engine (`grep` for ocean, water and Gerstner finds only docs and the navigation area names).
+Upstream, searched with `gh search` on 2026-12-07 in godotengine/godot and godot-proposals: no pull request for an
+ocean or water system; the nearest proposals are #2094 (real-time fluid simulation, open, a different problem) and
+#15705 (a downsampled depth buffer readable from shaders, open, which would make a cheaper reflection search). Nothing
+to build on, nothing to collide with.
+
+**Where it lives.** A module, `modules/water/`, not renderer code: the sea needs no change to the scene shaders, so
+none of the Forward+ files other work is editing are touched.
+
+- `ocean_spectrum.{h,cpp}`: the statistics of the sea. A JONSWAP wind sea plus a narrow swell (wind speed, fetch,
+  directions), split into up to four cascades (tile 400 m, 100 m, 25 m, 6.25 m by default) that hold the wave numbers
+  in turn without overlapping, so each cascade's grid resolves what it carries. Every mode's random numbers come from
+  a hash of (seed, cascade, lattice index), not a stream, so the long waves are the same on every quality.
+- `ocean_fft.glsl`, `ocean_gpu.{h,cpp}`: the simulation. Two compute passes per frame over all cascades: rows (evolve
+  the spectrum to the current time, derive the eight real fields, transform each row in shared memory) and columns
+  (transform, write displacement and slopes, accumulate foam from the Jacobian). Eight real fields are packed two to a
+  complex transform, so four transforms do the work of eight. Output is two RGBA16F texture arrays, one layer per
+  cascade, handed to the surface shader as `Texture2DArrayRD`.
+- `water_surface_3d.{h,cpp}`, `water_shaders.cpp`: the node. A top-level `MeshInstance3D` carries a geometry clipmap of
+  nested rings (each twice as coarse as the one inside), snapped per ring to its own grid by the vertex shader from the
+  camera position it reads itself (`INV_VIEW_MATRIX`), so the editor's viewports, split screen and cameras need nothing
+  from the node. The surface shader is a spatial shader built from a string; the node owns the material.
+- The shader: displacement from the cascades (each fades out with the local vertex spacing, so no ring edge has a
+  crack to speak of), per pixel normals from the cascades the pixel can resolve (the rest roughens the surface),
+  depth colour (the screen's depth buffer gives the water's thickness; red is absorbed first), refraction through the
+  screen texture, a short reflection search through the depth buffer with the engine's own sky and light specular
+  faded out where it finds something, foam from the stored Jacobian plus a shore line where the thickness goes to
+  zero, and an alpha that melts the edge into the ground.
+
+**The CPU query.** `get_height_at(Vector3)` and friends do not read the GPU back. The spectrum is made on the CPU (the
+GPU is handed the same h0 texture), so the CPU sums the strongest modes of the two long cascades (as many as carry
+99.9% of their energy, at most 4000) directly: every mode sits on an integer lattice, so its phasor at a point is a
+product of two precomputed powers and a query is one complex multiply per mode (a few microseconds). The sideways push
+of the crests is undone by three fixed point iterations, so the height is the height of the surface you see above that
+point. The waves repeat every 512 s (wave speeds are rounded to a multiple of 2 pi / 512, which keeps the phase of
+every wave exact however long a race has run).
+
+**The switches.** `RenderingServer.water_set_enabled()`, `water_is_enabled()`, `water_set_quality()`,
+`water_get_quality()` (`WATER_QUALITY_LOW/MEDIUM/HIGH/ULTRA`), `is_water_supported()`; project settings
+`rendering/water/enabled` and `rendering/water/quality`. A quality change rebuilds the ocean (a shader and texture
+creation, a few frames of the fallback plane). Off, or where `is_water_supported()` is false (Mobile, Compatibility, the
+web), the node draws a flat plane with a three sine ripple shader and no compute at all, and the height queries still
+work, so gameplay does not change with the graphics menu.
+
+| Quality | cascades x texels | mesh cells per ring (spacing) | reflection steps |
+| --- | --- | --- | --- |
+| Low | 2 x 128 | 64 (1 m) | 8 |
+| Medium | 3 x 256 | 96 (0.75 m) | 16 |
+| High | 4 x 256 | 128 (0.5 m) | 24 |
+| Ultra | 4 x 512 | 192 (0.35 m) | 32 |
+
+**The node.** `WaterSurface3D` (Node3D): waves `sea_state` (`SEA_STATE_CALM/CHOPPY/STORM/CUSTOM`), `wind_speed`,
+`wind_direction`, `fetch`, `swell`, `swell_direction`, `wave_height`, `choppiness`, `tile_size`, `random_seed`,
+`time_scale`, `wave_time`; look `shallow_color`, `deep_color`, `absorption`, `scatter_rate`, `ambient_glow`,
+`reflection_strength`, `refraction_strength`, `normal_strength`, `receive_fog`, `foam_color`, `foam_amount`,
+`foam_persistence`, `shore_foam`, `shore_foam_distance`, `view_distance`. Queries `get_height_at(Vector3)`,
+`get_heights_at(PackedVector3Array)`, `get_normal_at()`, `get_surface_position_at()`, `is_underwater()`,
+`get_water_level()`, `get_query_accuracy()`; state `is_simulation_active()`, `get_displacement_texture()`,
+`get_normal_texture()`.
+
+**Keeping the web build alone.** `OceanGPU::device_supported()` is the atmosphere's test (`SUPPORTS_TEXTURE_ARRAY_BINDINGS`,
+which every native driver reports and WebGPU does not) plus compute limits for the transform's shared memory; the
+`ShaderRD` for the simulation is only created where it holds. Its group carries `GROUP_BAKE_REQUIRES_WATER` (`1 << 12`),
+which the shader baker sets as unmet for a target that reports no optional feature, so a web export never bakes it.
+The module compiles in the web template (so a scene with a `WaterSurface3D` loads there and shows the flat plane); its
+GLSL is not in `wgsl_precompile.py`'s list.
+
+**What was measured** (RTX 4080 SUPER, driver 620.73, 1920x1080, a horizon view that is half water, the GPU shared with
+other sessions; best of three runs by 10th percentile of 300 frames):
+
+- **The surface and the mesh** (water drawn minus the flat fallback plane, the same view). On the idle card (clocks
+  low, which is the worst case): **Low 0.25 ms, Medium 0.38, High 0.49, Ultra 0.66**. With 1500 layers of overdraw in
+  front of the camera so the clocks stay up (the fixed load makes frames 22 ms, and the ocean's work then hides in it):
+  -0.09, 0.11, 0.20, 0.32 ms, noise about 0.3. Read it as under a millisecond at every quality.
+- **The simulation passes.** The viewport's GPU timer does not see them (they run between frames, from the render
+  thread), so `GODOT_WATER_BENCH_REPEAT=N` (a developer aid in `OceanGPU::update`) runs them N times a frame and the
+  frame's wall time at N=401 against N=1 gives the cost of one run, 720p, idle clocks: **Low 0.01 ms, Medium 0.03,
+  High 0.05, Ultra 0.12** (noise about 0.02).
+- **The query.** `get_height_at()` 2.5 us a call from GDScript on a storm sea (it includes the script call),
+  `get_heights_at()` 2.6 us a point; the CPU modes are 4000 at most and are summed three times for the sideways push
+  of the crests.
+
+**Verified.** The CPU height against what the GPU wrote (`texture_get_data` of the two long cascades at a frozen wave
+time, 400 random points over a 1 km square, medium quality): Choppy sea, choppiness 0: the GPU's height has an RMS of 1.01 m; the CPU's differs by 0.053 m RMS, 0.18 m at worst
+(the modes it leaves out are 0.26% of the energy: 0.053^2 / 1.01^2 = 0.28%, as it should be). Storm sea with
+choppiness 1.0, compared as surface points (the GPU lattice point moved by its displacement): GPU RMS 4.26 m, CPU
+error 0.138 m RMS (3%), 0.45 m at worst, 99.9% of the energy carried; at choppiness 1.4 the same 0.141 m, so the
+inversion of the sideways push holds. The test is the `--verify` mode of the scratch scene's `main.gd`, which reads
+the displacement texture back with `texture_get_data()`.
+
+**Evidence.** Scratch scene (`/tmp/.../water/proj`: a beach, rocks, a pier, a tower and a buoy riding `get_height_at`)
+at calm, choppy and storm, and a scratch copy of the racing game with the stand-in shader replaced: hand-offs
+`water-look-scratch` (with a video of the waves moving) and `water-look-game`.
+
+**In the racing game.** The stand-in's palette goes in as `shallow_color` and `deep_color`. Three things the scratch
+copy showed: the game's depth fog takes its colour from the sky below the horizon (a mauve) and washes the far sea
+out, so set `receive_fog = false` or give the sky a ground colour that is sea; the sandbars of `height_at()` stand
+0.5 m above y = 0, which the stand-in hides with its own swell, so put the node at about 0.6 m; and `ambient_glow`
+keeps the hue under the game's bright sun.
+
+**Not done in phase 1, and why.**
+
+- **Wakes and spray from craft.** Needs a dynamic displacement and foam texture a craft writes into; the cascades are
+  read-only to the scene today. The query and the foam texture (`get_normal_texture()`, `.z`) are the seams for it.
+- **Caustics and underwater.** The surface is culled from below and there is no underwater fog or caustic projection.
+- **Shoreline breakers.** The foam line at zero thickness is there; waves that rise and break on a slope are not.
+- **Reflections from ray tracing.** The surface is drawn with the transparent objects, after the opaque pass where
+  SSR and the ray traced reflections of 2.71 are resolved, so it cannot read them. It does its own short screen space
+  search and falls back to the sky and reflection probes. Joining the ray traced reflection buffer is the follow-up.
+- **Mip maps of the cascades.** There are none: a cascade fades out of the normal by pixel footprint instead. Fast
+  fly-bys over the finest cascade will sparkle a little at the fade.
+- **Several seas at once** each run their own simulation; sharing one between nodes of the same settings is easy but
+  not done.
+- **Pipeline warm-up.** The surface shader and the compute pipelines compile on first use (a few hundred ms on the
+  render thread when a `WaterSurface3D` first appears); `precompile_pipelines()` of 2.75 does not know about them.
+- **Rotation and scale of the node** are ignored; only its height matters.
+
+**Files.** `modules/water/*`; `servers/rendering/rendering_server{.h,.cpp}`, `rendering_server_enums.h` (the switch);
+`servers/rendering/renderer_rd/shader_rd.h` and `editor/export/shader_baker/shader_baker_export_plugin.cpp` (the bake
+bit); docs in `modules/water/doc_classes/WaterSurface3D.xml`, `RenderingServer.xml`, `ProjectSettings.xml`.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -5096,6 +5226,31 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   through a directional light is none of those. The atmosphere bumps a revision counter when the sky-view LUT moves 0.6 degrees
   or the camera 50 m of altitude, and `SkyRD::setup_sky()` compares it, so ambient light and reflections follow the time of
   day without the radiance map being redrawn every frame.
+
+- **Trap 2.79-a: a GPU time on this shared card swings eightfold, and the viewport timer does not see compute.** The same
+  scene read 0.43 ms and 3.6 ms on the 4080 depending on whether another session was running (idle clocks are 210 MHz).
+  A differential with extra copies of the surface measured nothing (the copies fail the depth test of the first). What
+  worked: a fixed load of overdraw in front of the camera (`--burn`) to hold the clocks, and for the simulation, whose
+  passes run between frames and so are outside `viewport_get_measured_render_time_gpu()`, repeating them (`GODOT_WATER_BENCH_REPEAT`)
+  and reading the frame's wall time. Do both before believing a water figure.
+- **Trap 2.79-b: the sign of the wave's time phase decides which way it travels.** With `h(k,t) = h0(k) e^{+i w t} + conj(h0(-k)) e^{-i w t}`
+  (Tessendorf's form) the wave of `h0(k)` moves toward `-k`; an anisotropic spectrum (wind sea, swell) then runs against
+  the wind. The shader and the CPU use `e^{-i w t}` for `h0(k)`. Change one and the buoy, which reads the CPU, rides
+  waves that are not the ones drawn.
+- **Trap 2.79-c: the CPU and the GPU must sample each cascade at the same shift.** The shader reads cascade `c` at
+  `p / L + (0.37, 0.61) * c` so the cascades' repeats do not line up; `OceanSpectrum::CASCADE_OFFSET_*` is the same
+  number. Leave it out of the CPU and cascade 1 (100 m) is 37 m away from what is on screen, with no error to say so;
+  only `--verify` (the height read back from the texture against the query) finds it.
+- **Trap 2.79-d: a module's compute shader needs `RD_GLSL`, not `GLSL_HEADER`.** `GLSL_HEADER` makes a raw string array
+  and no `ShaderRD` class; the build passes and the first compile says the class name does not exist. Wrap it in
+  `if "RD_GLSL" in env["BUILDERS"]:` as the renderer's own SCsub files do.
+- **Trap 2.79-e: the sea looked mauve in the racing game because of the fog, not the water.** With the surface's
+  albedo, emission and specular all zeroed it was still mauve; `render_mode fog_disabled` made it blue. Depth fog with
+  `fog_aerial_perspective` takes its colour from the sky's radiance in the view direction, which below the horizon is
+  the sky's ground colour. `WaterSurface3D.receive_fog` switches it off per node (a second shader, chosen by the node).
+- **Trap 2.79-f: bake the random numbers into the mode, not into a stream.** The first spectrum drew its noise from a
+  seeded generator laid out over the grid, so changing the quality changed every wave. A hash of (seed, cascade,
+  lattice index) gives the same phase at any grid size; gameplay's buoyancy no longer depends on the graphics menu.
 
 ## 4. Archive: completed work
 
