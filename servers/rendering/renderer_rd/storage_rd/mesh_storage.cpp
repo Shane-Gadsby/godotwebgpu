@@ -30,6 +30,7 @@
 
 #include "mesh_storage.h"
 
+#include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
 #include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
@@ -761,6 +762,10 @@ Vector<uint8_t> MeshStorage::mesh_surface_get_virtual_geometry(RID p_mesh, int p
 
 bool MeshStorage::is_virtual_geometry_supported() const {
 	return VirtualGeometryRD::is_supported();
+}
+
+bool MeshStorage::is_gpu_driven_supported() const {
+	return GpuDrivenRD::is_supported();
 }
 
 void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -1904,6 +1909,12 @@ void MeshStorage::_multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_
 		multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
 	}
 	r_prev_offset = multimesh->motion_vectors_previous_offset;
+}
+
+uint32_t MeshStorage::_multimesh_get_stride(RID p_multimesh) const {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, 0);
+	return multimesh->stride_cache;
 }
 
 bool MeshStorage::_multimesh_uses_motion_vectors_offsets(RID p_multimesh) {

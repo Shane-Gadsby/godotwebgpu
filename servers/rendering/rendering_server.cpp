@@ -2431,6 +2431,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_virtual_geometry", "mesh", "surface", "data"), &RenderingServer::mesh_surface_set_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_virtual_geometry", "mesh", "surface"), &RenderingServer::mesh_surface_get_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("is_virtual_geometry_supported"), &RenderingServer::is_virtual_geometry_supported);
+	ClassDB::bind_method(D_METHOD("is_gpu_driven_supported"), &RenderingServer::is_gpu_driven_supported);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_attribute_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_attribute_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_skin_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_skin_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_index_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_index_region);
@@ -3104,6 +3105,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_ULTRA);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_MEDIUM);
@@ -3985,6 +3991,9 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF("rendering/anti_aliasing/quality/use_debanding", false);
 
+	GLOBAL_DEF("rendering/gpu_driven/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/max_instances_per_draw", PROPERTY_HINT_RANGE, "1024,16777216,1,or_greater"), 262144);
 	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);

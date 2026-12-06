@@ -117,6 +117,13 @@ public:
 		DLSS_FRAME_GENERATION_MAX
 	};
 
+	enum GPUDrivenQuality {
+		GPU_DRIVEN_QUALITY_FRUSTUM,
+		GPU_DRIVEN_QUALITY_OCCLUSION,
+		GPU_DRIVEN_QUALITY_MAX_CULLING,
+		GPU_DRIVEN_QUALITY_MAX,
+	};
+
 	enum DLSSQuality {
 		DLSS_QUALITY_DLAA,
 		DLSS_QUALITY_QUALITY,
@@ -399,6 +406,8 @@ private:
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
 	bool use_debanding = false;
 	float mesh_lod_threshold = 1.0;
+	bool gpu_driven_enabled = false;
+	int gpu_driven_quality = 1;
 	bool virtual_geometry_enabled = true;
 	float virtual_geometry_error_threshold = 1.0;
 	float virtual_geometry_shadow_error_threshold = 1.0;
@@ -730,6 +739,10 @@ public:
 	bool is_using_debanding() const;
 
 	void set_mesh_lod_threshold(float p_pixels);
+	void set_gpu_driven_enabled(bool p_enabled);
+	bool is_gpu_driven_enabled() const;
+	void set_gpu_driven_quality(GPUDrivenQuality p_quality);
+	GPUDrivenQuality get_gpu_driven_quality() const;
 	void set_virtual_geometry_enabled(bool p_enabled);
 	bool is_virtual_geometry_enabled() const;
 	void set_virtual_geometry_error_threshold(float p_pixels);
@@ -1078,6 +1091,7 @@ public:
 };
 VARIANT_ENUM_CAST(Viewport::Scaling3DMode);
 VARIANT_ENUM_CAST(Viewport::DLSSQuality);
+VARIANT_ENUM_CAST(Viewport::GPUDrivenQuality);
 VARIANT_ENUM_CAST(Viewport::DLSSFrameGeneration);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicState);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicSource);

@@ -2665,6 +2665,12 @@
 				Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries and the renderer is Forward+ on Vulkan. See [method Viewport.is_raytracing_supported].
 			</description>
 		</method>
+		<method name="is_gpu_driven_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can cull on the GPU (see [member Viewport.gpu_driven_enabled]): the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], turning the option on does nothing.
+			</description>
+		</method>
 		<method name="is_virtual_geometry_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -5261,6 +5267,15 @@
 				If [code]true[/code], the viewport uses augmented or virtual reality technologies. See [XRInterface].
 			</description>
 		</method>
+		<method name="viewport_set_gpu_driven">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="quality" type="int" enum="RenderingServer.ViewportGPUDrivenQuality" />
+			<description>
+				Equivalent to setting [member Viewport.gpu_driven_enabled] and [member Viewport.gpu_driven_quality].
+			</description>
+		</method>
 		<method name="viewport_set_virtual_geometry">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
@@ -6388,6 +6403,18 @@
 		</constant>
 		<constant name="VIEWPORT_RAYTRACING_QUALITY_MAX" value="5" enum="ViewportRaytracingQuality">
 			Represents the size of the [enum ViewportRaytracingQuality] enum.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM" value="0" enum="ViewportGPUDrivenQuality">
+			Cull against the view frustum only.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION" value="1" enum="ViewportGPUDrivenQuality">
+			Also cull what was hidden behind other geometry in the previous frame's depth.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING" value="2" enum="ViewportGPUDrivenQuality">
+			Also cull instances that would cover less than about three quarters of a pixel.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_MAX" value="3" enum="ViewportGPUDrivenQuality">
+			Represents the size of the [enum ViewportGPUDrivenQuality] enum.
 		</constant>
 		<constant name="VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW" value="0" enum="ViewportOcclusionCullingBuildQuality">
 			Low occlusion culling BVH build quality (as defined by Embree). Results in the lowest CPU usage, but least effective culling.

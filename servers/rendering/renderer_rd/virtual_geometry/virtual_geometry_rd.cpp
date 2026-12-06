@@ -216,7 +216,7 @@ void VirtualGeometryRD::_grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_ne
 	r_buffer = RD::get_singleton()->storage_buffer_create(r_capacity * p_element_size, Span<uint8_t>(), p_indirect ? RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT : 0);
 }
 
-RID VirtualGeometryRD::_build_hzb(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size) {
+RID VirtualGeometryRD::build_depth_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, float r_prev_viewproj[16], uint32_t &r_mips, Size2i &r_size) {
 	static const StringName context = SNAME("virtual_geometry");
 	static const StringName hzb_name = SNAME("hzb");
 
@@ -225,6 +225,13 @@ RID VirtualGeometryRD::_build_hzb(const Ref<RenderSceneBuffersRD> &p_render_buff
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 
 	HZBState &state = hzb_states[rb->get_instance_id()];
+	if (state.built_frame == frame) {
+		// Built already this frame (and state.frame says so, which is why it would not look usable a second time).
+		memcpy(r_prev_viewproj, state.built_prev_viewproj, sizeof(float) * 16);
+		r_mips = state.built_mips;
+		r_size = state.built_size;
+		return state.built_texture;
+	}
 	// Usable when this viewport culled last frame at this size (so its depth buffer is that frame's), and the depth
 	// buffer is a plain one (multisampled depth is only resolved when something else needs it).
 	const bool usable = state.frame + 1 == frame && state.size == size && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && rb->get_view_count() == 1 && size.x > 1 && size.y > 1;
@@ -282,6 +289,14 @@ RID VirtualGeometryRD::_build_hzb(const Ref<RenderSceneBuffersRD> &p_render_buff
 			mips++;
 		}
 		rb->create_texture(context, hzb_name, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, pyramid, 1, mips);
+	}
+
+	state.built_frame = frame;
+	state.built_texture = result;
+	if (result.is_valid()) {
+		memcpy(state.built_prev_viewproj, r_prev_viewproj, sizeof(float) * 16);
+		state.built_mips = r_mips;
+		state.built_size = r_size;
 	}
 
 	// Whatever happens, this frame's depth is what the next one finds.
@@ -520,7 +535,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		ViewGPU &v = gpu_views[vi];
 		memset(&v, 0, sizeof(ViewGPU));
 		if (vi == 0 && p_render_buffers.is_valid() && occlusion_enabled) {
-			hzb_texture = _build_hzb(p_render_buffers, p_view_projection, v.prev_viewproj, hzb_mips, hzb_size);
+			hzb_texture = build_depth_pyramid(p_render_buffers, p_view_projection, v.prev_viewproj, hzb_mips, hzb_size);
 			v.hzb[0] = hzb_texture.is_valid() ? 1.0f : 0.0f;
 			v.hzb[1] = hzb_mips;
 			v.hzb[2] = hzb_size.x;
