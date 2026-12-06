@@ -2766,6 +2766,11 @@
 				Returns [code]true[/code] if NVIDIA Reflex is available: the Vulkan driver offers [code]VK_NV_low_latency2[/code] (NVIDIA GPUs with a recent Linux or Windows driver). No NVIDIA SDK is needed, the engine calls the Vulkan extension directly. When it is [code]false[/code], [method set_low_latency_mode] uses the engine's own vendor-neutral limiter.
 			</description>
 		</method>
+		<method name="is_terrain_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+			</description>
+		</method>
 		<method name="is_virtual_geometry_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -4672,6 +4677,17 @@
 			<param index="1" name="depth_scale" type="float" />
 			<description>
 				Sets the [member ProjectSettings.rendering/environment/subsurface_scattering/subsurface_scattering_scale] and [member ProjectSettings.rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale] to use when rendering materials that have subsurface scattering enabled.
+			</description>
+		</method>
+		<method name="terrain_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.TerrainQuality" />
+			<description>
+			</description>
+		</method>
+		<method name="terrain_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.TerrainQuality" />
+			<description>
 			</description>
 		</method>
 		<method name="texture_2d_create">
@@ -7082,6 +7098,14 @@
 		</constant>
 		<constant name="PARTICLE_LIGHTS_QUALITY_ULTRA" value="4" enum="ParticleLightsQuality">
 			At most 192 lights a frame, from emitters up to 600 m from the camera.
+		</constant>
+		<constant name="TERRAIN_QUALITY_LOW" value="0" enum="TerrainQuality">
+		</constant>
+		<constant name="TERRAIN_QUALITY_MEDIUM" value="1" enum="TerrainQuality">
+		</constant>
+		<constant name="TERRAIN_QUALITY_HIGH" value="2" enum="TerrainQuality">
+		</constant>
+		<constant name="TERRAIN_QUALITY_ULTRA" value="3" enum="TerrainQuality">
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_LOW" value="0" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 128 x 72 with 12 steps, aerial perspective volume of 32 x 32 x 16 with 1 step per slice.
