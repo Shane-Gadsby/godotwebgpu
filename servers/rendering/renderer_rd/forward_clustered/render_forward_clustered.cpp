@@ -701,8 +701,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					} else {
 						RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), 1, 0, actual_base_index);
 					}
-				} else if (virtual_geometry_draw >= 0 && !emulate_point_size) {
-					// Not reachable: the cull pass only accepts elements the first instance path draws.
 				} else {
 				have_prev_fi_push_constant = false;
 				RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
@@ -713,6 +711,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 						WARN_PRINT("Indirect draws are not supported when emulating point size.");
 					}
 					RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
+				} else if (virtual_geometry_draw >= 0) {
+					// The instance index is in the push constant here, so the commands' firstInstance is 0.
+					const RendererRD::VirtualGeometryRD::Draw &vg_draw = p_params->virtual_geometry->draws[virtual_geometry_draw];
+					RD::get_singleton()->draw_list_draw_indexed_indirect_count(draw_list, vg_draw.command_buffer, vg_draw.command_offset, vg_draw.count_buffer, vg_draw.count_offset, vg_draw.max_draw_count, RendererRD::VirtualGeometryRD::COMMAND_STRIDE);
 				} else if (indirect) {
 					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 				} else {
@@ -1932,7 +1934,7 @@ bool RenderForwardClustered::_virtual_geometry_candidate(const GeometryInstanceS
 }
 
 void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render_data, const Size2i &p_internal_size) {
-	if (!virtual_geometry->is_enabled() || !use_first_instance) {
+	if (!virtual_geometry->is_enabled()) {
 		return;
 	}
 	const RenderList &list = render_list[RENDER_LIST_OPAQUE];
@@ -1947,7 +1949,9 @@ void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render
 		ci.surface = surf->surface;
 		ci.transform = surf->owner->transform;
 		ci.list_index = i;
-		ci.base_index = i;
+		// With the first instance path the element's instance data index rides in the draw's firstInstance, otherwise
+		// in the push constant the draw loop sets (and firstInstance stays 0).
+		ci.base_index = use_first_instance ? i : 0;
 		instances.push_back(ci);
 	}
 	if (instances.is_empty()) {
@@ -5600,8 +5604,8 @@ RenderForwardClustered::RenderForwardClustered() {
 	geometry_first_sort = RD::get_singleton()->supports_batch_instance_draws();
 	singleton = this;
 
-	// Virtualised geometry needs indirect draws whose count the GPU wrote, and the instance index carried in firstInstance.
-	if (use_first_instance && RD::get_singleton()->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
+	// Virtualised geometry needs indirect draws whose count the GPU wrote.
+	if (RD::get_singleton()->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
 		virtual_geometry = memnew(RendererRD::VirtualGeometryRD);
 	}
 

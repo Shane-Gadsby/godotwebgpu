@@ -527,6 +527,19 @@ public:
 		return !reinterpret_cast<Mesh::Surface *>(p_surface)->virtual_geometry.is_empty();
 	}
 
+	_FORCE_INLINE_ const Vector<uint8_t> &mesh_surface_get_virtual_geometry_data(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->virtual_geometry;
+	}
+
+	// The renderer's GPU copy of a surface's virtual geometry, owned by the surface (see VirtualGeometryRD).
+	_FORCE_INLINE_ void *&mesh_surface_get_virtual_geometry_gpu(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->virtual_geometry_gpu;
+	}
+
+	_FORCE_INLINE_ RSE::PrimitiveType mesh_surface_get_primitive_type(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->primitive;
+	}
+
 	_FORCE_INLINE_ Vector4 mesh_surface_get_uv_scale(void *p_surface) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->uv_scale;

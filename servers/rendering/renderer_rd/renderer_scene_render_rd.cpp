@@ -2004,7 +2004,7 @@ bool RendererSceneRenderRD::free(RID p_rid) {
 }
 
 void RendererSceneRenderRD::set_virtual_geometry_settings(bool p_enabled, float p_error_threshold) {
-	if (VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton()) {
+	if (RendererRD::VirtualGeometryRD *vg = RendererRD::VirtualGeometryRD::get_singleton()) {
 		vg->set_settings(p_enabled, p_error_threshold);
 	}
 }

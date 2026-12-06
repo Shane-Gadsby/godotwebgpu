@@ -110,25 +110,27 @@ void VirtualGeometryRD::free_surface_data(void *p_data) {
 }
 
 VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) {
-	MeshStorage::Mesh::Surface *surface = static_cast<MeshStorage::Mesh::Surface *>(p_surface);
-	if (surface->virtual_geometry_gpu) {
-		SurfaceGPU *gpu = static_cast<SurfaceGPU *>(surface->virtual_geometry_gpu);
-		return gpu->valid ? gpu : nullptr;
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	void *&gpu_slot = mesh_storage->mesh_surface_get_virtual_geometry_gpu(p_surface);
+	if (gpu_slot) {
+		SurfaceGPU *existing = static_cast<SurfaceGPU *>(gpu_slot);
+		return existing->valid ? existing : nullptr;
 	}
-	if (surface->virtual_geometry.is_empty()) {
+	const Vector<uint8_t> &blob = mesh_storage->mesh_surface_get_virtual_geometry_data(p_surface);
+	if (blob.is_empty()) {
 		return nullptr;
 	}
 
 	// First use: upload. A DAG that does not fit the surface is kept as an invalid marker, so it is not parsed again.
 	SurfaceGPU *gpu = memnew(SurfaceGPU);
-	surface->virtual_geometry_gpu = gpu;
+	gpu_slot = gpu;
 
 	VirtualGeometry::View view;
-	if (!VirtualGeometry::parse(surface->virtual_geometry, view) || !view.is_valid()) {
+	if (!VirtualGeometry::parse(blob, view) || !view.is_valid()) {
 		WARN_PRINT_ONCE("Virtual geometry data on a mesh surface is not valid; it is drawn as an ordinary mesh.");
 		return nullptr;
 	}
-	if (view.header.source_vertex_count != surface->vertex_count || surface->primitive != RSE::PRIMITIVE_TRIANGLES) {
+	if (view.header.source_vertex_count != mesh_storage->mesh_surface_get_vertex_count(p_surface) || mesh_storage->mesh_surface_get_primitive_type(p_surface) != RSE::PRIMITIVE_TRIANGLES) {
 		WARN_PRINT_ONCE("Virtual geometry data does not match its mesh surface (the surface changed after it was built); it is drawn as an ordinary mesh.");
 		return nullptr;
 	}
