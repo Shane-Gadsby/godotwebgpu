@@ -232,7 +232,7 @@ void RaytracingEffects::trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers,
 	RD::get_singleton()->compute_list_end();
 }
 
-void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8) {
+void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8, const Rect2i &p_rect) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 
@@ -257,7 +257,11 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_depth }));
 	RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, p_normal_roughness }));
 
-	const Size2i size = frame_params.size;
+	Rect2i rect = p_rect;
+	if (rect.size.x <= 0 || rect.size.y <= 0) {
+		rect = Rect2i(Vector2i(), frame_params.size);
+	}
+	const Size2i size = rect.size;
 
 	// Temporal accumulation.
 	{
@@ -268,6 +272,8 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		push_constant.depth_tolerance = p_settings.depth_tolerance;
 		push_constant.history_valid = history_valid ? 1 : 0;
 		push_constant.clamp_history = p_settings.clamp_history ? 1 : 0;
+		push_constant.rect_offset[0] = rect.position.x;
+		push_constant.rect_offset[1] = rect.position.y;
 
 		RD::Uniform u_noisy(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, noisy }));
 		RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, history_in }));
@@ -303,6 +309,8 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		push_constant.normal_power = p_settings.normal_power;
 		push_constant.signal_sigma = p_settings.signal_sigma;
 		push_constant.young_history = p_settings.young_history;
+		push_constant.rect_offset[0] = rect.position.x;
+		push_constant.rect_offset[1] = rect.position.y;
 
 		RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, source }));
 		RD::Uniform u_input_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, depth_out }));

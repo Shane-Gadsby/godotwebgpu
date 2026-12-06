@@ -224,6 +224,47 @@ static void _shadow_quality_settings(RSE::ViewportRaytracingQuality p_quality, b
 	}
 }
 
+struct PositionalCandidateSort {
+	template <typename T>
+	_FORCE_INLINE_ bool operator()(const T &p_a, const T &p_b) const {
+		return p_a.score > p_b.score;
+	}
+};
+
+// The pixels a sphere can touch, as a rectangle; the whole screen when the camera is inside it or it reaches behind the camera.
+Rect2i RenderForwardClustered::_raytracing_light_screen_rect(RenderDataRD *p_render_data, const Vector3 &p_position, float p_radius) {
+	const Size2i size = p_render_data->render_buffers->get_internal_size();
+	const Rect2i full(Vector2i(), size);
+
+	const Transform3D inverse_camera = p_render_data->scene_data->cam_transform.affine_inverse();
+	const Vector3 view_position = inverse_camera.xform(p_position);
+	if (view_position.length() <= p_radius * 1.05f || view_position.z + p_radius >= -p_render_data->scene_data->cam_projection.get_z_near()) {
+		return full;
+	}
+
+	Projection correction;
+	correction.set_depth_correction(true);
+	const Projection projection = correction * p_render_data->scene_data->view_projection[0];
+
+	Vector2 lo(1e9f, 1e9f);
+	Vector2 hi(-1e9f, -1e9f);
+	for (int i = 0; i < 8; i++) {
+		const Vector3 corner = view_position + Vector3((i & 1) ? p_radius : -p_radius, (i & 2) ? p_radius : -p_radius, (i & 4) ? p_radius : -p_radius);
+		const Vector4 clip = projection.xform(Vector4(corner.x, corner.y, corner.z, 1.0f));
+		if (clip.w <= 0.0001f) {
+			return full;
+		}
+		const Vector2 ndc(clip.x / clip.w, clip.y / clip.w);
+		lo = lo.min(ndc);
+		hi = hi.max(ndc);
+	}
+
+	const Vector2 pixel_lo = (lo * 0.5f + Vector2(0.5f, 0.5f)) * Vector2(size);
+	const Vector2 pixel_hi = (hi * 0.5f + Vector2(0.5f, 0.5f)) * Vector2(size);
+	Rect2i rect(Vector2i(Math::floor(pixel_lo.x) - 2, Math::floor(pixel_lo.y) - 2), Vector2i(Math::ceil(pixel_hi.x - pixel_lo.x) + 5, Math::ceil(pixel_hi.y - pixel_lo.y) + 5));
+	return rect.intersection(full);
+}
+
 void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
@@ -237,8 +278,49 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 	const RSE::ViewportRaytracingQuality quality = rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS];
 
 	// The texture array the scene shader reads contact shadows from is the destination: a ray traced light fills its layer.
-	ss_effects->sscs_allocate_buffers(rb, rb_data->ss_effects_data.sscs, p_directional_shadows.size());
-	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_shadows(), p_directional_shadows.size());
+	// Omni and spot lights that get a ray traced shadow, nearest and brightest first; the rest keep their shadow maps.
+	struct PositionalCandidate {
+		RID light_instance;
+		RID base;
+		float score = 0.0;
+	};
+	LocalVector<PositionalCandidate> candidates;
+	{
+		const uint32_t max_positional = quality == RSE::VIEWPORT_RAYTRACING_QUALITY_LOW ? 2 : (quality == RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM ? 4 : (quality == RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH ? 8 : 16));
+		const Vector3 camera_position = p_render_data->scene_data->cam_transform.origin;
+		for (uint32_t i = 0; i < p_render_data->lights->size(); i++) {
+			RID light_instance = (*p_render_data->lights)[i];
+			RID base = light_storage->light_instance_get_base_light(light_instance);
+			const RSE::LightType type = light_storage->light_get_type(base);
+			if ((type != RSE::LIGHT_OMNI && type != RSE::LIGHT_SPOT) || !light_storage->light_has_shadow(base)) {
+				continue;
+			}
+			const Vector3 position = light_storage->light_instance_get_base_transform(light_instance).origin;
+			const float range = light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
+			const float distance_squared = position.distance_squared_to(camera_position);
+			PositionalCandidate candidate;
+			candidate.light_instance = light_instance;
+			candidate.base = base;
+			candidate.score = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY) * range * range / (distance_squared + 1.0f);
+			candidates.push_back(candidate);
+		}
+		candidates.sort_custom<PositionalCandidateSort>();
+		if (candidates.size() > max_positional) {
+			candidates.resize(max_positional);
+		}
+	}
+
+	const uint32_t directional_count = p_directional_shadows.size();
+	const uint32_t layer_count = directional_count + candidates.size();
+
+	HashMap<RID, uint32_t> positional_layers;
+	for (uint32_t i = 0; i < candidates.size(); i++) {
+		positional_layers[candidates[i].light_instance] = directional_count + i;
+	}
+	light_storage->set_raytraced_positional_shadow_layers(positional_layers);
+
+	ss_effects->sscs_allocate_buffers(rb, rb_data->ss_effects_data.sscs, layer_count);
+	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_shadows(), layer_count);
 
 	RID depth = rb->get_depth_texture(0);
 	RID normal_roughness = rb_data->get_normal_roughness(0);
@@ -265,6 +347,36 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 
 		RID target = rb->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, i * view_count, 0);
 		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), i, depth, normal_roughness, denoise_settings, target, true);
+	}
+
+	for (uint32_t i = 0; i < candidates.size(); i++) {
+		const PositionalCandidate &candidate = candidates[i];
+		const uint32_t layer = directional_count + i;
+
+		const Vector3 position = light_storage->light_instance_get_base_transform(candidate.light_instance).origin;
+		const float range = light_storage->light_get_param(candidate.base, RSE::LIGHT_PARAM_RANGE);
+
+		RendererRD::RaytracingEffects::ShadowLight light;
+		light.directional = false;
+		light.vector = position;
+		light.size = light_storage->light_get_param(candidate.base, RSE::LIGHT_PARAM_SIZE);
+		light.max_distance = range;
+		light.cull_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(candidate.base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
+		light.rect = _raytracing_light_screen_rect(p_render_data, position, range);
+
+		RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+		_shadow_quality_settings(quality, light.size > 0.0f, light.samples, denoise_settings);
+
+		RID target = rb->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, layer * view_count, 0);
+		// Outside the rectangle nothing is shadowed.
+		RD::get_singleton()->texture_clear(target, Color(1, 1, 1, 1), 0, 1, 0, 1);
+
+		if (light.rect.size.x <= 0 || light.rect.size.y <= 0) {
+			continue;
+		}
+
+		rt.effects->trace_shadow(rb, depth, normal_roughness, light, layer);
+		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_shadows(), layer, depth, normal_roughness, denoise_settings, target, true, light.rect);
 	}
 
 	RD::get_singleton()->draw_command_end_label();

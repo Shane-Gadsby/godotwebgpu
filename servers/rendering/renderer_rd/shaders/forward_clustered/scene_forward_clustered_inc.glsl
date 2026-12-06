@@ -515,6 +515,9 @@ layout(set = 1, binding = 34) uniform texture2D ssil_buffer;
 layout(set = 1, binding = 35) uniform texture2D ssr_buffer;
 layout(set = 1, binding = 36) uniform texture2D ssr_mip_level_buffer;
 layout(set = 1, binding = 37) uniform texture2DArray sscs_buffer;
+
+// Ray traced omni and spot shadows are read from the same texture (the layers after the directional lights').
+#define RT_POSITIONAL_SHADOWS
 #endif // USE_MULTIVIEW
 
 #endif

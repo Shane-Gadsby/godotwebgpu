@@ -133,6 +133,8 @@ private:
 		float depth_tolerance;
 		uint32_t history_valid;
 		uint32_t clamp_history;
+		int32_t rect_offset[2];
+		int32_t pad[2];
 	};
 
 	struct AtrousPushConstant {
@@ -141,7 +143,8 @@ private:
 		float normal_power;
 		float signal_sigma;
 		float young_history;
-		float pad[3];
+		float pad;
+		int32_t rect_offset[2];
 	};
 
 	RtShadowsShaderRD shadows_shader;
@@ -179,7 +182,7 @@ public:
 
 	// Accumulates the noisy texture of p_layer over time and filters it spatially into p_target (a 2D image: R8 when
 	// p_target_is_r8, RGBA16F otherwise).
-	void denoise(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8);
+	void denoise(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8, const Rect2i &p_rect = Rect2i());
 };
 
 } // namespace RendererRD

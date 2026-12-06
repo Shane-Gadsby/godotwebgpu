@@ -27,11 +27,13 @@ layout(push_constant, std430) uniform Params {
 	float depth_tolerance; // Relative depth difference past which a history texel is rejected.
 	uint history_valid; // 0 when the history is stale (first frame, feature just switched on).
 	uint clamp_history; // Clamp the history to the range of the neighbourhood, against ghosting.
+	ivec2 rect_offset; // The dispatch covers a rectangle of the image starting here.
+	ivec2 pad;
 }
 params;
 
 void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + params.rect_offset;
 	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
 		return;
 	}
@@ -129,13 +131,12 @@ layout(push_constant, std430) uniform Params {
 	float signal_sigma; // Signal difference that halves a tap's weight; 0 turns the signal term off.
 	float young_history; // Frames of history under which the filter widens.
 	float pad0;
-	float pad1;
-	float pad2;
+	ivec2 rect_offset;
 }
 params;
 
 void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + params.rect_offset;
 	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
 		return;
 	}

@@ -169,7 +169,8 @@ private:
 		float flicker_pulse_frequency;
 		float flicker_depth;
 		float flicker_phase;
-		float pad[2];
+		uint32_t rt_shadow_index; // Layer of the screen space shadow texture holding this light's ray traced shadow, 0xFFFFFFFF for none.
+		float pad;
 		float atlas_rect[4]; // in omni, used for atlas uv, in spot, used for projector uv
 		float shadow_matrix[16];
 		float shadow_bias;
@@ -244,6 +245,7 @@ private:
 	};
 
 	bool raytraced_directional_shadows = false;
+	HashMap<RID, uint32_t> raytraced_positional_shadow_layers; // Light instance to layer.
 
 	uint32_t max_directional_lights;
 	DirectionalLightData *directional_lights = nullptr;
@@ -539,6 +541,8 @@ public:
 	// Set before update_light_buffers(): every shadowed directional light then takes a layer of the screen space shadow
 	// texture for its ray traced shadow, whether or not it allows contact shadows.
 	void set_raytraced_directional_shadows(bool p_enable) { raytraced_directional_shadows = p_enable; }
+	// The omni and spot lights whose shadows are ray traced, and the layer each one's mask is in.
+	void set_raytraced_positional_shadow_layers(const HashMap<RID, uint32_t> &p_layers) { raytraced_positional_shadow_layers = p_layers; }
 
 	virtual void light_set_allow_contact_shadows(RID p_light, bool p_enable) override;
 	virtual bool light_get_allow_contact_shadows(RID p_light) const override;

@@ -24,7 +24,8 @@ struct LightData { //this structure needs to be as packed as possible
 	float flicker_pulse_frequency; // Hz; 0: steady, or flicker already in color (no rolling shutter).
 	float flicker_depth;
 	float flicker_phase; // Radians.
-	float pad[2];
+	uint rt_shadow_index; // Layer of the screen space shadow texture holding this light's ray traced shadow, 0xFFFFFFFF for none.
+	float pad;
 
 	vec4 atlas_rect; // rect in the shadow atlas
 	mat4 shadow_matrix;
