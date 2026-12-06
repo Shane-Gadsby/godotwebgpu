@@ -33,7 +33,7 @@
 // so material and pipeline batching are untouched); this finds the draws whose instances the GPU can choose among
 // (runs of mesh instances, MultiMeshes), hands the cull their bounds, and gives the passes the commands it wrote.
 
-#include "render_forward_clustered.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 
 #include "servers/rendering/gpu_driven_profile.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"

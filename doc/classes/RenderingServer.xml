@@ -2653,6 +2653,12 @@
 				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2.
 			</description>
 		</method>
+		<method name="is_gpu_driven_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can cull on the GPU (see [member Viewport.gpu_driven_enabled]): the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], turning the option on does nothing.
+			</description>
+		</method>
 		<method name="is_on_render_thread">
 			<return type="bool" />
 			<description>
@@ -2663,12 +2669,6 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries and the renderer is Forward+ on Vulkan. See [method Viewport.is_raytracing_supported].
-			</description>
-		</method>
-		<method name="is_gpu_driven_supported" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] if the renderer in use can cull on the GPU (see [member Viewport.gpu_driven_enabled]): the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], turning the option on does nothing.
 			</description>
 		</method>
 		<method name="is_virtual_geometry_supported" qualifiers="const">
@@ -5010,6 +5010,15 @@
 				Sets the viewport's global transformation matrix.
 			</description>
 		</method>
+		<method name="viewport_set_gpu_driven">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="quality" type="int" enum="RenderingServer.ViewportGPUDrivenQuality" />
+			<description>
+				Equivalent to setting [member Viewport.gpu_driven_enabled] and [member Viewport.gpu_driven_quality].
+			</description>
+		</method>
 		<method name="viewport_set_measure_render_time">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
@@ -5265,15 +5274,6 @@
 			<param index="1" name="use_xr" type="bool" />
 			<description>
 				If [code]true[/code], the viewport uses augmented or virtual reality technologies. See [XRInterface].
-			</description>
-		</method>
-		<method name="viewport_set_gpu_driven">
-			<return type="void" />
-			<param index="0" name="viewport" type="RID" />
-			<param index="1" name="enabled" type="bool" />
-			<param index="2" name="quality" type="int" enum="RenderingServer.ViewportGPUDrivenQuality" />
-			<description>
-				Equivalent to setting [member Viewport.gpu_driven_enabled] and [member Viewport.gpu_driven_quality].
 			</description>
 		</method>
 		<method name="viewport_set_virtual_geometry">

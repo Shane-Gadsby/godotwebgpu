@@ -3331,9 +3331,9 @@
 			The starting value of [member Viewport.gpu_driven_enabled] for new viewports.
 		</member>
 		<member name="rendering/gpu_driven/max_instances_per_draw" type="int" setter="" getter="" default="262144">
-			The most instances one [MultiMesh] can have and still be culled on the GPU. A draw's commands are written into a buffer region as large as its instance count, so a [MultiMesh] over this is drawn in one piece, as it is with [member Viewport.gpu_driven_enabled] off.
+			The most instances one [MultiMesh] can have and still be culled on the GPU. The instances that survive are packed into a copy of the [MultiMesh]'s buffer, one for each view it is drawn in (the camera and every shadow map), so a very large [MultiMesh] costs memory several times over. One with more instances than this is drawn in one piece, as it is with [member Viewport.gpu_driven_enabled] off.
 		</member>
-		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" enum="Viewport.GPUDrivenQuality" default="1">
+		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" default="1">
 			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
 		</member>
 		<member name="rendering/lightmapping/bake_performance/max_transparency_rays" type="int" setter="" getter="" default="8">

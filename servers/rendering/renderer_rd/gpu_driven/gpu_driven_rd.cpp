@@ -33,6 +33,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -101,7 +102,8 @@ void GpuDrivenRD::_stats_readback_done(const PackedByteArray &p_data, int64_t p_
 	}
 	const uint32_t *st = reinterpret_cast<const uint32_t *>(p_data.ptr());
 	static uint32_t printed[CONTEXT_MAX] = {};
-	if (++printed[p_context] % 120 == 0) {
+	static const bool every = OS::get_singleton()->get_environment("GODOT_GPU_DRIVEN_STATS") == "every";
+	if (++printed[p_context] % (every ? 1 : 120) == 0) {
 		static const char *const names[CONTEXT_MAX] = { "camera", "motion", "shadow" };
 		print_line(vformat("GPU driven %s: %d runs, %d elements, %d multimeshes; %d instances tested, %d outside the view, %d occluded, %d too small, %d drawn", names[p_context], (int)p_runs, (int)p_items, (int)p_multimeshes, (int)st[0], (int)st[1], (int)st[2], (int)st[3], (int)st[4]));
 	}
@@ -191,6 +193,9 @@ void GpuDrivenRD::cull(Context p_context, const LocalVector<View> &p_views, cons
 				for (int r = 0; r < 4; r++) {
 					v.viewproj[c * 4 + r] = p_view_projection.columns[c][r];
 				}
+			}
+			if (print_statistics && OS::get_singleton()->get_environment("GODOT_GPU_DRIVEN_STATS") == "every") {
+				print_line(vformat("GPU driven pyramid: frame %d valid %d mips %d size %dx%d", (int)RSG::rasterizer->get_frame_number(), (int)hzb_texture.is_valid(), (int)mips, size.x, size.y));
 			}
 			v.hzb[0] = hzb_texture.is_valid() ? 1.0f : 0.0f;
 			v.hzb[1] = mips;

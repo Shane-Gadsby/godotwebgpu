@@ -184,9 +184,11 @@ func _place_camera(f: int) -> void:
 			camera.position = Vector3(0, 110, side * SPACING * 0.5 * 0.8)
 			camera.rotation_degrees = Vector3(-35, 0, 0)
 		"fly":
+			# Down a street at 72 m/s, a little over the low roofs, weaving a bit (never through a wall).
 			var t := f * 0.02
-			camera.position = Vector3(sin(t * 0.5) * 120.0, 14.0, 80.0 - fmod(f * 1.2, 400.0))
-			camera.rotation_degrees = Vector3(-4, sin(t) * 10.0, 0)
+			var x := (3 - side * 0.5) * SPACING + sin(t * 0.7) * 2.0
+			camera.position = Vector3(x, 8.0 + sin(t * 0.5) * 2.0, side * SPACING * 0.5 - 20.0 - fmod(f * 1.2, side * SPACING - 60.0))
+			camera.rotation_degrees = Vector3(-3, sin(t) * 6.0, 0)
 
 func _process(_d: float) -> void:
 	var now := Time.get_ticks_usec()
