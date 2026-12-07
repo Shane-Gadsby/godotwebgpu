@@ -110,11 +110,26 @@ vec3 apply_camera_tonemapping(vec3 p_color, uint p_packed) {
 	return srgb_to_linear(max(mix(linear_to_srgb(clamp(tonemapped, vec3(0.0), vec3(1.0))), graded, camera_lut_strength(p_packed)), vec3(0.0)));
 }
 
-// A display LUT, on the tonemapped (linear) image. The LUT's domain is SDR: brighter output is clipped to 1.0.
+// A display LUT, on the tonemapped (linear) image. The LUT's domain is SDR: it sees the image clipped to 1.0. With HDR
+// output (params.output_max_value above 1.0) what is above 1.0 is added back on top, so the LUT grades the SDR range
+// and the highlights keep climbing toward the display's peak instead of being capped at SDR white.
 vec3 apply_camera_display_lut(vec3 p_color, uint p_packed) {
 	if ((p_packed & 1u) == 0u || ((p_packed >> 1u) & 7u) != CAMERA_LUT_INPUT_DISPLAY) {
 		return p_color;
 	}
 	vec3 encoded = linear_to_srgb(clamp(p_color, vec3(0.0), vec3(1.0)));
-	return srgb_to_linear(max(mix(encoded, camera_lut_sample(encoded), camera_lut_strength(p_packed)), vec3(0.0)));
+	vec3 graded = srgb_to_linear(max(mix(encoded, camera_lut_sample(encoded), camera_lut_strength(p_packed)), vec3(0.0)));
+	if (params.output_max_value > 1.0) {
+		graded += max(p_color - vec3(1.0), vec3(0.0));
+	}
+	return graded;
+}
+
+// The part of an sRGB-encoded color above 1.0, in linear light: what a color correction LUT (its domain is the encoded
+// range 0 to 1) cannot see when the output is HDR. Zero for SDR output, which clamps at 1.0 as it always has.
+vec3 hdr_encoded_excess_linear(vec3 p_encoded) {
+	if (params.output_max_value > 1.0) {
+		return srgb_to_linear(max(p_encoded, vec3(1.0))) - vec3(1.0);
+	}
+	return vec3(0.0);
 }

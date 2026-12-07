@@ -346,7 +346,7 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	} else if (params.tonemapper == TONEMAPPER_ACES) {
 		return tonemap_aces(color);
 	} else if (params.tonemapper == TONEMAPPER_CUSTOM) {
-		return tonemap_custom_curve(color, environment_effects.tonemap_custom[0], environment_effects.tonemap_custom[1], environment_effects.tonemap_custom[2]);
+		return tonemap_custom_curve(color, environment_effects.tonemap_custom[0], environment_effects.tonemap_custom[1], environment_effects.tonemap_custom[2], params.output_max_value);
 	} else { // TONEMAPPER_AGX
 		return tonemap_agx(color);
 	}
@@ -1094,8 +1094,9 @@ void main() {
 		color.rgb = mix(vec3(dot(vec3(1.0), color.rgb) * (1.0 / 3.0)), color.rgb, params.bcs.z);
 
 		if (bool(params.flags & FLAG_USE_COLOR_CORRECTION)) {
+			vec3 color_correction_excess = hdr_encoded_excess_linear(color.rgb);
 			color.rgb = clamp(color.rgb, vec3(0.0), vec3(1.0));
-			color.rgb = apply_color_correction(color.rgb);
+			color.rgb = apply_color_correction(color.rgb) + color_correction_excess;
 			// When using color correction and  FLAG_CONVERT_TO_SRGB is false, there
 			// is no need to convert back to linear because the color correction
 			// texture sampling does this for us.
