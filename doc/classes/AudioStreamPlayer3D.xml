@@ -132,6 +132,9 @@
 		<member name="use_hrtf" type="bool" setter="set_use_hrtf" getter="is_using_hrtf" default="true">
 			If [code]true[/code], this node is panned with HRTF filters while [member AudioServer.hrtf_enabled] is on and the output is stereo. Set it to [code]false[/code] for sounds that should keep the plain stereo pan, such as ambience that is not meant to have a place in the world. Does nothing while HRTF is off.
 		</member>
+		<member name="use_reverb" type="bool" setter="set_use_reverb" getter="is_using_reverb" default="true">
+			If [code]true[/code], this node sends its sound to the path-traced reverb when [member AudioServer.reverb_enabled] is on. The send is the sound at its own [member volume_db] with no distance attenuation (a diffuse field is the same everywhere in a room), fading out towards [member max_distance]. Set it to [code]false[/code] for a sound that has no place in the room, such as a narrator or the interface.
+		</member>
 		<member name="use_occlusion" type="bool" setter="set_use_occlusion" getter="is_using_occlusion" default="true">
 			If [code]true[/code], this node takes part in dynamic occlusion when [member AudioServer.occlusion_enabled] is on. Set it to [code]false[/code] for a sound that should always be heard whole, such as the player's own footsteps or a narrator, or to save the rays.
 		</member>

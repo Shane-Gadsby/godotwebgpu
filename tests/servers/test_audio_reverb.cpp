@@ -1,0 +1,633 @@
+/**************************************************************************/
+/*  test_audio_reverb.cpp                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "tests/test_macros.h"
+
+TEST_FORCE_LINK(test_audio_reverb)
+
+#include "core/os/os.h"
+#include "servers/audio/audio_reverb.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+namespace TestAudioReverb {
+
+static constexpr int RATE = 48000;
+static constexpr int BLOCK = AudioReverb::BLOCK_FRAMES;
+
+static void fill_noise(float *r_samples, int p_count, uint32_t p_seed, float p_scale) {
+	uint32_t state = p_seed;
+	for (int i = 0; i < p_count; i++) {
+		state = state * 1664525u + 1013904223u;
+		r_samples[i] = ((int32_t)(state >> 8) - (1 << 23)) / (float)(1 << 23) * p_scale;
+	}
+}
+
+// A decaying noise impulse response, a different one for each seed.
+static Ref<AudioReverbImpulse> make_impulse(int p_frames, uint32_t p_seed, float p_decay_seconds) {
+	LocalVector<float> left;
+	LocalVector<float> right;
+	left.resize(p_frames);
+	right.resize(p_frames);
+	fill_noise(left.ptr(), p_frames, p_seed, 1.0f);
+	fill_noise(right.ptr(), p_frames, p_seed + 1000, 1.0f);
+	for (int i = 0; i < p_frames; i++) {
+		const float envelope = 0.3f * Math::exp(-6.9f * i / (p_decay_seconds * RATE));
+		left[i] *= envelope;
+		right[i] *= envelope;
+	}
+	Ref<AudioReverbImpulse> impulse;
+	impulse.instantiate();
+	impulse->set_samples(RATE, left.ptr(), right.ptr(), p_frames);
+	return impulse;
+}
+
+// A closed box with the listener in it, as a scene for the estimate: every wall absorbs `absorption`.
+struct BoxScene {
+	Vector3 min;
+	Vector3 max;
+	float absorption[2];
+
+	bool cast(const Vector3 &p_from, const Vector3 &p_direction, float p_max_distance, AudioReverb::Hit &r_hit) const {
+		float best = Math::INF;
+		Vector3 normal;
+		for (int axis = 0; axis < 3; axis++) {
+			if (Math::abs(p_direction[axis]) < 1e-9f) {
+				continue;
+			}
+			const float target = p_direction[axis] > 0 ? max[axis] : min[axis];
+			const float t = (target - p_from[axis]) / p_direction[axis];
+			if (t > 0 && t < best) {
+				best = t;
+				normal = Vector3();
+				normal[axis] = p_direction[axis] > 0 ? -1.0f : 1.0f;
+			}
+		}
+		if (best > p_max_distance) {
+			return false;
+		}
+		r_hit.position = p_from + p_direction * best;
+		r_hit.normal = normal;
+		r_hit.absorption[0] = absorption[0];
+		r_hit.absorption[1] = absorption[1];
+		return true;
+	}
+	bool visible(const Vector3 &p_from, const Vector3 &p_to) const { return true; }
+};
+
+// The same with an opening: nothing is hit on the +x side beyond |y - 1.5| < 1 and |z| < 1 (a big doorway).
+struct OpenBoxScene : BoxScene {
+	bool cast(const Vector3 &p_from, const Vector3 &p_direction, float p_max_distance, AudioReverb::Hit &r_hit) const {
+		if (!BoxScene::cast(p_from, p_direction, p_max_distance, r_hit)) {
+			return false;
+		}
+		if (r_hit.normal.x < -0.5f && Math::abs(r_hit.position.y - 1.5f) < 1.0f && Math::abs(r_hit.position.z) < 1.0f) {
+			return false;
+		}
+		return true;
+	}
+};
+
+// Open ground: a floor at y = 0 and nothing else.
+struct FloorScene {
+	bool cast(const Vector3 &p_from, const Vector3 &p_direction, float p_max_distance, AudioReverb::Hit &r_hit) const {
+		if (p_direction.y >= -1e-6f) {
+			return false;
+		}
+		const float t = -p_from.y / p_direction.y;
+		if (t <= 0 || t > p_max_distance) {
+			return false;
+		}
+		r_hit.position = p_from + p_direction * t;
+		r_hit.normal = Vector3(0, 1, 0);
+		r_hit.absorption[0] = 0.2f;
+		r_hit.absorption[1] = 0.2f;
+		return true;
+	}
+	bool visible(const Vector3 &p_from, const Vector3 &p_to) const { return true; }
+};
+
+template <class Scene>
+static AudioReverb::Accumulator estimate(Scene &p_scene, const Vector3 &p_listener, const AudioReverb::QualitySettings &p_quality) {
+	AudioReverb::PathSettings settings;
+	settings.listener = p_listener;
+	settings.bounces = p_quality.bounces;
+	settings.max_seconds = p_quality.max_seconds;
+	settings.late_from = p_quality.bounces / 2;
+	AudioReverb::Accumulator acc;
+	acc.init(p_quality.max_seconds);
+	for (int i = 0; i < p_quality.paths; i++) {
+		AudioReverb::trace_path(p_scene, settings, i, p_quality.paths, acc);
+	}
+	return acc;
+}
+
+static double band_energy(const AudioReverb::Accumulator &p_acc, int p_band) {
+	// The estimate's own totals: what the synthesis would put in the impulse response.
+	AudioReverb::Impulse impulse;
+	AudioReverb::synthesize(p_acc, RATE, 3.5f, 0, impulse);
+	(void)impulse;
+	double sum = 0.0;
+	for (int i = 0; i < p_acc.bin_count; i++) {
+		sum += p_acc.energy[p_band][i];
+	}
+	return sum;
+}
+
+// Direct convolution of one channel, for reference.
+static void direct_convolve(const float *p_input, int p_input_frames, const float *p_ir, int p_ir_frames, float *r_output) {
+	for (int n = 0; n < p_input_frames; n++) {
+		double sum = 0.0;
+		const int limit = MIN(n + 1, p_ir_frames);
+		for (int k = 0; k < limit; k++) {
+			sum += (double)p_ir[k] * p_input[n - k];
+		}
+		r_output[n] = (float)sum;
+	}
+}
+
+TEST_SUITE("[AudioReverb]") {
+	TEST_CASE("[AudioReverb] The partitioned convolution is the convolution") {
+		constexpr int BLOCKS = 40;
+		constexpr int IR_FRAMES = 3000;
+		Ref<AudioReverbImpulse> impulse = make_impulse(IR_FRAMES, 5, 0.04f);
+		AudioReverbConvolver convolver;
+		convolver.set_impulse(impulse, RATE);
+
+		LocalVector<float> input;
+		input.resize(BLOCKS * BLOCK);
+		fill_noise(input.ptr(), BLOCKS * BLOCK, 9, 0.5f);
+		LocalVector<AudioFrame> out;
+		out.resize(BLOCKS * BLOCK);
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			out[i] = AudioFrame(0, 0);
+		}
+		for (int b = 0; b < BLOCKS; b++) {
+			convolver.process(input.ptr() + b * BLOCK, out.ptr() + b * BLOCK, BLOCK, 1.0f);
+		}
+		LocalVector<float> reference_l;
+		LocalVector<float> reference_r;
+		reference_l.resize(BLOCKS * BLOCK);
+		reference_r.resize(BLOCKS * BLOCK);
+		direct_convolve(input.ptr(), BLOCKS * BLOCK, impulse->get_channel(0), IR_FRAMES, reference_l.ptr());
+		direct_convolve(input.ptr(), BLOCKS * BLOCK, impulse->get_channel(1), IR_FRAMES, reference_r.ptr());
+		// The first engine fades in over half a second, which is 24000 frames: once it has, the output is the convolution.
+		const int settled = BLOCK * (BLOCKS - 1);
+		(void)settled;
+		float worst = 0.0f;
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			const float g = MIN(1.0f, (float)i / (AudioReverb::CROSSFADE_SECONDS * RATE));
+			worst = MAX(worst, MAX(Math::abs(out[i].left - reference_l[i] * g), Math::abs(out[i].right - reference_r[i] * g)));
+		}
+		CHECK(worst < 2e-4f);
+		// A control that fails: the other impulse response.
+		Ref<AudioReverbImpulse> other = make_impulse(IR_FRAMES, 6, 0.04f);
+		LocalVector<float> wrong;
+		wrong.resize(BLOCKS * BLOCK);
+		direct_convolve(input.ptr(), BLOCKS * BLOCK, other->get_channel(0), IR_FRAMES, wrong.ptr());
+		float control = 0.0f;
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			const float g = MIN(1.0f, (float)i / (AudioReverb::CROSSFADE_SECONDS * RATE));
+			control = MAX(control, Math::abs(out[i].left - wrong[i] * g));
+		}
+		CHECK(control > 0.1f);
+	}
+
+	TEST_CASE("[AudioReverb] A new impulse response fades in as the old fades out, and one that arrives in a fade waits") {
+		constexpr int BLOCKS = 150;
+		constexpr int IR_FRAMES = 6000;
+		Ref<AudioReverbImpulse> a = make_impulse(IR_FRAMES, 21, 0.06f);
+		Ref<AudioReverbImpulse> b = make_impulse(IR_FRAMES, 22, 0.06f);
+		Ref<AudioReverbImpulse> c = make_impulse(IR_FRAMES, 23, 0.06f);
+		const int switch_block = 70;
+		LocalVector<float> input;
+		input.resize(BLOCKS * BLOCK);
+		fill_noise(input.ptr(), BLOCKS * BLOCK, 31, 0.5f);
+		AudioReverbConvolver convolver;
+		LocalVector<AudioFrame> out;
+		out.resize(BLOCKS * BLOCK);
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			out[i] = AudioFrame(0, 0);
+		}
+		convolver.set_impulse(a, RATE);
+		for (int blk = 0; blk < BLOCKS; blk++) {
+			if (blk == switch_block) {
+				convolver.set_impulse(b, RATE);
+			}
+			if (blk == switch_block + 10) {
+				convolver.set_impulse(c, RATE); // During the fade: waits, and replaces nothing, as it is the newest.
+			}
+			convolver.process(input.ptr() + blk * BLOCK, out.ptr() + blk * BLOCK, BLOCK, 1.0f);
+		}
+		// Reference: a for all of it (fading in from 0), b from the switch with its history empty, fading in over 0.5 s
+		// while a fades out; then c from the block after the fade ends.
+		const int fade = (int)Math::round(AudioReverb::CROSSFADE_SECONDS * RATE);
+		const int fade_blocks = (fade + BLOCK - 1) / BLOCK;
+		const int c_block = switch_block + fade_blocks;
+		auto conv = [&](const Ref<AudioReverbImpulse> &p_ir, int p_from_frame, int p_ch, LocalVector<float> &r_out) {
+			r_out.resize(BLOCKS * BLOCK);
+			for (int i = 0; i < BLOCKS * BLOCK; i++) {
+				r_out[i] = 0;
+			}
+			const int frames = BLOCKS * BLOCK - p_from_frame;
+			direct_convolve(input.ptr() + p_from_frame, frames, p_ir->get_channel(p_ch), IR_FRAMES, r_out.ptr() + p_from_frame);
+		};
+		LocalVector<float> ra, rb, rc;
+		conv(a, 0, 0, ra);
+		conv(b, switch_block * BLOCK, 0, rb);
+		conv(c, c_block * BLOCK, 0, rc);
+		float worst = 0.0f;
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			const int blk = i / BLOCK;
+			float expected;
+			if (blk < switch_block) {
+				expected = ra[i] * MIN(1.0f, (float)i / fade);
+			} else if (blk < c_block) {
+				const float g = MIN(1.0f, (float)(i - switch_block * BLOCK) / fade);
+				expected = rb[i] * g + ra[i] * (1.0f - g);
+			} else {
+				// From c's block: b has settled (b's fade ended at c_block), c fades in while b fades out.
+				const float g = MIN(1.0f, (float)(i - c_block * BLOCK) / fade);
+				expected = rc[i] * g + rb[i] * (1.0f - g);
+			}
+			worst = MAX(worst, Math::abs(out[i].left - expected));
+		}
+		CHECK(worst < 3e-4f);
+	}
+
+	TEST_CASE("[AudioReverb] A silent input costs nothing once the impulse response has rung out") {
+		Ref<AudioReverbImpulse> impulse = make_impulse(2000, 3, 0.03f);
+		AudioReverbConvolver convolver;
+		convolver.set_impulse(impulse, RATE);
+		LocalVector<float> input;
+		input.resize(BLOCK);
+		fill_noise(input.ptr(), BLOCK, 4, 0.5f);
+		LocalVector<float> silence;
+		silence.resize(BLOCK);
+		for (int i = 0; i < BLOCK; i++) {
+			silence[i] = 0.0f;
+		}
+		AudioFrame out[BLOCK];
+		for (int i = 0; i < BLOCK; i++) {
+			out[i] = AudioFrame(0, 0);
+		}
+		convolver.process(input.ptr(), out, BLOCK, 1.0f);
+		// After as many silent blocks as the impulse response is long, the output is exactly zero.
+		for (int b = 0; b < 12; b++) {
+			for (int i = 0; i < BLOCK; i++) {
+				out[i] = AudioFrame(0, 0);
+			}
+			convolver.process(silence.ptr(), out, BLOCK, 1.0f);
+		}
+		float peak = 0.0f;
+		for (int i = 0; i < BLOCK; i++) {
+			peak = MAX(peak, MAX(Math::abs(out[i].left), Math::abs(out[i].right)));
+		}
+		CHECK(peak == 0.0f);
+	}
+
+	TEST_CASE("[AudioReverb] A send settles to its gain over a quarter of a block") {
+		AudioReverbSend send;
+		AudioFrame buffer[BLOCK];
+		float mix[BLOCK];
+		for (int i = 0; i < BLOCK; i++) {
+			buffer[i] = AudioFrame(1.0f, 0.0f);
+			mix[i] = 0.0f;
+		}
+		send.process(buffer, BLOCK, 0.8f, mix);
+		CHECK(mix[0] == doctest::Approx(0.4f)); // The first call starts at its target; 0.5 (L + R).
+		CHECK(mix[BLOCK - 1] == doctest::Approx(0.4f));
+		for (int i = 0; i < BLOCK; i++) {
+			mix[i] = 0.0f;
+		}
+		send.process(buffer, BLOCK, 0.0f, mix);
+		CHECK(mix[0] == doctest::Approx(0.4f));
+		// A time constant is 128 frames: after 3 of them 5% is left.
+		CHECK(mix[3 * 128] == doctest::Approx(0.4f * Math::exp(-3.0f)).epsilon(0.02f));
+		CHECK(send.is_active());
+	}
+
+	TEST_CASE("[AudioReverb] A closed room gives the level and the decay Eyring's formula does") {
+		BoxScene room;
+		room.min = Vector3(-3, 0, -2.5f);
+		room.max = Vector3(3, 3, 2.5f);
+		room.absorption[0] = 0.2f;
+		room.absorption[1] = 0.2f;
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_HIGH);
+		quality.paths = 600;
+		const Vector3 listener(0.4f, 1.5f, -0.3f);
+		AudioReverb::Accumulator acc = estimate(room, listener, quality);
+
+		const double surface = 2.0 * (6.0 * 5.0 + 6.0 * 3.0 + 5.0 * 3.0);
+		const double volume = 6.0 * 5.0 * 3.0;
+		const double eyring_decay = AudioReverb::SPEED_OF_SOUND * surface * -std::log(1.0 - 0.2) / (4.0 * volume);
+		const AudioReverb::Tail tail = AudioReverb::get_tail(acc);
+		// The decay of the low band (the air takes a little off it).
+		CHECK(tail.decay_rate[0] == doctest::Approx((float)eyring_decay).epsilon(0.15));
+
+		// The energy that comes back, relative to the direct sound of the same source 1 m away: 16 pi / (S -ln(1 - a)).
+		const double expected = 16.0 * Math::PI / (surface * -std::log(1.0 - 0.2));
+		// The estimate's own sum plus its tail, as the synthesis uses it.
+		AudioReverb::Impulse impulse;
+		AudioReverb::synthesize(acc, RATE, 3.5f, 0, impulse);
+		double energy = 0.0;
+		for (uint32_t i = 0; i < impulse.left.size(); i++) {
+			energy += (double)impulse.left[i] * impulse.left[i] + (double)impulse.right[i] * impulse.right[i];
+		}
+		energy *= 0.5; // Per ear.
+		print_line(vformat("closed room: decay %f (Eyring %f), energy %f (expected %f), length %f s", tail.decay_rate[0], (float)eyring_decay, (float)energy, (float)expected, impulse.length_seconds));
+		CHECK(energy == doctest::Approx((float)expected).epsilon(0.3));
+		CHECK(impulse.length_seconds > 0.2f);
+		CHECK(impulse.length_seconds < 1.5f);
+		(void)band_energy;
+	}
+
+	TEST_CASE("[AudioReverb] A room with an opening decays faster than the same room closed") {
+		BoxScene closed;
+		closed.min = Vector3(-3, 0, -2.5f);
+		closed.max = Vector3(3, 3, 2.5f);
+		closed.absorption[0] = 0.1f;
+		closed.absorption[1] = 0.1f;
+		OpenBoxScene open;
+		open.min = closed.min;
+		open.max = closed.max;
+		open.absorption[0] = 0.1f;
+		open.absorption[1] = 0.1f;
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
+		quality.paths = 600;
+		const Vector3 listener(0.0f, 1.5f, 0.0f);
+		const AudioReverb::Tail tail_closed = AudioReverb::get_tail(estimate(closed, listener, quality));
+		const AudioReverb::Tail tail_open = AudioReverb::get_tail(estimate(open, listener, quality));
+		print_line(vformat("decay closed %f open %f", tail_closed.decay_rate[0], tail_open.decay_rate[0]));
+		CHECK(tail_open.decay_rate[0] > tail_closed.decay_rate[0] * 1.15f);
+	}
+
+	TEST_CASE("[AudioReverb] The high band decays faster when its absorption is higher, and the air takes some too") {
+		BoxScene room;
+		room.min = Vector3(-4, 0, -4);
+		room.max = Vector3(4, 4, 4);
+		room.absorption[0] = 0.1f;
+		room.absorption[1] = 0.4f;
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
+		quality.paths = 400;
+		const AudioReverb::Tail tail = AudioReverb::get_tail(estimate(room, Vector3(0, 1.5f, 0), quality));
+		CHECK(tail.decay_rate[1] > tail.decay_rate[0] * 2.5f);
+	}
+
+	TEST_CASE("[AudioReverb] Open ground gives a short faint ground reflection and no tail") {
+		FloorScene floor;
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
+		quality.paths = 400;
+		AudioReverb::Accumulator acc = estimate(floor, Vector3(0, 1.7f, 0), quality);
+		AudioReverb::Impulse impulse;
+		AudioReverb::synthesize(acc, RATE, 2.0f, 0, impulse);
+		double energy = 0.0;
+		for (uint32_t i = 0; i < impulse.left.size(); i++) {
+			energy += (double)impulse.left[i] * impulse.left[i];
+		}
+		// 0.5 (1 - a) / h^2 for a plane at height h, a little under a tenth of what a small room gives.
+		CHECK(energy == doctest::Approx(0.5 * 0.8 / (1.7 * 1.7)).epsilon(0.25));
+		CHECK(impulse.length_seconds < 0.15f);
+	}
+
+	TEST_CASE("[AudioReverb] The estimate is the same every time, and a similar one is recognised") {
+		BoxScene room;
+		room.min = Vector3(-3, 0, -2.5f);
+		room.max = Vector3(3, 3, 2.5f);
+		room.absorption[0] = 0.2f;
+		room.absorption[1] = 0.3f;
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
+		const AudioReverb::Accumulator a = estimate(room, Vector3(0, 1.5f, 0), quality);
+		const AudioReverb::Accumulator b = estimate(room, Vector3(0, 1.5f, 0), quality);
+		AudioReverb::Impulse ia, ib;
+		AudioReverb::synthesize(a, RATE, quality.max_seconds, 0, ia);
+		AudioReverb::synthesize(b, RATE, quality.max_seconds, 0, ib);
+		REQUIRE(ia.left.size() == ib.left.size());
+		bool same = true;
+		for (uint32_t i = 0; i < ia.left.size(); i++) {
+			same = same && ia.left[i] == ib.left[i] && ia.right[i] == ib.right[i];
+		}
+		CHECK(same);
+		CHECK(ia.summary.is_similar_to(ib.summary));
+		// The ears are not the same noise.
+		bool differ = false;
+		for (uint32_t i = 0; i < 2000 && i < ia.left.size(); i++) {
+			differ = differ || ia.left[i] != ia.right[i];
+		}
+		CHECK(differ);
+		// A room that is twice as big is not similar.
+		BoxScene big = room;
+		big.min = Vector3(-6, 0, -5);
+		big.max = Vector3(6, 6, 5);
+		const AudioReverb::Accumulator c = estimate(big, Vector3(0, 1.5f, 0), quality);
+		AudioReverb::Impulse ic;
+		AudioReverb::synthesize(c, RATE, quality.max_seconds, 0, ic);
+		CHECK(!ia.summary.is_similar_to(ic.summary));
+		CHECK(ic.length_seconds > ia.length_seconds);
+	}
+
+	TEST_CASE("[AudioReverb] The impulse response in steps is the one made at once") {
+		BoxScene room;
+		room.min = Vector3(-3, 0, -2.5f);
+		room.max = Vector3(3, 3, 2.5f);
+		room.absorption[0] = 0.2f;
+		room.absorption[1] = 0.3f;
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_LOW);
+		const AudioReverb::Accumulator acc = estimate(room, Vector3(0, 1.5f, 0), quality);
+		AudioReverb::Impulse whole, stepped;
+		AudioReverb::synthesize(acc, RATE, quality.max_seconds, 0, whole);
+		AudioReverb::Synthesizer synthesizer;
+		synthesizer.begin(acc, RATE, quality.max_seconds, 0, stepped);
+		int steps = 0;
+		while (!synthesizer.step(5000)) {
+			steps++;
+		}
+		CHECK(steps > 2);
+		REQUIRE(whole.left.size() == stepped.left.size());
+		bool same = true;
+		for (uint32_t i = 0; i < whole.left.size(); i++) {
+			same = same && whole.left[i] == stepped.left[i] && whole.right[i] == stepped.right[i];
+		}
+		CHECK(same);
+		// And the spectra in steps are the ones taken at once, on a convolution.
+		Ref<AudioReverbImpulse> p1, p2;
+		p1.instantiate();
+		p2.instantiate();
+		p1->set_samples(RATE, whole.left.ptr(), whole.right.ptr(), (int)whole.left.size());
+		p2->set_samples(RATE, whole.left.ptr(), whole.right.ptr(), (int)whole.left.size());
+		p1->prepare();
+		while (!p2->prepare_step(7)) {
+		}
+		CHECK(p1->get_partition_count() == p2->get_partition_count());
+		bool spectra_same = true;
+		for (int i = 0; i < p1->get_partition_count() * AudioReverb::SPECTRUM_SIZE; i++) {
+			spectra_same = spectra_same && p1->get_spectrum_re(1)[i] == p2->get_spectrum_re(1)[i] && p1->get_spectrum_im(0)[i] == p2->get_spectrum_im(0)[i];
+		}
+		CHECK(spectra_same);
+	}
+
+	TEST_CASE("[AudioReverb] Cost" * doctest::skip()) {
+		BoxScene room;
+		// A hall, so that the impulse responses are as long as they get.
+		room.min = Vector3(-11, 0, -20);
+		room.max = Vector3(11, 12, 20);
+		room.absorption[0] = 0.06f;
+		room.absorption[1] = 0.1f;
+		for (int q = 0; q < AuSE::REVERB_QUALITY_MAX; q++) {
+			const AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings((AuSE::ReverbQuality)q);
+			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+			const AudioReverb::Accumulator acc = estimate(room, Vector3(0, 1.5f, 0), quality);
+			const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+			AudioReverb::Impulse impulse;
+			AudioReverb::synthesize(acc, RATE, quality.max_seconds, 0, impulse);
+			const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+			Ref<AudioReverbImpulse> ir;
+			ir.instantiate();
+			ir->set_samples(RATE, impulse.left.ptr(), impulse.right.ptr(), (int)impulse.left.size());
+			ir->prepare();
+			const uint64_t t3 = OS::get_singleton()->get_ticks_usec();
+			AudioReverbConvolver convolver;
+			convolver.set_impulse(ir, RATE);
+			LocalVector<float> input;
+			input.resize(BLOCK);
+			fill_noise(input.ptr(), BLOCK, 1, 0.5f);
+			AudioFrame out[BLOCK];
+			for (int i = 0; i < BLOCK; i++) {
+				out[i] = AudioFrame(0, 0);
+			}
+			for (int b = 0; b < 8; b++) {
+				convolver.process(input.ptr(), out, BLOCK, 1.0f);
+			}
+			const uint64_t t4 = OS::get_singleton()->get_ticks_usec();
+			constexpr int BLOCKS = 200;
+			for (int b = 0; b < BLOCKS; b++) {
+				convolver.process(input.ptr(), out, BLOCK, 1.0f);
+			}
+			const uint64_t t5 = OS::get_singleton()->get_ticks_usec();
+			print_line(vformat("quality %d: %d rays %d us, synthesis %d us (%f s of impulse response), spectra %d us, convolution %f us a block (%f%% of a core)", q, acc.rays, (int)(t1 - t0), (int)(t2 - t1), impulse.length_seconds, (int)(t3 - t2), (float)(t5 - t4) / BLOCKS, 100.0f * (float)(t5 - t4) / BLOCKS / (1e6f * BLOCK / RATE)));
+		}
+	}
+
+	TEST_CASE("[AudioReverb] The reference run for the web driver") {
+		// What webgpu_tests/web_audio/reverb_tests.js replays through ConvolverNode and GainNode: noise through a send
+		// whose gain changes, the convolver with an impulse response, a second one that crossfades in at a block, and the
+		// level. Stereo noise in so that the mono mix is exercised.
+		constexpr int BLOCKS = 130;
+		constexpr int IR_A = 24000;
+		constexpr int IR_B = 36000;
+		constexpr int SWITCH_BLOCK = 60;
+		Ref<AudioReverbImpulse> a = make_impulse(IR_A, 41, 0.4f);
+		Ref<AudioReverbImpulse> b = make_impulse(IR_B, 42, 0.7f);
+		LocalVector<AudioFrame> input;
+		input.resize(BLOCKS * BLOCK);
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			float pair[2];
+			fill_noise(pair, 2, 77u + i, 0.5f);
+			// Content that comes and goes, so the tails ring out: sound for 40 blocks, then 20 of silence, and again.
+			const int blk = i / BLOCK;
+			const bool sounding = (blk % 60) < 40;
+			input[i] = sounding ? AudioFrame(pair[0], pair[1]) : AudioFrame(0, 0);
+		}
+		LocalVector<float> send_gain;
+		send_gain.resize(BLOCKS);
+		for (int blk = 0; blk < BLOCKS; blk++) {
+			send_gain[blk] = blk < 30 ? 1.0f : (blk < 50 ? 0.4f : (blk < 90 ? 0.9f : 0.2f));
+		}
+		const float level = 0.7f;
+
+		AudioReverbSend send;
+		AudioReverbConvolver convolver;
+		convolver.set_impulse(a, RATE);
+		LocalVector<AudioFrame> out;
+		out.resize(BLOCKS * BLOCK);
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			out[i] = AudioFrame(0, 0);
+		}
+		float mix[BLOCK];
+		for (int blk = 0; blk < BLOCKS; blk++) {
+			if (blk == SWITCH_BLOCK) {
+				convolver.set_impulse(b, RATE);
+			}
+			for (int i = 0; i < BLOCK; i++) {
+				mix[i] = 0.0f;
+			}
+			send.process(input.ptr() + blk * BLOCK, BLOCK, send_gain[blk], mix);
+			convolver.process(mix, out.ptr() + blk * BLOCK, BLOCK, level);
+		}
+
+		const String path = OS::get_singleton()->get_environment("GODOT_REVERB_REFERENCE");
+		if (!path.is_empty()) {
+			const String write = OS::get_singleton()->get_environment("GODOT_REVERB_REFERENCE_WRITE");
+			const uint32_t total = BLOCKS * BLOCK;
+			if (write == "1") {
+				FILE *f = fopen(path.utf8().get_data(), "wb");
+				REQUIRE(f != nullptr);
+				const int32_t header[6] = { RATE, BLOCKS, BLOCK, IR_A, IR_B, SWITCH_BLOCK };
+				fwrite(header, sizeof(int32_t), 6, f);
+				fwrite(&level, sizeof(float), 1, f);
+				fwrite(send_gain.ptr(), sizeof(float), BLOCKS, f);
+				fwrite(a->get_channel(0), sizeof(float), IR_A, f);
+				fwrite(a->get_channel(1), sizeof(float), IR_A, f);
+				fwrite(b->get_channel(0), sizeof(float), IR_B, f);
+				fwrite(b->get_channel(1), sizeof(float), IR_B, f);
+				fwrite(input.ptr(), sizeof(AudioFrame), total, f);
+				fwrite(out.ptr(), sizeof(AudioFrame), total, f);
+				fclose(f);
+			} else {
+				FILE *f = fopen(path.utf8().get_data(), "rb");
+				REQUIRE(f != nullptr);
+				int32_t header[6];
+				REQUIRE(fread(header, sizeof(int32_t), 6, f) == 6);
+				REQUIRE(header[1] == BLOCKS);
+				fseek(f, sizeof(int32_t) * 6 + sizeof(float) * (1 + BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total, SEEK_SET);
+				LocalVector<AudioFrame> stored;
+				stored.resize(total);
+				REQUIRE(fread(stored.ptr(), sizeof(AudioFrame), total, f) == (size_t)total);
+				float worst = 0;
+				for (uint32_t i = 0; i < total; i++) {
+					worst = MAX(worst, MAX(Math::abs(out[i].left - stored[i].left), Math::abs(out[i].right - stored[i].right)));
+				}
+				// The stored run came from another build: the same to float rounding.
+				CHECK(worst < 1e-4f);
+				fclose(f);
+			}
+		}
+		// And the run does something: the tail rings after the sound stops, and ends with the impulse response.
+		float tail_power = 0;
+		for (int i = 42 * BLOCK; i < 46 * BLOCK; i++) {
+			tail_power += out[i].left * out[i].left;
+		}
+		CHECK(tail_power > 1e-3f);
+	}
+}
+
+} // namespace TestAudioReverb

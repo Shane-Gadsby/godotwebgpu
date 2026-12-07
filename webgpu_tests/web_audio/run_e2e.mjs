@@ -129,6 +129,15 @@ async function runWeb(browser, name, isolated) {
 			},
 		});
 	});
+	// Counts the convolvers the driver makes for the reverb (one for each impulse response it is given).
+	await page.addInitScript(() => {
+		window.convolvers = 0;
+		const original = BaseAudioContext.prototype.createConvolver;
+		BaseAudioContext.prototype.createConvolver = function () {
+			window.convolvers++;
+			return original.call(this);
+		};
+	});
 	await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
 	const deadline = Date.now() + 90000;
 	// Web Audio waits for a user gesture; main.gd waits for the audio clock to move.
@@ -140,10 +149,11 @@ async function runWeb(browser, name, isolated) {
 	}
 	const hrtfWorklet = await page.evaluate(() => window.hrtfWorklet).catch(() => ({ table: 0, voices: 0 }));
 	const occlusionFilters = await page.evaluate(() => window.occlusionFilters).catch(() => 0);
+	const convolvers = await page.evaluate(() => window.convolvers).catch(() => 0);
 	await page.close();
 	server.close();
 	const verdict = lines.find((l) => l.includes('[AUDIO-CHECK]')) ?? '';
-	return { results: parse(lines), errors, verdict, hrtfWorklet, occlusionFilters };
+	return { results: parse(lines), errors, verdict, hrtfWorklet, occlusionFilters, convolvers };
 }
 
 // Engine warnings a web run must print exactly once (main.gd's _limitation_warnings()); any other fails.
@@ -180,6 +190,11 @@ function compare(label, native, web) {
 	const usedFilter = web.occlusionFilters >= 1;
 	failed += usedFilter ? 0 : 1;
 	console.log(`${usedFilter ? 'PASS' : 'FAIL'}  [${label}] occlusion low-pass used: ${web.occlusionFilters} filter(s) made`);
+	// main.gd's reverb run puts a 3D Sample playback in a closed room and then on open ground: each impulse response
+	// the tracer hands over made a ConvolverNode (a room at three qualities, and the ground).
+	const usedConvolver = web.convolvers >= 2;
+	failed += usedConvolver ? 0 : 1;
+	console.log(`${usedConvolver ? 'PASS' : 'FAIL'}  [${label}] reverb convolvers used: ${web.convolvers} made`);
 	if (!web.verdict.includes('PASS')) {
 		failed++;
 	}

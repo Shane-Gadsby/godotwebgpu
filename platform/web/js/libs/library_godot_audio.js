@@ -518,6 +518,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 *   setHighshelf: function(number, number): void,
 	 *   setHrtf: function(boolean, number, number, number, number=): void,
 	 *   setOcclusion: function(number, number, number=): void,
+ *   setReverbSend: function(number, number=): void,
 	 *   refreshHrtf: function(number=): void,
 	 *   retryHrtf: function(): void,
 	 *   getPlaybackPosition: function(): number,
@@ -964,6 +965,110 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		return position;
 	}
 
+	// Path-traced reverb (servers/audio/audio_reverb.h). Every playback that sends makes a mono mix of itself (a GainNode that
+	// downmixes to one channel) into one input, which feeds a ConvolverNode with the impulse response the engine's tracer
+	// made, and the result goes to the Master bus. A new impulse response gets a convolver of its own that fades in over
+	// REVERB_FADE_TIME while the old one fades out, and one that arrives during a fade waits for it, as in
+	// AudioReverbConvolver. A ConvolverNode that is made at that moment starts with no history, as the engine's does.
+	const REVERB_FADE_TIME = 0.5;
+	/** @type {?GainNode} */
+	let reverbInput = null;
+	/** @type {?GainNode} */
+	let reverbOutput = null;
+	let reverbLevel = 1;
+	/** @type {?{convolver: !ConvolverNode, fade: !GainNode, end: number}} */
+	let reverbCurrent = null;
+	/** @type {?{convolver: !ConvolverNode, fade: !GainNode, end: number}} */
+	let reverbOutgoing = null;
+	/** @type {?{rate: number, left: !Float32Array, right: !Float32Array}} */
+	let reverbPending = null;
+	let reverbTimer = 0;
+
+	function ensureReverb() {
+		if (reverbInput) {
+			return;
+		}
+		reverbInput = ctx.createGain();
+		reverbInput.channelCount = 1;
+		reverbInput.channelCountMode = 'explicit';
+		reverbInput.channelInterpretation = 'speakers';
+		reverbOutput = ctx.createGain();
+		reverbOutput.gain.value = reverbLevel;
+		const master = buses[0];
+		reverbOutput.connect(master ? master.input : ctx.destination);
+	}
+	/** @param {{convolver: !ConvolverNode, fade: !GainNode}} slot */
+	function dropReverbSlot(slot) {
+		reverbInput.disconnect(slot.convolver);
+		slot.convolver.disconnect();
+		slot.fade.disconnect();
+	}
+	/**
+	 * Starts the pending impulse response if no fade is running, and retires a convolver that has faded out.
+	 * @param {number=} now Context time, now by default (tests drive it).
+	 */
+	function reverbHousekeeping(now) {
+		if (!reverbInput) {
+			return;
+		}
+		now ??= ctx.currentTime;
+		if (reverbOutgoing && now >= reverbOutgoing.end) {
+			dropReverbSlot(reverbOutgoing);
+			reverbOutgoing = null;
+		}
+		if (reverbPending && !reverbOutgoing && (!reverbCurrent || now >= reverbCurrent.end)) {
+			const impulse = reverbPending;
+			reverbPending = null;
+			const buffer = ctx.createBuffer(2, impulse.left.length, impulse.rate);
+			buffer.copyToChannel(impulse.left, 0);
+			buffer.copyToChannel(impulse.right, 1);
+			const convolver = ctx.createConvolver();
+			convolver.normalize = false; // Before the buffer: the engine's convolution is not scaled.
+			convolver.buffer = buffer;
+			const fade = ctx.createGain();
+			fade.gain.setValueAtTime(0, now);
+			fade.gain.linearRampToValueAtTime(1, now + REVERB_FADE_TIME);
+			reverbInput.connect(convolver);
+			convolver.connect(fade);
+			fade.connect(reverbOutput);
+			if (reverbCurrent) {
+				reverbCurrent.fade.gain.setValueAtTime(1, now);
+				reverbCurrent.fade.gain.linearRampToValueAtTime(0, now + REVERB_FADE_TIME);
+				reverbOutgoing = { convolver: reverbCurrent.convolver, fade: reverbCurrent.fade, end: now + REVERB_FADE_TIME };
+			}
+			reverbCurrent = { convolver, fade, end: now + REVERB_FADE_TIME };
+		}
+		// Real contexts look again when the fade has ended; an offline one is driven by the caller.
+		if ((reverbPending || reverbOutgoing) && !reverbTimer && typeof ctx.startRendering !== 'function') {
+			const end = reverbOutgoing ? reverbOutgoing.end : (reverbCurrent ? reverbCurrent.end : now);
+			reverbTimer = setTimeout(() => {
+				reverbTimer = 0;
+				if (ctx) {
+					reverbHousekeeping();
+				}
+			}, Math.max(0, end - now) * 1000 + 30);
+		}
+	}
+	/**
+	 * The impulse response of the room the listener is in (the engine's, at the mix rate).
+	 * @param {number} rate
+	 * @param {!Float32Array} left
+	 * @param {!Float32Array} right
+	 * @param {number=} when Context time, now by default.
+	 */
+	function setReverbImpulse(rate, left, right, when) {
+		ensureReverb();
+		reverbPending = { rate, left, right };
+		reverbHousekeeping(when);
+	}
+	/** @param {number} level Linear. */
+	function setReverbLevel(level) {
+		reverbLevel = level;
+		if (reverbOutput) {
+			reverbOutput.gain.value = level;
+		}
+	}
+
 	/**
 	 * Routes a playback to one bus, with one gain per output channel.
 	 * @param {!GodotBus} bus
@@ -1063,6 +1168,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		let occlusionFilter = null;
 		/** @type {?GainNode} */
 		let occlusionGain = null;
+		// Path-traced reverb: a mono send of what the highshelf filter or the mixers would listen to (before the 3D
+		// attenuation filter and the volumes), made when the engine first asks for one.
+		/** @type {?GainNode} */
+		let reverbSend = null;
 		/** @type {!AudioNode} What the highshelf filter or the mixers listen to. */
 		let head = fader;
 		/** @type {!AudioNode} */
@@ -1109,6 +1218,9 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				hrtfNode = null;
 			}
 			fader.disconnect();
+			if (reverbSend) {
+				reverbSend.disconnect();
+			}
 			if (occlusionFilter) {
 				occlusionFilter.disconnect();
 				occlusionGain.disconnect();
@@ -1242,6 +1354,9 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				filter.gain.value = db;
 				head.disconnect();
 				head.connect(filter);
+				if (reverbSend) {
+					head.connect(reverbSend);
+				}
 				mixers.forEach((mixer) => mixer.reconnect(filter));
 				tail = filter;
 				return;
@@ -1283,6 +1398,9 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				fader.connect(occlusionFilter);
 				occlusionFilter.connect(occlusionGain);
 				head = occlusionGain;
+				if (reverbSend) {
+					occlusionGain.connect(reverbSend);
+				}
 				if (filter) {
 					occlusionGain.connect(filter);
 				} else {
@@ -1293,6 +1411,33 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			}
 			occlusionFilter.frequency.setTargetAtTime(targetCutoff, now, RAMP_TIME_CONSTANT);
 			occlusionGain.gain.setTargetAtTime(targetGain, now, RAMP_TIME_CONSTANT);
+		}
+		/**
+		 * The reverb send: how much of this sound goes to the reverb. It follows the value over about a mix block, as
+		 * AudioReverbSend does for Stream playback.
+		 * @param {number} send Linear; 0 for none.
+		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
+		 */
+		function setReverbSend(send, when) {
+			if (retired) {
+				return;
+			}
+			if (!reverbSend) {
+				if (!(send > 0)) {
+					return;
+				}
+				ensureReverb();
+				// One channel, whatever comes in: the mono mix is half of left plus right.
+				reverbSend = ctx.createGain();
+				reverbSend.channelCount = 1;
+				reverbSend.channelCountMode = 'explicit';
+				reverbSend.channelInterpretation = 'speakers';
+				reverbSend.gain.value = send;
+				head.connect(reverbSend);
+				reverbSend.connect(reverbInput);
+				return;
+			}
+			reverbSend.gain.setTargetAtTime(send, when ?? ctx.currentTime, RAMP_TIME_CONSTANT);
 		}
 		/** @param {number=} when Context time the change counts from, now by default (tests schedule ahead). */
 		function refreshHrtf(when) {
@@ -1367,6 +1512,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			setPitchScale,
 			setHighshelf,
 			setOcclusion,
+			setReverbSend,
 			setHrtf,
 			refreshHrtf,
 			retryHrtf,
@@ -1423,6 +1569,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		playbacks.set(playbackId, playback);
 	}
 	function clear() {
+		if (reverbTimer) {
+			clearTimeout(reverbTimer);
+			reverbTimer = 0;
+		}
 		hrtfPool.splice(0).forEach((node) => {
 			node.port.postMessage({ stop: true });
 		});
@@ -1445,6 +1595,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		startPlayback,
 		getPlayback,
 		removePlayback,
+		// Path-traced reverb
+		setReverbImpulse,
+		setReverbLevel,
+		reverbHousekeeping,
 		// HRTF panning
 		isHrtfSupported,
 		isHrtfReady,
@@ -1813,6 +1967,37 @@ const _GodotAudioSampleDriver = {
 		if (playback) {
 			playback.setOcclusion(p_gain, p_cutoff_hz);
 		}
+	},
+
+	godot_audio_sample_set_reverb_send__proxy: 'sync',
+	godot_audio_sample_set_reverb_send__sig: 'vif',
+	godot_audio_sample_set_reverb_send: function (p_id, p_send) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		const playback = GodotAudio.sample_driver.getPlayback(p_id);
+		if (playback) {
+			playback.setReverbSend(p_send);
+		}
+	},
+
+	godot_audio_sample_reverb_set_impulse__proxy: 'sync',
+	godot_audio_sample_reverb_set_impulse__sig: 'viiii',
+	godot_audio_sample_reverb_set_impulse: function (p_rate, p_frames, p_left, p_right) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		// Copies: the heap can move, and the AudioBuffer takes its own copy anyway.
+		GodotAudio.sample_driver.setReverbImpulse(p_rate, GodotRuntime.heapSub(HEAPF32, p_left, p_frames).slice(), GodotRuntime.heapSub(HEAPF32, p_right, p_frames).slice());
+	},
+
+	godot_audio_sample_reverb_set_level__proxy: 'sync',
+	godot_audio_sample_reverb_set_level__sig: 'vf',
+	godot_audio_sample_reverb_set_level: function (p_level) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		GodotAudio.sample_driver.setReverbLevel(p_level);
 	},
 
 	godot_audio_sample_has_hrtf__proxy: 'sync',

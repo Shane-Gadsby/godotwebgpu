@@ -134,6 +134,10 @@ private:
 	float occlusion_gain = 1.0f;
 	float occlusion_cutoff_hz = 0.0f;
 	void _apply_occlusion(const Ref<AudioStreamPlayback> &p_playback);
+	// Path-traced reverb: the send (the sound at its own volume, without the distance) the last _update_panning() chose.
+	bool use_reverb = true;
+	float reverb_send = 0.0f;
+	void _apply_reverb(const Ref<AudioStreamPlayback> &p_playback);
 	float cached_global_panning_strength = 0.5f;
 
 	/// Hash map storing the bus volumes during the panning update.
@@ -227,10 +231,16 @@ public:
 	bool is_using_occlusion() const;
 	float get_occlusion_gain() const;
 	float get_occlusion_cutoff_frequency() const;
+	void set_use_reverb(bool p_enable);
+	bool is_using_reverb() const;
 #ifndef PHYSICS_3D_DISABLED
 	// For AudioOcclusionTracer: where this sound and the listener that hears it are, or false when there is nothing to
 	// trace (not playing, out of range, opted out).
 	bool get_occlusion_query(AudioOcclusionQuery &r_query) const;
+	// The same for AudioReverbTracer, which only needs the listener: from any sound in the tree (playing or not, heard or
+	// not), so that the room is known before a sound starts.
+	bool get_reverb_query(AudioOcclusionQuery &r_query) const;
+	bool _get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const;
 #endif
 	void set_occlusion_result(float p_gain, float p_cutoff_hz);
 

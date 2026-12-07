@@ -38,10 +38,11 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "scene/main/node.h"
+#include "servers/audio/acoustic_material.h"
 #include "servers/audio/audio_occlusion.h"
+#include "servers/audio/audio_server.h"
 #include "servers/physics_3d/physics_server_3d_types.h"
 
-class AcousticMaterial;
 class AudioStreamPlayer3D;
 class Node3D;
 class PhysicsDirectSpaceState3D;
@@ -78,6 +79,8 @@ public:
 	struct Material {
 		float transmission = 1.0f;
 		float inverse_square = 0.0f; // 1 / cutoff^2.
+		// What a reflection keeps out: the low and the high band (AudioReverb).
+		float absorption[2] = { AcousticMaterial::DEFAULT_ABSORPTION, AcousticMaterial::DEFAULT_HIGH_FREQUENCY_ABSORPTION };
 		bool set = false;
 	};
 
@@ -117,7 +120,6 @@ private:
 	bool connected = false;
 
 	void _update_material_table();
-	Material _get_material_for(ObjectID p_collider_id) const;
 	void _trace_job(uint32_t p_index);
 	static void _trace_job_native(void *p_self, uint32_t p_index);
 	static void _add_ancestor_colliders(const Node *p_node, HashSet<RID> &r_exclude);
@@ -139,6 +141,14 @@ public:
 	void trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::RayParameters &p_params, int p_max_hits, float &r_gain, float &r_inverse_square, int &r_hits) const;
 	// The material table as the tracer took it, for tests.
 	void refresh_material_table() { _update_material_table(); }
+	// For the reverb tracer, which uses the same materials: retakes the table when it has changed, and looks up the
+	// material of a collider (an AcousticSurface3D child, else the table of its layers, else the default).
+	void ensure_material_table() {
+		if (table_version != AudioServer::get_singleton()->get_occlusion_materials_version()) {
+			_update_material_table();
+		}
+	}
+	Material get_material_for(ObjectID p_collider_id) const;
 
 	AudioOcclusionTracer();
 	~AudioOcclusionTracer();

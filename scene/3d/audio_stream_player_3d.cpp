@@ -36,6 +36,7 @@
 #include "core/object/class_db.h"
 #include "scene/3d/audio_listener_3d.h"
 #include "scene/3d/audio_occlusion_tracer.h"
+#include "scene/3d/audio_reverb_tracer.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/velocity_tracker_3d.h"
 #include "scene/audio/audio_stream_player_internal.h"
@@ -271,6 +272,9 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 			if (AudioOcclusionTracer::get_singleton()) {
 				AudioOcclusionTracer::get_singleton()->register_player(this);
 			}
+			if (AudioReverbTracer::get_singleton()) {
+				AudioReverbTracer::get_singleton()->register_player(this);
+			}
 #endif
 			velocity_tracker->reset(get_global_transform().origin);
 			AudioServer::get_singleton()->add_listener_changed_callback(_listener_changed_cb, this);
@@ -281,7 +285,11 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 			if (AudioOcclusionTracer::get_singleton()) {
 				AudioOcclusionTracer::get_singleton()->unregister_player(this);
 			}
+			if (AudioReverbTracer::get_singleton()) {
+				AudioReverbTracer::get_singleton()->unregister_player(this);
+			}
 #endif
+			reverb_send = 0.0f;
 			occlusion_gain = 1.0f;
 			occlusion_cutoff_hz = 0.0f;
 			AudioServer::get_singleton()->remove_listener_changed_callback(_listener_changed_cb, this);
@@ -308,6 +316,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 				AudioServer::get_singleton()->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz);
 				AudioServer::get_singleton()->set_playback_hrtf(setplayback, hrtf_applied, hrtf_direction);
 				_apply_occlusion(setplayback);
+				_apply_reverb(setplayback);
 				setplayback.unref();
 				setplay.set(-1);
 			}
@@ -437,6 +446,7 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	float pitch_scale_weight = 0.0F;
 
 	bool has_any_listener_in_range = false;
+	float reverb_range = 0.0f;
 	// HRTF panning replaces the stereo pan: the source's direction in the loudest listener's frame goes to the mixer
 	// and the volume vector only carries the distance attenuation.
 	const bool hrtf_requested = use_hrtf && AudioServer::get_singleton()->is_hrtf_active();
@@ -489,6 +499,8 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 			}
 		}
 		has_any_listener_in_range = true;
+		// The reverb send fades out towards the sound's reach, like the sound itself.
+		reverb_range = MAX(reverb_range, max_distance > 0 ? MAX(0.0f, 1.0f - dist / max_distance) : 1.0f);
 
 		float multiplier = Math::db_to_linear(_get_attenuation_db(dist));
 		if (max_distance > 0) {
@@ -579,6 +591,12 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz);
+	}
+
+	// The reverb gets the sound as it is at its own volume, whatever the distance, so a far sound in a hall is mostly hall.
+	reverb_send = (has_any_listener_in_range && use_reverb && AudioServer::get_singleton()->is_reverb_active()) ? Math::db_to_linear(internal->volume_db) * reverb_range : 0.0f;
+	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
+		_apply_reverb(playback);
 	}
 
 	if (has_any_listener_in_range) {
@@ -867,6 +885,19 @@ void AudioStreamPlayer3D::_apply_occlusion(const Ref<AudioStreamPlayback> &p_pla
 	AudioServer::get_singleton()->set_playback_occlusion(p_playback, taking_part ? occlusion_gain : 1.0f, taking_part ? occlusion_cutoff_hz : 0.0f);
 }
 
+void AudioStreamPlayer3D::_apply_reverb(const Ref<AudioStreamPlayback> &p_playback) {
+	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(reverb_send));
+}
+
+void AudioStreamPlayer3D::set_use_reverb(bool p_enable) {
+	use_reverb = p_enable;
+	force_update_panning = true;
+}
+
+bool AudioStreamPlayer3D::is_using_reverb() const {
+	return use_reverb;
+}
+
 void AudioStreamPlayer3D::set_use_occlusion(bool p_enable) {
 	use_occlusion = p_enable;
 	force_update_panning = true;
@@ -895,7 +926,16 @@ void AudioStreamPlayer3D::set_occlusion_result(float p_gain, float p_cutoff_hz) 
 
 #ifndef PHYSICS_3D_DISABLED
 bool AudioStreamPlayer3D::get_occlusion_query(AudioOcclusionQuery &r_query) const {
-	if (!use_occlusion || !internal->active.is_set() || internal->stream.is_null() || !is_inside_tree()) {
+	return _get_trace_query(r_query, true);
+}
+
+bool AudioStreamPlayer3D::get_reverb_query(AudioOcclusionQuery &r_query) const {
+	return use_reverb && _get_trace_query(r_query, false);
+}
+
+bool AudioStreamPlayer3D::_get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const {
+	// Occlusion needs a sound that is playing; the reverb only the listener, so that the room is known before a sound starts.
+	if (!is_inside_tree() || (p_for_occlusion && (!use_occlusion || !internal->active.is_set() || internal->stream.is_null()))) {
 		return false;
 	}
 	Ref<World3D> world_3d = get_world_3d();
@@ -922,7 +962,7 @@ bool AudioStreamPlayer3D::get_occlusion_query(AudioOcclusionQuery &r_query) cons
 			listener_node = listener;
 		}
 		const float distance = (listener_node->get_global_transform().origin - source).length();
-		if ((max_distance > 0 && distance > max_distance) || distance >= nearest) {
+		if ((p_for_occlusion && max_distance > 0 && distance > max_distance) || distance >= nearest) {
 			continue;
 		}
 		nearest = distance;
@@ -1050,6 +1090,8 @@ void AudioStreamPlayer3D::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_use_hrtf", "enable"), &AudioStreamPlayer3D::set_use_hrtf);
 	ClassDB::bind_method(D_METHOD("is_using_hrtf"), &AudioStreamPlayer3D::is_using_hrtf);
+	ClassDB::bind_method(D_METHOD("set_use_reverb", "enable"), &AudioStreamPlayer3D::set_use_reverb);
+	ClassDB::bind_method(D_METHOD("is_using_reverb"), &AudioStreamPlayer3D::is_using_reverb);
 	ClassDB::bind_method(D_METHOD("set_use_occlusion", "enable"), &AudioStreamPlayer3D::set_use_occlusion);
 	ClassDB::bind_method(D_METHOD("is_using_occlusion"), &AudioStreamPlayer3D::is_using_occlusion);
 	ClassDB::bind_method(D_METHOD("get_occlusion_gain"), &AudioStreamPlayer3D::get_occlusion_gain);
@@ -1070,6 +1112,7 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "panning_strength", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_panning_strength", "get_panning_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hrtf"), "set_use_hrtf", "is_using_hrtf");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion"), "set_use_occlusion", "is_using_occlusion");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_reverb"), "set_use_reverb", "is_using_reverb");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "bus", PROPERTY_HINT_AUDIO_BUS), "set_bus", "get_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "area_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_area_mask", "get_area_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "playback_type", PROPERTY_HINT_ENUM, "Default,Stream,Sample"), "set_playback_type", "get_playback_type");
