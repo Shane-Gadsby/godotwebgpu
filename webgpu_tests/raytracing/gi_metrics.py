@@ -76,9 +76,7 @@ def main():
         print(f"GIMETRIC edge_fraction={np.mean([m.mean() for m in masks]):.4f}")
         mask = masks
         nogi_frames = [load(p, w, h) for p in frames_of(d, nogi)]
-        contact = [
-            m & (np.abs(luminance(r) - luminance(n)) > 0.04) for m, r, n in zip(masks, ref_frames, nogi_frames)
-        ]
+        contact = [m & (np.abs(luminance(r) - luminance(n)) > 0.04) for m, r, n in zip(masks, ref_frames, nogi_frames)]
         print(f"GIMETRIC contact_fraction={np.mean([c.mean() for c in contact]):.4f}")
 
     for arm in arms:
