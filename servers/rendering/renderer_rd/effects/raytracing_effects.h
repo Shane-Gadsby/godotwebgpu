@@ -66,7 +66,8 @@ public:
 
 	struct FrameParams {
 		RID tlas;
-		RaytracingAlpha *alpha = nullptr; // What the shadow and ambient occlusion passes alpha test with.
+		RaytracingAlpha *alpha = nullptr; // What every pass alpha tests with.
+		bool visible_alpha = false; // A surface reflection and GI rays can hit (MASK_ALPHA) has an alpha test.
 		Projection projection; // The view's projection, as the renderer gives it.
 		Projection prev_projection;
 		// TAA/DLSS/FSR 2 jitter, in the units Projection::add_jitter_offset() takes. view_projection carries none: the
@@ -116,6 +117,27 @@ public:
 		};
 		Light lights[MAX_LIGHTS];
 		uint32_t light_count = 0;
+		// Omni and spot lights (RTHitPositional): a few per frame, nearest and brightest first.
+		static constexpr uint32_t MAX_POSITIONAL = 8;
+		struct Positional {
+			Vector3 position;
+			float inv_range = 1.0;
+			Color color; // Linear, times its energy as the scene shader gets it.
+			float attenuation = 1.0; // The attenuation (decay) exponent.
+			Vector3 spot_direction; // The way a spot light shines.
+			float spot_cos_angle = -2.0; // -2: an omni light.
+			float spot_exponent = 1.0; // 1 / spot_attenuation.
+			uint32_t shadow_mask = 0; // Folded caster layers; 0 for a light without shadows.
+		};
+		Positional positional[MAX_POSITIONAL];
+		uint32_t positional_count = 0;
+		// Which shadow rays a hit casts (RT_HIT_SHADOWS_* in rt_hit_inc.glsl): by the pass's quality.
+		enum : uint32_t {
+			SHADOWS_DIRECTIONAL = 1,
+			SHADOWS_POSITIONAL = 2,
+			SHADOWS_SHARED = 4, // The directional lights' rays once per pixel, not once per hit.
+		};
+		uint32_t shadows = SHADOWS_DIRECTIONAL;
 	};
 
 	struct ShadowLight {
@@ -191,7 +213,8 @@ private:
 		uint32_t last_frame_valid;
 		uint32_t interleave;
 		uint32_t closest_hit;
-		uint32_t pad[3];
+		uint32_t alpha_test;
+		uint32_t pad[2];
 	};
 
 	struct HitLightingUBO {
@@ -201,6 +224,7 @@ private:
 		float misc[4];
 		uint32_t counts[4];
 		float lights[HitShading::MAX_LIGHTS][8];
+		float positional[HitShading::MAX_POSITIONAL][16];
 	};
 
 	struct GIPushConstant {
@@ -213,7 +237,8 @@ private:
 		uint32_t last_frame_valid;
 		uint32_t interleave;
 		uint32_t closest_hit;
-		uint32_t pad[3];
+		uint32_t alpha_test;
+		uint32_t pad[2];
 	};
 
 	struct TemporalPushConstant {

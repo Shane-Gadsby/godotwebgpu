@@ -3695,6 +3695,37 @@ ultra the nearest.
   +0.05 ms (1.30 against 1.31 over three like-clock rounds), reflections and global illumination together 2.71 to 3.38
   (+0.65; four bounce rays a pixel, most of which hit something the picture does not show, each with a shadow ray).
 
+- **Alpha tested reflections and GI, positional lights on off screen hits, the hits' cost (follow-up 4, board task 132),
+  limit 2 closed.** Reflection and GI rays now alpha test with the shadow pass's mask array and `RT_ALPHA_TRACE`
+  (`rt_alpha_inc.glsl` takes its set from `RT_ALPHA_SET`, 2 in those passes), with mask 0xC0 and without the opaque flag,
+  but only on a frame whose scene has a visible alpha tested surface (`FrameParams::visible_alpha`); otherwise they keep
+  the opaque only traversal. Since an alpha instance's custom index is its alpha entry, every instance's hit table entry
+  now also rides in its shader binding table offset (`hit_sbt_range`, 24 bits; ray queries ignore it), which
+  `rt_hit_shade()` reads, and the multimesh pass writes it there too. The texture average is weighted by alpha, so a leaf
+  texture averages to its leaf colour, not the colour of its transparent texels. Off screen hits are now also lit by up to
+  eight omni and spot lights a frame: the renderer gathers the scenario's visible ones (`raytracing_set_scene()` takes
+  them), and the CPU picks the eight that matter most at the camera (energy times distance fade times range squared over
+  distance squared) and fills them in as `LightStorage` does (attenuation, spot cone, physical units, exposure). Each gets
+  a shadow ray at High and Ultra only. Results, all in `webgpu_tests/raytracing` (`run.sh` checks each against its
+  control, with a mirrored raster render as the truth):
+  - foliage (alpha scissor leaf cards over a mirror floor, greenness of the reflection): before -0.008 (the rays passed
+    through the cards to the grey wall), now 0.050, truth 0.065. Cost +0.33 ms of 2.2 for reflections and GI at High,
+    in a scene where the cards fill much of the reflection; in a scene without alpha surfaces, nothing measurable.
+  - night (a red slab and a green box above the picture, lit by an omni and a spot light, redness of the reflection):
+    before 0.001 (black), now 0.080, truth 0.080; only the specular highlight is missing. Cost +0.05 ms median.
+  - GI cost. The +0.65 ms above was whole frames compared across rounds, which trap 128's clock changes swamp. Timed
+    with the renderer's own pass timestamps (`--gpu-profile`) within a round, off screen hit shading costs 0.10 to 0.12
+    ms of the reflection and GI passes' 1.7 to 2.6 ms at High, at a quarter of 1080p. The directional lights' shadow
+    rays are 0.06 to 0.09 of that at High and nothing measurable at Medium. Without them, GI on the shaded side of a
+    wall lit by floor under a roof behind the camera (the gishadow case) differs from the full version by 0.058 mean
+    absolute, 130 times the noise floor (0.00044, full against a second full run), and light leaks under the roof. A
+    shared shadow ray, traced once per pixel and reused by its other hits (`GODOT_RT_HIT_SHADOWS=shared`), was as good
+    (0.0015) but no cheaper. So the shadow rays stay at every quality: the cost is the trace itself (the GI pass is 1.05
+    ms, reflections 0.73, at High), not the hit shading. Fewer samples or half resolution tracing is where a cut would
+    come from, and that is a quality setting's job, not this one's.
+  Debugging aids, read every frame: `GODOT_RT_SKIP=alpharays` (reflections and GI pass through alpha surfaces),
+  `GODOT_RT_SKIP=positional` (no omni or spot light on hits), `GODOT_RT_HIT_SHADOWS=full|shared|none[,positional=0|1]`.
+
 **Known limits, in the order they should be closed:**
 1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non
    billboard surfaces, without trails. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
@@ -3702,12 +3733,12 @@ ultra the nearest.
 2. Alpha testing covers shaders that cut with `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` (StandardMaterial3D's scissor and
    hash) and name their albedo texture like it (`texture_albedo`, anything with "albedo", or their one source colour texture).
    Hash is tested as a threshold of 0.5, vertex colour alpha and triplanar mapping are ignored, a texture whose content changes
-   after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out. Only
-   shadows and ambient occlusion see these surfaces; making reflections and global illumination test alpha is the same macro
-   in their shaders plus mask 0xC0, left out because a reflected leaf card needs its hit colour right, which is limit 3.
-3. ~~Off screen hits get the probe or nothing~~ **closed in follow-up 3** (above): they are shaded from the hit table. What is
-   left is the stand in's limits: no omni or spot light, no specular, the texture as its average colour. The next step, if a
-   game needs it, is a world space radiance cache fed by the last frame.
+   after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out.
+   Every pass sees these surfaces since follow-up 4; an off screen hit on one is shaded as its alpha weighted average colour.
+3. ~~Off screen hits get the probe or nothing~~ **closed in follow-up 3** (above): they are shaded from the hit table, and
+   since follow-up 4 lit by omni and spot lights too (eight a frame, the ones that matter most at the camera). What is left
+   is the stand in's limits: no specular, no projector or light cookie, the texture as its average colour. The next step, if
+   a game needs it, is a world space radiance cache fed by the last frame.
 4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
 5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.

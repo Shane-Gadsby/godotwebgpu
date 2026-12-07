@@ -1,11 +1,16 @@
 extends Node3D
-# Hardware ray tracing tier (native Vulkan Forward+, TASKS.md 2.71): GPU particles in the ray traced scene, and the colour
-# reflections and global illumination give a surface the last frame did not show. Arguments after "--":
-#   --case particles|offscreen   which scene
+# Hardware ray tracing tier (native Vulkan Forward+, TASKS.md 2.71): GPU particles in the ray traced scene, the colour
+# reflections and global illumination give a surface the last frame did not show, alpha tested leaves in reflections,
+# omni and spot lights on off screen hits, and what the off screen hits' shadow rays cost. Arguments after "--":
+#   --case particles|offscreen|foliage|night|gishadow   which scene
 #   --count N                    particles (particles case), default 10000
 #   --mode shots|bench           shots: settle each arm, screenshot it and print its metric; bench: interleave the arms
 #   --out DIR                    where shots go
-#   --features reflections,gi    offscreen case: which ray traced features run (default reflections)
+#   --features reflections,gi    offscreen, foliage and night cases: which ray traced features run (default reflections)
+#   --quality low|medium|high|ultra   of those features (default high)
+#   --control x                  the off arm sets GODOT_RT_SKIP=x instead of the case's own control
+#   --arms a,b                   only these arms, in this order
+#   --scene offscreen            gishadow case: its arms in the offscreen case's scene
 #   --rounds N --block N         bench: rounds of every arm, frames per arm per round (the first quarter is skipped)
 # The 3D renders at 1920 x 1080 in a quarter-size window (project.godot), so Xvfb's copy does not idle the GPU (trap 126).
 
@@ -14,6 +19,12 @@ var count := 10000
 var mode := "shots"
 var out_dir := "/tmp"
 var features: PackedStringArray = ["reflections"]
+var quality := Viewport.RAYTRACING_QUALITY_HIGH
+var gishadow_scene := "gishadow"
+var arms_override: PackedStringArray = []
+var control_override := ""
+var world_env: WorldEnvironment
+var full_image: Image
 var rounds := 6
 var block := 60
 var camera: Camera3D
@@ -43,6 +54,18 @@ func _ready() -> void:
 			"--features":
 				features = args[i + 1].split(",")
 				i += 1
+			"--control":
+				control_override = args[i + 1]
+				i += 1
+			"--arms":
+				arms_override = args[i + 1].split(",")
+				i += 1
+			"--scene":
+				gishadow_scene = args[i + 1]
+				i += 1
+			"--quality":
+				quality = {"low": Viewport.RAYTRACING_QUALITY_LOW, "medium": Viewport.RAYTRACING_QUALITY_MEDIUM, "high": Viewport.RAYTRACING_QUALITY_HIGH, "ultra": Viewport.RAYTRACING_QUALITY_ULTRA}[args[i + 1]]
+				i += 1
 			"--rounds":
 				rounds = int(args[i + 1])
 				i += 1
@@ -61,9 +84,24 @@ func _ready() -> void:
 	if case_name == "particles":
 		_particles_scene()
 		arms = ["off", "on"] if mode == "bench" else ["raster", "off", "on"]
+	elif case_name == "gishadow":
+		if gishadow_scene == "offscreen":
+			_offscreen_scene()
+		else:
+			_gishadow_scene()
+		# full: a shadow ray per off screen hit and light; shared: once per pixel; none: no shadow rays; full2: full again, the
+		# noise floor of the comparison; noshade: off screen shading off (the cost before it).
+		arms = ["noshade", "full", "shared", "none"] if mode == "bench" else ["full", "full2", "shared", "none"]
 	else:
-		_offscreen_scene()
+		if case_name == "foliage":
+			_foliage_scene()
+		elif case_name == "night":
+			_night_scene()
+		else:
+			_offscreen_scene()
 		arms = ["off", "on"] if mode == "bench" else ["off", "on", "truth"]
+	if not arms_override.is_empty():
+		arms = arms_override
 	if mode == "bench":
 		_bench()
 	else:
@@ -101,6 +139,7 @@ func _environment() -> void:
 	env.ssil_enabled = true
 	we.environment = env
 	add_child(we)
+	world_env = we
 	camera = Camera3D.new()
 	camera.fov = 70.0
 	add_child(camera)
@@ -183,6 +222,116 @@ func _offscreen_scene() -> void:
 	metric_rect = Rect2(Vector2(0, 540), Vector2(1920, 540))
 
 
+# A leaf card texture: green disks on nothing, so an alpha tested card is mostly holes.
+func _leaf_texture() -> ImageTexture:
+	var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.6, 0.1, 0.6, 0.0)) # Magenta under the holes: a wrong average shows.
+	for cy in 4:
+		for cx in 4:
+			var center := Vector2(16 + cx * 32, 16 + cy * 32)
+			for y in range(int(center.y) - 13, int(center.y) + 13):
+				for x in range(int(center.x) - 13, int(center.x) + 13):
+					if Vector2(x, y).distance_to(center) < 12.0:
+						img.set_pixel(x, y, Color(0.15, 0.75, 0.1, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+func _foliage_scene() -> void:
+	# The mirror floor of the offscreen case under a cut-out plant: crossed leaf cards (StandardMaterial3D, alpha scissor),
+	# their lower part on screen and their tops above it, in front of a grey wall. Before reflections tested alpha the
+	# rays went through the cards to the wall; now they stop at the leaves.
+	_offscreen_floor()
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.2
+	sun.rotation_degrees = Vector3(-50, 30, 0)
+	add_child(sun)
+	camera.position = Vector3(0, 1.5, 0)
+	camera.rotation_degrees = Vector3(-25, 0, 0)
+	_box(Vector3(0, 3.0, -9.0), Vector3(14, 6, 0.5), _mat(Color(0.5, 0.5, 0.5), 0.8))
+	var leaf := StandardMaterial3D.new()
+	leaf.albedo_texture = _leaf_texture()
+	leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	leaf.alpha_scissor_threshold = 0.5
+	leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
+	leaf.roughness = 0.8
+	for k in 3:
+		var mi := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(2.4, 3.2)
+		mi.mesh = qm
+		mi.material_override = leaf
+		mi.position = Vector3(0, 1.6, -4.5)
+		mi.rotation_degrees = Vector3(0, k * 60.0, 0)
+		add_child(mi)
+	metric_rect = Rect2(Vector2(560, 560), Vector2(800, 520))
+
+
+func _night_scene() -> void:
+	# The offscreen case at night: no sun, a black sky with next to no ambient light, and the red slab above the picture lit
+	# only by an omni light under it and the green box by a spot light, both off screen. Before, off screen hits had
+	# ambient and directional light only, so the floor reflected black there.
+	_offscreen_floor()
+	var env := world_env.environment
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0, 0, 0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.02, 0.02, 0.03)
+	env.ambient_light_energy = 1.0
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	camera.position = Vector3(0, 1.5, 0)
+	camera.rotation_degrees = Vector3(-25, 0, 0)
+	_box(Vector3(0, 6.0, -8.0), Vector3(10, 1.0, 4), _mat(Color(0.85, 0.08, 0.05), 0.6))
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 4.3, -8.0)
+	lamp.omni_range = 6.0
+	lamp.light_energy = 4.0
+	lamp.shadow_enabled = true
+	add_child(lamp)
+	_box(Vector3(-6.0, 5.0, -6.0), Vector3(2, 2, 2), _mat(Color(0.1, 0.8, 0.15), 0.6))
+	var spot := SpotLight3D.new()
+	spot.position = Vector3(-6.0, 2.0, -3.0)
+	spot.look_at_from_position(spot.position, Vector3(-6.0, 5.0, -6.0))
+	spot.spot_range = 8.0
+	spot.spot_angle = 30.0
+	spot.light_energy = 6.0
+	add_child(spot)
+	metric_rect = Rect2(Vector2(0, 540), Vector2(1920, 540))
+
+
+func _gishadow_scene() -> void:
+	# Global illumination whose bounce rays mostly hit what the picture does not show: the camera faces the shaded side of a
+	# wall (the sun is behind it), so the wall is lit only by light bounced off the floor, much of it the floor behind the
+	# camera, and a roof over the camera's back shades part of that floor. Whether those off screen floor points are in the
+	# roof's shadow is what the hits' shadow rays decide.
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(60, 60)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.8, 0.75, 0.6), 1.0)
+	add_child(floor_mesh)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.5
+	sun.rotation_degrees = Vector3(-50, 180, 0)
+	add_child(sun)
+	camera.position = Vector3(0, 1.5, 0)
+	camera.rotation_degrees = Vector3(-5, 0, 0)
+	_box(Vector3(0, 2.0, -4.0), Vector3(10, 4, 0.3), _mat(Color(0.8, 0.8, 0.8), 1.0))
+	_box(Vector3(0, 3.0, 5.0), Vector3(14, 0.3, 8), _mat(Color(0.8, 0.3, 0.2), 1.0))
+	metric_rect = Rect2(Vector2(0, 0), Vector2(1920, 1080))
+
+
+func _offscreen_floor() -> void:
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(60, 60)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.8, 0.8, 0.8), 0.03, 1.0)
+	add_child(floor_mesh)
+	floor_node = floor_mesh
+
+
 func _screen_rect(points: Array) -> Rect2:
 	var r := Rect2(camera.unproject_position(points[0]), Vector2.ZERO)
 	for p in points:
@@ -198,6 +347,12 @@ func _apply_arm(arm: String) -> void:
 		if arm != "raster":
 			vp.set_raytracing_quality(Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_QUALITY_HIGH)
 		particles.raytracing_enabled = arm == "on"
+	elif case_name == "gishadow":
+		vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, quality)
+		if features.has("reflections"):
+			vp.set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, quality)
+		OS.set_environment("GODOT_RT_SKIP", "offscreen" if arm == "noshade" else "")
+		OS.set_environment("GODOT_RT_HIT_SHADOWS", "full" if arm.begins_with("full") else arm)
 	else:
 		# "truth": what a perfect mirror would show, the camera mirrored under the floor with the floor hidden, raster only.
 		floor_node.visible = arm != "truth"
@@ -206,13 +361,17 @@ func _apply_arm(arm: String) -> void:
 		if arm == "truth":
 			return
 		if features.has("reflections"):
-			vp.set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_QUALITY_HIGH)
+			vp.set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, quality)
 		if features.has("gi"):
-			vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, Viewport.RAYTRACING_QUALITY_HIGH)
-		OS.set_environment("GODOT_RT_SKIP", "offscreen" if arm == "off" else "")
+			vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, quality)
+		# The control of each case: what it changes, switched off.
+		var control: String = {"offscreen": "offscreen", "foliage": "alpharays", "night": "positional"}[case_name] if control_override.is_empty() else control_override
+		OS.set_environment("GODOT_RT_SKIP", control if arm == "off" else "")
 
 
-# Mean luminance of the patch (particles), or how red the lower half is (offscreen: red minus the mean of green and blue).
+# Mean luminance of the patch (particles), how red the lower half is (offscreen and night: red minus the mean of green and
+# blue), how green the plant's reflection is (foliage: green minus the mean of red and blue), or the mean absolute
+# difference from the "full" arm's picture (gishadow).
 func _metric(img: Image) -> float:
 	var r := Rect2i(metric_rect).intersection(Rect2i(0, 0, img.get_width(), img.get_height()))
 	var sum := 0.0
@@ -220,7 +379,16 @@ func _metric(img: Image) -> float:
 	for y in range(r.position.y, r.end.y, 4):
 		for x in range(r.position.x, r.end.x, 4):
 			var c := img.get_pixel(x, y)
-			sum += c.get_luminance() if case_name == "particles" else c.r - 0.5 * (c.g + c.b)
+			match case_name:
+				"particles":
+					sum += c.get_luminance()
+				"foliage":
+					sum += c.g - 0.5 * (c.r + c.b)
+				"gishadow":
+					var f := full_image.get_pixel(x, y)
+					sum += (abs(c.r - f.r) + abs(c.g - f.g) + abs(c.b - f.b)) / 3.0
+				_:
+					sum += c.r - 0.5 * (c.g + c.b)
 			n += 1
 	return sum / max(n, 1)
 
@@ -233,24 +401,46 @@ func _shots() -> void:
 		var img := get_viewport().get_texture().get_image()
 		if arm == "truth":
 			img.flip_y()
+		if arm == "full":
+			full_image = img
 		img.save_png(out_dir.path_join("%s_%s.png" % [case_name, arm]))
 		print("METRIC %s %s %.5f rect=%s" % [case_name, arm, _metric(img), str(metric_rect)])
 	print("RT_DONE")
 	get_tree().quit()
 
 
+# GPU milliseconds of the frame's ray traced passes, from the renderer's own timestamps (each "Ray Traced ..." mark to the
+# next mark), or -1 when the frame has none.
+func _rt_pass_ms(rd: RenderingDevice) -> float:
+	var n := rd.get_captured_timestamps_count()
+	var total := 0.0
+	var found := false
+	for k in range(0, n - 1):
+		if rd.get_captured_timestamp_name(k).begins_with("Ray Traced"):
+			total += (rd.get_captured_timestamp_gpu_time(k + 1) - rd.get_captured_timestamp_gpu_time(k)) / 1000000.0
+			found = true
+	return total if found else -1.0
+
+
 func _bench() -> void:
 	var vp_rid := get_viewport().get_viewport_rid()
+	var rd := RenderingServer.get_rendering_device()
 	for round in rounds:
 		for arm in arms:
 			_apply_arm(arm)
 			var sum := 0.0
 			var n := 0
+			var pass_sum := 0.0
+			var pass_n := 0
 			for f in block:
 				await RenderingServer.frame_post_draw
 				if f >= block / 4:
 					sum += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 					n += 1
-			print("BENCH %s count=%d round=%d arm=%s gpu_ms=%.4f" % [case_name, count, round, arm, sum / n])
+					var pass_ms := _rt_pass_ms(rd)
+					if pass_ms >= 0.0:
+						pass_sum += pass_ms
+						pass_n += 1
+			print("BENCH %s count=%d round=%d arm=%s gpu_ms=%.4f rt_pass_ms=%.4f" % [case_name, count, round, arm, sum / n, pass_sum / max(pass_n, 1)])
 	print("RT_DONE")
 	get_tree().quit()

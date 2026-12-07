@@ -226,11 +226,11 @@ uint32_t RaytracingAlpha::get_entry(const Request &p_request) {
 	return index;
 }
 
-RID RaytracingAlpha::get_uniform_set(RID p_shader) {
+RID RaytracingAlpha::get_uniform_set(RID p_shader, uint32_t p_set) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL_V(uniform_set_cache, RID());
 	RD::Uniform u_table(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, table_buffer);
 	RD::Uniform u_pool(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pool_buffer);
 	RD::Uniform u_masks(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ mask_sampler, masks }));
-	return uniform_set_cache->get_cache(p_shader, 1, u_table, u_pool, u_masks);
+	return uniform_set_cache->get_cache(p_shader, p_set, u_table, u_pool, u_masks);
 }

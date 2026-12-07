@@ -4,11 +4,16 @@
 // The surface is shaded from what RaytracingScene's hit table knows about it: the geometric normal of the triangle hit
 // (read through the structure's own copy of the positions and indices, by device address), the material's albedo colour
 // times its albedo texture's average, and its emission. Light: the environment's ambient light (the sky's radiance at
-// its roughest level when the ambient light comes from the sky), and every directional light with a shadow ray. Omni and
-// spot lights, specular, metallic and textures' detail are not there: it is a stand in for a surface the camera cannot
-// see, close to it in brightness and colour, not the surface as the scene shader would draw it.
+// its roughest level when the ambient light comes from the sky), up to four directional lights and a few omni and spot
+// lights (the nearest and brightest around the camera, chosen each frame), each with a shadow ray where the pass's quality
+// asks for one (RT_HIT_SHADOWS_*). Specular, metallic and textures' detail are not there: it is a stand in for a surface
+// the camera cannot see, close to it in brightness and colour, not the surface as the scene shader would draw it.
 //
-// Needs rt_common_inc.glsl, GL_EXT_ray_query and a tlas named `tlas` in the including shader.
+// An instance's entry in the hit table is its shader binding table offset (which ray queries never use otherwise), so
+// opaque and alpha tested instances both have one while the custom index stays the alpha test's entry.
+//
+// Needs rt_common_inc.glsl, GL_EXT_ray_query and a tlas named `tlas` in the including shader. With rt_alpha_inc.glsl
+// included before it, the shadow rays test alpha too.
 
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_buffer_reference_uvec2 : require
@@ -45,10 +50,25 @@ layout(set = 1, binding = 1, std430) restrict readonly buffer RTHitTextures {
 rt_hit_textures;
 
 #define RT_HIT_MAX_LIGHTS 4
+#define RT_HIT_MAX_POSITIONAL 8
+
+// counts.w: which shadow rays an off screen hit casts.
+#define RT_HIT_SHADOWS_DIRECTIONAL 1u // One per directional light with shadows.
+#define RT_HIT_SHADOWS_POSITIONAL 2u // One per omni or spot light with shadows that reaches the hit.
+// The directional lights' rays are cast once per pixel: the first of its hits that faces a light casts that light's ray,
+// the pixel's other hits reuse the answer.
+#define RT_HIT_SHADOWS_SHARED 4u
 
 struct RTHitLight {
 	vec4 direction; // xyz: towards the light, w: the light's folded shadow caster mask (as a float).
 	vec4 color; // rgb: colour times energy as the scene shader receives it (pi included), a: unused.
+};
+
+struct RTHitPositional {
+	vec4 position; // xyz: world space, w: 1 / range.
+	vec4 color; // rgb: colour times energy as the scene shader receives it (pi included), a: the attenuation exponent.
+	vec4 direction; // Spot lights: xyz the way the light shines, w the cosine of its angle. Omni lights: w is -2.
+	vec4 misc; // x: the spot attenuation exponent (1 / spot_attenuation), y: the folded shadow caster mask (as a float).
 };
 
 layout(set = 1, binding = 2, std140) uniform RTHitLighting {
@@ -58,8 +78,9 @@ layout(set = 1, binding = 2, std140) uniform RTHitLighting {
 	vec4 sky_rotation_1;
 	vec4 sky_rotation_2;
 	vec4 misc; // x: what emission is scaled by (the camera's emissive exposure normalisation).
-	uvec4 counts; // x: lights, y: 1 when off screen shading is on.
+	uvec4 counts; // x: directional lights, y: 1 when off screen shading is on, z: omni and spot lights, w: RT_HIT_SHADOWS_*.
 	RTHitLight lights[RT_HIT_MAX_LIGHTS];
+	RTHitPositional positional[RT_HIT_MAX_POSITIONAL];
 }
 rt_hit_lighting;
 
@@ -167,9 +188,35 @@ vec3 rt_hit_ambient(vec3 p_normal) {
 	return ambient;
 }
 
-// The outgoing light of the surface at p_hit_world, as the last frame's colour buffer would hold it.
-vec3 rt_hit_shade(uint p_custom_index, uint p_primitive, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias) {
-	RTHitEntry entry = rt_hit_table.data[p_custom_index];
+// Whether a shadow ray from p_origin along p_direction gets p_distance far without meeting anything in p_mask.
+bool rt_hit_unshadowed(vec3 p_origin, vec3 p_direction, float p_distance, uint p_mask) {
+	rayQueryEXT shadow_query;
+	rayQueryInitializeEXT(shadow_query, tlas, gl_RayFlagsTerminateOnFirstHitEXT, p_mask, p_origin, 0.0, p_direction, p_distance);
+#ifdef RT_ALPHA_TRACE
+	RT_ALPHA_TRACE(shadow_query)
+#else
+	// Alpha tested casters are candidates this loop never confirms, so they cast nothing here.
+	while (rayQueryProceedEXT(shadow_query)) {
+	}
+#endif
+	return rayQueryGetIntersectionTypeEXT(shadow_query, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// The scene shader's get_omni_attenuation().
+float rt_hit_omni_attenuation(float p_distance, float p_inv_range, float p_decay) {
+	float nd = p_distance * p_inv_range;
+	nd *= nd;
+	nd *= nd;
+	nd = max(1.0 - nd, 0.0);
+	nd *= nd;
+	return nd * pow(max(p_distance, 0.0001), -p_decay);
+}
+
+// The outgoing light of the surface at p_hit_world, as the last frame's colour buffer would hold it. p_entry is the hit
+// table entry (the instance's shader binding table offset). r_shared_visibility carries each directional light's
+// visibility from one hit of a pixel to the next under RT_HIT_SHADOWS_SHARED: start it at vec4(-1.0), not traced yet.
+vec3 rt_hit_shade(uint p_entry, uint p_primitive, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, inout vec4 r_shared_visibility) {
+	RTHitEntry entry = rt_hit_table.data[p_entry];
 	if (entry.geometry.x == 0u && entry.geometry.y == 0u) {
 		return vec3(0.0);
 	}
@@ -178,6 +225,7 @@ vec3 rt_hit_shade(uint p_custom_index, uint p_primitive, mat4x3 p_object_to_worl
 
 	vec3 light = rt_hit_ambient(n);
 	vec3 origin = p_hit_world + n * p_bias;
+	uint shadows = rt_hit_lighting.counts.w;
 	for (uint i = 0u; i < min(rt_hit_lighting.counts.x, uint(RT_HIT_MAX_LIGHTS)); i++) {
 		vec3 l = rt_hit_lighting.lights[i].direction.xyz;
 		float n_dot_l = dot(n, l);
@@ -186,17 +234,45 @@ vec3 rt_hit_shade(uint p_custom_index, uint p_primitive, mat4x3 p_object_to_worl
 		}
 		uint shadow_mask = uint(rt_hit_lighting.lights[i].direction.w);
 		float visibility = 1.0;
-		if (shadow_mask != 0u) {
-			// Alpha tested casters are candidates the loop never confirms, so they cast nothing here: a leaf card is not a wall.
-			rayQueryEXT shadow_query;
-			rayQueryInitializeEXT(shadow_query, tlas, gl_RayFlagsTerminateOnFirstHitEXT, shadow_mask, origin, 0.0, l, 10000.0);
-			while (rayQueryProceedEXT(shadow_query)) {
-			}
-			if (rayQueryGetIntersectionTypeEXT(shadow_query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
-				visibility = 0.0;
+		if (shadow_mask != 0u && (shadows & RT_HIT_SHADOWS_DIRECTIONAL) != 0u) {
+			if ((shadows & RT_HIT_SHADOWS_SHARED) != 0u && r_shared_visibility[i] >= 0.0) {
+				visibility = r_shared_visibility[i];
+			} else {
+				visibility = rt_hit_unshadowed(origin, l, 10000.0, shadow_mask) ? 1.0 : 0.0;
+				r_shared_visibility[i] = visibility;
 			}
 		}
 		light += rt_hit_lighting.lights[i].color.rgb * (n_dot_l * visibility * (1.0 / 3.14159265359));
+	}
+
+	for (uint i = 0u; i < min(rt_hit_lighting.counts.z, uint(RT_HIT_MAX_POSITIONAL)); i++) {
+		vec3 to_light = rt_hit_lighting.positional[i].position.xyz - p_hit_world;
+		float distance = length(to_light);
+		float inv_range = rt_hit_lighting.positional[i].position.w;
+		if (distance * inv_range >= 1.0 || distance <= 0.0) {
+			continue;
+		}
+		vec3 l = to_light / distance;
+		float n_dot_l = dot(n, l);
+		if (n_dot_l <= 0.0) {
+			continue;
+		}
+		float attenuation = rt_hit_omni_attenuation(distance, inv_range, rt_hit_lighting.positional[i].color.a);
+		vec4 spot = rt_hit_lighting.positional[i].direction;
+		if (spot.w > -1.5) {
+			// The scene shader's spot cone.
+			float scos = max(dot(-l, spot.xyz), spot.w);
+			float rim = max(1e-4, (1.0 - scos) / max(1e-4, 1.0 - spot.w));
+			attenuation *= 1.0 - pow(rim, rt_hit_lighting.positional[i].misc.x);
+		}
+		if (attenuation <= 0.0) {
+			continue;
+		}
+		uint shadow_mask = uint(rt_hit_lighting.positional[i].misc.y);
+		if (shadow_mask != 0u && (shadows & RT_HIT_SHADOWS_POSITIONAL) != 0u && !rt_hit_unshadowed(origin, l, max(distance - p_bias, 0.001), shadow_mask)) {
+			continue;
+		}
+		light += rt_hit_lighting.positional[i].color.rgb * (n_dot_l * attenuation * (1.0 / 3.14159265359));
 	}
 	return albedo * light + entry.emission.rgb * rt_hit_lighting.misc.x;
 }

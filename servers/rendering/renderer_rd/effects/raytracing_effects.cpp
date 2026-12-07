@@ -267,6 +267,8 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 	ubo.misc[0] = hit_shading.emission_scale;
 	ubo.counts[0] = MIN(hit_shading.light_count, HitShading::MAX_LIGHTS);
 	ubo.counts[1] = hit_shading.enabled ? 1 : 0;
+	ubo.counts[2] = MIN(hit_shading.positional_count, HitShading::MAX_POSITIONAL);
+	ubo.counts[3] = hit_shading.shadows;
 	for (uint32_t i = 0; i < ubo.counts[0]; i++) {
 		const HitShading::Light &light = hit_shading.lights[i];
 		ubo.lights[i][0] = light.direction.x;
@@ -276,6 +278,24 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 		ubo.lights[i][4] = light.color.r;
 		ubo.lights[i][5] = light.color.g;
 		ubo.lights[i][6] = light.color.b;
+	}
+	for (uint32_t i = 0; i < ubo.counts[2]; i++) {
+		const HitShading::Positional &light = hit_shading.positional[i];
+		float *out = ubo.positional[i];
+		out[0] = light.position.x;
+		out[1] = light.position.y;
+		out[2] = light.position.z;
+		out[3] = light.inv_range;
+		out[4] = light.color.r;
+		out[5] = light.color.g;
+		out[6] = light.color.b;
+		out[7] = light.attenuation;
+		out[8] = light.spot_direction.x;
+		out[9] = light.spot_direction.y;
+		out[10] = light.spot_direction.z;
+		out[11] = light.spot_cos_angle;
+		out[12] = light.spot_exponent;
+		out[13] = float(light.shadow_mask);
 	}
 	RD::get_singleton()->buffer_update(hit_lighting_ubo, 0, sizeof(HitLightingUBO), &ubo);
 }
@@ -435,6 +455,12 @@ void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	RD::get_singleton()->compute_list_end();
 }
 
+// GODOT_RT_SKIP=alpharays leaves alpha tested surfaces out of reflection and global illumination rays, as before they were
+// tested there: the control for the tests, read every frame like offscreen.
+static bool _alpha_rays_skipped() {
+	return OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("alpharays");
+}
+
 void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const ReflectionSettings &p_settings) {
 	if (_skip_stage("trace")) {
 		return;
@@ -458,6 +484,7 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
 	push_constant.interleave = p_settings.interleave;
 	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
+	push_constant.alpha_test = (frame_params.alpha != nullptr && frame_params.visible_alpha && !_alpha_rays_skipped()) ? 1 : 0;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -473,6 +500,9 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, reflections_pipelines[variant]);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, _hit_set(shader), 1);
+	if (frame_params.alpha != nullptr) {
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader, 2), 2);
+	}
 	if (write_hit_distance) {
 		RD::Uniform u_hit_distance(RD::UNIFORM_TYPE_IMAGE, 6, p_settings.hit_distance_output);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last, u_hit_distance), 0);
@@ -506,6 +536,7 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
 	push_constant.interleave = p_settings.interleave;
 	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
+	push_constant.alpha_test = (frame_params.alpha != nullptr && frame_params.visible_alpha && !_alpha_rays_skipped()) ? 1 : 0;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -521,6 +552,9 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi_pipelines[variant]);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, _hit_set(shader), 1);
+	if (frame_params.alpha != nullptr) {
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader, 2), 2);
+	}
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last), 0);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);

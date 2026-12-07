@@ -3962,7 +3962,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	if (p_viewport.is_valid() && p_reflection_probe.is_null() && scene_render->raytracing_wants_scene(p_viewport)) {
 		_gather_raytracing_instances(scenario);
-		scene_render->raytracing_set_scene(p_scenario, p_viewport, raytracing_instances_scratch.ptr(), raytracing_instances_scratch.size());
+		scene_render->raytracing_set_scene(p_scenario, p_viewport, raytracing_instances_scratch.ptr(), raytracing_instances_scratch.size(), raytracing_lights_scratch.ptr(), raytracing_lights_scratch.size());
 	}
 
 	RENDER_TIMESTAMP("Render 3D Scene");
@@ -4046,8 +4046,16 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 // Particle systems too; the renderer keeps only those that opted in (GPUParticles3D.raytracing_enabled).
 void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario) {
 	raytracing_instances_scratch.clear();
+	raytracing_lights_scratch.clear();
 	for (SelfList<Instance> *E = p_scenario->instances.first(); E; E = E->next()) {
 		Instance *instance = E->self();
+		if (instance->visible && instance->base_type == RSE::INSTANCE_LIGHT && instance->base_data != nullptr) {
+			const RSE::LightType light_type = RSG::light_storage->light_get_type(instance->base);
+			if (light_type == RSE::LIGHT_OMNI || light_type == RSE::LIGHT_SPOT) {
+				raytracing_lights_scratch.push_back(static_cast<InstanceLightData *>(instance->base_data)->instance);
+			}
+			continue;
+		}
 		if (!instance->visible || (instance->base_type != RSE::INSTANCE_MESH && instance->base_type != RSE::INSTANCE_MULTIMESH && instance->base_type != RSE::INSTANCE_PARTICLES) || instance->base_data == nullptr) {
 			continue;
 		}
