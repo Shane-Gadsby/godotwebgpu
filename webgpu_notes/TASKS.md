@@ -4278,6 +4278,11 @@ many casters but cheap ones can still cost more than it saves (the threshold cou
 max cost about 0.1 to 0.2 ms. GPU culling pays in dense scenes (the city above), not on an open racing circuit, so a game like
 this one should leave it off or at frustum.
 
+**The city figures above are unconfirmed (2026-12-07).** `bench_shadows.sh` re-run with the 3D at 1080p in a quarter-size
+window (trap 126) on a busy machine: city with the deck from a street, `mm=0`, GPU p10 best of three 1.980 ms (normal
+path), 1.914 (gpu driven, casters left to the CPU) and 1.940 (this change), so no gain; with the default 50,000 multimesh
+instances all three arms were 6.22 ms. The same run in a full-size window read 38 ms. Re-take on an idle machine.
+
 **Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
 
 - **Trap 2.76-g: the two-phase cull has to know about the depth pre-pass before it begins.** `depth_pre_pass` is only known
