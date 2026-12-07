@@ -552,6 +552,31 @@ void AudioDriverWeb::set_sample_playback_occlusion(const Ref<AudioSamplePlayback
 	godot_audio_sample_set_occlusion(playback->id, p_gain, p_cutoff_hz);
 }
 
+bool AudioDriverWeb::is_reverb_supported() const {
+	return true;
+}
+
+void AudioDriverWeb::set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse) {
+	ERR_FAIL_COND(p_impulse.is_null());
+	// The browser convolves, so it takes the samples as they are (and prepares them itself).
+	godot_audio_sample_reverb_set_impulse(p_impulse->get_rate(), p_impulse->get_frames(), p_impulse->get_channel(0), p_impulse->get_channel(1));
+}
+
+void AudioDriverWeb::set_sample_reverb_level(float p_level) {
+	godot_audio_sample_reverb_set_level(p_level);
+}
+
+void AudioDriverWeb::set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	// A send that has settled is the same as the last one and does not cross into JS.
+	if (!playback || playback->reverb_send == p_send) {
+		return;
+	}
+	playback->reverb_send = p_send;
+	godot_audio_sample_set_reverb_send(playback->id, p_send);
+}
+
 void AudioDriverWeb::set_sample_bus_count(int p_count) {
 	godot_audio_sample_bus_set_count(p_count);
 }

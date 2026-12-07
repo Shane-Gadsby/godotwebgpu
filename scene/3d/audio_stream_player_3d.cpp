@@ -886,7 +886,7 @@ void AudioStreamPlayer3D::_apply_occlusion(const Ref<AudioStreamPlayback> &p_pla
 }
 
 void AudioStreamPlayer3D::_apply_reverb(const Ref<AudioStreamPlayback> &p_playback) {
-	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, reverb_send);
+	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(reverb_send));
 }
 
 void AudioStreamPlayer3D::set_use_reverb(bool p_enable) {

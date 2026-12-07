@@ -71,6 +71,12 @@ constexpr int SPECTRUM_SIZE = BLOCK_FRAMES + 1;
 constexpr float CROSSFADE_SECONDS = 0.5f;
 // How a send's gain settles, as the occlusion gain and the web's setTargetAtTime() (a quarter of a block).
 constexpr float SEND_TIME_CONSTANT_FRAMES = BLOCK_FRAMES / 4.0f;
+// A send is kept in steps of 1/SEND_STEPS, so a send that has settled stops changing (and the web driver stops hearing
+// about it).
+constexpr float SEND_STEPS = 128.0f;
+_FORCE_INLINE_ float quantize_send(float p_send) {
+	return MAX(Math::round(p_send * SEND_STEPS) / SEND_STEPS, 0.0f);
+}
 // A hit nearer the listener than this counts as being this far, so a wall at arm's length does not make a spike.
 constexpr float MIN_LISTENER_DISTANCE = 0.5f;
 // How much of a reflection's direction is diffuse; the rest is a mirror.

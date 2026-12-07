@@ -7,7 +7,8 @@
  * behavior (loop modes, volume ramps and fades, bus sends/solo/mute/move, positions, the 3D high shelf), and in
  * hrtf_tests.js the HRTF worklet against a stored run of the engine's C++ voice (hrtf_reference.bin), and in
  * occlusion_tests.js the occlusion low-pass and gain against a stored run of the engine's C++ filter
- * (occlusion_reference.bin).
+ * (occlusion_reference.bin), and in reverb_tests.js the reverb send and ConvolverNodes against a stored run of the
+ * engine's convolver (reverb_reference.bin).
  *
  * Usage:
  *   node run_tests.mjs [--filter <substring>] [--chrome <path>]
