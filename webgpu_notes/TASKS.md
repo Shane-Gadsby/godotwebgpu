@@ -4706,8 +4706,14 @@ each piece did not need its own ten files of plumbing.
   At the boost clock every arm is between 0.9 and 1.4 ms and the differences are inside the round to round noise of about 0.3 ms;
   at the low clock, which is steady, the atmosphere is 0.3 ms over a procedural sky (4 percent), shafts 0.1 ms over that, the day
   extras nothing measurable and the night sky 0.7 ms over a night with them off (8 percent). Divide those by about 6.5 for the boost
-  clock (8.5 ms against 1.3 ms is the clock ratio of this card): 0.05 ms, 0.02 ms and 0.1 ms. A locked clock would turn this into
-  one table; the harness is ready for it.
+  clock (8.5 ms against 1.3 ms is the clock ratio of this card): 0.05 ms, 0.02 ms and 0.1 ms.
+- **Locked clock (2026-12-07, run by the user as root with `sudo webgpu_tests/atmosphere_phase2/bench_locked.sh`, which locks
+  the graphics clock with `nvidia-smi -lgc`, runs `bench.sh` as the user and resets the clock on any exit).** 2505 MHz, the
+  clock sampled at 2505 throughout, two runs of ten rounds each, every round steady. Mean GPU ms, run 1 / run 2: off 0.936 /
+  0.908, on 0.970 / 0.959, shafts 0.975 / 0.965, day extras 0.988 / 0.956, night without moon and stars 0.951 / 0.921, night
+  1.010 / 0.986. So the atmosphere costs 0.03 to 0.05 ms over a procedural sky, shafts under 0.01 ms, the day extras (sun
+  disc, limb, corona) 0 to 0.02 ms and the night sky (moon, stars, Milky Way) 0.06 ms. All smaller than the scaled estimates
+  above, which they replace. Results are kept in `~/atmosphere_bench_locked/`.
 
 *Not done.* A shaft is as sharp as one froxel (27 pixels at Medium at 1080p); a sun with a clipmap or ray traced shadow gets no
 shafts; the moon has no shadow shafts and a third light is only dimmed by the air; the moon's disc has no real maria, only noise;
