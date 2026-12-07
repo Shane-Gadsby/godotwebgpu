@@ -5429,6 +5429,35 @@ inwards); reversing the sign of the rudder's lift fails `rudder_starboard_turns_
 (+12.4 and -12.8 deg/s: it turns the wrong way); reversing the surface spring of the swimmer fails the three checks
 that need it to float (feet at -1.649 m, not -1.350 m).
 
+**Follow-up: the boats floated beside the drawn waves (2026-12-07, board task 128, look `buoyancy-float-look-2`).** The
+user's note on the first videos: the objects "look almost like they float on invisible waves above/below the water".
+They did. The shader read the FFT's displacement texture at `p / tile`, but texel `i` holds the sea at `i / N` of a tile
+while a lookup at `i / N` lands halfway between texels `i - 1` and `i`, so every cascade was drawn **half a texel late**:
+0.78 m in x and z on the 400 m tile (the 100 m tile 0.2 m, the rest less). OceanSpectrum, and so every body, had the
+sea where the maths puts it. On a 1 m sea that is 0.1 to 0.2 m of height, in both signs, a body riding a different wave
+from the one beside it. Measured with `webgpu_tests/buoyancy/surface_match.gd` (an orthographic camera looking along +x
+at a 12 cm slab, so the picture is the drawn profile across one x; `get_height_at()` along the same line; 16 slabs at four
+wave times, choppy sea, wave_height 0.9): the difference was **0.126 m rms overall, 0.22 m at worst** (0.127 with
+choppiness 0, so the sideways push of the crests was not it), and shifting the query by (-0.5..-1) m in x and z cut it
+to 0.04, which is what pointed at the half texel. Fixed in `water_shaders.cpp` (`cascade_offset()` adds
+`0.5 * inv_resolution`, which moves the displacement and the normal and foam lookups together): **0.045 m rms
+overall, 0.067 at worst** with the two long cascades the query sums, 0.029 with all four (that missing 0.035 is the
+25 m and 6 m tiles: ripples a boat does not feel, and the reason `QUERY_CASCADES` stays 2). Ruled out by measurement:
+the time base (a physics tick sees `wave_time` 0 to one frame old, 25 ms at 30 fps, under 3 cm on a 1 m sea; not
+changed), the mode subset (4 cascades instead of 2 moves 0.126 to 0.119 before the fix), choppiness, the sample
+grid (1.5 m spacing is far below the waves that matter). The check `surface_match.gd` is in `run.sh` (once, on the
+first engine; needs Vulkan and xvfb-run or a display) with limit 0.08 m, and `MUTATE=1` runs it with the query moved by the
+old 0.78 m, which must fail. The demo gained `boat_low` and `debris_low` (camera just above the waves, so the waterline of
+the hull is in view) and `MARKERS=1` (yellow beads at `get_height_at()` round the boat and beside each piece of debris).
+
+The same videos had a second fault of the demo's own: the boat, the crates and the barrels were on render layer 1, which
+`shore_capture_mask` captures by default, so each of them was a shoal in the ground map. The sea was flattened round
+every one (the waves are damped to 15% in water that shallow, for the CPU query too) and a shore wave was raised beside
+it, which from a low camera showed as a pale 30 m slab on the horizon: floating things on a patch of water of their own.
+The demo now puts its floating visuals on layer 2 and the sea's `shore_capture_mask` is 1; `Buoyancy3D`'s class
+description says the same to users (the capture mask documentation already did). Nothing in the engine did that
+automatically and nothing does now: a node that moves layers of its parent's meshes behind the user's back would be worse.
+
 **CPU cost.** One tick of one `Buoyancy3D` on a choppy sea (`perf.gd`, an optimised editor build, `speed_trace`, not `dev_build`;
 a dev build is 50 to 100 times slower on the water query, trap 2.85-g): a `get_height_at()` is **about 20 us**, and a tick
 is that times the points it asks about, plus 0.15 ms once a frame for the water node to move its 4000 modes to the new
@@ -6587,6 +6616,17 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.85-g: a dev build is 50 to 100 times slower than a release one on the water queries.** One `get_height_at()` is
   about 100 us at `-O0` against 2.5 us optimised, so a 100 vertex hull costs 10 ms in the editor's dev build and the
   numbers of `webgpu_tests/buoyancy/perf.gd` mean nothing from it; time hulls in an optimised build.
+- **Trap 2.85-h: a texel is a point, a texture lookup is a cell.** The FFT output's texel `i` is the sea at `i * tile / N`;
+  `texture(t, i / N)` returns the blend of texels `i - 1` and `i`, half a texel (0.78 m on the 400 m tile) away, so a
+  water shader that samples at `p / tile` draws the sea shifted from its own spectrum. Nothing that compares the GPU's texels
+  with the CPU's modes can see it (`--verify` reads the texels, rms 0.053 m, and passed throughout), and trap 2.79-c's
+  shift check only covered the cascade offsets. Compare the **drawn** surface: `buoyancy/surface_match.gd` renders a slab of
+  the scene and finds the profile in the picture. Measure the picture, not the data behind it.
+- **Trap 2.85-i: a boat in the ground capture is a shoal.** With `shore_waves` on (the default) and the default
+  `shore_capture_mask` (all layers) every floating mesh is photographed as sea floor: the waves round it are damped to 15% and a
+  shore wave stands next to it. It looks exactly like a body riding "invisible waves", and the height queries agree with
+  it (they follow the shore), so no height check sees it. `NOSHORE=1` in `demo.sh` (shore_waves 0) is the quick test: if the
+  slab or the flat patch goes, it was the capture.
 
 120. **Two engine builds running one project deleted each other's shader caches** (2026-12-07, board task 123).
   `ShaderRD::initialize()` removed every cache group directory the running build would never ask for, so two worker

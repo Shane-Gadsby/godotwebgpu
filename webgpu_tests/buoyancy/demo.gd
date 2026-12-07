@@ -3,6 +3,10 @@ extends SceneTree
 #   SHOT=boat    a motor boat running over a choppy sea, orbit camera
 #   SHOT=turn    the same boat with full rudder, camera high above
 #   SHOT=debris  crates and barrels dropped into the sea, a heavy ball as well
+#   SHOT=boat_low, debris_low   the same, from just above the waves so the waterline on each hull is in view
+#   DURATION=<s>  shortens a shot
+#   MARKERS=1    small yellow beads at the height WaterSurface3D.get_height_at() gives, round the boat and beside each
+#                piece of debris: they should sit on the drawn surface, which is how the bodies feel the sea
 #   SHOT=under   a camera that dives through the surface, sinks, looks around and comes up to the waterline
 # Run with --write-movie <file.avi> --fixed-fps 30 --resolution 1280x720 (see demo.sh). The hull of the boat is its
 # own simulation hull: ten triangles.
@@ -17,6 +21,9 @@ var boat: RigidBody3D
 var ship: ShipPropulsion3D
 var smooth_target := Vector3.ZERO
 var seed_rng := RandomNumberGenerator.new()
+var markers: Array = []
+var marker_bodies: Array = []
+var markers_on := OS.get_environment("MARKERS") == "1"
 
 
 func _initialize() -> void:
@@ -26,6 +33,11 @@ func _initialize() -> void:
 	sea.name = "Sea"
 	sea.sea_state = WaterSurface3D.SEA_STATE_CHOPPY
 	sea.wave_height = 0.9
+	# The ground capture sees layer 1 only, so boats and debris (layer 2) leave no bump in the sea floor that would
+	# flatten the waves around them and raise a shore wave next to them.
+	sea.shore_capture_mask = 1
+	if OS.has_environment("NOSHORE"):
+		sea.shore_waves = 0.0
 	sea.shallow_color = Color(0.12, 0.55, 0.55)
 	root.add_child(sea)
 	cam = Camera3D.new()
@@ -39,7 +51,12 @@ func _initialize() -> void:
 		"turn":
 			duration = 22.0
 			_boat(true)
-		"debris":
+		"boat_low":
+			duration = 20.0
+			_boat(false)
+		"sea":
+			duration = 8.0
+		"debris", "debris_low":
 			duration = 16.0
 			_debris()
 		"under":
@@ -48,6 +65,53 @@ func _initialize() -> void:
 		_:
 			duration = 4.0
 			_boat(false)
+
+
+func _make_marker() -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	m.layers = 2 # Not layer 1, the ground capture's: a floating thing is not the sea floor.
+	var sm := SphereMesh.new()
+	sm.radius = 0.09
+	sm.height = 0.18
+	m.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.9, 0.0)
+	m.material_override = mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(m)
+	return m
+
+
+func _update_markers() -> void:
+	if not markers_on:
+		return
+	if markers.is_empty():
+		if boat:
+			for i in 28:
+				markers.append(_make_marker())
+		else:
+			for b in root.get_children():
+				if b is RigidBody3D:
+					marker_bodies.append(b)
+					markers.append(_make_marker())
+	if boat:
+		var xf := boat.global_transform
+		for i in markers.size():
+			var a := TAU * float(i) / float(markers.size())
+			var p := xf * Vector3(sin(a) * 2.2, 0.0, cos(a) * 5.6)
+			markers[i].global_position = Vector3(p.x, sea.get_height_at(p), p.z)
+	else:
+		for i in markers.size():
+			var p: Vector3 = marker_bodies[i].global_position + Vector3(0.9, 0, 0)
+			markers[i].global_position = Vector3(p.x, sea.get_height_at(p), p.z)
+
+
+func _low_orbit(target: Vector3, radius: float, angle: float) -> void:
+	smooth_target = smooth_target.lerp(target, 0.08) if t > 0.1 else target
+	var xz := Vector2(smooth_target.x, smooth_target.z) + Vector2(cos(angle), sin(angle)) * radius
+	cam.global_position = Vector3(xz.x, sea.get_height_at(Vector3(xz.x, 0, xz.y)) + 1.1, xz.y)
+	cam.look_at(smooth_target + Vector3(0, 0.3, 0), Vector3.UP)
 
 
 func _environment() -> void:
@@ -135,6 +199,7 @@ func _boat(turning: bool) -> void:
 	shape.shape = box
 	boat.add_child(shape)
 	var mi := MeshInstance3D.new()
+	mi.layers = 2 # Not layer 1, the ground capture's: a floating thing is not the sea floor.
 	mi.mesh = hull
 	var hm := StandardMaterial3D.new()
 	hm.albedo_color = Color(0.75, 0.12, 0.1)
@@ -143,6 +208,7 @@ func _boat(turning: bool) -> void:
 	boat.add_child(mi)
 	# Cabin and windscreen: looks only.
 	var cabin := MeshInstance3D.new()
+	cabin.layers = 2 # Not layer 1, the ground capture's: a floating thing is not the sea floor.
 	var cm := BoxMesh.new()
 	cm.size = Vector3(1.9, 0.9, 2.6)
 	cabin.mesh = cm
@@ -179,6 +245,7 @@ func _barrel(pos: Vector3, density: float, volume_grid: Vector3i) -> RigidBody3D
 	cs.shape = sh
 	body.add_child(cs)
 	var mi := MeshInstance3D.new()
+	mi.layers = 2 # Not layer 1, the ground capture's: a floating thing is not the sea floor.
 	var m := CylinderMesh.new()
 	m.top_radius = 0.32
 	m.bottom_radius = 0.32
@@ -211,6 +278,7 @@ func _crate(pos: Vector3, size: float, density: float) -> RigidBody3D:
 	cs.shape = sh
 	body.add_child(cs)
 	var mi := MeshInstance3D.new()
+	mi.layers = 2 # Not layer 1, the ground capture's: a floating thing is not the sea floor.
 	var m := BoxMesh.new()
 	m.size = Vector3.ONE * size
 	mi.mesh = m
@@ -257,6 +325,7 @@ func _debris() -> void:
 	cs.shape = sh
 	ball.add_child(cs)
 	var mi := MeshInstance3D.new()
+	mi.layers = 2 # Not layer 1, the ground capture's: a floating thing is not the sea floor.
 	var m := SphereMesh.new()
 	m.radius = 0.8
 	m.height = 1.6
@@ -316,6 +385,8 @@ func _under() -> void:
 
 
 func _process(delta: float) -> bool:
+	if OS.has_environment("DURATION"):
+		duration = float(OS.get_environment("DURATION"))
 	t += delta
 	match shot:
 		"boat":
@@ -329,10 +400,18 @@ func _process(delta: float) -> bool:
 			cam.look_at(head + Vector3(0, 0, 0), Vector3.UP)
 		"debris":
 			_orbit(Vector3(0, 0, 0), 15.0, 5.0, t * 0.18)
+		"boat_low":
+			ship.rudder = 0.0
+			_low_orbit(boat.global_position, 14.0, t * 0.1 + 2.0)
+		"debris_low":
+			_low_orbit(Vector3(0, 0, 0), 11.0, t * 0.12)
+		"sea":
+			_low_orbit(Vector3(0, 0, 0), 11.0, t * 0.12)
 		"under":
 			_under_camera()
 		_:
 			_orbit(boat.global_position, 17.0, 4.5, t * 0.2)
+	_update_markers()
 	return t >= duration
 
 
