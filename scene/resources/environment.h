@@ -35,6 +35,7 @@
 #include "scene/resources/texture.h"
 
 class Sky;
+class AtmospherePreset;
 
 class Environment : public Resource {
 	GDCLASS(Environment, Resource);
@@ -240,6 +241,7 @@ private:
 	bool atmosphere_affects_sky = true;
 	Color atmosphere_aerial_color = Color(1, 1, 1);
 	float atmosphere_aerial_color_mix = 0.0;
+	Ref<AtmospherePreset> atmosphere_preset;
 	float atmosphere_sun_angular_size = 0.0;
 	float atmosphere_sun_limb_darkening = 1.0;
 	float atmosphere_sun_corona = 0.0;
@@ -639,6 +641,8 @@ public:
 	Color get_atmosphere_aerial_color() const;
 	void set_atmosphere_aerial_color_mix(float p_aerial_color_mix);
 	float get_atmosphere_aerial_color_mix() const;
+	void set_atmosphere_preset(const Ref<AtmospherePreset> &p_preset);
+	Ref<AtmospherePreset> get_atmosphere_preset() const;
 	void set_atmosphere_sun_angular_size(float p_value);
 	float get_atmosphere_sun_angular_size() const;
 	void set_atmosphere_sun_limb_darkening(float p_value);

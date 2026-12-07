@@ -81,7 +81,7 @@
 			If [code]true[/code], the sky is seen through the atmosphere: the [Sky] material's output is dimmed by the air in front of it, the atmosphere's scattered light and the sun's disc are added, and the radiance map used for ambient light and reflections follows. This is what the built-in sky materials want. If [code]false[/code], the sky (and its radiance map) is drawn exactly as the [Sky] material draws it, for art-directed [code]shader_type sky[/code] skies; the aerial perspective haze on geometry and the sun's color through the air still apply. Pair with [member atmosphere_aerial_color] to match the haze to the sky's horizon.
 		</member>
 		<member name="atmosphere_enabled" type="bool" setter="set_atmosphere_enabled" getter="is_atmosphere_enabled" default="false">
-			If [code]true[/code], a physically based atmosphere (Hillaire, 2020) drives the sky, the colour of the sun reaching the scene, and distance haze (aerial perspective) on opaque and transparent surfaces, all from one model, so changing the sun's angle changes all three together. Needs [member background_mode] set to [constant BG_SKY] with a [Sky] to draw the sky; the sky's material, if any, is treated as what lies beyond the atmosphere (a stars shader, say), and an empty [Sky] shows black space. The sun is the brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only; without one the sky is dark.
+			If [code]true[/code], a physically based atmosphere (Hillaire, 2020) drives the sky, the colour of the sun reaching the scene, and distance haze (aerial perspective) on opaque and transparent surfaces, all from one model, so changing the sun's angle changes all three together. Needs [member background_mode] set to [constant BG_SKY]. With no [Sky] set, the atmosphere draws the sky by itself, so a new scene needs no sky set-up; with one, the sky's material is treated as what lies beyond the atmosphere (a stars shader, say), and an empty [Sky] shows black space. The sun is the brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only; without one the sky is dark.
 			The atmosphere composes with [member fog_enabled], [member volumetric_fog_enabled] and [member light_shafts_enabled]: the fogs are seen through it.
 			Only the Forward+ renderer on a native desktop driver has it. Where [method RenderingServer.is_atmosphere_supported] is [code]false[/code] (Mobile, Compatibility, the web) the sky and fog the environment already has are used and this does nothing. The quality is [member ProjectSettings.rendering/environment/atmosphere/quality], or [method RenderingServer.environment_set_atmosphere_quality] at run time.
 		</member>
@@ -100,8 +100,26 @@
 		<member name="atmosphere_mie_anisotropy" type="float" setter="set_atmosphere_mie_anisotropy" getter="get_atmosphere_mie_anisotropy" default="0.8">
 			The directionality of Mie scattering, the haze of dust and water around the sun. [code]0.0[/code] scatters evenly, values near [code]1.0[/code] gather light into a tight glow around the sun. Earth's is about [code]0.8[/code].
 		</member>
+		<member name="atmosphere_mie_color" type="Color" setter="set_atmosphere_mie_color" getter="get_atmosphere_mie_color" default="Color(1, 1, 1, 1)">
+			The color of the aerosols' (Mie) scattering and extinction. White on Earth; a reddish dust takes red out of the sun's path faster than blue, which is why a Martian sunset is blue. [member atmosphere_preset] sets it.
+		</member>
 		<member name="atmosphere_mie_density" type="float" setter="set_atmosphere_mie_density" getter="get_atmosphere_mie_density" default="1.0">
 			How much dust and water haze (Mie scattering) the air carries. Raise it for a hazy, pollen-heavy or dusty day with a big white halo around the sun; [code]0.0[/code] is perfectly clean air.
+		</member>
+		<member name="atmosphere_mie_scale_height" type="float" setter="set_atmosphere_mie_scale_height" getter="get_atmosphere_mie_scale_height" default="1200.0">
+			The height in meters over which the aerosols' (Mie) density falls to [code]1/e[/code]. Earth's is about [code]1200.0[/code].
+		</member>
+		<member name="atmosphere_milky_way_intensity" type="float" setter="set_atmosphere_milky_way_intensity" getter="get_atmosphere_milky_way_intensity" default="0.0">
+			The brightness of a procedural Milky Way along the galactic plane, with a bulge toward the galactic center and a dust lane. [code]0.0[/code] is off.
+		</member>
+		<member name="atmosphere_moon_disc_intensity" type="float" setter="set_atmosphere_moon_disc_intensity" getter="get_atmosphere_moon_disc_intensity" default="1.0">
+			Brightness multiplier of the moon's disc, like [member atmosphere_sun_disc_intensity] is for the sun's.
+		</member>
+		<member name="atmosphere_moon_enabled" type="bool" setter="set_atmosphere_moon_enabled" getter="is_atmosphere_moon_enabled" default="false">
+			If [code]true[/code], the second brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only is a moon. Its light is scattered by the air as the sun's is (a bluish night sky and haze), it is drawn as a disc in the sky whose phase follows where the sun is, and, like any directional light, it is dimmed by the air and gone below the horizon. Set the light's color and energy for the moon; [AtmosphereTimeOfDay] moves it and scales its energy by the phase.
+		</member>
+		<member name="atmosphere_ozone_absorption" type="Color" setter="set_atmosphere_ozone_absorption" getter="get_atmosphere_ozone_absorption" default="Color(0.3455, 1, 0.0452, 1)">
+			The color the ozone layer absorbs, relative to its strongest channel, with [member atmosphere_ozone_density] as the amount. Earth's absorbs mostly green and red, which keeps twilight blue. Another absorber, another twilight.
 		</member>
 		<member name="atmosphere_ozone_density" type="float" setter="set_atmosphere_ozone_density" getter="get_atmosphere_ozone_density" default="1.0">
 			How much of the ozone layer, which absorbs red and keeps the sky blue as the sun sets and the light passes through it, is present. [code]0.0[/code] removes it, which makes twilight skies greener.
@@ -109,14 +127,41 @@
 		<member name="atmosphere_planet_radius" type="float" setter="set_atmosphere_planet_radius" getter="get_atmosphere_planet_radius" default="6360000.0">
 			The radius of the planet in meters. Earth's is about [code]6360000.0[/code]. A smaller planet has a closer, more curved horizon.
 		</member>
+		<member name="atmosphere_preset" type="AtmospherePreset" setter="set_atmosphere_preset" getter="get_atmosphere_preset">
+			An [AtmospherePreset] that supplies the planet and the air in place of [member atmosphere_planet_radius], [member atmosphere_height], [member atmosphere_ground_albedo], [member atmosphere_rayleigh_scattering], [member atmosphere_rayleigh_density], [member atmosphere_rayleigh_scale_height], [member atmosphere_mie_color], [member atmosphere_mie_density], [member atmosphere_mie_anisotropy], [member atmosphere_mie_scale_height], [member atmosphere_ozone_density] and [member atmosphere_ozone_absorption]. The other properties (the sun, the haze, the stars) stay yours. Changing the resource updates every environment that uses it.
+		</member>
 		<member name="atmosphere_rayleigh_density" type="float" setter="set_atmosphere_rayleigh_density" getter="get_atmosphere_rayleigh_density" default="1.0">
 			How much of the small-molecule (Rayleigh) scattering the air has, which makes the sky blue and the sunset red. Raise it for a thicker, bluer atmosphere.
+		</member>
+		<member name="atmosphere_rayleigh_scale_height" type="float" setter="set_atmosphere_rayleigh_scale_height" getter="get_atmosphere_rayleigh_scale_height" default="8000.0">
+			The height in meters over which the air's (Rayleigh) density falls to [code]1/e[/code]. Earth's is about [code]8000.0[/code].
 		</member>
 		<member name="atmosphere_rayleigh_scattering" type="Color" setter="set_atmosphere_rayleigh_scattering" getter="get_atmosphere_rayleigh_scattering" default="Color(0.1753, 0.4096, 1, 1)">
 			The colour of Rayleigh scattering, as the relative strength per colour channel. The default is Earth's: blue scatters about six times as much as red. Change it to make a sky of another colour.
 		</member>
+		<member name="atmosphere_shafts" type="float" setter="set_atmosphere_shafts" getter="get_atmosphere_shafts" default="0.0">
+			The strength of light shafts in the aerial perspective haze. If above [code]0.0[/code], the haze is lit by the sun only where the sun's shadow map lets light through, so a gap in a cloud of smoke or a row of towers draws beams in the air. [code]1.0[/code] takes the shadow map's own contrast. Needs a [DirectionalLight3D] with shadows enabled and [member atmosphere_aerial_perspective] above [code]0.0[/code]; the shadow comes from the light's cascades, so a sun whose shadows come from a shadow clipmap or ray tracing leaves the haze unshadowed. A shaft's edge is about as sharp as one cell of the haze volume (see [member ProjectSettings.rendering/environment/atmosphere/quality]).
+		</member>
+		<member name="atmosphere_stars_intensity" type="float" setter="set_atmosphere_stars_intensity" getter="get_atmosphere_stars_intensity" default="0.0">
+			The brightness of a procedural star field behind the sky. The stars are seen through the air and washed out by its light, so twilight and day hide them with no switch. [code]0.0[/code] is off.
+		</member>
+		<member name="atmosphere_stars_rotation" type="Vector3" setter="set_atmosphere_stars_rotation" getter="get_atmosphere_stars_rotation" default="Vector3(0, 0, 0)">
+			The orientation of the star sphere, as Euler angles in radians (degrees in the inspector). The celestial pole is [code]+Y[/code] when it is zero. [AtmosphereTimeOfDay] sets it from the local sidereal time.
+		</member>
+		<member name="atmosphere_sun_angular_size" type="float" setter="set_atmosphere_sun_angular_size" getter="get_atmosphere_sun_angular_size" default="0.0">
+			The sun's apparent size in the sky, in degrees across. [code]0.0[/code] takes the size of the brightest [DirectionalLight3D] ([member Light3D.light_angular_distance]), or the real sun's [code]0.533[/code] degrees when that has none. A larger sun also widens the penumbra at the planet's horizon.
+		</member>
+		<member name="atmosphere_sun_corona" type="float" setter="set_atmosphere_sun_corona" getter="get_atmosphere_sun_corona" default="0.0">
+			The strength of a glow around the sun's disc that falls off with distance from it, up to [member atmosphere_sun_corona_size]. Off on Earth, where the air's own forward scattering is the glow; for a view from space, an eclipse or a stylised sky.
+		</member>
+		<member name="atmosphere_sun_corona_size" type="float" setter="set_atmosphere_sun_corona_size" getter="get_atmosphere_sun_corona_size" default="4.0">
+			How far the corona reaches, in sun radii.
+		</member>
 		<member name="atmosphere_sun_disc_intensity" type="float" setter="set_atmosphere_sun_disc_intensity" getter="get_atmosphere_sun_disc_intensity" default="100.0">
 			The brightness of the sun's disc in the sky, as a multiple of the sun's light colour and energy after the air has dimmed and reddened it. The size of the disc is the light's [member Light3D.light_angular_distance], or the real sun's 0.53 degrees when that is [code]0.0[/code]. Real sun brightness is far above what a screen can show; this is the multiplier for glow and bloom to pick up.
+		</member>
+		<member name="atmosphere_sun_limb_darkening" type="float" setter="set_atmosphere_sun_limb_darkening" getter="get_atmosphere_sun_limb_darkening" default="1.0">
+			How much darker the sun's disc is toward its edge, as the real sun's is, and redder there (the edge is dimmer in blue). [code]0.0[/code] is a flat disc. The disc's total light does not change with it.
 		</member>
 		<member name="background_camera_feed_id" type="int" setter="set_camera_feed_id" getter="get_camera_feed_id" default="1">
 			The ID of the camera feed to show in the background.

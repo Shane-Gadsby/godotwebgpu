@@ -35,6 +35,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/resources/atmosphere_preset.h"
 #include "scene/resources/gradient_texture.h"
 #include "scene/resources/sky.h"
 #include "servers/rendering/rendering_server.h"
@@ -1245,13 +1246,58 @@ float Environment::get_atmosphere_mie_scale_height() const {
 	return atmosphere_mie_scale_height;
 }
 
+void Environment::set_atmosphere_preset(const Ref<AtmospherePreset> &p_preset) {
+	if (atmosphere_preset == p_preset) {
+		return;
+	}
+	if (atmosphere_preset.is_valid()) {
+		atmosphere_preset->disconnect_changed(callable_mp(this, &Environment::_update_atmosphere));
+	}
+	atmosphere_preset = p_preset;
+	if (atmosphere_preset.is_valid()) {
+		atmosphere_preset->connect_changed(callable_mp(this, &Environment::_update_atmosphere));
+	}
+	_update_atmosphere();
+}
+
+Ref<AtmospherePreset> Environment::get_atmosphere_preset() const {
+	return atmosphere_preset;
+}
+
 void Environment::_update_atmosphere() {
-	RS::get_singleton()->environment_set_atmosphere(environment, atmosphere_enabled, atmosphere_planet_radius, atmosphere_height, atmosphere_ground_altitude, atmosphere_ground_albedo, atmosphere_intensity, atmosphere_sun_disc_intensity);
-	RS::get_singleton()->environment_set_atmosphere_scattering(environment, atmosphere_rayleigh_scattering, atmosphere_rayleigh_density, atmosphere_mie_density, atmosphere_mie_anisotropy, atmosphere_ozone_density, atmosphere_aerial_perspective, atmosphere_aerial_distance_scale);
+	// The medium: the preset resource's when there is one, the Environment's own properties otherwise.
+	float planet_radius = atmosphere_planet_radius;
+	float height = atmosphere_height;
+	Color ground_albedo = atmosphere_ground_albedo;
+	Color rayleigh_scattering = atmosphere_rayleigh_scattering;
+	float rayleigh_density = atmosphere_rayleigh_density;
+	float rayleigh_scale_height = atmosphere_rayleigh_scale_height;
+	Color mie_color = atmosphere_mie_color;
+	float mie_density = atmosphere_mie_density;
+	float mie_anisotropy = atmosphere_mie_anisotropy;
+	float mie_scale_height = atmosphere_mie_scale_height;
+	float ozone_density = atmosphere_ozone_density;
+	Color ozone_absorption = atmosphere_ozone_absorption;
+	if (atmosphere_preset.is_valid()) {
+		planet_radius = atmosphere_preset->get_planet_radius();
+		height = atmosphere_preset->get_atmosphere_height();
+		ground_albedo = atmosphere_preset->get_ground_albedo();
+		rayleigh_scattering = atmosphere_preset->get_rayleigh_scattering();
+		rayleigh_density = atmosphere_preset->get_rayleigh_density();
+		rayleigh_scale_height = atmosphere_preset->get_rayleigh_scale_height();
+		mie_color = atmosphere_preset->get_mie_color();
+		mie_density = atmosphere_preset->get_mie_density();
+		mie_anisotropy = atmosphere_preset->get_mie_anisotropy();
+		mie_scale_height = atmosphere_preset->get_mie_scale_height();
+		ozone_density = atmosphere_preset->get_ozone_density();
+		ozone_absorption = atmosphere_preset->get_ozone_absorption();
+	}
+	RS::get_singleton()->environment_set_atmosphere(environment, atmosphere_enabled, planet_radius, height, atmosphere_ground_altitude, ground_albedo, atmosphere_intensity, atmosphere_sun_disc_intensity);
+	RS::get_singleton()->environment_set_atmosphere_scattering(environment, rayleigh_scattering, rayleigh_density, mie_density, mie_anisotropy, ozone_density, atmosphere_aerial_perspective, atmosphere_aerial_distance_scale);
 	RS::get_singleton()->environment_set_atmosphere_look(environment, atmosphere_affects_sky, atmosphere_aerial_color, atmosphere_aerial_color_mix);
 	RS::get_singleton()->environment_set_atmosphere_sun(environment, atmosphere_sun_angular_size, atmosphere_sun_limb_darkening, atmosphere_sun_corona, atmosphere_sun_corona_size, atmosphere_shafts);
 	RS::get_singleton()->environment_set_atmosphere_night(environment, atmosphere_moon_enabled, atmosphere_moon_disc_intensity, atmosphere_stars_intensity, atmosphere_milky_way_intensity, Basis::from_euler(atmosphere_stars_rotation));
-	RS::get_singleton()->environment_set_atmosphere_medium(environment, atmosphere_mie_color, atmosphere_ozone_absorption, atmosphere_rayleigh_scale_height, atmosphere_mie_scale_height);
+	RS::get_singleton()->environment_set_atmosphere_medium(environment, mie_color, ozone_absorption, rayleigh_scale_height, mie_scale_height);
 }
 
 void Environment::set_volumetric_clouds_enabled(bool p_enabled) {
@@ -2666,6 +2712,8 @@ void Environment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_color"), &Environment::get_atmosphere_aerial_color);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_color_mix", "amount"), &Environment::set_atmosphere_aerial_color_mix);
 	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_color_mix"), &Environment::get_atmosphere_aerial_color_mix);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_preset", "preset"), &Environment::set_atmosphere_preset);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_preset"), &Environment::get_atmosphere_preset);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_angular_size", "value"), &Environment::set_atmosphere_sun_angular_size);
 	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_angular_size"), &Environment::get_atmosphere_sun_angular_size);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_limb_darkening", "value"), &Environment::set_atmosphere_sun_limb_darkening);
@@ -2736,6 +2784,7 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_distance_scale", PROPERTY_HINT_RANGE, "0,64,0.01,or_greater"), "set_atmosphere_aerial_distance_scale", "get_atmosphere_aerial_distance_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "atmosphere_affects_sky"), "set_atmosphere_affects_sky", "is_atmosphere_affecting_sky");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_aerial_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_aerial_color", "get_atmosphere_aerial_color");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "atmosphere_preset", PROPERTY_HINT_RESOURCE_TYPE, "AtmospherePreset"), "set_atmosphere_preset", "get_atmosphere_preset");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_color_mix", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_aerial_color_mix", "get_atmosphere_aerial_color_mix");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_angular_size", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater,suffix:°"), "set_atmosphere_sun_angular_size", "get_atmosphere_sun_angular_size");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_limb_darkening", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_sun_limb_darkening", "get_atmosphere_sun_limb_darkening");

@@ -11,7 +11,7 @@ LOG=$(mktemp)
 mkdir -p "$OUT"
 ARGS="--out=$OUT $EXTRA_ARGS"
 [ -n "$CASES" ] && ARGS="$ARGS --cases=$CASES"
-timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" "$B" --path "$HERE" --rendering-driver vulkan --rendering-method forward_plus -- $ARGS > "$LOG" 2>&1
+timeout 400 xvfb-run -a -s "-screen 0 1280x720x24" "$B" --path "$HERE" --rendering-driver vulkan --rendering-method forward_plus -- $ARGS > "$LOG" 2>&1
 grep -E "^(CASE|CHECK|sunset|ATMO2_DONE)|SCRIPT ERROR|ERROR:" "$LOG" | head -80
 grep -q ATMO2_DONE "$LOG" || { echo "FAIL: the run did not finish"; exit 1; }
 if grep -q "^CHECK fail" "$LOG" || ! grep -q "ATMO2_DONE failures=0" "$LOG"; then echo "FAIL"; exit 1; fi

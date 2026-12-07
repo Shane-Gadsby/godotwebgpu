@@ -349,3 +349,144 @@ func case_stars() -> void:
 	var day := await _shot("stars_by_day")
 	var day_diff := absf(_lum(_mean(day, whole)) - _lum(_mean(day_off, whole)))
 	_check("stars_are_hidden_by_day", day_diff < 0.003, "mean difference by day %.5f" % day_diff)
+
+# --- Absorption presets ---
+
+func case_presets() -> void:
+	props.visible = false
+	ground.visible = false
+	_aim_light(sun, 40.0)
+	_look(25.0, 90.0, 80.0)
+	var region := Rect2i(0, 0, 1280, 300)
+	var earth_plain := await _shot("preset_none")
+	var results := {}
+	for name in ["earth", "mars", "alien"]:
+		var p := AtmospherePreset.new()
+		match name:
+			"earth": p.load_preset(AtmospherePreset.PRESET_EARTH)
+			"mars": p.load_preset(AtmospherePreset.PRESET_MARS_DUST)
+			"alien": p.load_preset(AtmospherePreset.PRESET_ALIEN_GREEN)
+		env.atmosphere_preset = p
+		var img := await _shot("preset_%s_noon" % name)
+		results[name] = _mean(img, region)
+		# The same planet with the sun on its horizon: look at the sky around the sun.
+		_aim_light(sun, 3.0)
+		_look(8.0, 0.0, 70.0)
+		await _shot("preset_%s_sunset" % name)
+		_aim_light(sun, 40.0)
+		_look(25.0, 90.0, 80.0)
+	var e: Color = results["earth"]
+	var m: Color = results["mars"]
+	var a: Color = results["alien"]
+	_check("earth_preset_sky_is_blue", e.b > e.r * 1.4, "earth %s" % e)
+	_check("mars_preset_sky_is_butterscotch", m.r > m.b * 1.3, "mars %s" % m)
+	_check("alien_preset_sky_is_green", a.g > a.r * 1.2 and a.g > a.b * 1.1, "alien %s" % a)
+	# The Earth preset is what the Environment's own properties already were.
+	var earth_resource := AtmospherePreset.new()
+	env.atmosphere_preset = earth_resource
+	var earth_preset := _mean(await _shot("preset_earth_again"), region)
+	env.atmosphere_preset = null
+	var plain := _mean(await _shot("preset_none_again"), region)
+	_check("earth_preset_matches_the_plain_properties", absf(_lum(earth_preset) - _lum(plain)) < 0.01, "preset %.4f plain %.4f" % [_lum(earth_preset), _lum(plain)])
+	var mars_sunset := _mean(await _shot_with_preset("mars_sunset_check", AtmospherePreset.PRESET_MARS_DUST), Rect2i(540, 360, 200, 200))
+	var earth_sunset := _mean(await _shot_with_preset("earth_sunset_check", AtmospherePreset.PRESET_EARTH), Rect2i(540, 360, 200, 200))
+	_check("mars_sunset_is_bluer_than_earth_s", mars_sunset.b / max(mars_sunset.r, 0.001) > 1.5 * earth_sunset.b / max(earth_sunset.r, 0.001), "mars %s earth %s" % [mars_sunset, earth_sunset])
+
+func _shot_with_preset(name: String, which: int) -> Image:
+	var p := AtmospherePreset.new()
+	p.load_preset(which)
+	env.atmosphere_preset = p
+	_aim_light(sun, 1.5)
+	_look(3.0, 0.0, 70.0)
+	return await _shot(name)
+
+# --- The time of day helper ---
+
+func case_time_of_day() -> void:
+	var T = ClassDB.instantiate("AtmosphereTimeOfDay")
+	# The sun at an equinox noon over the equator is overhead; at a solstice noon at 45 degrees it is 45 + 23.44 degrees from the horizon on either side.
+	var s1: Dictionary = T.calculate(0.0, 0.0, 0.0, 2026, 3, 20, 12.1, 0.0)
+	_check("equinox_noon_sun_is_overhead", s1.sun_elevation > 88.0, "elevation %.2f" % s1.sun_elevation)
+	var s2: Dictionary = T.calculate(45.0, 0.0, 0.0, 2026, 6, 21, 12.03, 0.0)
+	_check("june_solstice_noon_at_45_north", absf(s2.sun_elevation - 68.44) < 0.6, "elevation %.2f" % s2.sun_elevation)
+	_check("june_solstice_noon_sun_is_south", absf(s2.sun_azimuth - 180.0) < 3.0, "azimuth %.1f" % s2.sun_azimuth)
+	var s3: Dictionary = T.calculate(45.0, 0.0, 0.0, 2026, 12, 21, 11.97, 0.0)
+	_check("december_solstice_noon_at_45_north", absf(s3.sun_elevation - 21.56) < 0.6, "elevation %.2f" % s3.sun_elevation)
+	var s4: Dictionary = T.calculate(45.0, 0.0, 0.0, 2026, 6, 21, 0.0, 0.0)
+	_check("midnight_sun_is_below_the_horizon", s4.sun_elevation < -20.0, "elevation %.2f" % s4.sun_elevation)
+	var rise: Dictionary = T.calculate(45.0, 0.0, 0.0, 2026, 3, 20, 6.0, 0.0)
+	_check("equinox_sun_rises_in_the_east", absf(rise.sun_azimuth - 90.0) < 8.0 and absf(rise.sun_elevation) < 5.0, "az %.1f el %.2f" % [rise.sun_azimuth, rise.sun_elevation])
+	# North turns the world: with north at +90 degrees the sun that was south is toward... the direction rotates with it.
+	var turned: Dictionary = T.calculate(45.0, 0.0, 0.0, 2026, 6, 21, 12.03, PI / 2.0)
+	_check("north_angle_turns_the_sky", turned.sun_direction.distance_to(s2.sun_direction.rotated(Vector3.UP, -PI / 2.0)) < 0.01 or turned.sun_direction.distance_to(s2.sun_direction.rotated(Vector3.UP, PI / 2.0)) < 0.01, "%s vs %s" % [turned.sun_direction, s2.sun_direction])
+	# The moon: new on 2026-12-09, full on 2026-12-24 (to within a day).
+	var full: Dictionary = T.calculate(0.0, 0.0, 0.0, 2026, 12, 24, 1.5, 0.0)
+	var new: Dictionary = T.calculate(0.0, 0.0, 0.0, 2026, 12, 9, 23.9, 0.0)
+	_check("full_moon_is_lit", full.moon_illumination > 0.95 and absf(full.moon_phase - 0.5) < 0.05, "illumination %.3f phase %.3f" % [full.moon_illumination, full.moon_phase])
+	_check("new_moon_is_dark", new.moon_illumination < 0.05, "illumination %.3f" % new.moon_illumination)
+	# The star sphere: a rotation, with the celestial pole at the latitude's elevation, due north.
+	var basis: Basis = s2.stars_basis
+	var pole := basis.transposed() * Vector3.UP
+	_check("stars_basis_is_a_rotation", absf(basis.determinant() - 1.0) < 0.001 and basis.orthonormalized().is_equal_approx(basis), "det %.4f" % basis.determinant())
+	_check("celestial_pole_is_at_the_latitude", absf(rad_to_deg(asin(pole.y)) - 45.0) < 0.1 and pole.z < -0.5, "pole %s" % pole)
+	# Placing the lights.
+	T.latitude = 45.0
+	T.month = 6
+	T.day = 21
+	T.hour = 12.03
+	T.sun_path = NodePath("../Sun")
+	T.moon_path = NodePath("../Moon")
+	T.environment = env
+	T.name = "TimeOfDay"
+	sun.name = "Sun"
+	moon.name = "Moon"
+	add_child(T)
+	T.hour = 12.03
+	var placed: Vector3 = sun.global_basis.z
+	_check("helper_aims_the_sun_light", placed.distance_to(s2.sun_direction) < 0.01, "%s vs %s" % [placed, s2.sun_direction])
+	T.hour = 0.0
+	_check("helper_sets_the_star_sphere", env.atmosphere_stars_rotation.length() > 0.01, "%s" % env.atmosphere_stars_rotation)
+	T.queue_free()
+	sun.name = "SunLight"
+	moon.name = "MoonLight"
+
+# Run only on request: a day of sky as a numbered PNG sequence (ffmpeg makes the video).
+func case_zz_sweep() -> void:
+	if not ("zz_sweep" in OS.get_cmdline_user_args()[-1] or "--cases=zz_sweep" in OS.get_cmdline_user_args()):
+		return
+	var T = ClassDB.instantiate("AtmosphereTimeOfDay")
+	T.latitude = 40.0
+	T.month = 9
+	T.day = 10
+	T.sun_path = NodePath("../Sun")
+	T.moon_path = NodePath("../Moon")
+	T.environment = env
+	sun.name = "Sun"
+	moon.name = "Moon"
+	add_child(T)
+	moon.visible = true
+	moon.light_energy = 0.15
+	moon.light_color = Color(0.8, 0.88, 1.0)
+	env.atmosphere_moon_enabled = true
+	env.atmosphere_stars_intensity = 1.0
+	env.atmosphere_milky_way_intensity = 1.0
+	env.atmosphere_shafts = 1.0
+	env.atmosphere_aerial_distance_scale = 4.0
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.0
+	_look(6.0, 90.0, 80.0)
+	DirAccess.make_dir_recursive_absolute(out_dir.path_join("sweep"))
+	var frames := 150
+	for i in frames:
+		T.hour = 4.0 + 18.0 * float(i) / float(frames - 1)
+		# Turn the camera to face the sun while it is up, the moon after.
+		var d: Vector3 = sun.global_basis.z if T.get_sky().sun_elevation > -4.0 else moon.global_basis.z
+		d.y = clamp(d.y, 0.05, 0.6)
+		cam.look_at(cam.position + d, Vector3.UP)
+		for k in 3:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(out_dir.path_join("sweep/f%03d.png" % i))
+	T.queue_free()
+	sun.name = "SunLight"
+	moon.name = "MoonLight"

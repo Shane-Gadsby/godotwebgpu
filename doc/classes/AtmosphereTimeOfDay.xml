@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="AtmosphereTimeOfDay" inherits="Node" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Places the sun and the moon from a place, a date and an hour, and runs the clock.
+	</brief_description>
+	<description>
+		[AtmosphereTimeOfDay] works out where the sun and the moon are for a latitude and longitude, a date and a local hour, aims two [DirectionalLight3D] nodes at them, turns the star sphere of an [Environment] with the local sidereal time, and can advance the clock so a day passes in [member day_length] seconds. The moon's light energy is [member moon_light_energy] times the lit fraction of its disc, so a new moon gives no light. Pair it with an [Environment] that has [member Environment.atmosphere_enabled], [member Environment.atmosphere_moon_enabled] and the stars on.
+		The astronomy is low precision (a few hundredths of a degree for the sun, about a degree for the moon), which is far more than a sky needs. [member north_angle] turns the world: at [code]0[/code] north is [code]-Z[/code] and east is [code]+X[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="calculate" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="latitude" type="float" />
+			<param index="1" name="longitude" type="float" />
+			<param index="2" name="utc_offset" type="float" />
+			<param index="3" name="year" type="int" />
+			<param index="4" name="month" type="int" />
+			<param index="5" name="day" type="int" />
+			<param index="6" name="hour" type="float" />
+			<param index="7" name="north_angle" type="float" />
+			<description>
+				Where the sky is for a place and a moment, without a node. [param latitude] and [param longitude] are in degrees (east positive), [param utc_offset] in hours, [param hour] is the local clock hour, and [param north_angle] is in radians. The result has [code]sun_direction[/code] and [code]moon_direction[/code] (unit vectors toward them, [code]+Y[/code] up), [code]sun_elevation[/code] and [code]sun_azimuth[/code] in degrees (azimuth clockwise from north), [code]moon_phase[/code] ([code]0[/code] new, [code]0.25[/code] first quarter, [code]0.5[/code] full, [code]0.75[/code] last quarter), [code]moon_illumination[/code] (the lit fraction, [code]0[/code] to [code]1[/code]), [code]stars_basis[/code] (a [Basis] that takes a world direction to the celestial frame, which [member Environment.atmosphere_stars_rotation] takes as Euler angles) and [code]local_sidereal_time[/code] in hours.
+			</description>
+		</method>
+		<method name="get_sky" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The same as [method calculate] for this node's own place and time.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="day" type="int" setter="set_day" getter="get_day" default="21">
+			The day of the month.
+		</member>
+		<member name="day_length" type="float" setter="set_day_length" getter="get_day_length" default="0.0">
+			How many seconds a day lasts when [member playing] is [code]true[/code]. [code]0.0[/code] leaves the clock still. The date moves on when the hour passes midnight.
+		</member>
+		<member name="environment" type="Environment" setter="set_environment" getter="get_environment">
+			The [Environment] whose [member Environment.atmosphere_stars_rotation] follows the sidereal time. Use the same resource as the [WorldEnvironment].
+		</member>
+		<member name="hour" type="float" setter="set_hour" getter="get_hour" default="12.0">
+			The local clock hour, [code]0[/code] to [code]24[/code], in the time zone of [member utc_offset].
+		</member>
+		<member name="latitude" type="float" setter="set_latitude" getter="get_latitude" default="45.0">
+			The latitude in degrees, north positive.
+		</member>
+		<member name="longitude" type="float" setter="set_longitude" getter="get_longitude" default="0.0">
+			The longitude in degrees, east positive. Solar noon is at [code]12:00[/code] in the time zone only when this matches [member utc_offset] times 15.
+		</member>
+		<member name="month" type="int" setter="set_month" getter="get_month" default="6">
+			The month, [code]1[/code] to [code]12[/code].
+		</member>
+		<member name="moon_light_energy" type="float" setter="set_moon_light_energy" getter="get_moon_light_energy" default="0.15">
+			The energy of the moon's light at full moon. The light's energy is this times the lit fraction of the moon's disc.
+		</member>
+		<member name="moon_path" type="NodePath" setter="set_moon_path" getter="get_moon_path" default="NodePath(&quot;&quot;)">
+			The [DirectionalLight3D] that is the moon, relative to this node.
+		</member>
+		<member name="north_angle" type="float" setter="set_north_angle" getter="get_north_angle" default="0.0">
+			How far north is turned from [code]-Z[/code] about [code]+Y[/code], in radians.
+		</member>
+		<member name="playing" type="bool" setter="set_playing" getter="is_playing" default="false">
+			If [code]true[/code] and [member day_length] is above [code]0.0[/code], the clock runs in the running game (not in the editor).
+		</member>
+		<member name="sun_path" type="NodePath" setter="set_sun_path" getter="get_sun_path" default="NodePath(&quot;&quot;)">
+			The [DirectionalLight3D] that is the sun, relative to this node.
+		</member>
+		<member name="time_scale" type="float" setter="set_time_scale" getter="get_time_scale" default="1.0">
+			A multiplier on the clock's speed.
+		</member>
+		<member name="utc_offset" type="float" setter="set_utc_offset" getter="get_utc_offset" default="0.0">
+			The time zone's offset from UTC in hours.
+		</member>
+		<member name="year" type="int" setter="set_year" getter="get_year" default="2026">
+			The year, [code]1901[/code] to [code]2099[/code]. It only matters for the moon.
+		</member>
+	</members>
+</class>
