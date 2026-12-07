@@ -100,7 +100,6 @@ void Clouds::RenderBuffersClouds::free_textures() {
 		}
 	}
 	history_valid = false;
-	resolved = false;
 	have_prev = false;
 	quality = UINT32_MAX;
 }
@@ -295,7 +294,13 @@ void Clouds::prepare(RenderDataRD *p_render_data, float p_time) {
 		return;
 	}
 
-	const QualityLevel level = get_quality_level(settings.quality);
+	QualityLevel level = get_quality_level(settings.quality);
+	// A measuring aid: GODOT_CLOUDS_TRACE_SCALE=1 traces every pixel at any quality level, the reference a smaller trace's
+	// upsampling is judged against.
+	static const float trace_scale_override = OS::get_singleton()->get_environment("GODOT_CLOUDS_TRACE_SCALE").to_float();
+	if (trace_scale_override > 0.0f) {
+		level.scale = MIN(trace_scale_override, 1.0f);
+	}
 	const Size2i frame_size = rb->get_internal_size();
 	const Size2i trace_size(MAX(16, int(Math::ceil(frame_size.x * level.scale))), MAX(16, int(Math::ceil(frame_size.y * level.scale))));
 	if (data.is_null()) {
@@ -427,6 +432,8 @@ void Clouds::prepare(RenderDataRD *p_render_data, float p_time) {
 	}
 	ubo.sizes[0] = float(trace_size.x);
 	ubo.sizes[1] = float(trace_size.y);
+	ubo.sizes[2] = float(frame_size.x);
+	ubo.sizes[3] = float(frame_size.y);
 
 	// The shadow map: a frame perpendicular to the sun, centered on the camera and snapped to its own texel grid.
 	const bool shadow = settings.shadow_strength > 0.0f && sun.y > -0.02f;
@@ -481,13 +488,58 @@ void Clouds::dispatch(RenderDataRD *p_render_data) {
 
 	rd->buffer_update(data->ubo, 0, sizeof(UBO), &data->frame_ubo);
 
+	// A measuring aid: GODOT_CLOUDS_BENCH_SHADOW_REPEAT=N runs the shadow pass N times a frame (and
+	// GODOT_CLOUDS_BENCH_REPEAT=N the trace, in compose()), so their GPU cost is (frame time with N - frame time with 1) / (N - 1)
+	// however small the scene is.
+	static const int bench_shadow_repeat = OS::get_singleton()->get_environment("GODOT_CLOUDS_BENCH_SHADOW_REPEAT").to_int();
+
+	// The sun's shadow through the layer.
+	if (data->shadow_active) {
+		LocalVector<RD::Uniform> images;
+		images.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, data->shadow));
+		LocalVector<RD::Uniform> textures;
+		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear_repeat_sampler, noise_weather })));
+		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ linear_repeat_sampler, noise_shape })));
+		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ linear_repeat_sampler, noise_detail })));
+		// The shader declares the atmosphere's tables too, and the set must cover everything it declares.
+		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ linear_clamp_sampler, atmosphere->transmittance })));
+		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ linear_clamp_sampler, atmosphere->sky_view })));
+		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ linear_clamp_sampler, atmosphere->aerial })));
+		const int groups = (data->shadow_size + 7) / 8;
+		for (int repeat = 1; repeat < bench_shadow_repeat; repeat++) {
+			_dispatch(MODE_SHADOW, data->ubo, images, textures, Vector3i(groups, groups, 1));
+		}
+		_dispatch(MODE_SHADOW, data->ubo, images, textures, Vector3i(groups, groups, 1));
+	}
+
+	rd->draw_command_end_label();
+	RENDER_TIMESTAMP("Volumetric Clouds done");
+}
+
+void Clouds::compose(RenderDataRD *p_render_data, RID p_color_texture, RD::TextureSamples p_samples, RID p_depth_texture) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (rb.is_null() || !rb->has_custom_data(RB_SCOPE_CLOUDS)) {
+		return;
+	}
+	Ref<RenderBuffersClouds> data = rb->get_custom_data(RB_SCOPE_CLOUDS);
+	Ref<Atmosphere::RenderBuffersAtmosphere> atmosphere;
+	if (rb->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+		atmosphere = rb->get_custom_data(RB_SCOPE_ATMOSPHERE);
+	}
+	if (data.is_null() || !data->active || !noise_ready || atmosphere.is_null() || p_depth_texture.is_null()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+
+	// The trace and the resolve run here, not in dispatch(): each ray stops at the nearest surface of its texel, so they need
+	// the frame's depth (resolved, when multisampled).
+	RENDER_TIMESTAMP("Volumetric Clouds Trace");
+	rd->draw_command_begin_label("Volumetric Clouds Trace");
 	const Size2i trace_size = data->trace_size;
 	const Vector3i trace_groups((trace_size.x + 7) / 8, (trace_size.y + 7) / 8, 1);
 
-	// A measuring aid: GODOT_CLOUDS_BENCH_REPEAT=N runs the trace N times a frame, GODOT_CLOUDS_BENCH_SHADOW_REPEAT=N the
-	// shadow pass, so their GPU cost is (frame time with N - frame time with 1) / (N - 1) however small the scene is.
 	static const int bench_repeat = OS::get_singleton()->get_environment("GODOT_CLOUDS_BENCH_REPEAT").to_int();
-	static const int bench_shadow_repeat = OS::get_singleton()->get_environment("GODOT_CLOUDS_BENCH_SHADOW_REPEAT").to_int();
 
 	// The trace.
 	{
@@ -501,6 +553,7 @@ void Clouds::dispatch(RenderDataRD *p_render_data) {
 		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ linear_clamp_sampler, atmosphere->transmittance })));
 		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ linear_clamp_sampler, atmosphere->sky_view })));
 		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ linear_clamp_sampler, atmosphere->aerial })));
+		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>({ nearest_sampler, p_depth_texture })));
 		for (int repeat = 1; repeat < bench_repeat; repeat++) {
 			_dispatch(MODE_TRACE, data->ubo, images, textures, trace_groups);
 		}
@@ -522,26 +575,6 @@ void Clouds::dispatch(RenderDataRD *p_render_data) {
 		_dispatch(MODE_RESOLVE, data->ubo, images, textures, trace_groups);
 		data->hist_index = to;
 		data->history_valid = true;
-		data->resolved = true;
-	}
-
-	// The sun's shadow through the layer.
-	if (data->shadow_active) {
-		LocalVector<RD::Uniform> images;
-		images.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, data->shadow));
-		LocalVector<RD::Uniform> textures;
-		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear_repeat_sampler, noise_weather })));
-		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ linear_repeat_sampler, noise_shape })));
-		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ linear_repeat_sampler, noise_detail })));
-		// The shader declares the atmosphere's tables too, and the set must cover everything it declares.
-		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ linear_clamp_sampler, atmosphere->transmittance })));
-		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ linear_clamp_sampler, atmosphere->sky_view })));
-		textures.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ linear_clamp_sampler, atmosphere->aerial })));
-		const int groups = (data->shadow_size + 7) / 8;
-		for (int repeat = 1; repeat < bench_shadow_repeat; repeat++) {
-			_dispatch(MODE_SHADOW, data->ubo, images, textures, Vector3i(groups, groups, 1));
-		}
-		_dispatch(MODE_SHADOW, data->ubo, images, textures, Vector3i(groups, groups, 1));
 	}
 
 	// This frame is now the one the next reprojects from.
@@ -552,20 +585,6 @@ void Clouds::dispatch(RenderDataRD *p_render_data) {
 	memcpy(data->view_inv_projection_push, data->frame_ubo.view_inv_projection, sizeof(float) * 16);
 
 	rd->draw_command_end_label();
-	RENDER_TIMESTAMP("Volumetric Clouds done");
-}
-
-void Clouds::compose(RenderDataRD *p_render_data, RID p_color_texture, RD::TextureSamples p_samples, RID p_depth_texture) {
-	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
-	if (rb.is_null() || !rb->has_custom_data(RB_SCOPE_CLOUDS)) {
-		return;
-	}
-	Ref<RenderBuffersClouds> data = rb->get_custom_data(RB_SCOPE_CLOUDS);
-	if (data.is_null() || !data->active || !data->resolved || p_depth_texture.is_null()) {
-		return;
-	}
-	RD *rd = RD::get_singleton();
-	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 
 	RID shader_rid = compose_shader.version_get_shader(compose_shader_version, 0);
 	ERR_FAIL_COND(shader_rid.is_null());
@@ -608,4 +627,5 @@ void Clouds::compose(RenderDataRD *p_render_data, RID p_color_texture, RD::Textu
 	rd->draw_list_end();
 
 	rd->draw_command_end_label();
+	RENDER_TIMESTAMP("Volumetric Clouds Compose done");
 }
