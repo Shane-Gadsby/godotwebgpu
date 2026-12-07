@@ -291,8 +291,17 @@ bool finish_viewport(RID p_render_target, DisplayServerEnums::WindowID p_window,
 		if (timing) {
 			rd->capture_timestamp("Frame generation begin");
 		}
+		const uint64_t cpu_begin = timing ? OS::get_singleton()->get_ticks_usec() : 0;
 		const bool interpolated = effect->interpolate(p);
 		if (timing) {
+			// And prints the call's CPU time, the median of every 300 frames.
+			static LocalVector<uint64_t> cpu_usec;
+			cpu_usec.push_back(OS::get_singleton()->get_ticks_usec() - cpu_begin);
+			if (cpu_usec.size() == 300) {
+				cpu_usec.sort();
+				print_line(vformat("FSR3 FG CPU interpolate median %.3f ms p10 %.3f p90 %.3f", cpu_usec[150] / 1000.0, cpu_usec[30] / 1000.0, cpu_usec[270] / 1000.0));
+				cpu_usec.clear();
+			}
 			rd->capture_timestamp("Frame generation end");
 		}
 		rd->draw_command_end_label();

@@ -93,7 +93,10 @@ Patches:
 - `0006-frame-interpolation-flat-shaders-godot-bindings.patch` (0001 for the frame interpolation and optical flow
   shaders: flat includes, no `#version` line, the linear sampler at binding 101)
 - `0007-frame-interpolation-linux-build-fixes.patch` (0002 for the frame interpolation and optical flow host code)
-- `0008-mingw-swprintf.patch` (standard `swprintf` instead of MSVC's `swprintf_s`, which MinGW does not declare)
+- `0008-jobs-without-whole-struct-copies.patch` (a GPU job description is about 72 KB here, a whole `FfxPipelineState`
+  with a 64 character name for every binding slot, and `= {}` zeroed and `=` copied all of it several times for each job;
+  the jobs are built in place with only what a backend reads. 0.17 ms of CPU a frame under frame generation)
+- `0009-mingw-swprintf.patch` (standard `swprintf` instead of MSVC's `swprintf_s`, which MinGW does not declare)
 
 The backend that runs it on `RenderingDevice` is `servers/rendering/renderer_rd/effects/fsr3/fsr3.cpp`, written after the one in
 godotengine/godot#111631 (HydrogenC, MIT), which integrates the same SDK version.
