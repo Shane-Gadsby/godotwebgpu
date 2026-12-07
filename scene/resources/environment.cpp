@@ -1201,7 +1201,7 @@ float Environment::get_atmosphere_milky_way_intensity() const {
 	return atmosphere_milky_way_intensity;
 }
 
-void Environment::set_atmosphere_stars_rotation(const Vector3 & p_value) {
+void Environment::set_atmosphere_stars_rotation(const Vector3 &p_value) {
 	atmosphere_stars_rotation = p_value;
 	_update_atmosphere();
 }
@@ -1210,7 +1210,7 @@ Vector3 Environment::get_atmosphere_stars_rotation() const {
 	return atmosphere_stars_rotation;
 }
 
-void Environment::set_atmosphere_mie_color(const Color & p_value) {
+void Environment::set_atmosphere_mie_color(const Color &p_value) {
 	atmosphere_mie_color = p_value;
 	_update_atmosphere();
 }
@@ -1219,7 +1219,7 @@ Color Environment::get_atmosphere_mie_color() const {
 	return atmosphere_mie_color;
 }
 
-void Environment::set_atmosphere_ozone_absorption(const Color & p_value) {
+void Environment::set_atmosphere_ozone_absorption(const Color &p_value) {
 	atmosphere_ozone_absorption = p_value;
 	_update_atmosphere();
 }

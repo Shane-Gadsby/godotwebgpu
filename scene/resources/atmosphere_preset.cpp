@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "atmosphere_preset.h"
 
 #include "core/object/class_db.h"
@@ -139,7 +138,7 @@ float AtmospherePreset::get_atmosphere_height() const {
 	return atmosphere_height;
 }
 
-void AtmospherePreset::set_ground_albedo(const Color & p_value) {
+void AtmospherePreset::set_ground_albedo(const Color &p_value) {
 	ground_albedo = p_value;
 	_changed_by_property();
 }
@@ -148,7 +147,7 @@ Color AtmospherePreset::get_ground_albedo() const {
 	return ground_albedo;
 }
 
-void AtmospherePreset::set_rayleigh_scattering(const Color & p_value) {
+void AtmospherePreset::set_rayleigh_scattering(const Color &p_value) {
 	rayleigh_scattering = p_value;
 	_changed_by_property();
 }
@@ -175,7 +174,7 @@ float AtmospherePreset::get_rayleigh_scale_height() const {
 	return rayleigh_scale_height;
 }
 
-void AtmospherePreset::set_mie_color(const Color & p_value) {
+void AtmospherePreset::set_mie_color(const Color &p_value) {
 	mie_color = p_value;
 	_changed_by_property();
 }
@@ -220,7 +219,7 @@ float AtmospherePreset::get_ozone_density() const {
 	return ozone_density;
 }
 
-void AtmospherePreset::set_ozone_absorption(const Color & p_value) {
+void AtmospherePreset::set_ozone_absorption(const Color &p_value) {
 	ozone_absorption = p_value;
 	_changed_by_property();
 }

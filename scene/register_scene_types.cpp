@@ -230,9 +230,9 @@
 #ifndef _3D_DISABLED
 #include "scene/3d/acoustic_surface_3d.h"
 #include "scene/3d/aim_modifier_3d.h"
+#include "scene/3d/atmosphere_time_of_day.h"
 #include "scene/3d/audio_listener_3d.h"
 #include "scene/3d/audio_occlusion_tracer.h"
-#include "scene/3d/atmosphere_time_of_day.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/bone_attachment_3d.h"
 #include "scene/3d/bone_constraint_3d.h"

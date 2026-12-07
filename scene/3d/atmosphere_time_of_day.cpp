@@ -28,12 +28,11 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "atmosphere_time_of_day.h"
 
 #include "core/config/engine.h"
-#include "core/object/class_db.h"
 #include "core/math/math_funcs.h"
+#include "core/object/class_db.h"
 #include "scene/3d/light_3d.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/environment.h"

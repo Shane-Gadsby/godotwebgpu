@@ -661,11 +661,11 @@ public:
 	float get_atmosphere_stars_intensity() const;
 	void set_atmosphere_milky_way_intensity(float p_value);
 	float get_atmosphere_milky_way_intensity() const;
-	void set_atmosphere_stars_rotation(const Vector3 & p_value);
+	void set_atmosphere_stars_rotation(const Vector3 &p_value);
 	Vector3 get_atmosphere_stars_rotation() const;
-	void set_atmosphere_mie_color(const Color & p_value);
+	void set_atmosphere_mie_color(const Color &p_value);
 	Color get_atmosphere_mie_color() const;
-	void set_atmosphere_ozone_absorption(const Color & p_value);
+	void set_atmosphere_ozone_absorption(const Color &p_value);
 	Color get_atmosphere_ozone_absorption() const;
 	void set_atmosphere_rayleigh_scale_height(float p_value);
 	float get_atmosphere_rayleigh_scale_height() const;
