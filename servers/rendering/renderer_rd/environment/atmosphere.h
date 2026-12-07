@@ -101,6 +101,9 @@ public:
 		RID sky_view_moon;
 		RID aerial_moon;
 		RID ubo_moon;
+		// The shafts' volume is made in two passes, through these.
+		RID aerial_segment_scattering;
+		RID aerial_segment_transmittance;
 
 		UBO last_ubo = {};
 		UBO last_ubo_moon = {};
@@ -149,6 +152,7 @@ public:
 
 		void ensure(uint32_t p_quality);
 		void ensure_moon();
+		void ensure_segments();
 		void free_textures();
 		~RenderBuffersAtmosphere();
 	};
@@ -176,7 +180,8 @@ private:
 		MODE_MULTISCATTER,
 		MODE_SKY_VIEW,
 		MODE_AERIAL,
-		MODE_AERIAL_SHAFTS, // The aerial perspective volume reading the sun's shadow map.
+		MODE_AERIAL_SEGMENTS, // The shafts' volume, first half: every slice on its own thread, reading the sun's shadow map.
+		MODE_AERIAL_COMBINE, // Its second half: the slices laid end to end.
 		MODE_MAX,
 	};
 
@@ -190,7 +195,7 @@ private:
 	RID point_sampler;
 
 	void _fill_model(const RendererEnvironmentStorage::Atmosphere &p_settings, UBO &r_ubo, AtmosphereSunAttenuation &r_attenuation) const;
-	void _dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector3i &p_size, RID p_transmittance, RID p_multiscatter, RID p_light_buffer = RID(), RID p_shadow_atlas = RID());
+	void _dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector3i &p_size, RID p_transmittance, RID p_multiscatter, RID p_light_buffer = RID(), RID p_shadow_atlas = RID(), RID p_extra_a = RID(), RID p_extra_b = RID());
 };
 
 } // namespace RendererRD

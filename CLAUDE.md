@@ -90,6 +90,11 @@ tests/editor_drop/run.sh
 tests/default_folders/run.sh
 
 
+# Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
+# without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
+# bench.sh is the frame time A/B (quarter size window, trap 126):
+webgpu_tests/atmosphere_phase2/run.sh bin/godot.linuxbsd.editor.x86_64
+
 # Shader-bake isolation: an interactive Web export from a windowed editor (Xvfb, Vulkan) with FSR 2 + TAA in its 3D
 # viewport; fails on a "Mismatch uniform type" in the editor's log or an FSR 2 pass baked in the editor's flavor (~1 min):
 webgpu_tests/bake_isolation/run.sh

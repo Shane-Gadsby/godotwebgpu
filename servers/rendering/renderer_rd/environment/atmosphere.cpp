@@ -141,7 +141,7 @@ void Atmosphere::RenderBuffersAtmosphere::free_textures() {
 	if (rd == nullptr) {
 		return;
 	}
-	RID *rids[] = { &transmittance, &multiscatter, &sky_view, &aerial, &ubo, &sky_view_moon, &aerial_moon, &ubo_moon };
+	RID *rids[] = { &transmittance, &multiscatter, &sky_view, &aerial, &ubo, &sky_view_moon, &aerial_moon, &ubo_moon, &aerial_segment_scattering, &aerial_segment_transmittance };
 	for (RID *rid : rids) {
 		if (rid->is_valid()) {
 			rd->free_rid(*rid);
@@ -212,6 +212,24 @@ void Atmosphere::RenderBuffersAtmosphere::ensure(uint32_t p_quality) {
 	sky_revision++;
 }
 
+void Atmosphere::RenderBuffersAtmosphere::ensure_segments() {
+	if (aerial_segment_scattering.is_valid()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	RD::TextureFormat tf;
+	tf.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	tf.texture_type = RD::TEXTURE_TYPE_3D;
+	tf.width = aerial_size.x;
+	tf.height = aerial_size.y;
+	tf.depth = aerial_size.z;
+	aerial_segment_scattering = rd->texture_create(tf, RD::TextureView());
+	rd->set_resource_name(aerial_segment_scattering, "Atmosphere shafts: scattering of each slice");
+	aerial_segment_transmittance = rd->texture_create(tf, RD::TextureView());
+	rd->set_resource_name(aerial_segment_transmittance, "Atmosphere shafts: transmittance of each slice");
+}
+
 void Atmosphere::RenderBuffersAtmosphere::ensure_moon() {
 	if (sky_view_moon.is_valid()) {
 		return;
@@ -250,7 +268,8 @@ Atmosphere::Atmosphere() {
 	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MULTISCATTER\n", true));
 	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_SKYVIEW\n", true));
 	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n#define SHAFTS\n", true));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n#define SHAFTS\n#define SEGMENTS\n", true));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n#define COMBINE\n", true));
 	shader.initialize(modes, "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n");
 	// Only ever created on a device where device_supported() is true, and the WebGPU shader baker has none: leave the
 	// group out of a web bake the same way a missing ray query does.
@@ -524,7 +543,7 @@ void Atmosphere::prepare(RenderDataRD *p_render_data) {
 	p_render_data->atmosphere_sun = attenuation;
 }
 
-void Atmosphere::_dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector3i &p_size, RID p_transmittance, RID p_multiscatter, RID p_light_buffer, RID p_shadow_atlas) {
+void Atmosphere::_dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector3i &p_size, RID p_transmittance, RID p_multiscatter, RID p_light_buffer, RID p_shadow_atlas, RID p_extra_a, RID p_extra_b) {
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	RID shader_rid = shader.version_get_shader(shader_version, p_mode);
@@ -535,7 +554,16 @@ void Atmosphere::_dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector
 	RD::ComputeListID compute_list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[p_mode]);
 	rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 0, u_ubo), 0);
-	rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 1, u_dest), 1);
+	if (p_mode == MODE_AERIAL_SEGMENTS) {
+		RD::Uniform u_transmittance_out(RD::UNIFORM_TYPE_IMAGE, 1, p_extra_a);
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 1, u_dest, u_transmittance_out), 1);
+	} else if (p_mode == MODE_AERIAL_COMBINE) {
+		RD::Uniform u_scattering_in(RD::UNIFORM_TYPE_IMAGE, 1, p_extra_a);
+		RD::Uniform u_transmittance_in(RD::UNIFORM_TYPE_IMAGE, 2, p_extra_b);
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 1, u_dest, u_scattering_in, u_transmittance_in), 1);
+	} else {
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 1, u_dest), 1);
+	}
 	if (p_transmittance.is_valid()) {
 		RD::Uniform u_transmittance(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { linear_sampler, p_transmittance });
 		if (p_multiscatter.is_valid()) {
@@ -545,13 +573,13 @@ void Atmosphere::_dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector
 			rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 2, u_transmittance), 2);
 		}
 	}
-	if (p_mode == MODE_AERIAL_SHAFTS) {
+	if (p_mode == MODE_AERIAL_SEGMENTS) {
 		RD::Uniform u_lights(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_light_buffer);
 		RD::Uniform u_atlas(RD::UNIFORM_TYPE_TEXTURE, 1, p_shadow_atlas);
 		RD::Uniform u_sampler(RD::UNIFORM_TYPE_SAMPLER, 2, point_sampler);
 		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(shader_rid, 3, u_lights, u_atlas, u_sampler), 3);
 	}
-	rd->compute_list_dispatch(compute_list, (p_size.x + 7) / 8, (p_size.y + 7) / 8, 1);
+	rd->compute_list_dispatch(compute_list, (p_size.x + 7) / 8, (p_size.y + 7) / 8, p_mode == MODE_AERIAL_SEGMENTS ? p_size.z : 1);
 	rd->compute_list_end();
 }
 
@@ -655,7 +683,11 @@ void Atmosphere::dispatch_shafts(RenderDataRD *p_render_data, uint32_t p_directi
 	const bool have_shadows = atlas.is_valid() && data->shafts_light_index < p_directional_light_count && light_storage->has_directional_shadows(p_directional_light_count);
 	// The uniform buffer was updated by dispatch(); the shadows move with the camera and the casters, so this runs every frame.
 	if (have_shadows) {
-		_dispatch_pass(MODE_AERIAL_SHAFTS, data->ubo, data->aerial, data->aerial_size, data->transmittance, data->multiscatter, light_storage->get_directional_light_buffer(), atlas);
+		// Two passes: every slice of every column marched on its own thread, then laid end to end. One thread marching a
+		// whole column was a chain of 6 x 32 dependent shadow map reads on 2,304 threads, and the pass cost a millisecond.
+		data->ensure_segments();
+		_dispatch_pass(MODE_AERIAL_SEGMENTS, data->ubo, data->aerial_segment_scattering, data->aerial_size, data->transmittance, data->multiscatter, light_storage->get_directional_light_buffer(), atlas, data->aerial_segment_transmittance);
+		_dispatch_pass(MODE_AERIAL_COMBINE, data->ubo, data->aerial, data->aerial_size, data->transmittance, data->multiscatter, RID(), RID(), data->aerial_segment_scattering, data->aerial_segment_transmittance);
 	} else {
 		_dispatch_pass(MODE_AERIAL, data->ubo, data->aerial, data->aerial_size, data->transmittance, data->multiscatter);
 	}

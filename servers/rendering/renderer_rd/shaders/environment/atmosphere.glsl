@@ -9,7 +9,7 @@
 // froxel volume. All distances here are kilometers from the planet's center, the planet's up is world +Y, and every
 // luminance is per unit of sun illuminance: the renderer multiplies in the sun's colour and energy when it reads them.
 //
-// One pass per define: MODE_TRANSMITTANCE, MODE_MULTISCATTER, MODE_SKYVIEW, MODE_AERIAL. See environment/atmosphere.cpp.
+// One pass per define: MODE_TRANSMITTANCE, MODE_MULTISCATTER, MODE_SKYVIEW, MODE_AERIAL (and, for shafts, SHAFTS with SEGMENTS, then COMBINE). See environment/atmosphere.cpp.
 
 #define PI 3.14159265359
 
@@ -392,48 +392,107 @@ void main() {
 
 #ifdef MODE_AERIAL
 
+// The view ray of one column of the volume, in the world, and how far along it a slice reaches.
+void aerial_column(uvec2 p_xy, uvec2 p_size, out vec3 r_dir, out float r_to_distance) {
+	vec2 uv = (vec2(p_xy) + 0.5) / vec2(p_size);
+	// The same unprojection the sky uses: uv is top left first, clip y runs down.
+	vec4 unprojected = atm.view_inv_projection * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+	vec3 view_dir = normalize(unprojected.xyz / unprojected.w);
+	r_dir = normalize(view_dir.x * atm.cam_right.xyz + view_dir.y * atm.cam_up.xyz + view_dir.z * atm.cam_back.xyz);
+	// A slice is a plane at a view depth, so a ray reaches it 1 / cos(angle to the view axis) further.
+	r_to_distance = atm.cam_right.w / max(-view_dir.z, 1e-3);
+}
+
+// How far along the ray slice k ends: its depth, cut where the ray meets the planet.
+float aerial_slice_end(int k, int p_slices, float p_to_distance, float p_t_bottom) {
+	float w = (float(k) + 0.5) / float(p_slices);
+	float t = atm.cam_up.w * pow(w, 1.0 / atm.cam_back.w) * p_to_distance;
+	return p_t_bottom > 0.0 ? min(t, p_t_bottom) : t;
+}
+
+#ifdef COMBINE
+
+// The second half of the shafts' volume: the segments of every slice, each marched on its own, laid end to end.
+layout(set = 1, binding = 1, rgba16f) uniform restrict readonly image3D segment_scattering;
+layout(set = 1, binding = 2, rgba16f) uniform restrict readonly image3D segment_transmittance;
+
 void main() {
 	ivec3 size = imageSize(dest);
 	if (any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(size.xy)))) {
 		return;
 	}
-	float bottom = BOTTOM_RADIUS;
+	vec3 L = vec3(0.0);
+	vec3 T = vec3(1.0);
+	for (int k = 0; k < size.z; k++) {
+		ivec3 pos = ivec3(gl_GlobalInvocationID.xy, k);
+		L += T * imageLoad(segment_scattering, pos).rgb;
+		T *= imageLoad(segment_transmittance, pos).rgb;
+		imageStore(dest, pos, vec4(L, dot(T, vec3(1.0 / 3.0))));
+	}
+}
 
-	vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) / vec2(size.xy);
-	// The same unprojection the sky uses: uv is top left first, clip y runs down.
-	vec4 unprojected = atm.view_inv_projection * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
-	vec3 view_dir = normalize(unprojected.xyz / unprojected.w);
-	vec3 dir = normalize(view_dir.x * atm.cam_right.xyz + view_dir.y * atm.cam_up.xyz + view_dir.z * atm.cam_back.xyz);
-	// A slice is a plane at a view depth, so a ray reaches it 1 / cos(angle to the view axis) further.
-	float to_distance = atm.cam_right.w / max(-view_dir.z, 1e-3);
+#elif defined(SEGMENTS)
+
+// The first half of the shafts' volume: one thread for each slice of each column, so the long chain of dependent
+// shadow map reads that marching a whole column in one thread made is a few steps long instead.
+layout(set = 1, binding = 1, rgba16f) uniform restrict writeonly image3D segment_transmittance;
+
+void main() {
+	ivec3 size = imageSize(dest);
+	if (any(greaterThanEqual(gl_GlobalInvocationID, uvec3(size)))) {
+		return;
+	}
+	vec3 dir;
+	float to_distance;
+	aerial_column(gl_GlobalInvocationID.xy, uvec2(size.xy), dir, to_distance);
+	vec3 origin = vec3(0.0, atm.sun.w, 0.0);
+	float t_bottom = ray_sphere_nearest(origin, dir, BOTTOM_RADIUS);
+
+	int k = int(gl_GlobalInvocationID.z);
+	float t = aerial_slice_end(k, size.z, to_distance, t_bottom);
+	float t_prev = k == 0 ? 0.0 : aerial_slice_end(k - 1, size.z, to_distance, t_bottom);
+
+	vec3 L = vec3(0.0);
+	vec3 T = vec3(1.0);
+	vec3 ms1 = vec3(0.0);
+	if (t > t_prev) {
+		// A shadow edge in the haze is thin: more steps through each slice than the plain volume takes.
+		march(origin, dir, atm.sun.xyz, t_prev, t, max(int(atm.steps.y), 6), false, L, T, ms1);
+	}
+	imageStore(dest, ivec3(gl_GlobalInvocationID), vec4(L, 1.0));
+	imageStore(segment_transmittance, ivec3(gl_GlobalInvocationID), vec4(T, 1.0));
+}
+
+#else
+
+void main() {
+	ivec3 size = imageSize(dest);
+	if (any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(size.xy)))) {
+		return;
+	}
+	vec3 dir;
+	float to_distance;
+	aerial_column(gl_GlobalInvocationID.xy, uvec2(size.xy), dir, to_distance);
 
 	vec3 sun_dir = atm.sun.xyz;
 	vec3 origin = vec3(0.0, atm.sun.w, 0.0);
-	float t_bottom = ray_sphere_nearest(origin, dir, bottom);
+	float t_bottom = ray_sphere_nearest(origin, dir, BOTTOM_RADIUS);
 
 	vec3 L = vec3(0.0);
 	vec3 T = vec3(1.0);
 	vec3 ms1 = vec3(0.0);
 	float t_prev = 0.0;
 	for (int k = 0; k < size.z; k++) {
-		float w = (float(k) + 0.5) / float(size.z);
-		float z = atm.cam_up.w * pow(w, 1.0 / atm.cam_back.w);
-		float t = z * to_distance;
-		if (t_bottom > 0.0) {
-			t = min(t, t_bottom);
-		}
+		float t = aerial_slice_end(k, size.z, to_distance, t_bottom);
 		if (t > t_prev) {
-#ifdef SHAFTS
-			// A shadow edge in the haze is thin: more steps through each slice than the plain volume takes.
-			march(origin, dir, sun_dir, t_prev, t, max(int(atm.steps.y), 6), false, L, T, ms1);
-#else
 			march(origin, dir, sun_dir, t_prev, t, int(atm.steps.y), false, L, T, ms1);
-#endif
 			t_prev = t;
 		}
 		imageStore(dest, ivec3(gl_GlobalInvocationID.xy, k), vec4(L, dot(T, vec3(1.0 / 3.0))));
 	}
 }
+
+#endif // COMBINE, SEGMENTS
 
 #endif // MODE_AERIAL
 

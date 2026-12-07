@@ -375,7 +375,6 @@ struct ImplementationData {
 	float atmosphere_pad;
 
 	vec4 atmosphere_aerial_color; // rgb: a hue of luminance 1, a: how far the inscatter is mixed towards it.
-	vec4 atmosphere_moon_illumination; // rgb: the moon's light times the intensity, a: 1 when there is a moon.
 
 	// The clouds' shadow map (environment/clouds.cpp).
 	bool cloud_shadow_enabled;
@@ -409,6 +408,10 @@ struct ImplementationData {
 	uint weather_pad1;
 
 	vec4 weather_mask_rect; // x, z of the mask's corner and its size in x and z, in the world's metres.
+
+#ifdef ATMOSPHERE_ENABLED
+	vec4 atmosphere_moon_illumination; // rgb: the moon's light times the intensity, a: 1 when there is a moon.
+#endif
 };
 
 layout(set = 1, binding = 1, std140) uniform ImplementationDataBlock {

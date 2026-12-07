@@ -318,12 +318,12 @@ float atmosphere_value_noise(vec3 p) {
 float atmosphere_fbm(vec3 p) {
 	float a = 0.5;
 	float sum = 0.0;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 3; i++) {
 		sum += a * atmosphere_value_noise(p);
 		p = p * 2.03 + vec3(11.7, 3.1, 7.3);
 		a *= 0.5;
 	}
-	return sum / 0.9375;
+	return sum / 0.875;
 }
 
 // The stars and the Milky Way seen from outside the air, in the celestial frame: +Y is the celestial pole, the
@@ -352,7 +352,7 @@ vec3 atmosphere_night_sky(vec3 dir) {
 		}
 	}
 
-	if (sky_scene_data.atmosphere_night.y > 0.0) {
+	if (sky_scene_data.atmosphere_night.y > 0.0 && abs(dot(d, vec3(-0.8676, 0.4560, 0.1980))) < 0.55) {
 		// The galactic plane: the pole at RA 192.86, Dec +27.13 and the centre at RA 266.40, Dec -28.94, in the frame's axes.
 		const vec3 GALACTIC_POLE = vec3(-0.8676, 0.4560, 0.1980);
 		const vec3 GALACTIC_CENTRE = vec3(-0.0549, -0.4849, 0.8727);
@@ -364,7 +364,7 @@ vec3 atmosphere_night_sky(vec3 dir) {
 		float width = 0.20 + 0.10 * exp(-l * l * 0.9);
 		float band = exp(-(b * b) / (width * width * 0.5)) * (0.45 + 0.9 * patch_noise);
 		float bulge = exp(-l * l * 1.2) * exp(-(b * b) / 0.045);
-		float lane = smoothstep(0.25, 0.75, atmosphere_fbm(vec3(d.xz * 9.0, b * 40.0) + 2.0)) * exp(-(b * b) / 0.004);
+		float lane = abs(b) < 0.12 ? smoothstep(0.25, 0.75, atmosphere_fbm(vec3(d.xz * 9.0, b * 40.0) + 2.0)) * exp(-(b * b) / 0.004) : 0.0;
 		float lum = (band + 1.2 * bulge) * (0.6 + 0.8 * fine_noise) * (1.0 - 0.8 * lane);
 		vec3 colour = mix(vec3(0.62, 0.7, 0.95), vec3(1.0, 0.85, 0.6), clamp(bulge * 1.6, 0.0, 1.0));
 		result += colour * lum * 0.045 * sky_scene_data.atmosphere_night.y;

@@ -5,6 +5,7 @@ extends Node3D
 # --size=WxH. Every case saves PNGs and prints "CHECK pass|fail name info"; the run ends with ATMO2_DONE.
 
 var out_dir := "user://shots"
+var bench := false # --bench: the frame time A/B instead of the cases
 var with_sky := false # --sky: give the Environment an empty Sky instead of relying on the atmosphere's own
 var failures := 0
 var env: Environment
@@ -20,12 +21,18 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out_dir = a.substr(6)
+		elif a == "--bench":
+			bench = true
 		elif a == "--sky":
 			with_sky = true
 		elif a.begins_with("--cases="):
 			only = a.substr(8).split(",")
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	_build()
+	if bench:
+		await _run_bench()
+		get_tree().quit()
+		return
 	for m in get_method_list():
 		if not String(m.name).begins_with("case_"):
 			continue
@@ -490,3 +497,130 @@ func case_zz_sweep() -> void:
 	T.queue_free()
 	sun.name = "SunLight"
 	moon.name = "MoonLight"
+
+
+# --- Frame time: the atmosphere off against on, and each phase 2 feature on top ---
+# 1920 x 1080 shown in a quarter size window (webgpu_notes/TASKS.md trap 126: a full size window on Xvfb measures the copy), the
+# mean of the GPU time over every frame, the arms interleaved round after round because the GPU is shared.
+
+func _bench_arm(arm: String) -> void:
+	_reset()
+	# Everything the arms share: a lit scene with shadows, a camera that turns every frame (nothing is cached).
+	props.visible = true
+	ground.visible = true
+	_aim_light(sun, 25.0)
+	# A real frame's worth of other work, the same in every arm: with next to nothing to draw the GPU idles at 210 MHz and
+	# the arms are measured at a clock that changes under them (the same 0.2 ms frame took 0.2 or 2 ms, by round). A frame
+	# of about 5 ms keeps it at its boost clock, as in a game.
+	env.ssao_enabled = true
+	env.ssil_enabled = true
+	env.ssr_enabled = true
+	env.glow_enabled = true
+	env.sdfgi_enabled = true
+	if arm == "off":
+		env.atmosphere_enabled = false
+		var sky := Sky.new()
+		sky.sky_material = ProceduralSkyMaterial.new()
+		env.sky = sky
+		return
+	env.atmosphere_aerial_distance_scale = 4.0
+	if arm == "shafts":
+		env.atmosphere_shafts = 1.0
+	if arm == "day_extras":
+		# By day, with a moon in the sky as well: the moon's own volumes, its disc, stars (hidden by the sun, but drawn), a corona.
+		moon.visible = true
+		moon.light_energy = 0.15
+		_aim_light(moon, 40.0, 20.0)
+		env.atmosphere_moon_enabled = true
+		env.atmosphere_stars_intensity = 1.0
+		env.atmosphere_milky_way_intensity = 1.0
+		env.atmosphere_sun_corona = 1.0
+	if arm == "night_base" or arm == "night":
+		_aim_light(sun, -30.0)
+		moon.visible = true
+		moon.light_energy = 0.15
+		_aim_light(moon, 40.0, 20.0)
+	if arm == "night":
+		env.atmosphere_moon_enabled = true
+		env.atmosphere_stars_intensity = 1.0
+		env.atmosphere_milky_way_intensity = 1.0
+
+func _run_bench() -> void:
+	var win := get_window()
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	win.content_scale_size = Vector2i(1920, 1080)
+	win.size = Vector2i(480, 270)
+	await get_tree().process_frame
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	var arms := ["off", "on", "shafts", "day_extras", "night_base", "night"]
+	var rounds := 10
+	var frames := 150
+	var sums := {}
+	var per_round := {}
+	for a in arms:
+		per_round[a] = []
+	for r in rounds:
+		for a in arms:
+			_bench_arm(a)
+			cam.position = Vector3(0, 2, 0)
+			var yaw := 0.0
+			for i in 30:
+				yaw += 0.01
+				cam.rotation = Vector3(0.05, yaw, 0)
+				await get_tree().process_frame
+			var total := 0.0
+			for i in frames:
+				yaw += 0.01
+				cam.rotation = Vector3(0.05, yaw, 0)
+				await get_tree().process_frame
+				total += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+			per_round[a].append(total / frames)
+	# Where the atmosphere's GPU time goes, from the renderer's own timestamps, for the arms that differ in what they run.
+	var rd := RenderingServer.get_rendering_device()
+	for a in ["on", "shafts", "night"]:
+		_bench_arm(a)
+		var yaw := 0.0
+		var spans := {}
+		var counted := 0
+		for i in 150:
+			yaw += 0.01
+			cam.rotation = Vector3(0.05, yaw, 0)
+			await get_tree().process_frame
+			if i < 30:
+				continue
+			var n := rd.get_captured_timestamps_count()
+			var names := []
+			var times := []
+			for k in n:
+				names.append(rd.get_captured_timestamp_name(k))
+				times.append(rd.get_captured_timestamp_gpu_time(k))
+			for k in range(1, n):
+				var key: String = names[k]
+				if key.begins_with("Atmosphere") or key.begins_with("Update Volumetric") or key.begins_with("Render Setup") or key.begins_with("Setup Sky") or key.begins_with("Render Sky") or key.begins_with("Pre Opaque"):
+					spans[key] = spans.get(key, 0.0) + (times[k] - times[k - 1]) / 1000.0
+			counted += 1
+		var line := "PASSES %s:" % a
+		for key in spans:
+			line += " [%s %.3f ms]" % [key, spans[key] / counted]
+		print(line)
+	# The GPU's clock changes between rounds on a machine without a locked clock (the same arm took 1.3 or 8.5 ms): the rounds
+	# within 1.6 times the fastest round of any arm were measured at the boost clock, and those are the ones compared.
+	var fastest := 1e9
+	for a in arms:
+		for x in per_round[a]:
+			fastest = min(fastest, x)
+	for a in arms:
+		var v: Array = per_round[a]
+		var fast := []
+		for x in v:
+			if x < 1.6 * fastest:
+				fast.append(x)
+		var mean := 0.0
+		for x in fast:
+			mean += x
+		mean /= max(fast.size(), 1)
+		var sorted := fast.duplicate()
+		sorted.sort()
+		print("BENCH %s boost-clock mean %.3f ms (%d of %d rounds) min %.3f median %.3f all rounds %s" % [a, mean, fast.size(), v.size(), sorted[0] if sorted.size() else 0.0, sorted[sorted.size() / 2] if sorted.size() else 0.0, v.map(func(x): return snappedf(x, 0.001))])
+	print("BENCH_DONE")
