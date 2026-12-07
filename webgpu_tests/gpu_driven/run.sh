@@ -11,6 +11,8 @@
 # wall and the same over a MultiMesh city; the one-phase cull (GODOT_GPU_DRIVEN_ONE_PHASE=1) is run beside it to show what
 # the lag costs. Exits 0 with SKIP when this device cannot do it.
 set -euo pipefail
+# The test makes no sound worth hearing: keep it off the real speakers.
+export PULSE_SINK="${PULSE_SINK:-claude_silent}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 EDITOR="${1:-${GODOT_EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.dev.x86_64}}"
@@ -94,5 +96,52 @@ for scenario in fly300 wall mm_fly300; do
     [[ "${n:-0}" -ge 80 ]] && r=ok || r=bad; check "$scenario: the sequences have their frames" $r
     [[ "${d:-1}" -eq 0 ]] && r=ok || r=bad; check "$scenario: no frame of the two-phase cull differs from the normal path's" $r
 done
+
+# Mesh instance shadow casters (TASKS.md 2.76): a town of 441 separate MeshInstance3D under a sun with four cascades, flown
+# around at 300 m/s. Each map is drawn in two phases (what cast into it last time, then what a pyramid of that map does not
+# hide), and every frame must still be the normal path's. A plain town hides next to nothing from its sun, so the second town
+# has a deck over its middle (shield=1), which hides a third of its casters from the sun; there the shadow passes must draw
+# fewer casters than the CPU's lists hold. (A map of so few casters would go back to the CPU's cull by itself, see
+# GpuDrivenRD::shadow_occlusion_wanted(); GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1 keeps the pyramid in these.)
+for town in plain deck; do
+    TOWN="side=24 mm=0 view=lap"
+    [[ $town == deck ]] && TOWN="$TOWN shield=1"
+    seq town_${town}_off gd=0 $TOWN
+    GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1 seq town_${town}_on gd=1 quality=1 $TOWN
+    t="$(cmp_seq "$WORK/town_${town}_off" "$WORK/town_${town}_on")"
+    echo "$town town: two-phase shadows: $t"
+    n="$(sed -n 's/^frames=\([0-9]*\) .*/\1/p' <<<"$t")"
+    d="$(sed -n 's/.* differing=\([0-9]*\) .*/\1/p' <<<"$t")"
+    [[ "${n:-0}" -ge 80 ]] && r=ok || r=bad; check "$town town: the sequences have their frames" $r
+    [[ "${d:-1}" -eq 0 ]] && r=ok || r=bad; check "$town town: no frame with GPU-culled shadow casters differs from the CPU-culled one" $r
+
+    # The shadow passes' own statistics: the casters tested (the CPU's lists) against those drawn.
+    GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1 GODOT_GPU_DRIVEN_STATS=every run -- $TOWN speed=5 frames=60 gd=1 quality=1 >"$WORK/town_${town}_stats.log" 2>&1 || true
+    log="$WORK/town_${town}_stats.log"
+    s_elements="$(sed -n 's/^GPU driven shadow: [0-9]* runs, \([0-9]*\) elements.*/\1/p' "$log" | tail -1)"
+    s_tested="$(sed -n 's/^GPU driven shadow: .*; \([0-9]*\) instances tested.*/\1/p' "$log" | tail -1)"
+    s_drawn="$(sed -n 's/^GPU driven shadow: .* \([0-9]*\) drawn$/\1/p' "$log" | tail -1)"
+    echo "$town town shadow casters: ${s_elements:-?} mesh instances in the passes, ${s_tested:-?} tested, ${s_drawn:-?} drawn"
+    [[ "${s_elements:-0}" -ge 200 ]] && r=ok || r=bad; check "$town town: the shadow passes hold at least 200 mesh instance casters" $r
+    if [[ $town == deck ]]; then
+        awk "BEGIN{exit !(${s_tested:-0} > 0 && ${s_drawn:-0} < ${s_tested:-0} * 0.9)}" && r=ok || r=bad; check "deck town: the shadow passes draw fewer casters than the CPU's lists hold" $r
+    fi
+done
+
+# A map whose casters the pyramid hides next to nothing of goes back to the CPU's cull (GpuDrivenRD::shadow_occlusion_wanted()), so
+# the city's 6,600 casters would otherwise leave this untried: GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1 keeps the pyramid in every map, and
+# the flight through the city at 300 m/s must be the normal path's frame by frame all the same.
+GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1 seq fly300_always gd=1 quality=1
+a="$(cmp_seq "$WORK/fly300_off" "$WORK/fly300_always")"
+echo "fly300 with the shadow pyramid in every map: $a"
+d="$(sed -n 's/.* differing=\([0-9]*\) .*/\1/p' <<<"$a")"
+[[ "${d:-1}" -eq 0 ]] && r=ok || r=bad; check "fly300: the shadow maps of the city's 6,600 casters, culled in two phases, give the normal path's frames" $r
+
+# The check can fail: with the cull made to drop every third caster wrongly (a debug switch of the cull's own), the frames differ.
+GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1 GODOT_GPU_DRIVEN_FAULT=shadow seq town_fault gd=1 quality=1 side=24 mm=0 view=lap shield=1
+f="$(cmp_seq "$WORK/town_deck_off" "$WORK/town_fault")"
+echo "deck town: with casters dropped wrongly: $f"
+d="$(sed -n 's/.* differing=\([0-9]*\) .*/\1/p' <<<"$f")"
+[[ "${d:-0}" -gt 10 ]] && r=ok || r=bad; check "deck town: wrongly dropped shadow casters are caught (the frames differ)" $r
 
 exit $fail

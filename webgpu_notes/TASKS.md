@@ -4125,9 +4125,9 @@ Nothing here is upstream; the changes are in new files plus small edits to `rend
   through one `_gpu_driven_shadow_cull()` like virtual geometry's. The depth pre-pass of a GPU-driven draw uses the
   surface's full vertex buffers, not the shadow variant's position-only ones (the commands carry one index count), as
   virtual geometry's draws do. Shadow passes cull `MultiMesh` casters against the light's frustum (a directional light's
-  near plane dropped, so casters between it and the map stay) and nothing else; **mesh instance casters in a shadow
-  pass are not culled by the GPU**, because the CPU's per-light frustum cull is already exact for them and an occlusion
-  test against the camera's depth would be wrong for a shadow caster.
+  near plane dropped, so casters between it and the map stay) and nothing else; mesh instance casters in a shadow
+  pass are culled against the shadow map's own depth (see "Mesh instance shadow casters" below), not the camera's, which
+  would be wrong for a shadow caster, and not against the frustum, which the CPU's cull has done exactly.
 - **Quality.** `Viewport.gpu_driven_quality`: `GPU_DRIVEN_QUALITY_FRUSTUM` (the camera's frustum, and the frustum of each
   shadow map for a MultiMesh), `GPU_DRIVEN_QUALITY_OCCLUSION` (default; also a depth pyramid, in two phases around the depth
   pre-pass, see "Two-phase occlusion"; where that cannot be done, the previous frame's depth, built once per frame by
@@ -4190,7 +4190,7 @@ for frame.
 - **Motion list.** Not in the depth pre-pass (the motion pass draws it after the opaque colour pass), so it needs no flags:
   one cull after the pre-pass, against the pyramid built between the two phases. That pyramid lacks phase 2's depth, which
   only means a few more motion instances survive than need to. No lag at all.
-- **Shadow passes.** Unchanged and frustum-only (MultiMesh casters; mesh instance casters are still not culled by the GPU):
+- **Shadow passes.** Unchanged here (see "Mesh instance shadow casters" below for what they got later):
   an occlusion test against the camera's depth is wrong for a caster.
 - **Falls back** to testing the previous frame's depth, as phase 1 did, when there is no depth pre-pass
   (`rendering/driver/depth_prepass/enable` off and nothing forcing one), and with 3D MSAA (the pyramid needs a plain depth
@@ -4233,10 +4233,45 @@ for frame.
   and lightmap data the element fill computes each frame. Until then, 10,000+ identical-material props want to be
   `MultiMesh`es, where the CPU cost is per MultiMesh.
 - **Two-phase occlusion** is built, see "Two-phase occlusion" below (board task 126).
-- **Mesh instance casters in shadow passes** (a light's own pyramid, or a size test against the shadow map's texels) and
-  **transparent surfaces** are not culled by the GPU.
+- A size test against the shadow map's texels for mesh instance casters, and **transparent surfaces**, are not done on the
+  GPU (a light's own pyramid is, see "Mesh instance shadow casters").
 - Ordinary-run streaks fragment when visibility is random inside a run (worst case a command per two elements);
   sorting a run's elements spatially would keep them long. The rendering info's primitive counts are what the CPU counted.
+
+**Mesh instance shadow casters, culled against the shadow map itself (board task 130, 2026-12-07).** The CPU's cull is already
+exact for a mesh instance in a light's frustum (with `rendering/lights_and_shadows/tighter_shadow_caster_culling`, on by default, a directional light's casters are also tested against the camera's frustum swept along the light), so a
+frustum test on the GPU, which is all a `MultiMesh` caster gets, would draw exactly what the CPU lists hold. What the CPU
+cannot know is what the map already holds, so a shadow pass of the directional light's cascades or of a spot light is culled
+the way the camera is, in two phases of its own: the casters that cast into this map last time (a bit per surface id, kept per
+pass key, the atlas framebuffer and the map's rectangle) are drawn first; a depth pyramid is built from the region of the atlas
+they drew (`gpu_driven_hzb.glsl`, at most 512 texels a side, so the chain is short); and the casters not drawn yet that the
+pyramid does not hide are drawn on top, in a second render pass that loads the depth instead of clearing it
+(`GpuDrivenRD::shadow_cull_begin()`, `shadow_cull_finish()`; `_gpu_driven_add_shadow_view()`, `_gpu_driven_shadow_finish()`).
+A caster that lies wholly behind what the map holds changes no texel (the depth test fails whatever order they are drawn in),
+so the maps are the CPU's, texel for texel. The `MultiMesh` casters of such a pass go through the same two phases. Nothing new
+in the settings: it is `gpu_driven_enabled` at `GPU_DRIVEN_QUALITY_OCCLUSION` and above. Two traps, both seen: props inside the
+buildings (4 a building, `props=4`) were hidden in only 28 of 2,748 casters, so a building does not hide what it holds from
+the sun (the map presumably keeps its far side, which the props are in front of; not checked), only what is behind a deck or a
+wall is hidden; and a map that hides next to nothing pays for the pyramid and the
+second pass for no gain. **So a pass keeps the pyramid only while it hides at least 15% of its casters and at least 256 of
+them** (per-view counters in the stats buffer, read back asynchronously, a few frames late), and otherwise goes back to the CPU's
+cull, with two frames in every 24 spent looking whether that changed (`shadow_occlusion_wanted()`). The 8,100 building city
+from a street hides 0 of 6,900 casters under the 50 degree sun and sits out; with a 440 m deck over its middle (`shield=1`) it
+hides 3,019 of 6,927 (44%) and stays in. A town of 441 nodes under the same deck hides 194 of 634 and sits out, because the
+pyramid costs about 0.08 ms on the 4080 for four cascades, which 194 small casters do not repay. Measured at 1920 x 1080 on the
+optimised editor, `webgpu_tests/gpu_driven/bench_shadows.sh`, the 10th percentile of 300 frames, best of five rounds with the three
+arms run in turn (the GPU was shared; the medians were up to five times higher): city with the deck, from a street, GPU 0.955
+ms without this change (gpu driven on, mesh instance casters left to the CPU) against 0.840 ms with it, the render thread
+1.683 against 1.670 ms (the normal path: 1.751 ms of GPU, 1.461 of CPU); from above, 1.146 against 0.997 ms of GPU and 1.599 against 1.781 of CPU; city without the deck 1.059 against 1.076 ms GPU,
+1.405 against 1.444 ms CPU (it sits out; the probes are the difference); the small town under the deck 0.300 against 0.309 ms
+GPU, 0.234 against 0.247 ms CPU (it sits out). `run.sh` checks the maps against the CPU's, frame by frame (0 of 90 differ) in a
+town of 441 separate `MeshInstance3D` casters flown round at 300 m/s, with and without the deck (where the shadow passes draw 440
+of 634), and in the city flown through at 300 m/s with `GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1`, which keeps the pyramid in every map;
+and `GODOT_GPU_DRIVEN_FAULT=shadow`, which drops every third caster wrongly, makes all 90 frames differ, so the check can fail.
+`GODOT_GPU_DRIVEN_NO_SHADOW_OCCLUSION=1` leaves mesh instance casters to the CPU (for the benchmark). Limits: only the two shadow
+atlases (not a cube map's faces, not dual paraboloid maps, which cannot be tested against a pyramid of this kind); 32 views a batch
+of lights keep a hidden count, the rest stay in unconditionally; the decision is per map and lags three frames; a map that hides
+many casters but cheap ones can still cost more than it saves (the threshold counts casters, not triangles).
 
 **Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
 

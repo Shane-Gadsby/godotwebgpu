@@ -21,7 +21,9 @@
 //   in its place, with the survivor count as the draw's instance count: one instanced draw however many survive.
 //
 // A view is the camera (frustum, a pyramid of last frame's depth, a smallest size in pixels) or the light of one shadow
-// map (frustum only), so one dispatch per kernel serves every view of a frame.
+// map (frustum, and with the two-phase cull a pyramid of that map's own depth), so one dispatch per kernel serves every view
+// of a frame. A shadow pass runs the kernels over its own range of the items (item_begin, item_count), because its
+// phase 2 waits for the pyramid of the map phase 1 drew.
 //
 // Each kernel runs in one of three phases (push constant). Phase 0 is the one-phase cull: everything is tested against the
 // view, last frame's depth pyramid included, and drawn when it passes. The two-phase cull (TASKS.md 2.76, "two-phase
@@ -35,7 +37,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 struct View {
 	vec4 planes[6]; // outward normals: a point is outside when dot(n, p) + d > 0
 	vec4 camera_near; // xyz position, w near plane distance
-	vec4 params; // x smallest size in pixels that is drawn (0: no size test), y pixels per unit at distance 1, z 1 when orthographic
+	vec4 params; // x smallest size in pixels that is drawn (0: no size test), y pixels per unit at distance 1, z 1 when orthographic, w a depth margin added to the occlusion test
 	mat4 prev_viewproj; // last frame's view and projection, to look up where things were in its depth
 	mat4 viewproj; // this frame's, to tell how far the view moved since
 	vec4 hzb; // x 1 when there is a depth pyramid from last frame, y its mip count, zw its size
@@ -58,6 +60,8 @@ commands;
 
 layout(set = 0, binding = 3, std430) restrict buffer Stats {
 	uint data[]; // 0: tested, 1: outside the view, 2: occluded, 3: too small, 4: drawn, 5: drawn in phase 1, 6: drawn in phase 2, 7: drawn in phase 1 and found occluded by phase 2
+	// From 8, two for each of the first 32 views, which phase 2 counts: instances tested, and found occluded. (A shadow pass
+	// reads them back to learn whether the pyramid hides enough of its casters to be worth building.)
 }
 stats;
 
@@ -93,7 +97,7 @@ layout(push_constant, std430) uniform Params {
 	uint command_slot; // the draw's first command: the only one in phase 0; in the two phases the phase 1 draw, the phase 2 draw and the sum
 	uint view_index;
 	uint phase;
-	uint pad1;
+	uint fault; // 1: drop every third caster wrongly (the test that shows a wrong cull is caught)
 }
 params;
 
@@ -146,6 +150,10 @@ layout(push_constant, std430) uniform Params {
 	uint phase; // 0, 1 or 2
 	uint region_offset_2; // phase 2's commands are those of phase 1 shifted by this many commands
 	uint count_offset_2; // and its counts by this many
+	uint item_begin; // the first item this dispatch covers (a shadow pass's own range)
+	uint fault; // 1: drop every third caster wrongly (the test that shows a wrong cull is caught)
+	uint pad0;
+	uint pad1;
 }
 params;
 
@@ -238,6 +246,9 @@ void main() {
 		view.hzb.x = 0.0; // The pyramid does not exist yet.
 	}
 	uint result = classify(view, center, half_extent);
+	if (params.fault != 0u && thread % 3u == 0u) {
+		result = 2u;
+	}
 	bool was_visible = params.phase != 0u && visibility.data[thread] != 0u;
 	uint draw_slot = params.command_slot;
 	uint total_slot = params.phase == 0u ? params.command_slot : params.command_slot + 2u;
@@ -254,6 +265,10 @@ void main() {
 		draw = result == 0u && was_visible;
 	} else {
 		atomicAdd(stats.data[0], 1u);
+		if (params.view_index < 32u) {
+			atomicAdd(stats.data[8u + params.view_index * 2u], 1u);
+			atomicAdd(stats.data[9u + params.view_index * 2u], result == 2u ? 1u : 0u);
+		}
 		visibility.data[thread] = result == 0u ? 1u : 0u;
 		if (thread == 0u) {
 			// Phase 2's instances follow phase 1's in the packed buffer, and its draw starts after them.
@@ -293,6 +308,7 @@ void main() {
 	if (thread >= params.item_count) {
 		return;
 	}
+	thread += params.item_begin;
 	Item item = items.data[thread];
 	uint lane = params.phase == 2u ? 1u : 0u;
 	if (visible.data[thread * 2u + lane] == 0u || (item.first_instance > 0u && visible.data[(thread - 1u) * 2u + lane] != 0u)) {
@@ -318,6 +334,7 @@ void main() {
 	if (thread >= params.item_count) {
 		return;
 	}
+	thread += params.item_begin;
 	Item item = items.data[thread];
 	Run run = runs.data[item.run];
 	View view = views.data[run.view_index];
@@ -328,6 +345,9 @@ void main() {
 		view.hzb.x = 0.0; // The pyramid does not exist yet.
 	}
 	uint result = classify(view, center, half_extent);
+	if (params.fault != 0u && item.id % 3u == 0u) {
+		result = 2u;
+	}
 	if (params.phase == 0u) {
 		atomicAdd(stats.data[0], 1u);
 		visible.data[thread * 2u] = result == 0u ? 1u : 0u;
@@ -351,6 +371,10 @@ void main() {
 		bool draw = result == 0u && !was_visible;
 		visible.data[thread * 2u + 1u] = draw ? 1u : 0u;
 		atomicAdd(stats.data[0], 1u);
+		if (run.view_index < 32u) {
+			atomicAdd(stats.data[8u + run.view_index * 2u], 1u);
+			atomicAdd(stats.data[9u + run.view_index * 2u], result == 2u ? 1u : 0u);
+		}
 		if (result != 0u) {
 			atomicAdd(stats.data[(result == 2u && was_visible) ? 7u : result], 1u);
 		} else if (draw) {

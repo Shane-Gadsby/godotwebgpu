@@ -33,9 +33,10 @@
 // so material and pipeline batching are untouched); this finds the draws whose instances the GPU can choose among
 // (runs of mesh instances, MultiMeshes), hands the cull their bounds, and gives the passes the commands it wrote.
 
-#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
-
+#include "core/templates/hashfuncs.h"
 #include "servers/rendering/gpu_driven_profile.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
+#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
@@ -225,26 +226,92 @@ void RenderForwardClustered::_gpu_driven_cull_finish(const Ref<RenderSceneBuffer
 	RD::get_singleton()->draw_command_end_label();
 }
 
-void RenderForwardClustered::_gpu_driven_add_shadow_view(const Projection &p_projection, const Transform3D &p_transform, uint32_t p_from, uint32_t p_count) {
-	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
-	const RenderList &list = render_list[RENDER_LIST_SECONDARY];
-	LocalVector<RendererRD::GpuDrivenRD::MultiMeshDraw> casters;
-	const uint32_t view_index = gpu_driven_shadow_views.size();
-	for (uint32_t i = p_from; i < p_from + p_count; i++) {
-		const GeometryInstanceSurfaceDataCache *surf = list.elements[i];
-		// A shadow pass draws the shadow variant of a surface.
-		if (!surf->surface_shadow || surf->owner->instance_count == 0 || !_gpu_driven_multimesh_candidate(surf)) {
-			continue;
-		}
-		RendererRD::GpuDrivenRD::MultiMeshDraw draw;
-		_gpu_driven_fill_multimesh(surf, list.element_info[i].lod_index, i, view_index, draw);
-		// The shadow pass draws the shadow variant of the surface.
-		draw.index_count = mesh_storage->mesh_surface_get_index_count_at_lod(surf->surface_shadow, list.element_info[i].lod_index);
-		if (draw.index_count > 0) {
-			casters.push_back(draw);
-		}
+bool RenderForwardClustered::_gpu_driven_shadow_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const {
+	// What the shadow pass draws of a surface is its shadow variant: its own vertex buffers, index array and shader.
+	if (!p_surface->surface_shadow || p_surface->primitive == RSE::PRIMITIVE_POINTS || (p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
+		return false;
 	}
-	if (casters.is_empty()) {
+	const GeometryInstanceForwardClustered *owner = p_surface->owner;
+	if (owner->mesh_instance.is_valid() || owner->instance_count != 1 || (owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES))) {
+		return false;
+	}
+	if (!p_surface->shader_shadow || p_surface->shader_shadow->uses_point_size) {
+		return false;
+	}
+	// Virtualized geometry has its own cull, in the shadow passes too.
+	if (virtual_geometry != nullptr && virtual_geometry->is_enabled() && RendererRD::MeshStorage::get_singleton()->mesh_surface_has_virtual_geometry(p_surface->surface)) {
+		return false;
+	}
+	return true;
+}
+
+void RenderForwardClustered::_gpu_driven_add_shadow_view(RID p_framebuffer, const Rect2i &p_rect, bool p_flip_y, const Projection &p_projection, const Transform3D &p_transform, uint32_t p_from, uint32_t p_count) {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	const RenderList &list = render_list[RENDER_LIST_SECONDARY];
+	const uint32_t view_index = gpu_driven_shadow_views.size();
+	const uint32_t pass_index = scene_state.shadow_passes.size(); // The pass _render_shadow_append() is about to add.
+
+	// The map's own depth, for the two-phase cull to build a pyramid from: a region of one of the two shadow atlases. (A
+	// cube map face and the like are not one, and keep to the light's frustum.)
+	RID depth_texture;
+	if (p_framebuffer.is_valid() && p_framebuffer == light_storage->direction_shadow_get_fb()) {
+		depth_texture = light_storage->directional_shadow_get_texture();
+	} else if (p_framebuffer.is_valid() && gpu_driven_shadow_atlas.is_valid() && light_storage->owns_shadow_atlas(gpu_driven_shadow_atlas) && p_framebuffer == light_storage->shadow_atlas_get_fb(gpu_driven_shadow_atlas)) {
+		depth_texture = light_storage->shadow_atlas_get_texture(gpu_driven_shadow_atlas);
+	}
+	// What stays the same from frame to frame for one map: the atlas's framebuffer and the map's place in it.
+	uint32_t key_hash[2];
+	for (uint32_t h = 0; h < 2; h++) {
+		uint32_t k = hash_murmur3_one_64(p_framebuffer.get_id(), h == 0 ? HASH_MURMUR3_SEED : 0x9E3779B9u);
+		k = hash_murmur3_one_64(((uint64_t)(uint32_t)p_rect.position.x << 32) | (uint32_t)p_rect.position.y, k);
+		key_hash[h] = hash_murmur3_one_64(((uint64_t)(uint32_t)p_rect.size.x << 32) | (uint32_t)p_rect.size.y, k);
+	}
+	const uint64_t key = ((uint64_t)key_hash[0] << 32) | key_hash[1];
+	const uint64_t pass_key = (key & ~(1ULL << 63)) | (1ULL << 62); // Apart from the viewports' (their render buffers' object ids).
+	// A map the pyramid has been seen to hide next to nothing of is left to the CPU's cull (see GpuDrivenRD::shadow_occlusion_wanted()).
+	const bool two_phase = gpu_driven->shadows_use_two_phase() && depth_texture.is_valid() && p_rect.size.x > 1 && p_rect.size.y > 1 && gpu_driven->shadow_occlusion_wanted(pass_key);
+
+	LocalVector<RendererRD::GpuDrivenRD::MultiMeshDraw> casters;
+	LocalVector<RendererRD::GpuDrivenRD::Run> runs;
+	if (two_phase && gpu_driven_shadow_bounds.size() < p_from + p_count) {
+		gpu_driven_shadow_bounds.resize(p_from + p_count);
+		gpu_driven_shadow_ids.resize(p_from + p_count);
+	}
+	for (uint32_t i = p_from; i < p_from + p_count;) {
+		GeometryInstanceSurfaceDataCache *surf = list.elements[i];
+		const RenderElementInfo &info = list.element_info[i];
+		const uint32_t repeat = MAX(1u, info.repeat);
+		// A shadow pass draws the shadow variant of a surface.
+		if (surf->surface_shadow && surf->owner->instance_count != 0) {
+			if (_gpu_driven_multimesh_candidate(surf)) {
+				RendererRD::GpuDrivenRD::MultiMeshDraw draw;
+				_gpu_driven_fill_multimesh(surf, info.lod_index, i, view_index, draw);
+				// The shadow pass draws the shadow variant of the surface.
+				draw.index_count = mesh_storage->mesh_surface_get_index_count_at_lod(surf->surface_shadow, info.lod_index);
+				draw.id = _gpu_driven_id(surf);
+				if (draw.index_count > 0) {
+					casters.push_back(draw);
+				}
+			} else if (two_phase && _gpu_driven_shadow_candidate(surf)) {
+				const uint32_t index_count = mesh_storage->mesh_surface_get_index_count_at_lod(surf->surface_shadow, info.lod_index);
+				if (index_count > 0) {
+					RendererRD::GpuDrivenRD::Run run;
+					run.list_index = i;
+					run.index_count = index_count;
+					run.view_index = view_index;
+					run.item_count = repeat;
+					runs.push_back(run);
+					for (uint32_t k = 0; k < repeat; k++) {
+						gpu_driven_shadow_bounds[i + k] = list.elements[i + k]->owner->transformed_aabb;
+						gpu_driven_shadow_ids[i + k] = _gpu_driven_id(list.elements[i + k]);
+					}
+				}
+			}
+		}
+		i += repeat;
+	}
+	if (casters.is_empty() && runs.is_empty()) {
 		return;
 	}
 	Vector<Plane> planes = p_projection.get_projection_planes(p_transform);
@@ -261,30 +328,94 @@ void RenderForwardClustered::_gpu_driven_add_shadow_view(const Projection &p_pro
 	}
 	view.camera_position = p_transform.origin;
 	view.near = p_projection.get_z_near();
+	if (two_phase) {
+		// The matrix the map was drawn through (RenderSceneDataRD::update_ubo()).
+		Projection correction;
+		correction.set_depth_correction(p_flip_y);
+		view.own_depth = true;
+		view.use_occlusion = true;
+		view.view_projection = (correction * p_projection) * Projection(p_transform.affine_inverse());
+		view.depth_size = p_rect.size;
+		// A margin on top of the nearest depth of a caster, for the depth buffer's own steps (16 bits in the directional atlas).
+		view.depth_margin = 0.001f;
+	}
 	gpu_driven_shadow_views.push_back(view);
+
+	RendererRD::GpuDrivenRD::ShadowPass pass;
+	pass.key = pass_key;
+	pass.view_index = view_index;
+	pass.first_run = gpu_driven_shadow_runs.size();
+	pass.run_count = runs.size();
+	pass.first_multimesh = gpu_driven_shadow_multimeshes.size();
+	pass.multimesh_count = casters.size();
+	pass.two_phase = two_phase;
+	pass.depth_texture = depth_texture;
+	pass.rect = p_rect;
+	for (const RendererRD::GpuDrivenRD::Run &run : runs) {
+		gpu_driven_shadow_runs.push_back(run);
+	}
 	for (const RendererRD::GpuDrivenRD::MultiMeshDraw &draw : casters) {
 		gpu_driven_shadow_multimeshes.push_back(draw);
 	}
+	while (gpu_driven_shadow_pass_for.size() < pass_index) {
+		gpu_driven_shadow_pass_for.push_back(-1);
+	}
+	gpu_driven_shadow_pass_for.push_back(gpu_driven_shadow_passes.size());
+	gpu_driven_shadow_passes.push_back(pass);
 }
 
 void RenderForwardClustered::_gpu_driven_shadow_cull() {
 	gpu_driven_shadow_result.draws.clear();
+	gpu_driven_shadow_result.draws_2.clear();
+	gpu_driven_shadow_result.draws_all.clear();
 	gpu_driven_shadow_result.draw_for_element.clear();
-	if (gpu_driven == nullptr || gpu_driven_shadow_multimeshes.is_empty()) {
+	if (gpu_driven == nullptr || gpu_driven_shadow_passes.is_empty()) {
 		return;
 	}
 	GPU_DRIVEN_STAGE(STAGE_GPU_DRIVEN_CULL);
 	RD::get_singleton()->draw_command_begin_label("GPU Driven Shadow Cull");
 	RENDER_TIMESTAMP("GPU Driven Shadow Cull");
-	LocalVector<RendererRD::GpuDrivenRD::Run> runs;
-	gpu_driven->cull(RendererRD::GpuDrivenRD::CONTEXT_SHADOW, RendererRD::GpuDrivenRD::DEPTH_LAST_FRAME, gpu_driven_shadow_views, runs, nullptr, gpu_driven_shadow_multimeshes, render_list[RENDER_LIST_SECONDARY].elements.size(), scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, Ref<RenderSceneBuffersRD>(), Projection(), gpu_driven_shadow_result);
+	gpu_driven->shadow_cull_begin(gpu_driven_shadow_views, gpu_driven_shadow_runs, gpu_driven_shadow_bounds.ptr(), gpu_driven_shadow_ids.ptr(), gpu_driven_shadow_multimeshes, render_list[RENDER_LIST_SECONDARY].elements.size(), scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, gpu_driven_shadow_passes, gpu_driven_shadow_result);
 	RENDER_TIMESTAMP("GPU Driven Shadow Cull Done");
 	RD::get_singleton()->draw_command_end_label();
+}
+
+void RenderForwardClustered::_gpu_driven_shadow_finish() {
+	if (gpu_driven == nullptr || gpu_driven_shadow_passes.is_empty()) {
+		return;
+	}
+	GPU_DRIVEN_STAGE(STAGE_GPU_DRIVEN_CULL);
+	// A pyramid of each map as its first phase drew it, and the second phase's choice of casters.
+	RD::get_singleton()->draw_command_begin_label("GPU Driven Shadow Cull, Second Phase");
+	RENDER_TIMESTAMP("GPU Driven Shadow Cull Second Phase");
+	gpu_driven->shadow_cull_finish();
+	RENDER_TIMESTAMP("GPU Driven Shadow Cull Second Phase Done");
+	RD::get_singleton()->draw_command_end_label();
+	if (!gpu_driven_shadow_result.is_two_phase()) {
+		return;
+	}
+	// The casters that turned up are drawn into the maps on top of the first phase's (the depth is loaded, not cleared).
+	for (uint32_t i = 0; i < scene_state.shadow_passes.size(); i++) {
+		if (i >= gpu_driven_shadow_pass_for.size() || gpu_driven_shadow_pass_for[i] < 0 || !gpu_driven_shadow_passes[gpu_driven_shadow_pass_for[i]].two_phase) {
+			continue;
+		}
+		SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[i];
+		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
+		render_list_parameters.gpu_driven = &gpu_driven_shadow_result;
+		render_list_parameters.gpu_driven_phases = 2;
+		render_list_parameters.gpu_driven_only = true;
+		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
+	}
 }
 
 void RenderForwardClustered::_gpu_driven_clear_shadow() {
 	gpu_driven_shadow_views.clear();
 	gpu_driven_shadow_multimeshes.clear();
+	gpu_driven_shadow_runs.clear();
+	gpu_driven_shadow_passes.clear();
+	gpu_driven_shadow_pass_for.clear();
 	gpu_driven_shadow_result.draws.clear();
+	gpu_driven_shadow_result.draws_2.clear();
+	gpu_driven_shadow_result.draws_all.clear();
 	gpu_driven_shadow_result.draw_for_element.clear();
 }

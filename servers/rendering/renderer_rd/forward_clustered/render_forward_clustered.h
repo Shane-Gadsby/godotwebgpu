@@ -1099,10 +1099,17 @@ public:
 	RendererRD::GpuDrivenRD *gpu_driven = nullptr;
 	RendererRD::GpuDrivenRD::Result gpu_driven_result; // The opaque list's.
 	RendererRD::GpuDrivenRD::Result gpu_driven_motion_result; // The motion list's.
-	// The shadow maps of one batch: each pass adds its view and its MultiMesh casters, one cull serves them all.
+	// The shadow maps of one batch: each pass adds its view, its MultiMesh casters and (with the two-phase cull) its runs of
+	// mesh instance casters; one cull serves them all. The runs' bounds and ids are by index in the shadow render list.
 	RendererRD::GpuDrivenRD::Result gpu_driven_shadow_result;
 	LocalVector<RendererRD::GpuDrivenRD::View> gpu_driven_shadow_views;
 	LocalVector<RendererRD::GpuDrivenRD::MultiMeshDraw> gpu_driven_shadow_multimeshes;
+	LocalVector<RendererRD::GpuDrivenRD::Run> gpu_driven_shadow_runs;
+	LocalVector<RendererRD::GpuDrivenRD::ShadowPass> gpu_driven_shadow_passes;
+	LocalVector<int32_t> gpu_driven_shadow_pass_for; // By index in scene_state.shadow_passes: the entry of gpu_driven_shadow_passes, or -1.
+	LocalVector<AABB> gpu_driven_shadow_bounds;
+	LocalVector<uint32_t> gpu_driven_shadow_ids;
+	RID gpu_driven_shadow_atlas; // The shadow atlas of the pass being set up (the positional lights' maps are in it).
 	bool _gpu_driven_active(bool p_is_reflection_probe, bool p_is_multiview) const;
 	// _fill_instance_data() keeps the world bounds of the camera's lists' elements while this is on (it has the
 	// instance in hand already), by list index.
@@ -1121,8 +1128,11 @@ public:
 	void _gpu_driven_cull_finish(const Ref<RenderSceneBuffersRD> &p_render_buffers);
 	// The stable id of a mesh instance surface (its cache keeps it until the cache goes).
 	uint32_t _gpu_driven_id(GeometryInstanceSurfaceDataCache *p_surface);
-	void _gpu_driven_add_shadow_view(const Projection &p_projection, const Transform3D &p_transform, uint32_t p_from, uint32_t p_count);
+	bool _gpu_driven_shadow_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	void _gpu_driven_add_shadow_view(RID p_framebuffer, const Rect2i &p_rect, bool p_flip_y, const Projection &p_projection, const Transform3D &p_transform, uint32_t p_from, uint32_t p_count);
 	void _gpu_driven_shadow_cull();
+	// After every shadow pass drew its first phase: the second phase of the maps that have one, drawn on top of the first.
+	void _gpu_driven_shadow_finish();
 	void _gpu_driven_clear_shadow();
 	// Order the opaque list by mesh before material (see RenderList::SortByKeyGeometryFirst); tied to API_TRAIT_BATCH_INSTANCE_DRAWS for now.
 	bool geometry_first_sort = false;

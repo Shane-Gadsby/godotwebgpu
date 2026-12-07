@@ -38,6 +38,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/shaders/gpu_driven/gpu_driven_cull.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/gpu_driven/gpu_driven_hzb.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_device.h"
 
@@ -59,6 +60,12 @@ namespace RendererRD {
 // uncovers appears a frame late. The two-phase cull (cull_begin(), then cull_finish() once the depth pre-pass has drawn what
 // was visible last frame) tests against the depth of this frame instead: it draws the instances that were visible last
 // frame, builds the pyramid from that depth, and draws the rest of the survivors that the pyramid does not hide.
+//
+// A shadow map gets the same two phases of its own (shadow_cull_begin(), shadow_cull_finish()): the casters that cast into
+// the map last time are drawn first, a pyramid is built from the map's depth, and the casters that pyramid does not hide
+// are drawn on top. A caster entirely behind what the map already holds changes nothing in it, so the map is the same as
+// the CPU's, with fewer casters drawn. The CPU's per light frustum cull has already taken out what the light cannot see,
+// which is all that the frustum would have told the GPU.
 class GpuDrivenRD {
 public:
 	enum Context {
@@ -76,6 +83,25 @@ public:
 		bool orthogonal = false;
 		bool use_occlusion = false; // Only the camera's first view can (last frame's depth).
 		float min_pixels = 0.0f; // Draw nothing smaller than this on screen (0: no size test).
+		// A shadow map: its own matrix (the depth corrected projection times the light's inverse transform) and the size of the
+		// region of the atlas the pyramid is built from; use_occlusion then tests against that pyramid, a depth_margin away.
+		bool own_depth = false;
+		Projection view_projection;
+		Size2i depth_size;
+		float depth_margin = 0.0f;
+	};
+
+	// The casters of one shadow map: a range of the runs and of the multimeshes handed to shadow_cull_begin().
+	struct ShadowPass {
+		uint64_t key = 0; // Stable across frames: what was drawn into the map last time is remembered by it.
+		uint32_t view_index = 0; // Its view among the cull's views.
+		uint32_t first_run = 0;
+		uint32_t run_count = 0;
+		uint32_t first_multimesh = 0;
+		uint32_t multimesh_count = 0;
+		bool two_phase = false; // Else the pass's multimeshes are tested against the light's frustum alone, and it has no runs.
+		RID depth_texture; // The atlas the map is in,
+		Rect2i rect; // and where in it.
 	};
 
 	// A run of mesh instances that one draw call covers.
@@ -131,6 +157,13 @@ public:
 	};
 
 	static constexpr uint32_t COMMAND_STRIDE = 20; // VkDrawIndexedIndirectCommand.
+	static constexpr uint32_t STATS_VIEWS = 32; // Views whose phase 2 counters the stats buffer holds (after its 8 counters).
+	// A shadow pass keeps the pyramid while it hides at least this share of its casters and at least this many of them: the pyramid
+	// and the second render pass cost about the same however many casters there are (0.08 ms of 4 cascades on the 4080), and
+	// a few hundred hidden casters do not pay for them.
+	static constexpr float SHADOW_MIN_HIDDEN = 0.15f;
+	static constexpr uint32_t SHADOW_MIN_HIDDEN_COUNT = 256;
+	static constexpr uint32_t SHADOW_PROBE_PERIOD = 24;
 
 private:
 	struct ViewGPU {
@@ -168,7 +201,20 @@ private:
 		uint32_t phase;
 		uint32_t region_offset_2;
 		uint32_t count_offset_2;
+		uint32_t item_begin;
+		uint32_t fault;
+		uint32_t pad[2];
 	};
+	static_assert(sizeof(ElementsPushConstant) == 32, "Must match the shader.");
+
+	struct HzbPushConstant {
+		int32_t dest_size[2];
+		int32_t source_size[2];
+		int32_t source_offset[2];
+		uint32_t copy;
+		uint32_t pad;
+	};
+	static_assert(sizeof(HzbPushConstant) == 32, "Must match the shader.");
 
 	struct MultiMeshPushConstant {
 		float owner[12];
@@ -181,7 +227,7 @@ private:
 		uint32_t command_slot;
 		uint32_t view_index;
 		uint32_t phase;
-		uint32_t pad;
+		uint32_t fault;
 	};
 	static_assert(sizeof(MultiMeshPushConstant) == 112, "Must match the shader.");
 
@@ -192,6 +238,9 @@ private:
 	RID test_pipeline;
 	RID build_pipeline;
 	RID multimesh_pipeline;
+	GpuDrivenHzbShaderRD hzb_shader;
+	RID hzb_shader_version;
+	RID hzb_pipeline;
 
 	struct Buffers {
 		RID item_buffer;
@@ -221,10 +270,16 @@ private:
 			uint32_t item_count = 0;
 			uint32_t region_offset_2 = 0;
 			uint32_t single_base = 0;
+			uint32_t commands_per_single = 1;
 			LocalVector<MultiMeshDraw> multimeshes;
 			RID items_visibility;
+			uint64_t visibility_key = 0;
 			uint32_t stats_runs = 0;
 			uint32_t stats_multimeshes = 0;
+			// A shadow batch: its passes, and where each one's items are in the item buffer.
+			LocalVector<ShadowPass> shadow_passes;
+			LocalVector<uint32_t> shadow_item_begin;
+			LocalVector<uint32_t> shadow_item_count;
 		} pending;
 	};
 	Buffers buffers[CONTEXT_MAX];
@@ -242,7 +297,7 @@ private:
 		HashMap<uint32_t, MultiMeshBits> multimeshes;
 		uint64_t frame = 0;
 	};
-	HashMap<ObjectID, Visibility> visibility;
+	HashMap<uint64_t, Visibility> visibility; // By viewport (its render buffers' object id), or by shadow pass key.
 	// The pyramid cull_finish() built this frame.
 	struct CurrentPyramid {
 		uint64_t frame = UINT64_MAX;
@@ -253,6 +308,34 @@ private:
 	} current_pyramid;
 	RID dummy_buffer;
 
+	// The pyramid of each shadow pass's map, by its place in the batch (the texture and a view of each mip).
+	struct ShadowPyramid {
+		RID texture;
+		LocalVector<RID> mips;
+		Size2i size;
+	};
+	LocalVector<ShadowPyramid> shadow_pyramids;
+
+	// What each shadow pass's pyramid hid the last times it was built, by pass key. A map whose casters it hides next to nothing
+	// of (a sparse town under a high sun, or a small one) is not worth the second render pass and the pyramid, and goes back to the CPU's cull,
+	// with a look at it now and then (two frames in every kShadowProbePeriod) in case that changed.
+	struct ShadowHistory {
+		float hidden = 1.0f; // The fraction of the pass's casters the pyramid found hidden, as of the last reading,
+		uint32_t hidden_count = UINT32_MAX; // and how many that was.
+		bool measured = false;
+		uint32_t idle = 0; // Frames spent not culling.
+		uint64_t frame = 0;
+	};
+	HashMap<uint64_t, ShadowHistory> shadow_history;
+	// The passes whose counters a readback in flight carries, oldest first (the readbacks arrive in order).
+	struct ShadowFeedback {
+		LocalVector<uint64_t> keys;
+		LocalVector<uint32_t> views; // Which pair of counters is each one's.
+	};
+	LocalVector<ShadowFeedback> shadow_feedback;
+	Mutex shadow_history_mutex;
+	static void _shadow_feedback_done(const PackedByteArray &p_data);
+
 	Mutex id_mutex;
 	LocalVector<uint32_t> free_ids;
 	uint32_t next_id = 0;
@@ -261,15 +344,18 @@ private:
 	int quality = 1;
 	bool print_statistics = false;
 	bool one_phase_only = false;
+	bool shadow_always = false; // GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1: every shadow pass keeps the pyramid, hiding much or little.
+	bool no_shadow_occlusion = false; // GODOT_GPU_DRIVEN_NO_SHADOW_OCCLUSION=1: mesh instance casters are left to the CPU's cull, to measure what this costs and saves.
+	bool shadow_fault = false; // GODOT_GPU_DRIVEN_FAULT=shadow: the shadow cull drops casters wrongly, to show that the tests notice.
 	uint32_t max_commands_per_draw = 262144;
 
 	static void _grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_element_size, bool p_indirect);
 	static void _stats_readback_done(const PackedByteArray &p_data, int64_t p_context, int64_t p_runs, int64_t p_items, int64_t p_multimeshes);
 	static void _make_multimesh_push(const MultiMeshDraw &p_draw, uint32_t p_command_slot, uint32_t p_phase, MultiMeshPushConstant &r_push);
-	Visibility &_get_visibility(ObjectID p_render_buffers);
-	void _dispatch(Context p_context, uint32_t p_phase, RID p_hzb_texture);
+	Visibility &_get_visibility(uint64_t p_key);
+	void _dispatch(Context p_context, uint32_t p_phase, RID p_hzb_texture, uint32_t p_item_begin, uint32_t p_item_count, uint32_t p_multimesh_begin, uint32_t p_multimesh_count, RID p_items_visibility, Visibility *p_visibility);
 	void _stats_request(Context p_context);
-	bool _cull(Context p_context, bool p_two_phase, DepthSource p_depth, const LocalVector<View> &p_views, const LocalVector<Run> &p_runs, const AABB *p_bounds, const uint32_t *p_ids, const LocalVector<MultiMeshDraw> &p_multimeshes, uint32_t p_list_count, RID p_transforms_shader, uint32_t p_transforms_set, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, Result &r_result);
+	bool _cull(Context p_context, bool p_two_phase, DepthSource p_depth, const LocalVector<View> &p_views, const LocalVector<Run> &p_runs, const AABB *p_bounds, const uint32_t *p_ids, const LocalVector<MultiMeshDraw> &p_multimeshes, uint32_t p_list_count, RID p_transforms_shader, uint32_t p_transforms_set, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, const LocalVector<ShadowPass> *p_shadow_passes, Result &r_result);
 
 public:
 	static GpuDrivenRD *get_singleton() { return singleton; }
@@ -314,6 +400,19 @@ public:
 	// instances, by list index (acquire_id()); a MultiMeshDraw carries its own. p_view_projection is the camera's.
 	bool cull_begin(Context p_context, const LocalVector<View> &p_views, const LocalVector<Run> &p_runs, const AABB *p_bounds, const uint32_t *p_ids, const LocalVector<MultiMeshDraw> &p_multimeshes, uint32_t p_list_count, RID p_transforms_shader, uint32_t p_transforms_set, const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_projection, Result &r_result);
 	void cull_finish(Context p_context, const Ref<RenderSceneBuffersRD> &p_render_buffers);
+
+	// The shadow passes of a batch of lights. p_views holds a view per pass, which the runs and multimeshes name; p_ids and
+	// p_bounds are by index in the shadow render list, as for the camera. A pass that is two_phase has its runs and multimeshes culled in two phases: this chooses phase 1's (what was in the map
+	// last time and is still in the light's frustum), to be drawn in the pass at once, and shadow_cull_finish() builds a
+	// pyramid of each such map as drawn so far, chooses phase 2's (r_result.draws_2) and returns, for those to be drawn into the
+	// map after it (the render pass is continued, not cleared). A pass that is not two_phase has multimeshes only, drawn once.
+	void shadow_cull_begin(const LocalVector<View> &p_views, const LocalVector<Run> &p_runs, const AABB *p_bounds, const uint32_t *p_ids, const LocalVector<MultiMeshDraw> &p_multimeshes, uint32_t p_list_count, RID p_transforms_shader, uint32_t p_transforms_set, const LocalVector<ShadowPass> &p_passes, Result &r_result);
+	void shadow_cull_finish();
+	// Whether the shadow pass with this key should cull its mesh instance casters in two phases this frame: yes until it has been
+	// seen to hide too few of them to pay for it (then only now and then, to see whether that changed).
+	bool shadow_occlusion_wanted(uint64_t p_key);
+	// Whether the shadow casters are culled in two phases (the quality asks for occlusion).
+	bool shadows_use_two_phase() const { return uses_occlusion() && uses_two_phase() && !no_shadow_occlusion; }
 
 	GpuDrivenRD();
 	~GpuDrivenRD();

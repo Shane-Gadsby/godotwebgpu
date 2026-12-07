@@ -3540,6 +3540,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 
 	ERR_FAIL_COND(!light_storage->owns_light_instance(p_light));
 
+	gpu_driven_shadow_atlas = p_shadow_atlas;
 	RID base = light_storage->light_instance_get_base_light(p_light);
 
 	Rect2i atlas_rect;
@@ -3796,7 +3797,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	}
 	// MultiMesh casters are culled against this light's frustum (also not into a dual paraboloid map).
 	if (gpu_driven != nullptr && gpu_driven->is_enabled() && !use_first_instance && !p_use_dp) {
-		_gpu_driven_add_shadow_view(p_projection, p_transform, render_list_from, render_list_size);
+		_gpu_driven_add_shadow_view(p_framebuffer, p_rect, scene_data.flip_y, p_projection, p_transform, render_list_from, render_list_size);
 	}
 
 	{
@@ -3857,6 +3858,7 @@ void RenderForwardClustered::_render_shadow_end() {
 		render_list_parameters.gpu_driven = gpu_driven_shadow_result.is_empty() ? nullptr : &gpu_driven_shadow_result;
 		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
 	}
+	_gpu_driven_shadow_finish();
 
 	RD::get_singleton()->draw_command_end_label();
 }

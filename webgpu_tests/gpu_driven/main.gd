@@ -3,6 +3,9 @@ extends Node3D
 # shadows=0|1  view=street|aerial|fly  frames=300  shot=path  omni=0|1 (a few shadowed omni lights)  seed=7
 # fly: speed=5 (metres a frame, 60 fps: 300 m/s; without it the flight is 1.2 a frame and loops)  wall=1 (a wall across the
 # street the flight passes through)  seq=dir (a PNG of each of the next seqn=90 frames)
+# props=4 (small separate nodes inside each building)  blocks=1 (a town of terraces, nearly touching)  sun=50 (the sun's height in degrees)  shield=1 (a deck over the middle of the town that hides the buildings under it from the sun)
+# view=lap: a lap around the edge of the town at speed=S metres a frame, looking in (the town: side=24 mm=0 is 441 separate
+# MeshInstance3D casters under a sun with four cascades)
 
 var args := {}
 var camera: Camera3D
@@ -84,7 +87,12 @@ func _ready() -> void:
 			var mat_i := (k * 3 + rng.randi() % 3) % 8 if mat_count <= 8 else rng.randi() % mat_count
 			var h := rng.randf_range(3.0, 30.0) if rng.randf() < 0.5 else rng.randf_range(1.0, 8.0)
 			var w := rng.randf_range(2.0, 4.2)
-			var xf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, w)), Vector3((ix - side * 0.5) * SPACING, h * 0.5, (iz - side * 0.5) * SPACING))
+			var turn := rng.randf() * TAU
+			if args.get("blocks", "0") == "1":
+				# Terraces: squarely placed blocks that nearly touch, so that a building stands behind the ones in front of it.
+				w = rng.randf_range(5.2, 5.8)
+				turn = 0.0
+			var xf := Transform3D(Basis(Vector3.UP, turn).scaled(Vector3(w, h, w)), Vector3((ix - side * 0.5) * SPACING, h * 0.5, (iz - side * 0.5) * SPACING))
 			if mm_city:
 				var key := k * 1000 + mat_i
 				if not groups.has(key):
@@ -97,6 +105,15 @@ func _ready() -> void:
 			mi.transform = xf
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			city.add_child(mi)
+			# What a house holds: small separate nodes inside it, which the sun never reaches past its walls and roof.
+			for p in int(args.get("props", "0")):
+				var prop := MeshInstance3D.new()
+				prop.mesh = meshes[(k + p + 1) % 8]
+				prop.material_override = mats[(mat_i + p) % mat_count]
+				var inside := Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.4, 0.2), rng.randf_range(-0.3, 0.3)) * Vector3(w, h, w)
+				prop.transform = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * 0.9), xf.origin + inside)
+				prop.cast_shadow = mi.cast_shadow
+				city.add_child(prop)
 
 	for key in groups:
 		var gm := MultiMesh.new()
@@ -119,7 +136,7 @@ func _ready() -> void:
 	tree_mesh.height = 3.0
 	tree_mesh.radial_segments = 12
 	tree_mesh.material = mats[1]
-	for p in 4:
+	for p in (4 if mm_total > 0 else 0):
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = tree_mesh
@@ -143,6 +160,17 @@ func _ready() -> void:
 		wall.position = Vector3((3 - side * 0.5) * SPACING, 20.0, side * SPACING * 0.5 - 20.0 - 45.0 * float(args.get("speed", "1.2")))
 		add_child(wall)
 
+	if args.get("shield", "0") == "1":
+		# A deck over the middle of the town (a flyover, a roof): along the sun's rays it covers what is under it, so the shadow
+		# maps hold it in front of those buildings, and their own draws change nothing in them.
+		var shield := MeshInstance3D.new()
+		var shield_mesh := BoxMesh.new()
+		shield_mesh.size = Vector3(side * SPACING * 0.7, 2.0, side * SPACING * 0.7)
+		shield.mesh = shield_mesh
+		shield.material_override = mats[2]
+		shield.position = Vector3(0.0, 40.0, 0.0)
+		add_child(shield)
+
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(side * SPACING * 1.4, side * SPACING * 1.4)
@@ -151,7 +179,7 @@ func _ready() -> void:
 	add_child(ground)
 
 	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-50, 30, 0)
+	light.rotation_degrees = Vector3(-float(args.get("sun", "50")), 30, 0)
 	light.shadow_enabled = shadows
 	light.directional_shadow_max_distance = 300.0
 	add_child(light)
