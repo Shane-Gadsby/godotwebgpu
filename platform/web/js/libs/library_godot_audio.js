@@ -986,6 +986,15 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	let reverbPending = null;
 	let reverbTimer = 0;
 
+	/** Connects the reverb's output to its bus's input, Master's when the bus is gone (as the engine's mixer does). */
+	function connectReverbOutput() {
+		if (!reverbOutput) {
+			return;
+		}
+		reverbOutput.disconnect(); // Its one output: the bus it went to before.
+		const bus = reverbBus && buses.includes(reverbBus) ? reverbBus : buses[0];
+		reverbOutput.connect(bus ? bus.input : ctx.destination);
+	}
 	function ensureReverb() {
 		if (reverbInput) {
 			return;
@@ -997,15 +1006,6 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		reverbOutput = ctx.createGain();
 		reverbOutput.gain.value = reverbLevel;
 		connectReverbOutput();
-	}
-	/** Connects the reverb's output to its bus's input, Master's when the bus is gone (as the engine's mixer does). */
-	function connectReverbOutput() {
-		if (!reverbOutput) {
-			return;
-		}
-		reverbOutput.disconnect(); // Its one output: the bus it went to before.
-		const bus = reverbBus && buses.includes(reverbBus) ? reverbBus : buses[0];
-		reverbOutput.connect(bus ? bus.input : ctx.destination);
 	}
 	/**
 	 * AudioServer says which bus the wet signal goes to, again whenever the buses change (an index moves when a bus is
@@ -1024,13 +1024,13 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	}
 	/**
 	 * Starts the pending impulse response if no fade is running, and retires a convolver that has faded out.
-	 * @param {number=} now Context time, now by default (tests drive it).
+	 * @param {number=} p_now Context time, now by default (tests drive it).
 	 */
-	function reverbHousekeeping(now) {
+	function reverbHousekeeping(p_now) {
 		if (!reverbInput) {
 			return;
 		}
-		now ??= ctx.currentTime;
+		const now = p_now ?? ctx.currentTime;
 		if (reverbOutgoing && now >= reverbOutgoing.end) {
 			dropReverbSlot(reverbOutgoing);
 			reverbOutgoing = null;
@@ -1059,7 +1059,12 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		}
 		// Real contexts look again when the fade has ended; an offline one is driven by the caller.
 		if ((reverbPending || reverbOutgoing) && !reverbTimer && typeof ctx.startRendering !== 'function') {
-			const end = reverbOutgoing ? reverbOutgoing.end : (reverbCurrent ? reverbCurrent.end : now);
+			let end = now;
+			if (reverbOutgoing) {
+				end = reverbOutgoing.end;
+			} else if (reverbCurrent) {
+				end = reverbCurrent.end;
+			}
 			reverbTimer = setTimeout(() => {
 				reverbTimer = 0;
 				if (ctx) {
