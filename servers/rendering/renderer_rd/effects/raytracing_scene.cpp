@@ -288,9 +288,9 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 			const uint64_t index_address = rd->buffer_get_device_address(blas->index_copy);
 			entry.index_address[0] = uint32_t(index_address & 0xFFFFFFFFu);
 			entry.index_address[1] = uint32_t(index_address >> 32);
-			entry.flags |= HIT_FLAG_INDEXED | (blas->vertex_count <= 65536 ? HIT_FLAG_INDEX_16 : 0);
+			entry.flags |= HIT_FLAG_INDEXED | (blas->vertex_count <= 65536 ? uint32_t(HIT_FLAG_INDEX_16) : 0u);
 		}
-		entry.flags |= blas->compressed ? HIT_FLAG_COMPRESSED : 0;
+		entry.flags |= blas->compressed ? uint32_t(HIT_FLAG_COMPRESSED) : 0u;
 	}
 	if (!hit_scratch.is_empty()) {
 		rd->buffer_update(p_scenario.hit_table, 0, hit_scratch.size() * sizeof(HitEntry), hit_scratch.ptr());
