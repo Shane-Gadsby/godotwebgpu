@@ -3130,14 +3130,25 @@ design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the mate
   `AcousticSurface3D`, default), so one setup covers both.
 - **Where the send comes from.** Each 3D sound sends its signal, after HRTF and occlusion and before its distance
   filter, as a mono mix (0.5 (L + R)) to the reverb at its own volume without the distance attenuation (a diffuse field
-  does not depend on distance), faded out towards `max_distance`. The sum is convolved and mixed into the Master bus. A
+  does not depend on distance), faded out towards `max_distance`. The sum is convolved and mixed into the reverb bus
+  (Master unless `AudioServer.reverb_bus` says otherwise). A
   sound behind a wall therefore sends less reverb, which is right when the wall separates two rooms.
 - **Crossfade.** A new impulse response starts a second convolver that fades in linearly over 0.5 s while the old fades
   out, native and web the same; a result that arrives during a fade waits for it. The impulse response is generated at the
   mix rate (a `ConvolverNode` resamples a buffer of another rate, and so would no longer match).
-- **Settings.** `AudioServer.reverb_enabled`, `reverb_quality` (Low, Medium, High), `reverb_level_db`; project settings
-  `audio/general/3d_reverb`, `3d_reverb_quality`, `3d_reverb_level_db`; `AudioStreamPlayer3D.use_reverb` (an opt-out).
-  Off by default, like the others.
+- **Settings.** `AudioServer.reverb_enabled`, `reverb_quality` (Low, Medium, High), `reverb_level_db`, `reverb_bus`; project
+  settings `audio/general/3d_reverb`, `3d_reverb_quality`, `3d_reverb_level_db`, `3d_reverb_bus`;
+  `AudioStreamPlayer3D.use_reverb` (an opt-out) and `reverb_send` (0 to 1, default 1). Off by default, like the others.
+- **Per-source send and the reverb bus (2026-12-07).** `reverb_send` multiplies the send the player hands over (so
+  `volume_db` times the distance fade times `reverb_send`), and both platforms take the send as a number, so there is one
+  place that scales it. `AudioServer.reverb_bus` names the bus the wet signal is added to: the mixer looks the name up at
+  every block (`thread_find_bus_index()`, Master for a name no bus has) and adds the convolver's output to that bus's first
+  channel before the effects run, so the bus's effects, volume, mute and send apply to the reverb alone. The web driver gets
+  the bus as an index (`AudioDriver::set_sample_reverb_bus()`, `setReverbBus()` in the JS) and `AudioServer` sends it again
+  after every change to the buses (`set_bus_count`, `add_bus`, `remove_bus`, `move_bus`, `set_bus_name`,
+  `set_bus_layout`), because an index moves and a name can start or stop matching a bus; the driver reconnects the
+  reverb's output gain node to that bus's input. A bus effect does not reach a Sample playback's reverb, as it reaches
+  nothing else a Sample playback plays.
 
 - **API.** `AudioServer.reverb_enabled`, `reverb_quality` (`REVERB_QUALITY_LOW/MEDIUM/HIGH`), `reverb_level_db`,
   `is_reverb_supported()`, `is_reverb_active()`, `get_reverb_stats()` (paths, rays, microseconds over the whole update,
@@ -3160,6 +3171,22 @@ design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the mate
   (a room at three qualities, an opt-out, open ground, switched off) passes natively and in a nothreads release export
   (`run_e2e.mjs --only nothreads`, headed Chrome on Xvfb): the impulse seconds (0.48, 0.46, 0.45 for the room, 0.14 for the
   ground) and the ray counts (384, 1920, 7680) are the same numbers on both sides, and the export made 4 convolvers.
+  Follow-ups (2026-12-07): `run_tests.mjs` 63 of 63 in Chrome (10 new reverb tests: the send scaled by 0.5 and 0.25 and 0
+  against the native output times the amount, within 1.9e-6; the reverb bus at half volume, behind a send that goes
+  backwards, muted, with a bus added in front of it, removed; a 10 ms delay of 441 frames and a 440 Hz tone in a 44.1 kHz
+  context; each with a control that fails by 1.2). Mutating the driver to send 1 for any send above 0 fails 4 of them, and
+  to keep the reverb on Master fails the 2 bus tests. The fixture's `_reverb_send_and_bus()` plays a Stream playback on a
+  bus at -80 dB and reads a Capture effect on the reverb bus: send 0 is silent (0.0), 1 gives 0.174 and 0.5 gives 0.087
+  (ratio 0.4999) natively, 0.330 and 0.165 in the exports (the room's impulse response is noise, and a tone sees a
+  different gain in each realisation, so only the ratios are compared); an unknown bus name falls back to Master and
+  comes back with the name, and adding a bus in front keeps it.
+  `run_e2e.mjs` under `xvfb-run`: the nothreads and the threaded exports (served with COOP/COEP) both end `[AUDIO-CHECK]
+  PASS` in headed Chrome, every reverb check agrees with the native run, 5 and 4 convolvers made; what failed were two
+  native-side timing checks under a machine at load 20 (`polyphony_all_finished`, `generator_no_skips`, true on the web).
+  In Playwright's Firefox (`--browser firefox`) both exports also end `[AUDIO-CHECK] PASS` with every reverb check agreeing;
+  the only failures are Firefox's own console warning that float32 blending is unavailable in its WebGPU. Offline,
+  `run_tests.mjs --browser firefox` gives 53 of 63 passing, 8 skipped (trap 2.69-p) and 2 occlusion tests failing in the
+  moving blocks.
 - **Cost** (machine at load 20 or more, so upper bounds). The estimate on an analytic scene: 0.03, 0.09 and 0.37 ms of
   rays at Low, Medium and High; the synthesis 2.0, 3.4 and 5.7 ms and the spectra 1.5, 2.7 and 4.5 ms for a hall's
   impulse response (1.0, 2.0 and 3.5 s), each sliced over the physics frames (16k samples and 24 partitions a frame), so a
@@ -3174,12 +3201,11 @@ design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the mate
 - **Hand-off clips.** `webgpu_tests/web_audio/reverb_clips/make_native.sh` (native, Dummy driver capture of the Master bus),
   `reverb_clips.mjs` (web, offline render of the native impulse response and sound) and `reverb_clips/make_video.py`.
 - **Not done.** One reverb for the room the listener is in (a sound in the next room gets this room's reverb, less through
-  occlusion); no per-source send amount and no bus of its own (it goes to Master); no early reflections that depend on the
-  source's position; two bands; surround output gets it in the front pair; Firefox and Safari not run; a threaded export has
-  not been run through `run_e2e.mjs`; the browser's `ConvolverNode` setup hitch above has no lever but fewer updates (a
+  occlusion); no early reflections that depend on the
+  source's position; two bands; surround output gets it in the front pair; Safari not run; the browser's `ConvolverNode` setup hitch above has no lever but fewer updates (a
   worklet convolver that prepares in slices would be one).
 
-**Reverb traps (2.69-j to 2.69-m; the coordinator renumbers):**
+**Reverb traps (2.69-j to 2.69-q; the coordinator renumbers):**
 
 - **2.69-j. A reverb that waits for a playing sound never finds the room.** The first version found the listener through
   the players that were playing, and a script that started the sound only once the first impulse response had arrived waited
@@ -3192,12 +3218,27 @@ design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the mate
   response's own energy (printed by the test) for levels.
 - **2.69-m. `head.disconnect()` and `fader.disconnect()` in the web driver drop every output of the node, the reverb send's
   tap included.** The send is reconnected where the occlusion filter and the shelf are made.
+- **2.69-n. Clips rendered at the wrong rate play at the wrong pitch.** The first listening clips played 8.8% fast on the
+  web (1.47 semitones sharp; the plucked notes measured 240.6, 302.9 and 359.6 Hz against 221.1, 278.2 and 330.4 natively,
+  and a clip was 7.35 s instead of 8.00): the sound and the impulse responses came from a native run at its 44.1 kHz mix rate
+  and `reverb_clips.mjs` rendered them in a 48 kHz context. The engine was not at fault: on the web the mix rate is the
+  context's rate and the impulse response is made at it. Render a clip at the rate its material was made at, and check a
+  hand-off by measuring a note, not by ear first. `render()` takes a `rate` now, and two tests run the driver at 44.1 kHz.
+- **2.69-o. A `ConvolverNode` refuses an impulse response of another rate than its context's** (`NotSupportedError`), so
+  nothing can be quietly resampled there: the engine must keep making them at the mix rate.
+- **2.69-p. Firefox has no `OfflineAudioContext.suspend()`**, so a test that changes the driver in the middle of a render
+  cannot run there (8 of 63 skip, reported as SKIP; the reverb tests that compare before the impulse response is switched
+  still run). Its `BiquadFilterNode` also differs from Chrome's while a parameter automates (the occlusion tests fail by
+  0.46 in the moving blocks and match to 5.6e-6 once settled), which trap 2.69-g's model of Chrome does not cover.
+- **2.69-q. `AudioEffectCapture` holds 0.1 s by default, and a loop with a click in it makes the level of a short window
+  depend on where the window falls.** A level check that waited 1.2 s and read the buffer once read the last 0.1 s and
+  varied by 40% between runs. Read it every frame over whole loops (and give it a longer `buffer_length`).
 
 Follow-ups: Box3D rays cost
 1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists (the first numbers above are the C++
 tracer's, and show no cliff at 8 threads on Box3D, where GDScript's calls were the contention); a SOFA import for a project's own HRIR
 set (`AudioHRTFSet::create_from_grid()` is the hook; the web side takes whatever table C++ gives it); HRTF for the
-reverb send and for surround speakers is not done; a threaded export has not been run through `run_e2e.mjs`.
+reverb send and for surround speakers is not done.
 
 **Occlusion traps (2.69-g to 2.69-i; the coordinator renumbers):**
 
