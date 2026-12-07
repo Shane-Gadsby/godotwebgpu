@@ -497,10 +497,11 @@ TEST_SUITE("[AudioReverb]") {
 
 	TEST_CASE("[AudioReverb] Cost" * doctest::skip()) {
 		BoxScene room;
-		room.min = Vector3(-3, 0, -2.5f);
-		room.max = Vector3(3, 3, 2.5f);
-		room.absorption[0] = 0.2f;
-		room.absorption[1] = 0.3f;
+		// A hall, so that the impulse responses are as long as they get.
+		room.min = Vector3(-11, 0, -20);
+		room.max = Vector3(11, 12, 20);
+		room.absorption[0] = 0.06f;
+		room.absorption[1] = 0.1f;
 		for (int q = 0; q < AuSE::REVERB_QUALITY_MAX; q++) {
 			const AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings((AuSE::ReverbQuality)q);
 			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();

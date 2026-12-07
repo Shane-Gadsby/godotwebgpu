@@ -3101,8 +3101,7 @@ design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the mate
   jitter rays); no per-frequency-band absorption (one cutoff, not a curve); no occlusion of the `AudioStreamPlayer2D`;
   Firefox and Safari not run (the filter's Q is chosen so the spec formula and Chrome's agree, but only Chrome ran).
 
-**Step 5, path-traced reverb, design decided 2026-12-07** (board task 98; the numbers and the result are added below as
-each piece lands). The design document is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.8. The decisions, with the reason for each:
+**Step 5, path-traced reverb, done 2026-12-07** (board task 98; look `reverb-look-1` waits for the user's ears). The design document is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.8. The decisions, with the reason for each:
 
 - **An impulse response and a convolution, not a parametric reverb.** The tracer already finds where the energy goes,
   and an impulse response keeps the early reflections, the slap from a far wall and the different decay of the lows and
@@ -3139,6 +3138,60 @@ each piece lands). The design document is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` 
 - **Settings.** `AudioServer.reverb_enabled`, `reverb_quality` (Low, Medium, High), `reverb_level_db`; project settings
   `audio/general/3d_reverb`, `3d_reverb_quality`, `3d_reverb_level_db`; `AudioStreamPlayer3D.use_reverb` (an opt-out).
   Off by default, like the others.
+
+- **API.** `AudioServer.reverb_enabled`, `reverb_quality` (`REVERB_QUALITY_LOW/MEDIUM/HIGH`), `reverb_level_db`,
+  `is_reverb_supported()`, `is_reverb_active()`, `get_reverb_stats()` (paths, rays, microseconds over the whole update,
+  impulse seconds, impulses handed over), `get_reverb_impulse()` (rate, left, right); project settings
+  `audio/general/3d_reverb`, `3d_reverb_quality`, `3d_reverb_level_db`; `AudioStreamPlayer3D.use_reverb`;
+  `AcousticMaterial.absorption` and `high_frequency_absorption` (defaults 0.2 and 0.3). All documented in `doc/classes`.
+- **Code.** `servers/audio/audio_reverb.{h,cpp}` (the estimate, `Synthesizer`, `AudioReverbImpulse`,
+  `AudioReverbConvolver`, `AudioReverbSend`), `scene/3d/audio_reverb_tracer.{h,cpp}`, the hooks in `AudioServer` and
+  `AudioStreamPlayer3D`, and on the web `AudioDriverWeb::set_sample_reverb_impulse()` / `set_sample_playback_reverb_send()`
+  and `setReverbImpulse()` / `setReverbSend()` in `library_godot_audio.js`. The occlusion tracer's material lookup is shared.
+- **Evidence.** `[AudioReverb]` unit tests (11 cases): the partitioned convolution against direct convolution (2e-4 or
+  better; a control with another impulse response differs by over 0.1), the crossfade and a result that arrives in a fade
+  against a direct computation, silence once the response has rung out, the send settling, a closed 6 x 5 x 3 m room of
+  0.2 absorption (energy 1.65 against Eyring's 1.79, decay 23 against 26.8 per second), the same room with a doorway
+  (15.5 against 11.5 per second), a high band that decays 2.5 times faster with four times the absorption, open ground
+  (energy 0.5 (1 - a) / h^2 within 25%, shorter than 0.15 s), determinism, and the synthesis and the spectra in steps equal to
+  the whole. `run_tests.mjs` (56 of 56) replays a run of the engine's own send and convolver (`reverb_reference.bin`) through
+  `GainNode` and `ConvolverNode`s: the largest difference is 3.8e-6 over a run with a crossfade and a peak of 2.3, and the
+  controls differ by 0.46 to 3.3; a result that arrives in a fade waits for it in the driver too. The fixture's `_reverb()`
+  (a room at three qualities, an opt-out, open ground, switched off) passes natively and in a nothreads release export
+  (`run_e2e.mjs --only nothreads`, headed Chrome on Xvfb): the impulse seconds (0.48, 0.46, 0.45 for the room, 0.14 for the
+  ground) and the ray counts (384, 1920, 7680) are the same numbers on both sides, and the export made 4 convolvers.
+- **Cost** (machine at load 20 or more, so upper bounds). The estimate on an analytic scene: 0.03, 0.09 and 0.37 ms of
+  rays at Low, Medium and High; the synthesis 2.0, 3.4 and 5.7 ms and the spectra 1.5, 2.7 and 4.5 ms for a hall's
+  impulse response (1.0, 2.0 and 3.5 s), each sliced over the physics frames (16k samples and 24 partitions a frame), so a
+  frame spends about 0.4 ms in the trace (320 rays a thread), 0.5 ms in the synthesis or 0.15 ms in the spectra. On the
+  physics colliders of the fixture room, whole update on the main thread, trace and synthesis: native 1.0, 0.7 and 1.6 ms
+  (Box3D, spin-up of the pool included), nothreads web export 0.1, 0.7 and 2.6 ms (384, 1920 and 7680 rays), at 1, 2 and 4
+  updates a second, and an update that sounds like the last costs the trace only. The native convolution per 512 block
+  (11.6 ms): 0.09, 0.15 and 0.28 ms for 1, 2 and 3.5 s, which is 0.9, 1.4 and 2.7% of a core (twice that while a crossfade
+  runs). The browser: `reverb_cost.mjs` finds `ConvolverNode.buffer =` takes 3.8, 7.7, 16.5 and 25.8 ms on the main thread for
+  0.5, 1, 2 and 3.5 s (the browser prepares the partitions there; a hitch, but only when the room changes enough to be
+  handed over, and at most every half second), and the audio thread 0.8, 1.3, 2.8 and 5.2% of real time.
+- **Hand-off clips.** `webgpu_tests/web_audio/reverb_clips/make_native.sh` (native, Dummy driver capture of the Master bus),
+  `reverb_clips.mjs` (web, offline render of the native impulse response and sound) and `reverb_clips/make_video.py`.
+- **Not done.** One reverb for the room the listener is in (a sound in the next room gets this room's reverb, less through
+  occlusion); no per-source send amount and no bus of its own (it goes to Master); no early reflections that depend on the
+  source's position; two bands; surround output gets it in the front pair; Firefox and Safari not run; a threaded export has
+  not been run through `run_e2e.mjs`; the browser's `ConvolverNode` setup hitch above has no lever but fewer updates (a
+  worklet convolver that prepares in slices would be one).
+
+**Reverb traps (2.69-j to 2.69-m; the coordinator renumbers):**
+
+- **2.69-j. A reverb that waits for a playing sound never finds the room.** The first version found the listener through
+  the players that were playing, and a script that started the sound only once the first impulse response had arrived waited
+  for ever. The listener comes from any player in the tree.
+- **2.69-k. A convolver that is told to fade out needs its own end time.** The slot that becomes the outgoing one carried
+  the end of its fade in, so the next housekeeping dropped it half a second early; the test with a delta impulse response
+  per delay (which reads the weights of the three) found it.
+- **2.69-l. Subtracting a reverb-on clip from a reverb-off clip measures the start time, not the reverb.** The Dummy driver
+  starts a sound in a different block each run, so the difference was larger than the reverb outdoors. Use the impulse
+  response's own energy (printed by the test) for levels.
+- **2.69-m. `head.disconnect()` and `fader.disconnect()` in the web driver drop every output of the node, the reverb send's
+  tap included.** The send is reconnected where the occlusion filter and the shelf are made.
 
 Follow-ups: Box3D rays cost
 1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists (the first numbers above are the C++
