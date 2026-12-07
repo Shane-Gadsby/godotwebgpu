@@ -89,4 +89,51 @@ private:
 	Impl *impl = nullptr;
 };
 
+// The SDK's frame interpolation with its optical flow: the image halfway between the frame before and this one, from
+// this frame's depth and motion vectors, the optical flow between the two images, and the frame before's depth
+// reconstructed from them. Independent of the upscaler: any scaling mode that writes a motion vector for every pixel
+// feeds it. Used by FSR3FrameGeneration (fsr3_frame_generation.h), which presents the result.
+class FSR3FrameInterpolationContext;
+
+class FSR3FrameInterpolationEffect {
+public:
+	struct Parameters {
+		FSR3FrameInterpolationContext *context = nullptr;
+		Size2i render_size;
+		RID depth;
+		// Dense motion vectors: previous minus current, in UV, at the render size.
+		RID velocity;
+		// The jitter in pixels of the render resolution (zero without TAA or a temporal upscaler).
+		Vector2 jitter;
+		float z_near = 0.0f;
+		float z_far = 0.0f;
+		float fovy = 0.0f;
+		float delta_time = 0.0f; // Seconds.
+		// The finished frame (3D and 2D) and the 3D image before the 2D was drawn over it, both at the display size, 8 bit
+		// sRGB. The interpolation runs on the latter; the user interface is put back from the difference of the two.
+		RID present;
+		RID hudless;
+		// Where the interpolated frame goes: display size, the format of `hudless`, storage usage.
+		RID output;
+		bool reset = false;
+	};
+
+	FSR3FrameInterpolationEffect();
+	~FSR3FrameInterpolationEffect();
+
+	// Null when the SDK's passes could not be set up. `p_hudless_format` is the RD::DataFormat of Parameters::hudless.
+	FSR3FrameInterpolationContext *create_context(Size2i p_max_render_size, Size2i p_display_size, int p_hudless_format);
+	static void destroy_context(FSR3FrameInterpolationContext *p_context);
+	static Size2i get_max_render_size(const FSR3FrameInterpolationContext *p_context);
+	static Size2i get_display_size(const FSR3FrameInterpolationContext *p_context);
+
+	// Records the passes: the SDK's preparation (dilated depth and motion vectors), the optical flow and the
+	// interpolation. False when the SDK refused one of them.
+	bool interpolate(const Parameters &p_params);
+
+private:
+	struct Impl;
+	Impl *impl = nullptr;
+};
+
 } // namespace RendererRD

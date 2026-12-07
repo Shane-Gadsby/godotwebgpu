@@ -29,6 +29,9 @@
 /**************************************************************************/
 
 #include "rendering_server_default.h"
+#ifdef RD_ENABLED
+#include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
+#endif
 #if defined(RD_ENABLED) && defined(DLSS_ENABLED)
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #endif
@@ -466,6 +469,25 @@ Dictionary RenderingServerDefault::get_dlss_frame_generation_statistics() const 
 	float real = 0.0f;
 	float latency = 0.0f;
 	if (RendererRD::DLSSFrameGeneration::get_statistics(presented, real, latency)) {
+		stats["presented_fps"] = presented;
+		stats["real_fps"] = real;
+		stats["latency_ms"] = latency;
+	}
+#endif
+	return stats;
+}
+
+bool RenderingServerDefault::is_fsr3_frame_generation_supported() const {
+	return has_os_feature("fsr3_frame_generation");
+}
+
+Dictionary RenderingServerDefault::get_fsr3_frame_generation_statistics() const {
+	Dictionary stats;
+#ifdef RD_ENABLED
+	float presented = 0.0f;
+	float real = 0.0f;
+	float latency = 0.0f;
+	if (RendererRD::FSR3FrameGeneration::get_statistics(presented, real, latency)) {
 		stats["presented_fps"] = presented;
 		stats["real_fps"] = real;
 		stats["latency_ms"] = latency;

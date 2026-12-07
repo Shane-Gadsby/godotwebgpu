@@ -34,6 +34,7 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
+#include "drivers/vulkan/frame_presenter_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 #include "servers/rendering/rd_hitch_stats.h"
 #ifdef DLSS_ENABLED
@@ -3648,22 +3649,28 @@ Error RenderingDeviceDriverVulkan::_command_queue_execute(CommandQueueID p_cmd_q
 		}
 	}
 
-#ifdef DLSS_ENABLED
 	if (p_swap_chains.size() == 1) {
 		SwapChain *swap_chain = (SwapChain *)(p_swap_chains[0].id);
 		if (swap_chain->frame_generation_enabled && swap_chain->frame_generation_applied && swap_chain->vk_swapchain != VK_NULL_HANDLE) {
-			if (DLSSVulkan::presenter_take_out_of_date(swap_chain->frame_presenter)) {
+			if (FramePresenterVulkan::presenter_take_out_of_date(swap_chain->frame_presenter)) {
 				context_driver->surface_set_needs_resize(swap_chain->surface, true);
 			}
-			const DLSSVulkan::FGContext *context = (const DLSSVulkan::FGContext *)swap_chain->generated_context;
+			// A generated frame recorded through RenderingDevice (FSR 3) comes without a context: it is in this frame's commands.
+			// DLSS records into a command buffer of its own, which may not have run yet.
+			bool output_valid = swap_chain->generated_context == nullptr;
+#ifdef DLSS_ENABLED
+			if (!output_valid) {
+				output_valid = DLSSVulkan::fg_context_output_valid((const DLSSVulkan::FGContext *)swap_chain->generated_context);
+			}
+#endif
 			// GODOT_DLSS_FG_PASSTHROUGH=1 runs everything but the extra present: the latency baseline for GODOT_DLSS_FG_LOG.
 			static const bool passthrough = OS::get_singleton()->get_environment("GODOT_DLSS_FG_PASSTHROUGH") == "1";
-			const bool generated = !passthrough && swap_chain->generated_image != VK_NULL_HANDLE && context != nullptr && DLSSVulkan::fg_context_output_valid(context) && p_cmd_buffers.size() > 0;
+			const bool generated = !passthrough && swap_chain->generated_image != VK_NULL_HANDLE && output_valid && p_cmd_buffers.size() > 0;
 			if (generated) {
 				if (swap_chain->frame_presenter == nullptr) {
-					swap_chain->frame_presenter = DLSSVulkan::presenter_create(vk_device, command_queue->queue_family);
+					swap_chain->frame_presenter = FramePresenterVulkan::presenter_create(vk_device, command_queue->queue_family);
 				}
-				DLSSVulkan::PresentRequest request;
+				FramePresenterVulkan::PresentRequest request;
 				request.queue = device_queue.queue;
 				request.queue_mutex = &device_queue.submit_mutex;
 				request.present_function = device_functions.QueuePresentKHR;
@@ -3684,7 +3691,7 @@ Error RenderingDeviceDriverVulkan::_command_queue_execute(CommandQueueID p_cmd_q
 					request.latency_marker_function = device_functions.SetLatencyMarkerNV;
 				}
 				const uint64_t fg_present_begin = OS::get_singleton()->get_ticks_usec();
-				const bool presented = swap_chain->frame_presenter != nullptr && DLSSVulkan::presenter_present_with_generated_frame(swap_chain->frame_presenter, request);
+				const bool presented = swap_chain->frame_presenter != nullptr && FramePresenterVulkan::presenter_present_with_generated_frame(swap_chain->frame_presenter, request);
 				present_blocked_usec.add(OS::get_singleton()->get_ticks_usec() - fg_present_begin);
 				swap_chain->generated_image = VK_NULL_HANDLE;
 				swap_chain->generated_context = nullptr;
@@ -3698,27 +3705,26 @@ Error RenderingDeviceDriverVulkan::_command_queue_execute(CommandQueueID p_cmd_q
 				swap_chain->generated_context = nullptr;
 			}
 			// A frame without a generated partner: it must come after the real frames still being held back.
-			DLSSVulkan::presenter_flush(swap_chain->frame_presenter);
+			FramePresenterVulkan::presenter_flush(swap_chain->frame_presenter);
 			if (swap_chain->frame_presenter == nullptr && passthrough) {
-				swap_chain->frame_presenter = DLSSVulkan::presenter_create(vk_device, command_queue->queue_family);
+				swap_chain->frame_presenter = FramePresenterVulkan::presenter_create(vk_device, command_queue->queue_family);
 			}
 			if (swap_chain->frame_presenter != nullptr) {
-				DLSSVulkan::presenter_note_plain_frame(swap_chain->frame_presenter, device_queue.queue, &device_queue.submit_mutex, swap_chain->generated_frame_start);
+				FramePresenterVulkan::presenter_note_plain_frame(swap_chain->frame_presenter, device_queue.queue, &device_queue.submit_mutex, swap_chain->generated_frame_start);
 			}
 		} else {
 			// With GODOT_DLSS_FG_LOG set, frames without frame generation are logged too: the latency baseline.
 			static const bool log_plain_frames = !OS::get_singleton()->get_environment("GODOT_DLSS_FG_LOG").is_empty();
 			if (log_plain_frames && p_cmd_buffers.size() > 0) {
 				if (swap_chain->frame_presenter == nullptr) {
-					swap_chain->frame_presenter = DLSSVulkan::presenter_create(vk_device, command_queue->queue_family);
+					swap_chain->frame_presenter = FramePresenterVulkan::presenter_create(vk_device, command_queue->queue_family);
 				}
 				if (swap_chain->frame_presenter != nullptr) {
-					DLSSVulkan::presenter_note_plain_frame(swap_chain->frame_presenter, device_queue.queue, &device_queue.submit_mutex, Engine::get_singleton()->get_frame_ticks());
+					FramePresenterVulkan::presenter_note_plain_frame(swap_chain->frame_presenter, device_queue.queue, &device_queue.submit_mutex, Engine::get_singleton()->get_frame_ticks());
 				}
 			}
 		}
 	}
-#endif
 
 	if (p_swap_chains.size() > 0) {
 		thread_local LocalVector<VkSwapchainKHR> swapchains;
@@ -4085,12 +4091,10 @@ bool RenderingDeviceDriverVulkan::_determine_swap_chain_format(RenderingContextD
 }
 
 void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
-#ifdef DLSS_ENABLED
 	// Real frames the presenter holds back still name this swap chain's images.
-	DLSSVulkan::presenter_reset(swap_chain->frame_presenter);
+	FramePresenterVulkan::presenter_reset(swap_chain->frame_presenter);
 	swap_chain->generated_image = VK_NULL_HANDLE;
 	swap_chain->generated_context = nullptr;
-#endif
 	// Destroy views and framebuffers associated to the swapchain's images.
 	for (FramebufferID framebuffer : swap_chain->framebuffers) {
 		framebuffer_free(framebuffer);
@@ -4249,14 +4253,12 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 
 	// Clamp the desired image count to the surface's capabilities.
 	uint32_t desired_swapchain_images = MAX(p_desired_framebuffer_count, surface_capabilities.minImageCount);
-#ifdef DLSS_ENABLED
 	// Frame generation presents two images a frame, and holds one of them back: the real frame being delayed, the
 	// generated one in flight, the next real frame being drawn and one on the display.
 	swap_chain->frame_generation_applied = swap_chain->frame_generation_enabled;
 	if (swap_chain->frame_generation_enabled) {
 		desired_swapchain_images = MAX(desired_swapchain_images, 3u) + 2;
 	}
-#endif
 	if (surface_capabilities.maxImageCount > 0) {
 		// Only clamp to the max image count if it's defined. A max image count of 0 means there's no upper limit to the amount of images.
 		desired_swapchain_images = MIN(desired_swapchain_images, surface_capabilities.maxImageCount);
@@ -4820,7 +4822,6 @@ uint32_t RenderingDeviceDriverVulkan::swap_chain_low_latency_get_timings(SwapCha
 	return count;
 }
 
-#ifdef DLSS_ENABLED
 void RenderingDeviceDriverVulkan::swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) {
 	DEV_ASSERT(p_swap_chain.id != 0);
 
@@ -4842,12 +4843,9 @@ void RenderingDeviceDriverVulkan::swap_chain_set_frame_generation_enabled(SwapCh
 	if (swap_chain->frame_generation_enabled == p_enabled) {
 		return;
 	}
-	if (p_enabled && !DLSSVulkan::is_frame_generation_available()) {
-		return;
-	}
 	swap_chain->frame_generation_enabled = p_enabled;
 	if (!p_enabled) {
-		DLSSVulkan::presenter_flush(swap_chain->frame_presenter);
+		FramePresenterVulkan::presenter_flush(swap_chain->frame_presenter);
 		swap_chain->generated_image = VK_NULL_HANDLE;
 		swap_chain->generated_context = nullptr;
 	}
@@ -4856,16 +4854,13 @@ void RenderingDeviceDriverVulkan::swap_chain_set_frame_generation_enabled(SwapCh
 		context_driver->surface_set_needs_resize(swap_chain->surface, true);
 	}
 }
-#endif
 
 void RenderingDeviceDriverVulkan::swap_chain_free(SwapChainID p_swap_chain) {
 	DEV_ASSERT(p_swap_chain.id != 0);
 
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	_swap_chain_release(swap_chain);
-#ifdef DLSS_ENABLED
-	DLSSVulkan::presenter_destroy(swap_chain->frame_presenter);
-#endif
+	FramePresenterVulkan::presenter_destroy(swap_chain->frame_presenter);
 
 	memdelete(swap_chain);
 }

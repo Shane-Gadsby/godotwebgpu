@@ -627,6 +627,7 @@ public:
 	virtual void viewport_set_fsr3_quality(RID p_viewport, RSE::ViewportFSR3Quality p_quality) = 0;
 	virtual void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled) = 0;
 	virtual void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode) = 0;
+	virtual void viewport_set_fsr3_frame_generation(RID p_viewport, RSE::ViewportFSR3FrameGeneration p_mode) = 0;
 	virtual void viewport_reset_temporal_history(RID p_viewport) = 0;
 	virtual void viewport_set_texture_mipmap_bias(RID p_viewport, float p_texture_mipmap_bias) = 0;
 	virtual void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) = 0;
@@ -1199,6 +1200,10 @@ public:
 	// What the last second of presenting looked like: "presented_fps", "real_fps" (frames the engine rendered) and
 	// "latency_ms" (the engine starting a frame until its real image is presented). Empty when frame generation is off.
 	virtual Dictionary get_dlss_frame_generation_statistics() const = 0;
+	// Whether FSR 3 frame generation can run: Forward+ on the Vulkan driver, with 32 bit image atomics (not WebGPU).
+	virtual bool is_fsr3_frame_generation_supported() const = 0;
+	// As get_dlss_frame_generation_statistics(), for FSR 3 frame generation (both present through the same driver code).
+	virtual Dictionary get_fsr3_frame_generation_statistics() const = 0;
 	// True when the device has hardware ray tracing (ray queries) and the active renderer is Forward+, i.e. when
 	// viewport_set_raytracing_quality() can have an effect.
 	virtual bool is_raytracing_supported() const = 0;
@@ -1374,6 +1379,7 @@ VARIANT_ENUM_CAST_EXT(RSE::WaterQuality, RenderingServer::WaterQuality);
 VARIANT_ENUM_CAST_EXT(RSE::WeatherQuality, RenderingServer::WeatherQuality);
 VARIANT_ENUM_CAST_EXT(RSE::WeatherParameter, RenderingServer::WeatherParameter);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportFSR3FrameGeneration, RenderingServer::ViewportFSR3FrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportUpdateMode, RenderingServer::ViewportUpdateMode);

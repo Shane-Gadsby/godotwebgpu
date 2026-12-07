@@ -35,8 +35,26 @@
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_accumulate_pass.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_autogen_reactive_pass.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_debug_view_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_compute_game_vector_field_inpainting_pyramid_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_compute_inpainting_pyramid_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_debug_view_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_disocclusion_mask_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_game_motion_vector_field_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_inpainting_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_interpolation_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_optical_flow_vector_field_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_reconstruct_and_dilate_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_reconstruct_previous_depth_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_fi_setup_pass.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_luma_instability_pass.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_luma_pyramid_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_of_compute_luminance_pyramid_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_of_compute_optical_flow_advanced_pass_v5.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_of_compute_scd_divergence_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_of_filter_optical_flow_pass_v5.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_of_generate_scd_histogram_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_of_prepare_luma_pass.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_of_scale_optical_flow_advanced_pass_v5.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_prepare_inputs_pass.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_prepare_reactivity_pass.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_rcas_pass.glsl.gen.h"
@@ -59,7 +77,9 @@
 #pragma GCC diagnostic ignored "-Wmissing-braces"
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #endif
+#include <FidelityFX/host/ffx_frameinterpolation.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
+#include <FidelityFX/host/ffx_opticalflow.h>
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
@@ -141,11 +161,17 @@ struct FSR3Pass {
 	Vector<FSR3Binding> sampled_bindings;
 	Vector<FSR3Binding> storage_bindings;
 	Vector<FSR3Binding> uniform_bindings;
+	// Structured buffers (frame interpolation's counters): read only and read write.
+	Vector<FSR3Binding> sampled_buffer_bindings;
+	Vector<FSR3Binding> storage_buffer_bindings;
 };
 
-// State shared by every context of the effect.
+// State shared by every context of an effect. The upscaler's device fills `passes`, the frame interpolation's the other
+// two tables; create_pipeline_rd() picks the table from the effect the SDK names.
 struct FSR3Device {
 	FSR3Pass passes[FFX_FSR3UPSCALER_PASS_COUNT];
+	FSR3Pass frame_interpolation_passes[FFX_FRAMEINTERPOLATION_PASS_COUNT];
+	FSR3Pass optical_flow_passes[FFX_OPTICALFLOW_PASS_COUNT];
 	RID point_clamp_sampler;
 	RID linear_clamp_sampler;
 };
@@ -230,6 +256,13 @@ static RD::DataFormat ffx_format_to_rd(FfxSurfaceFormat p_format) {
 			return RD::DATA_FORMAT_R16G16_SFLOAT;
 		case FFX_SURFACE_FORMAT_R16G16_UINT:
 			return RD::DATA_FORMAT_R16G16_UINT;
+		case FFX_SURFACE_FORMAT_R16G16_SINT:
+			return RD::DATA_FORMAT_R16G16_SINT;
+		case FFX_SURFACE_FORMAT_R8G8_UINT:
+			return RD::DATA_FORMAT_R8G8_UINT;
+		case FFX_SURFACE_FORMAT_B8G8R8A8_TYPELESS:
+		case FFX_SURFACE_FORMAT_B8G8R8A8_UNORM:
+			return RD::DATA_FORMAT_B8G8R8A8_UNORM;
 		case FFX_SURFACE_FORMAT_R16_FLOAT:
 			return RD::DATA_FORMAT_R16_SFLOAT;
 		case FFX_SURFACE_FORMAT_R16_UINT:
@@ -269,6 +302,12 @@ static FfxSurfaceFormat rd_format_to_ffx(RD::DataFormat p_format) {
 			return FFX_SURFACE_FORMAT_R16G16_FLOAT;
 		case RD::DATA_FORMAT_R16G16_UINT:
 			return FFX_SURFACE_FORMAT_R16G16_UINT;
+		case RD::DATA_FORMAT_R16G16_SINT:
+			return FFX_SURFACE_FORMAT_R16G16_SINT;
+		case RD::DATA_FORMAT_R8G8_UINT:
+			return FFX_SURFACE_FORMAT_R8G8_UINT;
+		case RD::DATA_FORMAT_B8G8R8A8_UNORM:
+			return FFX_SURFACE_FORMAT_B8G8R8A8_UNORM;
 		case RD::DATA_FORMAT_R16_SFLOAT:
 			return FFX_SURFACE_FORMAT_R16_FLOAT;
 		case RD::DATA_FORMAT_R16_UINT:
@@ -388,6 +427,25 @@ static FfxErrorCode create_resource_rd(FfxInterface *p_interface, const FfxCreat
 	FSR3Scratch &scratch = scratch_of(p_interface);
 	FfxResourceDescription res_desc = p_desc->resourceDescription;
 
+	if (res_desc.type == FFX_RESOURCE_TYPE_BUFFER) {
+		// A structured buffer (frame interpolation's counters): `size` bytes, `stride` per element.
+		Vector<uint8_t> initial_bytes;
+		if (p_desc->initData.type == FFX_RESOURCE_INIT_DATA_TYPE_BUFFER) {
+			initial_bytes.resize(p_desc->initData.size);
+			memcpy(initial_bytes.ptrw(), p_desc->initData.buffer, p_desc->initData.size);
+		} else {
+			// Zeroed, which is what the counters start from.
+			initial_bytes.resize(res_desc.size);
+			memset(initial_bytes.ptrw(), 0, res_desc.size);
+		}
+		RID buffer = rd->storage_buffer_create(res_desc.size, initial_bytes);
+		ERR_FAIL_COND_V(buffer.is_null(), FFX_ERROR_BACKEND_API_ERROR);
+		rd->set_resource_name(buffer, String(p_desc->name));
+		res_desc.mipCount = 1;
+		p_out->internalIndex = scratch.resources.add(buffer, false, res_desc);
+		return FFX_OK;
+	}
+
 	ERR_FAIL_COND_V(res_desc.type != FFX_RESOURCE_TYPE_TEXTURE1D && res_desc.type != FFX_RESOURCE_TYPE_TEXTURE2D && res_desc.type != FFX_RESOURCE_TYPE_TEXTURE3D, FFX_ERROR_INVALID_ARGUMENT);
 
 	if (res_desc.mipCount == 0) {
@@ -481,8 +539,17 @@ static FfxErrorCode destroy_resource_rd(FfxInterface *p_interface, FfxResourceIn
 static FfxErrorCode create_pipeline_rd(FfxInterface *p_interface, FfxEffect p_effect, FfxPass p_pass, uint32_t p_permutation_options, const FfxPipelineDescription *p_description, FfxUInt32 p_effect_context_id, FfxPipelineState *p_out) {
 	FSR3Scratch &scratch = scratch_of(p_interface);
 	FSR3Device &device = *scratch.device;
-	ERR_FAIL_COND_V(uint32_t(p_pass) >= uint32_t(FFX_FSR3UPSCALER_PASS_COUNT), FFX_ERROR_INVALID_ARGUMENT);
-	FSR3Pass &pass = device.passes[p_pass];
+	FSR3Pass *table = device.passes;
+	uint32_t pass_count = FFX_FSR3UPSCALER_PASS_COUNT;
+	if (p_effect == FFX_EFFECT_FRAMEINTERPOLATION) {
+		table = device.frame_interpolation_passes;
+		pass_count = FFX_FRAMEINTERPOLATION_PASS_COUNT;
+	} else if (p_effect == FFX_EFFECT_OPTICALFLOW) {
+		table = device.optical_flow_passes;
+		pass_count = FFX_OPTICALFLOW_PASS_COUNT;
+	}
+	ERR_FAIL_COND_V(uint32_t(p_pass) >= pass_count, FFX_ERROR_INVALID_ARGUMENT);
+	FSR3Pass &pass = table[p_pass];
 	if (pass.shader == nullptr) {
 		// The deprecated automatic transparency pass: not part of this build.
 		return FFX_ERROR_INVALID_ARGUMENT;
@@ -490,7 +557,7 @@ static FfxErrorCode create_pipeline_rd(FfxInterface *p_interface, FfxEffect p_ef
 
 	// Accumulation's sharpening permutation is its own shader variant; the others have one.
 	uint32_t variant = pass.shader_variant;
-	if (p_pass == FFX_FSR3UPSCALER_PASS_ACCUMULATE_SHARPEN) {
+	if (p_effect == FFX_EFFECT_FSR3UPSCALER && p_pass == FFX_FSR3UPSCALER_PASS_ACCUMULATE_SHARPEN) {
 		variant = pass.shader_variant + 1;
 	}
 
@@ -509,14 +576,22 @@ static FfxErrorCode create_pipeline_rd(FfxInterface *p_interface, FfxEffect p_ef
 	p_out->pipeline = reinterpret_cast<FfxPipeline>(&pass.pipeline_rid);
 	p_out->rootSignature = reinterpret_cast<FfxRootSignature>(&pass.shader_rid);
 
-	p_out->srvBufferCount = 0;
+	p_out->srvBufferCount = pass.sampled_buffer_bindings.size();
+	ERR_FAIL_COND_V(p_out->srvBufferCount > FFX_MAX_NUM_SRVS, FFX_ERROR_OUT_OF_RANGE);
+	for (uint32_t i = 0; i < p_out->srvBufferCount; i++) {
+		p_out->srvBufferBindings[i] = pass.sampled_buffer_bindings[i].binding;
+	}
 	p_out->srvTextureCount = pass.sampled_bindings.size();
 	ERR_FAIL_COND_V(p_out->srvTextureCount > FFX_MAX_NUM_SRVS, FFX_ERROR_OUT_OF_RANGE);
 	for (uint32_t i = 0; i < p_out->srvTextureCount; i++) {
 		p_out->srvTextureBindings[i] = pass.sampled_bindings[i].binding;
 	}
 
-	p_out->uavBufferCount = 0;
+	p_out->uavBufferCount = pass.storage_buffer_bindings.size();
+	ERR_FAIL_COND_V(p_out->uavBufferCount > FFX_MAX_NUM_UAVS, FFX_ERROR_OUT_OF_RANGE);
+	for (uint32_t i = 0; i < p_out->uavBufferCount; i++) {
+		p_out->uavBufferBindings[i] = pass.storage_buffer_bindings[i].binding;
+	}
 	p_out->uavTextureCount = pass.storage_bindings.size();
 	ERR_FAIL_COND_V(p_out->uavTextureCount > FFX_MAX_NUM_UAVS, FFX_ERROR_OUT_OF_RANGE);
 	for (uint32_t i = 0; i < p_out->uavTextureCount; i++) {
@@ -595,8 +670,9 @@ static FfxErrorCode execute_compute_rd(FSR3Scratch &p_scratch, const FfxComputeJ
 			if (slices.is_empty()) {
 				slices.resize(mip_count);
 			}
-			const uint32_t mip = p_job.uavTextures[i].mip;
-			ERR_FAIL_COND_V(mip >= slices.size(), FFX_ERROR_INVALID_ARGUMENT);
+			// Frame interpolation's inpainting pyramid binds 13 mips whatever the chain's length; the downsampler writes
+			// only as many as the image has, so the ones past its end alias its last.
+			const uint32_t mip = MIN(p_job.uavTextures[i].mip, slices.size() - 1);
 			if (slices[mip].is_null()) {
 				slices[mip] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), image_rid, 0, mip);
 			}
@@ -606,6 +682,17 @@ static FfxErrorCode execute_compute_rd(FSR3Scratch &p_scratch, const FfxComputeJ
 			storage_uniform.append_id(image_rid);
 		}
 		uniforms.push_back(storage_uniform);
+	}
+
+	for (uint32_t i = 0; i < p_job.pipeline.srvBufferCount; i++) {
+		const int32_t index = p_job.srvBuffers[i].resource.internalIndex;
+		ERR_FAIL_COND_V(index < 0, FFX_ERROR_INVALID_ARGUMENT);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_job.pipeline.srvBufferBindings[i].slotIndex, p_scratch.resources.rids[index]));
+	}
+	for (uint32_t i = 0; i < p_job.pipeline.uavBufferCount; i++) {
+		const int32_t index = p_job.uavBuffers[i].resource.internalIndex;
+		ERR_FAIL_COND_V(index < 0, FFX_ERROR_INVALID_ARGUMENT);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_job.pipeline.uavBufferBindings[i].slotIndex, p_scratch.resources.rids[index]));
 	}
 
 	for (uint32_t i = 0; i < p_job.pipeline.constCount; i++) {
@@ -973,5 +1060,418 @@ bool FSR3Effect::upscale(const Parameters &p_params) {
 	}
 	const FfxErrorCode result = ffxFsr3UpscalerContextDispatch(&context->fsr_context, &dispatch);
 	ERR_FAIL_COND_V_MSG(result != FFX_OK, false, vformat("FSR 3: the dispatch failed (error %d).", (int)result));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Frame interpolation and optical flow.
+
+namespace RendererRD {
+
+class FSR3FrameInterpolationContext {
+public:
+	// One backend interface each, as each component makes and frees its backend context.
+	FSR3Scratch fi_scratch;
+	FSR3Scratch of_scratch;
+	FfxFrameInterpolationContext fi_context = {};
+	FfxFrameInterpolationContextDescription fi_desc = {};
+	FfxOpticalflowContext of_context = {};
+	FfxOpticalflowContextDescription of_desc = {};
+	bool fi_created = false;
+	bool of_created = false;
+
+	// The caller owns these: the preparation writes them, the interpolation reads them.
+	FfxResourceInternal dilated_depth = { -1 };
+	FfxResourceInternal dilated_motion_vectors = { -1 };
+	FfxResourceInternal reconstructed_prev_depth = { -1 };
+	// The optical flow's result, which the interpolation reads.
+	FfxResourceInternal optical_flow_vector = { -1 };
+	FfxResourceInternal optical_flow_scd = { -1 };
+
+	Size2i max_render_size;
+	Size2i display_size;
+	uint64_t frame_id = 0;
+
+	~FSR3FrameInterpolationContext() {
+		FfxInterface &fi = fi_desc.backendInterface;
+		FfxInterface &of = of_desc.backendInterface;
+		if (fi_created) {
+			fi.fpDestroyResource(&fi, dilated_depth, uint32_t(-1));
+			fi.fpDestroyResource(&fi, dilated_motion_vectors, uint32_t(-1));
+			fi.fpDestroyResource(&fi, reconstructed_prev_depth, uint32_t(-1));
+			ffxFrameInterpolationContextDestroy(&fi_context);
+		} else if (fi.fpDestroyBackendContext) {
+			fi.fpDestroyBackendContext(&fi, 0);
+		}
+		if (of_created) {
+			of.fpDestroyResource(&of, optical_flow_vector, uint32_t(-1));
+			of.fpDestroyResource(&of, optical_flow_scd, uint32_t(-1));
+			ffxOpticalflowContextDestroy(&of_context);
+		} else if (of.fpDestroyBackendContext) {
+			of.fpDestroyBackendContext(&of, 0);
+		}
+	}
+};
+
+struct FSR3FrameInterpolationEffect::Impl {
+	struct {
+		Fsr3FiReconstructAndDilatePassShaderRD reconstruct_and_dilate;
+		Fsr3FiSetupPassShaderRD setup;
+		Fsr3FiReconstructPreviousDepthPassShaderRD reconstruct_previous_depth;
+		Fsr3FiGameMotionVectorFieldPassShaderRD game_motion_vector_field;
+		Fsr3FiOpticalFlowVectorFieldPassShaderRD optical_flow_vector_field;
+		Fsr3FiDisocclusionMaskPassShaderRD disocclusion_mask;
+		Fsr3FiInterpolationPassShaderRD interpolation;
+		Fsr3FiComputeInpaintingPyramidPassShaderRD inpainting_pyramid;
+		Fsr3FiInpaintingPassShaderRD inpainting;
+		Fsr3FiComputeGameVectorFieldInpaintingPyramidPassShaderRD game_vector_field_inpainting_pyramid;
+		Fsr3FiDebugViewPassShaderRD debug_view;
+		Fsr3OfPrepareLumaPassShaderRD prepare_luma;
+		Fsr3OfComputeLuminancePyramidPassShaderRD luminance_pyramid;
+		Fsr3OfGenerateScdHistogramPassShaderRD scd_histogram;
+		Fsr3OfComputeScdDivergencePassShaderRD scd_divergence;
+		Fsr3OfComputeOpticalFlowAdvancedPassV5ShaderRD optical_flow;
+		Fsr3OfFilterOpticalFlowPassV5ShaderRD filter_optical_flow;
+		Fsr3OfScaleOpticalFlowAdvancedPassV5ShaderRD scale_optical_flow;
+	} shaders;
+
+	FSR3Device device;
+};
+
+} // namespace RendererRD
+
+static void fill_backend_interface(FfxInterface &r_functions, FSR3Scratch *p_scratch, FSR3Device *p_device) {
+	r_functions.fpGetSDKVersion = get_sdk_version_rd;
+	r_functions.fpCreateBackendContext = create_backend_context_rd;
+	r_functions.fpGetDeviceCapabilities = get_device_capabilities_rd;
+	r_functions.fpDestroyBackendContext = destroy_backend_context_rd;
+	r_functions.fpCreateResource = create_resource_rd;
+	r_functions.fpRegisterResource = register_resource_rd;
+	r_functions.fpUnregisterResources = unregister_resources_rd;
+	r_functions.fpGetResourceDescription = get_resource_description_rd;
+	r_functions.fpDestroyResource = destroy_resource_rd;
+	r_functions.fpCreatePipeline = create_pipeline_rd;
+	r_functions.fpDestroyPipeline = destroy_pipeline_rd;
+	r_functions.fpScheduleGpuJob = schedule_gpu_job_rd;
+	r_functions.fpExecuteGpuJobs = execute_gpu_jobs_rd;
+	r_functions.fpStageConstantBufferDataFunc = stage_constant_buffer_data_rd;
+	r_functions.scratchBuffer = p_scratch;
+	r_functions.scratchBufferSize = sizeof(FSR3Scratch);
+	r_functions.device = p_device;
+}
+
+FSR3FrameInterpolationEffect::FSR3FrameInterpolationEffect() {
+	impl = memnew(Impl);
+	FSR3Device &device = impl->device;
+
+	// The options the SDK's own build compiles the passes with (CMakeCompileFrameinterpolationShaders.txt), fixed to what
+	// Godot feeds them: reversed depth, unjittered motion vectors at render resolution. The optical flow reads 8 bit sRGB.
+	const String fi_defines =
+			"\n#define FFX_GPU 1\n"
+			"\n#define FFX_GLSL 1\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_UPSAMPLE_SAMPLERS_USE_DATA_HALF 0\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_ACCUMULATE_SAMPLERS_USE_DATA_HALF 0\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF 1\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_POSTPROCESSLOCKSTATUS_SAMPLERS_USE_DATA_HALF 0\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_UPSAMPLE_USE_LANCZOS_TYPE 2\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_LOW_RES_MOTION_VECTORS 1\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_JITTER_MOTION_VECTORS 0\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_JITTERED_MOTION_VECTORS 0\n"
+			"\n#define FFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH 1\n";
+	const String of_defines =
+			"\n#define FFX_GPU 1\n"
+			"\n#define FFX_GLSL 1\n"
+			"\n#define FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT 0\n";
+
+	// As the upscaler's: one group that needs 32 bit image atomics, so neither the WebGPU baker nor a device without
+	// them ever compiles these.
+	Vector<ShaderRD::VariantDefine> modes_single;
+	modes_single.push_back(ShaderRD::VariantDefine(0, "", true));
+
+	// Each pass's bindings, by hand from the *_BIND_* defines at the top of its GLSL file in thirdparty/amd-fsr3 (the
+	// SDK maps them to its resources by name). They must follow the SDK when it is updated.
+	auto binding = [](uint32_t p_slot, const wchar_t *p_name) {
+		FSR3Binding b;
+		b.binding.slotIndex = p_slot;
+		wcscpy_s(b.binding.name, p_name);
+		return b;
+	};
+	auto setup = [&](FSR3Pass &r_pass, ShaderRD *p_shader, const String &p_defines, Vector<FSR3Binding> p_srv, Vector<FSR3Binding> p_uav, Vector<FSR3Binding> p_cb, Vector<FSR3Binding> p_srv_buffers, Vector<FSR3Binding> p_uav_buffers) {
+		r_pass.shader = p_shader;
+		r_pass.shader->initialize(modes_single, p_defines);
+		r_pass.shader->set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_IMAGE_ATOMICS);
+		r_pass.shader_version = r_pass.shader->version_create();
+		r_pass.shader_variant = 0;
+		r_pass.sampled_bindings = p_srv;
+		r_pass.storage_bindings = p_uav;
+		r_pass.uniform_bindings = p_cb;
+		r_pass.sampled_buffer_bindings = p_srv_buffers;
+		r_pass.storage_buffer_bindings = p_uav_buffers;
+	};
+	auto pyramid = [&](uint32_t p_first) {
+		Vector<FSR3Binding> mips;
+		static const wchar_t *names[13] = { L"rw_inpainting_pyramid0", L"rw_inpainting_pyramid1", L"rw_inpainting_pyramid2", L"rw_inpainting_pyramid3", L"rw_inpainting_pyramid4", L"rw_inpainting_pyramid5", L"rw_inpainting_pyramid6", L"rw_inpainting_pyramid7", L"rw_inpainting_pyramid8", L"rw_inpainting_pyramid9", L"rw_inpainting_pyramid10", L"rw_inpainting_pyramid11", L"rw_inpainting_pyramid12" };
+		for (uint32_t i = 0; i < 13; i++) {
+			mips.push_back(binding(p_first + i, names[i]));
+		}
+		return mips;
+	};
+	const Vector<FSR3Binding> none;
+
+	FSR3Pass *fi = device.frame_interpolation_passes;
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_RECONSTRUCT_AND_DILATE], &impl->shaders.reconstruct_and_dilate, fi_defines,
+			{ binding(0, L"r_input_motion_vectors"), binding(1, L"r_input_depth") },
+			{ binding(2, L"rw_reconstructed_depth_previous_frame"), binding(3, L"rw_dilated_motion_vectors"), binding(4, L"rw_dilated_depth") },
+			{ binding(5, L"cbFI") }, none, none);
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_SETUP], &impl->shaders.setup, fi_defines,
+			{ binding(0, L"r_optical_flow_scd") },
+			{ binding(1, L"rw_game_motion_vector_field_x"), binding(2, L"rw_game_motion_vector_field_y"), binding(3, L"rw_optical_flow_motion_vector_field_x"), binding(4, L"rw_optical_flow_motion_vector_field_y"), binding(5, L"rw_disocclusion_mask") },
+			{ binding(7, L"cbFI") }, none, { binding(6, L"rw_counters") });
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_RECONSTRUCT_PREV_DEPTH], &impl->shaders.reconstruct_previous_depth, fi_defines,
+			{ binding(0, L"r_dilated_motion_vectors"), binding(1, L"r_dilated_depth"), binding(2, L"r_current_interpolation_source"), binding(3, L"r_input_distortion_field") },
+			{ binding(4, L"rw_reconstructed_depth_interpolated_frame") },
+			{ binding(5, L"cbFI") }, none, none);
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_GAME_MOTION_VECTOR_FIELD], &impl->shaders.game_motion_vector_field, fi_defines,
+			{ binding(0, L"r_dilated_motion_vectors"), binding(1, L"r_dilated_depth"), binding(2, L"r_previous_interpolation_source"), binding(3, L"r_current_interpolation_source"), binding(4, L"r_input_distortion_field") },
+			{ binding(5, L"rw_game_motion_vector_field_x"), binding(6, L"rw_game_motion_vector_field_y") },
+			{ binding(7, L"cbFI") }, none, none);
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_OPTICAL_FLOW_VECTOR_FIELD], &impl->shaders.optical_flow_vector_field, fi_defines,
+			{ binding(0, L"r_optical_flow"), binding(1, L"r_optical_flow_confidence"), binding(2, L"r_dilated_depth"), binding(3, L"r_previous_interpolation_source"), binding(4, L"r_current_interpolation_source") },
+			{ binding(6, L"rw_optical_flow_motion_vector_field_x"), binding(7, L"rw_optical_flow_motion_vector_field_y") },
+			{ binding(8, L"cbFI") }, none, none);
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_DISOCCLUSION_MASK], &impl->shaders.disocclusion_mask, fi_defines,
+			{ binding(0, L"r_game_motion_vector_field_x"), binding(1, L"r_game_motion_vector_field_y"), binding(2, L"r_reconstructed_depth_previous_frame"), binding(3, L"r_dilated_depth"), binding(4, L"r_reconstructed_depth_interpolated_frame"), binding(5, L"r_inpainting_pyramid"), binding(6, L"r_input_distortion_field") },
+			{ binding(7, L"rw_disocclusion_mask") },
+			{ binding(8, L"cbFI") }, none, none);
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_INTERPOLATION], &impl->shaders.interpolation, fi_defines,
+			{ binding(0, L"r_game_motion_vector_field_x"), binding(1, L"r_game_motion_vector_field_y"), binding(2, L"r_optical_flow_motion_vector_field_x"), binding(3, L"r_optical_flow_motion_vector_field_y"), binding(4, L"r_previous_interpolation_source"), binding(5, L"r_current_interpolation_source"), binding(6, L"r_disocclusion_mask"), binding(7, L"r_inpainting_pyramid") },
+			{ binding(9, L"rw_output") },
+			{ binding(10, L"cbFI") }, { binding(8, L"r_counters") }, none);
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_INPAINTING_PYRAMID], &impl->shaders.inpainting_pyramid, fi_defines,
+			{ binding(0, L"r_output") }, pyramid(2),
+			{ binding(15, L"cbFI"), binding(16, L"cbInpaintingPyramid") }, none, { binding(1, L"rw_counters") });
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_INPAINTING], &impl->shaders.inpainting, fi_defines,
+			{ binding(0, L"r_optical_flow_scd"), binding(1, L"r_inpainting_pyramid"), binding(2, L"r_present_backbuffer"), binding(3, L"r_current_interpolation_source") },
+			{ binding(7, L"rw_output") },
+			{ binding(8, L"cbFI") }, none, none);
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_GAME_VECTOR_FIELD_INPAINTING_PYRAMID], &impl->shaders.game_vector_field_inpainting_pyramid, fi_defines,
+			{ binding(0, L"r_game_motion_vector_field_x"), binding(1, L"r_game_motion_vector_field_y") }, pyramid(3),
+			{ binding(16, L"cbFI"), binding(17, L"cbInpaintingPyramid") }, none, { binding(2, L"rw_counters") });
+	setup(fi[FFX_FRAMEINTERPOLATION_PASS_DEBUG_VIEW], &impl->shaders.debug_view, fi_defines,
+			{ binding(0, L"r_game_motion_vector_field_x"), binding(1, L"r_game_motion_vector_field_y"), binding(2, L"r_optical_flow_motion_vector_field_x"), binding(3, L"r_optical_flow_motion_vector_field_y"), binding(4, L"r_disocclusion_mask"), binding(5, L"r_present_backbuffer"), binding(6, L"r_inpainting_pyramid"), binding(7, L"r_current_interpolation_source"), binding(8, L"r_input_distortion_field") },
+			{ binding(9, L"rw_output") },
+			{ binding(10, L"cbFI") }, none, none);
+
+	FSR3Pass *of = device.optical_flow_passes;
+	setup(of[FFX_OPTICALFLOW_PASS_PREPARE_LUMA], &impl->shaders.prepare_luma, of_defines,
+			{ binding(0, L"r_input_color") },
+			{ binding(1, L"rw_optical_flow_input") },
+			{ binding(2, L"cbOF") }, none, none);
+	setup(of[FFX_OPTICALFLOW_PASS_GENERATE_OPTICAL_FLOW_INPUT_PYRAMID], &impl->shaders.luminance_pyramid, of_defines,
+			none,
+			{ binding(0, L"rw_optical_flow_input"), binding(1, L"rw_optical_flow_input_level_1"), binding(2, L"rw_optical_flow_input_level_2"), binding(3, L"rw_optical_flow_input_level_3"), binding(4, L"rw_optical_flow_input_level_4"), binding(5, L"rw_optical_flow_input_level_5"), binding(6, L"rw_optical_flow_input_level_6") },
+			{ binding(7, L"cbOF"), binding(8, L"cbOF_SPD") }, none, none);
+	setup(of[FFX_OPTICALFLOW_PASS_GENERATE_SCD_HISTOGRAM], &impl->shaders.scd_histogram, of_defines,
+			{ binding(0, L"r_optical_flow_input") },
+			{ binding(1, L"rw_optical_flow_scd_histogram") },
+			{ binding(2, L"cbOF") }, none, none);
+	setup(of[FFX_OPTICALFLOW_PASS_COMPUTE_SCD_DIVERGENCE], &impl->shaders.scd_divergence, of_defines,
+			none,
+			{ binding(0, L"rw_optical_flow_scd_histogram"), binding(1, L"rw_optical_flow_scd_previous_histogram"), binding(2, L"rw_optical_flow_scd_temp"), binding(3, L"rw_optical_flow_scd_output") },
+			{ binding(4, L"cbOF") }, none, none);
+	setup(of[FFX_OPTICALFLOW_PASS_COMPUTE_OPTICAL_FLOW_ADVANCED_V5], &impl->shaders.optical_flow, of_defines,
+			{ binding(0, L"r_optical_flow_input"), binding(1, L"r_optical_flow_previous_input") },
+			{ binding(2, L"rw_optical_flow"), binding(3, L"rw_optical_flow_scd_output") },
+			{ binding(4, L"cbOF") }, none, none);
+	setup(of[FFX_OPTICALFLOW_PASS_FILTER_OPTICAL_FLOW_V5], &impl->shaders.filter_optical_flow, of_defines,
+			{ binding(0, L"r_optical_flow_previous") },
+			{ binding(1, L"rw_optical_flow") },
+			{ binding(2, L"cbOF") }, none, none);
+	setup(of[FFX_OPTICALFLOW_PASS_SCALE_OPTICAL_FLOW_ADVANCED_V5], &impl->shaders.scale_optical_flow, of_defines,
+			{ binding(0, L"r_optical_flow_input"), binding(1, L"r_optical_flow_previous_input"), binding(2, L"r_optical_flow") },
+			{ binding(3, L"rw_optical_flow_next_level"), binding(4, L"rw_optical_flow_scd_output") },
+			{ binding(5, L"cbOF") }, none, none);
+
+	device.linear_clamp_sampler = create_clamp_sampler(RD::SAMPLER_FILTER_LINEAR);
+	device.point_clamp_sampler = create_clamp_sampler(RD::SAMPLER_FILTER_NEAREST);
+}
+
+FSR3FrameInterpolationEffect::~FSR3FrameInterpolationEffect() {
+	RD *rd = RD::get_singleton();
+	FSR3Device &device = impl->device;
+	rd->free_rid(device.point_clamp_sampler);
+	rd->free_rid(device.linear_clamp_sampler);
+	FSR3Pass *tables[2] = { device.frame_interpolation_passes, device.optical_flow_passes };
+	const uint32_t counts[2] = { FFX_FRAMEINTERPOLATION_PASS_COUNT, FFX_OPTICALFLOW_PASS_COUNT };
+	for (uint32_t t = 0; t < 2; t++) {
+		for (uint32_t i = 0; i < counts[t]; i++) {
+			FSR3Pass &pass = tables[t][i];
+			if (pass.pipeline_rid.is_valid()) {
+				rd->free_rid(pass.pipeline_rid);
+				pass.pipeline_rid = RID();
+			}
+			if (pass.shader != nullptr && pass.shader_version.is_valid()) {
+				pass.shader->version_free(pass.shader_version);
+			}
+		}
+	}
+	memdelete(impl);
+}
+
+FSR3FrameInterpolationContext *FSR3FrameInterpolationEffect::create_context(Size2i p_max_render_size, Size2i p_display_size, int p_hudless_format) {
+	const FfxSurfaceFormat format = rd_format_to_ffx(RD::DataFormat(p_hudless_format));
+	ERR_FAIL_COND_V_MSG(format == FFX_SURFACE_FORMAT_UNKNOWN, nullptr, "FSR 3 frame interpolation: the image's format is not one it reads.");
+	FSR3FrameInterpolationContext *context = memnew(FSR3FrameInterpolationContext);
+	context->max_render_size = p_max_render_size;
+	context->display_size = p_display_size;
+
+	fill_backend_interface(context->of_desc.backendInterface, &context->of_scratch, &impl->device);
+	context->of_desc.resolution.width = p_display_size.x;
+	context->of_desc.resolution.height = p_display_size.y;
+	FfxErrorCode result = ffxOpticalflowContextCreate(&context->of_context, &context->of_desc);
+	if (result != FFX_OK) {
+		ERR_PRINT(vformat("FSR 3: the optical flow's context could not be created (error %d).", (int)result));
+		memdelete(context);
+		return nullptr;
+	}
+	context->of_created = true;
+
+	fill_backend_interface(context->fi_desc.backendInterface, &context->fi_scratch, &impl->device);
+	context->fi_desc.flags = FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED;
+	context->fi_desc.maxRenderSize.width = p_max_render_size.x;
+	context->fi_desc.maxRenderSize.height = p_max_render_size.y;
+	context->fi_desc.displaySize.width = p_display_size.x;
+	context->fi_desc.displaySize.height = p_display_size.y;
+	context->fi_desc.backBufferFormat = format;
+	context->fi_desc.previousInterpolationSourceFormat = format;
+	result = ffxFrameInterpolationContextCreate(&context->fi_context, &context->fi_desc);
+	if (result != FFX_OK) {
+		ERR_PRINT(vformat("FSR 3: the frame interpolation's context could not be created (error %d).", (int)result));
+		memdelete(context);
+		return nullptr;
+	}
+	context->fi_created = true;
+
+	FfxInterface &fi = context->fi_desc.backendInterface;
+	FfxFrameInterpolationSharedResourceDescriptions fi_shared = {};
+	ffxFrameInterpolationGetSharedResourceDescriptions(&context->fi_context, &fi_shared);
+	FfxInterface &of = context->of_desc.backendInterface;
+	FfxOpticalflowSharedResourceDescriptions of_shared = {};
+	ffxOpticalflowGetSharedResourceDescriptions(&context->of_context, &of_shared);
+	if (fi.fpCreateResource(&fi, &fi_shared.dilatedDepth, uint32_t(-1), &context->dilated_depth) != FFX_OK ||
+			fi.fpCreateResource(&fi, &fi_shared.dilatedMotionVectors, uint32_t(-1), &context->dilated_motion_vectors) != FFX_OK ||
+			fi.fpCreateResource(&fi, &fi_shared.reconstructedPrevNearestDepth, uint32_t(-1), &context->reconstructed_prev_depth) != FFX_OK ||
+			of.fpCreateResource(&of, &of_shared.opticalFlowVector, uint32_t(-1), &context->optical_flow_vector) != FFX_OK ||
+			of.fpCreateResource(&of, &of_shared.opticalFlowSCD, uint32_t(-1), &context->optical_flow_scd) != FFX_OK) {
+		ERR_PRINT("FSR 3: the frame interpolation's shared resources could not be created.");
+		memdelete(context);
+		return nullptr;
+	}
+	return context;
+}
+
+void FSR3FrameInterpolationEffect::destroy_context(FSR3FrameInterpolationContext *p_context) {
+	if (p_context) {
+		memdelete(p_context);
+	}
+}
+
+Size2i FSR3FrameInterpolationEffect::get_max_render_size(const FSR3FrameInterpolationContext *p_context) {
+	return p_context->max_render_size;
+}
+
+Size2i FSR3FrameInterpolationEffect::get_display_size(const FSR3FrameInterpolationContext *p_context) {
+	return p_context->display_size;
+}
+
+bool FSR3FrameInterpolationEffect::interpolate(const Parameters &p_params) {
+	FSR3FrameInterpolationContext *context = p_params.context;
+	ERR_FAIL_NULL_V(context, false);
+
+	RID depth = p_params.depth;
+	RID velocity = p_params.velocity;
+	RID present = p_params.present;
+	RID hudless = p_params.hudless.is_valid() ? p_params.hudless : p_params.present;
+	RID output = p_params.output;
+	RID dilated_depth = context->fi_scratch.resources.rids[context->dilated_depth.internalIndex];
+	RID dilated_motion_vectors = context->fi_scratch.resources.rids[context->dilated_motion_vectors.internalIndex];
+	RID reconstructed_prev_depth = context->fi_scratch.resources.rids[context->reconstructed_prev_depth.internalIndex];
+	RID optical_flow_vector = context->of_scratch.resources.rids[context->optical_flow_vector.internalIndex];
+	RID optical_flow_scd = context->of_scratch.resources.rids[context->optical_flow_scd.internalIndex];
+
+	// The SDK takes a skipped frame number as a reset: consecutive calls are consecutive frames.
+	context->frame_id++;
+	// The optical flow insists on a command list; the backend records through RenderingDevice and ignores it.
+	FfxCommandList command_list = reinterpret_cast<FfxCommandList>(context);
+	const float frame_time_ms = p_params.delta_time * 1000.0f;
+
+	FfxFrameInterpolationPrepareDescription prepare = {};
+	prepare.commandList = command_list;
+	prepare.renderSize.width = p_params.render_size.width;
+	prepare.renderSize.height = p_params.render_size.height;
+	prepare.jitterOffset.x = p_params.jitter.x;
+	prepare.jitterOffset.y = p_params.jitter.y;
+	// The velocity buffer holds previous - current in UV units: render pixels once scaled, as the upscaler reads them.
+	prepare.motionVectorScale.x = float(p_params.render_size.width);
+	prepare.motionVectorScale.y = float(p_params.render_size.height);
+	prepare.frameTimeDelta = frame_time_ms;
+	prepare.cameraNear = p_params.z_near;
+	prepare.cameraFar = p_params.z_far;
+	prepare.viewSpaceToMetersFactor = 1.0f;
+	prepare.cameraFovAngleVertical = p_params.fovy;
+	prepare.depth = make_resource_rd(&depth, L"depth");
+	prepare.motionVectors = make_resource_rd(&velocity, L"velocity");
+	prepare.frameID = context->frame_id;
+	prepare.dilatedDepth = make_resource_rd(&dilated_depth, L"dilated_depth");
+	prepare.dilatedMotionVectors = make_resource_rd(&dilated_motion_vectors, L"dilated_motion_vectors");
+	prepare.reconstructedPrevDepth = make_resource_rd(&reconstructed_prev_depth, L"reconstructed_prev_depth");
+	FfxErrorCode result = ffxFrameInterpolationPrepare(&context->fi_context, &prepare);
+	ERR_FAIL_COND_V_MSG(result != FFX_OK, false, vformat("FSR 3: the frame interpolation's preparation failed (error %d).", (int)result));
+
+	FfxOpticalflowDispatchDescription flow = {};
+	flow.commandList = command_list;
+	flow.color = make_resource_rd(&hudless, L"hudless");
+	flow.opticalFlowVector = make_resource_rd(&optical_flow_vector, L"optical_flow_vector");
+	flow.opticalFlowSCD = make_resource_rd(&optical_flow_scd, L"optical_flow_scd");
+	flow.reset = p_params.reset;
+	flow.backbufferTransferFunction = FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+	flow.minMaxLuminance.x = 0.0f;
+	flow.minMaxLuminance.y = 1.0f;
+	result = ffxOpticalflowContextDispatch(&context->of_context, &flow);
+	ERR_FAIL_COND_V_MSG(result != FFX_OK, false, vformat("FSR 3: the optical flow failed (error %d).", (int)result));
+
+	FfxFrameInterpolationDispatchDescription dispatch = {};
+	dispatch.commandList = command_list;
+	dispatch.displaySize.width = context->display_size.width;
+	dispatch.displaySize.height = context->display_size.height;
+	dispatch.renderSize.width = p_params.render_size.width;
+	dispatch.renderSize.height = p_params.render_size.height;
+	dispatch.currentBackBuffer = make_resource_rd(&present, L"present");
+	dispatch.currentBackBuffer_HUDLess = make_resource_rd(&hudless, L"hudless");
+	dispatch.output = make_resource_rd(&output, L"output");
+	dispatch.interpolationRect.left = 0;
+	dispatch.interpolationRect.top = 0;
+	dispatch.interpolationRect.width = context->display_size.width;
+	dispatch.interpolationRect.height = context->display_size.height;
+	dispatch.opticalFlowVector = make_resource_rd(&optical_flow_vector, L"optical_flow_vector");
+	dispatch.opticalFlowSceneChangeDetection = make_resource_rd(&optical_flow_scd, L"optical_flow_scd");
+	dispatch.opticalFlowBlockSize = 8;
+	dispatch.opticalFlowScale.x = 1.0f / float(context->display_size.width);
+	dispatch.opticalFlowScale.y = 1.0f / float(context->display_size.height);
+	dispatch.cameraNear = p_params.z_near;
+	dispatch.cameraFar = p_params.z_far;
+	dispatch.cameraFovAngleVertical = p_params.fovy;
+	dispatch.viewSpaceToMetersFactor = 1.0f;
+	dispatch.frameTimeDelta = frame_time_ms;
+	dispatch.reset = p_params.reset;
+	dispatch.backBufferTransferFunction = FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+	dispatch.minMaxLuminance[0] = 0.0f;
+	dispatch.minMaxLuminance[1] = 1.0f;
+	dispatch.frameID = context->frame_id;
+	dispatch.dilatedDepth = make_resource_rd(&dilated_depth, L"dilated_depth");
+	dispatch.dilatedMotionVectors = make_resource_rd(&dilated_motion_vectors, L"dilated_motion_vectors");
+	dispatch.reconstructedPrevDepth = make_resource_rd(&reconstructed_prev_depth, L"reconstructed_prev_depth");
+	result = ffxFrameInterpolationDispatch(&context->fi_context, &dispatch);
+	ERR_FAIL_COND_V_MSG(result != FFX_OK, false, vformat("FSR 3: the frame interpolation failed (error %d).", (int)result));
 	return true;
 }

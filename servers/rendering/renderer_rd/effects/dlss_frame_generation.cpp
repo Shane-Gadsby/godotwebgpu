@@ -153,7 +153,7 @@ bool is_supported() {
 }
 
 bool get_statistics(float &r_presented_fps, float &r_real_fps, float &r_latency_ms) {
-	const DLSSVulkan::FrameGenerationStats stats = DLSSVulkan::get_frame_generation_stats();
+	const FramePresenterVulkan::FrameGenerationStats stats = FramePresenterVulkan::get_frame_generation_stats();
 	r_presented_fps = stats.presented_fps;
 	r_real_fps = stats.real_fps;
 	r_latency_ms = stats.real_frame_latency_ms;

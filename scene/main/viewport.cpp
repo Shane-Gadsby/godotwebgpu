@@ -5570,6 +5570,21 @@ Viewport::DLSSFrameGeneration Viewport::get_dlss_frame_generation() const {
 	return dlss_frame_generation;
 }
 
+void Viewport::set_fsr3_frame_generation(FSR3FrameGeneration p_mode) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_mode, FSR3_FRAME_GENERATION_MAX);
+	if (fsr3_frame_generation == p_mode) {
+		return;
+	}
+	fsr3_frame_generation = p_mode;
+	RS::get_singleton()->viewport_set_fsr3_frame_generation(viewport, (RSE::ViewportFSR3FrameGeneration)(int)p_mode);
+}
+
+Viewport::FSR3FrameGeneration Viewport::get_fsr3_frame_generation() const {
+	ERR_READ_THREAD_GUARD_V(FSR3_FRAME_GENERATION_DISABLED);
+	return fsr3_frame_generation;
+}
+
 void Viewport::reset_temporal_history() {
 	ERR_MAIN_THREAD_GUARD;
 	RS::get_singleton()->viewport_reset_temporal_history(viewport);
@@ -5849,6 +5864,8 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fsr3_quality"), &Viewport::get_fsr3_quality);
 	ClassDB::bind_method(D_METHOD("set_dlss_frame_generation", "mode"), &Viewport::set_dlss_frame_generation);
 	ClassDB::bind_method(D_METHOD("get_dlss_frame_generation"), &Viewport::get_dlss_frame_generation);
+	ClassDB::bind_method(D_METHOD("set_fsr3_frame_generation", "mode"), &Viewport::set_fsr3_frame_generation);
+	ClassDB::bind_method(D_METHOD("get_fsr3_frame_generation"), &Viewport::get_fsr3_frame_generation);
 	ClassDB::bind_method(D_METHOD("reset_temporal_history"), &Viewport::reset_temporal_history);
 
 	ClassDB::bind_method(D_METHOD("set_texture_mipmap_bias", "texture_mipmap_bias"), &Viewport::set_texture_mipmap_bias);
@@ -5912,6 +5929,7 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "fsr3_quality", PROPERTY_HINT_ENUM, "Native AA,Quality,Balanced,Performance,Ultra Performance"), "set_fsr3_quality", "get_fsr3_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dlss_ray_reconstruction"), "set_dlss_ray_reconstruction", "is_dlss_ray_reconstruction_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled,2x"), "set_dlss_frame_generation", "get_dlss_frame_generation");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fsr3_frame_generation", PROPERTY_HINT_ENUM, "Disabled,2x"), "set_fsr3_frame_generation", "get_fsr3_frame_generation");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "scaling_3d_dynamic"), "set_scaling_3d_dynamic", "is_scaling_3d_dynamic");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_target_fps", PROPERTY_HINT_RANGE, "10,360,1,or_greater,suffix:FPS"), "set_scaling_3d_dynamic_target_fps", "get_scaling_3d_dynamic_target_fps");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_min_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.01"), "set_scaling_3d_dynamic_min_scale", "get_scaling_3d_dynamic_min_scale");
@@ -6006,6 +6024,10 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_DISABLED);
 	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_2X);
 	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_MAX);
+
+	BIND_ENUM_CONSTANT(FSR3_FRAME_GENERATION_DISABLED);
+	BIND_ENUM_CONSTANT(FSR3_FRAME_GENERATION_2X);
+	BIND_ENUM_CONSTANT(FSR3_FRAME_GENERATION_MAX);
 
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_OFF);
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_STARTING);
@@ -6196,6 +6218,7 @@ Viewport::Viewport() {
 	set_fsr3_quality((FSR3Quality)(int)GLOBAL_GET("rendering/scaling_3d/fsr3_quality"));
 	set_dlss_ray_reconstruction(GLOBAL_GET("rendering/scaling_3d/dlss_ray_reconstruction"));
 	set_dlss_frame_generation((DLSSFrameGeneration)(int)GLOBAL_GET("rendering/scaling_3d/dlss_frame_generation"));
+	set_fsr3_frame_generation((FSR3FrameGeneration)(int)GLOBAL_GET("rendering/scaling_3d/fsr3_frame_generation"));
 	set_texture_mipmap_bias((float)GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias"));
 	set_anisotropic_filtering_level((Viewport::AnisotropicFiltering)(int)GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"));
 #endif // _3D_DISABLED

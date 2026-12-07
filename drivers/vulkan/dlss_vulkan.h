@@ -38,14 +38,14 @@
 #ifdef DLSS_ENABLED
 
 #include "core/math/vector2.h"
-#include "core/os/mutex.h"
-#include "core/templates/rid.h"
 #include "core/math/vector2i.h"
+#include "core/os/mutex.h"
 #include "core/string/ustring.h"
+#include "core/templates/rid.h"
 #include "core/templates/vector.h"
-#include "servers/rendering/rendering_server_enums.h"
-
+#include "drivers/vulkan/frame_presenter_vulkan.h"
 #include "drivers/vulkan/godot_vulkan.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 namespace DLSSVulkan {
 
@@ -170,55 +170,6 @@ bool fg_context_output_valid(const FGContext *p_context);
 Size2i fg_context_get_display_size(const FGContext *p_context);
 Size2i fg_context_get_render_size(const FGContext *p_context);
 Error fg_evaluate(FGContext *p_context, const FGEvalParams &p_params);
-
-// Presenting. A swap chain with frame generation on owns one FramePresenter: after the frame's commands have been
-// submitted it presents the generated frame at once, then the real frame half a frame time later from its own thread.
-struct FramePresenter;
-
-FramePresenter *presenter_create(VkDevice p_device, uint32_t p_queue_family);
-void presenter_destroy(FramePresenter *p_presenter);
-// Waits until every real frame it holds back has been presented (before the swap chain is resized or another frame
-// is presented some other way).
-void presenter_flush(FramePresenter *p_presenter);
-// Frees what depends on the swap chain's images (before they are destroyed). Flushes first.
-void presenter_reset(FramePresenter *p_presenter);
-
-struct PresentRequest {
-	VkQueue queue = VK_NULL_HANDLE;
-	BinaryMutex *queue_mutex = nullptr; // The driver's submit mutex for that queue.
-	PFN_vkQueuePresentKHR present_function = nullptr;
-	PFN_vkAcquireNextImageKHR acquire_function = nullptr;
-	VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-	const VkImage *swapchain_images = nullptr;
-	uint32_t swapchain_image_count = 0;
-	VkExtent2D swapchain_extent = {};
-	uint32_t real_image_index = 0; // The image the frame was rendered to.
-	const VkSemaphore *real_wait_semaphores = nullptr; // What the real frame's present waits on (its commands finishing).
-	uint32_t real_wait_semaphore_count = 0;
-	VkImage generated_image = VK_NULL_HANDLE; // In GENERAL layout, all its writes done by the frame's commands.
-	VkExtent2D generated_extent = {};
-	uint64_t frame_start_usec = 0;
-	// Low latency (VK_NV_low_latency2): the real frame's present carries this id and is bracketed by present markers.
-	// Zero when the mode is off. The generated frame is presented without one.
-	uint64_t present_id = 0;
-	VkDevice latency_device = VK_NULL_HANDLE;
-	PFN_vkSetLatencyMarkerNV latency_marker_function = nullptr;
-};
-
-// Returns false when the swap chain is out of date.
-bool presenter_present_with_generated_frame(FramePresenter *p_presenter, const PresentRequest &p_request);
-// The same bookkeeping for a frame that is presented as usual, so a latency comparison has a baseline
-// (GODOT_DLSS_FG_LOG only).
-void presenter_note_plain_frame(FramePresenter *p_presenter, VkQueue p_queue, BinaryMutex *p_queue_mutex, uint64_t p_frame_start_usec);
-// A present failed on the presenter's thread with out of date: the swap chain needs a resize.
-bool presenter_take_out_of_date(FramePresenter *p_presenter);
-
-struct FrameGenerationStats {
-	float presented_fps = 0.0f; // All presented frames, generated and real, over the last second.
-	float real_fps = 0.0f; // Real frames only.
-	float real_frame_latency_ms = 0.0f; // Average, engine frame start to the real frame being presented.
-};
-FrameGenerationStats get_frame_generation_stats();
 
 } // namespace DLSSVulkan
 

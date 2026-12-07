@@ -3496,8 +3496,10 @@ is in the presenting.
   asks for the hudless copy once the post stack is done; `RendererViewport::_draw_viewport` draws the canvas a second time
   into its own transparent render target (premultiplied colour and opacity, NGX's `pUI`) and calls `finish_viewport()`
   when 3D and 2D are done. `RenderingDevice::screen_set_generated_frame()` passes the interpolated texture to the swap
-  chain (`RDD::swap_chain_set_generated_frame()`, a no-op on every driver but Vulkan). `DLSSVulkan::FGContext` and
-  `DLSSVulkan::FramePresenter` (`drivers/vulkan/dlss_vulkan.*`) are the NGX feature and the presenter.
+  chain (`RDD::swap_chain_set_generated_frame()`, a no-op on every driver but Vulkan). `DLSSVulkan::FGContext`
+  (`drivers/vulkan/dlss_vulkan.*`) is the NGX feature. The presenter was `DLSSVulkan::FramePresenter`; since FSR 3
+  frame generation (§2.87) it is `FramePresenterVulkan` (`drivers/vulkan/frame_presenter_vulkan.*`, built with Vulkan
+  whether or not `dlss=yes`), shared by both.
 - **Presenting.** In `command_queue_execute_and_present()`, after the frame's commands are submitted: acquire a second
   swap chain image, blit the interpolated texture into it in a small command buffer of the presenter's own, present it;
   the real image's present is handed to the presenter's thread, which waits for the GPU to finish the copy, then until
@@ -6069,7 +6071,7 @@ queue: tells a fault of the split from one of the queue), `..._DEBUG_MAX_ASYNC=n
 barrier stripping), `rendering_server.{h,cpp}`, `core/config/project_settings.cpp`, `render_forward_clustered.cpp` and
 `renderer_scene_render_rd.cpp` (the scopes), docs in `RenderingServer.xml` and `ProjectSettings.xml`.
 
-### 2.87 FSR 3 upscaling on native Vulkan Forward+; XeSS and frame generation ruled out for now `BUILT 2026-12-07` *(AAA list item 11, board task 119, tag `aaa`)*
+### 2.87 FSR 3 upscaling and frame generation on native Vulkan Forward+; XeSS ruled out for now `BUILT 2026-12-07` *(AAA list item 11, board task 119, tag `aaa`)*
 
 Native Linux, Vulkan, Forward+, RTX 4080 SUPER. The web build must keep compiling and does: the effect and its shaders are
 compiled into every build, but `RenderingServer.is_fsr3_supported()` is false without 32 bit image atomics (WebGPU has none), the
@@ -6095,7 +6097,8 @@ FSR 2 that comes with it is left out, so FSR 2 keeps working as it did.
   platform and nothing to test against the 4080 SUPER. A `SCALING_3D_MODE_XESS` with no runtime behind it would be a switch
   that does nothing, so there is none. When Intel ships a Linux library it slots in beside FSR 3 the way DLSS does (a
   driver-side module, `xess=yes`, an installer script, never committed).
-- **FSR 3 frame generation** is not built; see "Not done".
+- **FSR 3 frame generation** is built (board task 132): the SDK's frame interpolation and optical flow, same version,
+  same licence, vendored beside the upscaler. See "Frame generation" below.
 
 **API (mirrors DLSS's, §2.70).**
 - `Viewport.SCALING_3D_MODE_FSR3` (= `RenderingServer.VIEWPORT_SCALING_3D_MODE_FSR3`, value 7; `rendering/scaling_3d/mode`'s list
@@ -6176,13 +6179,79 @@ the resolution, 1280x720, 30 frames. FSR 2 runs at the same ratios as FSR 3's le
   (the SDK's header's `-Wmissing-braces` and unknown MSVC pragmas are silenced around its include in `fsr3.cpp`).
   The shader bake key reference is unchanged: no file of `servers/rendering/shader_toolchain.py`'s list was touched.
 
+**Frame generation (built 2026-12-07, board task 132).** Vendor-neutral 2x frame generation: the engine renders a frame,
+the SDK's frame interpolation invents the one half way back, and §2.70's presenter shows the invented one at once and the
+real one half a real frame later. Only the interpolation source differs from DLSS frame generation; the presenting, the
+pacing and the statistics are the same code.
+- **API.** `Viewport.fsr3_frame_generation` (`Viewport.FSR3FrameGeneration`: `FSR3_FRAME_GENERATION_DISABLED`, `_2X`;
+  project setting `rendering/scaling_3d/fsr3_frame_generation`), `RenderingServer.viewport_set_fsr3_frame_generation()`,
+  `RenderingServer.is_fsr3_frame_generation_supported()`, `RenderingServer.get_fsr3_frame_generation_statistics()`
+  (`presented_fps`, `real_fps`, `latency_ms`; empty when it is off). Unlike DLSS's it works with any 3D scaling mode:
+  Forward+ is made to write dense motion vectors whenever it is on (the same `motion_vectors_store` path FSR 2, FSR 3 and
+  DLSS use), so native, FSR 3, FSR 2 and bilinear all feed it. It needs Forward+ on Vulkan with 32 bit image atomics (what
+  the FSR 3 upscaler needs); unsupported, or a window whose size is not the viewport's, or a viewport that is not 8 bit SDR:
+  one warning, nothing happens. If a viewport asks for both, DLSS frame generation wins. For a racing game: set
+  `get_viewport().fsr3_frame_generation = Viewport.FSR3_FRAME_GENERATION_2X` (offer it when
+  `RenderingServer.is_fsr3_frame_generation_supported()`), keep the viewport the window's size, and read the statistics
+  for an fps readout; `Engine.get_frames_per_second()` and `_process` keep counting real frames.
+- **SDK.** `thirdparty/amd-fsr3` gains `ffx_frameinterpolation.cpp`, `ffx_opticalflow.cpp`, their private and host
+  headers and 18 GLSL passes, as released (one commit), then patches 0006 (flat shader includes, `//#version`, the linear
+  sampler at binding 101 like the upscaler's) and 0007 (`_countof`, `wcscpy_s`, `<cstring>`, a larger context size for
+  the Godot backend's state). The backend in `fsr3.cpp` grew buffer resources, buffer bindings, per-effect pass tables and
+  a mip clamp (the inpainting pyramid binds 13 mips whatever the image has); `fsr3.cpp` is still the only file that
+  includes SDK headers. `FSR3FrameInterpolationEffect` holds one shared device and a backend scratch per component; each
+  frame runs prepare, optical flow, then interpolation in the frame's own command buffer. The passes are one bake group
+  that needs image atomics, like the upscaler's, so the web never compiles them.
+- **Where the code is.** `RendererRD::FSR3FrameGeneration` (`servers/rendering/renderer_rd/effects/fsr3_frame_generation.*`,
+  always compiled, inert off Vulkan) holds per render target the hudless copy, the interpolated image, the previous
+  frame and the SDK context. `RenderForwardClustered` hands it depth, motion vectors, near/far, field of view, jitter and a
+  reset flag (camera cut, frame gap, new context) after the upscale, and copies hudless after the post stack.
+  `RendererViewport::_draw_viewport` calls `finish_viewport()` when 3D and 2D are done; the render target, HUD
+  included, is the present colour, and the SDK's inpainting keeps pixels where it differs from hudless, so the HUD is the
+  real frame's and is not smeared. There is no second canvas pass (DLSS's `pUI`). `FramePresenterVulkan`
+  (`drivers/vulkan/frame_presenter_vulkan.*`, with `frame_presenter_stats.h` free of Vulkan headers) is §2.70's
+  presenter moved out of `dlss_vulkan.*`; it takes a generated frame with no NGX context of its own.
+- **Test hooks.** `GODOT_FSR3_FG_DUMP=<dir>` with `GODOT_FSR3_FG_DUMP_RANGE=a-b` writes `real_N.png`/`gen_N.png`;
+  `GODOT_FSR3_FG_TEST=repeat` presents a copy of the previous real frame as the generated one (the control);
+  `GODOT_UPSCALER_TIMING=1` puts "Frame generation begin/end" timestamps around the passes.
+
+**Frame generation results (2026-12-07; RTX 4080 SUPER, the city road scene of the FSR 3 upscaler work, deterministic
+camera path, a private headless gnome-shell Wayland session because Xvfb presents nothing to pace).**
+- *Presented against real fps.* Always 2.0x: native 1280x720 648/324, 1080p 292-358/145-179, FSR 3 Quality 720p
+  285-344/142-172; latency (engine frame start to the real frame on screen) 7 to 14 ms at those rates. The scene is tiny
+  (0.2-0.5 ms of GPU a frame), so frame generation's own cost decides the real rate: off it runs at 330-560 fps. The
+  `GODOT_DLSS_FG_PASSTHROUGH=1` arm (all the work, the generated frame not presented) holds about 150 real fps and the
+  repeat control (presenting, no interpolation) 217-235, so the cost is the interpolation call. Its CPU side is 1.36 ms a
+  frame (the SDK's host code and about 25 dispatches through `UniformSetCacheRD` and `buffer_update`); in a game at
+  60 to 120 real fps that is a small share, here it is most of the frame.
+- *GPU time per generated frame* (the timestamps above, median of 500 frames, five interleaved rounds; round 5 all at
+  2595 MHz): native 1080p 0.95 ms, FSR 3 Quality at 1080p 0.67 ms, native 720p 0.52 ms. Rounds where the clock sat at
+  1650-1845 MHz read up to 1.45 ms at 1080p, which is why they were interleaved (trap 128). Trap 126's quarter-size window
+  cannot apply: frame generation needs the window to be the viewport's size, and the Wayland session is not Xvfb.
+- *Quality.* Rendered at 60 Hz with frame generation and dumped, and again at 120 Hz without it on the same camera path,
+  so every generated frame has a truth rendered at its moment. Mean PSNR over generated frames 100-220 (dB):
+
+  | Run | Interpolated | Repeat previous (control) | Previous / next real | 50/50 blend |
+  |---|---|---|---|---|
+  | Native, 60 m/s | 26.1 | 19.4 | 19.4 / 19.5 | 21.2 |
+  | Native, 150 m/s | 22.7 | 19.3 | 19.3 / 19.3 | 21.2 |
+  | FSR 3 Quality, 150 m/s | 23.4 | 20.1 | 20.1 / 20.1 | 22.0 |
+
+  The repeat control is always worse than the interpolation, by 3 to 7 dB, so the measure can fail. The real frames line
+  up with the truth run (93 dB native; 29.8 under FSR 3, which is temporal), so the comparison is at the right moment.
+  §2.70's DLSS frame generation measured 23.4 dB on this scene at its own settings. The artefacts that remain are thin
+  things against the sky (power lines, fence rails) doubled or broken at 150 m/s, and the near road markings' edges.
+- *HUD.* A `Label` on a `CanvasLayer` stays sharp and where it is in generated frames (look hand-off).
+- *Runtime.* A cycle of scaling mode, quality and window size every 20 frames with frame generation on (FSR 3 modes,
+  native, FSR 2, a 1000x600 window), and frame generation switched off and on ten times, run with no error.
+- *Builds.* The editor builds with `dev_mode=yes` (werror, gcc) and with `dlss=yes`.
+
 **Not done.**
-- **Frame generation.** FSR 3's frame generation is the SDK's frame interpolation and optical flow components (about two dozen
-  passes, GPU buffers and a counter readback) plus a presenter. §2.70's presenter (two swap chain images, the real one a half
-  frame late, `RD::screen_set_generated_frame()`) is vendor-neutral and would take FSR 3's interpolated image in place of NGX's,
-  but the SDK's own version of that presenter is DX12 only and its backend interface needs buffers, which the one written here
-  does not have. It was not started, so nothing in this section claims it: the work is the backend's buffer support, the
-  optical flow and interpolation pass tables, and feeding `DLSSFrameGeneration`'s textures.
+- **Frame generation:** more than 2x (the SDK's interpolation makes one frame between two), HDR and 10 bit output, a
+  window whose size is not the viewport's, the SDK's own pacing and async compute (we present through §2.70's presenter on
+  the graphics queue), the SDK's debug view, motion blur halved for
+  generated frames, a latency reducer, and the CPU cost of the call (fewer uniform set lookups, constant buffers in one
+  ring update). Not tried on AMD or Intel hardware, which is the point of being vendor-neutral: only on the 4080 SUPER.
 - The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
 - Stereo (XR), HDR output, a transparency and composition mask.
 

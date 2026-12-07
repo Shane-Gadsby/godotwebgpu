@@ -525,6 +525,13 @@ enum ViewportDLSSFrameGeneration {
 	VIEWPORT_DLSS_FRAME_GENERATION_MAX,
 };
 
+// FSR 3 frame generation (AMD FidelityFX frame interpolation): how many frames are presented for each one rendered.
+enum ViewportFSR3FrameGeneration {
+	VIEWPORT_FSR3_FRAME_GENERATION_DISABLED,
+	VIEWPORT_FSR3_FRAME_GENERATION_2X,
+	VIEWPORT_FSR3_FRAME_GENERATION_MAX,
+};
+
 // The share of the display size DLSS renders at, per quality level (NVIDIA's ratios, DLSS Programming Guide §3.7.1.1).
 inline float dlss_quality_render_scale(ViewportDLSSQuality p_quality) {
 	switch (p_quality) {
