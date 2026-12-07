@@ -3849,6 +3849,50 @@ ultra the nearest.
     and 0.90 on a floor of 0.25, where only the scene's matte walls and props are past it. Within the noise in every band.
     `run.sh`'s new `refl` check: both, with the half size filter as the control that must fail a band (it is 5.4 times the
     noise on the smoothest), and the cost under 0.9; on the old build the cost is 1.00 and fails. Tune key `roughskip=`.
+- **Specular highlights and texture detail on off screen hits (follow-up 8, board task 132).** Off screen hits were lit
+  diffuse only and took their albedo texture as its average colour, so a mirror floor under a glossy slab showed the slab
+  without its highlight and a checker texture as a flat pink. Now:
+  - **Specular.** The hit table entry (96 bytes now) also holds the material's `roughness`, `metallic` and `specular`, and
+    `rt_hit_shade()` adds the scene shader's own highlight (`F0 = mix(0.16 specular², albedo, metallic)`, its `f90`, GGX
+    with `V_GGX`, the light's specular amount: a directional light's as it is, an omni or spot light's doubled, as
+    `LightStorage` gives them) for every directional and positional light it already lights the hit with, diffuse times
+    `1 - metallic`. The environment's reflection is the ambient specular, picked as `RenderSceneDataRD::update_ubo()`
+    picks it: the sky's radiance at the roughness's mip (`sqrt(roughness)` of the way down, IBL exposure included), or the
+    background colour times its energy, times Karis's analytic environment BRDF. The sky is now bound whenever the ambient
+    light or the reflection uses it (with `sky_mix` 0 when only the reflection does).
+  - **Texture detail.** Each albedo texture now also gets a small copy: a layer of a 128 x 128 RGBA8 array with 8 mips
+    and 256 layers (22 MB, made the first time a textured surface needs it), filled on the GPU by `rt_texture_average.glsl`'s
+    `MODE_DETAIL` (each texel four alpha weighted samples of the source at the mip that matches; rgb stored as the square
+    root of the linear colour so 8 bits keep the darks). The entry holds the device address of a copy of the surface's
+    attribute buffer (`SurfaceBLAS::attribute_copy`, made only for textured surfaces), the UV's offset and stride in it,
+    whether it is compressed, and the UV transform (the mesh's decode times the material's `uv1_scale`, plus
+    `uv1_offset`). The hit interpolates its UV with the ray query's barycentrics and samples the copy at the mip its
+    footprint picks: `log2(128 * sqrt(uv area / world area) * cone width)`, the cone for reflections being the pixel's
+    angle times the camera distance plus the hit distance times (pixel angle + half the GGX alpha). Reflections read it at
+    every quality from Low (`GODOT_RT_HIT_DETAIL=0|1` overrides, read every frame); GI keeps the average, since bounce light
+    is averaged over a wide cone and then filtered anyway. Past 256 textures, the rest fall back to their average.
+  - **Fixed on the way:** a mesh whose UVs all lie inside [0, 1] stores them compressed with a zero decode (meaning: the
+    value as it is), and `rt_alpha_inc.glsl` decoded every one of them to 0, so such a surface's alpha test read the
+    texture's corner texel. It now takes the value itself when the decode is 0, as the scene shader does.
+  - **Results**, `webgpu_tests/raytracing` (`run.sh`'s new `near_truth` checks: on must close two thirds of its control's
+    distance to the mirrored raster render; all three fail on the old build, on equal to off):
+    - nightspec (the night scene over a white mirror floor, how white the slab's mirrored underside is): before 0.034,
+      now 0.115, truth 0.116 (control `GODOT_RT_SKIP=specular`: 0.034). The night case's redness (red minus the mean of green
+      and blue, which a white highlight lowers) went from 0.080 to 0.070 against a truth of 0.079. Taken apart: red
+      alone 0.110 before, 0.113 now, truth 0.133, and white (the least of green and blue) 0.010, 0.024, truth 0.033. The
+      highlight closed most of the white, while the reflection as a whole stays dimmer than the reference, which the
+      redness measure used to hide: the old match was the dimness and the missing highlight cancelling.
+    - sunspec (a glossy red face lit by a low sun behind the camera): before 0.115, now 0.632, truth 0.632.
+    - hittex (the face matte with a red and white checker, luminance change 8 pixels across): before 0.006 (flat), now
+      0.030, truth 0.037 (control `GODOT_RT_SKIP=hitdetail`: 0.006). Its squares are a little softer than the
+      reference's: the copy is 128 texels across, and the reflection's own filter blurs them.
+  - **Cost**, from the pass timestamps in rounds where both arms ran at the boost clock (trap 128), reflections at Medium
+    and High with the face filling about 7% of the picture as off screen hits: detail +0.001 ms, specular +0.001 ms, of a
+    0.66 to 0.72 ms ray traced pass. So detail stays on at every quality. Memory: the 22 MB array, plus a copy of each
+    textured surface's attribute buffer.
+  - Still not there: normal maps, a material's other textures (roughness, metallic and emission textures are their
+    parameters), vertex colour, triplanar mapping, custom shaders' own albedo code. Like the averages, a texture's copy is
+    made once per texture RID and never refreshed or freed, so a texture whose content changes keeps its first copy.
 
 **Known limits, in the order they should be closed:**
 1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non
@@ -3860,9 +3904,11 @@ ultra the nearest.
    after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out.
    Every pass sees these surfaces since follow-up 4; an off screen hit on one is shaded as its alpha weighted average colour.
 3. ~~Off screen hits get the probe or nothing~~ **closed in follow-up 3** (above): they are shaded from the hit table, and
-   since follow-up 4 lit by omni and spot lights too (eight a frame, the ones that matter most at the camera). What is left
-   is the stand in's limits: no specular, no projector or light cookie, the texture as its average colour. The next step, if
-   a game needs it, is a world space radiance cache fed by the last frame.
+   since follow-up 4 lit by omni and spot lights too (eight a frame, the ones that matter most at the camera), and since
+   follow-up 8 with their specular highlights and the environment's reflection, and in reflections with their albedo texture
+   at a mip the ray's footprint picks. What is left is the stand in's limits: no normal maps or other textures, no projector
+   or light cookie, GI's hits as the texture's average colour, and texture copies never refreshed. The next step, if a game
+   needs it, is a world space radiance cache fed by the last frame.
 4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
 5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
