@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WeatherPreset" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A kind of weather: how hard it rains, how wet the ground ends up, how windy it is.
+	</brief_description>
+	<description>
+		A [WeatherPreset] holds the numbers of one kind of weather. [Weather3D] blends from one preset to another over a time you choose with [method Weather3D.transition_to], so a track can have a dry preset, a drizzle and a storm, and move between them from script.
+		[codeblock]
+		var storm = WeatherPreset.new()
+		storm.rain_intensity = 1.0
+		storm.wetness = 1.0
+		storm.puddles = 0.8
+		storm.wind = Vector3(7, 0, -3)
+		storm.lens_drops = 0.7
+		$Weather3D.transition_to(storm, 20.0)
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="lens_drops" type="float" setter="set_lens_drops" getter="get_lens_drops" default="0.0">
+			How many drops sit on the camera lens, from [code]0[/code] to [code]1[/code]. Only the lens effect of [Weather3D] reads it.
+		</member>
+		<member name="puddles" type="float" setter="set_puddles" getter="get_puddles" default="0.0">
+			How much of the flat ground holds standing water, from [code]0[/code] (none) to [code]1[/code] (most of it). The ground fills towards this value at the rate of [member Weather3D.wetting_time].
+		</member>
+		<member name="rain_brightness" type="float" setter="set_rain_brightness" getter="get_rain_brightness" default="1.0">
+			Scales the opacity of the rain streaks, for a dim storm or a bright shower in low sun.
+		</member>
+		<member name="rain_intensity" type="float" setter="set_rain_intensity" getter="get_rain_intensity" default="0.0">
+			How hard it rains, from [code]0[/code] (no rain) to [code]1[/code] (a downpour). It sets how many drops are drawn and how many ripples the puddles show.
+		</member>
+		<member name="wetness" type="float" setter="set_wetness" getter="get_wetness" default="0.0">
+			How wet the ground ends up, from [code]0[/code] (dry) to [code]1[/code] (soaked). It darkens and smooths every lit surface. The ground wets at the rate of [member Weather3D.wetting_time] and dries at the rate of [member Weather3D.drying_time], so a road stays wet for a while after the rain stops.
+		</member>
+		<member name="wind" type="Vector3" setter="set_wind" getter="get_wind" default="Vector3(0, 0, 0)">
+			The wind in meters per second, in the world's axes. It slants the rain and is published as the global shader parameter [code]weather_wind[/code].
+		</member>
+	</members>
+</class>

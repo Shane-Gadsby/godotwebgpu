@@ -35,6 +35,7 @@
 #include "servers/rendering/gpu_driven_profile.h"
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
+#include "servers/rendering/renderer_rd/environment/weather.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -942,6 +943,46 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
 	RD::get_singleton()->draw_list_end();
 }
 
+// The weather's wet surfaces: RenderingServer's state, as the scene shader reads it. Everything stays zero where the
+// device cannot run the term, which is what makes a disabled weather a no-op.
+void RenderForwardClustered::_setup_weather_ubo() {
+	scene_state.ubo.weather_enabled = false;
+	scene_state.ubo.weather_mask_enabled = false;
+	scene_state.weather_mask_rd = RID();
+	RS *rs = RS::get_singleton();
+	if (rs == nullptr || !RendererRD::Weather::device_supported() || !rs->is_weather_supported() || !rs->weather_is_enabled()) {
+		return;
+	}
+	const float wetness = rs->weather_get_parameter(RSE::WEATHER_PARAM_WETNESS);
+	const float puddles = rs->weather_get_parameter(RSE::WEATHER_PARAM_PUDDLES);
+	if (wetness <= 0.001f && puddles <= 0.001f) {
+		return;
+	}
+	scene_state.ubo.weather_enabled = true;
+	scene_state.ubo.weather_wetness = MAX(wetness, puddles * 0.5f);
+	scene_state.ubo.weather_puddles = puddles;
+	scene_state.ubo.weather_rain = rs->weather_get_parameter(RSE::WEATHER_PARAM_RAIN);
+	scene_state.ubo.weather_darkening = rs->weather_get_parameter(RSE::WEATHER_PARAM_DARKENING);
+	scene_state.ubo.weather_puddle_size = rs->weather_get_parameter(RSE::WEATHER_PARAM_PUDDLE_SIZE);
+	scene_state.ubo.weather_time = float(Math::fmod(time, 3600.0));
+	const RSE::WeatherQuality quality = rs->weather_get_quality();
+	scene_state.ubo.weather_quality = uint32_t(quality);
+	scene_state.ubo.weather_dry_layers = rs->weather_get_dry_layers();
+	scene_state.ubo.weather_debug = OS::get_singleton()->has_environment("GODOT_WEATHER_NO_FOOTPRINT_FADE") ? 1u : 0u;
+	if (quality == RSE::WEATHER_QUALITY_HIGH && rs->weather_get_puddle_mask().is_valid()) {
+		RID mask = RendererRD::TextureStorage::get_singleton()->texture_get_rd_texture(rs->weather_get_puddle_mask());
+		const Rect2 rect = rs->weather_get_puddle_mask_rect();
+		if (mask.is_valid() && rect.size.x > 0.0f && rect.size.y > 0.0f) {
+			scene_state.weather_mask_rd = mask;
+			scene_state.ubo.weather_mask_enabled = true;
+			scene_state.ubo.weather_mask_rect[0] = rect.position.x;
+			scene_state.ubo.weather_mask_rect[1] = rect.position.y;
+			scene_state.ubo.weather_mask_rect[2] = rect.size.x;
+			scene_state.ubo.weather_mask_rect[3] = rect.size.y;
+		}
+	}
+}
+
 uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers, bool p_apply_alpha_multiplier, bool p_pancake_shadows) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
@@ -980,6 +1021,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 	scene_state.ubo.volumetric_fog_enabled = false;
 	scene_state.ubo.atmosphere_enabled = false;
 	scene_state.ubo.cloud_shadow_enabled = false;
+	_setup_weather_ubo();
 
 	if (rd.is_valid()) {
 		if (rd->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
@@ -4736,6 +4778,15 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 			}
 		}
 		u.append_id(cloud_shadow.is_valid() ? cloud_shadow : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
+		uniforms.push_back(u);
+	}
+	if (RendererRD::Weather::device_supported()) {
+		// The authored puddle mask, or white (read only when weather_mask_enabled says there is one).
+		RD::Uniform u;
+		u.binding = 44;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		RID mask = scene_state.weather_mask_rd;
+		u.append_id(mask.is_valid() ? mask : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 		uniforms.push_back(u);
 	}
 	{

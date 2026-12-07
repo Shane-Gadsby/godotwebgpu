@@ -28,11 +28,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "scene_shader_forward_clustered.h"
 
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
+#include "servers/rendering/renderer_rd/environment/atmosphere.h"
+#include "servers/rendering/renderer_rd/environment/weather.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -678,7 +679,7 @@ String SceneShaderForwardClustered::_sdf_variant_define(const String &p_base_def
 
 String SceneShaderForwardClustered::_raytracing_define() {
 	// Also the define for the physically based atmosphere's aerial perspective, which only a native device has.
-	return String(RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) ? "\n#define RT_SHADOWS_SUPPORTED\n" : "") + RendererRD::Atmosphere::shader_define();
+	return String(RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) ? "\n#define RT_SHADOWS_SUPPORTED\n" : "") + RendererRD::Atmosphere::shader_define() + RendererRD::Weather::shader_define();
 }
 
 void SceneShaderForwardClustered::_refresh_general_defines() {
@@ -1017,6 +1018,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.render_mode_defines["debug_shadow_splits"] = "#define DEBUG_DRAW_PSSM_SPLITS\n";
 		actions.render_mode_defines["fog_disabled"] = "#define FOG_DISABLED\n";
+		actions.render_mode_defines["no_wetness"] = "#define WETNESS_DISABLED\n";
 
 		actions.render_mode_defines["specular_occlusion_disabled"] = "#define SPECULAR_OCCLUSION_DISABLED\n";
 

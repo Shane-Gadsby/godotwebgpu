@@ -1073,6 +1073,149 @@ layout(location = 2) out vec2 motion_vector;
 
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
+#ifdef WEATHER_ENABLED
+// Wet surfaces (webgpu_notes/TASKS.md section 2.88): the weather's wetness applied to every lit material after its own
+// code and the decals have run, so the colour pass and the normal-roughness pass (which the screen-space and the ray
+// traced reflections read) see the same surface. Everything is a function of the surface's world position, never of
+// the screen, so a puddle stays where it is while the camera moves; every noise octave fades out as it gets smaller than
+// a pixel, so it does not shimmer either.
+
+float weather_hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 weather_hash22(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float weather_value_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(weather_hash12(i), weather_hash12(i + vec2(1.0, 0.0)), u.x), mix(weather_hash12(i + vec2(0.0, 1.0)), weather_hash12(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+// Fractal value noise in 0..1 (mean 0.5). p_footprint is how many noise cells one pixel covers; an octave whose cells
+// are smaller than a pixel is replaced by its mean.
+float weather_fbm(vec2 p, float p_footprint, int p_octaves) {
+	float sum = 0.0;
+	float norm = 0.0;
+	float amp = 0.5;
+	float footprint = p_footprint;
+	for (int i = 0; i < p_octaves; i++) {
+		float fade = 1.0 - smoothstep(0.35, 0.8, footprint);
+		sum += amp * mix(0.5, weather_value_noise(p), fade);
+		norm += amp;
+		p = p * 2.03 + vec2(17.1, 9.2);
+		footprint *= 2.03;
+		amp *= 0.5;
+	}
+	return sum / norm;
+}
+
+// Ring ripples from drops landing: two grids of cells, each with a drop that starts a ring, which spreads and dies away.
+// Returns the height's gradient across the surface (metres per metre). p_rain is how many of the cells are active.
+vec2 weather_ripples(vec2 p_xz, float p_rain, float p_time) {
+	vec2 grad = vec2(0.0);
+	for (int layer = 0; layer < 2; layer++) {
+		float cell = layer == 0 ? 0.55 : 0.9;
+		vec2 p = p_xz / cell + float(layer) * 31.7;
+		vec2 ip = floor(p);
+		for (int j = -1; j <= 1; j++) {
+			for (int i = -1; i <= 1; i++) {
+				vec2 c = ip + vec2(float(i), float(j));
+				float cell_active = weather_hash12(c * 1.37 + 7.1 + float(layer) * 3.0);
+				float on = smoothstep(cell_active, cell_active + 0.1, p_rain);
+				if (on <= 0.0) {
+					continue;
+				}
+				vec2 h = weather_hash22(c + float(layer) * 61.7);
+				float period = 0.8 + h.x * 0.6;
+				float t = fract(p_time / period + h.y);
+				vec2 d = (p - (c + 0.15 + 0.7 * h)) * cell;
+				float r = length(d);
+				float radius = t * (layer == 0 ? 0.26 : 0.4);
+				float x = r - radius;
+				const float sigma = 0.03;
+				float env = exp(-0.5 * x * x / (sigma * sigma));
+				float life = (1.0 - t);
+				life *= life;
+				const float k = 150.0;
+				// h(x) = A cos(kx) env; dh/dr = A env (-k sin(kx) - x / sigma^2 cos(kx))
+				float dh = env * (-k * sin(k * x) - x / (sigma * sigma) * cos(k * x));
+				grad += on * life * 0.0016 * dh * d / max(r, 0.0001);
+			}
+		}
+	}
+	return grad;
+}
+
+void weather_apply(inout vec3 p_albedo, inout float p_roughness, inout float p_metallic, inout float p_specular, inout vec3 p_normal, vec3 p_geo_normal, vec3 p_vertex, mat4 p_inv_view, mat4 p_view) {
+	float wetness = implementation_data.weather_wetness;
+	float quality = float(implementation_data.weather_quality);
+
+	// Damp: porous rough dielectrics soak and darken, a metal does not; every wet surface is smoother.
+	float porosity = (1.0 - p_metallic) * mix(0.45, 1.0, smoothstep(0.15, 0.75, p_roughness));
+	float damp = wetness * porosity * implementation_data.weather_darkening;
+	p_albedo = pow(max(p_albedo, vec3(0.0)), vec3(1.0 + 1.1 * damp)) * (1.0 - 0.18 * min(damp, 1.0));
+	p_roughness = max(p_roughness * (1.0 - 0.65 * wetness * mix(1.0, 0.4, p_metallic)), min(p_roughness, 0.04));
+
+	if (quality < 0.5 || implementation_data.weather_puddles <= 0.001) {
+		return;
+	}
+
+	vec3 world_pos = (p_inv_view * vec4(p_vertex, 1.0)).xyz;
+	vec3 geo_normal_world = normalize(mat3(p_inv_view) * p_geo_normal);
+	// How many metres a pixel covers here, for fading what is too small to see.
+	vec2 world_footprint = fwidth(world_pos.xz);
+	float pixel_metres = max(world_footprint.x, world_footprint.y) * (implementation_data.weather_debug == 0u ? 1.0 : 0.0);
+
+	float flatness = smoothstep(0.88, 0.985, geo_normal_world.y);
+	if (flatness <= 0.0) {
+		return;
+	}
+
+	float size = max(implementation_data.weather_puddle_size, 0.05);
+	int octaves = quality > 1.5 ? 4 : 3;
+	float field = weather_fbm(world_pos.xz / size, pixel_metres / size, octaves);
+	if (implementation_data.weather_mask_enabled) {
+		vec2 mask_uv = (world_pos.xz - implementation_data.weather_mask_rect.xy) / implementation_data.weather_mask_rect.zw;
+		if (all(greaterThanEqual(mask_uv, vec2(0.0))) && all(lessThanEqual(mask_uv, vec2(1.0)))) {
+			float authored = textureLod(sampler2D(weather_mask_texture, SAMPLER_LINEAR_CLAMP), mask_uv, 0.0).r;
+			// The authored mask says where the water collects; a little noise keeps its edge from being a smooth curve.
+			field = clamp(authored + (field - 0.5) * 0.3, 0.0, 1.0);
+		}
+	}
+	float threshold = mix(0.82, 0.36, implementation_data.weather_puddles);
+	float depth = smoothstep(threshold, threshold + 0.14, field);
+	float puddle = depth * flatness;
+	if (puddle <= 0.0) {
+		return;
+	}
+
+	// Standing water: dark underneath, smooth as glass, a dielectric of F0 0.02 whatever it covers, and flat.
+	p_albedo = mix(p_albedo, p_albedo * 0.5, puddle);
+	p_roughness = mix(p_roughness, 0.02, smoothstep(0.0, 0.3, puddle));
+	p_metallic = mix(p_metallic, 0.0, smoothstep(0.0, 0.3, puddle));
+	p_specular = mix(p_specular, 0.25, smoothstep(0.0, 0.3, puddle));
+	vec3 flat_normal = p_geo_normal;
+
+	if (quality > 1.5 && implementation_data.weather_rain > 0.001) {
+		// Ripples fade with distance and with the pixel's size: a ring is a few centimetres across.
+		float ripple_fade = 1.0 - smoothstep(0.004, 0.012, pixel_metres);
+		if (ripple_fade > 0.0) {
+			vec2 g = weather_ripples(world_pos.xz, implementation_data.weather_rain, implementation_data.weather_time) * ripple_fade * smoothstep(0.2, 0.7, depth);
+			flat_normal = normalize(p_geo_normal + mat3(p_view) * vec3(-g.x, 0.0, -g.y));
+		}
+	}
+	p_normal = normalize(mix(p_normal, flat_normal, smoothstep(0.0, 0.5, puddle)));
+}
+#endif // WEATHER_ENABLED
+
 #ifndef MODE_RENDER_DEPTH
 
 vec4 volumetric_fog_process(vec2 screen_uv, float z) {
@@ -1727,6 +1870,27 @@ void fragment_shader(in SceneData scene_data) {
 	//pack albedo until needed again, saves 2 VGPRs in the meantime
 
 #endif //not render depth
+	/////////////////////// WEATHER ///////////////////////////////
+
+#if defined(WEATHER_ENABLED) && defined(NORMAL_USED) && !defined(WETNESS_DISABLED) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_MATERIAL) && !defined(MODE_RENDER_SDF) && (!defined(MODE_RENDER_DEPTH) || defined(MODE_RENDER_NORMAL_ROUGHNESS))
+	// Wet surfaces. A uniform branch: with the weather off nothing here runs and nothing changes. An instance on one of
+	// the dry layers is left alone, and so is most of an alpha-blended surface.
+	if (implementation_data.weather_enabled && (instances.data[instance_index].layer_mask & implementation_data.weather_dry_layers) == 0u) {
+		vec3 wet_albedo = albedo;
+		float wet_roughness = roughness;
+		float wet_metallic = metallic;
+		float wet_specular = specular;
+		vec3 wet_normal = normal;
+		weather_apply(wet_albedo, wet_roughness, wet_metallic, wet_specular, wet_normal, geo_normal, vertex, inv_view_matrix, read_view_matrix);
+		float wet_weight = smoothstep(0.9, 1.0, alpha);
+		albedo = mix(albedo, wet_albedo, wet_weight);
+		roughness = mix(roughness, wet_roughness, wet_weight);
+		metallic = mix(metallic, wet_metallic, wet_weight);
+		specular = mix(specular, wet_specular, wet_weight);
+		normal = normalize(mix(normal, wet_normal, wet_weight));
+	}
+#endif
+
 	/////////////////////// LIGHTING //////////////////////////////
 
 #ifdef NORMAL_USED

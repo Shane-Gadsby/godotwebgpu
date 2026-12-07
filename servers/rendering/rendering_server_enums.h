@@ -949,6 +949,24 @@ enum TerrainQuality {
 	TERRAIN_QUALITY_ULTRA,
 };
 
+// What the weather's surface term spends: damp only (Low), plus puddles (Medium), plus the ripples and an authored puddle
+// mask (High). See RenderingServer::weather_set_quality() and webgpu_notes/TASKS.md section 2.88.
+enum WeatherQuality {
+	WEATHER_QUALITY_LOW,
+	WEATHER_QUALITY_MEDIUM,
+	WEATHER_QUALITY_HIGH,
+};
+
+// The numbers of the weather's surface term, see RenderingServer::weather_set_parameter().
+enum WeatherParameter {
+	WEATHER_PARAM_WETNESS,
+	WEATHER_PARAM_PUDDLES,
+	WEATHER_PARAM_RAIN,
+	WEATHER_PARAM_DARKENING,
+	WEATHER_PARAM_PUDDLE_SIZE,
+	WEATHER_PARAM_MAX,
+};
+
 enum EnvironmentAtmosphereQuality {
 	ENV_ATMOSPHERE_QUALITY_LOW,
 	ENV_ATMOSPHERE_QUALITY_MEDIUM,

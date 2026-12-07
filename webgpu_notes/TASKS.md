@@ -5608,6 +5608,196 @@ queue: tells a fault of the split from one of the queue), `..._DEBUG_MAX_ASYNC=n
 barrier stripping), `rendering_server.{h,cpp}`, `core/config/project_settings.cpp`, `render_forward_clustered.cpp` and
 `renderer_scene_render_rd.cpp` (the scopes), docs in `RenderingServer.xml` and `ProjectSettings.xml`.
 
+### 2.88 Dynamic weather and wet surfaces on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07 (native Forward+)` *(AAA list item, board task 120, tag `aaa`)*
+
+Rain, wet roads, puddles that reflect, ripples, spray and wind, all driven from script, for a racer at 100 to 250 m/s.
+Native Vulkan Forward+ only; the web build keeps compiling and never sees any of it.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.**
+
+- No weather of any kind. `GPUParticles3D` can make rain, but the volume has to follow the camera, and at 250 m/s a
+  particle box 60 m deep is crossed in a quarter of a second, so a stateful emitter either leaves a gap in front of the
+  camera or spawns in a comb (§2.78).
+- No wetness. `BaseMaterial3D` has no wet term; making a wet road means editing every material or writing one
+  `ShaderMaterial` for the road. Decals can darken a surface, but they are per-object and cannot lower roughness through
+  the normal-roughness pass the screen-space reflections read.
+- Puddles: `SandMaterial3D` (§2.84) wets sand from the swash map, nothing else is wet. The SSR and the ray traced
+  reflections (§2.71) read roughness and normal from the normal-roughness buffer, so a puddle only reflects if the
+  scene shader changes those two there.
+- Upstream, searched with `gh search` on 2026-12-07 in godot-proposals and godot: no weather, wetness, puddle, rain
+  ripple or lens drop proposal or pull request. The nearest are #3898 and #1700 (depth-buffer particle collision, which
+  would let rain splash on roofs), #1779 (custom shader functions on materials) and #12935 (decals for VFX). Antigravity's
+  Neon (`agy`) was refused by the permission classifier in this session, so the AAA technique survey is from memory
+  (Lagarde and de Rousiers, "Moving Frostbite to PBR", wet surfaces; Jensen et al. 2001 on wet porous materials;
+  Forza Horizon and Red Dead 2 talks on rain; Zucconi's ripple write-ups).
+
+**Design.** Four parts.
+
+1. *The wetness term (engine).* One block in `scene_forward_clustered.glsl`, after the material and the decals and before
+   the lighting, so the colour pass and the normal-roughness pass (SSR, ray traced reflections, the roughness limiter) see
+   the same surface. It needs no per-material edit: every `StandardMaterial3D` and every `ShaderMaterial` with a lit
+   `fragment()` gets it. Opt-outs: `render_mode no_wetness;` per material, and `RenderingServer.weather_set_dry_layers()`
+   per instance (the instance's `layers`: an instance on any of those layers stays dry). Unshaded and alpha-blended
+   surfaces are skipped. The state is global: `RenderingServer.weather_*` (enabled, quality, parameters, puddle mask) kept
+   in `RendererSceneRender`, put in the scene UBO when a frame is set up, behind a `WEATHER_ENABLED` shader define that only
+   a native device sets. Disabled is one uniform branch and no change to any output.
+   - Damp (`wetness`): `d = wetness * porosity`, porosity from roughness and metallic (a rough dielectric soaks, a metal
+     does not). Albedo `albedo^(1 + 1.1 d) * (1 - 0.18 d)` (after Lagarde's wet porous surfaces and the sand shader of
+     §2.84), roughness multiplied by `1 - 0.65 d`.
+   - Puddles (`puddles`): a world-space mask on the surface's own position (value noise fbm at `puddle_size` metres, or an
+     authored texture over a world rectangle), only where the geometric normal is within about 20 degrees of up. Inside
+     the puddle the water layer takes over: roughness to 0.03, normal flattened to the geometry's (which is what makes the
+     road's own normal map stop showing through), metallic to 0, F0 to water's 0.02 (specular 0.25), albedo darkened by the
+     depth. The existing SSR, ray traced reflections and probes then show the sky and the track in it with no extra
+     reflection code.
+   - Ripples (`rain`, High quality): two layers of ring ripples on a hashed grid in the puddle's world position, derivative
+     taken analytically for the normal, faded by distance and by the pixel footprint so far puddles do not shimmer.
+   - Every noise octave is faded out by the pixel's footprint (`fwidth` of the world position), so the pattern is stable
+     in motion and has no aliasing at the speeds a racer moves.
+   - Quality: Low is damp only (one term, no noise), Medium adds the puddles (three octaves), High adds the ripples, the
+     authored mask and a fourth octave.
+2. *Rain (module `weather`).* A `Weather3D` node owns a `MultiMeshInstance3D` of N streak quads and positions each in the
+   vertex shader as a pure function of the instance id, the time and the camera: `rel = mod(seed + fall * t - cam, box)
+   - box / 2`, so the volume is always centred on the camera, no state to lose at 250 m/s, no spawn gap and no pop (a
+   drop fades at the box's faces before it wraps). The streak is stretched along the drop's velocity relative to the camera,
+   so at speed rain becomes the long lines a racing game wants. It is lit through `light()`, so it takes the sun's colour,
+   the cloud shadow (§2.80) and the atmosphere's aerial perspective (§2.77) for free. It is one draw, `amount` quads.
+3. *Lens, spray, presets (module `weather`).* A lens layer: a full-screen spatial shader (`POSITION` override) that
+   refracts the screen texture through drops that grow, stick and run, and streaks them with the camera's speed and the
+   wind. `VehicleSpray3D`: a `GPUParticles3D` of mist for a wheel, emitting in proportion to speed and wetness and using
+   the motion-interpolated emission of §2.78. `WeatherPreset` is a resource (rain, wetness target, puddles, wind, drop
+   density), and `Weather3D.transition_to(preset, seconds)` blends every field; wetness follows the rain with its own
+   wetting and drying rates, which is what makes a road dry out slowly after the rain stops. The node drives
+   `RenderingServer.weather_*` and publishes `weather_wind`, `weather_rain` and `weather_wetness` as global shader
+   parameters for the game's own shaders.
+4. *Settings and fallbacks.* `rendering/environment/weather/{enabled,quality}`, `RenderingServer.is_weather_supported()`
+   (false on Mobile, Compatibility and every web build), `Weather3D.is_supported()`. Where it is not supported the node
+   still runs its presets and publishes the global parameters, draws no rain, and the surfaces are dry: nothing errors.
+
+**Not built, written down.** Rain occlusion under roofs and bridges (a top-down depth map the rain shader tests against;
+needs a height-map pass, and upstream's depth-buffer collision proposals #3898 and #1700 are the same idea), splashes where
+drops land on dry ground, a wet look on skinned or translucent materials, porous-by-texture (a per-material porosity map).
+
+**Built 2026-12-07 (phase 1).** `modules/weather` (new, native only: `config.py` leaves it out of a web build), the term in
+`scene_forward_clustered.glsl`, and `RenderingServer.weather_*`.
+
+*API.*
+
+- `RenderingServer.is_weather_supported()`, `weather_set_enabled()` / `weather_is_enabled()`, `weather_set_quality()` /
+  `weather_get_quality()` (`WEATHER_QUALITY_LOW`, `MEDIUM`, `HIGH`), `weather_set_parameter()` / `weather_get_parameter()`
+  (`WEATHER_PARAM_WETNESS`, `PUDDLES`, `RAIN`, `DARKENING`, `PUDDLE_SIZE`), `weather_set_puddle_mask(texture, world_rect)`,
+  `weather_set_dry_layers(mask)`. Project settings `rendering/environment/weather/enabled` (master switch, default on) and
+  `.../quality` (default 1). `render_mode no_wetness;` opts a shader out. The state is plain values on `RenderingServer`
+  like the water's; `_setup_weather_ubo()` in `render_forward_clustered.cpp` puts it in the scene UBO once a frame.
+- `Weather3D` (Node3D), `WeatherPreset` (Resource: `rain_intensity`, `wetness`, `puddles`, `wind`, `lens_drops`,
+  `rain_brightness`), `VehicleSpray3D` (a `GPUParticles3D`). `Weather3D.transition_to(preset, seconds)`, `set_surface_state()`,
+  `get_wetness()` and friends, `transition_finished`. Global shader parameters `weather_wind`, `weather_rain`,
+  `weather_wetness`, for the game's own shaders.
+
+*The term.* Everything is in `weather_apply()` (before `fog_process`, outside the `MODE_RENDER_DEPTH` guard, because the
+normal-roughness pass needs it too). It is called after the decals and before the lighting, behind a uniform branch, in the
+colour pass and in the normal-roughness pass only (not shadows, not the SDF and VoxelGI material passes). The scene UBO
+grew by 64 bytes (`weather_*`); the authored mask is `set = 1, binding = 44`. Where `WEATHER_ENABLED` is not defined
+(Mobile and every web build: the define needs `SUPPORTS_TEXTURE_ARRAY_BINDINGS`, like the atmosphere's) none of it is compiled.
+A bake bit was not needed: no shader group was added.
+
+- Damp: `albedo^(1 + 1.1 d) * (1 - 0.18 d)` and roughness `* (1 - 0.65 w)`, `d = w * porosity * darkening`, porosity from
+  roughness and metallic.
+- Puddles: world-space fbm (3 octaves, 4 at High) at `puddle_size` metres, threshold `mix(0.82, 0.36, puddles)`, only where the
+  geometric normal is within about 20 degrees of up. Roughness 0.02, flat normal, metallic 0, specular 0.25 (F0 0.02), albedo
+  halved. The authored mask (High) replaces the noise inside its rectangle, with a little noise on its edge.
+- Ripples (High, and `rain` above 0): two grids of ring ripples, analytic gradient, so the normal is exact and costs no
+  extra tap.
+- Every octave and the ripples fade with the pixel's footprint (`fwidth` of the world position), so far puddles do not
+  shimmer. `GODOT_WEATHER_NO_FOOTPRINT_FADE=1` turns the fade off (a developer aid, and the control of the stability check).
+- Alpha blended surfaces get the term in proportion to `smoothstep(0.9, 1, alpha)`; unshaded materials and the water, the
+  sand, the lens and the rain (which say `no_wetness`) get none.
+
+*Rain.* One `MultiMeshInstance3D` of N quads (N = volume x 0.25, 0.6 or 1.2 per cubic metre, at most 250000) whose vertex
+shader places each one as `mod(seed * box + fall * t - cam, box)`: the drops live in a lattice of boxes tiling the world and
+the copy nearest the camera is drawn. Nothing is simulated, so nothing can fall behind. A streak is as long as the drop moves
+relative to the camera (`camera_velocity` from the node, `shutter` 1/60 s, at most `rain_max_streak`) and never thinner than
+a pixel (its alpha drops by the same ratio). It is lit through `light()`, with a forward scattering lobe, so the sun's
+colour, shadows, the clouds' shadow (the directional light's `shadow` already includes it) and headlights all act on it.
+
+*Lens.* A full-screen spatial shader (`POSITION` override, `render_priority` 127, `hint_screen_texture`) with two layers of
+growing, sitting, running drops and their trails, and a film of fine ones, in a frame that turns and stretches with the
+camera's speed.
+
+*Spray.* `VehicleSpray3D` configures itself, measures its own speed (or takes `set_vehicle_velocity()`), reads the water from
+the weather the engine is drawing and sets `amount_ratio`. It uses `interpolate_emission` and `fixed_fps` 120 (§2.78).
+
+*Fallback.* `is_weather_supported()` is false on Mobile, Compatibility and the web: the setters keep their values, surfaces
+stay dry, and `Weather3D` still draws rain and the lens (the module itself is absent from a web build).
+
+**Measured** (`viewport_get_measured_render_time_gpu`, 1920x1080, a dev build under Xvfb on the RTX 4080 SUPER shared with
+other workers, an 800 m stretch of road with buildings that fills the frame, no TAA). The frame time in this setup is
+bimodal (about 0.4 ms of GPU work, or 4 ms or more when the timestamps span a stall), so the p10 is the GPU work and the p50
+is not; the blocks below are 60 frames each, every configuration in turn in one process, three processes, best p10 of the
+three, the way §2.84 reports it.
+
+| configuration | p10, SSR off | p10, SSR on (96 steps) |
+| --- | --- | --- |
+| weather off | 0.409 ms | 0.565 ms |
+| Low: damp only | 0.414 ms (+0.005) | 0.620 ms (+0.055) |
+| Medium: puddles | 0.422 ms (+0.013) | 0.640 ms (+0.075) |
+| High: puddles, ripples | 0.432 ms (+0.023) | 0.660 ms (+0.095) |
+| rain only (41472 drops) | 0.460 ms (+0.051) | 0.615 ms (+0.050) |
+| High with rain and lens | 0.480 ms (+0.071) | 0.720 ms (+0.155) |
+
+The wetness term is nearly free by itself (5 to 23 microseconds for a screen of road). What it costs with SSR on is the
+reflection it makes possible: the surfaces are smooth enough to be reflected, so the SSR pass has pixels to trace (+0.055 ms
+at Low is that, not the term). Wet **off** against the build before this work, interleaved six times: 0.402 ms before,
+0.407 ms after (+0.005 ms, +1.2 percent: the term's registers and the uniform branch), 0.406 ms with a `Weather3D` present and
+dry.
+
+**Checks, each with the control that shows it can fail** (the test project is not in the repo; it was a generated road with
+buildings and lamps):
+
+1. *Wet off renders as before.* Pixel diff of a 1920x1080 still: the build before this work against this one with no
+   `Weather3D`, with a dry `Weather3D`, and a second dry run: 0 pixels differ of 2,073,600 each. Control: a damp surface
+   (wetness 0.5) differs in 1,487,450 pixels. A rerun of the old build against itself: 0 (the render is deterministic).
+2. *Rain stays on the camera volume at 250 m/s* (120 Hz fixed steps, rain alone on black, 91 frames, lit pixels counted in
+   3 x 4 screen regions): every region has at least 1436 lit pixels in every frame (0.53 of the average region), and the
+   whole frame changes by 1.1 percent a frame on average, 3.8 percent at most. Control: the same shader with the drops pinned
+   in one world box (so the camera leaves it) lights 996 pixels a region against 2701, and the sparsest region has 0. At rest
+   the sparsest region has 122 pixels, at 50 m/s 251. What the check cannot see: a drop popping at the box's face is a
+   sub-pixel streak 24 m away; removing the edge fade changes none of these numbers, so the fade is a precaution it does not
+   prove.
+3. *Puddle reflections are stable in motion.* The mask is a function of the world position, so a puddle cannot slide with the
+   camera; what could shimmer is the noise below a pixel, which the footprint fade removes. Mean absolute change between
+   frames of the far road (8 bit, 60 frames, High quality, puddles 0.25 m across so that their detail is smaller than a
+   pixel at 30 m and more, the camera creeping 5 cm/s, so the real change is almost none): 0.219 with the fade, 0.260 without
+   (`GODOT_WEATHER_NO_FOOTPRINT_FADE=1`, the control), 16 percent less; at 1.5 m/s 2.52 against 2.95. With the default 3 m
+   puddles the two are the same (1.788, 1.792): nothing there is below a pixel.
+
+**Files.** `modules/weather/` (`weather_3d.*`, `weather_preset.*`, `vehicle_spray_3d.*`, `weather_shaders.*` the three
+GDShader sources, `register_types.*`, `doc_classes/`), `servers/rendering/renderer_rd/environment/weather.{h,cpp}` (the
+device test and the define), the term in `shaders/forward_clustered/scene_forward_clustered.glsl` and `_inc.glsl`,
+`render_forward_clustered.{h,cpp}` (`_setup_weather_ubo()`, binding 44), `rendering_server.{h,cpp}` and
+`rendering_server_enums.h`, `shader_types.cpp` and both scene shader files (the `no_wetness` render mode), `no_wetness` in the
+water and sand shaders, `.github/CODEOWNERS`. The web build compiles: the changed server and renderer objects were built
+with Emscripten 6.0.12 for the no-threads dlink release template; the module is not part of it, and the WGSL precompile of
+the scene shader (its UBO is 64 bytes larger) was not run.
+
+**Limits, written down.**
+
+- The rain is a transparent pass draw: it ghosts under a temporal upscaler (TAA, FSR 2 and DLSS give it no motion vector).
+  Not tested with them. A rain pass after the upscaler is the usual fix.
+- No rain occlusion: it falls through roofs and bridges (§2.88 "Not built"), and drops do not splash where they land (the
+  ripples are in puddles only).
+- Puddles are on up-facing surfaces by slope alone: no height field, so water does not collect in dips; the authored mask
+  (`weather_set_puddle_mask`) is how a track says where.
+- Reflections are what the SSR or the ray traced reflections show. SSR is cut at the screen's edges (a hard edge of reflection
+  at the bottom of a puddle is visible in the stills). The ray traced reflections read the same normal-roughness buffer the
+  term writes, so they should show the puddles, but this was not confirmed: a run with `raytracing_reflections` at Medium
+  came out identical to the SSR one, so that effect was probably not active in the test scene (no ray traced scene was set
+  up for it).
+- The surface term is in Forward+ only. A multiview (XR) render gets it, but the ripples' derivative path was not looked at.
+- Wetting porosity is a guess from roughness and metallic; there is no per-material porosity map.
+- Spray was looked at, not measured: its cost is `amount` 400 particles a wheel.
+- GPU numbers come from a dev build on a shared GPU; read them as ratios.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -6746,6 +6936,14 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   frames; DLSS Super Resolution's history clamp hid it and RR, which keeps detail, showed it. `varying flat` fixed it.
   Before bisecting renderer settings, run the same capture natively without any upscaler and switch off the material
   terms (emission first) one at a time: a pop that survives with every engine effect off belongs to the content.
+123. **A helper function put next to `fog_process()` is not there in the depth passes** (2026-12-07, §2.88).
+  `scene_forward_clustered.glsl` has `fog_process()`, the atmosphere helpers and the cluster helpers inside one
+  `#ifndef MODE_RENDER_DEPTH` block, so a function added beside them does not exist in the normal-roughness variant
+  (`MODE_RENDER_DEPTH` + `MODE_RENDER_NORMAL_ROUGHNESS`) that the SSR and the ray traced reflections read. The error
+  that shows is "no matching overloaded function found" followed by "missing #endif" at the call, which looks like a
+  typing mistake, and every variant fails together. Put anything the normal-roughness pass calls above that block. To
+  see what glslang saw, copy the dump after "ERROR: code:" out of the log, strip the line-number column and run
+  `glslangValidator -V -S frag --target-env vulkan1.2` on it (`-E` shows the preprocessed text).
 
 ## 4. Archive: completed work
 

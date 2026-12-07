@@ -351,6 +351,8 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS = (1 << 4),
 	};
 
+	void _setup_weather_ubo();
+
 	struct SceneState {
 		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
 		struct UBO {
@@ -401,6 +403,24 @@ private:
 
 			float cloud_shadow_sun[3];
 			float cloud_shadow_top_y;
+
+			// The weather's wet surfaces (RenderingServer::weather_*).
+			uint32_t weather_enabled;
+			float weather_wetness;
+			float weather_puddles;
+			float weather_rain;
+
+			float weather_darkening;
+			float weather_puddle_size;
+			float weather_time;
+			uint32_t weather_quality;
+
+			uint32_t weather_dry_layers;
+			uint32_t weather_mask_enabled;
+			uint32_t weather_debug;
+			uint32_t weather_pad1;
+
+			float weather_mask_rect[4];
 		};
 
 		struct PushConstantUbershader {
@@ -480,6 +500,7 @@ private:
 		static_assert(std::is_trivially_constructible_v<InstanceData>);
 
 		UBO ubo;
+		RID weather_mask_rd; // The authored puddle mask of this frame, or none.
 
 		LocalVector<RID> uniform_buffers;
 		LocalVector<RID> implementation_uniform_buffers;

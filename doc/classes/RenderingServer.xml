@@ -2837,6 +2837,12 @@
 				Returns [code]true[/code] if the renderer in use can run the simulated ocean of a [WaterSurface3D]: the Forward+ renderer on a native desktop driver. Use it to hide the water quality option when the player cannot use it. When it is [code]false[/code] (Forward Mobile, Compatibility, the web), a [WaterSurface3D] draws a flat, simply shaded plane.
 			</description>
 		</method>
+		<method name="is_weather_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if wet surfaces can be drawn: the Forward+ renderer on a native desktop driver, with [member ProjectSettings.rendering/environment/weather/enabled] on. When it returns [code]false[/code] (Mobile, Compatibility, the web) the [code]weather_*[/code] setters store their values and every surface stays dry. Use it to hide the option in a graphics menu.
+			</description>
+		</method>
 		<method name="light_area_set_normalize_energy">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />
@@ -5799,6 +5805,81 @@
 				Sets the quality of every simulated ocean: the size and number of the wave cascades and the density of the surface mesh and of the reflection search (see [enum WaterQuality]). Changing it rebuilds the ocean, which takes a few frames in which the flat plane is shown, so set it from a menu and not every frame. The default comes from [member ProjectSettings.rendering/water/quality]. It does nothing where [method is_water_supported] is [code]false[/code].
 			</description>
 		</method>
+		<method name="weather_get_dry_layers" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the render layers whose instances stay dry. See [method weather_set_dry_layers].
+			</description>
+		</method>
+		<method name="weather_get_parameter" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="parameter" type="int" enum="RenderingServer.WeatherParameter" />
+			<description>
+				Returns a parameter of the weather. See [method weather_set_parameter].
+			</description>
+		</method>
+		<method name="weather_get_puddle_mask" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the texture set by [method weather_set_puddle_mask].
+			</description>
+		</method>
+		<method name="weather_get_puddle_mask_rect" qualifiers="const">
+			<return type="Rect2" />
+			<description>
+				Returns the rectangle set by [method weather_set_puddle_mask].
+			</description>
+		</method>
+		<method name="weather_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.WeatherQuality" />
+			<description>
+				Returns the quality of the wet surfaces.
+			</description>
+		</method>
+		<method name="weather_is_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if wet surfaces are turned on and allowed by [member ProjectSettings.rendering/environment/weather/enabled].
+			</description>
+		</method>
+		<method name="weather_set_dry_layers">
+			<return type="void" />
+			<param index="0" name="layers" type="int" />
+			<description>
+				Instances on any of the render layers in [param layers] (the bits of [member VisualInstance3D.layers]) are not made wet. A material can opt out by itself with [code]render_mode no_wetness;[/code].
+			</description>
+		</method>
+		<method name="weather_set_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns wet surfaces on or off for every viewport. Off costs nothing and changes no pixel: the scene shader's term is skipped by a uniform branch. It is also off while [constant WEATHER_PARAM_WETNESS] and [constant WEATHER_PARAM_PUDDLES] are both [code]0[/code]. [Weather3D] does this for you.
+			[b]Note:[/b] Only the Forward+ renderer on a native Vulkan driver draws wet surfaces; see [method is_weather_supported].
+			</description>
+		</method>
+		<method name="weather_set_parameter">
+			<return type="void" />
+			<param index="0" name="parameter" type="int" enum="RenderingServer.WeatherParameter" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets a number of the wet surfaces term. Every lit material is made wet by the scene shader after its own code runs, with no per-material edits: [constant WEATHER_PARAM_WETNESS] darkens and smooths it, and flat ground gets standing water with [constant WEATHER_PARAM_PUDDLES]. The surface the reflections see (screen-space or ray traced) is the wet one, so the puddles reflect.
+			</description>
+		</method>
+		<method name="weather_set_puddle_mask">
+			<return type="void" />
+			<param index="0" name="texture" type="RID" />
+			<param index="1" name="world_rect" type="Rect2" />
+			<description>
+				Sets an authored mask for the puddles: the red channel of [param texture], laid over the ground in [param world_rect] (X and Z, in meters), says where water collects. Only read at [constant WEATHER_QUALITY_HIGH]; outside the rectangle the puddles come from noise. Pass an empty [RID] to remove it.
+			</description>
+		</method>
+		<method name="weather_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.WeatherQuality" />
+			<description>
+				Sets what the wet surfaces spend. The starting value is [member ProjectSettings.rendering/environment/weather/quality].
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="render_loop_enabled" type="bool" setter="set_render_loop_enabled" getter="is_render_loop_enabled">
@@ -6547,6 +6628,33 @@
 		</constant>
 		<constant name="LOW_LATENCY_BACKEND_NVIDIA_REFLEX" value="2" enum="LowLatencyBackend">
 			NVIDIA Reflex, through [code]VK_NV_low_latency2[/code].
+		</constant>
+		<constant name="WEATHER_QUALITY_LOW" value="0" enum="WeatherQuality">
+			Damp surfaces only: darker and smoother. No noise is evaluated, so it is the cheapest.
+		</constant>
+		<constant name="WEATHER_QUALITY_MEDIUM" value="1" enum="WeatherQuality">
+			Adds puddles on flat ground, from three octaves of noise.
+		</constant>
+		<constant name="WEATHER_QUALITY_HIGH" value="2" enum="WeatherQuality">
+			Adds ripples in the puddles under rain, a fourth octave of noise and the authored mask of [method weather_set_puddle_mask].
+		</constant>
+		<constant name="WEATHER_PARAM_WETNESS" value="0" enum="WeatherParameter">
+			How wet every surface is, from [code]0[/code] to [code]1[/code].
+		</constant>
+		<constant name="WEATHER_PARAM_PUDDLES" value="1" enum="WeatherParameter">
+			How much of the flat ground holds standing water, from [code]0[/code] to [code]1[/code].
+		</constant>
+		<constant name="WEATHER_PARAM_RAIN" value="2" enum="WeatherParameter">
+			How many ripples the puddles show, from [code]0[/code] to [code]1[/code].
+		</constant>
+		<constant name="WEATHER_PARAM_DARKENING" value="3" enum="WeatherParameter">
+			How strongly wet surfaces darken, from [code]0[/code] to [code]2[/code]. [code]1[/code] by default.
+		</constant>
+		<constant name="WEATHER_PARAM_PUDDLE_SIZE" value="4" enum="WeatherParameter">
+			The size of the puddle pattern in meters, [code]3[/code] by default.
+		</constant>
+		<constant name="WEATHER_PARAM_MAX" value="5" enum="WeatherParameter">
+			Represents the size of the [enum WeatherParameter] enum.
 		</constant>
 		<constant name="WATER_QUALITY_LOW" value="0" enum="WaterQuality">
 			Two wave cascades of 128 by 128 texels, a coarse surface mesh and a short reflection search. The cheapest.

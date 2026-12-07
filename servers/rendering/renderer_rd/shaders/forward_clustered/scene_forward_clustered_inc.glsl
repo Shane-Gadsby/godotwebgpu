@@ -390,6 +390,24 @@ struct ImplementationData {
 
 	vec3 cloud_shadow_sun;
 	float cloud_shadow_top_y;
+
+	// The weather's wet surfaces (RenderingServer.weather_*, environment/weather.cpp).
+	bool weather_enabled;
+	float weather_wetness;
+	float weather_puddles;
+	float weather_rain;
+
+	float weather_darkening;
+	float weather_puddle_size;
+	float weather_time;
+	uint weather_quality;
+
+	uint weather_dry_layers;
+	bool weather_mask_enabled;
+	uint weather_debug; // 1: no pixel-footprint fade (GODOT_WEATHER_NO_FOOTPRINT_FADE), to show what the fade is for.
+	uint weather_pad1;
+
+	vec4 weather_mask_rect; // x, z of the mask's corner and its size in x and z, in the world's metres.
 };
 
 layout(set = 1, binding = 1, std140) uniform ImplementationDataBlock {
@@ -534,6 +552,10 @@ layout(set = 1, binding = 33) uniform texture3D volumetric_fog_texture;
 #ifdef ATMOSPHERE_ENABLED
 layout(set = 1, binding = 39) uniform texture3D atmosphere_aerial_texture;
 layout(set = 1, binding = 41) uniform texture2D cloud_shadow_texture;
+#endif
+
+#ifdef WEATHER_ENABLED
+layout(set = 1, binding = 44) uniform texture2D weather_mask_texture;
 #endif
 
 #ifdef USE_MULTIVIEW

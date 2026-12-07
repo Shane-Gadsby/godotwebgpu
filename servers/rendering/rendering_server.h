@@ -74,6 +74,15 @@ class RenderingServer : public Object {
 	RenderingLowLatency *low_latency = nullptr;
 	bool water_enabled = true;
 	RSE::WaterQuality water_quality = RSE::WATER_QUALITY_MEDIUM;
+	// The weather's surface term (webgpu_notes/TASKS.md section 2.88). Plain values written on the main thread and read
+	// by the renderer when it sets up a frame, like the water's.
+	bool weather_enabled = false;
+	bool weather_allowed = true; // `rendering/environment/weather/enabled`.
+	RSE::WeatherQuality weather_quality = RSE::WEATHER_QUALITY_MEDIUM;
+	float weather_parameters[RSE::WEATHER_PARAM_MAX] = { 0.0f, 0.0f, 0.0f, 1.0f, 3.0f };
+	RID weather_puddle_mask;
+	Rect2 weather_puddle_mask_rect;
+	uint32_t weather_dry_layers = 0;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -1219,6 +1228,23 @@ public:
 	void water_set_quality(RSE::WaterQuality p_quality);
 	RSE::WaterQuality water_get_quality() const;
 
+	// Weather: wet surfaces on every lit material (webgpu_notes/TASKS.md section 2.88). Not virtual, like the water's:
+	// the Forward+ renderer reads this state each frame. Weather3D (modules/weather) is the usual way to drive it.
+	// True when the active renderer is Forward+ on a native desktop driver. When it returns false (Mobile, Compatibility,
+	// the web) the setters still store their values and surfaces stay dry.
+	bool is_weather_supported() const;
+	void weather_set_enabled(bool p_enabled);
+	bool weather_is_enabled() const;
+	void weather_set_quality(RSE::WeatherQuality p_quality);
+	RSE::WeatherQuality weather_get_quality() const;
+	void weather_set_parameter(RSE::WeatherParameter p_parameter, float p_value);
+	float weather_get_parameter(RSE::WeatherParameter p_parameter) const;
+	void weather_set_puddle_mask(RID p_texture, const Rect2 &p_world_rect);
+	RID weather_get_puddle_mask() const;
+	Rect2 weather_get_puddle_mask_rect() const;
+	void weather_set_dry_layers(uint32_t p_layers);
+	uint32_t weather_get_dry_layers() const;
+
 	bool streaming_is_supported() const;
 	void streaming_set_quality(RSE::StreamingQuality p_quality);
 	RSE::StreamingQuality streaming_get_quality() const;
@@ -1328,6 +1354,8 @@ VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
 VARIANT_ENUM_CAST_EXT(RSE::LowLatencyMode, RenderingServer::LowLatencyMode);
 VARIANT_ENUM_CAST_EXT(RSE::LowLatencyBackend, RenderingServer::LowLatencyBackend);
 VARIANT_ENUM_CAST_EXT(RSE::WaterQuality, RenderingServer::WaterQuality);
+VARIANT_ENUM_CAST_EXT(RSE::WeatherQuality, RenderingServer::WeatherQuality);
+VARIANT_ENUM_CAST_EXT(RSE::WeatherParameter, RenderingServer::WeatherParameter);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
