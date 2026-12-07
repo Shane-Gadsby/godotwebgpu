@@ -12,6 +12,9 @@ extends Node3D
 #   --arms a,b                   only these arms, in this order
 #   --scene offscreen            gishadow case: its arms in the offscreen case's scene
 #   --rounds N --block N         bench: rounds of every arm, frames per arm per round (the first quarter is skipped)
+#   --gi-arms SPEC               gi case: its arms, "name@quality@tune@skip|..." (tune: GODOT_RT_TUNE_GI's value, skip:
+#                                GODOT_RT_SKIP's; quality off turns GI and SSIL off: the picture without indirect light)
+#   --frames N                   gi case, shots: frames of the camera path after the still (default 48)
 # The 3D renders at 1920 x 1080 in a quarter-size window (project.godot), so Xvfb's copy does not idle the GPU (trap 126).
 
 var case_name := "particles"
@@ -32,6 +35,8 @@ var particles: GPUParticles3D
 var arms: PackedStringArray = []
 var metric_rect := Rect2()
 var floor_node: MeshInstance3D
+var gi_arms := {} # gi case: arm name -> [quality, GODOT_RT_TUNE_GI value].
+var motion_frames := 48
 
 
 func _ready() -> void:
@@ -72,6 +77,15 @@ func _ready() -> void:
 			"--block":
 				block = int(args[i + 1])
 				i += 1
+			"--gi-arms":
+				for spec in args[i + 1].split("|"):
+					var parts := spec.split("@")
+					gi_arms[parts[0]] = [parts[1], parts[2] if parts.size() > 2 else "", parts[3] if parts.size() > 3 else ""]
+					arms.append(parts[0])
+				i += 1
+			"--frames":
+				motion_frames = int(args[i + 1])
+				i += 1
 		i += 1
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	print("RT supported: ", get_viewport().is_raytracing_supported(), " adapter: ", RenderingServer.get_video_adapter_name())
@@ -81,6 +95,13 @@ func _ready() -> void:
 		return
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	_environment()
+	if case_name == "gi":
+		_gi_scene()
+		if mode == "bench":
+			_bench()
+		else:
+			_gi_shots()
+		return
 	if case_name == "particles":
 		_particles_scene()
 		arms = ["off", "on"] if mode == "bench" else ["raster", "off", "on"]
@@ -322,6 +343,87 @@ func _gishadow_scene() -> void:
 	metric_rect = Rect2(Vector2(0, 0), Vector2(1920, 1080))
 
 
+func _gi_scene() -> void:
+	# A room open to the sky at the front, lit by a low sun through the opening, so most of what the camera sees is lit by
+	# light bounced off the floor and the coloured walls. Thin pillars and a box in front of the back wall give depth and
+	# normal edges, where an upsample that ignores them bleeds one surface's light onto another.
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40, 40)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.85, 0.8, 0.7), 1.0)
+	add_child(floor_mesh)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 2.0
+	sun.rotation_degrees = Vector3(-35, 20, 0)
+	add_child(sun)
+	_box(Vector3(0, 2.0, -6.0), Vector3(10, 4, 0.3), _mat(Color(0.85, 0.85, 0.85), 1.0))
+	_box(Vector3(-4.9, 2.0, -2.0), Vector3(0.3, 4, 8), _mat(Color(0.8, 0.15, 0.1), 1.0))
+	_box(Vector3(4.9, 2.0, -2.0), Vector3(0.3, 4, 8), _mat(Color(0.15, 0.7, 0.2), 1.0))
+	_box(Vector3(0, 4.15, -3.5), Vector3(10, 0.3, 5), _mat(Color(0.8, 0.8, 0.8), 1.0))
+	for p in [Vector3(-2.2, 1.5, -3.0), Vector3(-0.6, 1.5, -4.2), Vector3(1.2, 1.5, -2.4), Vector3(2.8, 1.5, -4.6)]:
+		_box(p, Vector3(0.25, 3.0, 0.25), _mat(Color(0.9, 0.9, 0.9), 1.0))
+	_box(Vector3(2.4, 0.6, -0.8), Vector3(1.2, 1.2, 1.2), _mat(Color(0.2, 0.3, 0.85), 1.0))
+	_box(Vector3(-2.6, 0.4, 0.2), Vector3(0.8, 0.8, 0.8), _mat(Color(0.9, 0.75, 0.2), 1.0))
+	_gi_camera(0)
+
+
+# The gi case's camera at frame p_t of its path: a sideways sway, forward and back, and a yaw, so every arm sees the same
+# picture at the same frame and the motion uncovers surfaces behind the pillars every few frames.
+func _gi_camera(p_t: int) -> void:
+	var t := float(p_t)
+	camera.position = Vector3(sin(t * 0.05) * 1.5, 1.6, 3.0 + cos(t * 0.035) * 0.8)
+	camera.rotation_degrees = Vector3(-8.0, sin(t * 0.04) * 20.0, 0.0)
+
+
+func _apply_gi_arm(arm: String) -> void:
+	var vp := get_viewport()
+	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
+		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
+	var q: String = gi_arms[arm][0]
+	world_env.environment.ssil_enabled = q != "off"
+	OS.set_environment("GODOT_RT_TUNE_GI", gi_arms[arm][1])
+	OS.set_environment("GODOT_RT_SKIP", gi_arms[arm][2])
+	if q != "off":
+		vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, {"low": Viewport.RAYTRACING_QUALITY_LOW, "medium": Viewport.RAYTRACING_QUALITY_MEDIUM, "high": Viewport.RAYTRACING_QUALITY_HIGH, "ultra": Viewport.RAYTRACING_QUALITY_ULTRA}[q])
+
+
+func _save_raw(img: Image, path: String) -> void:
+	img.convert(Image.FORMAT_RGB8)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(img.get_data())
+	f.close()
+
+
+# Each arm from no history: the still picture at the path's start after 120 frames, then the camera path frame by frame.
+# Frames go out raw (RGB8, the viewport's size) for gi_metrics.py; the still also as a PNG.
+func _gi_shots() -> void:
+	var frames_dir := out_dir.path_join("gi_frames")
+	DirAccess.make_dir_recursive_absolute(frames_dir)
+	var size := get_viewport().get_texture().get_size()
+	print("GI_SIZE %d %d" % [size.x, size.y])
+	for arm in arms:
+		# A frame or two with GI off throws the last arm's history away.
+		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, Viewport.RAYTRACING_QUALITY_OFF)
+		_gi_camera(0)
+		for f in 3:
+			await RenderingServer.frame_post_draw
+		_apply_gi_arm(arm)
+		for f in 120:
+			await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(out_dir.path_join("gi_%s.png" % arm))
+		_save_raw(img, frames_dir.path_join("%s_still.raw" % arm))
+		for t in motion_frames:
+			_gi_camera(t + 1)
+			await RenderingServer.frame_post_draw
+			_save_raw(get_viewport().get_texture().get_image(), frames_dir.path_join("%s_%03d.raw" % [arm, t]))
+		print("GI_ARM %s" % arm)
+	print("RT_DONE")
+	get_tree().quit()
+
+
 func _offscreen_floor() -> void:
 	var floor_mesh := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
@@ -340,6 +442,9 @@ func _screen_rect(points: Array) -> Rect2:
 
 
 func _apply_arm(arm: String) -> void:
+	if case_name == "gi":
+		_apply_gi_arm(arm)
+		return
 	var vp := get_viewport()
 	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
 		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
@@ -410,14 +515,17 @@ func _shots() -> void:
 
 
 # GPU milliseconds of the frame's ray traced passes, from the renderer's own timestamps (each "Ray Traced ..." mark to the
-# next mark), or -1 when the frame has none.
-func _rt_pass_ms(rd: RenderingDevice) -> float:
+# next mark), or -1 when the frame has none. r_parts gets each mark's own time by its name.
+func _rt_pass_ms(rd: RenderingDevice, r_parts := {}) -> float:
 	var n := rd.get_captured_timestamps_count()
 	var total := 0.0
 	var found := false
 	for k in range(0, n - 1):
-		if rd.get_captured_timestamp_name(k).begins_with("Ray Traced"):
-			total += (rd.get_captured_timestamp_gpu_time(k + 1) - rd.get_captured_timestamp_gpu_time(k)) / 1000000.0
+		var name := rd.get_captured_timestamp_name(k)
+		if name.begins_with("Ray Traced"):
+			var ms := (rd.get_captured_timestamp_gpu_time(k + 1) - rd.get_captured_timestamp_gpu_time(k)) / 1000000.0
+			total += ms
+			r_parts[name] = r_parts.get(name, 0.0) + ms
 			found = true
 	return total if found else -1.0
 
@@ -432,15 +540,22 @@ func _bench() -> void:
 			var n := 0
 			var pass_sum := 0.0
 			var pass_n := 0
+			var parts := {}
 			for f in block:
 				await RenderingServer.frame_post_draw
 				if f >= block / 4:
 					sum += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 					n += 1
-					var pass_ms := _rt_pass_ms(rd)
+					var frame_parts := {}
+					var pass_ms := _rt_pass_ms(rd, frame_parts)
 					if pass_ms >= 0.0:
 						pass_sum += pass_ms
 						pass_n += 1
-			print("BENCH %s count=%d round=%d arm=%s gpu_ms=%.4f rt_pass_ms=%.4f" % [case_name, count, round, arm, sum / n, pass_sum / max(pass_n, 1)])
+						for k in frame_parts:
+							parts[k] = parts.get(k, 0.0) + frame_parts[k]
+			var part_text := ""
+			for k in parts:
+				part_text += " %s=%.4f" % [String(k).replace("Ray Traced ", "").replace(" ", "_"), parts[k] / max(pass_n, 1)]
+			print("BENCH %s count=%d round=%d arm=%s gpu_ms=%.4f rt_pass_ms=%.4f%s" % [case_name, count, round, arm, sum / n, pass_sum / max(pass_n, 1), part_text])
 	print("RT_DONE")
 	get_tree().quit()

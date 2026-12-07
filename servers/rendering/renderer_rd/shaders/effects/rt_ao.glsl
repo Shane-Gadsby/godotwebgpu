@@ -36,12 +36,8 @@ layout(push_constant, std430) uniform Params {
 params;
 
 void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
-		return;
-	}
-
-	if (!rt_pixel_traced(pixel, params.frame, params.interleave)) {
+	ivec2 pixel;
+	if (!rt_trace_pixel(gl_GlobalInvocationID.xy, params.frame, params.interleave, pixel) || any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
 		return;
 	}
 

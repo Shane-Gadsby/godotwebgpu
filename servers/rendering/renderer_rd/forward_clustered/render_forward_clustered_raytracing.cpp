@@ -1014,6 +1014,33 @@ static uint32_t _raytracing_hit_shadows(RSE::ViewportRaytracingQuality p_quality
 	return shadows;
 }
 
+// A measuring and debugging aid, read every frame so a test can switch arms from one frame to the next: overrides of a
+// feature's quality table from the environment variable p_env (GODOT_RT_TUNE_GI, GODOT_RT_TUNE_REFLECTIONS), comma
+// separated key=value pairs: samples, interleave (1, 2 or 4), history (frames), atrous (iterations) and half (the spatial
+// filter at half size: 0 off, 1 on, 2 with the edge-blind upsample that is the tests' control: DenoiseSettings::
+// HalfResFilter).
+static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r_interleave, RendererRD::RaytracingEffects::DenoiseSettings &r_denoise) {
+	const String tune = OS::get_singleton()->get_environment(p_env);
+	if (tune.is_empty()) {
+		return;
+	}
+	for (const String &pair : tune.split(",", false)) {
+		const String key = pair.get_slicec('=', 0);
+		const String value = pair.get_slicec('=', 1);
+		if (key == "samples") {
+			r_samples = MAX(value.to_int(), 1);
+		} else if (key == "interleave") {
+			r_interleave = CLAMP(value.to_int(), 1, 4);
+		} else if (key == "history") {
+			r_denoise.max_history = MAX(value.to_float(), 1.0f);
+		} else if (key == "atrous") {
+			r_denoise.atrous_iterations = CLAMP(value.to_int(), 0, 6);
+		} else if (key == "half") {
+			r_denoise.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HalfResFilter(CLAMP(value.to_int(), 0, 2));
+		}
+	}
+}
+
 void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 
@@ -1053,6 +1080,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	denoise_settings.normal_power = 64.0;
 	denoise_settings.young_history = 2.0;
 	denoise_settings.firefly = 2.0;
+	_raytracing_tune("GODOT_RT_TUNE_REFLECTIONS", settings.samples, settings.interleave, denoise_settings);
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
@@ -1076,6 +1104,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	RID depth = rb->get_depth_texture(0);
 	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality));
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
+	RENDER_TIMESTAMP("Ray Traced Reflections Denoise");
 	const RID final_texture = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections());
 	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, final_texture, false);
 	if (rt.ray_reconstruction) {
@@ -1129,9 +1158,17 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 		} break;
 	}
 	settings.closest_hit = quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH;
+	// The spatial filter cost more than the rays at every quality (0.85 ms of 1.55 at High, 1080p), and bounce light is
+	// smooth enough to filter at half size: webgpu_tests/raytracing's gi check puts the difference at Low to High within
+	// the noise between two runs of the full size filter, still and in motion, edges included, for a third of the cost.
+	// Ultra keeps the full size filter: there the difference, small as it is, is above that noise.
+	if (quality <= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH) {
+		denoise_settings.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HALF_RES_BILATERAL;
+	}
 	denoise_settings.signal_sigma = 0.5;
 	denoise_settings.normal_power = 16.0;
 	denoise_settings.firefly = 2.0;
+	_raytracing_tune("GODOT_RT_TUNE_GI", settings.samples, settings.interleave, denoise_settings);
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
@@ -1147,6 +1184,7 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	RID depth = rb->get_depth_texture(0);
 	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality));
 	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
+	RENDER_TIMESTAMP("Ray Traced GI Denoise");
 	if (rt.ray_reconstruction) {
 		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false, Rect2i(), denoise_settings.firefly);
 	} else {

@@ -3726,6 +3726,50 @@ ultra the nearest.
   Debugging aids, read every frame: `GODOT_RT_SKIP=alpharays` (reflections and GI pass through alpha surfaces),
   `GODOT_RT_SKIP=positional` (no omni or spot light on hits), `GODOT_RT_HIT_SHADOWS=full|shared|none[,positional=0|1]`.
 
+- **The GI pass's cost: a half size spatial filter, and compact interleaved traces (follow-up 5, board task 132).** With the
+  renderer's pass timestamps split where the trace ends (new marks `Ray Traced GI Denoise` and `Ray Traced Reflections
+  Denoise`), 1920 x 1080 shown in a quarter-size window (trap 126), arms interleaved and compared within same-clock rounds
+  (trap 128), the GI pass at High was 1.55 ms: the trace 0.60, the temporal pass 0.11 and the a trous filter 0.85 (four
+  iterations of about 0.2 ms each, whatever the step size). At Low and Medium the trace is 0.06 to 0.10 ms and the filter
+  (three iterations) 0.62. So the filter, not the rays, was most of the cost at every quality, and that is what changed:
+  - **Half size filter** (`DenoiseSettings::half_res_filter`, `rt_denoise.glsl` `MODE_DOWNSAMPLE` and `MODE_UPSAMPLE`). The
+    temporal pass stays at full size; its output goes down to half size, each texel the top left pixel of its 2x2 block plus
+    whichever of the other three lie on the same surface (depth and normal weights); the a trous iterations run there, one
+    fewer than at full size; and a joint bilateral upsample brings it back (the 3 x 3 half size texels around a pixel, a tent
+    times depth times normal weight; where none is on the pixel's surface, a pole thinner than two pixels, the pixel keeps
+    its own temporal value). No new textures: the half size images use the top left quarter of the scratch textures and the
+    history depth the temporal pass has just read. On at Low, Medium and High; Ultra keeps the full size filter.
+  - **Compact interleaved traces** (`RT_INTERLEAVE_COMPACT`, `RaytracingEffects::trace_dispatch_size()`): at an interleave of
+    2 or 4 the trace passes (GI, reflections, ambient occlusion) dispatched a thread per pixel and three in four (or one in
+    two) returned at once, leaving most lanes of every warp idle. Now the dispatch covers only the traced pixels, each
+    thread mapped onto the pixel `rt_pixel_traced()` picks, so the same pixels are traced. `GODOT_RT_SKIP=compact` is the old
+    dispatch.
+  - GI pass, before and after (ms, median of like-clock rounds): Low 0.83 to 0.39 (trace 0.12 to 0.06, filter 0.62 to 0.23),
+    Medium 0.86 to 0.47, High 1.54 to 0.99 (filter 0.85 to 0.30), Ultra 2.37 unchanged (it would be 1.64).
+  - Quality, `webgpu_tests/raytracing`'s new `gi` case (a room lit mostly by bounce light, thin pillars in front of a wall,
+    a still after 120 frames and 48 frames of a camera path that is a function of the frame index; mean absolute error per
+    channel against the full size filter, the indirect light itself being 0.118): High's half size filter 0.00081 still,
+    0.00054 in motion, 0.00050 flicker (the change of the error from frame to frame), 0.00105 near edges, against the noise
+    between two full size runs of 0.00096, 0.00065, 0.00051 and 0.00103. An upsample blind to edges, the control, is 0.00356
+    near edges (3.4 times) and 0.00073 flicker, so the metric does catch a bad upsample. Medium and Low are as close (Medium
+    0.00132 against 0.00131 still). Ultra's half size filter is 0.00025, 0.00029 and 0.00038 against a noise of 0.00015,
+    0.00019 and 0.00028: tiny, but above the noise, so Ultra keeps the full size filter. The compact dispatch is within the
+    noise for GI, ambient occlusion and reflections at Low and Medium. `run.sh` checks the half size filter against the
+    noise, the control against the filter, and both costs (the half size filter's GI pass under 85% of the full size one's,
+    0.64 measured; Low's compact trace cheaper than the full dispatch, 0.86).
+  - Tried and left out: High at an interleave of 2 or at 2 samples halves the trace (0.60 to 0.31 ms) but its error in
+    motion (0.0010 and 0.0012) is well over the noise (0.00065), so High keeps 4 samples in every pixel. Rays cut at half the
+    GI distance cost the same here (they end within it anyway) for five times the error. Filling a pixel the interleave
+    skipped from its traced neighbours (depth and normal aware) instead of the noisy image's last value there changed none
+    of the metrics and cost 0.02 to 0.03 ms. Three full size a trous iterations at High instead of four are worse than the
+    half size filter on every metric and cost more.
+  - Ambient occlusion is all filter too (Low 0.51 ms, Medium 0.71, at 1080p; compaction gained nothing measurable there,
+    its rays being short): a half size filter for it, with an R8 upsample and care for contact detail, is the next cut.
+    Reflections need their filter's sharpness and were not split in a reflective scene yet.
+  Measuring aids, read every frame: `GODOT_RT_TUNE_GI` and `GODOT_RT_TUNE_REFLECTIONS` (`samples=`, `interleave=`,
+  `history=`, `atrous=`, `half=0|1|2`, comma separated) override the quality tables; `gi_metrics.py` computes the numbers
+  above from the raw frames the `gi` case writes (`--gi-arms "name@quality@tune@skip|..."`).
+
 **Known limits, in the order they should be closed:**
 1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non
    billboard surfaces, without trails. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
