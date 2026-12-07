@@ -6210,6 +6210,86 @@ the world. GPU driven culling (2.76) and virtualized geometry (2.72) already tak
 needed once the clipmap exists). Moving casters beyond 600 m. A clipmap for omni and spot lights (their maps are small; the cost is the
 cube). Forward Mobile, the web, XR.
 
+### 2.90 HDR display output on Linux: the Custom tonemapper reaches the display's peak `DONE 2026-12-07 (curve and post paths; no HDR display to look at it on)` *(AAA list item 14, board task 122, tag `aaa`)*
+
+Native Linux, Vulkan, Forward+ and Forward Mobile. Nothing here is Linux specific in the shaders; Linux is just where there was no way to look at it.
+
+**What was already there (checked in the 4.8 tree, 2026-12-06).** HDR output is upstream's: `DisplayServerWayland` answers `FEATURE_HDR_OUTPUT`,
+`RenderingContextDriverVulkan` has the `surface_set_hdr_output_*` calls (reference and maximum luminance), the viewport asks the window for
+`window_get_output_max_linear_value()` and passes it down as `output_max_value`, and `tonemap.glsl` hands that to Reinhard, AgX and ACES. The
+frame is an RGBA16F target and the final blit clamps to `output_max_value`, nothing lower. Debanding is already off for an HDR target.
+
+**The gap.** The fork's Custom tonemapper (`tonemap_custom_inc.glsl`, the Unreal Film curve the racing game uses) clamped its result to 1.0 and
+never read `output_max_value`, so on an HDR display it was SDR bright. After it, the display LUT (`camera_lut_inc.glsl`) and the colour
+correction LUT also clamped their input to 1.0, which would have capped HDR output the moment either was on.
+
+**What changed.**
+- `tonemap_custom_curve()` takes the peak. At 1.0 (SDR, or HDR on a display with no headroom) it does nothing and the result is the old
+  curve to the bit. Above 1.0, the curve is unchanged up to an output of 0.5 (`TONEMAP_CUSTOM_HDR_KNEE`), and the rest of the SDR range, 0.5 to
+  1.0, is stretched to 0.5 to the peak with a cubic Hermite S curve: the SDR slope at the knee (smooth there), the steepest end slope a
+  monotonic cubic allows (3) at the top, which keeps the upper half of the SDR range near SDR brightness and spends the headroom where the
+  SDR curve is nearly white. The scene value that is white today is the peak on an HDR display, so the glow's `white`
+  (`tonemap_custom_compute_curve().white`) needed no change.
+- I first tried continuing the shoulder's own tanh with a larger scale. It cannot work: the curve is linear in log brightness at 0.265
+  per stop, so reaching 4.0 from 0.26 takes about 15 stops. The shoulder has to be steeper than the SDR one to reach the peak at a sane
+  scene value, which is what the stretch does. A hyperbola was the second try: it clipped at the peak with about 49 times the SDR slope,
+  a hard corner in the plot. An S curve with the SDR slope at both ends fixed that but put scene value 1.0 at 1.98 (twice the reference
+  white), so the end slope is the monotonic maximum instead, which puts it at 0.82. The plot of the final curve is in the board's hand-off.
+- The display LUT keeps what is above 1.0 on top of the graded SDR part when the output is HDR. The colour correction LUT (its domain is the
+  encoded 0 to 1) does the same: the part of the sRGB-encoded colour above 1.0 is converted to linear and added after the lookup
+  (`hdr_encoded_excess_linear()`). Both are gated on `output_max_value > 1.0`, so SDR output clamps as it always has. Forward and Mobile both.
+- The camera log LUT (`apply_camera_tonemapping`) is left alone: a log to display LUT is the tone curve and is SDR by design.
+- The Compatibility renderer has no HDR output and its copy of the curve is unchanged.
+- Audited and left as they are: the final blit (clamps to the peak, right), glow Screen (clamps glow to `white`, an SDR range by design),
+  Soft light glow (runs after the tonemapper, unit clamp, documented upstream), `copy_to_fb`'s sRGB clamp (SDR targets only), debanding
+  (already off), FXAA and the camera effects (before the tonemapper, scene referred).
+- A test hook: `GODOT_FORCE_OUTPUT_MAX_VALUE=<n>` (`DEBUG_ENABLED` builds only, `renderer_viewport.cpp`) makes every viewport with HDR 2D on tonemap as
+  if the display's peak were n times SDR white. X11 has no HDR, so without it nothing here can be run on this machine.
+
+**Tested** (`webgpu_tests/hdr_output/run.sh`, native Vulkan on the RTX 4080 SUPER, a 64 by 64 HDR viewport of a flat background
+read back as RGBA16F, Forward+ and Mobile each at a peak of 1 and of 4; scene linear value x, output y):
+
+| x | SDR (peak 1) | peak 4 |
+|---|---|---|
+| 0.18 | 0.1798 | 0.1798 |
+| 0.5 | 0.5181 | 0.5161 |
+| 1 | 0.7231 | 0.8247 |
+| 2 | 0.8613 | 1.7783 |
+| 4 | 0.9438 | 2.9141 |
+| 8 | 0.9897 | 3.7813 |
+| 16 and up | 1.0000 | 4.0000 |
+
+- Every sample is compared with a model of the curve written in GDScript (tolerance 0.004 + 0.4 percent): all pass, on both renderers.
+  Also checked: the curve never goes above the peak, reaches it (0.97 or more), never falls as x grows, and is the SDR curve below the knee.
+- *SDR unchanged:* the 16 samples of the peak 1 run, with the old shaders and with the new, are byte for byte the same file on Forward+ and on
+  Mobile (`cmp`).
+- *Colour correction LUT* (an identity ramp, Linear tonemapper): at a peak of 4 an input of 2.0 and of 3.5 come out as 2.0 and 3.5; at a
+  peak of 1 they come out as 1.0, as before.
+- *The test can fail:* against an editor built with the old shaders (same hook) the peak 1 runs pass and both peak 4 runs fail 10 checks each:
+  the curve tops out at 1.0000 for x of 16 and over (the model says 4.0), `reaches the peak` fails, and the LUT case gives 1.0 for 2.0 and 3.5.
+- Converter smoke (`WGSL_VALIDATE_ADAPTER=any`, both tonemap shaders are in the precompile list): 323 compiled, 0 failures, interface 323 of 323
+  identical, text scan 646 of 646, Chrome validated all 323, 0 invalid. So the web build, which has no HDR output, is unaffected.
+  `bake_key` was not run: no file in `servers/rendering/shader_toolchain.py`'s list changed.
+- Native editor, `dev_mode=yes` (werror), builds clean.
+
+**How to try it on Wayland** (needs an HDR display and a compositor with the colour management protocol; I had neither). Start the editor
+or the game with the Wayland display server and the Vulkan driver: `--display-driver wayland --rendering-driver vulkan`, or in the project
+`display/display_server/driver.linuxbsd="wayland"` and `rendering/rendering_device/driver.linuxbsd="vulkan"`. Then turn on
+`display/window/hdr/request_hdr_output` (or `Window.hdr_output_requested = true`), and any `SubViewport` needs `use_hdr_2d` as well.
+Set the Environment's `tonemap_mode` to Custom. `DisplayServer.window_is_hdr_output_enabled()` says whether it took;
+`window_get_output_max_linear_value()` is the peak in multiples of the reference white (a 1000 nit panel with a 203 nit reference is about
+4.9). `window_set_hdr_output_reference_luminance()` and `..._max_luminance()` override what the system reports.
+
+**Not verified, and why.**
+- Nothing was looked at on a real HDR display: this machine runs X11, which has no HDR protocol, and there was no Wayland session. The numbers
+  above are the frame's float values before the final blit; whether the Wayland swapchain presents them as intended is upstream's code
+  and was not exercised.
+- The display LUT's HDR branch (`apply_camera_display_lut`) compiles and shares the colour correction's logic but has no test of its own.
+- The knee at 0.5 and the shape of the stretch are my choice, judged from the numbers, not from looking at a picture on HDR. They are one constant.
+- The glow Screen mode's `white` is the SDR white (the same scene value as the peak), so glow blends as it does in SDR; nobody has looked at
+  glow on an HDR display with this curve.
+- The Windows HDR path shares the shaders and was not touched.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure

@@ -846,6 +846,17 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			}
 		}
 #endif
+#ifdef DEBUG_ENABLED
+		// A test hook: GODOT_FORCE_OUTPUT_MAX_VALUE=<n> makes viewports with HDR 2D on tonemap as if the display's peak
+		// were n times SDR white, on a machine with no HDR display (X11 has none). webgpu_tests/hdr_output/ uses it.
+		static const float forced_output_max_value = []() {
+			const String forced = OS::get_singleton()->get_environment("GODOT_FORCE_OUTPUT_MAX_VALUE");
+			return forced.is_empty() ? 0.0f : MAX(1.0f, (float)forced.to_float());
+		}();
+		if (forced_output_max_value > 0.0f) {
+			p_viewport->window_output_max_value = forced_output_max_value;
+		}
+#endif
 	}
 
 	bool can_draw_3d = RSG::scene->is_camera(p_viewport->camera) && !p_viewport->disable_3d;

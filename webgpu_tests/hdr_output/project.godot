@@ -1,0 +1,22 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="HDR output tonemap"
+config/description="The Custom tonemapper and the post paths after it with the display's peak forced above SDR white; see run.sh."
+run/main_scene="res://hdr_output.tscn"
+config/features=PackedStringArray("4.8")
+
+[display]
+
+window/size/viewport_width=64
+window/size/viewport_height=64
+window/stretch/mode="disabled"
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=0
+anti_aliasing/quality/screen_space_aa=0
+anti_aliasing/quality/use_taa=false
