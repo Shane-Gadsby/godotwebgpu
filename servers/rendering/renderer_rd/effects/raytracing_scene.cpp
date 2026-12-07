@@ -305,7 +305,9 @@ static bool _skip_stage(const char *p_stage) {
 }
 
 // One instance of the top level structure for a surface of the scene (everything but a MultiMesh's per-instance transforms).
-// Its custom index is its surface's entry in the hit table (p_id), or for an alpha tested one its alpha test entry.
+// Its custom index is its surface's entry in the hit table (p_id), or for an alpha tested one its alpha test entry; its shader
+// binding table offset is always the hit table entry (ray queries never read it otherwise), which is how a reflection ray
+// that hits an alpha tested surface finds that surface's colour.
 static RD::AccelerationStructureInstance _make_instance(const RaytracingScene::Surface &p_surface, RID p_blas, uint32_t p_id) {
 	RD::AccelerationStructureInstance instance;
 	instance.transform = p_surface.transform;
@@ -315,6 +317,7 @@ static RD::AccelerationStructureInstance _make_instance(const RaytracingScene::S
 	const bool alpha_tested = p_surface.alpha_entry != RaytracingAlpha::NO_ENTRY;
 	instance.id = (alpha_tested ? p_surface.alpha_entry : p_id) & 0xFFFFFF;
 	instance.mask = p_surface.mask;
+	instance.hit_sbt_range = RD::HitShaderBindingTableRange(p_id & 0xFFFFFF);
 	instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | (alpha_tested ? RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT : RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT);
 	instance.blas = p_blas;
 	return instance;
@@ -468,6 +471,7 @@ RID RaytracingScene::_update_with_multimeshes(ScenarioTLAS &p_scenario, const Lo
 			const bool alpha_tested = surface.alpha_entry != RaytracingAlpha::NO_ENTRY;
 			push.custom_mask = ((alpha_tested ? surface.alpha_entry : entry.surface) & 0xFFFFFFu) | (uint32_t(surface.mask) << 24);
 			push.flags = uint32_t(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | (alpha_tested ? RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT : RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT)) << 24;
+			push.flags |= entry.surface & 0xFFFFFFu; // The shader binding table offset: the hit table entry, as in _make_instance().
 
 			RD::Uniform u_multimesh(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, surface.multimesh_buffer);
 			rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_multimesh, u_instances), 0);

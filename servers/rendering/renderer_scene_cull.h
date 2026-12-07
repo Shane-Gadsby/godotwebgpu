@@ -1209,6 +1209,7 @@ public:
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
 	LocalVector<RendererSceneRender::RaytracingInstance> raytracing_instances_scratch;
+	LocalVector<RID> raytracing_lights_scratch;
 	void _gather_raytracing_instances(Scenario *p_scenario);
 	virtual bool is_pipeline_precompile_supported() const override { return scene_render != nullptr && scene_render->is_pipeline_precompile_supported(); }
 	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override {

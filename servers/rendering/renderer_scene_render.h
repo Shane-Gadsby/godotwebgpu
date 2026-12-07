@@ -458,8 +458,9 @@ public:
 	virtual bool raytracing_is_supported() const { return false; }
 	// Asked by the scene cull before it gathers the scenario's geometry: does p_viewport use any ray tracing feature this frame?
 	virtual bool raytracing_wants_scene(RID p_viewport) { return false; }
-	// Hands over the scenario's meshes for the render_scene() call that follows. Consumed by that one call.
-	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) {}
+	// Hands over the scenario's meshes, and its visible omni and spot light instances wherever they are (off screen hits are
+	// lit by them), for the render_scene() call that follows. Consumed by that one call.
+	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count, const RID *p_lights, uint32_t p_light_count) {}
 
 	/* SHADOW CLIPMAPS (Forward+ on Vulkan only, see ShadowClipmap) */
 
