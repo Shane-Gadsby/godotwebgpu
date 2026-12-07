@@ -10,14 +10,20 @@ import { fileURLToPath } from 'url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 
-export async function openPage(chromePath) {
+/**
+ * @param {string=} chromePath System Chrome, found by default (ignored for Firefox).
+ * @param {string=} browserName 'chrome' (the default) or 'firefox': Playwright's own build, headless (offline audio needs no display).
+ */
+export async function openPage(chromePath, browserName = 'chrome') {
 	chromePath ??= ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome'].find((p) => existsSync(p));
-	const { chromium } = await import('playwright');
-	const browser = await chromium.launch({
-		headless: true,
-		...(chromePath ? { executablePath: chromePath } : {}),
-		args: ['--autoplay-policy=no-user-gesture-required'],
-	});
+	const { chromium, firefox } = await import('playwright');
+	const browser = browserName === 'firefox'
+		? await firefox.launch({ headless: true, firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 } })
+		: await chromium.launch({
+			headless: true,
+			...(chromePath ? { executablePath: chromePath } : {}),
+			args: ['--autoplay-policy=no-user-gesture-required'],
+		});
 	const page = await browser.newPage();
 	page.on('pageerror', (e) => console.error('page error:', e.message));
 	// AudioWorklet only exists in a secure context, which about:blank is not: serve an empty page from localhost.

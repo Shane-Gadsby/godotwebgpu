@@ -600,6 +600,9 @@
 		<member name="audio/general/3d_reverb" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], 3D sounds get the reverb of the room the listener is in when the game starts, traced from the colliders. See [member AudioServer.reverb_enabled], which changes it at run time.
 		</member>
+		<member name="audio/general/3d_reverb_bus" type="StringName" setter="" getter="" default="&amp;&quot;Master&quot;">
+			The starting value of [member AudioServer.reverb_bus]: the bus the reverb is mixed into.
+		</member>
 		<member name="audio/general/3d_reverb_level_db" type="float" setter="" getter="" default="0.0">
 			The starting value of [member AudioServer.reverb_level_db].
 		</member>

@@ -566,6 +566,10 @@ void AudioDriverWeb::set_sample_reverb_level(float p_level) {
 	godot_audio_sample_reverb_set_level(p_level);
 }
 
+void AudioDriverWeb::set_sample_reverb_bus(int p_bus) {
+	godot_audio_sample_reverb_set_bus(p_bus);
+}
+
 void AudioDriverWeb::set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send) {
 	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
 	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());

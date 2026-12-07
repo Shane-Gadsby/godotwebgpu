@@ -365,8 +365,9 @@ void AudioServer::_mix_step() {
 		}
 	}
 
-	// The reverb: the sum of the sends, convolved with the room's impulse response, goes to the Master bus. It runs for as
-	// long as the impulse response rings after the last send has stopped.
+	// The reverb: the sum of the sends, convolved with the room's impulse response, goes to the reverb bus (Master unless
+	// the game chose another), so that bus's effects and volume apply to it. It runs for as long as the impulse response
+	// rings after the last send has stopped.
 	if (reverb_pending.is_valid()) {
 		reverb_convolver.set_impulse(reverb_pending, (int)get_mix_rate());
 		reverb_pending.unref();
@@ -377,7 +378,7 @@ void AudioServer::_mix_step() {
 				reverb_mix[i] = 0.0f;
 			}
 		}
-		AudioFrame *reverb_target = thread_get_channel_mix_buffer(0, 0);
+		AudioFrame *reverb_target = thread_get_channel_mix_buffer(thread_find_bus_index(reverb_bus), 0);
 		if (reverb_target) {
 			reverb_convolver.process(reverb_mix.ptr(), reverb_target, buffer_size, Math::db_to_linear(reverb_level_db.get()));
 		}
@@ -711,6 +712,7 @@ void AudioServer::set_bus_count(int p_count) {
 	unlock();
 
 	AudioDriver::get_singleton()->set_sample_bus_count(p_count);
+	_update_sample_reverb_bus();
 
 	emit_signal(SNAME("bus_layout_changed"));
 }
@@ -729,6 +731,7 @@ void AudioServer::remove_bus(int p_index) {
 	unlock();
 
 	AudioDriver::get_singleton()->remove_sample_bus(p_index);
+	_update_sample_reverb_bus();
 
 	emit_signal(SNAME("bus_layout_changed"));
 }
@@ -787,6 +790,7 @@ void AudioServer::add_bus(int p_at_pos) {
 	}
 
 	AudioDriver::get_singleton()->add_sample_bus(p_at_pos);
+	_update_sample_reverb_bus();
 
 	emit_signal(SNAME("bus_layout_changed"));
 }
@@ -814,6 +818,7 @@ void AudioServer::move_bus(int p_bus, int p_to_pos) {
 	}
 
 	AudioDriver::get_singleton()->move_sample_bus(p_bus, p_to_pos);
+	_update_sample_reverb_bus();
 
 	emit_signal(SNAME("bus_layout_changed"));
 }
@@ -864,6 +869,7 @@ void AudioServer::set_bus_name(int p_bus, const String &p_name) {
 	bus_map[attempt] = buses[p_bus];
 	unlock();
 
+	_update_sample_reverb_bus();
 	emit_signal(SNAME("bus_renamed"), p_bus, old_name, attempt);
 }
 
@@ -1468,6 +1474,25 @@ AuSE::ReverbQuality AudioServer::get_reverb_quality() const {
 	return (AuSE::ReverbQuality)reverb_quality.get();
 }
 
+void AudioServer::set_reverb_bus(const StringName &p_bus) {
+	lock();
+	reverb_bus = p_bus.is_empty() ? StringName(SceneStringName(Master)) : p_bus;
+	unlock();
+	_update_sample_reverb_bus();
+}
+
+StringName AudioServer::get_reverb_bus() const {
+	return reverb_bus;
+}
+
+void AudioServer::_update_sample_reverb_bus() {
+	if (!AudioDriver::get_singleton()) {
+		return;
+	}
+	// A name no bus has is Master, as in the mixer.
+	AudioDriver::get_singleton()->set_sample_reverb_bus(MAX(get_bus_index(reverb_bus), 0));
+}
+
 void AudioServer::set_reverb_level_db(float p_level_db) {
 	reverb_level_db.set(CLAMP(p_level_db, -80.0f, 24.0f));
 	if (AudioDriver::get_singleton()) {
@@ -1748,6 +1773,7 @@ void AudioServer::init() {
 	occlusion_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::OCCLUSION_QUALITY_MEDIUM));
 	set_occlusion_enabled(GLOBAL_DEF("audio/general/3d_occlusion", false));
 	reverb_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_reverb_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::REVERB_QUALITY_MEDIUM));
+	set_reverb_bus(GLOBAL_DEF(PropertyInfo(Variant::STRING_NAME, "audio/general/3d_reverb_bus"), "Master"));
 	set_reverb_level_db(GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "audio/general/3d_reverb_level_db", PROPERTY_HINT_RANGE, "-60,12,0.1,suffix:dB"), 0.0f));
 	set_reverb_enabled(GLOBAL_DEF("audio/general/3d_reverb", false));
 	{
@@ -2080,6 +2106,7 @@ void AudioServer::set_bus_layout(const Ref<AudioBusLayout> &p_bus_layout) {
 		AudioDriver::get_singleton()->set_sample_bus_mute(i, buses[i]->mute);
 		AudioDriver::get_singleton()->set_sample_bus_volume_db(i, buses[i]->volume_db);
 	}
+	_update_sample_reverb_bus();
 }
 
 Ref<AudioBusLayout> AudioServer::generate_bus_layout() const {
@@ -2433,6 +2460,8 @@ void AudioServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_reverb_enabled"), &AudioServer::is_reverb_enabled);
 	ClassDB::bind_method(D_METHOD("set_reverb_quality", "quality"), &AudioServer::set_reverb_quality);
 	ClassDB::bind_method(D_METHOD("get_reverb_quality"), &AudioServer::get_reverb_quality);
+	ClassDB::bind_method(D_METHOD("set_reverb_bus", "bus"), &AudioServer::set_reverb_bus);
+	ClassDB::bind_method(D_METHOD("get_reverb_bus"), &AudioServer::get_reverb_bus);
 	ClassDB::bind_method(D_METHOD("set_reverb_level_db", "level_db"), &AudioServer::set_reverb_level_db);
 	ClassDB::bind_method(D_METHOD("get_reverb_level_db"), &AudioServer::get_reverb_level_db);
 	ClassDB::bind_method(D_METHOD("is_reverb_supported"), &AudioServer::is_reverb_supported);
@@ -2457,6 +2486,7 @@ void AudioServer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "occlusion_default_material", PROPERTY_HINT_RESOURCE_TYPE, "AcousticMaterial"), "set_occlusion_default_material", "get_occlusion_default_material");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "reverb_enabled"), "set_reverb_enabled", "is_reverb_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "reverb_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_reverb_quality", "get_reverb_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "reverb_bus", PROPERTY_HINT_ENUM_SUGGESTION, "Master"), "set_reverb_bus", "get_reverb_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "reverb_level_db", PROPERTY_HINT_RANGE, "-60,12,0.1,suffix:dB"), "set_reverb_level_db", "get_reverb_level_db");
 
 	ADD_SIGNAL(MethodInfo("bus_layout_changed"));

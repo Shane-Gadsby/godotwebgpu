@@ -265,14 +265,20 @@ func _bus_layout() -> void:
 	layout.set("bus/2/volume_db", -3.0)
 	layout.set("bus/3/name", "Capture")
 	layout.set("bus/3/send", "Master")
-	layout.set("bus/3/effect/0/effect", AudioEffectCapture.new())
+	var capture_effect := AudioEffectCapture.new()
+	capture_effect.buffer_length = 0.5
+	layout.set("bus/3/effect/0/effect", capture_effect)
 	layout.set("bus/3/effect/0/enabled", true)
 	layout.set("bus/4/name", "Fx")
 	layout.set("bus/4/send", "Master")
 	layout.set("bus/4/effect/0/effect", AudioEffectReverb.new())
 	layout.set("bus/4/effect/0/enabled", true)
+	# Where a reverb test's sound plays, so that the Capture bus hears only the reverb sent to it (_reverb_send_and_bus()).
+	layout.set("bus/5/name", "Dry")
+	layout.set("bus/5/send", "Master")
+	layout.set("bus/5/volume_db", -80.0)
 	AudioServer.set_bus_layout(layout)
-	_check("bus_count", AudioServer.bus_count == 5)
+	_check("bus_count", AudioServer.bus_count == 6)
 	_check("sfx_sends_to_later_bus", AudioServer.get_bus_send(AudioServer.get_bus_index(&"Sfx")) == &"Group")
 
 
@@ -662,6 +668,7 @@ func _reverb() -> void:
 		_check("reverb_closed_room_rings_quality_%d" % quality, stats["impulse_seconds"] > 0.15 and stats["impulse_seconds"] < 3.6)
 		_check("reverb_playing_quality_%d" % quality, player.playing)
 	var closed_seconds: float = AudioServer.get_reverb_stats()["impulse_seconds"]
+	await _reverb_send_and_bus(player)
 
 	# An opt-out player sends nothing, and still plays.
 	player.use_reverb = false
@@ -690,6 +697,90 @@ func _reverb() -> void:
 	_check("reverb_player_playing_after_switch_off", player.playing)
 	player.queue_free()
 	camera.queue_free()
+
+
+# The wet signal, heard where it goes: a Stream playback (the engine's mixer and convolver on every platform) plays on a
+# nearly silent bus, so that AudioEffectCapture on the "Capture" bus, the reverb bus here, hears only the reverb.
+# AudioStreamPlayer3D.reverb_send scales it (amplitude: half the send is half the level), 0 sends nothing, and a reverb
+# bus that no bus has means Master. Sample playback has no effects to capture; its send and its bus are
+# run_tests.mjs's (the driver's send and bus input against the engine's convolver sample for sample).
+func _reverb_send_and_bus(room_player: AudioStreamPlayer3D) -> void:
+	# The room's player is a Sample playback on web, whose wet signal the browser routes: it must go to another bus and back
+	# without a sound or an error (run_tests.mjs checks the levels).
+	AudioServer.reverb_bus = &"Dry"
+	await _physics_frames(20)
+	_check("reverb_bus_switch_keeps_playing", room_player.playing)
+	AudioServer.reverb_bus = &"Master"
+	room_player.stop() # Its own send (a Sample playback on web) is not what is measured here.
+	await _physics_frames(5)
+	_check("reverb_bus_default_master", AudioServer.reverb_bus == &"Master")
+	_check("reverb_send_default_one", room_player.reverb_send == 1.0)
+	room_player.reverb_send = 3.0
+	_check("reverb_send_clamped", room_player.reverb_send == 1.0)
+	room_player.reverb_send = -1.0
+	_check("reverb_send_clamped_below", room_player.reverb_send == 0.0)
+	room_player.reverb_send = 1.0
+	AudioServer.reverb_bus = &"Capture"
+	_check("reverb_bus_set", AudioServer.reverb_bus == &"Capture")
+	var capture := AudioServer.get_bus_effect(AudioServer.get_bus_index(&"Capture"), 0) as AudioEffectCapture
+	var sound := AudioStreamPlayer3D.new()
+	sound.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+	sound.max_distance = 0.0
+	sound.bus = &"Dry"
+	sound.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	sound.reverb_send = 0.0
+	add_child(sound)
+	sound.position = Vector3(0, 1.4, -3)
+	sound.play()
+	await _physics_frames(30)
+	var none := await _capture_rms(capture)
+	sound.reverb_send = 1.0
+	await _physics_frames(60)
+	var full := await _capture_rms(capture)
+	sound.reverb_send = 0.5
+	await _physics_frames(60)
+	var half := await _capture_rms(capture)
+	_log("reverb_capture_rms_send_0", snappedf(none, 0.00001))
+	_log("reverb_capture_rms_send_1", snappedf(full, 0.00001))
+	_log("reverb_capture_rms_send_half", snappedf(half, 0.00001))
+	_check("reverb_bus_hears_the_reverb", full > 0.002)
+	_check("reverb_send_zero_is_silent", none < full * 0.02)
+	_check("reverb_send_half_is_half_the_level", full > 0.0 and half > full * 0.4 and half < full * 0.6)
+	# A name no bus has is Master: the Capture bus hears nothing, and hears it again when the name is back.
+	AudioServer.reverb_bus = &"No such bus"
+	await _physics_frames(30)
+	var lost := await _capture_rms(capture)
+	_check("reverb_unknown_bus_is_master", lost < half * 0.02)
+	AudioServer.reverb_bus = &"Capture"
+	await _physics_frames(30)
+	var back := await _capture_rms(capture)
+	_check("reverb_bus_back", back > half * 0.5)
+	# Moving the bus keeps the reverb on it (an index moves, the name stays).
+	AudioServer.add_bus(1)
+	await _physics_frames(30)
+	var moved := await _capture_rms(capture)
+	_check("reverb_bus_follows_its_name_when_buses_move", moved > half * 0.5)
+	AudioServer.remove_bus(1)
+	AudioServer.reverb_bus = &"Master"
+	sound.queue_free()
+	room_player.play()
+	await _physics_frames(5)
+
+
+# The level of what AudioEffectCapture hears over three loops of the 0.4 s sound (the loop has a click in it, so a window of
+# whole loops), after it has been cleared. The capture holds a fraction of a second, so it is read every frame.
+func _capture_rms(capture: AudioEffectCapture) -> float:
+	capture.clear_buffer()
+	var wanted := int(1.2 * AudioServer.get_mix_rate())
+	var count := 0
+	var sum := 0.0
+	var deadline := Time.get_ticks_msec() + 20000
+	while count < wanted and Time.get_ticks_msec() < deadline:
+		await get_tree().physics_frame
+		for f in capture.get_buffer(capture.get_frames_available()):
+			sum += f.x * f.x
+			count += 1
+	return sqrt(sum / maxf(count, 1))
 
 
 func _stream_playback() -> void:

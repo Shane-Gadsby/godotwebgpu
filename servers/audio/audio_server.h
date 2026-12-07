@@ -243,11 +243,14 @@ private:
 	uint64_t occlusion_stats_usec = 0;
 
 	// Path-traced reverb (design: SPATIAL_AUDIO_DESIGN.md 3.8). The sends of the Stream playbacks are mixed into
-	// reverb_mix, convolved with the impulse response the tracer made, and added to the Master bus. Sample playback
+	// reverb_mix, convolved with the impulse response the tracer made, and added to the reverb bus (Master by default). Sample playback
 	// (the web's) does the same in its driver, which is given the same impulse response.
 	SafeFlag reverb_enabled;
 	SafeNumeric<int> reverb_quality;
 	SafeNumeric<float> reverb_level_db;
+	// The bus the wet signal is added to, found by name at every block (under lock()): a name that no bus has means Master.
+	StringName reverb_bus = StringName("Master");
+	void _update_sample_reverb_bus();
 	AudioReverbConvolver reverb_convolver;
 	LocalVector<float> reverb_mix;
 	bool reverb_mix_dirty = false;
@@ -399,6 +402,8 @@ public:
 	bool is_reverb_enabled() const;
 	void set_reverb_quality(AuSE::ReverbQuality p_quality);
 	AuSE::ReverbQuality get_reverb_quality() const;
+	void set_reverb_bus(const StringName &p_bus);
+	StringName get_reverb_bus() const;
 	void set_reverb_level_db(float p_level_db);
 	float get_reverb_level_db() const;
 	bool is_reverb_supported() const;
