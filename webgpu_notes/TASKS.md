@@ -5688,6 +5688,117 @@ queue: tells a fault of the split from one of the queue), `..._DEBUG_MAX_ASYNC=n
 barrier stripping), `rendering_server.{h,cpp}`, `core/config/project_settings.cpp`, `render_forward_clustered.cpp` and
 `renderer_scene_render_rd.cpp` (the scopes), docs in `RenderingServer.xml` and `ProjectSettings.xml`.
 
+### 2.87 FSR 3 upscaling on native Vulkan Forward+; XeSS and frame generation ruled out for now `BUILT 2026-12-07` *(AAA list item 11, board task 119, tag `aaa`)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER. The web build must keep compiling and does: the effect and its shaders are
+compiled into every build, but `RenderingServer.is_fsr3_supported()` is false without 32 bit image atomics (WebGPU has none), the
+shaders sit in one bake group that needs them, and nothing creates the effect until a viewport asks for FSR 3.
+
+**The gap, confirmed in the 4.8 tree (2026-12-07).** The tree has FSR 1 and FSR 2.2.1 (`thirdparty/amd-fsr2`, 2023) and the
+DLSS integration of §2.70, and nothing of FSR 3 or XeSS. Upstream: godotengine/godot#111631 ("Add FSR3 Upscaler support",
+HydrogenC, open, 30k lines, conflicting with master) builds on #111512 (the FidelityFX SDK refactor, closed): it vendors SDK
+1.1.4 and writes a RenderingDevice backend for the SDK's `FfxInterface`. Its backend (`ffx_common.cpp`) and pass tables
+(`fsr3_upscaler.cpp`) are what this follows, because they are the same SDK version and the same idea; the refactor of FSR 1 and
+FSR 2 that comes with it is left out, so FSR 2 keeps working as it did.
+
+**Licences, and what ships (decision).**
+- **FSR 3** is the FidelityFX SDK, MIT (`LICENSE.txt`, copied into `thirdparty/amd-fsr3`). It is vendored, version 1.1.4
+  (`sdk/src/components/fsr3upscaler`, the Vulkan GLSL passes, the `gpu` headers, the `host` headers, the shared message and
+  object helpers), listed in `thirdparty/README.md` with its patches. Nothing needs an installer and release builds contain it.
+- **XeSS** is not built. Intel's licence (Intel Simplified Software License, October 2022, `LICENSE.txt` of SDK 3.0.2) lets you
+  redistribute the binaries unmodified with the notice, so the DLSS-style `xess=yes` fetch-only arrangement would have been
+  enough. The blocker is technical: every release of `github.com/intel/xess` (1.0 to 3.0.2, twelve of them) ships `libxess.dll`,
+  `libxess_dx11.dll`, `libxess_fg.dll`, `libxell.dll` and import libraries, and nothing for Linux; the word "Linux" does not occur in
+  the SDK's README, guides, headers or release notes (the Vulkan sample's only mention is the third-party example framework it
+  borrows). The Vulkan entry points (`xess_vk.h`) exist, but they are in a Windows DLL, so there is nothing to link on this
+  platform and nothing to test against the 4080 SUPER. A `SCALING_3D_MODE_XESS` with no runtime behind it would be a switch
+  that does nothing, so there is none. When Intel ships a Linux library it slots in beside FSR 3 the way DLSS does (a
+  driver-side module, `xess=yes`, an installer script, never committed).
+- **FSR 3 frame generation** is not built; see "Not done".
+
+**API (mirrors DLSS's, §2.70).**
+- `Viewport.SCALING_3D_MODE_FSR3` (= `RenderingServer.VIEWPORT_SCALING_3D_MODE_FSR3`, value 7; `rendering/scaling_3d/mode`'s list
+  shows "FSR 3.1 (Slow):7" in every build).
+- `Viewport.fsr3_quality` / `RenderingServer.viewport_set_fsr3_quality()` and `Viewport.FSR3Quality` (`FSR3_QUALITY_NATIVE_AA,
+  _QUALITY, _BALANCED, _PERFORMANCE, _ULTRA_PERFORMANCE`; project setting `rendering/scaling_3d/fsr3_quality`). The level fixes the
+  render scale (1, 1/1.5, 1/1.7, 1/2, 1/3: `ffxFsr3UpscalerGetUpscaleRatioFromQualityMode`), so `scaling_3d_scale` is ignored by
+  FSR 3; dynamic 3D resolution still picks the scale when it is on (the context is made at the dynamic maximum).
+  `fsr_sharpness` drives its RCAS pass, as for FSR 1 and 2. `Viewport.reset_temporal_history()` is the cut, as for DLSS.
+- `RenderingServer.is_fsr3_supported()`: Forward+, a device with 32 bit image atomics (the native drivers; not WebGPU).
+- A viewport that asks for FSR 3 where it is unsupported (XR views, Mobile, web) renders with FSR 2 at the quality's scale, one
+  warning. If the SDK cannot set up its passes at run time the viewport takes FSR 2 from the next frame. 3D MSAA is switched off.
+
+**How it is wired.**
+- The SDK's host code (`ffx_fsr3upscaler.cpp`, unchanged but for three Linux lines) runs against `servers/rendering/renderer_rd/effects/fsr3/fsr3.cpp`,
+  a backend for `FfxInterface`: textures, clears, copies, one `compute_list` per pass with a cached uniform set, a ring of 4 KB
+  uniform buffers for the constants. The SDK's own headers are only visible to that file (they clash with FSR 2's), so
+  `fsr3.h` is a plain interface with an opaque `FSR3Context`.
+- The ten passes are `servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_*_pass.glsl`, one line each, including the SDK's
+  Vulkan GLSL from `thirdparty/amd-fsr3/shaders` (flattened: Godot's GLSL builder resolves an include relative to the including
+  file). The SDK finds a pass's bindings by shader reflection, which Godot has none of, so `fsr3.cpp` lists them by hand
+  from the `FSR3UPSCALER_BIND_*` defines at the top of each pass. They must follow the SDK when it is updated.
+- Options fixed to what Godot feeds it: HDR colour, reversed depth, motion vectors at render resolution from the unjittered
+  cameras (not jitter cancelled), the SDK's reference Lanczos, fp32 (the 16 bit permutation is not built). The reactivity is
+  read from the colour buffer's alpha, as FSR 2 does here (`FFX_FSR3UPSCALER_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA`, the same
+  patch as FSR 2's 0007).
+- `RenderForwardClustered` gets `SCALE_FSR3`, which follows DLSS's path: `MotionVectorsStore` fills the velocity buffer for every
+  pixel from depth (FSR 2 derives invalid vectors itself, in its own shader; FSR 3's SDK shaders want them dense), then
+  dynamic objects draw theirs. That store, and the FSR 3 effect, are made the first time they are needed. Colour is the
+  pre-tonemap `RGBA16F` texture, where FSR 2 takes it, so everything after sees FSR 3's output as it saw FSR 2's.
+- Jitter, mip bias (`log2(scale) - 1`, AMD's rule, as DLSS's), phase count (`8 * ratio^2`, the SDK's formula) and the cut
+  (`consume_temporal_reset()`, `camera_cut`, a new context) are the DLSS ones.
+
+**Results (2026-12-07; native Vulkan, RTX 4080 SUPER, driver 620.73; editor `dev_build=yes dev_mode=yes`, built with werror).** The
+scratch scene is the one of §2.70 (`scratchpad/fsr3test`: textured ground, pickets, wires, buildings, cars, a spinning prop;
+the camera path is a function of the frame index, so every mode renders the same frames). Metrics are against a render at 2x
+the resolution, 1280x720, 30 frames. FSR 2 runs at the same ratios as FSR 3's levels (1.5, 1.7, 2, 3).
+- *Static camera, PSNR (dB) and error flicker (frame to frame change of the error).* Bilinear 31.96, TAA 34.13. FSR 2 Quality
+  33.13, Balanced 33.52, Performance 32.41, Ultra Performance 26.68, flicker 0.0008 to 0.0010. FSR 3 Native AA 34.46,
+  Quality 32.56, Balanced 32.19, Performance 30.72, Ultra Performance 26.17, flicker 0.0006 to 0.0008. So FSR 3 is steadier
+  and a little softer than FSR 2 here (about 0.5 dB under it on a still image, fp32 path, no tuning of the sharpness).
+- *Camera at 60 m/s.* Bilinear 31.79, TAA 28.66. FSR 2 Quality 28.81, Balanced 27.86, Performance 26.96, Ultra Performance
+  24.71. FSR 3 Native AA 32.08, Quality 29.06, Balanced 28.44, Performance 27.49, Ultra Performance 25.26; flicker 0.0196
+  (Quality) against FSR 2's 0.0199. FSR 3 is ahead of FSR 2 at every level once the picture moves, by 0.25 to 0.6 dB.
+- *Ghosting on a fast object.* A bright ball crossing the sky at 200 m/s (about 33 pixels a frame), static camera; the error
+  against the reference in the band behind it, where stale history would show: bilinear 0.0060 (the floor), TAA 0.0161, FSR 2
+  Quality 0.0221, FSR 3 Quality 0.0172, FSR 3 Performance 0.0203. FSR 3 Quality trails 22% less than FSR 2 Quality.
+  In the racing game at 1100 km/h (1080p, post stack on; stills 6 to 12 s into the race, the craft's crops and their
+  differences from TAA are in the hand-off) FSR 3 Quality is as clean as native TAA; FSR 2 Quality smears the roadside, the
+  lamp posts and the palms in the 15 s video (side by side, 640x360 crops at 1:1) and leaves striping on the road. The AI
+  craft differ between runs, so judge the smear, not the pixel difference.
+- *The checks can fail.* With `GODOT_FSR3_TEST=nomotion` (motion vector scale zero) the moving-camera PSNR at Quality falls
+  from 29.06 to 22.89 dB, `flipmotion` (reversed) to 27.02, and the ball's trail error goes from 0.0172 to 0.0187 and 0.0199;
+  `nojitter` (a static camera, no jitter handed over) takes the static PSNR from 32.56 to 29.04. The validation layer
+  (LunarG 1.4.363, core, `--gpu-validation`) reports **no message** over a run at Quality; with the SDK's `rw_luma_history`
+  declared `rgba8` again it reports `Undefined-Value-StorageImage-FormatMismatch-ImageView` against the
+  `R16G16B16A16_FLOAT` image (that is patch 0004's reason).
+- *GPU time (1080p display, same path; `GODOT_UPSCALER_TIMING=1` puts two timestamps around the FSR 2 and FSR 3 passes).* The
+  GPU's clock is bimodal here (the card is shared with other workers: the same pass reads 0.23 ms at the boost clock and 2.0
+  ms at the idle one, run to run), so the figures are the p10 of the fastest of three or four 400 frame runs. Pass, ms:
+  FSR 2 Quality 0.28, Performance 0.25; FSR 3 Native AA 0.45, Quality 0.31, Balanced 0.29, Performance 0.26, Ultra
+  Performance 0.23. Whole frame of that scene (cheap, so mostly the upscalers and the post stack), ms: bilinear 0.29, TAA
+  0.40, FSR 2 Quality 0.50 and Performance 0.47, FSR 3 Native AA 0.77, Quality 0.56, Balanced 0.53, Performance 0.50, Ultra
+  Performance 0.43. FSR 3 costs about 10% more than FSR 2 at Quality in the pass; most of both is the display resolution
+  work (the accumulation and RCAS), which is why the lower render scales save so little. fp32 only: the 16 bit permutation
+  would be the first thing to try for speed.
+- *Runtime.* A cycle of mode, quality, window size and scale changes every 20 frames (FSR 3 at Performance, Native AA, FSR 2,
+  Ultra Performance, a 1000x600 window, back) runs with no error and no new leak (FSR 2 has the same 4 compute pipelines and
+  4 shaders leaked at exit, before this work).
+- *Builds.* The native editor builds with `dev_mode=yes` (werror, gcc). The web template (`platform=web target=template_release
+  webgpu=yes threads=no`, Emscripten 6.0.12, clang) compiles and links with the new files in it, with no warning from them
+  (the SDK's header's `-Wmissing-braces` and unknown MSVC pragmas are silenced around its include in `fsr3.cpp`).
+  The shader bake key reference is unchanged: no file of `servers/rendering/shader_toolchain.py`'s list was touched.
+
+**Not done.**
+- **Frame generation.** FSR 3's frame generation is the SDK's frame interpolation and optical flow components (about two dozen
+  passes, GPU buffers and a counter readback) plus a presenter. §2.70's presenter (two swap chain images, the real one a half
+  frame late, `RD::screen_set_generated_frame()`) is vendor-neutral and would take FSR 3's interpolated image in place of NGX's,
+  but the SDK's own version of that presenter is DX12 only and its backend interface needs buffers, which the one written here
+  does not have. It was not started, so nothing in this section claims it: the work is the backend's buffer support, the
+  optical flow and interpolation pass tables, and feeding `DLSSFrameGeneration`'s textures.
+- The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
+- Stereo (XR), HDR output, a transparency and composition mask.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -6779,6 +6890,23 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.80-f: the bake key reference needs an editor built with `webgpu=yes`.** `webgpu_tests/bake_key/run.sh` exports to
   the web, and an editor without `WEBGPU_SHADER_BAKER_ENABLED` has no web baker. Build `scons ... webgpu=yes` first, give
   `TEMPLATE=` any existing web template zip, and run it with `WRITE_REFERENCE=1`.
+- **Trap 2.87-a: two SDKs with the same type names share template instantiations, and the linker merges them.** FSR 2
+  (`thirdparty/amd-fsr2`) and the FidelityFX SDK 1.1.4 (`thirdparty/amd-fsr3`) both define a global `FfxResourceDescription`,
+  `FfxResourceBinding` and `FfxGpuJobDescription`, with different layouts (32 against 28 bytes for the first). A
+  `LocalVector<FfxResourceDescription>` in `fsr3.cpp` is the same symbol as the one in `fsr2.cpp`; the linker kept FSR 2's
+  `reserve()`, which allocated 28 bytes an element for 32 byte writes: "realloc(): invalid next size" at the third resource,
+  and nothing else wrong. AddressSanitizer on just the two translation units (`-fsanitize=address` in their `CCFLAGS`, plus
+  `ASAN_ENABLED` and `linkflags=-fsanitize=address`) named it at once. `fsr3.cpp` wraps each type in a struct of its own
+  before putting it in a container, and is the only file that includes the SDK's headers.
+- **Trap 2.87-b: Godot's GLSL builder inlines an include wherever it is, and a file only once.** RCAS's header of the
+  SDK includes `ffx_fsr1.h` in both branches of an `#if`; the builder took the copy in the branch that is not compiled and
+  dropped the other, so the pass failed with "FsrRcasF: no matching overloaded function" and a "missing #endif" far down
+  the generated text. An include belongs outside the `#if`s (`thirdparty/amd-fsr3/patches/0005`).
+- **Trap 2.87-c: `wchar_t` is four bytes here.** The SDK's opaque context (`FFX_SDK_DEFAULT_CONTEXT_SIZE`) was sized for
+  MSVC's two byte one and its static assert fails on Linux; the pipeline names inside it are the difference.
+- **Trap 2.87-d: the SDK's GLSL declares `rw_luma_history` as `rgba8` and creates it as `R16G16B16A16_FLOAT`.** Another
+  format than the image's is undefined in Vulkan, and it works on some drivers. Declarations follow the resources now
+  (`0004`).
 
 - **Trap 2.80-g: a sampled noise coordinate cannot be rotated when its origin is a fract().** The weather map was meant to
   be turned to break its axis-aligned lattice, but the origin is `fract(camera / tile)`, so rotating `origin + p` jumps by the

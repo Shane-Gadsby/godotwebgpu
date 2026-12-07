@@ -163,7 +163,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				WARN_PRINT_ONCE("MetalFX and FSR upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
 			}
 
-			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
+			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 				WARN_PRINT_ONCE("MetalFX temporal and FSR upscaling are not supported in the Mobile renderer. Falling back to bilinear scaling.");
@@ -197,6 +197,25 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				}
 				if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
 					WARN_PRINT_ONCE("DLSS does not support 3D MSAA. Disabling 3D MSAA internally.");
+					msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;
+				}
+			}
+
+			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
+				// One view only (XR falls back to FSR 2), and a device that can run the upscaler's passes.
+				const bool fsr3_supported = p_viewport->view_count == 1 && RSG::utilities->has_os_feature("fsr3");
+				if (!fsr3_supported) {
+					// A game hides the option with RenderingServer.is_fsr3_supported(); a saved project setting still lands on a working scaler.
+					scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_FSR2;
+					scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
+					scaling_3d_scale = RSE::fsr3_quality_render_scale(p_viewport->fsr3_quality);
+					WARN_PRINT_ONCE("FSR 3 is not supported by this renderer, GPU, driver or view count. Falling back to FSR 2 scaling (RenderingServer.is_fsr3_supported() tells you in advance).");
+				} else if (!dynamic_scale) {
+					// A quality level fixes the render resolution. With dynamic 3D resolution on, that controller picks it.
+					scaling_3d_scale = RSE::fsr3_quality_render_scale(p_viewport->fsr3_quality);
+				}
+				if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3 && msaa_3d != RSE::VIEWPORT_MSAA_DISABLED) {
+					WARN_PRINT_ONCE("FSR 3 does not support 3D MSAA. Disabling 3D MSAA internally.");
 					msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;
 				}
 			}
@@ -288,6 +307,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				case RSE::VIEWPORT_SCALING_3D_MODE_FSR:
 				case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
 				case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
+				case RSE::VIEWPORT_SCALING_3D_MODE_FSR3:
 					target_width = p_viewport->size.width;
 					target_height = p_viewport->size.height;
 					render_width = MAX(target_width * scaling_3d_scale, 1.0); // target_width / (target_width * scaling)
@@ -334,6 +354,9 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
 				// NVIDIA's rule (DLSS Programming Guide 3.5): log2(render / display) - 1 + epsilon, the bias the model was trained with.
 				texture_mipmap_bias += -1.0f + 0.001f;
+			} else if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
+				// AMD's rule (FSR 3 upscaler guide, "mip bias"): log2(render / display) - 1.
+				texture_mipmap_bias += -1.0f;
 			}
 
 			RenderSceneBuffersConfiguration rb_config;
@@ -346,12 +369,13 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
 			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
 			rb_config.set_dlss_quality(p_viewport->dlss_quality);
+			rb_config.set_fsr3_quality(p_viewport->fsr3_quality);
 			rb_config.set_dlss_ray_reconstruction(scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction);
 			rb_config.set_texture_mipmap_bias(texture_mipmap_bias);
 			rb_config.set_anisotropic_filtering_level(p_viewport->anisotropic_filtering_level);
 			rb_config.set_use_taa(use_taa);
 			rb_config.set_use_debanding(p_viewport->use_debanding);
-			if (dynamic_scale && (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS)) {
+			if (dynamic_scale && (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3)) {
 				// FSR 2 accepts any render size up to the one its context was made with: make it at the dynamic maximum
 				// once, so no controller change has to grow it (task 74 keeps the context over a reconfigure).
 				const float max_scale = MIN(_dynamic_scale_max(p_viewport), 1.0f);
@@ -1152,71 +1176,71 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 #endif
 
 		for (int canvas_pass = 0; canvas_pass < canvas_passes; canvas_pass++) {
-		RID canvas_target = p_viewport->render_target;
+			RID canvas_target = p_viewport->render_target;
 #if defined(RD_ENABLED) && defined(DLSS_ENABLED)
-		if (canvas_pass == 1) {
-			canvas_target = canvas_ui_target;
-		}
+			if (canvas_pass == 1) {
+				canvas_target = canvas_ui_target;
+			}
 #endif
-		int canvas_idx = 0;
-		for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
-			RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
+			int canvas_idx = 0;
+			for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
+				RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
 
-			Transform2D xform = _canvas_get_transform(p_viewport, canvas, E.value, clip_rect.size);
+				Transform2D xform = _canvas_get_transform(p_viewport, canvas, E.value, clip_rect.size);
 
-			RendererCanvasRender::Light *canvas_lights = nullptr;
-			RendererCanvasRender::Light *canvas_directional_lights = nullptr;
+				RendererCanvasRender::Light *canvas_lights = nullptr;
+				RendererCanvasRender::Light *canvas_directional_lights = nullptr;
 
-			RendererCanvasRender::Light *ptr = lights;
-			while (ptr) {
-				if (E.value->layer >= ptr->layer_min && E.value->layer <= ptr->layer_max) {
-					ptr->next_ptr = canvas_lights;
-					canvas_lights = ptr;
-				}
-				ptr = ptr->filter_next_ptr;
-			}
-
-			ptr = directional_lights;
-			while (ptr) {
-				if (E.value->layer >= ptr->layer_min && E.value->layer <= ptr->layer_max) {
-					ptr->next_ptr = canvas_directional_lights;
-					canvas_directional_lights = ptr;
-				}
-				ptr = ptr->filter_next_ptr;
-			}
-
-			RENDER_TIMESTAMP("> Render Canvas " + itos(canvas_idx));
-
-			RSG::canvas->render_canvas(canvas_target, canvas, xform, canvas_lights, canvas_directional_lights, clip_rect, p_viewport->texture_filter, p_viewport->texture_repeat, p_viewport->snap_2d_transforms_to_pixel, p_viewport->snap_2d_vertices_to_pixel, p_viewport->canvas_cull_mask, &p_viewport->render_info);
-
-			RENDER_TIMESTAMP("< Render Canvas " + itos(canvas_idx));
-
-			if (RSG::canvas->was_sdf_used()) {
-				p_viewport->sdf_active = true;
-			}
-
-			if (scenario_draw_canvas_bg && E.key.get_layer() >= scenario_canvas_max_layer) {
-				// There may be an outstanding clear request if a clear was requested, but no 2D elements were drawn.
-				// Clear now otherwise we copy over garbage from the render target.
-				RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
-				if (!can_draw_3d) {
-					RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
-				} else {
-					_draw_3d(p_viewport);
+				RendererCanvasRender::Light *ptr = lights;
+				while (ptr) {
+					if (E.value->layer >= ptr->layer_min && E.value->layer <= ptr->layer_max) {
+						ptr->next_ptr = canvas_lights;
+						canvas_lights = ptr;
+					}
+					ptr = ptr->filter_next_ptr;
 				}
 
-				scenario_draw_canvas_bg = false;
-			}
+				ptr = directional_lights;
+				while (ptr) {
+					if (E.value->layer >= ptr->layer_min && E.value->layer <= ptr->layer_max) {
+						ptr->next_ptr = canvas_directional_lights;
+						canvas_directional_lights = ptr;
+					}
+					ptr = ptr->filter_next_ptr;
+				}
 
-			canvas_idx++;
-		}
+				RENDER_TIMESTAMP("> Render Canvas " + itos(canvas_idx));
+
+				RSG::canvas->render_canvas(canvas_target, canvas, xform, canvas_lights, canvas_directional_lights, clip_rect, p_viewport->texture_filter, p_viewport->texture_repeat, p_viewport->snap_2d_transforms_to_pixel, p_viewport->snap_2d_vertices_to_pixel, p_viewport->canvas_cull_mask, &p_viewport->render_info);
+
+				RENDER_TIMESTAMP("< Render Canvas " + itos(canvas_idx));
+
+				if (RSG::canvas->was_sdf_used()) {
+					p_viewport->sdf_active = true;
+				}
+
+				if (scenario_draw_canvas_bg && E.key.get_layer() >= scenario_canvas_max_layer) {
+					// There may be an outstanding clear request if a clear was requested, but no 2D elements were drawn.
+					// Clear now otherwise we copy over garbage from the render target.
+					RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
+					if (!can_draw_3d) {
+						RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
+					} else {
+						_draw_3d(p_viewport);
+					}
+
+					scenario_draw_canvas_bg = false;
+				}
+
+				canvas_idx++;
+			}
 
 #if defined(RD_ENABLED) && defined(DLSS_ENABLED)
-		if (canvas_pass == 1) {
-			// An empty canvas never cleared it.
-			RSG::texture_storage->render_target_do_clear_request(canvas_ui_target);
-			RendererRD::DLSSFrameGeneration::set_ui_render_target(p_viewport->render_target, canvas_ui_target);
-		}
+			if (canvas_pass == 1) {
+				// An empty canvas never cleared it.
+				RSG::texture_storage->render_target_do_clear_request(canvas_ui_target);
+				RendererRD::DLSSFrameGeneration::set_ui_render_target(p_viewport->render_target, canvas_ui_target);
+			}
 #endif
 		}
 
@@ -1577,6 +1601,10 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 			WARN_PRINT_ONCE_ED("FSR2 3D scaling is only available when using the Forward+ renderer.");
 			return;
 		}
+		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
+			WARN_PRINT_ONCE_ED("FSR3 3D scaling is only available when using the Forward+ renderer.");
+			return;
+		}
 		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
 			WARN_PRINT_ONCE_ED("MetalFX Temporal 3D scaling is only available when using the Forward+ renderer.");
 			return;
@@ -1626,6 +1654,24 @@ void RendererViewport::viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDL
 	}
 	viewport->dlss_quality = p_quality;
 	if (viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+		// The quality level sets the render resolution.
+		if (viewport->dynamic.enabled) {
+			_dynamic_scale_restart(viewport, false);
+		}
+		_configure_3d_render_buffers(viewport);
+	}
+}
+
+void RendererViewport::viewport_set_fsr3_quality(RID p_viewport, RSE::ViewportFSR3Quality p_quality) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	ERR_FAIL_INDEX(p_quality, RSE::VIEWPORT_FSR3_QUALITY_MAX);
+
+	if (viewport->fsr3_quality == p_quality) {
+		return;
+	}
+	viewport->fsr3_quality = p_quality;
+	if (viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
 		// The quality level sets the render resolution.
 		if (viewport->dynamic.enabled) {
 			_dynamic_scale_restart(viewport, false);
