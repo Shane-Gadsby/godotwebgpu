@@ -184,7 +184,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="surf_idx" type="int" />
 			<description>
-				Returns the size of the virtual geometry data of the surface at [param surf_idx] as a [Dictionary] with the keys [code]cluster_count[/code], [code]leaf_cluster_count[/code] (clusters of the full detail level), [code]level_count[/code], [code]source_triangle_count[/code], [code]stored_triangle_count[/code] (all levels together) and [code]size_in_bytes[/code]. The dictionary is empty if there is no data.
+				Returns the size of the virtual geometry data of the surface at [param surf_idx] as a [Dictionary] with the keys [code]cluster_count[/code], [code]leaf_cluster_count[/code] (clusters of the full detail level), [code]level_count[/code], [code]source_triangle_count[/code], [code]stored_triangle_count[/code] (all levels together), [code]size_in_bytes[/code], [code]payload_size_in_bytes[/code] (the triangles, stored compactly), [code]task_count[/code] (the groups of clusters the GPU culls as a whole), [code]page_count[/code] and [code]pinned_page_count[/code] (the 32 KB pages the geometry streams in and the coarsest ones that always stay in video memory), and [code]version[/code] of the data format. The dictionary is empty if there is no data. Data saved by an older version of the engine is converted to the current format when the mesh loads (the keys describe the converted data), so reimport it, or call [method generate_virtual_geometry] and save the mesh, to store it in the current format.
 			</description>
 		</method>
 		<method name="surface_has_virtual_geometry" qualifiers="const">

@@ -6,15 +6,29 @@
 
 // Virtualized geometry: picks which clusters of each instance to draw.
 //
-// One thread per (cluster, instance). A cluster is drawn when it is inside the view and its own error, projected to
-// pixels, is within the threshold while its parent's is not (so exactly one cluster of every region of the surface
-// is drawn). Survivors append an indexed draw command to the instance's own region of the command buffer, and the
-// instance's count is what the draw call reads from the count buffer.
+// A cluster is drawn when it is inside the view and its own error, projected to pixels, is within the threshold while
+// its parent's is not (so exactly one cluster of every region of the surface is drawn). Survivors append an indexed
+// draw command to the instance's own region of the command buffer, and the instance's count is what the draw call
+// reads from the count buffer.
+//
+// The clusters are gathered into "tasks" of up to 64 neighbouring clusters, each with a sphere around them and the least
+// self error and most parent error among them. Two passes:
+//   mode 0, one thread per task of each instance: tests the task as a whole (in view, not too coarse everywhere, not
+//   too fine everywhere, not hidden) and lists the ones that pass;
+//   mode 1, a workgroup per listed task (an indirect dispatch sized by the first pass): a lane per cluster, which tests
+//   its cluster and appends the ones that are drawn.
+// A task that fails costs one thread's test in the first pass, nothing in the second, so the work follows the tasks (a
+// 64th of the clusters) and what is in view, not every cluster of every instance. Mode 2 skips the tasks and tests
+// every cluster of the instance's run, one thread each (the way it was before the tasks: a comparison and a fallback).
 //
 // Each instance names the view it is drawn in (the camera, or one shadow map's light), so one dispatch can serve the
 // camera and every shadow view of a frame.
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+const uint PAGE_WORDS = 8192u; // The size of a page of the payload and of a slot of the pool, in words
+const uint NO_PAGE = 0xffffffffu;
+const uint NO_SLOT = 0xffffffffu;
 
 struct Cluster {
 	vec4 bounds; // xyz center, w radius
@@ -22,8 +36,20 @@ struct Cluster {
 	vec4 parent; // the group that consumes it
 	float self_error;
 	float parent_error;
-	uint first_index;
-	uint triangle_count_and_level;
+	uint data_offset; // Where its vertex table starts, in words of the payload
+	uint info; // Triangle count in the low 8 bits, vertex count in the next 8, level in the high 16
+	uint page;
+	uint child_page;
+	uint reserved0;
+	uint reserved1;
+};
+
+struct Task {
+	vec4 sphere; // Around every sphere of the clusters in it
+	float min_self_error;
+	float max_parent_error;
+	uint first; // The task's clusters are consecutive from here
+	uint count;
 };
 
 struct Instance {
@@ -36,7 +62,7 @@ struct Instance {
 	uint region_capacity;
 	uint count_slot;
 	uint view_index;
-	uint cluster_first; // the clusters this instance tests: the levels that can be drawn in its view
+	uint cluster_first; // flat mode: the clusters this instance tests, the levels that can be drawn in its view
 	uint cluster_count;
 };
 
@@ -79,15 +105,58 @@ View view;
 layout(set = 0, binding = 6) uniform sampler2D hzb;
 
 layout(set = 0, binding = 5, std430) restrict buffer Stats {
-	uint data[]; // 0: unused, 1: clusters drawn, 2: triangles drawn, 3: clusters that did not fit their instance's region
+	uint data[]; // 0: tasks and clusters tested, 1: clusters drawn, 2: triangles drawn, 3: clusters that did not fit (their instance's region or the index buffer), 4: indices wanted (the cursor in the index buffer)
 }
 stats;
+
+layout(set = 0, binding = 7, std430) restrict readonly buffer Tasks {
+	Task data[];
+}
+tasks;
+
+layout(set = 0, binding = 8, std430) restrict buffer Work {
+	uvec2 data[]; // Tasks that passed the first pass: instance index, task index
+}
+work;
+
+layout(set = 0, binding = 9, std430) restrict buffer Args {
+	uint data[]; // 4 uints per dispatch: the indirect dispatch of the second pass (x counts the listed tasks), then padding
+}
+args;
+
+layout(set = 0, binding = 10, std430) restrict readonly buffer Pool {
+	uint data[]; // The slots of the pool, each a page of the clusters' vertex tables and triangles
+}
+pool;
+
+layout(set = 0, binding = 12, std430) restrict readonly buffer PageTable {
+	uint data[]; // Per page of this surface: the slot of the pool it is in, or NO_SLOT
+}
+page_table;
+
+layout(set = 0, binding = 13, std430) restrict buffer Feedback {
+	uint data[]; // Per page: the frame the cull last wanted a cluster of it that was not here, then (from page_count on) the frame it last drew from it
+}
+feedback;
+
+layout(set = 0, binding = 11, std430) restrict writeonly buffer IndexOut {
+	uint data[]; // The index buffer the draws read: the 32-bit indices of the clusters drawn this frame
+}
+index_out;
 
 layout(push_constant, std430) uniform Params {
 	uint instance_first;
 	uint instance_count;
-	uint cluster_count;
+	uint task_first; // The first task this dispatch covers, and how many tasks the surface has in all
+	uint task_total;
 	uint debug; // 1: write the cluster index as the draw's firstInstance (the debug view draws with it)
+	uint mode;
+	uint work_offset; // Where this dispatch's list of tasks starts in `work`, and which `args` entry counts them
+	uint args_index;
+	uint index_capacity; // The size of `index_out`, in indices
+	uint frame; // A frame stamp for the feedback (never 0)
+	uint partial; // 1 when some pages of this surface are not resident
+	uint page_count;
 }
 params;
 
@@ -148,14 +217,115 @@ bool cluster_drawn(Instance inst, Cluster c) {
 	vec3 lod_center = c.lod.xyz;
 	vec3 lod_world = vec3(dot(inst.xform_x.xyz, lod_center) + inst.xform_x.w, dot(inst.xform_y.xyz, lod_center) + inst.xform_y.w, dot(inst.xform_z.xyz, lod_center) + inst.xform_z.w);
 	float self_px = projected_error(c.lod, c.self_error, lod_world, scale);
-	if (self_px > view.params.y) {
-		return false;
-	}
 
 	vec3 parent_center = c.parent.xyz;
 	vec3 parent_world = vec3(dot(inst.xform_x.xyz, parent_center) + inst.xform_x.w, dot(inst.xform_y.xyz, parent_center) + inst.xform_y.w, dot(inst.xform_z.xyz, parent_center) + inst.xform_z.w);
 	float parent_px = projected_error(c.parent, c.parent_error, parent_world, scale);
 	if (parent_px <= view.params.y) {
+		return false;
+	}
+
+	// The one that replaces it is not fine enough, so this is the cluster for the view, if its page is here. When the page
+	// of the clusters that would replace a too coarse one is not here, the too coarse one stands in until it arrives.
+	bool resident = page_table.data[c.page] != NO_SLOT;
+	bool wanted_missing = false;
+	if (self_px <= view.params.y) {
+		wanted_missing = !resident;
+	} else if (!resident || c.child_page == NO_PAGE || page_table.data[c.child_page] != NO_SLOT) {
+		return false;
+	}
+
+	if (view.hzb.x > 0.5 && occluded(world_center, radius)) {
+		return false;
+	}
+	if (params.partial != 0u) {
+		if (wanted_missing) {
+			feedback.data[c.page] = params.frame;
+		} else {
+			feedback.data[params.page_count + c.page] = params.frame;
+		}
+	}
+	return !wanted_missing;
+}
+
+// Writes the 32-bit indices of a cluster into the index buffer from its compact payload: the lanes of a workgroup that
+// share the work start at `lane` and step by `stride`.
+void expand_cluster(Cluster c, uint first, uint lane, uint stride) {
+	uint triangles = c.info & 0xffu;
+	uint vertices = (c.info >> 8) & 0xffu;
+	uint table = page_table.data[c.page] * PAGE_WORDS + c.data_offset;
+	uint byte_base = (table + vertices) * 4u;
+	for (uint i = lane; i < triangles * 3u; i += stride) {
+		uint byte_at = byte_base + i;
+		uint local = (pool.data[byte_at >> 2u] >> ((byte_at & 3u) * 8u)) & 0xffu;
+		index_out.data[first + i] = pool.data[table + local];
+	}
+}
+
+// Writes a draw command: the cluster's indices are at `first` in the index buffer. A cluster that does not fit gets an
+// empty command (the count slot is already taken).
+void write_command(Instance inst, uint slot, uint cluster_index, uint triangles, uint first, bool fits) {
+	uint at = (inst.region_offset + slot) * 5u;
+	commands.data[at + 0u] = fits ? triangles * 3u : 0u;
+	commands.data[at + 1u] = 1u;
+	commands.data[at + 2u] = first;
+	commands.data[at + 3u] = 0u;
+	commands.data[at + 4u] = params.debug == 1u ? cluster_index : inst.base_index;
+}
+
+// Adds a cluster that is drawn to its instance's region, on its own (the mode without tasks).
+void append(Instance inst, Cluster c, uint cluster_index) {
+	uint triangles = c.info & 0xffu;
+	uint slot = atomicAdd(counts.data[inst.count_slot], 1u);
+	uint first = atomicAdd(stats.data[4], triangles * 3u);
+	bool fits = first + triangles * 3u <= params.index_capacity;
+	if (slot < inst.region_capacity) {
+		write_command(inst, slot, cluster_index, triangles, first, fits);
+		if (fits) {
+			expand_cluster(c, first, 0u, 1u);
+			atomicAdd(stats.data[1], 1u);
+			atomicAdd(stats.data[2], triangles);
+		} else {
+			atomicAdd(stats.data[3], 1u);
+		}
+	} else {
+		atomicAdd(stats.data[3], 1u);
+	}
+}
+
+// Whether any cluster of the task can be drawn in the instance's view. Every test is a bound on the clusters' own: a
+// task is dropped only when each of its clusters would be.
+bool task_visible(Instance inst, Task t) {
+	float scale = inst.max_scale;
+	vec3 center = t.sphere.xyz;
+	vec3 world_center = vec3(dot(inst.xform_x.xyz, center) + inst.xform_x.w, dot(inst.xform_y.xyz, center) + inst.xform_y.w, dot(inst.xform_z.xyz, center) + inst.xform_z.w);
+	float radius = t.sphere.w * scale;
+
+	for (int i = 0; i < 6; i++) {
+		if (dot(view.planes[i].xyz, world_center) + view.planes[i].w > radius) {
+			return false;
+		}
+	}
+
+	float self_px;
+	float parent_px;
+	if (view.params.z > 0.5) {
+		self_px = t.min_self_error * scale * view.params.x;
+		parent_px = t.max_parent_error * scale * view.params.x;
+	} else {
+		float d = length(world_center - view.camera_near.xyz);
+		float far_d = d + radius;
+		float near_d = max(d - radius, view.camera_near.w);
+		self_px = t.min_self_error * scale * view.params.x / far_d;
+		parent_px = t.max_parent_error * scale * view.params.x / near_d;
+	}
+	// Every cluster is too coarse (its own error is over the threshold)... (not while pages are missing: a coarse cluster
+	// stands in for finer ones that have not arrived)
+	if (params.partial == 0u && self_px > view.params.y * 1.002) {
+		return false;
+	}
+	// ...or every one is replaced by something coarser already.
+	if (parent_px <= view.params.y * 0.998) {
 		return false;
 	}
 
@@ -165,67 +335,123 @@ bool cluster_drawn(Instance inst, Cluster c) {
 	return true;
 }
 
-// A workgroup is 64 clusters of one instance. The ones that are drawn take their places in the instance's region and
-// add to the counts through shared counters, so the global atomics (one address for all of a workgroup, and for the
-// whole dispatch in the statistics) are touched once per workgroup instead of once per cluster.
-shared uint wg_survivors;
+shared uint wg_count;
 shared uint wg_base;
-shared uint wg_drawn;
-shared uint wg_triangles;
+shared uint wg_survivors;
+shared uint wg_indices;
+shared uint wg_slot_base;
+shared uint wg_index_base;
+shared uint wg_written;
+shared uint written_cluster[64];
+shared uint written_first[64];
 
 void main() {
-	uint cluster_local = gl_GlobalInvocationID.x;
-	uint instance_local = gl_GlobalInvocationID.y; // The same for the whole workgroup.
-	if (instance_local >= params.instance_count) {
+	if (params.mode == 2u) {
+		uint instance_local = gl_GlobalInvocationID.y;
+		if (instance_local >= params.instance_count) {
+			return;
+		}
+		Instance inst = instances.data[params.instance_first + instance_local];
+		view = views.data[inst.view_index];
+		uint item = gl_GlobalInvocationID.x;
+		if (item < inst.cluster_count) {
+			uint ci = inst.cluster_first + item;
+			Cluster c = clusters.data[ci];
+			if (cluster_drawn(inst, c)) {
+				append(inst, c, ci);
+			}
+			atomicAdd(stats.data[0], 1u);
+		}
 		return;
 	}
 
-	if (gl_LocalInvocationIndex == 0u) {
+	if (params.mode == 0u) {
+		if (gl_LocalInvocationIndex == 0u) {
+			wg_count = 0u;
+		}
+		barrier();
+		uint task_index = params.task_first + gl_GlobalInvocationID.x;
+		uint instance_local = gl_GlobalInvocationID.y;
+		bool passed = false;
+		uint slot = 0u;
+		if (instance_local < params.instance_count && task_index < params.task_total) {
+			Instance inst = instances.data[params.instance_first + instance_local];
+			view = views.data[inst.view_index];
+			passed = task_visible(inst, tasks.data[task_index]);
+			if (passed) {
+				slot = atomicAdd(wg_count, 1u);
+			}
+		}
+		barrier();
+		if (gl_LocalInvocationIndex == 0u && wg_count > 0u) {
+			wg_base = atomicAdd(args.data[params.args_index * 4u], wg_count);
+		}
+		barrier();
+		if (passed) {
+			work.data[params.work_offset + wg_base + slot] = uvec2(params.instance_first + instance_local, task_index);
+		}
+		return;
+	}
+
+	// Mode 1: this workgroup's task. The lanes test a cluster each; the ones drawn take their places in the instance's
+	// region and in the index buffer through shared counters, so the global atomics are touched once per workgroup, and
+	// then all the lanes write the indices of each drawn cluster in turn.
+	uvec2 listed = work.data[params.work_offset + gl_WorkGroupID.x];
+	Instance inst = instances.data[listed.x];
+	view = views.data[inst.view_index];
+	Task t = tasks.data[listed.y];
+	uint lane = gl_LocalInvocationIndex;
+	if (lane == 0u) {
 		wg_survivors = 0u;
-		wg_drawn = 0u;
-		wg_triangles = 0u;
+		wg_indices = 0u;
+		wg_written = 0u;
 	}
 	barrier();
 
-	Instance inst = instances.data[params.instance_first + instance_local];
-	view = views.data[inst.view_index];
-	uint cluster_index = inst.cluster_first + cluster_local;
+	uint ci = t.first + lane;
 	Cluster c;
 	bool drawn = false;
-	uint local_slot = 0u;
-	if (cluster_local < inst.cluster_count) {
-		c = clusters.data[cluster_index];
+	uint slot = 0u;
+	uint index_offset = 0u;
+	if (lane < t.count) {
+		c = clusters.data[ci];
 		drawn = cluster_drawn(inst, c);
 		if (drawn) {
-			local_slot = atomicAdd(wg_survivors, 1u);
+			slot = atomicAdd(wg_survivors, 1u);
+			index_offset = atomicAdd(wg_indices, (c.info & 0xffu) * 3u);
 		}
 	}
 	barrier();
-
-	if (gl_LocalInvocationIndex == 0u && wg_survivors > 0u) {
-		wg_base = atomicAdd(counts.data[inst.count_slot], wg_survivors);
+	if (lane == 0u) {
+		if (wg_survivors > 0u) {
+			wg_slot_base = atomicAdd(counts.data[inst.count_slot], wg_survivors);
+			wg_index_base = atomicAdd(stats.data[4], wg_indices);
+		}
+		atomicAdd(stats.data[0], t.count);
 	}
 	barrier();
 
 	if (drawn) {
-		uint slot = wg_base + local_slot;
-		if (slot < inst.region_capacity) {
-			uint at = (inst.region_offset + slot) * 5u;
-			commands.data[at + 0u] = (c.triangle_count_and_level & 0xffffu) * 3u;
-			commands.data[at + 1u] = 1u;
-			commands.data[at + 2u] = c.first_index;
-			commands.data[at + 3u] = 0u;
-			commands.data[at + 4u] = params.debug == 1u ? cluster_index : inst.base_index;
-			atomicAdd(wg_drawn, 1u);
-			atomicAdd(wg_triangles, c.triangle_count_and_level & 0xffffu);
+		uint triangles = c.info & 0xffu;
+		uint s = wg_slot_base + slot;
+		uint first = wg_index_base + index_offset;
+		bool fits = first + triangles * 3u <= params.index_capacity;
+		if (s < inst.region_capacity) {
+			write_command(inst, s, ci, triangles, first, fits);
+		}
+		if (s < inst.region_capacity && fits) {
+			uint w = atomicAdd(wg_written, 1u);
+			written_cluster[w] = ci;
+			written_first[w] = first;
+			atomicAdd(stats.data[1], 1u);
+			atomicAdd(stats.data[2], triangles);
 		} else {
 			atomicAdd(stats.data[3], 1u);
 		}
 	}
 	barrier();
 
-	if (gl_LocalInvocationIndex == 0u && wg_drawn > 0u) {
-		atomicAdd(stats.data[1], wg_drawn);
-		atomicAdd(stats.data[2], wg_triangles);
+	for (uint k = 0u; k < wg_written; k++) {
+		expand_cluster(clusters.data[written_cluster[k]], written_first[k], lane, 64u);
 	}
 }

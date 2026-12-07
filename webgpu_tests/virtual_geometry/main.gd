@@ -1,17 +1,19 @@
 extends Node3D
-# Args after "--": mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  probe=1  closeup=1  taa=1  fsr2=1  spin=1 (rocks turn)  debug=motion  animate=1 (nudge the light so a positional shadow map renders every frame)
+# Args after "--": mesh=rock (the file name in user://)  spacing=3 (between rocks)  flight=0 (a fast fly-over at this many metres a second from frame 60; every=6 saves each 6th frame to seq=dir)  mode=normal|vg|clusters|levels|pages  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  probe=1  closeup=1  taa=1  fsr2=1  spin=1 (rocks turn)  debug=motion  animate=1 (nudge the light so a positional shadow map renders every frame)
 
 var args := {}
-const MESH_PATH := "user://rock.res"
+var MESH_PATH := "user://rock.res"
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.split("=")
 		if kv.size() == 2:
 			args[kv[0]] = kv[1]
+	MESH_PATH = "user://%s.res" % args.get("mesh", "rock")
 	var mode: String = args.get("mode", "vg")
 	var side: int = int(args.get("n", "20"))
 	var detail: int = int(args.get("detail", "400"))
+	var spacing: float = float(args.get("spacing", "3"))
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	print("virtual geometry supported: ", RenderingServer.is_virtual_geometry_supported())
 
@@ -38,16 +40,16 @@ func _ready() -> void:
 		for iz in side:
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
-			mi.transform = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.8, 1.2)), Vector3((ix - side * 0.5) * 3.0, 0.0, -iz * 3.0))
+			mi.transform = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.8, 1.2)), Vector3((ix - side * 0.5) * spacing, 0.0, -iz * spacing))
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if args.get("shadows", "0") == "1" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mi)
 			rocks.append(mi)
 
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(400, 400)
+	plane.size = Vector2(400 + side * spacing, 400 + side * spacing)
 	ground.mesh = plane
-	ground.position = Vector3(0, -1.1, -side * 1.5)
+	ground.position = Vector3(0, -1.1, -side * spacing * 0.5)
 	add_child(ground)
 
 	var shadows: bool = args.get("shadows", "0") == "1"
@@ -125,6 +127,7 @@ func _ready() -> void:
 	match mode:
 		"clusters": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS
 		"levels": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS
+		"pages": vp.debug_draw = Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES
 	RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
 	frames_target = int(args.get("frames", "300"))
 
@@ -147,6 +150,12 @@ func _process(_d: float) -> void:
 			r.rotate_y(0.02)
 	if args.get("animate", "0") == "1" and moving_light:
 		moving_light.position.x += sin(frame * 0.5) * 0.02
+	if float(args.get("flight", "0")) > 0.0 and camera and frame >= 60:
+		# A deterministic fly-over: the camera is a function of the frame number, so two runs see the same views.
+		var t := float(frame - 60) / 60.0
+		var speed := float(args.get("flight", "0"))
+		camera.position = Vector3(sin(t * 0.7) * 14.0, 2.2 + sin(t * 1.3) * 1.2, 8.0 - speed * t)
+		camera.rotation_degrees = Vector3(-6.0 + sin(t * 1.1) * 4.0, -sin(t * 0.7) * 8.0, 0.0)
 	if args.get("move", "0") == "1" and camera:
 		camera.position = Vector3(sin(frame * 0.04) * 9.0, 6.0, 8.0)
 		camera.rotation_degrees = Vector3(-14, -sin(frame * 0.04) * 12.0, 0)
@@ -155,7 +164,7 @@ func _process(_d: float) -> void:
 		gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
 		prims += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 	last_t = now
-	if args.has("seq") and frame >= 60 and frame < 60 + int(args.get("seqn", "120")):
+	if args.has("seq") and frame >= 60 and frame < 60 + int(args.get("seqn", "120")) and (frame - 60) % int(args.get("every", "1")) == 0:
 		get_viewport().get_texture().get_image().save_png("%s/f%04d.png" % [args["seq"], frame - 60])
 	if args.has("shot") and frame == 70:
 		var img := get_viewport().get_texture().get_image()

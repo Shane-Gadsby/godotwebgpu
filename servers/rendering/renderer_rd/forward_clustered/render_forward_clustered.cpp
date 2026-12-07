@@ -2731,7 +2731,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_update_render_base_uniform_set();
 
 	const uint64_t fill_lists_begin = GpuDrivenProfile::now();
-	gpu_driven_collect_bounds = _gpu_driven_active(is_reflection_probe, is_multiview) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS;
+	gpu_driven_collect_bounds = _gpu_driven_active(is_reflection_probe, is_multiview) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES;
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
 	if (geometry_first_sort) {
 		render_list[RENDER_LIST_OPAQUE].sort_by_key_geometry_first();
@@ -2753,7 +2753,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	virtual_geometry_motion_result.draws.clear();
 	virtual_geometry_motion_result.draw_for_element.clear();
 	// The debug views are the camera's: a reflection probe draws its virtual geometry as it is.
-	virtual_geometry_debug_mode = is_reflection_probe ? -1 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS ? 0 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS ? 1 : -1));
+	virtual_geometry_debug_mode = is_reflection_probe ? -1 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS ? 0 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS ? 1 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES ? 2 : -1)));
 	if (virtual_geometry != nullptr && !is_multiview) {
 		// A probe has no depth of the last frame to test against (what it rendered last was another face).
 		_virtual_geometry_cull(p_render_data, rb, RENDER_LIST_OPAQUE, RendererRD::VirtualGeometryRD::CONTEXT_CAMERA, virtual_geometry_result, !is_reflection_probe);

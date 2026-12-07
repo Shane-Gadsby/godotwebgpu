@@ -3253,6 +3253,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_VRS_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_VRS_TEXTURE);
@@ -4415,6 +4416,11 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 4096);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_shadow_view", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 2048);
+	GLOBAL_DEF("rendering/virtual_geometry/use_hierarchy", true);
+	GLOBAL_DEF("rendering/virtual_geometry/streaming/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/streaming/budget_mb", PROPERTY_HINT_RANGE, "2,16384,1,or_greater"), 256);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/streaming/upload_mb_per_frame", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater"), 4.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_visible_triangles", PROPERTY_HINT_RANGE, "100000,100000000,1,or_greater"), 16000000);
 
 	{
 		String mode_hints;

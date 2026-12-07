@@ -286,20 +286,17 @@ Vector<uint8_t> VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32
 		level++;
 	}
 
-	Header header;
-	header.cluster_count = all.size();
-	header.leaf_cluster_count = leaf_count;
-	header.level_count = level + 1;
-	header.source_triangle_count = p_index_count / 3;
-	header.source_vertex_count = p_vertex_count;
+	PackInfo info;
+	info.leaf_cluster_count = leaf_count;
+	info.level_count = level + 1;
+	info.source_triangle_count = p_index_count / 3;
+	info.source_vertex_count = p_vertex_count;
 
-	Vector<Cluster> clusters;
-	Vector<uint32_t> indices;
-	clusters.resize(all.size());
-	Cluster *cw = clusters.ptrw();
+	LocalVector<PackCluster> packed;
+	packed.resize(all.size());
 	for (size_t i = 0; i < all.size(); i++) {
 		const BuildCluster &b = all[i];
-		Cluster &c = cw[i];
+		Cluster &c = packed[i].cluster;
 		memcpy(c.bounds_center, b.bounds, sizeof(float) * 3);
 		c.bounds_radius = b.bounds[3];
 		memcpy(c.lod_center, b.lod, sizeof(float) * 3);
@@ -308,12 +305,8 @@ Vector<uint8_t> VirtualGeometryBuilder::build(const Vector3 *p_positions, uint32
 		c.parent_radius = b.parent[3];
 		c.self_error = b.self_error;
 		c.parent_error = b.parent_error;
-		c.first_index = indices.size();
-		c.triangle_count_and_level = (uint32_t)(b.indices.size() / 3) | (b.level << 16);
-		const int64_t at = indices.size();
-		indices.resize(at + b.indices.size());
-		memcpy(indices.ptrw() + at, b.indices.ptr(), b.indices.size() * sizeof(uint32_t));
+		c.info = Cluster::make_info(b.indices.size() / 3, 0, b.level);
+		packed[i].indices = b.indices;
 	}
-	header.index_count = indices.size();
-	return serialize(header, clusters, indices);
+	return pack(packed, info);
 }
