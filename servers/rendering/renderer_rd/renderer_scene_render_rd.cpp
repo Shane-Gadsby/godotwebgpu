@@ -2270,6 +2270,13 @@ void RendererSceneRenderRD::init() {
 
 	sky.init();
 
+	if (atmosphere_is_supported()) {
+		// The sky BG_SKY draws when an Environment has the atmosphere on and no Sky resource (empty: the atmosphere is all of it).
+		atmosphere_fallback_sky = sky.allocate_sky_rid();
+		sky.initialize_sky_rid(atmosphere_fallback_sky);
+		environment_set_atmosphere_fallback_sky(atmosphere_fallback_sky);
+	}
+
 	/* GI */
 
 	if (is_dynamic_gi_supported()) {
@@ -2372,6 +2379,11 @@ void RendererSceneRenderRD::init() {
 }
 
 RendererSceneRenderRD::~RendererSceneRenderRD() {
+	if (atmosphere_fallback_sky.is_valid()) {
+		environment_set_atmosphere_fallback_sky(RID());
+		sky.update_dirty_skys();
+		sky.free_sky(atmosphere_fallback_sky);
+	}
 	memdelete(forward_id_storage);
 
 	memdelete(bokeh_dof);

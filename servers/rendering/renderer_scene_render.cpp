@@ -182,6 +182,10 @@ RSE::EnvironmentBG RendererSceneRender::environment_get_background(RID p_env) co
 	return environment_storage.environment_get_background(p_env);
 }
 
+void RendererSceneRender::environment_set_atmosphere_fallback_sky(RID p_sky) {
+	environment_storage.environment_set_atmosphere_fallback_sky(p_sky);
+}
+
 RID RendererSceneRender::environment_get_sky(RID p_env) const {
 	return environment_storage.environment_get_sky(p_env);
 }
@@ -502,6 +506,18 @@ RSE::EnvironmentAtmosphereQuality RendererSceneRender::environment_get_atmospher
 
 void RendererSceneRender::environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) {
 	environment_storage.environment_set_atmosphere_look(p_env, p_affects_sky, p_aerial_color, p_aerial_color_mix);
+}
+
+void RendererSceneRender::environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) {
+	environment_storage.environment_set_atmosphere_sun(p_env, p_angular_size, p_limb_darkening, p_corona, p_corona_size, p_shafts);
+}
+
+void RendererSceneRender::environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) {
+	environment_storage.environment_set_atmosphere_night(p_env, p_moon_enabled, p_moon_disc_intensity, p_stars_intensity, p_milky_way_intensity, p_stars_rotation);
+}
+
+void RendererSceneRender::environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) {
+	environment_storage.environment_set_atmosphere_medium(p_env, p_mie_color, p_ozone_absorption, p_rayleigh_scale_height, p_mie_scale_height);
 }
 
 RendererEnvironmentStorage::Atmosphere RendererSceneRender::environment_get_atmosphere(RID p_env) const {

@@ -431,6 +431,9 @@ private:
 			uint32_t weather_pad1;
 
 			float weather_mask_rect[4];
+
+			// After everything a web build's shader reads: only the native atmosphere's shaders declare it.
+			float atmosphere_moon_illumination[4];
 		};
 
 		struct PushConstantUbershader {

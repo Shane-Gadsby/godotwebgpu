@@ -58,6 +58,8 @@ public:
 	const int SAMPLERS_BINDING_FIRST_INDEX = 4;
 	// Past the twelve samplers; the sky-view LUT of the physically based atmosphere, in sky shaders with ATMOSPHERE_ENABLED.
 	static const int ATMOSPHERE_BINDING = 16;
+	static const int ATMOSPHERE_TRANSMITTANCE_BINDING = 17;
+	static const int ATMOSPHERE_MOON_BINDING = 18;
 
 	// Skys need less info from Directional Lights than the normal shaders
 	struct SkyDirectionalLightData {
@@ -182,6 +184,14 @@ public:
 
 			float atmosphere_disc_radiance[3]; // 12 - 412
 			float atmosphere_pad1; // 4 - 416
+
+			float atmosphere_sun_look[4]; // 16 - 432
+			float atmosphere_moon_direction[3]; // 12 - 444
+			float atmosphere_moon_radius; // 4 - 448
+			float atmosphere_moon_illumination[3]; // 12 - 460
+			float atmosphere_moon_enabled; // 4 - 464
+			float atmosphere_night[4]; // 16 - 480
+			float atmosphere_star_rotation[12]; // 48 - 528
 		};
 
 		UBO ubo;

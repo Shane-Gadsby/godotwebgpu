@@ -1716,6 +1716,29 @@
 				Sets whether the atmosphere draws over the sky, and an art-directed hue for its aerial perspective haze. See [member Environment.atmosphere_affects_sky], [member Environment.atmosphere_aerial_color] and [member Environment.atmosphere_aerial_color_mix].
 			</description>
 		</method>
+		<method name="environment_set_atmosphere_medium">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="mie_color" type="Color" />
+			<param index="2" name="ozone_absorption" type="Color" />
+			<param index="3" name="rayleigh_scale_height" type="float" />
+			<param index="4" name="mie_scale_height" type="float" />
+			<description>
+				Sets the colors of the aerosol scattering and of the ozone layer's absorption, and the scale heights (in meters) of the air and the aerosols. See [member Environment.atmosphere_mie_color], [member Environment.atmosphere_ozone_absorption], [member Environment.atmosphere_rayleigh_scale_height] and [member Environment.atmosphere_mie_scale_height].
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_night">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="moon_enabled" type="bool" />
+			<param index="2" name="moon_disc_intensity" type="float" />
+			<param index="3" name="stars_intensity" type="float" />
+			<param index="4" name="milky_way_intensity" type="float" />
+			<param index="5" name="stars_rotation" type="Basis" />
+			<description>
+				Sets the moon, the stars and the Milky Way of the atmosphere. See [member Environment.atmosphere_moon_enabled], [member Environment.atmosphere_moon_disc_intensity], [member Environment.atmosphere_stars_intensity], [member Environment.atmosphere_milky_way_intensity] and [member Environment.atmosphere_stars_rotation].
+			</description>
+		</method>
 		<method name="environment_set_atmosphere_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
@@ -1735,6 +1758,18 @@
 			<param index="7" name="aerial_distance_scale" type="float" />
 			<description>
 				Sets the air of the physically based atmosphere of the environment and how much haze it puts on the scene. This is what [member Environment.atmosphere_rayleigh_scattering], [member Environment.atmosphere_rayleigh_density], [member Environment.atmosphere_mie_density], [member Environment.atmosphere_mie_anisotropy], [member Environment.atmosphere_ozone_density], [member Environment.atmosphere_aerial_perspective] and [member Environment.atmosphere_aerial_distance_scale] call.
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_sun">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="angular_size" type="float" />
+			<param index="2" name="limb_darkening" type="float" />
+			<param index="3" name="corona" type="float" />
+			<param index="4" name="corona_size" type="float" />
+			<param index="5" name="shafts" type="float" />
+			<description>
+				Sets the sun's disc (its size in degrees, limb darkening and corona) and the strength of light shafts in the aerial perspective haze. See [member Environment.atmosphere_sun_angular_size], [member Environment.atmosphere_sun_limb_darkening], [member Environment.atmosphere_sun_corona], [member Environment.atmosphere_sun_corona_size] and [member Environment.atmosphere_shafts].
 			</description>
 		</method>
 		<method name="environment_set_background">

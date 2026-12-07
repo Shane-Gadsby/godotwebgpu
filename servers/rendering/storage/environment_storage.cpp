@@ -124,6 +124,10 @@ RSE::EnvironmentBG RendererEnvironmentStorage::environment_get_background(RID p_
 RID RendererEnvironmentStorage::environment_get_sky(RID p_env) const {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, RID());
+	if (env->sky.is_null() && env->background == RSE::ENV_BG_SKY && env->atmosphere.enabled) {
+		// No Sky to draw, but an atmosphere to draw it with: a new scene needs no sky set-up.
+		return atmosphere_fallback_sky;
+	}
 	return env->sky;
 }
 
@@ -877,6 +881,35 @@ void RendererEnvironmentStorage::environment_set_atmosphere_look(RID p_env, bool
 		env->atmosphere.aerial_color = Color(1, 1, 1);
 		env->atmosphere.aerial_color_mix = 0.0f; // Black has no hue to mix towards.
 	}
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.sun_angular_size = CLAMP(p_angular_size, 0.0f, 90.0f);
+	env->atmosphere.sun_limb_darkening = CLAMP(p_limb_darkening, 0.0f, 1.0f);
+	env->atmosphere.sun_corona = MAX(p_corona, 0.0f);
+	env->atmosphere.sun_corona_size = CLAMP(p_corona_size, 1.0f, 64.0f);
+	env->atmosphere.shafts = CLAMP(p_shafts, 0.0f, 4.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.moon_enabled = p_moon_enabled;
+	env->atmosphere.moon_disc_intensity = MAX(p_moon_disc_intensity, 0.0f);
+	env->atmosphere.stars_intensity = MAX(p_stars_intensity, 0.0f);
+	env->atmosphere.milky_way_intensity = MAX(p_milky_way_intensity, 0.0f);
+	env->atmosphere.stars_rotation = p_stars_rotation.orthonormalized();
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.mie_color = Color(MAX(p_mie_color.r, 0.0f), MAX(p_mie_color.g, 0.0f), MAX(p_mie_color.b, 0.0f));
+	env->atmosphere.ozone_absorption = Color(MAX(p_ozone_absorption.r, 0.0f), MAX(p_ozone_absorption.g, 0.0f), MAX(p_ozone_absorption.b, 0.0f));
+	env->atmosphere.rayleigh_scale_height = CLAMP(p_rayleigh_scale_height, 100.0f, 1.0e6f);
+	env->atmosphere.mie_scale_height = CLAMP(p_mie_scale_height, 100.0f, 1.0e6f);
 }
 
 void RendererEnvironmentStorage::environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) {

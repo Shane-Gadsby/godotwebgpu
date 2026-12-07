@@ -1078,6 +1078,10 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 				for (int i = 0; i < 4; i++) {
 					scene_state.ubo.atmosphere_aerial_color[i] = atmosphere_data->aerial_color[i];
 				}
+				for (int i = 0; i < 3; i++) {
+					scene_state.ubo.atmosphere_moon_illumination[i] = atmosphere_data->moon_illumination[i] * atmosphere_data->intensity;
+				}
+				scene_state.ubo.atmosphere_moon_illumination[3] = atmosphere_data->moon_active ? 1.0f : 0.0f;
 			}
 		}
 
@@ -2219,6 +2223,11 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			particle_lights->add_to_cluster(current_cluster_builder, light_storage->get_omni_light_buffer(), light_storage->get_max_cluster_elements(), exposure_normalization, is_using_physical_light_units());
 		}
 		current_cluster_builder->bake_cluster();
+	}
+
+	if (atmosphere != nullptr) {
+		// The aerial perspective volume's light shafts read the sun's shadow map: now it is drawn and the lights are uploaded.
+		atmosphere->dispatch_shafts(p_render_data, directional_light_count);
 	}
 
 	if (rb_data.is_valid()) {
@@ -4934,6 +4943,20 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		}
 		u.append_id(aerial.is_valid() ? aerial : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
 		uniforms.push_back(u);
+
+		// The moon's volume, or the sun's when there is no moon: the shader does not read it then.
+		RD::Uniform u_moon;
+		u_moon.binding = 45;
+		u_moon.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		RID aerial_moon = aerial;
+		if (rb_data.is_valid() && rb->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+			Ref<RendererRD::Atmosphere::RenderBuffersAtmosphere> atmosphere_data = rb->get_custom_data(RB_SCOPE_ATMOSPHERE);
+			if (atmosphere_data->active && atmosphere_data->aerial_active && atmosphere_data->moon_active && atmosphere_data->aerial_moon.is_valid()) {
+				aerial_moon = atmosphere_data->aerial_moon;
+			}
+		}
+		u_moon.append_id(aerial_moon.is_valid() ? aerial_moon : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+		uniforms.push_back(u_moon);
 	}
 	if (RendererRD::ShadowClipmapRD::device_supported()) {
 		// The shadow clipmap's depth array and its per frame data, or stand-ins nothing reads while there is none.
@@ -6550,9 +6573,6 @@ RenderForwardClustered::RenderForwardClustered() {
 	}
 
 	// The physically based atmosphere: native devices only, never a web build.
-	if (RendererRD::Atmosphere::device_supported()) {
-		atmosphere = memnew(RendererRD::Atmosphere);
-	}
 	if (RendererRD::Atmosphere::device_supported()) {
 		atmosphere = memnew(RendererRD::Atmosphere);
 	}

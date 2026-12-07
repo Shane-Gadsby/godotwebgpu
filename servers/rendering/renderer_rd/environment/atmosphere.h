@@ -9,7 +9,7 @@
 /* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
 /*                                                                        */
 /* Permission is hereby granted, free of charge, to any person obtaining  */
-/* a copy of this software and associated documentation files (the       */
+/* a copy of this software and associated documentation files (the        */
 /* "Software"), to deal in the Software without restriction, including    */
 /* without limitation the rights to use, copy, modify, merge, publish,    */
 /* distribute, sublicense, and/or sell copies of the Software, and to     */
@@ -77,6 +77,7 @@ public:
 		float cam_back[4];
 		float steps[4];
 		float view_inv_projection[16];
+		float extra[4]; // x: the sun's slot in the directional light buffer.
 	};
 
 	// One per Forward+ render buffer: the LUTs, and what the frame's passes read of them.
@@ -96,8 +97,18 @@ public:
 		RID sky_view;
 		RID aerial;
 		RID ubo;
+		// The moon's own sky-view and aerial perspective textures and parameters, made when a moon is in use.
+		RID sky_view_moon;
+		RID aerial_moon;
+		RID ubo_moon;
+		// The shafts' volume is made in two passes, through these.
+		RID aerial_segment_scattering;
+		RID aerial_segment_transmittance;
 
 		UBO last_ubo = {};
+		UBO last_ubo_moon = {};
+		bool moon_valid = false;
+		bool aerial_moon_valid = false;
 		bool luts_valid = false;
 		bool sky_view_valid = false;
 		bool aerial_valid = false;
@@ -107,10 +118,26 @@ public:
 
 		// What this frame's scene and sky shaders read.
 		UBO frame_ubo = {};
+		UBO frame_ubo_moon = {};
 		float sun_illumination[3] = {}; // The sun's color times its energy, before the atmosphere.
 		float sun_direction[3] = {};
 		float sun_angular_radius = 0.0;
-		float sun_disc_radiance[3] = {}; // Seen through the atmosphere, times the Environment's disc intensity.
+		float sun_disc_radiance[3] = {}; // The sun's illumination times the Environment's disc intensity; the sky shader dims it by the air.
+		float sun_limb_darkening = 1.0;
+		float sun_corona = 0.0;
+		float sun_corona_size = 4.0;
+		float top_radius = 6460.0;
+		float shafts = 0.0; // Strength of the shadowed light shafts in the aerial volume; 0 is off.
+		bool shafts_active = false; // This frame's sun has a shadow map the aerial volume can read.
+		uint32_t shafts_light_index = 0; // The sun's slot in the directional light buffer.
+		bool moon_active = false;
+		float moon_direction[3] = {};
+		float moon_illumination[3] = {};
+		float moon_angular_radius = DEFAULT_SUN_ANGULAR_RADIUS;
+		float moon_disc_intensity = 1.0;
+		float stars_intensity = 0.0;
+		float milky_way_intensity = 0.0;
+		float stars_basis[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
 		float bottom_radius = 6360.0;
 		float camera_radius = 6360.0;
 		float intensity = 1.0;
@@ -124,6 +151,8 @@ public:
 		virtual void free_data() override;
 
 		void ensure(uint32_t p_quality);
+		void ensure_moon();
+		void ensure_segments();
 		void free_textures();
 		~RenderBuffersAtmosphere();
 	};
@@ -141,12 +170,18 @@ public:
 	// Runs the LUT passes that changed. Needs prepare() first, and runs before the sky is drawn.
 	void dispatch(RenderDataRD *p_render_data);
 
+	// The aerial perspective volume when the sun's shadows are in it (Environment.atmosphere_shafts): needs the light
+	// buffer and the directional shadow atlas, so it runs once the shadows are drawn and the lights uploaded.
+	void dispatch_shafts(RenderDataRD *p_render_data, uint32_t p_directional_light_count);
+
 private:
 	enum Mode {
 		MODE_TRANSMITTANCE,
 		MODE_MULTISCATTER,
 		MODE_SKY_VIEW,
 		MODE_AERIAL,
+		MODE_AERIAL_SEGMENTS, // The shafts' volume, first half: every slice on its own thread, reading the sun's shadow map.
+		MODE_AERIAL_COMBINE, // Its second half: the slices laid end to end.
 		MODE_MAX,
 	};
 
@@ -157,9 +192,10 @@ private:
 	RID pipelines[MODE_MAX];
 
 	RID linear_sampler;
+	RID point_sampler;
 
 	void _fill_model(const RendererEnvironmentStorage::Atmosphere &p_settings, UBO &r_ubo, AtmosphereSunAttenuation &r_attenuation) const;
-	void _dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector3i &p_size, RID p_transmittance, RID p_multiscatter);
+	void _dispatch_pass(Mode p_mode, RID p_ubo, RID p_dest, const Vector3i &p_size, RID p_transmittance, RID p_multiscatter, RID p_light_buffer = RID(), RID p_shadow_atlas = RID(), RID p_extra_a = RID(), RID p_extra_b = RID());
 };
 
 } // namespace RendererRD

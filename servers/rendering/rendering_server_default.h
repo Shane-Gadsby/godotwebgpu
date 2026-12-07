@@ -957,6 +957,9 @@ public:
 	FUNC8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
 	FUNC8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
 	FUNC4(environment_set_atmosphere_look, RID, bool, const Color &, float)
+	FUNC6(environment_set_atmosphere_sun, RID, float, float, float, float, float)
+	FUNC6(environment_set_atmosphere_night, RID, bool, float, float, float, const Basis &)
+	FUNC5(environment_set_atmosphere_medium, RID, const Color &, const Color &, float, float)
 
 	FUNC8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
 	FUNC7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)

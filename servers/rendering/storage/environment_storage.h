@@ -70,6 +70,21 @@ public:
 		bool affects_sky = true; // false: a custom sky shader draws the sky untouched; only geometry haze and sun tint remain.
 		Color aerial_color = Color(1, 1, 1); // Linear, scaled to luminance 1. Inscatter is mixed towards it by aerial_color_mix.
 		float aerial_color_mix = 0.0;
+		// Phase 2 (webgpu_notes/TASKS.md section 2.77): the sun's disc, shafts, a moon, stars and the medium's colours.
+		float sun_angular_size = 0.0; // Degrees across; 0 takes the DirectionalLight3D's own, or the real sun's 0.533.
+		float sun_limb_darkening = 1.0;
+		float sun_corona = 0.0;
+		float sun_corona_size = 4.0; // In sun radii.
+		float shafts = 0.0; // 0 is off; the strength of the shadowed light shafts in the aerial perspective volume.
+		bool moon_enabled = false; // The second brightest directional light scatters and shows as a moon.
+		float moon_disc_intensity = 1.0;
+		float stars_intensity = 0.0;
+		float milky_way_intensity = 0.0;
+		Basis stars_rotation;
+		Color mie_color = Color(1, 1, 1);
+		Color ozone_absorption = Color(0.3455, 1.0, 0.0452); // Earth's ozone, relative to its green.
+		float rayleigh_scale_height = 8000.0; // m
+		float mie_scale_height = 1200.0; // m
 		uint32_t quality = 1; // The storage's, from the project quality.
 	};
 
@@ -143,6 +158,7 @@ private:
 
 	uint32_t light_shafts_sample_count = 32; // From ProjectSettings rendering/environment/light_shafts/quality.
 	uint32_t atmosphere_quality = 1; // From ProjectSettings rendering/environment/atmosphere/quality.
+	RID atmosphere_fallback_sky;
 	uint32_t volumetric_clouds_quality = RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM; // From ProjectSettings rendering/environment/volumetric_clouds/quality.
 
 	// Environment
@@ -322,6 +338,8 @@ public:
 
 	RSE::EnvironmentBG environment_get_background(RID p_env) const;
 	RID environment_get_sky(RID p_env) const;
+	// The sky an Environment with the atmosphere on and BG_SKY but no Sky resource draws: made by a renderer that has the atmosphere.
+	void environment_set_atmosphere_fallback_sky(RID p_sky) { atmosphere_fallback_sky = p_sky; }
 	float environment_get_sky_custom_fov(RID p_env) const;
 	Basis environment_get_sky_orientation(RID p_env) const;
 	Color environment_get_bg_color(RID p_env) const;
@@ -426,6 +444,9 @@ public:
 	void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity);
 	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
 	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
+	void environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts);
+	void environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation);
+	void environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height);
 
 	// Volumetric clouds
 	void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type);

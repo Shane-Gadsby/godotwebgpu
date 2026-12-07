@@ -4576,16 +4576,13 @@ bases (board look `clouds-shape-look-1`).
 - **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_atmosphere_supported()` is false and the
   Environment's own sky and fog are used.
 - **XR (multiview) and orthogonal cameras.** One perspective view only; they fall back to the Environment's own sky and fog.
-- **Shadowed light shafts in the aerial perspective volume.** Hillaire samples the sun's shadow map per froxel; this does
-  not. The haze is the same inside a shadow as outside it. The volumetric fog and the screen-space light shafts give the
-  shafts today.
-- **More than one sun.** The LUTs use the brightest directional light; the others only have their colour attenuated.
+- **Shadowed light shafts in the aerial perspective volume.** Done in phase 2 (below).
+- **More than one sun.** The LUTs use the brightest directional light; the others only have their colour attenuated. Phase 2 makes the second brightest a moon with LUTs of its own; a third light is still only attenuated.
 - **Clouds** are item 8 of §2.73 and will need the same LUTs.
 - **A `PIPELINE_FEATURE_` flag for §2.75.** The scene shaders gained no variant (one general define, no new specialisation
   constant, no extra pipeline), so `precompile_pipelines()` needs nothing for the atmosphere.
-- **The Sky resource.** An Environment still needs a `Sky` to draw the background; an empty one is black space.
-  Making `BG_SKY` without a Sky draw the atmosphere is a small follow-up.
-- **Frame time A/B** with the GPU clocks locked (see above).
+- **The Sky resource.** Done in phase 2 (below).
+- **Frame time A/B.** Done in phase 2 (below), at the boost clock rather than a locked one (no root here).
 
 **Files.** `servers/rendering/renderer_rd/environment/atmosphere.{h,cpp}`, `atmosphere_sun.h`,
 `shaders/environment/atmosphere.glsl`; hooks in `sky.{h,cpp}`, `sky.glsl`, `render_forward_clustered.{h,cpp}`,
@@ -4593,6 +4590,112 @@ bases (board look `clouds-shape-look-1`).
 plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_cull.h`, `rendering_method.h`,
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
+
+**Phase 2 (board task 131, 2026-12-07): the sun, shafts, a moon, stars, no Sky needed, absorption presets, a time of day helper.**
+Everything is a setting that defaults to Earth, native Vulkan Forward+ only, and `RenderingServer.is_atmosphere_supported()` stays
+the one query: when it is false (Mobile, Compatibility, the web) none of it is read. The web build never sees the new GLSL: it sits
+under `ATMOSPHERE_ENABLED` like phase 1's, and the new shader variant is in the atmosphere's own group, which carries the bake
+requirement. Three RenderingServer calls carry the settings, `environment_set_atmosphere_sun()`, `_night()` and `_medium()`, so
+each piece did not need its own ten files of plumbing.
+
+*Design, written before the code.*
+
+- **The sun.** `atmosphere_sun_angular_size` (degrees across, 0 takes the DirectionalLight3D's own, or the real sun's 0.533),
+  `atmosphere_sun_limb_darkening` (0 to 1, default 1, a linear law per colour channel, 0.45, 0.6 and 0.75 at full strength,
+  divided by its own mean so the disc sends the light it did before), `atmosphere_sun_corona` and `atmosphere_sun_corona_size`
+  (default off; a glow that falls as 1 / s^2.5 out to a number of sun radii). The sky shader now reads the transmittance LUT for
+  the disc's own pixel, not once for its centre, so the disc is redder at the bottom, and cuts it at the planet's horizon as the
+  camera sees it, so a sun sets behind the curve a pixel row at a time. The light that reaches the scene gets the same cut
+  as the area of the disc still above the horizon (a circular segment) instead of the old smoothstep. The LUT passes take the
+  planet's shadow with the penumbra a disc of that size makes at that distance (`planet_sun_visibility()`), which was a hard
+  edge.
+- **Light shafts.** The aerial perspective volume is marched per column, so the sun's cascade shadow map can be asked at each step.
+  A new variant of the aerial pass (`MODE_AERIAL` plus `SHAFTS`) binds the directional light buffer and the shadow atlas as the
+  volumetric fog does, multiplies the direct sunlight term (not the multiple scattering, which is the sky's) by the shadow at the
+  point and takes at least six steps a slice. It needs the lights uploaded and the shadows drawn, so it runs in
+  `_pre_opaque_render()` just before the volumetric fog, and every frame, since the cascades move with the camera.
+  `atmosphere_shafts` is the strength (0 off, 1 the shadow map's own contrast). Limits: the volume is 48 x 48 at Medium, so a
+  shaft edge is a froxel wide; a sun whose shadow is a clipmap or ray traced (`rt_shadow` set) leaves the haze unshadowed, since
+  the pass reads only the cascades.
+- **A moon.** With `atmosphere_moon_enabled` the second brightest directional light that shows in the sky (the sun is the
+  brightest) is the moon. It gets its own sky-view and aerial volumes from the same passes with the moon where the sun was
+  (the transmittance and multiple scattering tables do not depend on the light's direction, so they are shared), its light is
+  already dimmed by the air by `LightStorage` like any directional light, and the sky shader draws a disc for it whose phase is
+  the sphere lit from where the sun is (Lommel-Seeliger, a little procedural maria). `atmosphere_moon_disc_intensity`.
+- **Stars and the Milky Way.** `atmosphere_stars_intensity`, `atmosphere_milky_way_intensity`, `atmosphere_stars_rotation` (the
+  celestial sphere's orientation; the time of day helper sets it). Procedural, in the sky shader: a jittered star per cell of a
+  grid on the sphere with a power law of brightnesses and temperature colours, and a band along the galactic plane (the real pole
+  and centre) with a bulge, a patchy brightness and a dust lane. They are seen through the air (the LUT's alpha) and washed out by
+  the sky's own light, so twilight hides them without a switch.
+- **No Sky resource.** `BG_SKY` with no Sky, when the atmosphere is on and supported, uses a sky the renderer makes for it.
+- **Presets.** `AtmospherePreset`, a Resource: the planet, the three media and their colours (`mie_color`, `ozone_absorption`, scale
+  heights), with Earth, Mars-like dust and an alien green as built in presets. `Environment.atmosphere_preset` supplies the
+  medium when set; the plain `atmosphere_*` properties stay for anyone who does not want a resource.
+- **Time of day.** `AtmosphereTimeOfDay`, a Node: latitude, longitude, date, hour, a north direction; it places the sun (and a
+  moon with a phase from the date) in the world, sets the star sphere's rotation from the local sidereal time, and can advance
+  the clock.
+- **Cost.** A locked clock A/B, 1920 x 1080 in a quarter size window under Xvfb (trap 126), the mean of
+  `viewport_get_measured_render_time_gpu` over every frame, arms interleaved. Results below once measured.
+
+*What was built, and what it showed (2026-12-07, RTX 4080 SUPER, driver 620.73, branch `worktree-agent-a0c9a8298120b5689`).*
+
+- **API.** `Environment`: `atmosphere_sun_angular_size`, `_sun_limb_darkening`, `_sun_corona`, `_sun_corona_size`, `_shafts`,
+  `_moon_enabled`, `_moon_disc_intensity`, `_stars_intensity`, `_milky_way_intensity`, `_stars_rotation`, `_mie_color`,
+  `_ozone_absorption`, `_rayleigh_scale_height`, `_mie_scale_height`, `_preset`. RenderingServer:
+  `environment_set_atmosphere_sun()`, `_night()`, `_medium()`. New classes `AtmospherePreset` (Resource: `load_preset()`,
+  `apply_to()`, the enum `Preset` with Earth, Mars dust, Alien green) and `AtmosphereTimeOfDay` (Node, `calculate()`, `get_sky()`).
+  No new project setting and no new query: `is_atmosphere_supported()` is the one.
+- **Light shafts, and the first version's cost.** The first pass marched a whole column in one thread: 6 steps by 32 slices,
+  each a dependent read of the shadow atlas, on 2,304 threads, which cost 1.1 ms at the GPU's low clock (the frame went 1.8 to 2.9 ms).
+  Every slice is now its own thread (`MODE_AERIAL_SEGMENTS`, one segment from fresh `L = 0, T = 1`) and a second pass lays them
+  end to end (`MODE_AERIAL_COMBINE`: `L += T * L_k; T *= T_k`, exactly what the sequential march did). The picture is the same to
+  four decimals (mean 0.1694 against 0.1770 without shafts, before and after) and the extra cost went to about 0.1 ms at the GPU's low clock (the table below).
+  Both extra textures are 3D RGBA16F at the volume's size and are made the first time shafts are used.
+- **The sun.** Measured by the tier: the disc's edge is 10 percent dimmer than its centre at full limb darkening and flat at
+  0, a 3 degree sun covers 32 times the pixels of the default one, the corona lifts a ring two to three radii out by 1.8 times, and
+  at camera height 2 m the disc is 612, 368, 96 and 0 clipped pixels with its centre 1.0, 0.0, -0.2 and -0.6 degrees from the
+  horizon (the geometric horizon is 0.09 degrees below). The light reaching the scene follows the area of the disc above the line.
+- **Moon, stars, Milky Way.** The moon's pair of volumes costs one more sky-view and one more aerial pass while it is on. The star
+  field is one hash a pixel; the Milky Way is skipped away from the galactic band, and its noise is 3 octaves. By day the stars are hidden by the sky's own light (mean difference 0.001).
+- **Presets** at noon, sky mean colour (r, g, b): Earth (0.17, 0.25, 0.38), Mars dust (0.44, 0.37, 0.32), Alien green (0.30,
+  0.47, 0.35); at the sunset the Mars sky near the sun is bluer than Earth's by a factor of 2.7 in blue over red.
+- **Time of day.** Sun elevation 89.6 degrees at the equinox noon on the equator, 68.44 at the June solstice noon at 45 north (90 - 45 + 23.44 = 68.44), 21.56 at the December one, azimuth 180 at noon, the sun rises at 88.8 degrees at the equinox; full moon on 2026-12-24
+  is 99.9 percent lit at phase 0.499, new moon on 2026-12-09 1 percent; the star basis is a rotation (determinant 1.0000) with the
+  celestial pole at the latitude's elevation due north.
+- **Frame time A/B** (`webgpu_tests/atmosphere_phase2/bench.sh`: 1920 x 1080 in a 480 x 270 window under Xvfb, SDFGI, SSAO, SSIL,
+  SSR and glow on as a frame's worth of other work, the camera turning every frame so nothing is cached, the mean of
+  `viewport_get_measured_render_time_gpu` over every frame, six arms interleaved over ten rounds). **There is no locked clock:
+  `nvidia-smi -lgc` needs root.** The same arm took 1.0 to 1.4 ms in some rounds and 8.0 to 9.0 ms in others, the GPU switching
+  between its boost and its idle clock under a frame this small (trap 127), so the table is two tables:
+
+  | Arm | boost clock rounds, mean ms | low clock rounds, mean ms |
+  |---|---|---|
+  | atmosphere off (a procedural sky) | 1.29 (3 rounds) | 8.06 (5) |
+  | atmosphere on, phase 2 defaults | 1.01 (2) | 8.38 (5) |
+  | + shafts | 1.25 (4) | 8.52 (3) |
+  | + moon, stars, Milky Way and corona by day | 1.20 (4) | 8.38 (5) |
+  | night, moon and stars off | 1.18 (2) | 8.32 (3) |
+  | night, moon, stars and Milky Way on | 1.24 (2) | 9.03 (5) |
+
+  At the boost clock every arm is between 0.9 and 1.4 ms and the differences are inside the round to round noise of about 0.3 ms;
+  at the low clock, which is steady, the atmosphere is 0.3 ms over a procedural sky (4 percent), shafts 0.1 ms over that, the day
+  extras nothing measurable and the night sky 0.7 ms over a night with them off (8 percent). Divide those by about 6.5 for the boost
+  clock (8.5 ms against 1.3 ms is the clock ratio of this card): 0.05 ms, 0.02 ms and 0.1 ms. A locked clock would turn this into
+  one table; the harness is ready for it.
+
+*Not done.* A shaft is as sharp as one froxel (27 pixels at Medium at 1080p); a sun with a clipmap or ray traced shadow gets no
+shafts; the moon has no shadow shafts and a third light is only dimmed by the air; the moon's disc has no real maria, only noise;
+XR and orthogonal cameras still fall back as in phase 1; the web build keeps compiling the new shared code (template_release,
+no threads, no dlink) and never runs any of it.
+
+*Files, phase 2.* `environment/atmosphere.{h,cpp}`, `atmosphere_sun.h`, `shaders/environment/atmosphere.glsl` (the planet's
+penumbra, `SHAFTS`, `SEGMENTS`, `COMBINE`) and `sky.glsl` (the disc, corona, moon, stars, Milky Way), `sky.{h,cpp}`,
+`render_forward_clustered.{h,cpp}` (the shafts' dispatch, the moon's volume at binding 45, the moon illumination at the end of the
+implementation UBO under `ATMOSPHERE_ENABLED`), `renderer_scene_render_rd.cpp` (the fallback sky), `environment_storage.*`,
+`scene/resources/atmosphere_preset.*`, `scene/3d/atmosphere_time_of_day.*`, `scene/resources/environment.*`, docs for all of them.
+Tests: `webgpu_tests/atmosphere_phase2/` (`run.sh`, 33 checks, and `bench.sh`) and the scene variant guards, which now turn the
+atmosphere's shafts, moon and stars on beside weather, clipmaps and SDFGI. A second construction of the atmosphere in
+`RenderForwardClustered`'s constructor (a leak) is gone.
 
 ### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 6, board task 114, tag `aaa`)*
 
@@ -7610,6 +7713,13 @@ back, and `set_general_defines()` freed the `CharString` that the editor's own b
 (`use_asan=yes debug_symbols=yes`) caught it on the first `bake_key` run. `set_general_defines()` and
 `set_variant_define_text()` now wait for every version's compiles first; ASan then passed 10 runs of 10. Text that a
 background compile reads by pointer is only replaced after `_compile_all_versions_ensure_finished()`.
+
+127. **A small frame measures the GPU's clock, not the pass** (2026-12-07, §2.77 phase 2). At 1080p the whole Forward+ test scene is
+1.3 ms of GPU time at the 4080's boost clock and about 8.5 ms at its idle one, and the card flips between the two from one round
+to the next (the same arm: 1.0, 1.4, 8.2, 8.3, 7.5 ms). Round after round of interleaved arms still gave "shafts cost 1.1 ms" and
+then "shafts cost nothing", both read off the same table. Without root there is no `nvidia-smi -lgc`. Either bring the frame to
+where the clock stays up (a game's worth of work, not a plane and some boxes) or split the rounds by their level before comparing,
+and never mix the two; and compare against the same scene with only the one switch off (a night against a night, not against a day).
 
 ## 4. Archive: completed work
 
