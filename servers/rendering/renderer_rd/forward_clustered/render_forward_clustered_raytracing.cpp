@@ -779,7 +779,8 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 // GODOT_RT_TUNE_REFLECTIONS), comma separated key=value pairs: samples, interleave (1, 2 or 4), history (frames), atrous
 // (iterations), half (the spatial filter at half size: 0 off, 1 on, 2 with the edge-blind upsample that is the tests'
 // control: DenoiseSettings::HalfResFilter), upsigma (DenoiseSettings::upsample_signal_sigma, 0 off), sigma (the a trous
-// filter's DenoiseSettings::signal_sigma, 0 off) and clamp (DenoiseSettings::clamp_history, 0 or 1).
+// filter's DenoiseSettings::signal_sigma, 0 off), clamp (DenoiseSettings::clamp_history, 0 or 1) and roughskip
+// (DenoiseSettings::skip_rough_above, 2 off).
 static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r_interleave, RendererRD::RaytracingEffects::DenoiseSettings &r_denoise) {
 	const String tune = OS::get_singleton()->get_environment(p_env);
 	if (tune.is_empty()) {
@@ -802,6 +803,8 @@ static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r
 			r_denoise.upsample_signal_sigma = MAX(value.to_float(), 0.0f);
 		} else if (key == "sigma") {
 			r_denoise.signal_sigma = MAX(value.to_float(), 0.0f);
+		} else if (key == "roughskip") {
+			r_denoise.skip_rough_above = MAX(value.to_float(), 0.0f);
 		} else if (key == "clamp") {
 			r_denoise.clamp_history = value.to_int() != 0;
 		}
@@ -1109,6 +1112,12 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	denoise_settings.normal_power = 64.0;
 	denoise_settings.young_history = 2.0;
 	denoise_settings.firefly = 2.0;
+	// From the cutoff up the trace writes nothing, and the filter only spread its neighbours' reflections into those pixels:
+	// passing them through cut the reflection pass by a fifth on a floor from mirror to matte, and by a tenth with only the
+	// scene's rough walls and props past it, the picture within the noise at every roughness (webgpu_tests/raytracing, refl).
+	// Sharing the filter by roughness with the half size one did not pay: the half size passes cost what the rough pixels
+	// saved (TASKS.md 2.71, follow-up 7).
+	denoise_settings.skip_rough_above = settings.roughness_cutoff;
 	_raytracing_tune("GODOT_RT_TUNE_REFLECTIONS", settings.samples, settings.interleave, denoise_settings);
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);

@@ -110,6 +110,9 @@ public:
 		// a power of 0 writes the signal as it is (shadows).
 		float ao_power = 0.0;
 		float ao_intensity = 1.0;
+		// Reflections: pixels this rough or rougher have no ray traced signal (ReflectionSettings::roughness_cutoff), so
+		// the full size spatial filter passes them through instead of filtering zeros. Above 1: off.
+		float skip_rough_above = 2.0;
 	};
 
 	// How reflection and global illumination rays shade a surface the last frame's picture does not show (rt_hit_inc.glsl).
@@ -280,6 +283,8 @@ private:
 		int32_t rect_offset[2];
 		float ao_power; // DenoiseSettings::ao_power and ao_intensity, for the last pass into an R8 target.
 		float ao_intensity;
+		float skip_rough_above; // DenoiseSettings::skip_rough_above.
+		float pad;
 	};
 
 	struct ResamplePushConstant {

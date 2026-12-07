@@ -761,6 +761,7 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		push_constant.rect_offset[1] = rect.position.y;
 		push_constant.ao_power = p_settings.ao_power;
 		push_constant.ao_intensity = p_settings.ao_intensity;
+		push_constant.skip_rough_above = p_target_is_r8 ? 2.0f : p_settings.skip_rough_above;
 
 		RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, source }));
 		RD::Uniform u_input_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, depth_out }));
@@ -826,6 +827,7 @@ void RaytracingEffects::_denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buf
 		push_constant.signal_sigma = p_settings.signal_sigma;
 		push_constant.young_history = p_settings.young_history;
 		push_constant.guide_scale = 2;
+		push_constant.skip_rough_above = 2.0;
 
 		RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, scratch[source] }));
 		RD::Uniform u_input_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_spare_depth }));

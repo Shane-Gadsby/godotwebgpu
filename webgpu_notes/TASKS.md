@@ -3801,6 +3801,7 @@ ultra the nearest.
     (`rt_ao.glsl`), and with one sample a frame that mean is 0 or 1, which `pow()` leaves as it is, so the power curve never
     darkens Low and Medium. Applying `power` after the temporal pass (or to a per-pixel accumulated mean) would make the
     qualities agree. It is a look change for every scene using Low or Medium, so it wants its own look hand-off.
+    **Fixed in follow-up 7.**
   - **Reflections**, measured with a new `refl` case (a glossy metal floor of roughness 0.05, 0.25 or 0.5 reflecting
     coloured boxes, thin posts and a sphere; `GODOT_RT_TUNE_REFLECTIONS=half=1`). The filter is most of the pass here too:
     High 0.72 ms, trace 0.14, filter 0.58 (half size 0.27); Medium 0.66, 0.08 and 0.58; Low 0.46, 0.05 and 0.41, the same at
@@ -3808,8 +3809,44 @@ ultra the nearest.
     to 5 times near edges at High; at 0.25 about twice near edges; only at 0.5 is it close (1.1 overall, 1.4 to 1.5 near
     edges). So reflections keep the full size filter. If they need the cut, it must be keyed on roughness per pixel: half
     size above about 0.5, and below it the full size filter or the temporal output as it is (the filter barely touches a
-    mirror once its history is long, since `young_history` is 2), in one pass so the saving survives. Not tried.
+    mirror once its history is long, since `young_history` is 2), in one pass so the saving survives. Tried in follow-up 7:
+    it did not pay.
   `GODOT_RT_TUNE_AO` takes the same keys as the other two, and every tune variable takes `upsigma=` too.
+- **Ambient occlusion's curve after the denoiser, and reflections by roughness (follow-up 7, board task 132).**
+  - **The bug.** `rt_ao.glsl` applied the Environment's power and intensity to each frame's visibility. With one or two rays
+    a traced pixel that is nearly always 0 or 1, which the curve leaves where it is, so Low and Medium came out much lighter
+    than High near contacts. The trace now writes the raw visibility (with the hit distance and the fade), and the
+    denoiser's last pass applies the curve (`rt_ao_curve()` in `rt_denoise.glsl`: the R8 a trous pass, the R8 upsample, the
+    R8 copy and the passthrough). Shadows share those modes with `ao_power` 0, which leaves them untouched. The filter's
+    signal sigmas for AO shrink by intensity times power, since they now see the signal before the curve stretches it.
+  - **One ray was not enough.** With the curve moved, Medium was still lighter than High by 0.052 near contacts, twice its
+    noise. A trace of one ray a pixel is open or closed, and what the filter leaves of that noise still goes through a curve
+    that saturates (at intensity 4, everything under half visibility is black), and its average comes out lighter than the
+    curve of the average. The history length and fp16 precision were ruled out; two rays a traced pixel fixed it. Low and
+    Medium now trace two (High already did). The AO trace at Low went from 0.030 to 0.034 ms in a quarter size window.
+  - **The check**, `run.sh`'s new `aoquality`: the courtyard's still averaged over 64 held frames, Low and Medium against
+    High near contacts, within 1.5 times each quality's own noise (two runs of it). Before the fix: Low 0.160 against a
+    noise of 0.011, Medium 0.168 against 0.008, both about 0.16 lighter. Curve moved, one ray: Low 0.043 against 0.041,
+    Medium 0.056 against 0.028 (fails). Now: Low 0.027 against 0.025, Medium 0.016 against 0.016.
+  - **What it costs the half size filter.** Contacts are darker now, so the half size filter's error there is bigger
+    against the same noise: at High 1.56 times it near edges and 1.50 near contacts (was 1.34 and 1.29). Against a
+    converged picture it still adds under 5% to the full size filter's own error there (0.102 against 0.098), so the ao
+    check now allows 1.6 near edges and contacts and 1.5 elsewhere. A narrower upsample signal sigma did not help.
+  - **The look changes** for every scene using ray traced AO at Low or Medium: darker contact shadows and creases, a
+    little grainier at Low. Look hand-off `look-rt-ao-curve-132`.
+  - **Reflections by roughness, tried and left out.** The full size filter passed rough pixels through, a half size filter
+    covered them (smoothly blended between two thresholds, in place in the upsample), each skipping what the other did
+    alone. In quality it held: on a floor whose roughness runs from 0 to 1 (`main.gd --roughness gradient`, with an `rmap`
+    arm that renders each pixel's roughness for `gi_metrics.py --rmap`), within the noise in every 0.05 band, the
+    thresholds included. But it cost the same as the full size filter (0.96 to 1.02 of its pass over three benches): the
+    half size passes cost what the rough pixels saved, since reflections fade out by the roughness cutoff (0.7) and only a
+    narrow band is left for the half size filter to cover.
+  - **What did pay: no filter past the cutoff.** From `roughness_cutoff` up the trace writes nothing, and the filter only
+    spread neighbouring reflections into those pixels. The a trous passes now pass them through
+    (`DenoiseSettings::skip_rough_above`): the reflection pass is 0.80 of what it was on the gradient floor (0.79 at Low),
+    and 0.90 on a floor of 0.25, where only the scene's matte walls and props are past it. Within the noise in every band.
+    `run.sh`'s new `refl` check: both, with the half size filter as the control that must fail a band (it is 5.4 times the
+    noise on the smoothest), and the cost under 0.9; on the old build the cost is 1.00 and fails. Tune key `roughskip=`.
 
 **Known limits, in the order they should be closed:**
 1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non

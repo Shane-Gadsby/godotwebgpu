@@ -180,6 +180,8 @@ layout(push_constant, std430) uniform Params {
 	ivec2 rect_offset;
 	float ao_power; // MODE_ATROUS_R8: rt_ao_curve()'s.
 	float ao_intensity;
+	float skip_rough_above; // Up to 1: a pixel at least this rough is passed through (reflections: it has no ray traced signal).
+	float pad;
 }
 params;
 
@@ -195,7 +197,12 @@ void main() {
 	float center_depth = center_depth_count.x;
 	float center_count = center_depth_count.y;
 
-	if (center_depth <= 0.0) {
+	bool skip = false;
+	if (params.skip_rough_above <= 1.0) {
+		skip = rt_decode_roughness(texelFetch(normal_roughness_buffer, pixel * params.guide_scale, 0).w) >= params.skip_rough_above;
+	}
+
+	if (center_depth <= 0.0 || skip) {
 #ifdef MODE_ATROUS_R8
 		center.r = rt_ao_curve(center, params.ao_power, params.ao_intensity);
 #endif
