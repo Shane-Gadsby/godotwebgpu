@@ -43,6 +43,9 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_method.h"
 #include "servers/rendering/rendering_server_globals.h"
+#ifdef RD_ENABLED
+#include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
+#endif
 #if defined(RD_ENABLED) && defined(DLSS_ENABLED)
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #endif
@@ -1497,6 +1500,11 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			const bool frame_generation = _dlss_frame_generation_wanted(vp);
 			RendererRD::DLSSFrameGeneration::set_requested(vp->render_target, vp->viewport_to_screen, frame_generation);
 #endif
+#ifdef RD_ENABLED
+			// One interpolator at a time: DLSS Frame Generation, when it runs, wins.
+			const bool fsr3_frame_generation = _fsr3_frame_generation_wanted(vp) && !_dlss_frame_generation_wanted(vp);
+			RendererRD::FSR3FrameGeneration::set_requested(vp->render_target, vp->viewport_to_screen, fsr3_frame_generation);
+#endif
 
 			// render standard mono camera
 			_draw_viewport(vp);
@@ -1505,6 +1513,12 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			if (frame_generation && p_swap_buffers) {
 				// 3D and 2D are drawn: this is the real frame, and the one NGX invents the frame before it from.
 				RendererRD::DLSSFrameGeneration::finish_viewport(vp->render_target, vp->viewport_to_screen, Engine::get_singleton()->get_frame_ticks());
+			}
+#endif
+#ifdef RD_ENABLED
+			if (fsr3_frame_generation && p_swap_buffers) {
+				// 3D and 2D are drawn: this is the real frame, and the frame before it is interpolated from it.
+				RendererRD::FSR3FrameGeneration::finish_viewport(vp->render_target, vp->viewport_to_screen, Engine::get_singleton()->get_frame_ticks());
 			}
 #endif
 
@@ -1728,6 +1742,30 @@ void RendererViewport::viewport_set_dlss_frame_generation(RID p_viewport, RSE::V
 	viewport->dlss_frame_generation = p_mode;
 	if (p_mode != RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED && !RSG::utilities->has_os_feature("dlss_frame_generation")) {
 		WARN_PRINT_ONCE("DLSS Frame Generation is not supported by this renderer, GPU, driver or engine build. Check RenderingServer.is_dlss_frame_generation_supported() and hide the option.");
+	}
+}
+
+bool RendererViewport::_fsr3_frame_generation_wanted(const Viewport *p_viewport) const {
+#ifdef RD_ENABLED
+	// A viewport that is shown on a window and draws 3D, whatever its scaling mode: the renderer stores a motion vector
+	// for every pixel for it.
+	return p_viewport->fsr3_frame_generation != RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED && p_viewport->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && p_viewport->view_count == 1 && !p_viewport->disable_3d && RSG::utilities->has_os_feature("fsr3_frame_generation");
+#else
+	return false;
+#endif
+}
+
+void RendererViewport::viewport_set_fsr3_frame_generation(RID p_viewport, RSE::ViewportFSR3FrameGeneration p_mode) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	ERR_FAIL_INDEX(p_mode, RSE::VIEWPORT_FSR3_FRAME_GENERATION_MAX);
+
+	if (viewport->fsr3_frame_generation == p_mode) {
+		return;
+	}
+	viewport->fsr3_frame_generation = p_mode;
+	if (p_mode != RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED && !RSG::utilities->has_os_feature("fsr3_frame_generation")) {
+		WARN_PRINT_ONCE("FSR 3 frame generation is not supported by this renderer, GPU, driver or platform (it needs Forward+ on Vulkan, not the web). Check RenderingServer.is_fsr3_frame_generation_supported() and hide the option.");
 	}
 }
 
@@ -2498,6 +2536,9 @@ bool RendererViewport::free(RID p_rid) {
 	if (viewport_owner.owns(p_rid)) {
 		Viewport *viewport = viewport_owner.get_or_null(p_rid);
 
+#ifdef RD_ENABLED
+		RendererRD::FSR3FrameGeneration::set_requested(viewport->render_target, viewport->viewport_to_screen, false);
+#endif
 #if defined(RD_ENABLED) && defined(DLSS_ENABLED)
 		RendererRD::DLSSFrameGeneration::set_requested(viewport->render_target, viewport->viewport_to_screen, false);
 		if (viewport->dlss_frame_generation_ui_target.is_valid()) {

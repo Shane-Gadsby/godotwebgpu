@@ -67,6 +67,7 @@ public:
 		bool dlss_ray_reconstruction = false;
 		RSE::ViewportDLSSFrameGeneration dlss_frame_generation = RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED;
 		RID dlss_frame_generation_ui_target; // The 2D alone, as premultiplied colour and opacity (DLSS Frame Generation).
+		RSE::ViewportFSR3FrameGeneration fsr3_frame_generation = RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED;
 		float texture_mipmap_bias = 0.0f;
 		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
 		bool fsr_enabled = false;
@@ -341,6 +342,8 @@ public:
 	void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled);
 	void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode);
 	bool _dlss_frame_generation_wanted(const Viewport *p_viewport) const;
+	void viewport_set_fsr3_frame_generation(RID p_viewport, RSE::ViewportFSR3FrameGeneration p_mode);
+	bool _fsr3_frame_generation_wanted(const Viewport *p_viewport) const;
 	void viewport_reset_temporal_history(RID p_viewport);
 	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
 	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);

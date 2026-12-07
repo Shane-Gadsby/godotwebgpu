@@ -3758,6 +3758,9 @@
 		<member name="rendering/scaling_3d/dynamic_target_fps" type="float" setter="" getter="" default="60.0">
 			The frame rate dynamic 3D resolution tries to hold for the root viewport. See [member Viewport.scaling_3d_dynamic_target_fps].
 		</member>
+		<member name="rendering/scaling_3d/fsr3_frame_generation" type="int" setter="" getter="" default="0">
+			Whether the root viewport uses FSR 3 frame generation: [code]0[/code] is off, [code]1[/code] generates one frame between every two rendered ones (2x). See [member Viewport.fsr3_frame_generation] for what it needs and costs.
+		</member>
 		<member name="rendering/scaling_3d/fsr3_quality" type="int" setter="" getter="" default="1">
 			The FSR 3 quality level of the root viewport, used when [member rendering/scaling_3d/mode] is FSR 3.1. [code]0[/code] is Native AA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.fsr3_quality].
 		</member>

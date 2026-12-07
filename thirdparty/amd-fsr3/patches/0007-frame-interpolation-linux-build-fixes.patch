@@ -1,0 +1,124 @@
+diff --git a/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp b/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp
+index a60ff6a55ce..b2a3c15b11f 100644
+--- a/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp
++++ b/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp
+@@ -24,6 +24,16 @@
+ #include <cmath>        // for fabs, abs, sinf, sqrt, etc.
+ #include <string>       // for memset
+ #include <cfloat>       // for FLT_EPSILON
++#include <cstring>      // for memset, memcpy, memcmp (Godot: <string> does not bring them in with libstdc++)
++
++#ifndef _countof
++#define _countof(array) (sizeof(array) / sizeof(array[0]))
++#endif
++
++#ifndef _MSC_VER
++#include <wchar.h>
++#define wcscpy_s wcscpy
++#endif
+ #include <FidelityFX/host/ffx_frameinterpolation.h>
+ 
+ #define FFX_CPU
+@@ -33,9 +43,9 @@
+ #pragma clang diagnostic ignored "-Wsign-compare"
+ #endif
+ 
+-#include <FidelityFX/gpu/ffx_core.h>
+-#include <FidelityFX/gpu/spd/ffx_spd.h>
+-#include <ffx_object_management.h>
++#include "shaders/ffx_core.h"
++#include "shaders/ffx_spd.h"
++#include "ffx_object_management.h"
+ 
+ #include "ffx_frameinterpolation_private.h"
+ 
+diff --git a/thirdparty/amd-fsr3/ffx_frameinterpolation_private.h b/thirdparty/amd-fsr3/ffx_frameinterpolation_private.h
+index e4c67e890e7..b300fe522d4 100644
+--- a/thirdparty/amd-fsr3/ffx_frameinterpolation_private.h
++++ b/thirdparty/amd-fsr3/ffx_frameinterpolation_private.h
+@@ -22,7 +22,7 @@
+ 
+ #pragma once
+ 
+-#include <FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_resources.h>
++#include "shaders/ffx_frameinterpolation_resources.h"
+ 
+ /// An enumeration of all the permutations that can be passed to the FSR3 algorithm.
+ ///
+diff --git a/thirdparty/amd-fsr3/ffx_opticalflow.cpp b/thirdparty/amd-fsr3/ffx_opticalflow.cpp
+index ae94c2d04f6..bd120b7ded1 100644
+--- a/thirdparty/amd-fsr3/ffx_opticalflow.cpp
++++ b/thirdparty/amd-fsr3/ffx_opticalflow.cpp
+@@ -24,6 +24,16 @@
+ #include <cmath>        // for fabs, abs, sinf, sqrt, etc.
+ #include <string>       // for memset
+ #include <cfloat>       // for FLT_EPSILON
++#include <cstring>      // for memset, memcpy, memcmp (Godot: <string> does not bring them in with libstdc++)
++
++#ifndef _countof
++#define _countof(array) (sizeof(array) / sizeof(array[0]))
++#endif
++
++#ifndef _MSC_VER
++#include <wchar.h>
++#define wcscpy_s wcscpy
++#endif
+ #include "FidelityFX/host/ffx_opticalflow.h"
+ 
+ #ifdef __clang__
+@@ -32,10 +42,10 @@
+ #endif
+ 
+ #define FFX_CPU
+-#include <FidelityFX/gpu/ffx_core.h>
+-#include <FidelityFX/gpu/spd/ffx_spd.h>
+-#include <FidelityFX/gpu/opticalflow/ffx_opticalflow_callbacks_hlsl.h>
+-#include <ffx_object_management.h>
++#include "shaders/ffx_core.h"
++#include "shaders/ffx_spd.h"
++#include "shaders/ffx_opticalflow_callbacks_hlsl.h"
++#include "ffx_object_management.h"
+ 
+ #define FFX_OPTICALFLOW_MAX_QUEUED_FRAMES 16
+ 
+diff --git a/thirdparty/amd-fsr3/ffx_opticalflow_private.h b/thirdparty/amd-fsr3/ffx_opticalflow_private.h
+index bfea4c4fc34..350fbbcbd34 100644
+--- a/thirdparty/amd-fsr3/ffx_opticalflow_private.h
++++ b/thirdparty/amd-fsr3/ffx_opticalflow_private.h
+@@ -23,7 +23,7 @@
+ #pragma once
+ 
+ #define FFX_CPU
+-#include <FidelityFX/gpu/opticalflow/ffx_opticalflow_resources.h>
++#include "shaders/ffx_opticalflow_resources.h"
+ 
+ typedef enum OpticalFlowBindingIdentifiers
+ {
+diff --git a/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_frameinterpolation.h b/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_frameinterpolation.h
+index 2340d044432..6bbe75d1844 100644
+--- a/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_frameinterpolation.h
++++ b/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_frameinterpolation.h
+@@ -52,7 +52,8 @@
+ /// The size of the context specified in 32bit values.
+ ///
+ /// @ingroup FRAMEINTERPOLATIONFRAMEINTERPOLATION
+-#define FFX_FRAMEINTERPOLATION_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE)
++// wchar_t is four bytes here, not MSVC's two: the pipeline names in the private context are twice as big.
++#define FFX_FRAMEINTERPOLATION_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE * 2)
+ 
+ #if defined(__cplusplus)
+ extern "C" {
+diff --git a/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_opticalflow.h b/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_opticalflow.h
+index 20f388d0e0d..79571a57366 100644
+--- a/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_opticalflow.h
++++ b/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_opticalflow.h
+@@ -52,7 +52,8 @@
+ /// The size of the context specified in 32bit size units.
+ ///
+ /// @ingroup ffxOpticalflow
+-#define FFX_OPTICALFLOW_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE)
++// wchar_t is four bytes here, not MSVC's two: the pipeline names in the private context are twice as big.
++#define FFX_OPTICALFLOW_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE * 2)
+ 
+ #if defined(__cplusplus)
+ extern "C" {

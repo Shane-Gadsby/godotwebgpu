@@ -52,11 +52,9 @@ class FileAccess;
 
 // Design principles:
 // - Vulkan structs are zero-initialized and fields not requiring a non-zero value are omitted (except in cases where expresivity reasons apply).
-#ifdef DLSS_ENABLED
-namespace DLSSVulkan {
+namespace FramePresenterVulkan {
 struct FramePresenter;
 }
-#endif
 
 class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	/*****************/
@@ -491,16 +489,14 @@ private:
 		bool latency_capable = false; // Created with VkSwapchainLatencyCreateInfoNV (VK_NV_low_latency2).
 		int latency_mode = 0; // What RenderingLowLatency asked for; applied again whenever the swap chain is recreated.
 		uint32_t latency_minimum_interval_usec = 0;
-#ifdef DLSS_ENABLED
-		// DLSS Frame Generation (drivers/vulkan/dlss_vulkan.h): present a generated frame before each real one.
+		// Frame generation (drivers/vulkan/frame_presenter_vulkan.h): present a generated frame before each real one.
 		bool frame_generation_enabled = false;
 		bool frame_generation_applied = false; // The swap chain was created with the extra images.
-		DLSSVulkan::FramePresenter *frame_presenter = nullptr;
+		FramePresenterVulkan::FramePresenter *frame_presenter = nullptr;
 		VkImage generated_image = VK_NULL_HANDLE;
 		VkExtent2D generated_extent = {};
-		const void *generated_context = nullptr;
+		const void *generated_context = nullptr; // DLSS's frame generation context; null for a frame recorded through RD.
 		uint64_t generated_frame_start = 0;
-#endif
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
 #endif
@@ -526,10 +522,8 @@ public:
 	virtual void swap_chain_low_latency_sleep(SwapChainID p_swap_chain) override final;
 	virtual void swap_chain_low_latency_marker(SwapChainID p_swap_chain, LatencyMarker p_marker) override final;
 	virtual uint32_t swap_chain_low_latency_get_timings(SwapChainID p_swap_chain, LatencyTimings *r_timings, uint32_t p_max) override final;
-#ifdef DLSS_ENABLED
 	virtual void swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) override final;
 	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) override final;
-#endif
 	virtual void swap_chain_free(SwapChainID p_swap_chain) override final;
 
 private:

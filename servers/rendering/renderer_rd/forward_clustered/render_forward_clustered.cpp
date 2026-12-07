@@ -34,6 +34,7 @@
 #include "core/os/os.h"
 #include "servers/rendering/gpu_driven_profile.h"
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
+#include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/weather.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
@@ -2585,6 +2586,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	bool using_upscaling = scale_type != SCALE_NONE;
 
+	// FSR 3 frame generation interpolates with a motion vector for every pixel, whatever the scaling mode: the motion
+	// vectors store pass below runs for it as for the upscalers that need one.
+	const bool using_fsr3_frame_generation = rb_data.is_valid() && !is_reflection_probe && rb->get_view_count() == 1 && RendererRD::FSR3FrameGeneration::is_requested(rb->get_render_target());
+
 	// DLSS Ray Reconstruction takes the Super Resolution pass's place and denoises the hardware ray tracing effects, which hand it
 	// their noisy signals. It needs at least one of them on, a single view, and no VoxelGI (its depth pass has no room for both).
 	bool using_rr = false;
@@ -2610,6 +2615,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	} else if (!is_reflection_probe && using_upscaling) {
 		motion_vectors_required = true;
 	} else if (!is_reflection_probe && using_shutter_motion) {
+		motion_vectors_required = true;
+	} else if (using_fsr3_frame_generation) {
 		motion_vectors_required = true;
 	} else {
 		motion_vectors_required = false;
@@ -2637,7 +2644,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_voxelgi = false;
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
 	bool using_ssil = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssil_enabled(p_render_data->environment);
-	bool using_motion_pass = rb_data.is_valid() && using_upscaling;
+	bool using_motion_pass = rb_data.is_valid() && (using_upscaling || using_fsr3_frame_generation);
 
 	if (is_reflection_probe) {
 		uint32_t resolution = light_storage->reflection_probe_instance_get_resolution(p_render_data->reflection_probe);
@@ -3139,7 +3146,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX || scale_type == SCALE_DLSS || scale_type == SCALE_FSR3) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_DLSS || scale_type == SCALE_FSR3 || using_fsr3_frame_generation) {
 				if (motion_vectors_store == nullptr) {
 					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 				}
@@ -3381,8 +3388,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			const RendererEnvironmentStorage::LightShafts light_shafts_settings = environment_get_light_shafts(p_render_data->environment);
 			using_light_shafts = light_shafts_settings.enabled && light_shafts_settings.intensity > 0.0f;
 		}
-		bool resolve_transparent_depth = (using_taa || using_upscaling || using_dof || using_shutter_motion || using_light_shafts || compositor_needs_resolved_depth);
-		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors || using_shutter_motion) && rb->has_velocity_buffer(true);
+		bool resolve_transparent_depth = (using_taa || using_upscaling || using_dof || using_shutter_motion || using_light_shafts || compositor_needs_resolved_depth || using_fsr3_frame_generation);
+		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors || using_shutter_motion || using_fsr3_frame_generation) && rb->has_velocity_buffer(true);
 
 		RENDER_TIMESTAMP("Resolve Color");
 		for (uint32_t v = 0; v < rb->get_view_count(); v++) {
@@ -3651,6 +3658,23 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 
+	if (using_fsr3_frame_generation) {
+		// Frame generation interpolates what the post stack and the 2D draw from the same depth, motion vectors and camera.
+		const real_t fov = p_render_data->scene_data->cam_projection.get_fov();
+		const real_t aspect = p_render_data->scene_data->cam_projection.get_aspect();
+		RendererRD::FSR3FrameGeneration::SceneInputs fg;
+		fg.depth = rb->get_depth_texture(0);
+		fg.motion_vectors = rb->get_velocity_buffer(false, 0);
+		fg.render_size = rb->get_internal_size();
+		fg.z_near = p_render_data->scene_data->z_near;
+		fg.z_far = p_render_data->scene_data->z_far;
+		fg.fovy = float(Math::deg_to_rad(Projection::get_fovy(fov, 1.0 / aspect))); // The SDK reads radians.
+		fg.delta_time = float(time_step);
+		fg.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+		fg.reset = p_render_data->scene_data->camera_cut;
+		RendererRD::FSR3FrameGeneration::set_scene_inputs(rb->get_render_target(), fg);
+	}
+
 	if (rb_data.is_valid()) {
 		_debug_draw_cluster(rb);
 
@@ -3665,6 +3689,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		// The 3D image is final here, and no 2D has been drawn over it.
 		RendererRD::DLSSFrameGeneration::capture_hudless(rb->get_render_target());
 #endif
+		if (using_fsr3_frame_generation) {
+			RendererRD::FSR3FrameGeneration::capture_hudless(rb->get_render_target());
+		}
 
 		if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI && rb->has_custom_data(RB_SCOPE_SDFGI)) {
 			Ref<RendererRD::GI::SDFGI> sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);
@@ -6814,6 +6841,7 @@ RenderForwardClustered::~RenderForwardClustered() {
 		memdelete(fsr3_effect);
 		fsr3_effect = nullptr;
 	}
+	RendererRD::FSR3FrameGeneration::release_all();
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_effect) {
