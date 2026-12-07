@@ -1,0 +1,98 @@
+/**
+ * Renders the listening clips of the path-traced reverb through the web driver (a send into a ConvolverNode), for a
+ * person to judge by ear: a clap and three plucked notes four metres (fifteen in the hall) in front of the listener, in a small room, a hall
+ * and on open ground, with the reverb off and on. The impulse response it plays is the one the engine's tracer made
+ * natively (reverb_clips/make_native.sh writes native_<room>.ir.f32 and source.f32): the same C++ runs on both
+ * platforms, so the web only has to convolve.
+ *
+ *   node reverb_clips.mjs <native clips dir> <output dir> [--chrome <path>]
+ */
+
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { openPage } from './harness.mjs';
+
+const [nativeDir, outDir] = process.argv.slice(2);
+if (!nativeDir || !outDir) {
+	console.error('usage: node reverb_clips.mjs <native clips dir> <output dir> [--chrome <path>]');
+	process.exit(2);
+}
+mkdirSync(outDir, { recursive: true });
+const floats = (path) => {
+	const bytes = readFileSync(path);
+	return Array.from(new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4));
+};
+const source = floats(join(nativeDir, 'source.f32'));
+const rooms = {};
+for (const room of ['small', 'hall', 'outdoor']) {
+	const both = floats(join(nativeDir, `native_${room}.ir.f32`));
+	const half = both.length / 2;
+	rooms[room] = { left: both.slice(0, half), right: both.slice(half) };
+}
+const chromeIndex = process.argv.indexOf('--chrome');
+const { browser, page } = await openPage(chromeIndex >= 0 ? process.argv[chromeIndex + 1] : undefined);
+
+const rendered = await page.evaluate(async ({ source, rooms }) => {
+	// The native clips wait 0.8 s after the first impulse response, so that it has faded in; the same here.
+	const lead = Math.round(1.3 * RATE);
+	const tail = Math.round(2.5 * RATE);
+	const frames = lead + source.length + tail;
+	const dry = new Float32Array(frames);
+	dry.set(source, lead);
+	// _calc_output_vol_stereo() with panning strength 0.5 (the project default), for a source 0.3 m left of straight ahead
+	// at 4 m (15 m in the hall), and the inverse-distance attenuation of a unit size of 10 limited to +3 dB.
+	const pan = (x, z) => {
+		const flat = Math.hypot(x, z);
+		const g = Math.min(Math.max((1 - 0.5) * (1 - 0.5), 0), 1);
+		const f = (1 - g) / (1 + g);
+		const cosx = Math.min(Math.max(x / (flat === 0 ? 1 : flat), -1), 1);
+		const attenuation = Math.min(Math.SQRT2, 10 / flat);
+		return [Math.sqrt((-f * cosx + 1) / 2) * attenuation, Math.sqrt((f * cosx + 1) / 2) * attenuation];
+	};
+	const distances = { small: 4, hall: 15, outdoor: 4 };
+	const result = {};
+	for (const room of ['small', 'hall', 'outdoor']) {
+		for (const mode of ['off', 'on']) {
+			const { out } = await render({
+				frames,
+				async setup(d) {
+					d.createStream(1, dry, dry, 'disabled', 0, 0);
+					play(d, 1, 1, { vol: volumes(...pan(-0.3, -distances[room])) });
+					if (mode === 'on') {
+						d.getPlayback(1).setReverbSend(1);
+						d.setReverbImpulse(RATE, Float32Array.from(rooms[room].left), Float32Array.from(rooms[room].right), 0);
+					}
+				},
+			});
+			result[`${room}_${mode}`] = [Array.from(out[0].subarray(lead)), Array.from(out[1].subarray(lead))];
+		}
+	}
+	return { rate: RATE, clips: result };
+}, { source, rooms });
+await browser.close();
+
+for (const [name, [left, right]] of Object.entries(rendered.clips)) {
+	const gain = 1;
+	let peak = 0;
+	const data = Buffer.alloc(left.length * 4);
+	for (let i = 0; i < left.length; i++) {
+		peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
+		data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, left[i] * gain)) * 32767), i * 4);
+		data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, right[i] * gain)) * 32767), i * 4 + 2);
+	}
+	const header = Buffer.alloc(44);
+	header.write('RIFF', 0);
+	header.writeUInt32LE(36 + data.length, 4);
+	header.write('WAVEfmt ', 8);
+	header.writeUInt32LE(16, 16);
+	header.writeUInt16LE(1, 20);
+	header.writeUInt16LE(2, 22);
+	header.writeUInt32LE(rendered.rate, 24);
+	header.writeUInt32LE(rendered.rate * 4, 28);
+	header.writeUInt16LE(4, 32);
+	header.writeUInt16LE(16, 34);
+	header.write('data', 36);
+	header.writeUInt32LE(data.length, 40);
+	writeFileSync(join(outDir, `web_${name}.wav`), Buffer.concat([header, data]));
+	console.log(`web_${name}.wav peak ${peak.toFixed(2)}`);
+}

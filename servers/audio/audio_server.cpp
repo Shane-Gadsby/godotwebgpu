@@ -1522,6 +1522,25 @@ Dictionary AudioServer::get_reverb_stats() const {
 	return stats;
 }
 
+Dictionary AudioServer::get_reverb_impulse() const {
+	Dictionary result;
+	if (reverb_impulse.is_null()) {
+		return result;
+	}
+	PackedFloat32Array left;
+	PackedFloat32Array right;
+	left.resize(reverb_impulse->get_frames());
+	right.resize(reverb_impulse->get_frames());
+	for (int i = 0; i < reverb_impulse->get_frames(); i++) {
+		left.write[i] = reverb_impulse->get_channel(0)[i];
+		right.write[i] = reverb_impulse->get_channel(1)[i];
+	}
+	result["rate"] = reverb_impulse->get_rate();
+	result["left"] = left;
+	result["right"] = right;
+	return result;
+}
+
 void AudioServer::_occlusion_material_changed() {
 	occlusion_materials_version++;
 }
@@ -2419,6 +2438,7 @@ void AudioServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_reverb_supported"), &AudioServer::is_reverb_supported);
 	ClassDB::bind_method(D_METHOD("is_reverb_active"), &AudioServer::is_reverb_active);
 	ClassDB::bind_method(D_METHOD("get_reverb_stats"), &AudioServer::get_reverb_stats);
+	ClassDB::bind_method(D_METHOD("get_reverb_impulse"), &AudioServer::get_reverb_impulse);
 
 	ClassDB::bind_method(D_METHOD("is_stream_registered_as_sample", "stream"), &AudioServer::is_stream_registered_as_sample);
 	ClassDB::bind_method(D_METHOD("register_stream_as_sample", "stream"), &AudioServer::register_stream_as_sample);

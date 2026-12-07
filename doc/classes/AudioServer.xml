@@ -164,6 +164,18 @@
 				Returns the sample rate at the output of the [AudioServer].
 			</description>
 		</method>
+		<method name="get_reverb_impulse" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the impulse response of the room the listener is in, as the reverb tracer last made it, as a [Dictionary] with the keys [code]"rate"[/code] (the mix rate), [code]"left"[/code] and [code]"right"[/code] (a [PackedFloat32Array] each, the two ears). It is empty until the first one. Useful for looking at what the tracer found, or for saving it.
+			</description>
+		</method>
+		<method name="get_reverb_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the reverb tracer did in its last update, as a [Dictionary] with the keys [code]"paths"[/code] (how many paths it followed), [code]"rays"[/code] (how many rays that took), [code]"usec"[/code] (the time it spent on the main thread, in microseconds, over all the frames the update was spread across), [code]"impulse_seconds"[/code] (the length of the impulse response in use) and [code]"impulses"[/code] (how many impulse responses it has handed over since the game started; an estimate that sounds like the last is not handed over).
+			</description>
+		</method>
 		<method name="get_occlusion_layer_material" qualifiers="const">
 			<return type="AcousticMaterial" />
 			<param index="0" name="layer_number" type="int" />
@@ -247,6 +259,18 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if this platform can do HRTF panning. It always can natively; on the web it needs [code]AudioWorklet[/code], which every current browser has. Use it to hide the option from a graphics or audio menu when it would do nothing.
+			</description>
+		</method>
+		<method name="is_reverb_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [AudioStreamPlayer3D] nodes get the traced reverb right now: [member reverb_enabled] is [code]true[/code] and [method is_reverb_supported] is too.
+			</description>
+		</method>
+		<method name="is_reverb_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this platform can do the path-traced reverb. It needs 3D physics, which the build has unless it was made without.
 			</description>
 		</method>
 		<method name="is_occlusion_active" qualifiers="const">
@@ -437,6 +461,16 @@
 			Name of the current device for audio input (see [method get_input_device_list]). On systems with multiple audio inputs (such as analog, USB and HDMI audio), this can be used to select the audio input device. The value [code]"Default"[/code] will record audio on the system-wide default audio input. If an invalid device name is set, the value will be reverted back to [code]"Default"[/code].
 			[b]Note:[/b] [member ProjectSettings.audio/driver/enable_input] must be [code]true[/code] for audio input to work. See also that setting's description for caveats related to permissions and operating system privacy settings.
 		</member>
+		<member name="reverb_enabled" type="bool" setter="set_reverb_enabled" getter="is_reverb_enabled" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes get the reverb of the room the listener is in. Rays from the listener bounce off the colliders (with the absorption of their [AcousticMaterial], the same lookup occlusion uses), and what they find becomes an impulse response that the sounds are convolved with: a small tiled room rings brightly for a second, a hall for several, open ground not at all. It is recomputed a few times a second (see [member reverb_quality]) and crossfaded when it changes, and a listener who stands still costs a trace and nothing else.
+			The reverb is mixed into the [code]Master[/code] bus, on native platforms and in web exports ([code]AudioSamplePlayback[/code] and Stream playback do it the same way). It needs a physics engine that can ray cast.
+		</member>
+		<member name="reverb_level_db" type="float" setter="set_reverb_level_db" getter="get_reverb_level_db" default="0.0">
+			Makes the reverb louder or quieter, in decibels. At [code]0.0[/code] a sound is as reverberant as the room says it is, relative to the same sound heard from 1 m away.
+		</member>
+		<member name="reverb_quality" type="int" setter="set_reverb_quality" getter="get_reverb_quality" enum="AudioServer.ReverbQuality" default="1">
+			How much work the reverb does: [constant REVERB_QUALITY_LOW] follows 64 paths of 3 bounces once a second (impulse responses up to 1 s), [constant REVERB_QUALITY_MEDIUM] 160 paths of 6 bounces twice a second (up to 2 s), [constant REVERB_QUALITY_HIGH] 384 paths of 10 bounces four times a second (up to 3.5 s). The work is spread over the physics frames.
+		</member>
 		<member name="occlusion_default_material" type="AcousticMaterial" setter="set_occlusion_default_material" getter="get_occlusion_default_material">
 			The acoustic material that colliders use when their physics layer has none in the table, and that have no [AcousticSurface3D]. If it is [code]null[/code], they use a built-in material with a [member AcousticMaterial.transmission] of [code]0.3[/code] and a [member AcousticMaterial.cutoff_frequency] of [code]1500[/code], about what a closed wall does. The project setting [code]audio/acoustics/default_material[/code] sets it at startup.
 		</member>
@@ -515,6 +549,15 @@
 		</constant>
 		<constant name="OCCLUSION_QUALITY_HIGH" value="2" enum="OcclusionQuality">
 			Nine rays for each sound, traced 60 times a second.
+		</constant>
+		<constant name="REVERB_QUALITY_LOW" value="0" enum="ReverbQuality">
+			Few paths, a short impulse response and an update once a second.
+		</constant>
+		<constant name="REVERB_QUALITY_MEDIUM" value="1" enum="ReverbQuality">
+			The default: an update twice a second, for impulse responses up to 2 seconds.
+		</constant>
+		<constant name="REVERB_QUALITY_HIGH" value="2" enum="ReverbQuality">
+			The most paths and bounces, an update four times a second, for impulse responses up to 3.5 seconds.
 		</constant>
 	</constants>
 </class>

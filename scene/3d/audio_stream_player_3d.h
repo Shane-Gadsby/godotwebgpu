@@ -237,8 +237,8 @@ public:
 	// For AudioOcclusionTracer: where this sound and the listener that hears it are, or false when there is nothing to
 	// trace (not playing, out of range, opted out).
 	bool get_occlusion_query(AudioOcclusionQuery &r_query) const;
-	// The same for AudioReverbTracer, which only needs the listener: a sound that is playing and heard, whether or not
-	// it takes part in occlusion.
+	// The same for AudioReverbTracer, which only needs the listener: from any sound in the tree (playing or not, heard or
+	// not), so that the room is known before a sound starts.
 	bool get_reverb_query(AudioOcclusionQuery &r_query) const;
 	bool _get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const;
 #endif

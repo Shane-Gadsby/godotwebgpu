@@ -1,28 +1,35 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="AcousticMaterial" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
-		What sound does when it passes through a collider.
+		What sound does when it passes through or bounces off a collider.
 	</brief_description>
 	<description>
-		Describes how a collider treats sound that passes through it, for dynamic occlusion (see [member AudioServer.occlusion_enabled]). [member transmission] is how much of the sound's level gets through, and [member cutoff_frequency] is the frequency above which the sound is muffled.
+		Describes how a collider treats sound that passes through it, for dynamic occlusion (see [member AudioServer.occlusion_enabled]), and sound that bounces off it, for the path-traced reverb (see [member AudioServer.reverb_enabled]). [member transmission] is how much of the sound's level gets through, and [member cutoff_frequency] is the frequency above which the sound is muffled. [member absorption] and [member high_frequency_absorption] are how much of the energy of a reflection the surface takes.
 		A ray from the listener to a 3D sound that crosses several colliders multiplies their transmissions and cascades their cutoffs, so two walls of 0.3 give 0.09, and two walls that cut at 1500 Hz cut at about 1060 Hz.
 		A collider takes its material from an [AcousticSurface3D] child if it has one. Otherwise it takes the material of its physics layer from the table set with [method AudioServer.set_occlusion_layer_material] (or the project settings [code]audio/acoustics/layer_materials/layer_N[/code]), and if its layer has none, [member AudioServer.occlusion_default_material].
 		Some values to start from:
 		[codeblock lang=text]
-		Material         transmission  cutoff_frequency
-		Curtain          0.8           6000
-		Glass window     0.5           4000
-		Wooden door      0.35          2500
-		Brick wall       0.1           800
-		Concrete wall    0.03          400
-		Vault door       0.0           100
+		Material         transmission  cutoff_frequency  absorption  high_frequency_absorption
+		Curtain          0.8           6000              0.35        0.6
+		Glass window     0.5           4000              0.05        0.03
+		Wooden door      0.35          2500              0.1         0.1
+		Brick wall       0.1           800               0.03        0.05
+		Concrete wall    0.03          400               0.01        0.03
+		Carpet           (floor)                         0.1         0.6
+		Vault door       0.0           100               0.02        0.02
 		[/codeblock]
 	</description>
 	<tutorials>
 	</tutorials>
 	<members>
+		<member name="absorption" type="float" setter="set_absorption" getter="get_absorption" default="0.2">
+			The fraction of the energy of a reflection that the surface takes at low and middle frequencies (below about 2 kHz). [code]0.0[/code] is a mirror, [code]1.0[/code] an open window. A bare room with a value of [code]0.1[/code] rings for about a second, one with [code]0.4[/code] for a quarter of that.
+		</member>
 		<member name="cutoff_frequency" type="float" setter="set_cutoff_frequency" getter="get_cutoff_frequency" default="1500.0">
 			The cutoff, in hertz, of the second-order low-pass filter that sound passing through the material goes through. Higher frequencies are cut, so a lower value gives a duller sound. [code]20000[/code] does not muffle the sound at all.
+		</member>
+		<member name="high_frequency_absorption" type="float" setter="set_high_frequency_absorption" getter="get_high_frequency_absorption" default="0.3">
+			The same for high frequencies (above about 2 kHz). Soft things (carpet, curtains, people) take far more of the highs than the lows, which is what makes a furnished room sound dull and a tiled one bright.
 		</member>
 		<member name="transmission" type="float" setter="set_transmission" getter="get_transmission" default="0.3">
 			How much of the sound's level (its amplitude, not its power) passes through the material. [code]1.0[/code] lets all of it through, [code]0.0[/code] none. [code]0.3[/code] is about -10 dB, [code]0.1[/code] is -20 dB.

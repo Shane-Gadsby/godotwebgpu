@@ -612,6 +612,86 @@ func _occlusion() -> void:
 	camera.queue_free()
 
 
+# Path-traced reverb: a looping 3D sound in a closed room, then in the open. The tracer and the estimate are the engine's C++
+# on both platforms, so the impulse response is the same numbers natively and on the web; what the web adds is the send
+# and the ConvolverNodes (run_tests.mjs compares those with the native convolver sample for sample, run_e2e.mjs counts the
+# convolvers the export makes). A native run has Stream playback, which convolves in AudioServer.
+func _reverb() -> void:
+	_check("reverb_supported", AudioServer.is_reverb_supported())
+	_check("reverb_off_by_default", not AudioServer.is_reverb_enabled())
+	var camera := Camera3D.new()
+	add_child(camera)
+	camera.make_current()
+	var player := AudioStreamPlayer3D.new()
+	player.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+	player.max_distance = 0.0
+	add_child(player)
+	player.position = Vector3(0, 1.4, -3)
+	player.play()
+	# A room of 5 x 3 x 8 metres, with thin walls.
+	var walls := Node3D.new()
+	add_child(walls)
+	for slab in [
+		[Vector3(0, -0.25, 0), Vector3(6, 0.5, 9)], [Vector3(0, 3.25, 0), Vector3(6, 0.5, 9)],
+		[Vector3(-2.75, 1.5, 0), Vector3(0.5, 3, 9)], [Vector3(2.75, 1.5, 0), Vector3(0.5, 3, 9)],
+		[Vector3(0, 1.5, -4.25), Vector3(5, 3, 0.5)], [Vector3(0, 1.5, 4.25), Vector3(5, 3, 0.5)]]:
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		shape.shape = BoxShape3D.new()
+		shape.shape.size = slab[1]
+		body.add_child(shape)
+		body.position = slab[0]
+		walls.add_child(body)
+	camera.position = Vector3(0, 1.6, 2.5)
+	await _physics_frames(5)
+	_check("reverb_off_no_impulse", AudioServer.get_reverb_impulse().is_empty())
+
+	AudioServer.reverb_enabled = true
+	_check("reverb_enabled", AudioServer.reverb_enabled)
+	_check("reverb_active", AudioServer.is_reverb_active())
+	for quality in [AudioServer.REVERB_QUALITY_LOW, AudioServer.REVERB_QUALITY_MEDIUM, AudioServer.REVERB_QUALITY_HIGH]:
+		AudioServer.reverb_quality = quality
+		_check("reverb_quality_%d" % quality, AudioServer.reverb_quality == quality)
+		await _physics_frames(240)
+		var stats := AudioServer.get_reverb_stats()
+		var impulse := AudioServer.get_reverb_impulse()
+		_log("reverb_quality_%d_impulse_seconds" % quality, snappedf(stats["impulse_seconds"], 0.01))
+		_log("reverb_quality_%d_rays" % quality, stats["rays"])
+		_log("reverb_quality_%d_usec_over_the_update" % quality, stats["usec"])
+		_check("reverb_found_the_room_quality_%d" % quality, not impulse.is_empty() and stats["impulses"] >= 1 and stats["rays"] > 0)
+		_check("reverb_closed_room_rings_quality_%d" % quality, stats["impulse_seconds"] > 0.15 and stats["impulse_seconds"] < 3.6)
+		_check("reverb_playing_quality_%d" % quality, player.playing)
+	var closed_seconds: float = AudioServer.get_reverb_stats()["impulse_seconds"]
+
+	# An opt-out player sends nothing, and still plays.
+	player.use_reverb = false
+	_check("reverb_player_opt_out", not player.use_reverb)
+	await _physics_frames(10)
+	_check("reverb_opt_out_playing", player.playing)
+	player.use_reverb = true
+
+	# The room goes and the listener stands on open ground: the next impulse response is short.
+	walls.queue_free()
+	var floor_body := StaticBody3D.new()
+	var floor_shape := CollisionShape3D.new()
+	floor_shape.shape = BoxShape3D.new()
+	floor_shape.shape.size = Vector3(200, 1, 200)
+	floor_body.add_child(floor_shape)
+	floor_body.position = Vector3(0, -0.5, 0)
+	add_child(floor_body)
+	await _physics_frames(420)
+	var open_seconds: float = AudioServer.get_reverb_stats()["impulse_seconds"]
+	_log("reverb_open_ground_seconds", snappedf(open_seconds, 0.01))
+	_check("reverb_open_ground_shorter", open_seconds < closed_seconds * 0.6 and open_seconds < 0.5)
+	floor_body.queue_free()
+
+	AudioServer.reverb_enabled = false
+	await _physics_frames(10)
+	_check("reverb_player_playing_after_switch_off", player.playing)
+	player.queue_free()
+	camera.queue_free()
+
+
 func _stream_playback() -> void:
 	# Stream playback goes through AudioServer's mixer on every platform, web included.
 	var plain := _wav(0.4)
@@ -691,6 +771,7 @@ func _ready() -> void:
 		await _spatial_and_polyphonic()
 		await _hrtf()
 		await _occlusion()
+		await _reverb()
 		await _stream_playback()
 		await _limitation_warnings()
 

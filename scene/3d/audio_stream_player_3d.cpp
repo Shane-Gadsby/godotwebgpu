@@ -934,7 +934,8 @@ bool AudioStreamPlayer3D::get_reverb_query(AudioOcclusionQuery &r_query) const {
 }
 
 bool AudioStreamPlayer3D::_get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const {
-	if ((p_for_occlusion && !use_occlusion) || !internal->active.is_set() || internal->stream.is_null() || !is_inside_tree()) {
+	// Occlusion needs a sound that is playing; the reverb only the listener, so that the room is known before a sound starts.
+	if (!is_inside_tree() || (p_for_occlusion && (!use_occlusion || !internal->active.is_set() || internal->stream.is_null()))) {
 		return false;
 	}
 	Ref<World3D> world_3d = get_world_3d();
@@ -961,7 +962,7 @@ bool AudioStreamPlayer3D::_get_trace_query(AudioOcclusionQuery &r_query, bool p_
 			listener_node = listener;
 		}
 		const float distance = (listener_node->get_global_transform().origin - source).length();
-		if ((max_distance > 0 && distance > max_distance) || distance >= nearest) {
+		if ((p_for_occlusion && max_distance > 0 && distance > max_distance) || distance >= nearest) {
 			continue;
 		}
 		nearest = distance;

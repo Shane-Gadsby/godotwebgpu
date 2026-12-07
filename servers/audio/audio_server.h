@@ -411,6 +411,8 @@ public:
 	// What the tracer did in its last update (it calls set_reverb_stats(); see AudioReverbTracer).
 	void set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse);
 	Dictionary get_reverb_stats() const;
+	// The impulse response in use, for looking at (rate, left, right as PackedFloat32Arrays); empty before the first.
+	Dictionary get_reverb_impulse() const;
 
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);

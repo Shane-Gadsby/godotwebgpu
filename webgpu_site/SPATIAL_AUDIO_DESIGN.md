@@ -1,6 +1,6 @@
 # Spatial Audio with Traced Rays: Design
 
-**Status (2026-12-07): HRTF panning (§3.6) and dynamic occlusion (§3.7) are built; reverb is designed and measured, not built.** This is board task 98 (HRTF panning,
+**Status (2026-12-07): HRTF panning (§3.6), dynamic occlusion (§3.7) and the path-traced reverb (§3.8) are built.** This is board task 98 (HRTF panning,
 dynamic occlusion and path-traced reverb for 3D sound). The dated status lives in `webgpu_notes/TASKS.md` §2.69;
 this document holds the design. The measurement tool is `webgpu_tests/audio_rays/` (`run.sh`; raw results under
 `results/<date>/`).
@@ -214,13 +214,83 @@ What it is: a wall between a 3D sound and the listener makes the sound quieter a
   whatever it is made of, so thick and thin walls differ only through their materials); an `Area3D` reverb send is
   occluded with the dry sound, though it carries the room more than the line to the source.
 
+### 3.8 Path-traced reverb (built)
+
+What it is: a 3D sound gets the reverb of the room the listener is in, found by tracing the colliders, so a tiled bathroom,
+a hall and open ground sound different without anyone setting reverb zones. Switchable at run time
+(`AudioServer.reverb_enabled`, `reverb_quality`, `reverb_level_db`), with the project settings `audio/general/3d_reverb`,
+`3d_reverb_quality` and `3d_reverb_level_db` as the start values and `AudioStreamPlayer3D.use_reverb` as a per-node opt-out.
+
+- **Why an impulse response.** The tracer already finds where the energy goes, and a convolution keeps what comes out of
+  it: the early reflections, the slap from a far wall, a lows-and-highs decay that differs. A parametric reverb would need a
+  dozen numbers made up from the same rays, and the web side would need its own reverb in a worklet. Convolution is one
+  `ConvolverNode` there, which the browser does natively. The cost is a convolver per platform and a crossfade when the room
+  changes, both small (below).
+- **The estimate (`servers/audio/audio_reverb.h`, `scene/3d/audio_reverb_tracer.cpp`).** Listener centred: one impulse
+  response for the room the listener is in, not one per source. `paths` rays leave the listener on a Fibonacci sphere (the
+  same every time, so a listener who stands still gets the same answer) and bounce `bounces` times. Each hit has a material
+  (the occlusion tracer's lookup, which now also holds an absorption for the low and the high band: `AcousticMaterial.absorption`
+  and `high_frequency_absorption`, defaults 0.2 and 0.3), takes that fraction of the energy off the path, and sends one
+  more ray at the listener. If that ray is not blocked, the energy that a Lambertian surface sends that way is added to a
+  histogram at the time it takes the sound (path length over 343 m/s), in 4 ms bins and two bands (split at 2 kHz, the high
+  band with a little air absorption on top). The next direction is a mix of the mirror direction and a cosine-weighted
+  diffuse one (0.7 diffuse), from a generator seeded by the path's number, so it is repeatable too.
+- **The level is physical.** A path carries 1/N of a source's energy, and a reflection at distance r that sees the listener
+  at an angle theta to the surface normal contributes `4 e (1 - a) cos(theta) / r^2` to the bin it falls in: the energy the
+  listener (as a small sphere) catches, relative to what the same sphere catches of the same source heard direct from 1 m
+  away. In a closed room that sums to `16 pi / (S (-ln(1 - a)))` (Eyring's reverberant level at 1 m), and the unit tests check
+  it: 1.65 against 1.79 for a 6 x 5 x 3 m room of 0.2 absorption, and the decay 23 against 26.8 per second. A nearer hit than
+  0.5 m counts as 0.5 m, so a wall at arm's length does not make a spike. So `reverb_level_db = 0` means "as reverberant as the
+  room is", and the sounds' own volumes carry through.
+- **Why a tail.** A hall at 15 m between walls needs 70 bounces to ring for 3 s, which costs as many rays as a path trace
+  of that length. Instead a path is followed for only 3, 6 or 10 bounces, and what is still alive at the end is continued as
+  an exponential: its energy decays at the rate the later half of the bounces measured (energy lost to the surface, the air
+  and escapes through openings, per metre of path, an escape counting as a segment of average length), and it returns energy
+  to the listener at the rate the same bounces returned it per unit of energy still travelling. A room with an open door
+  therefore decays faster than the same room closed (the unit test: 15.5 against 11.5 per second), and a long hall rings
+  for its own time at the cost of a short one.
+- **The impulse response.** Per band the histogram's envelope (amplitude from energy per sample, interpolated between bins)
+  scales white noise, one noise per ear, and the low band takes a Butterworth low-pass of the noise at 2 kHz and the high band
+  the rest, so equal energy in both is white. It ends where the energy has fallen 50 dB below its peak (at least 0.1 s, at
+  most the quality's `max_seconds`) with a cosine fade over its last tenth. It is made at the mix rate, because a
+  `ConvolverNode` resamples a buffer of any other rate and would then no longer match the native convolution.
+- **Time slicing, and not doing it twice.** An update is a state machine that does a bounded amount each physics frame:
+  about 320 rays per thread (the worker pool takes the same job as high-priority group tasks), then the synthesis in
+  blocks of 16k samples, then the spectra of the partitions in blocks of 24 if the mixer will convolve. An estimate whose
+  energy in four time windows and decay rate per band are within 0.75 dB and 10% of the one in use is dropped, so a listener
+  who stands still costs the trace and nothing else, and the browser never re-prepares a convolver for the same room. A
+  new estimate starts every `1 / update_hz` seconds from where the listener is then.
+- **The send.** Each playing 3D sound makes a mono mix of its signal (0.5 (L + R)) after HRTF and occlusion and before the
+  3D distance filter and the volumes. It is scaled by `volume_db` alone, with no distance attenuation (a diffuse field does
+  not depend on distance, so a far sound in a hall is mostly hall), faded out towards `max_distance`, and quantised to 1/128
+  so a settled send stops changing. Behind a wall it sends less, through the occlusion gain and low-pass. The sum is convolved
+  and added to the Master bus before its effects. A sound that is not in range of a listener sends nothing.
+- **Native (`AudioReverbConvolver`).** Uniform partitioned FFT convolution: blocks of 512, FFT size 1024, the left and right
+  ears packed into one transform in each direction, the input's spectrum kept for as many blocks as the response has
+  partitions, silence skipped once the history is empty. It only gets impulse responses (and their spectra, taken off the
+  mixer thread) once a Stream playback has sent something. A new response starts a second convolver, its history empty,
+  that fades in linearly over 0.5 s while the first fades out; one that arrives during a fade waits for it.
+- **Web (`GodotSampleDriver`).** The same, with Web Audio nodes: a `GainNode` per playback that downmixes to one channel,
+  tapped before the shelf and the volumes, into a shared mono input; a `ConvolverNode` (`normalize = false`, set before the
+  buffer) per impulse response, with a gain that ramps 0 to 1 over 0.5 s as the old one ramps 1 to 0; and the sum into the
+  Master bus's input. A timer finds the end of a fade in a live context. Stereo from a mono input and a two channel buffer
+  is what Chrome's `ConvolverNode` does without being asked.
+- **Parity.** `webgpu_tests/web_audio/reverb_reference.bin` is a run of the engine's `AudioReverbSend` and
+  `AudioReverbConvolver` on stereo noise (a send gain that changes four times, an impulse response of 0.5 s and one of 0.75 s
+  fading in at a block, the level 0.7): the web driver matches it to 3.8e-6 over a run with a peak of 2.3, and the controls
+  (level x1.25, the ears swapped, the send x0.8, no send) differ by 0.46 to 3.3.
+- **Not covered.** One room for the listener (a source in the next room hears the listener's reverb, less through the
+  occlusion gain); no early reflections that depend on the source's position; no diffraction through an open door beyond what
+  the paths that escape cost the decay; the reverb goes to Master (not a bus of its own); surround output gets the reverb in
+  the front pair; no per-source send amount; two bands only.
+
 ## 4. The two halves of each feature
 
 | feature | native (`AudioServer`) | web (`GodotSampleDriver`) |
 |---|---|---|
 | HRTF (built) | `AudioHRTFVoice` in `AudioServer::_mix_step()` | The same voice in an `AudioWorklet`, from the same table (§3.6): `PannerNode`'s own set differs per browser. |
 | occlusion (built) | `AudioOcclusionFilter` in `AudioServer::_mix_step()`: a per-voice gain and Butterworth low-pass whose parameters settle over a mix block (§3.7) | `GainNode` and `BiquadFilterNode` per voice, the same curve and settling |
-| reverb | Partitioned convolution on a bus effect | `ConvolverNode` on the bus; crossfade two when the impulse response changes |
+| reverb (built) | Partitioned FFT convolution of the sends of the Stream playbacks, added to Master (`AudioReverbConvolver`, §3.8) | `GainNode` sends into `ConvolverNode`s on Master; two crossfade when the impulse response changes |
 
 The occlusion parameters cross into JS only when they change, as every other per-frame Sample update does
 (`CLAUDE.md`, web audio rules).
@@ -231,7 +301,7 @@ The occlusion parameters cross into JS only when they change, as every other per
 2. ~~Design and measurements~~ (this document; the Box3D ray-start fix, §4.118).
 3. ~~HRTF panning~~ (§3.6; `TASKS.md` §2.69).
 4. ~~Dynamic occlusion~~ (§3.7; `TASKS.md` §2.69).
-5. **Path-traced reverb**: impulse responses from the listener at a low rate, crossfaded.
+5. ~~Path-traced reverb~~ (§3.8; `TASKS.md` §2.69).
 6. Only if the CPU budget runs out: trace on the GPU with the BVH from `RAY_TRACING_DESIGN.md`.
 
 ## 6. Follow-ups found on the way
