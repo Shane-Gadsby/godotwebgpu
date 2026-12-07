@@ -3636,7 +3636,7 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 2 DONE 2026-12-07` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3 BUILT 2026-12-07` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -3849,34 +3849,125 @@ FSR 2 with spinning rocks (the motion pass) 2.6%, a reflection probe 2.7%; the c
 Of the 4.3 ms, the shadow cull itself is about 1 ms (GPU stamps "Virtual Geometry Shadow Cull" in `--gpu-profile`; it is
 not the thread count that costs, so the level run saved little time, only room), which is the argument for the BVH below.
 
+**Status 2026-12-07 (phase 3, same machine, RTX 4080 SUPER, load average 20 from other workers).** All three parts are built
+and tested. Files: `servers/rendering/virtual_geometry_data.{h,cpp}` (the format, `pack()`, `upgrade()`),
+`modules/meshoptimizer/virtual_geometry_builder.cpp` (now ends in `pack()`), `servers/rendering/renderer_rd/virtual_geometry/`
+(the cull's two passes, the transient index buffer, the page pool and loader), the cull and debug shaders,
+`mesh_storage.cpp` (`_virtual_geometry_current()` converts old data), `tests/servers/rendering/test_virtual_geometry_data.cpp`
+and `webgpu_tests/virtual_geometry/` (`run.sh`, `main.gd` with `flight=`, `compare_seq.gd`).
+
+**1. Tasks in the cull.** Timed as the GPU stamp "Virtual Geometry Cull" (`--gpu-profile`, mean of the last 40 frames), arms
+interleaved, three rounds, 1280x720:
+
+| Scene | Arm | Camera cull ms | Shadow cull ms | Tests (camera / shadow) |
+|---|---|---|---|---|
+| 20 x 20 rocks of 361 K triangles (9.7 K clusters), no shadows | every cluster | 0.127, 0.145, 0.149 | | 2.19 M |
+| | tasks | 0.078, 0.093, 0.097 | | 0.40 M |
+| 20 x 20 of the 3.2 M triangle rock (87 K clusters), no shadows | every cluster | 0.304, 0.314, 0.320 | | 6.03 M |
+| | tasks | 0.166, 0.170, 0.274 (shared GPU) | | 1.49 M |
+| the same with the sun's shadows | every cluster | 0.291, 0.326, 0.310 | 0.506, 0.589, 0.542 | 6.03 M / 12.5 M |
+| | tasks | 0.147, 0.145, 0.146 | 0.184, 0.182, 0.183 | 1.5 M / 3.0 M |
+
+So 3 to 5 times fewer tests, the camera cull about 40 to 50% shorter and the shadow cull 65% shorter; in these scenes the
+cull is a small share of the frame (0.15 of 5 ms) either way, the hierarchy matters when a scene's clusters grow (more
+instances, bigger meshes, more shadow views). The drawn set is identical: picture RMSE 0.00000 and the GPU's own triangle
+count equal, with and without the sun, in the test tier. What was tried first and was slower, so it is not what is in the tree:
+a bounding volume hierarchy walked depth first by one thread per task (0.26 ms against 0.13 on the 361 K field: the lanes
+diverge), and a workgroup per task with the first lane testing the task (0.87 ms against 0.34 on the 3.2 M field: launching
+the 521,000 workgroups that fail is the cost). The listing pass wins because a pruned task costs one lane and no launch.
+The tree itself was dropped, since only its leaves (the tasks) are used; a second tier (tasks of tasks) would be the next
+step for meshes of millions of clusters, where the task count per instance itself grows.
+
+**2. The compact payload.** A cluster is a vertex table and 8-bit triangles: on the 361 K rock the payload is 4.38 MB against
+8.66 MB of 32-bit indices for the 722 K stored triangles (51%), and the whole blob 5.17 MB against 9.29 MB (56%, the cluster
+records grew from 64 to 80 bytes for the page fields); on the 3.2 M triangle rock 46.5 MB against 83.5 MB. That is 2.2 times
+on the payload and 1.8 times on the blob, not the 3 times estimated: the vertex table's 32-bit global indices are the larger
+half (about 2.4 of the 5.4 bytes a triangle), and sorting or delta coding them costs the shader a prefix sum per cluster.
+The cost on the GPU is the indices written for what is drawn: the frame's transient index buffer takes 12 bytes a drawn
+triangle (18 MB for the 1.43 M triangles of the 10 x 10 field) in place of the permanent index data of every level, and
+the writing is part of the cull's second pass (cooperative: the lanes of the workgroup write each drawn cluster's indices
+in turn). Blobs of the first format are rewritten on load (a rock of 9.7 K clusters in a few milliseconds; the converted
+copy is what a saved mesh stores).
+
+**3. Streaming.** 32 KB pages of sibling sets, a shared pool, GPU feedback and an LRU pool as designed above. The flight is
+`webgpu_tests/virtual_geometry` with `mesh=big n=24 spacing=8 flight=100`: a 192 m field of 576 instances of the 3.2 M
+triangle rock (one mesh, 39.4 MB of payload in 1,239 pages, 88 of them pinned) flown at 100 m/s between 1 and 3.4 m above
+the ground, with a 4 MB pool (128 slots) and one page a frame:
+
+| | Pages resident at the end | Loads, evictions | Worst frame against every page resident (RMSE, worst 1/16 block) | Main thread p99 / max outside the present call |
+|---|---|---|---|---|
+| every page resident (streaming off) | 1239 (all, loaded at first draw) | | | 1.16 / 4.17 ms (1.04 to 1.26 / 4.2 to 6.0 over six runs) |
+| 4 MB pool, one page a frame (the picture run) | 128 of 1239 (10%) | 169, 41 | 0.0031, 0.020 | |
+| 4 MB pool, 4 MB of pages a frame (the main thread run) | 128 of 1239 | 1,865, 1,737 by frame 120 (the pool is smaller than the working set, so pages churn) | | 1.23 / 5.45 ms |
+| 12 MB pool, 4 MB a frame | 177 of 1239 | 177, 0 | | |
+| 4 MB pool, near the first rocks, loads throttled to one page a frame, picture at frame 70 | | | 0.0037, 0.017 | |
+
+The picture's difference is detail that arrived
+a few frames late (the GPU report takes about three frames): at most 0.3% RMSE and 0.02 in a block. A mesh without the
+stand-in rule (a mutation, below) reads 1.3% and 0.10, and the test fails it. The pool never passes its budget (128 of
+128 slots) and the pages in use are a tenth of the data. The main thread's own cost (CPU time minus the present call, which
+on Xvfb is 28 ms of waiting) is within 0.1 ms at the 99th percentile (1.16 against 1.23 ms); the page uploads are one `buffer_update` per page, at
+most `streaming/upload_mb_per_frame` bytes a frame, and an eviction is a four byte update.
+
+The look hand-off `vg-stream-look-1` has the flight with the page view and the normal view.
+
+**Format, API and settings added in phase 3** (for the games using this):
+`rendering/virtual_geometry/use_hierarchy` (true), `max_visible_triangles` (16 M, the transient index buffer's cap),
+`streaming/enabled` (true), `streaming/budget_mb` (256), `streaming/upload_mb_per_frame` (4); `Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES`
+(and the editor's Display menu); `ArrayMesh.surface_get_virtual_geometry_info()` gained `version`, `payload_size_in_bytes`,
+`task_count`, `page_count`, `pinned_page_count`. Environment variables for runs and the test tier: `GODOT_VG_FLAT=1`,
+`GODOT_VG_STREAMING=0|1`, `GODOT_VG_STREAM_BUDGET_MB`, `GODOT_VG_STREAM_UPLOAD_MB`. `GODOT_VG_STATS=1` prints "VG streaming"
+and "VG cull work" lines.
+
 Known limits (each a deliberate cut, listed so the next phase starts from them):
 - Transparent, alpha-blended, skinned and blend-shaped surfaces, MultiMesh, particles, XR, and shadow maps made with dual
   paraboloid projection (omni lights in that mode, area lights) draw the full mesh.
-- **No cluster BVH yet.** An instance still tests every cluster of its level run (the cull is O(clusters of the DAG), not
-  O(visible)); a level's smallest and largest error span too much geometry for the run to be tight (about 60% of all clusters
-  are tested in the field above). A BVH over the DAG (nodes carrying the smallest self error and largest parent error of
-  what is below, a traversal that stops at a node the view or the error test rejects) is the next step, and is a format
-  change (rebuild existing data). Worth doing when a mesh passes some tens of thousands of clusters, or shadow views multiply.
+- **Tasks, not a tree.** The cull's cost is a 64th of the clusters of every instance plus what is in view, so it still
+  grows with the number of instances times the size of the DAG, by a constant 64 times less. A second tier (tasks of
+  tasks, tested before the task pass) is the next step for meshes of millions of clusters or thousands of instances.
 - Shadow detail follows the shadow map, so a shadow can sit up to the threshold in texels off the surface it shades;
   at 1 texel the usual shadow bias covers it, a coarse value can show as self-shadowing (see the property's description).
 - The draw's buffer region has a fixed ceiling: `max_clusters_per_instance` (default 4096) for the camera and the motion list,
   `max_clusters_per_shadow_view` (default 2048) for a shadow view. A mesh close up at a tiny threshold can want more:
   clusters past the room are not drawn and a warning says so once.
 - The rendering info's GPU count lags a few frames and leaves a surface at a coarser mesh LOD as the CPU counted it.
-- The index data is 32-bit global indices for every level (about 2x the source indices, 20 bytes a draw command): phase 3
-  compresses it. No streaming yet: the whole DAG is resident.
+- **Only the index data streams.** Every level indexes the mesh's own vertex buffer, which stays whole in video memory (for
+  the 3.2 M triangle rock 1.6 M vertices, more than its 39 MB of payload), as do the cluster records (80 bytes each, a
+  tenth of the payload) and the tasks. Streaming the vertices means a vertex buffer per page (the clusters' vertices
+  copied, so a page is self contained); that grows the data back and is not built. The whole blob stays in system memory.
+- **Pop-in after a load, not a hitch.** A mesh drawn for the first time shows its pinned (coarsest) pages and gains detail over
+  the next frames (one report takes about three frames, and then 4 MB of pages a frame); a camera cut to a place the
+  streaming has not seen shows stand-ins for a moment. Raise `streaming/upload_mb_per_frame` for a loading screen.
+- The transient index buffer is sized from the viewport's instances (about two triangles a pixel each) and from the GPU's
+  report afterwards; a scene that outgrows it draws without the clusters that do not fit for the few frames the report takes
+  and warns once.
 - Occlusion is against last frame's depth, no second pass to repair what it culled wrongly, so disocclusion can lag a
   frame. No cone (backface cluster) culling yet; the cluster cones are not stored.
 - Precision: single-precision scenes only (`precision=double` is not handled), and LOD error ignores vertex shader
   displacement (wind, displacement maps) and non-uniform scale beyond its largest axis.
-Tested by `webgpu_tests/virtual_geometry/run.sh` (the importer path; the rock field drawn normal, virtual geometry, and
+Tested by `webgpu_tests/virtual_geometry/run.sh` (`ONLY=hierarchy,streaming` runs a comma list of its sections: import,
+field, shadows, moving, hierarchy, payload, streaming): the importer path; the rock field drawn normal, virtual geometry, and
 virtual geometry without the occlusion test; the same with the sun, an omni light and a spot light casting shadows,
 checking that the shadow cull drew something, the picture and that the reported triangles are the GPU's; FSR 2 with
-spinning rocks; a reflection probe; all pass on the 4080 under Xvfb) and by a `dev_mode=yes` native editor build
-(`warnings=extra werror=yes`).
+spinning rocks; a reflection probe; the task cull against testing every cluster (the same picture and GPU triangle count,
+under half the tests, with and without shadows); the payload under 60% of 32-bit indices; and the fast flight (the picture
+of 22 frames against the same flight with every page resident, the pool inside its budget, a tenth of the pages resident,
+paging out, the main thread's p99 within 1 ms, and a throttled close-up run where stand-ins must draw and leave no hole). 33
+checks, all pass on the 4080 under Xvfb. The data format has a unit test
+(`tests/servers/rendering/test_virtual_geometry_data.cpp`, `--test --test-case="*VirtualGeometry*"`: 3 cases, 18,941
+assertions: pack and read back every cluster's triangles, the page invariants, upgrade of the first format).
+Each new check was shown to fail on a mutation of the shader or loader (and the mutation then reverted): the task test loosened
+to 3 times the error threshold fails the two picture and triangle checks (RMSE 0.053, 1.48 M against 1.81 M triangles); the
+stand-in rule removed fails both hole checks (RMSE 0.013 and block 0.100 in the flight, 0.016 and 0.082 in the close-up); a 3 ms
+spin per page load fails the main thread check (p99 98 ms against 1 ms). The pool, residency and paging checks read the loader's
+own counters: the same flight with a 12 MB pool (256 slots, no evictions) fails the budget and the paging checks.
+The unit test and these runs are all of the checks; the scene shaders were not touched, so `scene_variant_guards` (trap 125)
+has nothing to add: the cull and debug shaders are compute and a dedicated draw pipeline of their own.
 
-- The bake-key and web templates were not rebuilt for this change (the shader baker only gained the one requirement
-  bit); run `webgpu_tests/bake_key/run.sh` and a web template build before merging to `webgpu-4.8`.
+- Merge checks: no file listed in `servers/rendering/shader_toolchain.py` changed in phase 3, so the bake key stands; the
+  web template (`scons platform=web target=template_release webgpu=yes opengl3=no threads=no dlink_enabled=no`) builds from
+  this tree (the shared code compiles there; `virtual_geometry_data.cpp` is in it, and nothing creates the renderer
+  object on WebGPU).
 
 **Traps found in 2.72 (numbered inside the section; the coordinator renumbers on merge).**
 
@@ -3912,6 +4003,31 @@ spinning rocks; a reflection probe; all pass on the 4080 under Xvfb) and by a `d
 - **Trap 2.72-i: GPU stamps (`--gpu-profile`) are the way to cost one pass.** A timer on the viewport includes everything.
   `RENDER_TIMESTAMP("...")` around a pass, with `godot --gpu-profile`, shows its time; skipping only the dispatch (a
   temporary environment variable) showed the shadow cull's 1 ms is the dispatch, not the buffer updates around it.
+- **Trap 2.72-j: a buffer that is a storage buffer and the argument of an indirect dispatch in one compute list.** The
+  second pass of the cull dispatches indirectly from the buffer the first pass counted into; binding that same buffer in the
+  uniform set (it is declared in the shader) made the render graph see two usages of one buffer in one list, and the camera's
+  draws read a count of zero, but only in a scene with shadows (so the first tests passed). Bind a dummy buffer there. The
+  symptom was a camera that drew nothing, a statistics readback that said 0 while a synchronous read right after the cull
+  said 14,367 clusters, and a picture with only the shadows on the ground.
+- **Trap 2.72-k: a stale binary against edited project scripts hangs for ever (2.72-g again, in a worse place).** The tier
+  ran from a copy of the editor while `main.gd` gained a reference to the new `DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES`; the copy did not
+  know it, the script failed to parse, and the run sat at 97% CPU for ten minutes. Never edit the project or its scripts while
+  a tier runs on an older binary, and read the first lines of a hung run's log.
+- **Trap 2.72-l: "too coarse everywhere" is not a reason to drop a task while pages are missing.** A coarse cluster stands in
+  for finer ones that have not arrived, so it is drawn although its error is over the threshold. The task test keeps the
+  tasks of a mesh that has missing pages (`params.partial`), and the old level run of the flat cull is switched off for it
+  too, which a test with every page resident cannot show.
+- **Trap 2.72-m: cast after multiplying.** `(uint64_t)MAX(0.0, 0.04) * 1024 * 1024` is 0: the throttled loader ran unthrottled
+  and the first flight test "passed" with detail that arrived instantly. A check that a throttle works needs an arm where it
+  visibly differs (the close-up run asserts a non-zero picture difference for that reason).
+- **Trap 2.72-n: other workers share the session's scratchpad.** Someone overwrote `build.sh` in it between two of this
+  section's builds, so one "build" compiled nothing in the wrong tree and reported "up to date" for ten minutes of edits. Use
+  a private folder under the scratchpad for scripts, logs and scratch projects.
+- **Trap 2.72-o: saving pictures costs the main thread 40 ms a frame.** The first main thread check ran with `seq=` on and its
+  p99 was the PNG writes. Time a flight in a run of its own, without the screenshots.
+- **Trap 2.72-p: a mutation of a shader that tests nothing is a green check that means nothing.** The first stand-in test used
+  the fully resident loader's thresholds (a block of 0.12) and passed a build with the stand-in rule removed (it reads 0.10).
+  Tighten a threshold until the mutation fails it and the real thing passes.
 
 
 ### 2.73 AAA gap list for native Vulkan Forward+ `OPEN` *(agreed with the user 2026-12-06; board tasks 109-122, tag `aaa`)*
@@ -4047,7 +4163,8 @@ stays a restart, because the shaders are built with the feedback writes at start
 - **Virtual geometry phase 3 hook (§2.72):** its page loader calls
   `RenderingStreamingBudget::get_singleton()->try_consume_upload(bytes)` before it uploads a page (false means try next
   frame), so geometry pages share the per-frame byte budget with textures and meshes and show in
-  `streaming_get_stats()` as `page_uploads` and `page_upload_bytes`. Nothing calls it yet.
+  `streaming_get_stats()` as `page_uploads` and `page_upload_bytes`. It does since 2026-12-07 (and has an allowance of its
+  own on top, `rendering/virtual_geometry/streaming/upload_mb_per_frame`).
 - `GODOT_HITCH_LOG=<ms>` (environment): prints `[hitch]` lines for frames over the threshold (0 = every frame) with
   the physics, process, sync and draw split, the main thread's own CPU time, and its time in each call that can stall
   (`servers/rendering/rd_hitch_stats.h`: RenderingDevice, Vulkan submit and present, the renderer's scene update and

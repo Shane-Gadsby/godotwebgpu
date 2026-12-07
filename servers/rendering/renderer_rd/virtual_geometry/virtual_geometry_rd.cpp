@@ -32,14 +32,14 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
-#include "core/templates/sort_array.h"
 #include "core/os/os.h"
+#include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-#include "servers/rendering/rendering_streaming_budget.h"
 #include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/rendering_streaming_budget.h"
 
 #include <float.h>
 
