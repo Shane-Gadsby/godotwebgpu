@@ -105,7 +105,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
     return vec;
 }
 
-#include "spd/ffx_spd.h"
+#include "ffx_spd.h"
 
 void computeFrameinterpolationGameVectorFieldInpaintingPyramid(FfxInt32x3 iGroupId, FfxInt32 iLocalIndex)
 {

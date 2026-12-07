@@ -20,7 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-#version 450
+//#version 450
 
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_samplerless_texture_functions : require
@@ -30,8 +30,8 @@
 
 #define FFX_OPTICALFLOW_BIND_CB_COMMON                       2
 
-#include "opticalflow/ffx_opticalflow_callbacks_glsl.h"
-#include "opticalflow/ffx_opticalflow_common.h"
+#include "ffx_opticalflow_callbacks_glsl.h"
+#include "ffx_opticalflow_common.h"
 
 #ifndef FFX_OPTICALFLOW_THREAD_GROUP_WIDTH
 #define FFX_OPTICALFLOW_THREAD_GROUP_WIDTH 16
@@ -46,7 +46,7 @@
 #define FFX_OPTICALFLOW_NUM_THREADS layout (local_size_x = FFX_OPTICALFLOW_THREAD_GROUP_WIDTH, local_size_y = FFX_OPTICALFLOW_THREAD_GROUP_HEIGHT, local_size_z = FFX_OPTICALFLOW_THREAD_GROUP_DEPTH) in;
 #endif // #ifndef FFX_OPTICALFLOW_NUM_THREADS
 
-#include "opticalflow/ffx_opticalflow_prepare_luma.h"
+#include "ffx_opticalflow_prepare_luma.h"
 
 FFX_OPTICALFLOW_NUM_THREADS
 void main()

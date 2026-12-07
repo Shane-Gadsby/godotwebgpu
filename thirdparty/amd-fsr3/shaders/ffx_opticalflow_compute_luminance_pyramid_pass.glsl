@@ -20,7 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-#version 450
+//#version 450
 
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_samplerless_texture_functions : require
@@ -36,9 +36,9 @@
 #define FFX_OPTICALFLOW_BIND_CB_COMMON                             7
 #define FFX_OPTICALFLOW_BIND_CB_SPD                                8
 
-#include "opticalflow/ffx_opticalflow_callbacks_glsl.h"
-#include "opticalflow/ffx_opticalflow_common.h"
-#include "opticalflow/ffx_opticalflow_compute_luminance_pyramid.h"
+#include "ffx_opticalflow_callbacks_glsl.h"
+#include "ffx_opticalflow_common.h"
+#include "ffx_opticalflow_compute_luminance_pyramid.h"
 
 #ifndef FFX_OPTICALFLOW_THREAD_GROUP_WIDTH
 #define FFX_OPTICALFLOW_THREAD_GROUP_WIDTH 256

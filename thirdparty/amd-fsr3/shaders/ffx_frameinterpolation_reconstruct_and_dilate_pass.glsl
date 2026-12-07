@@ -20,7 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-#version 450
+//#version 450
 
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_samplerless_texture_functions : require
@@ -34,9 +34,9 @@
 
 #define FFX_FRAMEINTERPOLATION_BIND_CB_FRAMEINTERPOLATION                   5
 
-#include "frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h"
-#include "frameinterpolation/ffx_frameinterpolation_common.h"
-#include "frameinterpolation/ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h"
+#include "ffx_frameinterpolation_callbacks_glsl.h"
+#include "ffx_frameinterpolation_common.h"
+#include "ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h"
 
 #ifndef FFX_FRAMEINTERPOLATION_THREAD_GROUP_WIDTH
 #define FFX_FRAMEINTERPOLATION_THREAD_GROUP_WIDTH 8

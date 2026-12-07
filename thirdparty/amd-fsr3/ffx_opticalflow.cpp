@@ -24,6 +24,16 @@
 #include <cmath>        // for fabs, abs, sinf, sqrt, etc.
 #include <string>       // for memset
 #include <cfloat>       // for FLT_EPSILON
+#include <cstring>      // for memset, memcpy, memcmp (Godot: <string> does not bring them in with libstdc++)
+
+#ifndef _countof
+#define _countof(array) (sizeof(array) / sizeof(array[0]))
+#endif
+
+#ifndef _MSC_VER
+#include <wchar.h>
+#define wcscpy_s wcscpy
+#endif
 #include "FidelityFX/host/ffx_opticalflow.h"
 
 #ifdef __clang__
@@ -32,10 +42,10 @@
 #endif
 
 #define FFX_CPU
-#include <FidelityFX/gpu/ffx_core.h>
-#include <FidelityFX/gpu/spd/ffx_spd.h>
-#include <FidelityFX/gpu/opticalflow/ffx_opticalflow_callbacks_hlsl.h>
-#include <ffx_object_management.h>
+#include "shaders/ffx_core.h"
+#include "shaders/ffx_spd.h"
+#include "shaders/ffx_opticalflow_callbacks_hlsl.h"
+#include "ffx_object_management.h"
 
 #define FFX_OPTICALFLOW_MAX_QUEUED_FRAMES 16
 

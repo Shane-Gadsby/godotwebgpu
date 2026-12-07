@@ -23,7 +23,7 @@
 #ifndef FFX_OPTICALFLOW_CALLBACKS_HLSL_H
 #define FFX_OPTICALFLOW_CALLBACKS_HLSL_H
 
-#include "opticalflow/ffx_opticalflow_resources.h"
+#include "ffx_opticalflow_resources.h"
 
 // no msad4 in glsl
 #define FFX_OPTICALFLOW_USE_MSAD4_INSTRUCTION 0
@@ -47,7 +47,7 @@
 #endif // #if defined(FFX_GPU)
 
 
-#include "opticalflow/ffx_opticalflow_common.h"
+#include "ffx_opticalflow_common.h"
 
 
 #if defined(FFX_OPTICALFLOW_BIND_CB_COMMON)

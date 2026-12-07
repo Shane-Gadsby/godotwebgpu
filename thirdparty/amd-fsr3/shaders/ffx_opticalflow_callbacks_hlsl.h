@@ -44,7 +44,7 @@
 #undef FFX_OPTICALFLOW_USE_MSAD4_INSTRUCTION
 #endif
 
-#include "opticalflow/ffx_opticalflow_common.h"
+#include "ffx_opticalflow_common.h"
 
 #ifndef FFX_PREFER_WAVE64
 #define FFX_PREFER_WAVE64

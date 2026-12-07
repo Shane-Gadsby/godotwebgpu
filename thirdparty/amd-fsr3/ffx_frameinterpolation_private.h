@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include <FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_resources.h>
+#include "shaders/ffx_frameinterpolation_resources.h"
 
 /// An enumeration of all the permutations that can be passed to the FSR3 algorithm.
 ///

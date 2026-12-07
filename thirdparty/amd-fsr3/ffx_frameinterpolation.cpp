@@ -24,6 +24,16 @@
 #include <cmath>        // for fabs, abs, sinf, sqrt, etc.
 #include <string>       // for memset
 #include <cfloat>       // for FLT_EPSILON
+#include <cstring>      // for memset, memcpy, memcmp (Godot: <string> does not bring them in with libstdc++)
+
+#ifndef _countof
+#define _countof(array) (sizeof(array) / sizeof(array[0]))
+#endif
+
+#ifndef _MSC_VER
+#include <wchar.h>
+#define wcscpy_s wcscpy
+#endif
 #include <FidelityFX/host/ffx_frameinterpolation.h>
 
 #define FFX_CPU
@@ -33,9 +43,9 @@
 #pragma clang diagnostic ignored "-Wsign-compare"
 #endif
 
-#include <FidelityFX/gpu/ffx_core.h>
-#include <FidelityFX/gpu/spd/ffx_spd.h>
-#include <ffx_object_management.h>
+#include "shaders/ffx_core.h"
+#include "shaders/ffx_spd.h"
+#include "ffx_object_management.h"
 
 #include "ffx_frameinterpolation_private.h"
 

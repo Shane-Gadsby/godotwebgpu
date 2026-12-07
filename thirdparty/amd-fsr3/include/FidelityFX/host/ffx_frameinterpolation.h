@@ -52,7 +52,8 @@
 /// The size of the context specified in 32bit values.
 ///
 /// @ingroup FRAMEINTERPOLATIONFRAMEINTERPOLATION
-#define FFX_FRAMEINTERPOLATION_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE)
+// wchar_t is four bytes here, not MSVC's two: the pipeline names in the private context are twice as big.
+#define FFX_FRAMEINTERPOLATION_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE * 2)
 
 #if defined(__cplusplus)
 extern "C" {

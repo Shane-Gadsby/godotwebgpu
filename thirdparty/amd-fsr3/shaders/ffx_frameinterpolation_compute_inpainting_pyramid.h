@@ -104,7 +104,7 @@ FfxFloat32x4 SpdReduce4(FfxFloat32x4 v0, FfxFloat32x4 v1, FfxFloat32x4 v2, FfxFl
     return (v0 * w[0] + v1 * w[1] + v2 * w[2] + v3 * w[3]) / sum;
 }
 
-#include "spd/ffx_spd.h"
+#include "ffx_spd.h"
 
 void computeFrameinterpolationInpaintingPyramid(FfxInt32x3 iGroupId, FfxInt32 iLocalIndex)
 {

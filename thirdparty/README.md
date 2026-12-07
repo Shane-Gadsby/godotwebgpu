@@ -64,15 +64,18 @@ Patches:
 - Version: 1.1.4 (tag v1.1.4, 2025)
 - License: MIT
 
-Files extracted from upstream source (the FSR 3 upscaler only):
+Files extracted from upstream source (the FSR 3 upscaler, frame interpolation and optical flow):
 
 - `sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp` and `ffx_fsr3upscaler_private.h`
+- `sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp` and `ffx_frameinterpolation_private.h`
+- `sdk/src/components/opticalflow/ffx_opticalflow.cpp` and `ffx_opticalflow_private.h`
 - `sdk/src/shared/ffx_assert.cpp` (not compiled: it is the same file as `amd-fsr2`'s), `ffx_message.cpp`,
   `ffx_object_management.cpp` and `ffx_object_management.h`
-- `sdk/include/FidelityFX/host/{ffx_assert,ffx_error,ffx_fsr3upscaler,ffx_interface,ffx_message,ffx_types,ffx_util}.h`
+- `sdk/include/FidelityFX/host/{ffx_assert,ffx_error,ffx_frameinterpolation,ffx_fsr3upscaler,ffx_interface,ffx_message,ffx_opticalflow,ffx_types,ffx_util}.h`
   into `include/FidelityFX/host`
-- `sdk/include/FidelityFX/gpu/*.h` and its `fsr1`, `fsr3upscaler` and `spd` folders, flattened into `shaders`, with
-  the Vulkan GLSL passes from `sdk/src/backends/vk/shaders/fsr3upscaler`
+- `sdk/include/FidelityFX/gpu/*.h` and its `fsr1`, `fsr3upscaler`, `frameinterpolation`, `opticalflow` and `spd`
+  folders, flattened into `shaders`, with the Vulkan GLSL passes from `sdk/src/backends/vk/shaders/fsr3upscaler`,
+  `frameinterpolation` and `opticalflow`
 - `LICENSE.txt`
 
 Patches:
@@ -87,6 +90,9 @@ Patches:
   declaration follows the resource)
 - `0005-rcas-single-include.patch` (RCAS's pass included `ffx_fsr1.h` in both branches of an `#if`; Godot's GLSL builder
   inlines an include wherever it sits and a file only once, so the branch taken lacked the filter)
+- `0006-frame-interpolation-flat-shaders-godot-bindings.patch` (0001 for the frame interpolation and optical flow
+  shaders: flat includes, no `#version` line, the linear sampler at binding 101)
+- `0007-frame-interpolation-linux-build-fixes.patch` (0002 for the frame interpolation and optical flow host code)
 
 The backend that runs it on `RenderingDevice` is `servers/rendering/renderer_rd/effects/fsr3/fsr3.cpp`, written after the one in
 godotengine/godot#111631 (HydrogenC, MIT), which integrates the same SDK version.

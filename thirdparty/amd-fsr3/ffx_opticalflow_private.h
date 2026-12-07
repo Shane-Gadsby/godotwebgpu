@@ -23,7 +23,7 @@
 #pragma once
 
 #define FFX_CPU
-#include <FidelityFX/gpu/opticalflow/ffx_opticalflow_resources.h>
+#include "shaders/ffx_opticalflow_resources.h"
 
 typedef enum OpticalFlowBindingIdentifiers
 {
