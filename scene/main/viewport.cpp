@@ -3922,6 +3922,25 @@ bool Viewport::is_raytracing_supported() const {
 	return RS::get_singleton()->is_raytracing_supported();
 }
 
+void Viewport::set_shadow_clipmap_quality(ShadowClipmapQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, SHADOW_CLIPMAP_QUALITY_MAX);
+	if (shadow_clipmap_quality == p_quality) {
+		return;
+	}
+	shadow_clipmap_quality = p_quality;
+	RS::get_singleton()->viewport_set_shadow_clipmap_quality(viewport, RSE::ViewportShadowClipmapQuality(p_quality));
+}
+
+Viewport::ShadowClipmapQuality Viewport::get_shadow_clipmap_quality() const {
+	ERR_READ_THREAD_GUARD_V(SHADOW_CLIPMAP_QUALITY_OFF);
+	return shadow_clipmap_quality;
+}
+
+bool Viewport::is_shadow_clipmap_supported() const {
+	return RS::get_singleton()->is_shadow_clipmap_supported();
+}
+
 void Viewport::set_use_taa(bool p_use_taa) {
 	ERR_MAIN_THREAD_GUARD;
 	if (use_taa == p_use_taa) {
@@ -5514,6 +5533,22 @@ bool Viewport::is_dlss_ray_reconstruction_enabled() const {
 	return dlss_ray_reconstruction;
 }
 
+void Viewport::set_fsr3_quality(FSR3Quality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, FSR3_QUALITY_MAX);
+	if (fsr3_quality == p_quality) {
+		return;
+	}
+
+	fsr3_quality = p_quality;
+	RS::get_singleton()->viewport_set_fsr3_quality(viewport, (RSE::ViewportFSR3Quality)(int)p_quality);
+}
+
+Viewport::FSR3Quality Viewport::get_fsr3_quality() const {
+	ERR_READ_THREAD_GUARD_V(FSR3_QUALITY_QUALITY);
+	return fsr3_quality;
+}
+
 Viewport::DLSSQuality Viewport::get_dlss_quality() const {
 	ERR_READ_THREAD_GUARD_V(DLSS_QUALITY_QUALITY);
 	return dlss_quality;
@@ -5623,6 +5658,9 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_raytracing_quality", "feature", "quality"), &Viewport::set_raytracing_quality);
 	ClassDB::bind_method(D_METHOD("get_raytracing_quality", "feature"), &Viewport::get_raytracing_quality);
 	ClassDB::bind_method(D_METHOD("is_raytracing_supported"), &Viewport::is_raytracing_supported);
+	ClassDB::bind_method(D_METHOD("set_shadow_clipmap_quality", "quality"), &Viewport::set_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("get_shadow_clipmap_quality"), &Viewport::get_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("is_shadow_clipmap_supported"), &Viewport::is_shadow_clipmap_supported);
 	ClassDB::bind_method(D_METHOD("set_use_taa", "enable"), &Viewport::set_use_taa);
 	ClassDB::bind_method(D_METHOD("is_using_taa"), &Viewport::is_using_taa);
 
@@ -5807,6 +5845,8 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_dlss_ray_reconstruction_enabled"), &Viewport::is_dlss_ray_reconstruction_enabled);
 	ClassDB::bind_method(D_METHOD("set_dlss_quality", "quality"), &Viewport::set_dlss_quality);
 	ClassDB::bind_method(D_METHOD("get_dlss_quality"), &Viewport::get_dlss_quality);
+	ClassDB::bind_method(D_METHOD("set_fsr3_quality", "quality"), &Viewport::set_fsr3_quality);
+	ClassDB::bind_method(D_METHOD("get_fsr3_quality"), &Viewport::get_fsr3_quality);
 	ClassDB::bind_method(D_METHOD("set_dlss_frame_generation", "mode"), &Viewport::set_dlss_frame_generation);
 	ClassDB::bind_method(D_METHOD("get_dlss_frame_generation"), &Viewport::get_dlss_frame_generation);
 	ClassDB::bind_method(D_METHOD("reset_temporal_history"), &Viewport::reset_temporal_history);
@@ -5848,6 +5888,7 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_ambient_occlusion", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_AMBIENT_OCCLUSION);
 	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_reflections", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_REFLECTIONS);
 	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_global_illumination", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_GLOBAL_ILLUMINATION);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_clipmap_quality", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_shadow_clipmap_quality", "get_shadow_clipmap_quality");
 	ADD_GROUP("", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_debanding"), "set_use_debanding", "is_using_debanding");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion_culling"), "set_use_occlusion_culling", "is_using_occlusion_culling");
@@ -5862,12 +5903,13 @@ void Viewport::_bind_methods() {
 
 #ifndef _3D_DISABLED
 	ADD_GROUP("Scaling 3D", "");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4,DLSS (NVIDIA - Slow):6"), "set_scaling_3d_mode", "get_scaling_3d_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,FSR 3.1 (Slow):7,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4,DLSS (NVIDIA - Slow):6"), "set_scaling_3d_mode", "get_scaling_3d_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), "set_scaling_3d_scale", "get_scaling_3d_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_texture_mipmap_bias", "get_texture_mipmap_bias");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropic_filtering_level", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Faster),4× (Fast),8× (Average),16x (Slow)")), "set_anisotropic_filtering_level", "get_anisotropic_filtering_level");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_fsr_sharpness", "get_fsr_sharpness");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "dlss_quality", PROPERTY_HINT_ENUM, "DLAA,Quality,Balanced,Performance,Ultra Performance"), "set_dlss_quality", "get_dlss_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fsr3_quality", PROPERTY_HINT_ENUM, "Native AA,Quality,Balanced,Performance,Ultra Performance"), "set_fsr3_quality", "get_fsr3_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dlss_ray_reconstruction"), "set_dlss_ray_reconstruction", "is_dlss_ray_reconstruction_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled,2x"), "set_dlss_frame_generation", "get_dlss_frame_generation");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "scaling_3d_dynamic"), "set_scaling_3d_dynamic", "is_scaling_3d_dynamic");
@@ -5939,6 +5981,7 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_NEAREST);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_DLSS);
+	BIND_ENUM_CONSTANT(SCALING_3D_MODE_FSR3);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_MAX);
 
 	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_FRUSTUM);
@@ -5952,6 +5995,13 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(DLSS_QUALITY_PERFORMANCE);
 	BIND_ENUM_CONSTANT(DLSS_QUALITY_ULTRA_PERFORMANCE);
 	BIND_ENUM_CONSTANT(DLSS_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_NATIVE_AA);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_DISABLED);
 	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_2X);
@@ -6000,6 +6050,13 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_ULTRA);
 	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RENDER_INFO_OBJECTS_IN_FRAME);
 	BIND_ENUM_CONSTANT(RENDER_INFO_PRIMITIVES_IN_FRAME);
@@ -6136,6 +6193,7 @@ Viewport::Viewport() {
 	set_scaling_3d_scale(GLOBAL_GET("rendering/scaling_3d/scale"));
 	set_fsr_sharpness((float)GLOBAL_GET("rendering/scaling_3d/fsr_sharpness"));
 	set_dlss_quality((DLSSQuality)(int)GLOBAL_GET("rendering/scaling_3d/dlss_quality"));
+	set_fsr3_quality((FSR3Quality)(int)GLOBAL_GET("rendering/scaling_3d/fsr3_quality"));
 	set_dlss_ray_reconstruction(GLOBAL_GET("rendering/scaling_3d/dlss_ray_reconstruction"));
 	set_dlss_frame_generation((DLSSFrameGeneration)(int)GLOBAL_GET("rendering/scaling_3d/dlss_frame_generation"));
 	set_texture_mipmap_bias((float)GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias"));

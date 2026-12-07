@@ -36,7 +36,7 @@
 // vertex is on (they are moved onto the next finer ring's edge) and UV2 the ring's spacing and level.
 static const char *water_shader_code = R"GDSHADER(
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_disabled;
+render_mode blend_mix, depth_draw_always, cull_disabled, no_wetness;
 
 uniform sampler2DArray ocean_disp : filter_linear, repeat_enable;
 uniform sampler2DArray ocean_norm : filter_linear, repeat_enable;
@@ -444,7 +444,7 @@ void light() {
 // a flat plane, shaded from three scrolling sine ripples.
 static const char *fallback_shader_code = R"GDSHADER(
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_back;
+render_mode blend_mix, depth_draw_always, cull_back, no_wetness;
 
 uniform vec3 shallow_color : source_color = vec3(0.10, 0.50, 0.52);
 uniform vec3 deep_color : source_color = vec3(0.01, 0.10, 0.20);

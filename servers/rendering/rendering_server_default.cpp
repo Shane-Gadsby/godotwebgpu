@@ -447,6 +447,10 @@ bool RenderingServerDefault::is_dlss_supported() const {
 	return has_os_feature("dlss");
 }
 
+bool RenderingServerDefault::is_fsr3_supported() const {
+	return has_os_feature("fsr3");
+}
+
 bool RenderingServerDefault::is_dlss_frame_generation_supported() const {
 	return has_os_feature("dlss_frame_generation");
 }
@@ -484,6 +488,10 @@ bool RenderingServerDefault::is_particle_lights_supported() const {
 
 bool RenderingServerDefault::is_raytracing_supported() const {
 	return RSG::scene != nullptr && RSG::scene->raytracing_is_supported();
+}
+
+bool RenderingServerDefault::is_shadow_clipmap_supported() const {
+	return RSG::scene != nullptr && RSG::scene->shadow_clipmap_is_supported();
 }
 
 Size2i RenderingServerDefault::get_maximum_viewport_size() const {

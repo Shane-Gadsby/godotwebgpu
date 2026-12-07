@@ -88,6 +88,9 @@ public:
 		float sizes[4];
 		float shadow_right[4];
 		float shadow_up[4];
+		float tint[4];
+		float ambient[4];
+		float aerial_hue[4];
 		float view_inv_projection[16];
 		float reproject[16];
 	};

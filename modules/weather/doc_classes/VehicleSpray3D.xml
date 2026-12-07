@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VehicleSpray3D" inherits="GPUParticles3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The mist a wheel throws up on a wet road.
+	</brief_description>
+	<description>
+		A [GPUParticles3D] that sets itself up as spray (a soft puff, thrown up and back) and then emits in proportion to the vehicle's speed and to how much water is on the ground. It reads the water from the weather the engine is drawing, so it needs a [Weather3D] (or [method RenderingServer.weather_set_parameter]) to make it rain.
+		Put one at each wheel, or one across the tail of a vehicle. Its [member GPUParticles3D.interpolate_emission] is on, so at 250 m/s the mist is a trail and not a row of dashes. The vehicle's speed is taken from the node's own movement; call [method set_vehicle_velocity] when the node is not what moves.
+		Anything you set before the node is ready stays: the process material and the draw pass are only created when they are missing.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear_vehicle_velocity">
+			<return type="void" />
+			<description>
+				Goes back to taking the speed from the node's own movement.
+			</description>
+		</method>
+		<method name="get_spray_strength" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how hard the spray is emitting right now, from [code]0[/code] to [code]1[/code].
+			</description>
+		</method>
+		<method name="set_vehicle_velocity">
+			<return type="void" />
+			<param index="0" name="velocity" type="Vector3" />
+			<description>
+				Sets the vehicle's velocity in the world, in meters per second, instead of measuring the node's movement. Use it when a physics engine moves the vehicle and the emitter is a child that does not itself change position.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amount" type="int" setter="set_amount" getter="get_amount" overrides="GPUParticles3D" default="400" />
+		<member name="emission_width" type="float" setter="set_emission_width" getter="get_emission_width" default="0.4">
+			The width of the line the mist starts on, in meters. About the width of the tire.
+		</member>
+		<member name="emitting" type="bool" setter="set_emitting" getter="is_emitting" overrides="GPUParticles3D" default="false" />
+		<member name="fixed_fps" type="int" setter="set_fixed_fps" getter="get_fixed_fps" overrides="GPUParticles3D" default="120" />
+		<member name="full_speed" type="float" setter="set_full_speed" getter="get_full_speed" default="60.0">
+			The speed, in meters per second, at which the spray reaches its full strength.
+		</member>
+		<member name="interpolate" type="bool" setter="set_interpolate" getter="get_interpolate" overrides="GPUParticles3D" default="false" />
+		<member name="interpolate_emission" type="bool" setter="set_interpolate_emission" getter="get_interpolate_emission" overrides="GPUParticles3D" default="true" />
+		<member name="lifetime" type="float" setter="set_lifetime" getter="get_lifetime" overrides="GPUParticles3D" default="1.6" />
+		<member name="speed_threshold" type="float" setter="set_speed_threshold" getter="get_speed_threshold" default="8.0">
+			The speed, in meters per second, below which there is no spray.
+		</member>
+		<member name="spray_amount" type="float" setter="set_spray_amount" getter="get_spray_amount" default="1.0">
+			Scales the strength of the spray.
+		</member>
+		<member name="spray_color" type="Color" setter="set_spray_color" getter="get_spray_color" default="Color(0.86, 0.9, 0.95, 1)">
+			The color of the mist.
+		</member>
+		<member name="spray_lift" type="float" setter="set_spray_lift" getter="get_spray_lift" default="3.5">
+			How fast the mist is thrown up, in meters per second.
+		</member>
+		<member name="spray_opacity" type="float" setter="set_spray_opacity" getter="get_spray_opacity" default="0.5">
+			The opacity of a puff.
+		</member>
+		<member name="visibility_aabb" type="AABB" setter="set_visibility_aabb" getter="get_visibility_aabb" overrides="GPUParticles3D" default="AABB(-25, -3, -25, 50, 14, 50)" />
+	</members>
+</class>

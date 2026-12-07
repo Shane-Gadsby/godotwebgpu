@@ -2184,6 +2184,13 @@ SceneTree::SceneTree() {
 		root->set_raytracing_quality(Viewport::RAYTRACING_GLOBAL_ILLUMINATION, Viewport::RaytracingQuality(CLAMP(rt_gi, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
 	}
 
+	{
+		// Startup default for the root viewport's long-distance directional shadows (Viewport.shadow_clipmap_quality).
+		// Ignored where Viewport.is_shadow_clipmap_supported() is false.
+		const int clipmap_quality = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/clipmap_quality", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), 0);
+		root->set_shadow_clipmap_quality(Viewport::ShadowClipmapQuality(CLAMP(clipmap_quality, 0, int(Viewport::SHADOW_CLIPMAP_QUALITY_MAX) - 1)));
+	}
+
 	const bool use_debanding = GLOBAL_GET("rendering/anti_aliasing/quality/use_debanding");
 	root->set_use_debanding(use_debanding);
 

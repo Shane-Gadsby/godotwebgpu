@@ -86,6 +86,7 @@ private:
 	RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	float fsr_sharpness = 0.2f;
 	RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY;
+	RSE::ViewportFSR3Quality fsr3_quality = RSE::VIEWPORT_FSR3_QUALITY_QUALITY;
 	bool dlss_ray_reconstruction = false;
 	bool temporal_reset_pending = false;
 	float texture_mipmap_bias = 0.0f;
@@ -263,6 +264,7 @@ public:
 	_FORCE_INLINE_ RSE::ViewportScaling3DMode get_scaling_3d_mode() const { return scaling_3d_mode; }
 	_FORCE_INLINE_ float get_fsr_sharpness() const { return fsr_sharpness; }
 	_FORCE_INLINE_ RSE::ViewportDLSSQuality get_dlss_quality() const { return dlss_quality; }
+	_FORCE_INLINE_ RSE::ViewportFSR3Quality get_fsr3_quality() const { return fsr3_quality; }
 	_FORCE_INLINE_ bool get_dlss_ray_reconstruction() const { return dlss_ray_reconstruction; }
 	// True once after request_temporal_reset(); the upscaler that reads it drops its history that frame.
 	_FORCE_INLINE_ bool consume_temporal_reset() {

@@ -699,6 +699,9 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 	if (instance->base_type != RSE::INSTANCE_NONE) {
 		//free anything related to that base
 
+		if (scenario) {
+			scenario->shadow_dynamic_casters.erase(instance);
+		}
 		if (scenario && instance->indexer_id.is_valid()) {
 			_unpair_instance(instance);
 		}
@@ -939,6 +942,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 
 	if (instance->scenario) {
 		instance->scenario->instances.remove(&instance->scenario_item);
+		instance->scenario->shadow_dynamic_casters.erase(instance);
 
 		if (instance->indexer_id.is_valid()) {
 			_unpair_instance(instance);
@@ -1813,6 +1817,64 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 
 	AABB new_aabb;
 	new_aabb = instance_xform->xform(p_instance->aabb);
+
+	if (p_instance->scenario != nullptr && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		// Shadow clipmaps: tell them where a caster was and where it is, so the cached pages under it are drawn again.
+		// A caster that moves or animates is drawn in the near levels only, and a log entry says whether it is such a
+		// change (then only the near levels care) or one that every level has to draw again.
+		Scenario *scenario = p_instance->scenario;
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
+		const bool casts = geom->can_cast_shadows && p_instance->visible;
+		const bool had_old = p_instance->indexer_id.is_valid();
+		const bool debug_no_invalidate = (ShadowClipmap::get_debug_flags() & ShadowClipmap::DEBUG_NO_INVALIDATE) != 0;
+		const bool animated = casts && (p_instance->skeleton.is_valid() || p_instance->mesh_instance.is_valid() || p_instance->base_type == RSE::INSTANCE_PARTICLES);
+		// Wind in a vertex shader: worth a redraw in the nearest levels, an unmoving picture in the others.
+		const bool swaying = casts && !animated && geom->material_is_animated;
+		if (scenario->shadow_dirty_frame != 0 && !debug_no_invalidate && (casts || geom->shadow_clipmap_cast)) {
+			if (scenario->shadow_dirty_log.size() > 262144) {
+				scenario->shadow_dirty_base += scenario->shadow_dirty_log.size();
+				scenario->shadow_dirty_log.clear();
+				scenario->shadow_dirty_epoch++;
+			}
+			const bool aabb_moved = had_old && geom->shadow_clipmap_cast && casts && p_instance->transformed_aabb != new_aabb;
+			if (animated && geom->shadow_clipmap_animated) {
+				scenario->shadow_dirty_log.push_back({ p_instance->transformed_aabb, true });
+				scenario->shadow_dirty_log.push_back({ new_aabb, true });
+			} else if (aabb_moved && !animated && !swaying && geom->shadow_clipmap_mover) {
+				scenario->shadow_dirty_log.push_back({ p_instance->transformed_aabb, true });
+				scenario->shadow_dirty_log.push_back({ new_aabb, true });
+			} else if (aabb_moved && !animated && !swaying) {
+				// The first move: the far levels draw its old place again without it.
+				scenario->shadow_dirty_log.push_back({ p_instance->transformed_aabb, false });
+				scenario->shadow_dirty_log.push_back({ new_aabb, true });
+			} else {
+				const bool was_dynamic = geom->shadow_clipmap_mover || geom->shadow_clipmap_animated || geom->shadow_clipmap_swaying;
+				if (had_old) {
+					scenario->shadow_dirty_log.push_back({ p_instance->transformed_aabb, false });
+					if (was_dynamic) {
+						scenario->shadow_dirty_log.push_back({ p_instance->transformed_aabb, true }); // Clears what it left in the dynamic layers.
+					}
+				}
+				scenario->shadow_dirty_log.push_back({ new_aabb, false });
+			}
+			if (aabb_moved && !animated && !swaying) {
+				geom->shadow_clipmap_mover = true;
+				geom->shadow_clipmap_moved_frame = RSG::rasterizer->get_frame_number();
+			}
+		}
+		geom->shadow_clipmap_cast = casts;
+		geom->shadow_clipmap_animated = animated;
+		geom->shadow_clipmap_swaying = swaying;
+		if (!casts) {
+			geom->shadow_clipmap_mover = false;
+		}
+		if (animated || swaying || geom->shadow_clipmap_mover) {
+			scenario->shadow_dynamic_casters.insert(p_instance);
+		} else {
+			scenario->shadow_dynamic_casters.erase(p_instance);
+		}
+	}
+
 	p_instance->transformed_aabb = new_aabb;
 
 	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
@@ -2037,7 +2099,21 @@ void RendererSceneCull::_unpair_instance(Instance *p_instance) {
 	}
 
 	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
-		p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].remove(p_instance->indexer_id);
+		Scenario *scenario = p_instance->scenario;
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
+		if (scenario->shadow_dirty_frame != 0 && geom != nullptr && geom->shadow_clipmap_cast) {
+			scenario->shadow_dirty_log.push_back({ p_instance->transformed_aabb, false }); // The shadow it cast is gone.
+			if (geom->shadow_clipmap_mover || geom->shadow_clipmap_animated || geom->shadow_clipmap_swaying) {
+				scenario->shadow_dirty_log.push_back({ p_instance->transformed_aabb, true });
+			}
+		}
+		if (geom != nullptr) {
+			geom->shadow_clipmap_cast = false;
+			geom->shadow_clipmap_mover = false;
+			geom->shadow_clipmap_animated = false;
+		}
+		scenario->shadow_dynamic_casters.erase(p_instance);
+		scenario->indexers[Scenario::INDEXER_GEOMETRY].remove(p_instance->indexer_id);
 	} else {
 		p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES].remove(p_instance->indexer_id);
 	}
@@ -3496,6 +3572,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	cull.frustum = Frustum(planes);
 
 	Vector<RID> directional_lights;
+	Instance *clipmap_light = nullptr; // The directional light that draws shadow clipmaps instead of cascades, if any.
+	uint64_t clipmap_generation = 0;
+	RSE::ViewportShadowClipmapQuality clipmap_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF;
+	bool clipmap_keeps_cascades = false;
+	double clipmap_max_distance = 0.0;
 	// directional lights
 	{
 		cull.shadow_count = 0;
@@ -3524,10 +3605,38 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			}
 		}
 
-		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
+		// Shadow clipmaps (TASKS.md 2.89): the first light that casts shadows draws a clipmap instead of cascades. The
+		// cascades are still drawn for it when volumetric fog reads them. Ray traced shadows reach the horizon on their
+		// own and take precedence, and so does everything that is not one perspective view.
+		clipmap_light = nullptr;
+		clipmap_generation = 0;
+		clipmap_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF;
+		clipmap_keeps_cascades = false;
+		if (p_viewport.is_valid() && p_reflection_probe.is_null() && p_using_shadows && !p_camera_data->is_orthogonal && p_camera_data->view_count == 1 && lights_with_shadow.size() > 0 && scene_render->shadow_clipmap_is_supported()) {
+			clipmap_quality = RSG::viewport->viewport_get_shadow_clipmap_quality(p_viewport);
+			if (clipmap_quality != RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF && !(scene_render->raytracing_is_supported() && RSG::viewport->viewport_get_raytracing_quality(p_viewport, RSE::VIEWPORT_RAYTRACING_SHADOWS) != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF)) {
+				const ShadowClipmap::Settings settings = ShadowClipmap::get_settings(clipmap_quality);
+				InstanceLightData *first = static_cast<InstanceLightData *>(lights_with_shadow[0]->base_data);
+				real_t shadow_max = RSG::light_storage->light_get_param(lights_with_shadow[0]->base, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE);
+				clipmap_max_distance = shadow_max > 0 ? MIN(shadow_max, p_camera_data->main_projection.get_z_far()) : p_camera_data->main_projection.get_z_far();
+				const uint32_t levels = ShadowClipmap::get_level_count_for(settings, clipmap_max_distance);
+				clipmap_generation = scene_render->shadow_clipmap_prepare(p_render_buffers, settings.resolution, ShadowClipmap::get_layer_count(settings, levels));
+				if (clipmap_generation != 0 && first != nullptr) {
+					clipmap_light = lights_with_shadow[0];
+					clipmap_keeps_cascades = p_environment.is_valid() && scene_render->is_environment(p_environment) && scene_render->environment_get_volumetric_fog_enabled(p_environment);
+				}
+			}
+		}
 
+		const int cascade_lights = clipmap_light != nullptr && !clipmap_keeps_cascades ? lights_with_shadow.size() - 1 : lights_with_shadow.size();
+		RSG::light_storage->set_directional_shadow_count(cascade_lights);
+
+		int cascade_index = 0;
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
-			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
+			if (lights_with_shadow[i] == clipmap_light && !clipmap_keeps_cascades) {
+				continue;
+			}
+			_light_instance_setup_directional_shadow(cascade_index++, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
 		}
 	}
 
@@ -3634,6 +3743,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				render_shadow_data[max_shadows_used].instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
 				max_shadows_used++;
 			}
+		}
+
+		if (clipmap_light != nullptr) {
+			RENDER_TIMESTAMP("Cull DirectionalLight3D Shadow Clipmap");
+			_shadow_clipmap_update(scenario, p_viewport, clipmap_light, p_camera_data, p_render_buffers, clipmap_quality, clipmap_generation, clipmap_max_distance, p_visible_layers);
 		}
 
 		// Positional Shadows
@@ -3861,8 +3975,12 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	for (uint32_t i = 0; i < max_shadows_used; i++) {
 		render_shadow_data[i].instances.clear();
+		render_shadow_data[i].clipmap_level = -1;
 	}
 	max_shadows_used = 0;
+	if (!shadow_clipmaps.is_empty()) {
+		_shadow_clipmap_free_stale();
+	}
 
 	for (uint32_t i = 0; i < cull.sdfgi.region_count; i++) {
 		render_sdfgi_data[i].instances.clear();
@@ -4719,5 +4837,265 @@ RendererSceneCull::~RendererSceneCull() {
 	if (light_culler) {
 		memdelete(light_culler);
 		light_culler = nullptr;
+	}
+}
+
+/* SHADOW CLIPMAPS (webgpu_notes/TASKS.md 2.89) */
+
+// Frames a caster stands still before it counts as static again.
+#define SHADOW_CLIPMAP_REST_FRAMES 90
+
+Dictionary RendererSceneCull::shadow_clipmap_get_info(RID p_viewport) {
+	const HashMap<RID, ShadowClipmapState>::Iterator it = shadow_clipmaps.find(p_viewport);
+	if (it == shadow_clipmaps.end()) {
+		return Dictionary();
+	}
+	return it->value.info;
+}
+
+void RendererSceneCull::_shadow_clipmap_free_stale() {
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	LocalVector<RID> stale;
+	for (const KeyValue<RID, ShadowClipmapState> &E : shadow_clipmaps) {
+		if (frame > E.value.last_frame + 300) {
+			stale.push_back(E.key);
+		}
+	}
+	for (const RID &viewport : stale) {
+		shadow_clipmaps.erase(viewport);
+	}
+	// A scenario nobody reads stops logging, and the next reader starts over.
+	uint32_t rid_count = scenario_owner.get_rid_count();
+	if (rid_count == 0) {
+		return;
+	}
+	RID *rids = (RID *)alloca(sizeof(RID) * rid_count);
+	scenario_owner.fill_owned_buffer(rids);
+	for (uint32_t i = 0; i < rid_count; i++) {
+		Scenario *scenario = scenario_owner.get_or_null(rids[i]);
+		if (scenario != nullptr && scenario->shadow_dirty_frame != 0 && frame > scenario->shadow_dirty_frame + 300) {
+			scenario->shadow_dirty_frame = 0;
+			scenario->shadow_dirty_base += scenario->shadow_dirty_log.size();
+			scenario->shadow_dirty_log.clear();
+			scenario->shadow_dirty_epoch++;
+		}
+	}
+}
+
+void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewport, Instance *p_light, const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RSE::ViewportShadowClipmapQuality p_quality, uint64_t p_generation, double p_max_distance, uint32_t p_visible_layers) {
+	InstanceLightData *light = static_cast<InstanceLightData *>(p_light->base_data);
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+
+	ShadowClipmapState &state = shadow_clipmaps[p_viewport];
+	if (state.scenario != p_scenario->self) {
+		state = ShadowClipmapState();
+		state.scenario = p_scenario->self;
+		state.map.reset();
+	}
+	state.last_frame = frame;
+
+	// A caster that has not moved for a second is a static one again: every level draws it, from where it stands.
+	{
+		shadow_clipmap_static_scratch.clear();
+		for (Instance *E : p_scenario->shadow_dynamic_casters) {
+			InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(E->base_data);
+			if (geom->shadow_clipmap_mover && !geom->shadow_clipmap_animated && frame > geom->shadow_clipmap_moved_frame + SHADOW_CLIPMAP_REST_FRAMES) {
+				shadow_clipmap_static_scratch.push_back(E);
+			}
+		}
+		for (Instance *E : shadow_clipmap_static_scratch) {
+			InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(E->base_data);
+			geom->shadow_clipmap_mover = false;
+			p_scenario->shadow_dynamic_casters.erase(E);
+			p_scenario->shadow_dirty_log.push_back({ E->transformed_aabb, false });
+			p_scenario->shadow_dirty_log.push_back({ E->transformed_aabb, true }); // And the dynamic layers forget it.
+		}
+	}
+
+	// What changed since this clipmap last looked.
+	bool start_over = false;
+	if (p_scenario->shadow_dirty_frame == 0) {
+		p_scenario->shadow_dirty_base += p_scenario->shadow_dirty_log.size();
+		p_scenario->shadow_dirty_log.clear();
+		p_scenario->shadow_dirty_epoch++;
+	}
+	p_scenario->shadow_dirty_frame = frame;
+	if (state.epoch != p_scenario->shadow_dirty_epoch || state.log_next < p_scenario->shadow_dirty_base) {
+		start_over = true;
+	}
+	shadow_clipmap_moved_scratch.clear();
+	shadow_clipmap_animated_scratch.clear();
+	if (!start_over) {
+		for (uint64_t i = state.log_next - p_scenario->shadow_dirty_base; i < p_scenario->shadow_dirty_log.size(); i++) {
+			const Scenario::ShadowDirty &entry = p_scenario->shadow_dirty_log[i];
+			if (entry.dynamic) {
+				shadow_clipmap_animated_scratch.push_back(entry.aabb);
+			} else {
+				shadow_clipmap_moved_scratch.push_back(entry.aabb);
+			}
+		}
+	}
+	state.log_next = p_scenario->shadow_dirty_base + p_scenario->shadow_dirty_log.size();
+	state.epoch = p_scenario->shadow_dirty_epoch;
+	if (start_over) {
+		state.map.reset();
+	}
+	// Drop what every clipmap of this scenario has read.
+	{
+		uint64_t min_next = UINT64_MAX;
+		for (const KeyValue<RID, ShadowClipmapState> &E : shadow_clipmaps) {
+			if (E.value.scenario == p_scenario->self && E.value.epoch == p_scenario->shadow_dirty_epoch) {
+				min_next = MIN(min_next, E.value.log_next);
+			}
+		}
+		if (min_next != UINT64_MAX && min_next > p_scenario->shadow_dirty_base) {
+			const uint64_t drop = MIN<uint64_t>(min_next - p_scenario->shadow_dirty_base, p_scenario->shadow_dirty_log.size());
+			if (drop == p_scenario->shadow_dirty_log.size()) {
+				p_scenario->shadow_dirty_log.clear();
+			} else {
+				for (uint64_t i = drop; i < p_scenario->shadow_dirty_log.size(); i++) {
+					p_scenario->shadow_dirty_log[i - drop] = p_scenario->shadow_dirty_log[i];
+				}
+				p_scenario->shadow_dirty_log.resize(p_scenario->shadow_dirty_log.size() - drop);
+			}
+			p_scenario->shadow_dirty_base += drop;
+		}
+	}
+	shadow_clipmap_swaying_scratch.clear();
+	for (Instance *E : p_scenario->shadow_dynamic_casters) {
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(E->base_data);
+		if (E->visible && geom->shadow_clipmap_animated) {
+			shadow_clipmap_animated_scratch.push_back(E->transformed_aabb);
+		} else if (E->visible && geom->shadow_clipmap_swaying) {
+			shadow_clipmap_swaying_scratch.push_back(E->transformed_aabb);
+		}
+	}
+
+	ShadowClipmap::FrameParams params;
+	params.camera_position = p_camera_data->main_transform.origin;
+	params.camera_basis = p_camera_data->main_transform.basis.orthonormalized();
+	params.light_basis = p_light->transform.basis;
+	params.max_distance = p_max_distance;
+	params.bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_BIAS);
+	params.normal_bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS);
+	params.transmittance_bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_TRANSMITTANCE_BIAS);
+	state.map.update(params, p_quality, p_generation, shadow_clipmap_moved_scratch, shadow_clipmap_animated_scratch, shadow_clipmap_swaying_scratch, shadow_clipmap_passes_scratch);
+
+	// One cull per rectangle: the casters whose footprint on the light's plane overlaps it.
+	const Basis &axes = state.map.get_basis();
+	const Vector3 x_vec = axes.get_column(0);
+	const Vector3 y_vec = axes.get_column(1);
+	const Vector3 z_vec = axes.get_column(2);
+	const uint32_t caster_mask = RSG::light_storage->light_get_shadow_caster_mask(p_light->base);
+	const uint32_t dynamic_levels = ShadowClipmap::get_dynamic_levels(state.map.get_settings());
+	uint32_t caster_count = 0;
+	bool any_mesh_instances = false;
+
+	struct CullConvex {
+		PagedArray<Instance *> *result;
+		_FORCE_INLINE_ bool operator()(void *p_data) {
+			Instance *p_instance = (Instance *)p_data;
+			result->push_back(p_instance);
+			return false;
+		}
+	};
+
+	for (const ShadowClipmap::Pass &pass : shadow_clipmap_passes_scratch) {
+		if (max_shadows_used >= MAX_UPDATE_SHADOWS) {
+			break;
+		}
+		const double cx = (pass.x_min + pass.x_max) * 0.5;
+		const double cy = (pass.y_min + pass.y_max) * 0.5;
+		const double hx = (pass.x_max - pass.x_min) * 0.5;
+		const double hy = (pass.y_max - pass.y_min) * 0.5;
+
+		Vector<Plane> planes;
+		planes.resize(6);
+		planes.write[0] = Plane(x_vec, real_t(pass.x_max));
+		planes.write[1] = Plane(-x_vec, real_t(-pass.x_min));
+		planes.write[2] = Plane(y_vec, real_t(pass.y_max));
+		planes.write[3] = Plane(-y_vec, real_t(-pass.y_min));
+		planes.write[4] = Plane(z_vec, real_t(pass.z_top + 20000.0)); // Casters above the near plane are clamped onto it.
+		planes.write[5] = Plane(-z_vec, real_t(-(pass.z_top - double(pass.z_range))));
+		const Vector<Vector3> points = Geometry3D::compute_convex_mesh_points(&planes[0], planes.size());
+
+		instance_shadow_cull_result.clear();
+		CullConvex cull_convex;
+		cull_convex.result = &instance_shadow_cull_result;
+		p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes.ptr(), planes.size(), points.ptr(), points.size(), cull_convex);
+
+		RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
+		shadow_data.light = light->instance;
+		shadow_data.pass = 0;
+		shadow_data.clipmap_level = int(pass.level);
+		shadow_data.clipmap_layer = int(pass.layer);
+		shadow_data.clipmap_rect = pass.texels;
+		Projection ortho;
+		ortho.set_orthogonal(real_t(-hx), real_t(hx), real_t(-hy), real_t(hy), 0, real_t(pass.z_range));
+		shadow_data.clipmap_projection = ortho;
+		Transform3D xf;
+		xf.basis = axes;
+		xf.origin = x_vec * real_t(cx) + y_vec * real_t(cy) + z_vec * real_t(pass.z_top);
+		shadow_data.clipmap_transform = xf;
+		shadow_data.clipmap_zfar = pass.z_range;
+
+		const bool far_level = pass.level >= dynamic_levels;
+		const double min_caster = state.map.get_texel_size(pass.level) * 0.5; // What is smaller leaves less than a texel.
+		for (uint32_t j = 0; j < instance_shadow_cull_result.size(); j++) {
+			Instance *instance = instance_shadow_cull_result[j];
+			const bool is_inactive_particle = (instance->base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(instance->base);
+			if (!instance->visible || !((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows || !(p_visible_layers & instance->layer_mask & caster_mask) || is_inactive_particle) {
+				continue;
+			}
+			const InstanceGeometryData *caster = static_cast<InstanceGeometryData *>(instance->base_data);
+			// Which layer a caster belongs to: the dynamic one if it moves or animates (and the level has one), the
+			// static one otherwise; a swaying caster is dynamic in the nearest levels only.
+			const bool dynamic_caster = !far_level && (caster->shadow_clipmap_mover || caster->shadow_clipmap_animated || (caster->shadow_clipmap_swaying && pass.level < ShadowClipmap::SWAYING_LEVELS));
+			if (pass.dynamic != dynamic_caster) {
+				continue;
+			}
+			if (far_level && (caster->shadow_clipmap_mover || caster->shadow_clipmap_animated)) {
+				continue; // Moving casters are not in the far levels: a ship is a few texels there.
+			}
+			if (min_caster > 0.05 && double(instance->transformed_aabb.get_longest_axis_size()) < min_caster) {
+				continue;
+			}
+			if (instance->mesh_instance.is_valid()) {
+				RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
+				any_mesh_instances = true;
+			}
+			shadow_data.instances.push_back(static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance);
+			caster_count++;
+		}
+	}
+	if (any_mesh_instances) {
+		RSG::mesh_storage->update_mesh_instances();
+	}
+
+	ShadowClipmap::GPUData gpu;
+	state.map.fill_gpu_data(gpu);
+	scene_render->shadow_clipmap_set_frame(p_render_buffers, &gpu, light->instance, float(p_max_distance));
+
+	state.info = state.map.get_info();
+	state.info["casters_drawn"] = int(caster_count);
+	state.info["moved_aabbs"] = int(shadow_clipmap_moved_scratch.size());
+	state.info["animated_aabbs"] = int(shadow_clipmap_animated_scratch.size());
+	state.info["swaying_aabbs"] = int(shadow_clipmap_swaying_scratch.size());
+	{
+		int particles = 0, skinned = 0, blend = 0, movers = 0, swaying = 0;
+		for (Instance *E : p_scenario->shadow_dynamic_casters) {
+			const InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(E->base_data);
+			particles += E->base_type == RSE::INSTANCE_PARTICLES ? 1 : 0;
+			skinned += E->skeleton.is_valid() ? 1 : 0;
+			blend += E->mesh_instance.is_valid() ? 1 : 0;
+			movers += geom->shadow_clipmap_mover ? 1 : 0;
+			swaying += geom->shadow_clipmap_swaying ? 1 : 0;
+		}
+		state.info["dynamic_casters"] = int(p_scenario->shadow_dynamic_casters.size());
+		state.info["dynamic_particles"] = particles;
+		state.info["dynamic_skinned"] = skinned;
+		state.info["dynamic_mesh_instances"] = blend;
+		state.info["dynamic_movers"] = movers;
+		state.info["dynamic_swaying"] = swaying;
 	}
 }

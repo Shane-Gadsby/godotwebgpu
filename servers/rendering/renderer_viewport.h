@@ -63,6 +63,7 @@ public:
 		float scaling_3d_scale = 1.0;
 		float fsr_sharpness = 0.2f;
 		RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY;
+		RSE::ViewportFSR3Quality fsr3_quality = RSE::VIEWPORT_FSR3_QUALITY_QUALITY;
 		bool dlss_ray_reconstruction = false;
 		RSE::ViewportDLSSFrameGeneration dlss_frame_generation = RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED;
 		RID dlss_frame_generation_ui_target; // The 2D alone, as premultiplied colour and opacity (DLSS Frame Generation).
@@ -80,6 +81,7 @@ public:
 		RSE::ViewportScreenSpaceAA screen_space_aa = RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED;
 		bool use_taa = false;
 		RSE::ViewportRaytracingQuality raytracing_quality[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = {};
+		RSE::ViewportShadowClipmapQuality shadow_clipmap_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF;
 		bool use_debanding = false;
 		bool force_motion_vectors = false;
 
@@ -335,6 +337,7 @@ public:
 	RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const;
 	void viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness);
 	void viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality);
+	void viewport_set_fsr3_quality(RID p_viewport, RSE::ViewportFSR3Quality p_quality);
 	void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled);
 	void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode);
 	bool _dlss_frame_generation_wanted(const Viewport *p_viewport) const;
@@ -385,6 +388,9 @@ public:
 	void viewport_set_use_taa(RID p_viewport, bool p_use_taa);
 	void viewport_set_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature, RSE::ViewportRaytracingQuality p_quality);
 	RSE::ViewportRaytracingQuality viewport_get_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature) const;
+	void viewport_set_shadow_clipmap_quality(RID p_viewport, RSE::ViewportShadowClipmapQuality p_quality);
+	RSE::ViewportShadowClipmapQuality viewport_get_shadow_clipmap_quality(RID p_viewport) const;
+	Dictionary viewport_get_shadow_clipmap_info(RID p_viewport);
 	void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding);
 	void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors);
 	void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling);

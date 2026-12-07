@@ -83,6 +83,11 @@ public:
 		FOG_MODE_DEPTH,
 	};
 
+	enum CloudsAmbientSource {
+		CLOUDS_AMBIENT_SOURCE_ATMOSPHERE,
+		CLOUDS_AMBIENT_SOURCE_COLOR,
+	};
+
 	enum GlowBlendMode {
 		GLOW_BLEND_MODE_ADDITIVE,
 		GLOW_BLEND_MODE_SCREEN,
@@ -250,6 +255,12 @@ private:
 	float volumetric_clouds_shadow_strength = 1.0;
 	float volumetric_clouds_shadow_distance = 16000.0;
 	float volumetric_clouds_max_distance = 80000.0;
+	Color volumetric_clouds_albedo = Color(1, 1, 1);
+	CloudsAmbientSource volumetric_clouds_ambient_source = CLOUDS_AMBIENT_SOURCE_ATMOSPHERE;
+	Color volumetric_clouds_ambient_color = Color(1, 1, 1);
+	float volumetric_clouds_ambient_energy = 0.5;
+	float volumetric_clouds_aerial_perspective = 1.0;
+	float volumetric_clouds_sun_energy = 1.0;
 	void _update_volumetric_clouds();
 
 	// Fog
@@ -596,6 +607,18 @@ public:
 	float get_volumetric_clouds_shadow_distance() const;
 	void set_volumetric_clouds_max_distance(float p_max_distance);
 	float get_volumetric_clouds_max_distance() const;
+	void set_volumetric_clouds_albedo(const Color &p_albedo);
+	Color get_volumetric_clouds_albedo() const;
+	void set_volumetric_clouds_ambient_source(CloudsAmbientSource p_source);
+	CloudsAmbientSource get_volumetric_clouds_ambient_source() const;
+	void set_volumetric_clouds_ambient_color(const Color &p_color);
+	Color get_volumetric_clouds_ambient_color() const;
+	void set_volumetric_clouds_ambient_energy(float p_energy);
+	float get_volumetric_clouds_ambient_energy() const;
+	void set_volumetric_clouds_aerial_perspective(float p_aerial_perspective);
+	float get_volumetric_clouds_aerial_perspective() const;
+	void set_volumetric_clouds_sun_energy(float p_sun_energy);
+	float get_volumetric_clouds_sun_energy() const;
 	void set_atmosphere_affects_sky(bool p_affects_sky);
 	bool is_atmosphere_affecting_sky() const;
 	void set_atmosphere_aerial_color(const Color &p_aerial_color);
@@ -744,3 +767,4 @@ VARIANT_ENUM_CAST(Environment::ToneMapper)
 VARIANT_ENUM_CAST(Environment::SDFGIYScale)
 VARIANT_ENUM_CAST(Environment::GlowBlendMode)
 VARIANT_ENUM_CAST(Environment::FogMode)
+VARIANT_ENUM_CAST(Environment::CloudsAmbientSource)

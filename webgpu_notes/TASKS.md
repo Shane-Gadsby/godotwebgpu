@@ -4309,7 +4309,7 @@ many casters but cheap ones can still cost more than it saves (the threshold cou
   out of its reflection, and a uniform set that still lists it could be refused; I did not test whether glslang does that,
   and each kernel references every binding in a branch that never runs, as a precaution.
 
-### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 4, board task 112, tag `aaa`)*
+### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 4, board task 112, tag `aaa`)*
 
 Distant terrain and towers should haze and tint with distance and sun angle, and the sky, the sun's colour and the haze
 should come from one model, so a time-of-day sweep changes all three together. Native Vulkan Forward+ only; the web
@@ -4418,6 +4418,57 @@ RS: `environment_set_atmosphere_look(env, affects_sky, aerial_color, aerial_colo
 racing game, at noon, golden hour and sunset with and without the atmosphere, plus a sun sweep video, as hand-offs
 `atmos-look-scratch` and `atmos-look-game`.
 
+**Shape pass (2026-12-07, follow-up to the first look: "very flat and rectangular").** The first density was one slab:
+every cloud had the same top height, a plateau profile and a weather map whose Perlin lattice showed through. What changed
+in `clouds.glsl`:
+
+- *A height of its own for each cloud.* The weather map's alpha is new (a cloud's height noise); the top of a cloud is the
+  type's top (stratus 0.3 of the layer, cumulus about 0.6, cumulonimbus the whole layer) scaled by that noise and by how far
+  inside its coverage the sample is, so a cloud is a dome and its edges are low. The profile is a flat base (soft only in a
+  stratus), a quarter ellipse for the top and, for a cumulonimbus, a flat roof with the coverage spreading under it (the
+  anvil).
+- *No lattice.* The weather map is baked from a domain-warped lookup (a periodic warp, so it still tiles) and the shape
+  lookup is pushed along a curl noise. The curl is baked into the detail volume, whose G, B and A were free once the three
+  Worley octaves became one summed R (the only way they were ever read): a vector potential of three Perlin fields, curled
+  by central differences. One lookup of it at 1/12 of the weather tile moves the shape lookup by up to about 280 m
+  horizontally and the erosion lookup by up to 0.07 of its tile; it fades out beyond about 20 km, where the weather map's own
+  warp is all an edge needs.
+- *Detail kept further out.* The erosion now runs to 26 km (was 22) and the fine octaves of the shape to 32 km (was 30), and
+  the resolve's 3 x 3 blur, which took the grain out of the far slabs, is faded in from 4 km to 16 km instead of applying
+  everywhere, so a near cloud keeps its sharpness.
+- *Cost.* The first version of all this doubled the trace (+75 to +100 % at every level). What brought it back: the march
+  toward the sun takes a `lite` density (no curl), a sample that adds under 4 % to its pixel reuses the previous sample's sun
+  energy (an edge has many such samples), the curl lookup is skipped far away, vertical steps 24, 32 and 48 became 22, 30
+  and 42 (their caps 64, 96 and 128 became 56, 84 and 108) and the High and Ultra light steps 6 and 8 became 5 and 6. The
+  shadow pass uses the full density, so the shadows on the ground line up with the clouds you see.
+
+Cost (RTX 4080 SUPER, 1080p, scratch scene, GPU frame time, lowest values of three interleaved rounds against the previous
+shape, the GPU shared with builds so only minimums and low percentiles are trusted): the cloud passes cost 1.12, 1.05, 1.08
+and 1.11 times what they did at Low, Medium, High and Ultra by the minimum frame (Medium 0.27 ms against 0.26 ms; p10 at
+Medium 0.28 ms against 0.25 ms, 1.13 times). Ultra's p10 was lost to another process on the GPU; its minimum is the number.
+
+**Art direction controls (2026-12-07, from the racing game, which keeps its own sky shaders and got grey slabs and brown
+blobs).** The clouds' light came only from the atmosphere (sky-view LUT for the ambient, transmittance for the sun, the
+aerial volume read straight, ignoring `atmosphere_aerial_color` and stretched by `aerial_distance_scale`). Now, per
+Environment and through `RenderingServer.environment_set_volumetric_clouds_light()`:
+
+| Property | Default | What it does |
+|---|---|---|
+| `volumetric_clouds_albedo` | white | multiplies all the light the clouds scatter |
+| `volumetric_clouds_sun_energy` | 1.0 | multiplies the sun's light on them only (not the ambient, not the shadows) |
+| `volumetric_clouds_ambient_source` | `CLOUDS_AMBIENT_SOURCE_ATMOSPHERE` | or `_COLOR`, a flat ambient from the two below |
+| `volumetric_clouds_ambient_color`, `_ambient_energy` | white, 0.5 | the flat ambient (a little dimmer at the base), on the scale of a sun of 1.0 |
+| `volumetric_clouds_aerial_perspective` | 1.0 | how much of the atmosphere's haze the clouds take (0 to 1), whatever `atmosphere_aerial_distance_scale` is; when `atmosphere_aerial_color_mix` is above 0 the haze is tinted by `atmosphere_aerial_color` with the scene shaders' own mix |
+
+The RenderingServer enum is `EnvironmentVolumetricCloudsAmbientSource` (`ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE`,
+`_COLOR`); the Environment's is `CloudsAmbientSource`. The defaults reproduce the earlier look: six stills with the new
+build at its defaults, against the build before the controls with the same density, differ by no more than two runs of one
+build differ from each other (mean difference 0.004 to 0.17 grey levels in both comparisons; the clouds' time is wall
+clock, so no two runs are identical). The game's case (affects_sky off, a gradient sky shader, `aerial_distance_scale` 12,
+sun energy 1) at the defaults is a dark blue-grey slab; with a flat ambient of (0.82, 0.9, 1.0) at 0.55, a sun energy of 3.2,
+aerial perspective 0.12 and `atmosphere_aerial_color` set to the horizon colour at mix 1 it is bright white cumulus with grey
+bases (board look `clouds-shape-look-1`).
+
 **Not done, and why.**
 
 - **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_atmosphere_supported()` is false and the
@@ -4441,7 +4492,7 @@ plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
 
-### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 6, board task 114, tag `aaa`)*
+### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 6, board task 114, tag `aaa`)*
 
 Boost exhaust, sparks on scrapes, water spray and crowds of effects around a craft doing 100 to 250 m/s. Native Vulkan
 Forward+ only; the web build keeps compiling and never sees the lights (the new compute shader is a plain RD shader
@@ -4725,7 +4776,7 @@ keeps the hue under the game's bright sun.
 `servers/rendering/renderer_rd/shader_rd.h` and `editor/export/shader_baker/shader_baker_export_plugin.cpp` (the bake
 bit); docs in `modules/water/doc_classes/WaterSurface3D.xml`, `RenderingServer.xml`, `ProjectSettings.xml`.
 
-### 2.80 Volumetric clouds on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 8, board task 116, tag `aaa`)*
+### 2.80 Volumetric clouds on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 8, board task 116, tag `aaa`)*
 
 A raymarched cloud layer with a weather map, lit by the sun and the physical atmosphere (§2.77), that shadows the world,
 costs a fraction of a millisecond and does not smear at 250 m/s. Native Vulkan Forward+ only; the web build keeps
@@ -5671,6 +5722,481 @@ queue: tells a fault of the split from one of the queue), `..._DEBUG_MAX_ASYNC=n
 (defaults), `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}` (family choice, concurrent sharing, timeline submit,
 barrier stripping), `rendering_server.{h,cpp}`, `core/config/project_settings.cpp`, `render_forward_clustered.cpp` and
 `renderer_scene_render_rd.cpp` (the scopes), docs in `RenderingServer.xml` and `ProjectSettings.xml`.
+
+### 2.87 FSR 3 upscaling on native Vulkan Forward+; XeSS and frame generation ruled out for now `BUILT 2026-12-07` *(AAA list item 11, board task 119, tag `aaa`)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER. The web build must keep compiling and does: the effect and its shaders are
+compiled into every build, but `RenderingServer.is_fsr3_supported()` is false without 32 bit image atomics (WebGPU has none), the
+shaders sit in one bake group that needs them, and nothing creates the effect until a viewport asks for FSR 3.
+
+**The gap, confirmed in the 4.8 tree (2026-12-07).** The tree has FSR 1 and FSR 2.2.1 (`thirdparty/amd-fsr2`, 2023) and the
+DLSS integration of §2.70, and nothing of FSR 3 or XeSS. Upstream: godotengine/godot#111631 ("Add FSR3 Upscaler support",
+HydrogenC, open, 30k lines, conflicting with master) builds on #111512 (the FidelityFX SDK refactor, closed): it vendors SDK
+1.1.4 and writes a RenderingDevice backend for the SDK's `FfxInterface`. Its backend (`ffx_common.cpp`) and pass tables
+(`fsr3_upscaler.cpp`) are what this follows, because they are the same SDK version and the same idea; the refactor of FSR 1 and
+FSR 2 that comes with it is left out, so FSR 2 keeps working as it did.
+
+**Licences, and what ships (decision).**
+- **FSR 3** is the FidelityFX SDK, MIT (`LICENSE.txt`, copied into `thirdparty/amd-fsr3`). It is vendored, version 1.1.4
+  (`sdk/src/components/fsr3upscaler`, the Vulkan GLSL passes, the `gpu` headers, the `host` headers, the shared message and
+  object helpers), listed in `thirdparty/README.md` with its patches. Nothing needs an installer and release builds contain it.
+- **XeSS** is not built. Intel's licence (Intel Simplified Software License, October 2022, `LICENSE.txt` of SDK 3.0.2) lets you
+  redistribute the binaries unmodified with the notice, so the DLSS-style `xess=yes` fetch-only arrangement would have been
+  enough. The blocker is technical: every release of `github.com/intel/xess` (1.0 to 3.0.2, twelve of them) ships `libxess.dll`,
+  `libxess_dx11.dll`, `libxess_fg.dll`, `libxell.dll` and import libraries, and nothing for Linux; the word "Linux" does not occur in
+  the SDK's README, guides, headers or release notes (the Vulkan sample's only mention is the third-party example framework it
+  borrows). The Vulkan entry points (`xess_vk.h`) exist, but they are in a Windows DLL, so there is nothing to link on this
+  platform and nothing to test against the 4080 SUPER. A `SCALING_3D_MODE_XESS` with no runtime behind it would be a switch
+  that does nothing, so there is none. When Intel ships a Linux library it slots in beside FSR 3 the way DLSS does (a
+  driver-side module, `xess=yes`, an installer script, never committed).
+- **FSR 3 frame generation** is not built; see "Not done".
+
+**API (mirrors DLSS's, §2.70).**
+- `Viewport.SCALING_3D_MODE_FSR3` (= `RenderingServer.VIEWPORT_SCALING_3D_MODE_FSR3`, value 7; `rendering/scaling_3d/mode`'s list
+  shows "FSR 3.1 (Slow):7" in every build).
+- `Viewport.fsr3_quality` / `RenderingServer.viewport_set_fsr3_quality()` and `Viewport.FSR3Quality` (`FSR3_QUALITY_NATIVE_AA,
+  _QUALITY, _BALANCED, _PERFORMANCE, _ULTRA_PERFORMANCE`; project setting `rendering/scaling_3d/fsr3_quality`). The level fixes the
+  render scale (1, 1/1.5, 1/1.7, 1/2, 1/3: `ffxFsr3UpscalerGetUpscaleRatioFromQualityMode`), so `scaling_3d_scale` is ignored by
+  FSR 3; dynamic 3D resolution still picks the scale when it is on (the context is made at the dynamic maximum).
+  `fsr_sharpness` drives its RCAS pass, as for FSR 1 and 2. `Viewport.reset_temporal_history()` is the cut, as for DLSS.
+- `RenderingServer.is_fsr3_supported()`: Forward+, a device with 32 bit image atomics (the native drivers; not WebGPU).
+- A viewport that asks for FSR 3 where it is unsupported (XR views, Mobile, web) renders with FSR 2 at the quality's scale, one
+  warning. If the SDK cannot set up its passes at run time the viewport takes FSR 2 from the next frame. 3D MSAA is switched off.
+
+**How it is wired.**
+- The SDK's host code (`ffx_fsr3upscaler.cpp`, unchanged but for three Linux lines) runs against `servers/rendering/renderer_rd/effects/fsr3/fsr3.cpp`,
+  a backend for `FfxInterface`: textures, clears, copies, one `compute_list` per pass with a cached uniform set, a ring of 4 KB
+  uniform buffers for the constants. The SDK's own headers are only visible to that file (they clash with FSR 2's), so
+  `fsr3.h` is a plain interface with an opaque `FSR3Context`.
+- The ten passes are `servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_*_pass.glsl`, one line each, including the SDK's
+  Vulkan GLSL from `thirdparty/amd-fsr3/shaders` (flattened: Godot's GLSL builder resolves an include relative to the including
+  file). The SDK finds a pass's bindings by shader reflection, which Godot has none of, so `fsr3.cpp` lists them by hand
+  from the `FSR3UPSCALER_BIND_*` defines at the top of each pass. They must follow the SDK when it is updated.
+- Options fixed to what Godot feeds it: HDR colour, reversed depth, motion vectors at render resolution from the unjittered
+  cameras (not jitter cancelled), the SDK's reference Lanczos, fp32 (the 16 bit permutation is not built). The reactivity is
+  read from the colour buffer's alpha, as FSR 2 does here (`FFX_FSR3UPSCALER_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA`, the same
+  patch as FSR 2's 0007).
+- `RenderForwardClustered` gets `SCALE_FSR3`, which follows DLSS's path: `MotionVectorsStore` fills the velocity buffer for every
+  pixel from depth (FSR 2 derives invalid vectors itself, in its own shader; FSR 3's SDK shaders want them dense), then
+  dynamic objects draw theirs. That store, and the FSR 3 effect, are made the first time they are needed. Colour is the
+  pre-tonemap `RGBA16F` texture, where FSR 2 takes it, so everything after sees FSR 3's output as it saw FSR 2's.
+- Jitter, mip bias (`log2(scale) - 1`, AMD's rule, as DLSS's), phase count (`8 * ratio^2`, the SDK's formula) and the cut
+  (`consume_temporal_reset()`, `camera_cut`, a new context) are the DLSS ones.
+
+**Results (2026-12-07; native Vulkan, RTX 4080 SUPER, driver 620.73; editor `dev_build=yes dev_mode=yes`, built with werror).** The
+scratch scene is the one of §2.70 (`scratchpad/fsr3test`: textured ground, pickets, wires, buildings, cars, a spinning prop;
+the camera path is a function of the frame index, so every mode renders the same frames). Metrics are against a render at 2x
+the resolution, 1280x720, 30 frames. FSR 2 runs at the same ratios as FSR 3's levels (1.5, 1.7, 2, 3).
+- *Static camera, PSNR (dB) and error flicker (frame to frame change of the error).* Bilinear 31.96, TAA 34.13. FSR 2 Quality
+  33.13, Balanced 33.52, Performance 32.41, Ultra Performance 26.68, flicker 0.0008 to 0.0010. FSR 3 Native AA 34.46,
+  Quality 32.56, Balanced 32.19, Performance 30.72, Ultra Performance 26.17, flicker 0.0006 to 0.0008. So FSR 3 is steadier
+  and a little softer than FSR 2 here (about 0.5 dB under it on a still image, fp32 path, no tuning of the sharpness).
+- *Camera at 60 m/s.* Bilinear 31.79, TAA 28.66. FSR 2 Quality 28.81, Balanced 27.86, Performance 26.96, Ultra Performance
+  24.71. FSR 3 Native AA 32.08, Quality 29.06, Balanced 28.44, Performance 27.49, Ultra Performance 25.26; flicker 0.0196
+  (Quality) against FSR 2's 0.0199. FSR 3 is ahead of FSR 2 at every level once the picture moves, by 0.25 to 0.6 dB.
+- *Ghosting on a fast object.* A bright ball crossing the sky at 200 m/s (about 33 pixels a frame), static camera; the error
+  against the reference in the band behind it, where stale history would show: bilinear 0.0060 (the floor), TAA 0.0161, FSR 2
+  Quality 0.0221, FSR 3 Quality 0.0172, FSR 3 Performance 0.0203. FSR 3 Quality trails 22% less than FSR 2 Quality.
+  In the racing game at 1100 km/h (1080p, post stack on; stills 6 to 12 s into the race, the craft's crops and their
+  differences from TAA are in the hand-off) FSR 3 Quality is as clean as native TAA; FSR 2 Quality smears the roadside, the
+  lamp posts and the palms in the 15 s video (side by side, 640x360 crops at 1:1) and leaves striping on the road. The AI
+  craft differ between runs, so judge the smear, not the pixel difference.
+- *The checks can fail.* With `GODOT_FSR3_TEST=nomotion` (motion vector scale zero) the moving-camera PSNR at Quality falls
+  from 29.06 to 22.89 dB, `flipmotion` (reversed) to 27.02, and the ball's trail error goes from 0.0172 to 0.0187 and 0.0199;
+  `nojitter` (a static camera, no jitter handed over) takes the static PSNR from 32.56 to 29.04. The validation layer
+  (LunarG 1.4.363, core, `--gpu-validation`) reports **no message** over a run at Quality; with the SDK's `rw_luma_history`
+  declared `rgba8` again it reports `Undefined-Value-StorageImage-FormatMismatch-ImageView` against the
+  `R16G16B16A16_FLOAT` image (that is patch 0004's reason).
+- *GPU time (1080p display, same path; `GODOT_UPSCALER_TIMING=1` puts two timestamps around the FSR 2 and FSR 3 passes).* The
+  GPU's clock is bimodal here (the card is shared with other workers: the same pass reads 0.23 ms at the boost clock and 2.0
+  ms at the idle one, run to run), so the figures are the p10 of the fastest of three or four 400 frame runs. Pass, ms:
+  FSR 2 Quality 0.28, Performance 0.25; FSR 3 Native AA 0.45, Quality 0.31, Balanced 0.29, Performance 0.26, Ultra
+  Performance 0.23. Whole frame of that scene (cheap, so mostly the upscalers and the post stack), ms: bilinear 0.29, TAA
+  0.40, FSR 2 Quality 0.50 and Performance 0.47, FSR 3 Native AA 0.77, Quality 0.56, Balanced 0.53, Performance 0.50, Ultra
+  Performance 0.43. FSR 3 costs about 10% more than FSR 2 at Quality in the pass; most of both is the display resolution
+  work (the accumulation and RCAS), which is why the lower render scales save so little. fp32 only: the 16 bit permutation
+  would be the first thing to try for speed.
+- *Runtime.* A cycle of mode, quality, window size and scale changes every 20 frames (FSR 3 at Performance, Native AA, FSR 2,
+  Ultra Performance, a 1000x600 window, back) runs with no error and no new leak (FSR 2 has the same 4 compute pipelines and
+  4 shaders leaked at exit, before this work).
+- *Builds.* The native editor builds with `dev_mode=yes` (werror, gcc). The web template (`platform=web target=template_release
+  webgpu=yes threads=no`, Emscripten 6.0.12, clang) compiles and links with the new files in it, with no warning from them
+  (the SDK's header's `-Wmissing-braces` and unknown MSVC pragmas are silenced around its include in `fsr3.cpp`).
+  The shader bake key reference is unchanged: no file of `servers/rendering/shader_toolchain.py`'s list was touched.
+
+**Not done.**
+- **Frame generation.** FSR 3's frame generation is the SDK's frame interpolation and optical flow components (about two dozen
+  passes, GPU buffers and a counter readback) plus a presenter. §2.70's presenter (two swap chain images, the real one a half
+  frame late, `RD::screen_set_generated_frame()`) is vendor-neutral and would take FSR 3's interpolated image in place of NGX's,
+  but the SDK's own version of that presenter is DX12 only and its backend interface needs buffers, which the one written here
+  does not have. It was not started, so nothing in this section claims it: the work is the backend's buffer support, the
+  optical flow and interpolation pass tables, and feeding `DLSSFrameGeneration`'s textures.
+- The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
+- Stereo (XR), HDR output, a transparency and composition mask.
+
+### 2.88 Dynamic weather and wet surfaces on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07 (native Forward+)` *(AAA list item, board task 120, tag `aaa`)*
+
+Rain, wet roads, puddles that reflect, ripples, spray and wind, all driven from script, for a racer at 100 to 250 m/s.
+Native Vulkan Forward+ only; the web build keeps compiling and never sees any of it.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.**
+
+- No weather of any kind. `GPUParticles3D` can make rain, but the volume has to follow the camera, and at 250 m/s a
+  particle box 60 m deep is crossed in a quarter of a second, so a stateful emitter either leaves a gap in front of the
+  camera or spawns in a comb (§2.78).
+- No wetness. `BaseMaterial3D` has no wet term; making a wet road means editing every material or writing one
+  `ShaderMaterial` for the road. Decals can darken a surface, but they are per-object and cannot lower roughness through
+  the normal-roughness pass the screen-space reflections read.
+- Puddles: `SandMaterial3D` (§2.84) wets sand from the swash map, nothing else is wet. The SSR and the ray traced
+  reflections (§2.71) read roughness and normal from the normal-roughness buffer, so a puddle only reflects if the
+  scene shader changes those two there.
+- Upstream, searched with `gh search` on 2026-12-07 in godot-proposals and godot: no weather, wetness, puddle, rain
+  ripple or lens drop proposal or pull request. The nearest are #3898 and #1700 (depth-buffer particle collision, which
+  would let rain splash on roofs), #1779 (custom shader functions on materials) and #12935 (decals for VFX). Antigravity's
+  Neon (`agy`) was refused by the permission classifier in this session, so the AAA technique survey is from memory
+  (Lagarde and de Rousiers, "Moving Frostbite to PBR", wet surfaces; Jensen et al. 2001 on wet porous materials;
+  Forza Horizon and Red Dead 2 talks on rain; Zucconi's ripple write-ups).
+
+**Design.** Four parts.
+
+1. *The wetness term (engine).* One block in `scene_forward_clustered.glsl`, after the material and the decals and before
+   the lighting, so the colour pass and the normal-roughness pass (SSR, ray traced reflections, the roughness limiter) see
+   the same surface. It needs no per-material edit: every `StandardMaterial3D` and every `ShaderMaterial` with a lit
+   `fragment()` gets it. Opt-outs: `render_mode no_wetness;` per material, and `RenderingServer.weather_set_dry_layers()`
+   per instance (the instance's `layers`: an instance on any of those layers stays dry). Unshaded and alpha-blended
+   surfaces are skipped. The state is global: `RenderingServer.weather_*` (enabled, quality, parameters, puddle mask) kept
+   in `RendererSceneRender`, put in the scene UBO when a frame is set up, behind a `WEATHER_ENABLED` shader define that only
+   a native device sets. Disabled is one uniform branch and no change to any output.
+   - Damp (`wetness`): `d = wetness * porosity`, porosity from roughness and metallic (a rough dielectric soaks, a metal
+     does not). Albedo `albedo^(1 + 1.1 d) * (1 - 0.18 d)` (after Lagarde's wet porous surfaces and the sand shader of
+     §2.84), roughness multiplied by `1 - 0.65 d`.
+   - Puddles (`puddles`): a world-space mask on the surface's own position (value noise fbm at `puddle_size` metres, or an
+     authored texture over a world rectangle), only where the geometric normal is within about 20 degrees of up. Inside
+     the puddle the water layer takes over: roughness to 0.03, normal flattened to the geometry's (which is what makes the
+     road's own normal map stop showing through), metallic to 0, F0 to water's 0.02 (specular 0.25), albedo darkened by the
+     depth. The existing SSR, ray traced reflections and probes then show the sky and the track in it with no extra
+     reflection code.
+   - Ripples (`rain`, High quality): two layers of ring ripples on a hashed grid in the puddle's world position, derivative
+     taken analytically for the normal, faded by distance and by the pixel footprint so far puddles do not shimmer.
+   - Every noise octave is faded out by the pixel's footprint (`fwidth` of the world position), so the pattern is stable
+     in motion and has no aliasing at the speeds a racer moves.
+   - Quality: Low is damp only (one term, no noise), Medium adds the puddles (three octaves), High adds the ripples, the
+     authored mask and a fourth octave.
+2. *Rain (module `weather`).* A `Weather3D` node owns a `MultiMeshInstance3D` of N streak quads and positions each in the
+   vertex shader as a pure function of the instance id, the time and the camera: `rel = mod(seed + fall * t - cam, box)
+   - box / 2`, so the volume is always centred on the camera, no state to lose at 250 m/s, no spawn gap and no pop (a
+   drop fades at the box's faces before it wraps). The streak is stretched along the drop's velocity relative to the camera,
+   so at speed rain becomes the long lines a racing game wants. It is lit through `light()`, so it takes the sun's colour,
+   the cloud shadow (§2.80) and the atmosphere's aerial perspective (§2.77) for free. It is one draw, `amount` quads.
+3. *Lens, spray, presets (module `weather`).* A lens layer: a full-screen spatial shader (`POSITION` override) that
+   refracts the screen texture through drops that grow, stick and run, and streaks them with the camera's speed and the
+   wind. `VehicleSpray3D`: a `GPUParticles3D` of mist for a wheel, emitting in proportion to speed and wetness and using
+   the motion-interpolated emission of §2.78. `WeatherPreset` is a resource (rain, wetness target, puddles, wind, drop
+   density), and `Weather3D.transition_to(preset, seconds)` blends every field; wetness follows the rain with its own
+   wetting and drying rates, which is what makes a road dry out slowly after the rain stops. The node drives
+   `RenderingServer.weather_*` and publishes `weather_wind`, `weather_rain` and `weather_wetness` as global shader
+   parameters for the game's own shaders.
+4. *Settings and fallbacks.* `rendering/environment/weather/{enabled,quality}`, `RenderingServer.is_weather_supported()`
+   (false on Mobile, Compatibility and every web build), `Weather3D.is_supported()`. Where it is not supported the node
+   still runs its presets and publishes the global parameters, draws no rain, and the surfaces are dry: nothing errors.
+
+**Not built, written down.** Rain occlusion under roofs and bridges (a top-down depth map the rain shader tests against;
+needs a height-map pass, and upstream's depth-buffer collision proposals #3898 and #1700 are the same idea), splashes where
+drops land on dry ground, a wet look on skinned or translucent materials, porous-by-texture (a per-material porosity map).
+
+**Built 2026-12-07 (phase 1).** `modules/weather` (new, native only: `config.py` leaves it out of a web build), the term in
+`scene_forward_clustered.glsl`, and `RenderingServer.weather_*`.
+
+*API.*
+
+- `RenderingServer.is_weather_supported()`, `weather_set_enabled()` / `weather_is_enabled()`, `weather_set_quality()` /
+  `weather_get_quality()` (`WEATHER_QUALITY_LOW`, `MEDIUM`, `HIGH`), `weather_set_parameter()` / `weather_get_parameter()`
+  (`WEATHER_PARAM_WETNESS`, `PUDDLES`, `RAIN`, `DARKENING`, `PUDDLE_SIZE`), `weather_set_puddle_mask(texture, world_rect)`,
+  `weather_set_dry_layers(mask)`. Project settings `rendering/environment/weather/enabled` (master switch, default on) and
+  `.../quality` (default 1). `render_mode no_wetness;` opts a shader out. The state is plain values on `RenderingServer`
+  like the water's; `_setup_weather_ubo()` in `render_forward_clustered.cpp` puts it in the scene UBO once a frame.
+- `Weather3D` (Node3D), `WeatherPreset` (Resource: `rain_intensity`, `wetness`, `puddles`, `wind`, `lens_drops`,
+  `rain_brightness`), `VehicleSpray3D` (a `GPUParticles3D`). `Weather3D.transition_to(preset, seconds)`, `set_surface_state()`,
+  `get_wetness()` and friends, `transition_finished`. Global shader parameters `weather_wind`, `weather_rain`,
+  `weather_wetness`, for the game's own shaders.
+
+*The term.* Everything is in `weather_apply()` (before `fog_process`, outside the `MODE_RENDER_DEPTH` guard, because the
+normal-roughness pass needs it too). It is called after the decals and before the lighting, behind a uniform branch, in the
+colour pass and in the normal-roughness pass only (not shadows, not the SDF and VoxelGI material passes). The scene UBO
+grew by 64 bytes (`weather_*`); the authored mask is `set = 1, binding = 44`. Where `WEATHER_ENABLED` is not defined
+(Mobile and every web build: the define needs `SUPPORTS_TEXTURE_ARRAY_BINDINGS`, like the atmosphere's) none of it is compiled.
+A bake bit was not needed: no shader group was added.
+
+- Damp: `albedo^(1 + 1.1 d) * (1 - 0.18 d)` and roughness `* (1 - 0.65 w)`, `d = w * porosity * darkening`, porosity from
+  roughness and metallic.
+- Puddles: world-space fbm (3 octaves, 4 at High) at `puddle_size` metres, threshold `mix(0.82, 0.36, puddles)`, only where the
+  geometric normal is within about 20 degrees of up. Roughness 0.02, flat normal, metallic 0, specular 0.25 (F0 0.02), albedo
+  halved. The authored mask (High) replaces the noise inside its rectangle, with a little noise on its edge.
+- Ripples (High, and `rain` above 0): two grids of ring ripples, analytic gradient, so the normal is exact and costs no
+  extra tap.
+- Every octave and the ripples fade with the pixel's footprint (`fwidth` of the world position), so far puddles do not
+  shimmer. `GODOT_WEATHER_NO_FOOTPRINT_FADE=1` turns the fade off (a developer aid, and the control of the stability check).
+- Alpha blended surfaces get the term in proportion to `smoothstep(0.9, 1, alpha)`; unshaded materials and the water, the
+  sand, the lens and the rain (which say `no_wetness`) get none.
+
+*Rain.* One `MultiMeshInstance3D` of N quads (N = volume x 0.25, 0.6 or 1.2 per cubic metre, at most 250000) whose vertex
+shader places each one as `mod(seed * box + fall * t - cam, box)`: the drops live in a lattice of boxes tiling the world and
+the copy nearest the camera is drawn. Nothing is simulated, so nothing can fall behind. A streak is as long as the drop moves
+relative to the camera (`camera_velocity` from the node, `shutter` 1/60 s, at most `rain_max_streak`) and never thinner than
+a pixel (its alpha drops by the same ratio). It is lit through `light()`, with a forward scattering lobe, so the sun's
+colour, shadows, the clouds' shadow (the directional light's `shadow` already includes it) and headlights all act on it.
+
+*Lens.* A full-screen spatial shader (`POSITION` override, `render_priority` 127, `hint_screen_texture`) with two layers of
+growing, sitting, running drops and their trails, and a film of fine ones, in a frame that turns and stretches with the
+camera's speed.
+
+*Spray.* `VehicleSpray3D` configures itself, measures its own speed (or takes `set_vehicle_velocity()`), reads the water from
+the weather the engine is drawing and sets `amount_ratio`. It uses `interpolate_emission` and `fixed_fps` 120 (§2.78).
+
+*Fallback.* `is_weather_supported()` is false on Mobile, Compatibility and the web: the setters keep their values, surfaces
+stay dry, and `Weather3D` still draws rain and the lens (the module itself is absent from a web build).
+
+**Measured** (`viewport_get_measured_render_time_gpu`, 1920x1080, a dev build under Xvfb on the RTX 4080 SUPER shared with
+other workers, an 800 m stretch of road with buildings that fills the frame, no TAA). The frame time in this setup is
+bimodal (about 0.4 ms of GPU work, or 4 ms or more when the timestamps span a stall), so the p10 is the GPU work and the p50
+is not; the blocks below are 60 frames each, every configuration in turn in one process, three processes, best p10 of the
+three, the way §2.84 reports it.
+
+| configuration | p10, SSR off | p10, SSR on (96 steps) |
+| --- | --- | --- |
+| weather off | 0.409 ms | 0.565 ms |
+| Low: damp only | 0.414 ms (+0.005) | 0.620 ms (+0.055) |
+| Medium: puddles | 0.422 ms (+0.013) | 0.640 ms (+0.075) |
+| High: puddles, ripples | 0.432 ms (+0.023) | 0.660 ms (+0.095) |
+| rain only (41472 drops) | 0.460 ms (+0.051) | 0.615 ms (+0.050) |
+| High with rain and lens | 0.480 ms (+0.071) | 0.720 ms (+0.155) |
+
+The wetness term is nearly free by itself (5 to 23 microseconds for a screen of road). What it costs with SSR on is the
+reflection it makes possible: the surfaces are smooth enough to be reflected, so the SSR pass has pixels to trace (+0.055 ms
+at Low is that, not the term). Wet **off** against the build before this work, interleaved six times: 0.402 ms before,
+0.407 ms after (+0.005 ms, +1.2 percent: the term's registers and the uniform branch), 0.406 ms with a `Weather3D` present and
+dry.
+
+**Checks, each with the control that shows it can fail** (the test project is not in the repo; it was a generated road with
+buildings and lamps):
+
+1. *Wet off renders as before.* Pixel diff of a 1920x1080 still: the build before this work against this one with no
+   `Weather3D`, with a dry `Weather3D`, and a second dry run: 0 pixels differ of 2,073,600 each. Control: a damp surface
+   (wetness 0.5) differs in 1,487,450 pixels. A rerun of the old build against itself: 0 (the render is deterministic).
+2. *Rain stays on the camera volume at 250 m/s* (120 Hz fixed steps, rain alone on black, 91 frames, lit pixels counted in
+   3 x 4 screen regions): every region has at least 1436 lit pixels in every frame (0.53 of the average region), and the
+   whole frame changes by 1.1 percent a frame on average, 3.8 percent at most. Control: the same shader with the drops pinned
+   in one world box (so the camera leaves it) lights 996 pixels a region against 2701, and the sparsest region has 0. At rest
+   the sparsest region has 122 pixels, at 50 m/s 251. What the check cannot see: a drop popping at the box's face is a
+   sub-pixel streak 24 m away; removing the edge fade changes none of these numbers, so the fade is a precaution it does not
+   prove.
+3. *Puddle reflections are stable in motion.* The mask is a function of the world position, so a puddle cannot slide with the
+   camera; what could shimmer is the noise below a pixel, which the footprint fade removes. Mean absolute change between
+   frames of the far road (8 bit, 60 frames, High quality, puddles 0.25 m across so that their detail is smaller than a
+   pixel at 30 m and more, the camera creeping 5 cm/s, so the real change is almost none): 0.219 with the fade, 0.260 without
+   (`GODOT_WEATHER_NO_FOOTPRINT_FADE=1`, the control), 16 percent less; at 1.5 m/s 2.52 against 2.95. With the default 3 m
+   puddles the two are the same (1.788, 1.792): nothing there is below a pixel.
+
+**Files.** `modules/weather/` (`weather_3d.*`, `weather_preset.*`, `vehicle_spray_3d.*`, `weather_shaders.*` the three
+GDShader sources, `register_types.*`, `doc_classes/`), `servers/rendering/renderer_rd/environment/weather.{h,cpp}` (the
+device test and the define), the term in `shaders/forward_clustered/scene_forward_clustered.glsl` and `_inc.glsl`,
+`render_forward_clustered.{h,cpp}` (`_setup_weather_ubo()`, binding 44), `rendering_server.{h,cpp}` and
+`rendering_server_enums.h`, `shader_types.cpp` and both scene shader files (the `no_wetness` render mode), `no_wetness` in the
+water and sand shaders, `.github/CODEOWNERS`. The web build compiles: the changed server and renderer objects were built
+with Emscripten 6.0.12 for the no-threads dlink release template; the module is not part of it, and the WGSL precompile of
+the scene shader (its UBO is 64 bytes larger) was not run.
+
+**Limits, written down.**
+
+- The rain is a transparent pass draw: it ghosts under a temporal upscaler (TAA, FSR 2 and DLSS give it no motion vector).
+  Not tested with them. A rain pass after the upscaler is the usual fix.
+- No rain occlusion: it falls through roofs and bridges (§2.88 "Not built"), and drops do not splash where they land (the
+  ripples are in puddles only).
+- Puddles are on up-facing surfaces by slope alone: no height field, so water does not collect in dips; the authored mask
+  (`weather_set_puddle_mask`) is how a track says where.
+- Reflections are what the SSR or the ray traced reflections show. SSR is cut at the screen's edges (a hard edge of reflection
+  at the bottom of a puddle is visible in the stills). The ray traced reflections read the same normal-roughness buffer the
+  term writes, so they should show the puddles, but this was not confirmed: a run with `raytracing_reflections` at Medium
+  came out identical to the SSR one, so that effect was probably not active in the test scene (no ray traced scene was set
+  up for it).
+- The surface term is in Forward+ only. A multiview (XR) render gets it, but the ripples' derivative path was not looked at.
+- Wetting porosity is a guess from roughness and metallic; there is no per-material porosity map.
+- Spray was looked at, not measured: its cost is `amount` 400 particles a wheel.
+- GPU numbers come from a dev build on a shared GPU; read them as ratios.
+
+### 2.89 Long-distance directional shadows: cached shadow clipmaps on native Vulkan Forward+ `BUILT 2026-12-07; half the cascades' shimmer under the cockpit, shadows to 16 km, 10 to 25 percent more GPU time in a scene of moving craft` *(AAA list item 13, board task 121, tag `aaa`)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here reaches the web: the shader code sits behind the
+same device gate as the atmosphere (`SUPPORTS_TEXTURE_ARRAY_BINDINGS`, which no WebGPU device reports), the CPU half is plain C++ in
+`servers/rendering/` and compiles everywhere, and the web template builds (see Checks).
+
+**The gap, confirmed in the 4.8 tree (2026-12-07).**
+- A directional light draws at most four cascades into one atlas (`directional_shadow/size`, 8192 in the racing game), each fitted
+  with a bounding sphere of its slice of the view frustum and snapped to 4 texels
+  (`RendererSceneCull::_light_instance_setup_directional_shadow()`). The snapping is good and a still camera never shimmers. What
+  there is not: any reach (the racing game's sun ends at 900 m, `directional_shadow_max_distance`, and a horizon is 20 km away),
+  any caching (all four are drawn again every frame, the same static track four times at 120 Hz), or a fit better than a sphere.
+- **Texel against pixel** (the formula of that function, a 90 degree wide 1080p picture, a pixel at distance d is d / 960; worked out by hand and
+  not kept as a script). The cascades are not coarse: an 8192 atlas gives each 4096 texels,
+  so the texel is 0.56 of a pixel at the far end of every cascade whatever the range, but it grows to 1.4 to 2 pixels at the near
+  end of cascades 2 to 4, because a cascade spans 3.5 times its start. At 900 m: cascade 1 (0 to 36 m) 2.2 cm, 2 (to 126 m) 7.4 cm,
+  3 (to 360 m) 21 cm, 4 (to 900 m) 52 cm. Stretched to 4 km the same fractions give 9.8 cm, 33 cm, 93 cm and 2.3 m; to 20 km,
+  49 cm, 1.6 m, 4.7 m and 11.6 m. With the default 4096 atlas every one of these doubles.
+- So the gap is reach, cost and stability, not the density of a well set up cascade: nothing past 900 m, four full scene draws a
+  frame that never change for a static world, and the shimmer numbers below.
+
+**Upstream** (research through Antigravity, Neon high; the numbers and states are its, not checked by me against the repositories).
+Nothing is merged. Closed without merging: #76291 (stepped update of directional shadow maps, could not tell static casters from
+dynamic ones) and #77683 (split rendering into a static and a dynamic pass, regressions on common scenes). Open proposals:
+godot-proposals #3073 (on-demand shadow maps from a depth analysis, the virtual shadow map idea), #4635 (static and dynamic shadows
+rendered separately), and #5464 (long-distance directional shadows, closed as not planned). Open issues about cascade stability:
+#72015, #84510, #90175. So nothing upstream collides and nothing helps. Both closed attempts died on the one thing this design is
+built around: telling static casters from moving ones.
+
+**The three candidates, and what was measured.**
+1. *Virtual shadow maps* (Unreal 5's: a page table over a 16K x 16K virtual map per clipmap level, physical pages allocated on demand
+   from a depth analysis, cached, moved casters invalidate pages). The part that gives sharpness and cheapness is the clipmap with
+   cached pages. The page table and the depth analysis only make memory sparse, which a 16K virtual texture needs and a 2K level does
+   not: **a dense torus per level has the same texels where they count and none of the machinery** (a level is 2048 x 2048, 16 MB, and
+   the 32 x 32 pages that are the unit of caching still cover only what is dirty). Built.
+2. *Improved cascades* (tighter fitting, snapping, static caster caching). Snapping is there. Tight fitting helps a narrow lens and
+   does nothing for a wide one (a sphere of a 90 degree slice is mostly empty); caching a cascade cannot work, because a cascade is fitted to the
+   view and moves a texel snap at a time, which dirties every texel in it. Only a world aligned grid can be cached, which is a
+   clipmap. Not built.
+3. *A far field from ray traced or distance field shadows.* Ray traced shadows exist (2.71) and are sharp at any distance, but they need
+   `VK_KHR_ray_query`, a TLAS of the world and the denoiser, and 2.71 already makes them replace the map where they apply (the
+   clipmap steps aside for them, below); SDFGI's distance fields are 4 cascades of a few hundred metres and cannot reach a horizon.
+   They stay what 2.71 made them: an opt-in on top. Not built here.
+
+**Chosen: cached shadow clipmaps.** `Viewport.shadow_clipmap_quality` (Off, Low, Medium, High, Ultra), `Viewport.is_shadow_clipmap_supported()`,
+`RenderingServer.viewport_set_shadow_clipmap_quality()`, `RenderingServer.is_shadow_clipmap_supported()`,
+`RenderingServer.viewport_get_shadow_clipmap_info()` (what the last frame did), the project setting
+`rendering/lights_and_shadows/directional_shadow/clipmap_quality`. Off draws exactly what 4.8 draws (a picture of the test scene is
+byte for byte the same against a binary from before the change). The sun's `directional_shadow_max_distance` is how far it reaches (0
+is the camera's far plane), so a game raises it from the default 100 m.
+
+- **Levels.** `N` orthographic maps seen from the light, centred on the camera, each twice as wide as the one before. Level 0 answers
+  for the first 32 m (16 for High and Ultra), the last one reaches the maximum distance, at most 12 levels. A level is a square of
+  `R` x `R` texels in one layer of a D32 array (R = 1024, 2048, 2048, 4096 for Low to Ultra), 32 x 32 pages of R / 32 texels. The
+  texel grows with the level as a pixel grows with distance: texel over pixel at the far edge of every level is 2.07 (Low), 1.03
+  (Medium and High) and 0.52 (Ultra) at 1080p and 90 degrees, half that at the near edge. Medium and High differ only in level 0
+  and 1 (3.4 against 1.7 cm), Ultra is a texel of 8.6 mm under the cockpit.
+- **A torus, not a window.** A texel's address is its light space position over the texel size, modulo `R`, so a map does not move
+  when the camera does. When the camera strays a page from a level's centre the window steps by whole pages and the pages that scrolled
+  in are the only ones drawn. At 250 m/s level 0 draws a strip every few frames and the farthest level nothing for minutes.
+  `ShadowClipmap` (CPU, `servers/rendering/shadow_clipmap.{h,cpp}`) decides it; `tests/servers/rendering/test_shadow_clipmap.cpp`
+  checks the torus addressing (each pass's rectangle against its light space bounds, modulo the resolution), strips, dirtying, the
+  light threshold and the shader data.
+- **Static and dynamic layers.** What first went wrong (trap 124): a page of level 4 is 35 m of world and of level 9 560 m, and every
+  racing craft (152 casters that move every frame) dirties pages in all 10 levels, so the clipmap redrew about 9M triangles a frame
+  against the cascades' 2.3M. The near levels (those within 600 m: 5 of Medium's) therefore have a second layer, the dynamic one. The
+  static layer is drawn from everything that stands still and is redrawn only when that changes; the dynamic layer from the casters that
+  moved lately, redrawn (cleared first) in the pages they cross; the scene shader takes the nearer of the two, with a gather of each.
+  The levels beyond leave moving casters out: a ship is a few texels at 600 m. A caster that has not moved for 90 frames is static
+  again (the pages it covers are drawn into the static layer and cleared from the dynamic one). Casters that animate (a skeleton, blend
+  shapes, particles) are always dynamic; one whose material only sways (`TIME` in the vertex shader) is dynamic in the nearest 2
+  levels only and a still picture beyond. Dirty pages of a dynamic layer are drawn as the box around them when they are not too
+  scattered, so a frame is a handful of passes, not dozens.
+- **Dirtying.** `RendererSceneCull::_update_instance()` logs the old and the new world bounds of every caster that changed (a log per
+  scenario that every clipmap of it reads from its own position, empty while none reads it, dropped after 300 frames unread), and
+  `_unpair_instance()` the bounds of one that went. Pages are dirtied only if they held a picture; one still waiting for its first draw
+  picks the change up when it gets there.
+- **Pages and the budget.** The pages that scrolled in or that a change dirtied are drawn the frame they are needed. A level that is
+  mostly empty (a cold start, a turned light, a moved depth range) is drawn whole, two a frame (a cold start of 8 levels is 4
+  frames); the scene shader reads a validity bitmap (1 KB, uploaded with the frame) and a page not yet drawn falls back to the
+  coarser level, lit if none has it. A level's depth range is 2 x 1536 m or more and follows the camera in steps of a quarter range.
+- **The scene shader** (`scene_forward_clustered*.glsl`, behind `SHADOW_CLIPMAP_ENABLED`, set 1 bindings 46 and 47). The level is the
+  smallest whose radius holds the point, the last fifth of its radius blends into the next one, PCF is the light's own kernel through
+  `textureGather` (so the torus needs no special sampler). Bias is in texels of the level read, normal offset the light's
+  `shadow_normal_bias` times the texel. A coarse level takes lower mesh LODs (`2^(level / 2)` times the distance) and leaves out casters
+  smaller than half a texel.
+- **Fallback.** Off, an unsupported device, an orthogonal camera, multiview, a reflection probe, ray traced shadows on (they reach the
+  horizon on their own), and Forward Mobile or Compatibility draw today's cascades. With the clipmap on and no volumetric fog the
+  light's cascades are not drawn at all (that is where the saving comes from); with volumetric fog on they are, because the fog reads them.
+- **Limits, decided.** One directional light per viewport (the first that casts shadows). Soft shadows from the light's angular size use
+  PCF with the quality's radius. Transmittance (subsurface depth) reads no shadow map when the clipmap answers. A sun that turns more
+  than 0.1 degrees draws everything again (progressively): a time of day on a fast clock should stay with the cascades. Memory is
+  R squared times 4 bytes a layer, levels plus 5 or 6 (see Cost). Moving casters shadow within 600 m only. The first use of a D32 shadow framebuffer compiles its pipelines (a one-off hitch on first
+  enable, like any new framebuffer format).
+
+**Measurements** (`webgpu_tests/shadow_clipmap/run.sh`, a flat ground, one 40 m wall along z and a sun along -x, so the shadow's far
+edge is a straight line at a known x; the camera looks along -z 3 degrees down from 2 m, so each row of the picture sees the edge at a
+different distance and the analytic projection says where it must be; the sun has the racing game's cascade fractions, 8192 atlas,
+4000 m, 1280x720; the check is shown to be able to fail below).
+
+Shimmer of the shadow edge as the camera sweeps sideways 1.23 cm a frame (a third of a Medium level 0 texel), standard deviation over
+300 frames per distance range, in pixels (a pixel is 0.2 to 10 m across the range), default bias:
+
+| distance | 3-10 m | 10-30 m | 30-100 m | 100-300 m | 300-1000 m | 1-3 km |
+|---|---|---|---|---|---|---|
+| cascades, racing settings, 4 km | 1.09 | 0.62 | 0.31 | 0.27 | 0.27 | 0.30 |
+| clipmap Medium | 0.40 | 0.30 | 0.30 | 0.32 | 0.27 | 0.47 |
+| clipmap High | 0.24 | 0.26 | 0.30 | 0.32 | 0.27 | 0.47 |
+
+With the bias off (to see the filter alone) the cascades go 0.87, 0.51, 0.20, 0.10, 0.10, 0.02 px and Medium 0.37, 0.21, 0.18, 0.16, 0.16,
+0.03 px: the clipmap is flat at about a fifth of a pixel from the cockpit out, the cascades fall from nearly a pixel to a tenth as their
+texel shrinks relative to the view, so they are steadier than a clipmap beyond about 100 m and 2 to 3 times shakier under the craft.
+Flying 250 m/s along the wall (2.08 m a frame, nothing in the picture changes but what scrolls into the map) both stay at 0.01 px or
+less: the scrolling strips do not show.
+
+**Seams** (second difference of the edge's mean position between neighbouring rows 12 percent apart in distance, so a smooth edge
+scores 0, a step scores the step): with the bias off cascades 0.86 px (at the 560 m split), the clipmap 0.50 px (at 32 m, level 0 to
+1) and 0.91 px with the blend taken away (`GODOT_SHADOW_CLIPMAP_DEBUG=no_blend`). With the default bias the cascades 2.14 px, the
+clipmap 1.39 px: the bias is two texels, and a level is twice as far from the camera as the one under it for the same texel, so the
+edge sits a pixel or so further out in the next level; blending spreads it over the last fifth of a level's radius.
+
+**Texel against pixel** (1080p, 90 degrees wide; computed from the formula of the cascade fit and the level sizes): the racing game's
+cascades are 2.2 cm, 7.4 cm, 21 cm and 52 cm to 36, 126, 360 and 900 m (texel over pixel 0.56 at the far end of each, 1.4 to 2 at the
+near end of cascades 2 to 4); stretched to 4 km 9.8 cm, 33 cm, 93 cm, 2.3 m (the same ratios), 11.6 m at the far end of 20 km. The clipmap's
+level k has a texel of 2^k times level 0's (3.4 cm Medium, 1.7 cm High, 0.86 cm Ultra, 6.9 cm Low) and answers for 32 (16) m times 2^k:
+texel over pixel is between 0.5 and 1.03 for Medium and High, 0.26 and 0.52 for Ultra, 1 and 2.07 for Low, at every distance.
+
+**Cost.** Memory: 218 MB for Medium to 4 km (8 levels and 5 dynamic layers of 16.8 MB), 252 MB to 16 km, 52 MB for Low to 4 km, 1.1 GB for Ultra to 16 km. A cold start draws every page in 3 to 4 frames (the worst frame while filling is 0.2 to 0.4 ms in the
+test scene, a few ms in a full level). Scroll strips: 64 pages and 2 passes a frame at 250 m/s. GPU time is on a card other people use, so
+the numbers below are p10 of 18 s runs that switch between cascades (the game's own 900 m, 4 splits, 8192) and a clipmap every 150
+frames in one process (so both see the same load); p50 follows. In the racing game (1080p, the craft and 151 other casters that move
+every frame, 20 km): quiet card, Medium: p10 3.18 ms (cascades) against 3.96 ms, p50 4.73 against 6.51; High: 3.40 against 4.07, p50 4.74 against 6.62. A busy card (other work on it) gave p10 3.87 against 4.23 and 3.84 against 3.84, p50 far worse and noisy for both; an earlier run at Ultra on a quiet card 4.27 against 4.44, p50 6.07 against 6.49. So about 0.4 to 0.8 ms more at p10, 10 to 25 percent, in a scene that is as hard on this design as it gets (152 casters that move every frame), to see shadows out to 16 km instead of 900 m. A scene whose casters stand still does not pay for the dynamic layers. The clipmap draws about 4 times the draw calls (1900 to 3100 against 500 to 630) but about the same
+triangles (2.3 to 4.3 million against 2.3), and `render-cpu` is 5.1 to 5.4 ms against 3.3 to 5.9 ms. The same scene without the dynamic
+layers (every page a moving craft crossed drawn again in all 10 levels) was 9 million triangles and 6 to 14 ms slower, which is why they
+exist (trap 124).
+
+**Climbing** (the camera gaining 1.5 m a frame, which moves the depth range of the levels): the edge's mean error is 3.3 to 4.8 px for the
+clipmap against 1.9 to 5.4 px for the cascades (mostly the two texel bias; the cascades' own bias is smaller far out), worst 6.5 against 8.3 px: nothing jumps.
+**A light that turns** 4 degrees draws the cache again over four frames and settles to the picture a sun that started turned has,
+pixel for pixel; the worst frame on the way is 0.2 ms in the test scene.
+
+
+**Checks, and how each is shown to be able to fail.**
+- *Off is what 4.8 did.* Pictures of the test scene at three heights from a binary of this branch with the quality off and from one built
+  before the change: byte for byte equal (0 differing pixels of 921,600 each). The racing game cannot do this check (two runs of the
+  unchanged engine differ by a mean of 0.9 of 255 and 32 percent of the pixels, the AI craft and the particles); there the same frames
+  at the same moment differ only around the craft's outline and the shadow under it. It can fail: with the clipmap on the pictures differ.
+- *The edge measurement.* Shown to see an error by `--expect-offset` (the expected edge moved a metre moves the reported bias by a
+  metre). A flat white scene has no other source of an edge. Shimmer and bias are measured against the analytic projection.
+- *No ghost, nothing missing* (`run.sh dyn`): a box that moves 30 m across pages and stops, against the same box placed where it stops
+  or at frame 40 from the start. The pictures are identical at frame 40 (0 differing pixels of 921,600), 3 frames after it stops (0)
+  and 200 frames after (0, the box has moved into the static layer). The control, the box at two different places, differs by 5,909
+  pixels, and with `GODOT_SHADOW_CLIPMAP_DEBUG=no_invalidate` (casters stop dirtying pages) the ghost check fails with 2,814.
+- *A turned sun* (`run.sh light`): 4 degrees, settled against a sun that started turned: 0 differing pixels; against one that never
+  turned, 5,951 (the control).
+- *Seams*: above; `no_blend` makes the number 1.8 times as big.
+- *Unit tests* (`--test --test-case="*ShadowClipmap*"`: 8 cases, 3132 assertions): torus addressing, strips, dirtying, dynamic layers,
+  the light threshold, the shader data. Shown to fail: raising the light threshold from 0.1 to 5 degrees fails "a light that turns
+  more than a little draws the cache again".
+- *Builds.* Native editor with `dev_mode=yes` (werror), no warnings. The web template (`platform=web target=template_release
+  webgpu=yes threads=no`) builds; a `dev_mode=yes` web build stops on warnings that are already in the tree (the
+  `-Winconsistent-missing-override` ones in `renderer_scene_cull.h`, `audio_occlusion_tracer.cpp`, the terrain enum), none from this
+  change. Bake key reference refreshed (40 keys: the scene shader's source changed), `bake_key/run.sh` passes: 122 keys, same bytes.
+- *Doctool* run; only this change's entries kept.
+
+
+**Where it fits.** Board task 130 (shadow caster culling) shortens each pass's caster list. The clipmap's passes are ordinary
+`_render_shadow_append()` calls, so it applies unchanged, and it matters more here: a far level's rectangle holds a very large part of
+the world. GPU driven culling (2.76) and virtualized geometry (2.72) already take a shadow view per pass.
+
+**Not done, and why.** Ray traced or distance field far shadows (above). A static/dynamic split of the cascades themselves (not
+needed once the clipmap exists). Moving casters beyond 600 m. A clipmap for omni and spot lights (their maps are small; the cost is the
+cube). Forward Mobile, the web, XR.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -6763,6 +7289,33 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.80-f: the bake key reference needs an editor built with `webgpu=yes`.** `webgpu_tests/bake_key/run.sh` exports to
   the web, and an editor without `WEBGPU_SHADER_BAKER_ENABLED` has no web baker. Build `scons ... webgpu=yes` first, give
   `TEMPLATE=` any existing web template zip, and run it with `WRITE_REFERENCE=1`.
+- **Trap 2.87-a: two SDKs with the same type names share template instantiations, and the linker merges them.** FSR 2
+  (`thirdparty/amd-fsr2`) and the FidelityFX SDK 1.1.4 (`thirdparty/amd-fsr3`) both define a global `FfxResourceDescription`,
+  `FfxResourceBinding` and `FfxGpuJobDescription`, with different layouts (32 against 28 bytes for the first). A
+  `LocalVector<FfxResourceDescription>` in `fsr3.cpp` is the same symbol as the one in `fsr2.cpp`; the linker kept FSR 2's
+  `reserve()`, which allocated 28 bytes an element for 32 byte writes: "realloc(): invalid next size" at the third resource,
+  and nothing else wrong. AddressSanitizer on just the two translation units (`-fsanitize=address` in their `CCFLAGS`, plus
+  `ASAN_ENABLED` and `linkflags=-fsanitize=address`) named it at once. `fsr3.cpp` wraps each type in a struct of its own
+  before putting it in a container, and is the only file that includes the SDK's headers.
+- **Trap 2.87-b: Godot's GLSL builder inlines an include wherever it is, and a file only once.** RCAS's header of the
+  SDK includes `ffx_fsr1.h` in both branches of an `#if`; the builder took the copy in the branch that is not compiled and
+  dropped the other, so the pass failed with "FsrRcasF: no matching overloaded function" and a "missing #endif" far down
+  the generated text. An include belongs outside the `#if`s (`thirdparty/amd-fsr3/patches/0005`).
+- **Trap 2.87-c: `wchar_t` is four bytes here.** The SDK's opaque context (`FFX_SDK_DEFAULT_CONTEXT_SIZE`) was sized for
+  MSVC's two byte one and its static assert fails on Linux; the pipeline names inside it are the difference.
+- **Trap 2.87-d: the SDK's GLSL declares `rw_luma_history` as `rgba8` and creates it as `R16G16B16A16_FLOAT`.** Another
+  format than the image's is undefined in Vulkan, and it works on some drivers. Declarations follow the resources now
+  (`0004`).
+
+- **Trap 2.80-g: a sampled noise coordinate cannot be rotated when its origin is a fract().** The weather map was meant to
+  be turned to break its axis-aligned lattice, but the origin is `fract(camera / tile)`, so rotating `origin + p` jumps by the
+  rotated tile whenever the fract wraps. Only integer matrices keep a periodic texture periodic (`mat2(2, -1, 1, 2)` is a
+  turn of 26.6 degrees and a scale of root 5); scaling the origin works only by an integer too (the curl lookup uses 12
+  times the weather coordinate). Better still, warp the noise in its bake, where nothing wraps.
+- **Trap 2.80-h: a noise's extra channels are free storage, and a cloud's cost is its lookups.** Curl noise needed no new
+  texture or binding (trap 2.80-a) because the detail volume's three Worley octaves were only ever read summed. The first
+  shape pass doubled the trace with six lookups a sample; the sun march, the weather lookup done before the curl so a
+  clear sample leaves after one fetch, and reusing the sun energy of the last dense sample took it back to +5 to +12 %.
 
 - **Trap 2.85-a: two passes of one material draw in no promised order.** The underwater pass is a multiply pass and an add
   pass (`next_pass`), both with `depth_test_disabled` and the quad at the camera, so they sort at the same distance. With
@@ -6821,6 +7374,23 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   frames; DLSS Super Resolution's history clamp hid it and RR, which keeps detail, showed it. `varying flat` fixed it.
   Before bisecting renderer settings, run the same capture natively without any upscaler and switch off the material
   terms (emission first) one at a time: a pop that survives with every engine effect off belongs to the content.
+123. **A helper function put next to `fog_process()` is not there in the depth passes** (2026-12-07, §2.88).
+  `scene_forward_clustered.glsl` has `fog_process()`, the atmosphere helpers and the cluster helpers inside one
+  `#ifndef MODE_RENDER_DEPTH` block, so a function added beside them does not exist in the normal-roughness variant
+  (`MODE_RENDER_DEPTH` + `MODE_RENDER_NORMAL_ROUGHNESS`) that the SSR and the ray traced reflections read. The error
+  that shows is "no matching overloaded function found" followed by "missing #endif" at the call, which looks like a
+  typing mistake, and every variant fails together. Put anything the normal-roughness pass calls above that block. To
+  see what glslang saw, copy the dump after "ERROR: code:" out of the log, strip the line-number column and run
+  `glslangValidator -V -S frag --target-env vulkan1.2` on it (`-E` shows the preprocessed text).
+
+124. **Moving casters must not dirty the pages of a cached shadow clipmap's far levels** (2026-12-07, §2.89). A page of a coarse level covers
+    a lot of world (35 m at level 4 of Medium, 560 m at level 9), and a shadow caster that moves dirties the pages it crosses in
+    every level, so 152 racing craft parts made the first clipmap draw 9 million triangles a frame, four times the cascades'. Level
+    count, page size and draw budget did not matter: the cost was the scene under the page, not the page. The fix is structural:
+    moving casters live in a second, small layer of the near levels and are left out of the far ones. A cheap check that this
+    stays true: `viewport_get_shadow_clipmap_info()` reports `pages_dynamic_drawn` and `passes`, and the capture's triangle count
+    in a scene with movers should be near the cascades', not a multiple. Related: do not poll a shared scratchpad name; another session
+    overwrote `build1.log` and the build looked like it had failed.
 
 ## 4. Archive: completed work
 

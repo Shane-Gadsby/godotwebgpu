@@ -516,6 +516,10 @@ void RendererSceneRender::environment_set_volumetric_clouds_look(RID p_env, floa
 	environment_storage.environment_set_volumetric_clouds_look(p_env, p_brightness, p_wind_direction, p_wind_speed, p_shadow_strength, p_shadow_distance, p_max_distance);
 }
 
+void RendererSceneRender::environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy) {
+	environment_storage.environment_set_volumetric_clouds_light(p_env, p_albedo, p_ambient_source, p_ambient_color, p_ambient_energy, p_aerial_perspective, p_sun_energy);
+}
+
 void RendererSceneRender::environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) {
 	environment_storage.environment_set_volumetric_clouds_quality(p_quality);
 }

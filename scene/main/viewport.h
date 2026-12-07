@@ -108,6 +108,7 @@ public:
 		SCALING_3D_MODE_METALFX_TEMPORAL,
 		SCALING_3D_MODE_NEAREST,
 		SCALING_3D_MODE_DLSS,
+		SCALING_3D_MODE_FSR3,
 		SCALING_3D_MODE_MAX
 	};
 
@@ -122,6 +123,15 @@ public:
 		GPU_DRIVEN_QUALITY_OCCLUSION,
 		GPU_DRIVEN_QUALITY_MAX_CULLING,
 		GPU_DRIVEN_QUALITY_MAX,
+	};
+
+	enum FSR3Quality {
+		FSR3_QUALITY_NATIVE_AA,
+		FSR3_QUALITY_QUALITY,
+		FSR3_QUALITY_BALANCED,
+		FSR3_QUALITY_PERFORMANCE,
+		FSR3_QUALITY_ULTRA_PERFORMANCE,
+		FSR3_QUALITY_MAX
 	};
 
 	enum DLSSQuality {
@@ -201,6 +211,15 @@ public:
 		RAYTRACING_QUALITY_HIGH,
 		RAYTRACING_QUALITY_ULTRA,
 		RAYTRACING_QUALITY_MAX
+	};
+
+	enum ShadowClipmapQuality {
+		SHADOW_CLIPMAP_QUALITY_OFF,
+		SHADOW_CLIPMAP_QUALITY_LOW,
+		SHADOW_CLIPMAP_QUALITY_MEDIUM,
+		SHADOW_CLIPMAP_QUALITY_HIGH,
+		SHADOW_CLIPMAP_QUALITY_ULTRA,
+		SHADOW_CLIPMAP_QUALITY_MAX
 	};
 
 	enum RenderInfo {
@@ -382,6 +401,7 @@ private:
 	ScreenSpaceAA screen_space_aa = SCREEN_SPACE_AA_DISABLED;
 	bool use_taa = false;
 	RaytracingQuality raytracing_quality[RAYTRACING_FEATURE_MAX] = {};
+	ShadowClipmapQuality shadow_clipmap_quality = SHADOW_CLIPMAP_QUALITY_OFF;
 
 	Scaling3DMode scaling_3d_mode = SCALING_3D_MODE_BILINEAR;
 	float scaling_3d_scale = 1.0;
@@ -400,6 +420,7 @@ private:
 	uint32_t scaling_3d_dynamic_mode_polls = 0;
 	float fsr_sharpness = 0.2f;
 	DLSSQuality dlss_quality = DLSS_QUALITY_QUALITY;
+	FSR3Quality fsr3_quality = FSR3_QUALITY_QUALITY;
 	DLSSFrameGeneration dlss_frame_generation = DLSS_FRAME_GENERATION_DISABLED;
 	bool dlss_ray_reconstruction = false;
 	float texture_mipmap_bias = 0.0f;
@@ -686,6 +707,9 @@ public:
 	void set_raytracing_quality(RaytracingFeature p_feature, RaytracingQuality p_quality);
 	RaytracingQuality get_raytracing_quality(RaytracingFeature p_feature) const;
 	bool is_raytracing_supported() const;
+	void set_shadow_clipmap_quality(ShadowClipmapQuality p_quality);
+	ShadowClipmapQuality get_shadow_clipmap_quality() const;
+	bool is_shadow_clipmap_supported() const;
 	bool is_using_taa() const;
 
 	void set_use_oversampling(bool p_oversampling);
@@ -723,6 +747,8 @@ public:
 
 	void set_dlss_quality(DLSSQuality p_quality);
 	DLSSQuality get_dlss_quality() const;
+	void set_fsr3_quality(FSR3Quality p_quality);
+	FSR3Quality get_fsr3_quality() const;
 	void set_dlss_ray_reconstruction(bool p_enabled);
 	bool is_dlss_ray_reconstruction_enabled() const;
 	void set_dlss_frame_generation(DLSSFrameGeneration p_mode);
@@ -1091,6 +1117,7 @@ public:
 };
 VARIANT_ENUM_CAST(Viewport::Scaling3DMode);
 VARIANT_ENUM_CAST(Viewport::DLSSQuality);
+VARIANT_ENUM_CAST(Viewport::FSR3Quality);
 VARIANT_ENUM_CAST(Viewport::GPUDrivenQuality);
 VARIANT_ENUM_CAST(Viewport::DLSSFrameGeneration);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicState);
@@ -1102,6 +1129,7 @@ VARIANT_ENUM_CAST(Viewport::AnisotropicFiltering);
 VARIANT_ENUM_CAST(Viewport::ScreenSpaceAA);
 VARIANT_ENUM_CAST(Viewport::RaytracingFeature);
 VARIANT_ENUM_CAST(Viewport::RaytracingQuality);
+VARIANT_ENUM_CAST(Viewport::ShadowClipmapQuality);
 VARIANT_ENUM_CAST(Viewport::DebugDraw);
 VARIANT_ENUM_CAST(Viewport::SDFScale);
 VARIANT_ENUM_CAST(Viewport::SDFOversize);

@@ -494,6 +494,7 @@ enum ViewportScaling3DMode {
 	VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL,
 	VIEWPORT_SCALING_3D_MODE_NEAREST,
 	VIEWPORT_SCALING_3D_MODE_DLSS,
+	VIEWPORT_SCALING_3D_MODE_FSR3,
 	VIEWPORT_SCALING_3D_MODE_MAX,
 	VIEWPORT_SCALING_3D_MODE_OFF = 255, // for internal use only
 };
@@ -542,6 +543,34 @@ inline float dlss_quality_render_scale(ViewportDLSSQuality p_quality) {
 	}
 }
 
+// The quality levels of VIEWPORT_SCALING_3D_MODE_FSR3. Each one fixes the render resolution (AMD's FSR 3 upscaler ratios).
+enum ViewportFSR3Quality {
+	VIEWPORT_FSR3_QUALITY_NATIVE_AA,
+	VIEWPORT_FSR3_QUALITY_QUALITY,
+	VIEWPORT_FSR3_QUALITY_BALANCED,
+	VIEWPORT_FSR3_QUALITY_PERFORMANCE,
+	VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE,
+	VIEWPORT_FSR3_QUALITY_MAX,
+};
+
+// The share of the display size FSR 3 renders at, per quality level (ffxFsr3UpscalerGetUpscaleRatioFromQualityMode: 1.5, 1.7, 2.0, 3.0).
+inline float fsr3_quality_render_scale(ViewportFSR3Quality p_quality) {
+	switch (p_quality) {
+		case VIEWPORT_FSR3_QUALITY_NATIVE_AA:
+			return 1.0f;
+		case VIEWPORT_FSR3_QUALITY_QUALITY:
+			return 1.0f / 1.5f;
+		case VIEWPORT_FSR3_QUALITY_BALANCED:
+			return 1.0f / 1.7f;
+		case VIEWPORT_FSR3_QUALITY_PERFORMANCE:
+			return 0.5f;
+		case VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE:
+			return 1.0f / 3.0f;
+		default:
+			return 1.0f;
+	}
+}
+
 // What the dynamic 3D resolution controller is doing (RendererViewport, viewport_set_scaling_3d_dynamic()).
 enum ViewportScaling3DDynamicState {
 	VIEWPORT_SCALING_3D_DYNAMIC_STATE_OFF,
@@ -564,7 +593,7 @@ enum ViewportScaling3DDynamicSource {
 inline ViewportScaling3DType scaling_3d_mode_type(ViewportScaling3DMode p_mode) {
 	if (p_mode == VIEWPORT_SCALING_3D_MODE_NEAREST || p_mode == VIEWPORT_SCALING_3D_MODE_BILINEAR || p_mode == VIEWPORT_SCALING_3D_MODE_FSR || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
 		return VIEWPORT_SCALING_3D_TYPE_SPATIAL;
-	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || p_mode == VIEWPORT_SCALING_3D_MODE_DLSS) {
+	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || p_mode == VIEWPORT_SCALING_3D_MODE_DLSS || p_mode == VIEWPORT_SCALING_3D_MODE_FSR3) {
 		return VIEWPORT_SCALING_3D_TYPE_TEMPORAL;
 	}
 	return VIEWPORT_SCALING_3D_TYPE_NONE;
@@ -646,6 +675,17 @@ enum ViewportRaytracingQuality {
 	VIEWPORT_RAYTRACING_QUALITY_HIGH,
 	VIEWPORT_RAYTRACING_QUALITY_ULTRA,
 	VIEWPORT_RAYTRACING_QUALITY_MAX,
+};
+
+// How much the directional light's long-distance shadow clipmaps may spend (Forward+ on Vulkan only, see
+// RenderingServer::is_shadow_clipmap_supported()). A level's resolution and the number of levels grow with it.
+enum ViewportShadowClipmapQuality {
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX,
 };
 
 enum ViewportGPUDrivenQuality {
@@ -949,11 +989,35 @@ enum TerrainQuality {
 	TERRAIN_QUALITY_ULTRA,
 };
 
+// What the weather's surface term spends: damp only (Low), plus puddles (Medium), plus the ripples and an authored puddle
+// mask (High). See RenderingServer::weather_set_quality() and webgpu_notes/TASKS.md section 2.88.
+enum WeatherQuality {
+	WEATHER_QUALITY_LOW,
+	WEATHER_QUALITY_MEDIUM,
+	WEATHER_QUALITY_HIGH,
+};
+
+// The numbers of the weather's surface term, see RenderingServer::weather_set_parameter().
+enum WeatherParameter {
+	WEATHER_PARAM_WETNESS,
+	WEATHER_PARAM_PUDDLES,
+	WEATHER_PARAM_RAIN,
+	WEATHER_PARAM_DARKENING,
+	WEATHER_PARAM_PUDDLE_SIZE,
+	WEATHER_PARAM_MAX,
+};
+
 enum EnvironmentAtmosphereQuality {
 	ENV_ATMOSPHERE_QUALITY_LOW,
 	ENV_ATMOSPHERE_QUALITY_MEDIUM,
 	ENV_ATMOSPHERE_QUALITY_HIGH,
 	ENV_ATMOSPHERE_QUALITY_ULTRA,
+};
+
+// Where the light of the volumetric clouds that does not come from the sun comes from.
+enum EnvironmentVolumetricCloudsAmbientSource {
+	ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE,
+	ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR,
 };
 
 enum EnvironmentVolumetricCloudsQuality {

@@ -1,0 +1,141 @@
+/**************************************************************************/
+/*  shadow_clipmap_rd.cpp                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "shadow_clipmap_rd.h"
+
+#include "servers/rendering/rendering_device.h"
+
+namespace RendererRD {
+
+namespace {
+uint64_t next_generation = 1;
+}
+
+bool ShadowClipmapRD::device_supported() {
+	// Not WebGPU: that driver reports no optional feature, and neither does the shader baker's answer for a web
+	// target, which is what keeps the extra shader bindings out of an exported web build.
+	return RD::get_singleton() != nullptr && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+}
+
+String ShadowClipmapRD::shader_define() {
+	return device_supported() ? "\n#define SHADOW_CLIPMAP_ENABLED\n" : "";
+}
+
+Ref<ShadowClipmapRD::RenderBuffersShadowClipmap> ShadowClipmapRD::get_data(const Ref<RenderSceneBuffersRD> &p_render_buffers, bool p_create) {
+	Ref<RenderBuffersShadowClipmap> data;
+	if (p_render_buffers.is_null()) {
+		return data;
+	}
+	if (p_render_buffers->has_custom_data(RB_SCOPE_SHADOW_CLIPMAP)) {
+		data = p_render_buffers->get_custom_data(RB_SCOPE_SHADOW_CLIPMAP);
+	} else if (p_create) {
+		data.instantiate();
+		p_render_buffers->set_custom_data(RB_SCOPE_SHADOW_CLIPMAP, data);
+	}
+	return data;
+}
+
+void ShadowClipmapRD::RenderBuffersShadowClipmap::free_textures() {
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return;
+	}
+	for (RID &fb : framebuffers) {
+		if (fb.is_valid()) {
+			rd->free_rid(fb);
+		}
+	}
+	framebuffers.clear();
+	for (RID &slice : slices) {
+		if (slice.is_valid()) {
+			rd->free_rid(slice);
+		}
+	}
+	slices.clear();
+	if (texture.is_valid()) {
+		rd->free_rid(texture);
+		texture = RID();
+	}
+	if (ubo.is_valid()) {
+		rd->free_rid(ubo);
+		ubo = RID();
+	}
+	resolution = 0;
+	levels = 0;
+}
+
+void ShadowClipmapRD::RenderBuffersShadowClipmap::free_data() {
+	free_textures();
+}
+
+ShadowClipmapRD::RenderBuffersShadowClipmap::~RenderBuffersShadowClipmap() {
+	free_textures();
+}
+
+uint64_t ShadowClipmapRD::RenderBuffersShadowClipmap::ensure(uint32_t p_resolution, uint32_t p_layers) {
+	const uint32_t p_levels = p_layers;
+	if (texture.is_valid() && resolution == p_resolution && levels == p_levels) {
+		return generation;
+	}
+	free_textures();
+	RD *rd = RD::get_singleton();
+	resolution = p_resolution;
+	levels = p_levels;
+	generation = next_generation++;
+
+	RD::TextureFormat tf;
+	tf.format = RD::DATA_FORMAT_D32_SFLOAT;
+	tf.width = resolution;
+	tf.height = resolution;
+	tf.array_layers = levels;
+	tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+	tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+	texture = rd->texture_create(tf, RD::TextureView());
+	rd->set_resource_name(texture, "Shadow clipmap");
+	for (uint32_t l = 0; l < levels; l++) {
+		RID slice = rd->texture_create_shared_from_slice(RD::TextureView(), texture, l, 0, 1, RD::TEXTURE_SLICE_2D);
+		slices.push_back(slice);
+		Vector<RID> fb_tex;
+		fb_tex.push_back(slice);
+		RID fb = rd->framebuffer_create(fb_tex);
+		framebuffers.push_back(fb);
+	}
+	ubo = rd->uniform_buffer_create(sizeof(ShadowClipmap::GPUData));
+	rd->set_resource_name(ubo, "Shadow clipmap data");
+	return generation;
+}
+
+void ShadowClipmapRD::RenderBuffersShadowClipmap::upload() {
+	if (ubo.is_valid()) {
+		RD::get_singleton()->buffer_update(ubo, 0, sizeof(ShadowClipmap::GPUData), &frame_data);
+	}
+}
+
+} // namespace RendererRD

@@ -33,7 +33,7 @@
 // The shader of SandMaterial3D (see TASKS.md section 2.84).
 static const char *sand_shader_code = R"GDSHADER(
 shader_type spatial;
-render_mode cull_back;
+render_mode cull_back, no_wetness;
 
 // Beach sand that the sea wets. The water module publishes how far the sea has reached as global shader parameters
 // (see WaterSurface3D): the sand below the highest recent water is wet, the sand the sea has just left is glossy, and

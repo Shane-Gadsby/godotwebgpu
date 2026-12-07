@@ -922,6 +922,17 @@ void RendererEnvironmentStorage::environment_set_volumetric_clouds_look(RID p_en
 	env->volumetric_clouds.max_distance = CLAMP(p_max_distance, 2000.0f, 1.0e6f);
 }
 
+void RendererEnvironmentStorage::environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->volumetric_clouds.albedo = Color(MAX(p_albedo.r, 0.0f), MAX(p_albedo.g, 0.0f), MAX(p_albedo.b, 0.0f));
+	env->volumetric_clouds.ambient_source = p_ambient_source;
+	env->volumetric_clouds.ambient_color = Color(MAX(p_ambient_color.r, 0.0f), MAX(p_ambient_color.g, 0.0f), MAX(p_ambient_color.b, 0.0f));
+	env->volumetric_clouds.ambient_energy = MAX(p_ambient_energy, 0.0f);
+	env->volumetric_clouds.aerial_perspective = CLAMP(p_aerial_perspective, 0.0f, 1.0f);
+	env->volumetric_clouds.sun_energy = MAX(p_sun_energy, 0.0f);
+}
+
 void RendererEnvironmentStorage::environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) {
 	volumetric_clouds_quality = CLAMP(int(p_quality), 0, int(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA));
 }

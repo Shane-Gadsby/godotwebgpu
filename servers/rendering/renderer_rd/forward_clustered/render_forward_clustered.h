@@ -34,12 +34,14 @@
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
+#include "servers/rendering/renderer_rd/effects/fsr3/fsr3.h"
 #ifdef DLSS_ENABLED
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_effects.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
+#include "servers/rendering/renderer_rd/effects/shadow_clipmap_rd.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/environment/atmosphere.h"
@@ -111,6 +113,8 @@ public:
 	private:
 		RenderSceneBuffersRD *render_buffers = nullptr;
 		RendererRD::FSR2Context *fsr2_context = nullptr;
+		RendererRD::FSR3Context *fsr3_context = nullptr;
+		bool fsr3_failed = false; // The upscaler could not be set up: the viewport renders with FSR 2 from the next frame.
 #ifdef DLSS_ENABLED
 		DLSSVulkan::Context *dlss_context = nullptr;
 #endif
@@ -173,6 +177,12 @@ public:
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
+
+		// Makes (or keeps) the FSR 3 context for the buffers' sizes. True when it is new: its first frame resets the history.
+		bool ensure_fsr3(RendererRD::FSR3Effect *p_effect);
+		RendererRD::FSR3Context *get_fsr3_context() const { return fsr3_context; }
+		bool has_fsr3_failed() const { return fsr3_failed; }
+		void set_fsr3_failed() { fsr3_failed = true; }
 
 #ifdef DLSS_ENABLED
 		// Makes (or keeps) the DLSS context for the buffers' sizes and quality. True when it is new: its first frame resets the history.
@@ -351,6 +361,8 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS = (1 << 4),
 	};
 
+	void _setup_weather_ubo();
+
 	struct SceneState {
 		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
 		struct UBO {
@@ -401,6 +413,24 @@ private:
 
 			float cloud_shadow_sun[3];
 			float cloud_shadow_top_y;
+
+			// The weather's wet surfaces (RenderingServer::weather_*).
+			uint32_t weather_enabled;
+			float weather_wetness;
+			float weather_puddles;
+			float weather_rain;
+
+			float weather_darkening;
+			float weather_puddle_size;
+			float weather_time;
+			uint32_t weather_quality;
+
+			uint32_t weather_dry_layers;
+			uint32_t weather_mask_enabled;
+			uint32_t weather_debug;
+			uint32_t weather_pad1;
+
+			float weather_mask_rect[4];
 		};
 
 		struct PushConstantUbershader {
@@ -480,6 +510,7 @@ private:
 		static_assert(std::is_trivially_constructible_v<InstanceData>);
 
 		UBO ubo;
+		RID weather_mask_rd; // The authored puddle mask of this frame, or none.
 
 		LocalVector<RID> uniform_buffers;
 		LocalVector<RID> implementation_uniform_buffers;
@@ -913,6 +944,8 @@ private:
 
 	RendererRD::TAA *taa = nullptr;
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
+	// Made the first time a viewport asks for FSR 3, so its shaders compile only for a game that uses it.
+	RendererRD::FSR3Effect *fsr3_effect = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -936,6 +969,7 @@ private:
 	/* Render shadows */
 
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, bool p_open_pass = true, bool p_close_pass = true, bool p_clear_region = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
+	void _render_shadow_clipmap_pass(const RenderDataRD *p_render_data, const RenderShadowData &p_pass, float p_lod_distance_multiplier, const Size2i &p_viewport_size);
 	void _render_shadow_begin();
 	void _render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, const Rect2i &p_rect = Rect2i(), bool p_flip_y = false, bool p_clear_region = true, bool p_begin = true, bool p_end = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
 	void _render_shadow_process();
@@ -1029,6 +1063,12 @@ public:
 	/* HARDWARE RAY TRACING */
 
 	virtual bool raytracing_is_supported() const override;
+
+	// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89).
+	RID shadow_clipmap_dummy_ubo; // What the scene shader's clipmap binding reads while there is no clipmap.
+	virtual bool shadow_clipmap_is_supported() const override;
+	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) override;
+	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) override;
 	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
 	virtual bool volumetric_clouds_is_supported() const override { return clouds != nullptr && atmosphere != nullptr; }
 	virtual bool particle_lights_is_supported() const override { return particle_lights != nullptr; }

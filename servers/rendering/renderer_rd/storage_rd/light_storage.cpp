@@ -842,7 +842,8 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				light_data.sscs_index = (light->shadow && (light->allow_contact_shadows || rt_shadow))
 						? directional_contact_shadows_count++
 						: 0xffffffff;
-				light_data.rt_shadow = rt_shadow ? 1 : 0;
+				const bool clipmap_shadow = !rt_shadow && light->shadow && shadow_clipmap_light.is_valid() && p_lights[i] == shadow_clipmap_light && light_data.shadow_opacity > 0.001;
+				light_data.rt_shadow = (rt_shadow ? 1 : 0) | (clipmap_shadow ? 2 : 0);
 
 				float angular_diameter = light->param[RSE::LIGHT_PARAM_SIZE];
 				if (angular_diameter > 0.0) {
@@ -922,6 +923,11 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					float fade_start = light->param[RSE::LIGHT_PARAM_SHADOW_FADE_START];
 					light_data.fade_from = -light_data.shadow_split_offsets[limit] * MIN(fade_start, 0.999); //using 1.0 would break smoothstep
 					light_data.fade_to = -light_data.shadow_split_offsets[limit];
+					if (clipmap_shadow) {
+						// The clipmap reaches as far as it was made for, and fades out there.
+						light_data.fade_from = -shadow_clipmap_distance * MIN(fade_start, 0.999);
+						light_data.fade_to = -shadow_clipmap_distance;
+					}
 				}
 
 				r_directional_light_count++;

@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Shadow clipmaps (webgpu_notes/TASKS.md 2.89), native Vulkan Forward+ on a real GPU. Run under xvfb-run or a desktop.
+#
+#   run.sh [godot binary] edge      where the shadow edge of a 40 m wall lands, per distance range, as the camera sweeps
+#                                   sideways in 1/3 texel steps and flies at speed: bias, shimmer, seams (cascades vs clipmaps)
+#   run.sh [godot binary] dyn       a box that moves across pages and stops, against the same box placed there from the start:
+#                                   the pictures must be identical. Then again with GODOT_SHADOW_CLIPMAP_DEBUG=no_invalidate,
+#                                   which must make them differ (the check can fail)
+#   run.sh [godot binary] light     the sun turns 4 degrees against a sun that started there: identical once settled
+#   run.sh [godot binary] climb     the edge measurement while the camera climbs 180 m/s
+#   run.sh [godot binary] fill      frames until every page of a cold start is drawn, and the worst frame on the way
+#   run.sh [godot binary] bench     GPU time p10/p50/p90 flying at 250 m/s (QUALITIES="0 2 3", INTERLEAVE=3 rounds)
+#   run.sh [godot binary] shots     stills into $OUT
+#   run.sh [godot binary] all       edge, dyn, light, climb and fill, and exits 1 if a check fails
+#
+# The scene is project/main.gd: a flat ground, a thin wall along z and a sun travelling along -x, so the wall's shadow
+# has a straight far edge at a known x. The camera looks along -z 3 degrees down from 2 m, so each row of the picture
+# sees the edge at another distance (3 m to the horizon) and the analytic projection says where it must be. The sun has
+# the racing game's cascade settings (splits at 4, 14 and 40 percent). The edge measurement is shown to be able to
+# fail by --expect-offset=<metres>, which moves the expected edge: the bias it reports moves by the same amount.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+GODOT="${1:-$ROOT/bin/godot.linuxbsd.editor.dev.x86_64}"
+MODE="${2:-edge}"
+OUT="${OUT:-$(mktemp -d)}"
+QUALITIES="${QUALITIES:-0 2 3}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+cp "$HERE"/project/* "$WORK/"
+mkdir -p "$OUT"
+[[ "$GODOT" == /* ]] || GODOT="$PWD/$GODOT"
+fail=0
+
+run() {
+	xvfb-run -a -s "-screen 0 1280x720x24" "$GODOT" --path "$WORK" --rendering-driver vulkan --resolution 1280x720 --audio-driver Dummy "$@" 2>&1
+}
+# cmp <picture a> <picture b>: prints the number of pixels that differ by more than 0.03 in luma
+differing() {
+	run -- --mode=cmp --a="$1" --b="$2" | sed -nE 's/.*differing by more than 0.03 = ([0-9]+).*/\1/p'
+}
+check() { if [[ "$2" == ok ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+
+do_edge() {
+	for q in $QUALITIES; do
+		echo "== quality $q (0 = cascades)"
+		run -- --mode=edge --quality="$q" --warmup=300 --frames=300 --step=0.0123 --maxdist="${MAXDIST:-4000}" | grep -E '^(EDGE|INFO)' || true
+		echo "-- at speed (2.08 m a frame, 250 m/s at 120 Hz)"
+		run -- --mode=edge --quality="$q" --warmup=300 --frames=300 --step=0 --dz=2.08 --maxdist="${MAXDIST:-4000}" | grep -E '^(EDGE|INFO)' || true
+	done
+}
+do_dyn() {
+	local d="$OUT/dyn"
+	rm -rf "$d"
+	run -- --mode=dyn --role=A --quality=2 --at=40 --out="$d" | grep -c saved > /dev/null
+	run -- --mode=dyn --role=B --quality=2 --at=40 --out="$d" | grep -c saved > /dev/null
+	run -- --mode=dyn --role=B --quality=2 --at=60 --out="$d" | grep -c saved > /dev/null
+	local moving rest3 rest200 control
+	moving="$(differing "$d/dyn_moving_40_q2.png" "$d/dyn_fresh_40_q2.png")"
+	rest3="$(differing "$d/dyn_rest_3_q2.png" "$d/dyn_fresh_60_q2.png")"
+	rest200="$(differing "$d/dyn_rest_200_q2.png" "$d/dyn_fresh_60_q2.png")"
+	control="$(differing "$d/dyn_fresh_40_q2.png" "$d/dyn_fresh_60_q2.png")"
+	echo "differing pixels: moving $moving, 3 frames after it stopped $rest3, 200 frames after $rest200 (control, two box positions: $control)"
+	check "no ghost and nothing missing while a caster moves" "$([[ "$moving" -le 20 ]] && echo ok || echo bad)"
+	check "no ghost 3 frames after it stops" "$([[ "$rest3" -le 20 ]] && echo ok || echo bad)"
+	check "same once it has been static a while (moved into the static layer)" "$([[ "$rest200" -le 20 ]] && echo ok || echo bad)"
+	check "the comparison can tell two box positions apart" "$([[ "$control" -gt 500 ]] && echo ok || echo bad)"
+	rm -rf "$d/broken"
+	GODOT_SHADOW_CLIPMAP_DEBUG=no_invalidate run -- --mode=dyn --role=A --quality=2 --at=40 --out="$d/broken" | grep -c saved > /dev/null
+	local broken
+	broken="$(differing "$d/broken/dyn_rest_200_q2.png" "$d/dyn_fresh_60_q2.png")"
+	echo "differing pixels with invalidation switched off: $broken"
+	check "the ghost check fails when invalidation is switched off" "$([[ "$broken" -gt 500 ]] && echo ok || echo bad)"
+}
+do_light() {
+	local d="$OUT/light"
+	rm -rf "$d"
+	run -- --mode=light --role=A --quality=2 --degrees=4 --out="$d" | grep -E '^(LIGHT|INFO)' | cut -c1-200
+	run -- --mode=light --role=B --quality=2 --degrees=4 --out="$d" | grep -c saved > /dev/null
+	local settled
+	settled="$(differing "$d/light_settled_q2.png" "$d/light_fresh_q2.png")"
+	echo "differing pixels, settled against a sun that started turned: $settled"
+	check "a turned sun ends up as a fresh one" "$([[ "$settled" -le 20 ]] && echo ok || echo bad)"
+	rm -rf "$d/unturned"
+	run -- --mode=light --role=B --quality=2 --degrees=0 --out="$d/unturned" | grep -c saved > /dev/null
+	local control
+	control="$(differing "$d/light_settled_q2.png" "$d/unturned/light_fresh_q2.png")"
+	echo "differing pixels, settled against a sun that never turned: $control"
+	check "the comparison can tell a turned sun from an unturned one" "$([[ "$control" -gt 500 ]] && echo ok || echo bad)"
+}
+do_climb() {
+	for q in 0 2; do
+		run -- --mode=climb --quality="$q" --climb=1.5 --maxdist="${MAXDIST:-4000}" | grep -E '^CLIMB' || true
+	done
+}
+do_fill() {
+	for q in 1 2 3 4; do
+		echo -n "quality $q: "
+		run -- --mode=info --quality="$q" --maxdist="${MAXDIST:-4000}" | grep -E '^FILL'
+	done
+}
+
+case "$MODE" in
+edge) do_edge ;;
+dyn) do_dyn ;;
+light) do_light ;;
+climb) do_climb ;;
+fill) do_fill ;;
+all)
+	do_edge
+	do_dyn
+	do_light
+	do_climb
+	do_fill
+	;;
+bench)
+	for round in $(seq 1 "${INTERLEAVE:-3}"); do
+		for q in $QUALITIES; do
+			echo -n "round $round: "
+			run -- --mode=bench --quality="$q" --frames=600 --maxdist="${MAXDIST:-4000}" | grep -E '^RESULT'
+		done
+	done
+	;;
+shots)
+	for q in $QUALITIES; do
+		run -- --mode=shots --quality="$q" --out="$OUT" --maxdist="${MAXDIST:-4000}" | grep saved
+	done
+	echo "shots in $OUT"
+	;;
+*)
+	echo "unknown mode $MODE" >&2
+	exit 2
+	;;
+esac
+exit $fail

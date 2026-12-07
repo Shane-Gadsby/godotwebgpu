@@ -35,6 +35,7 @@
 #include "servers/rendering/gpu_driven_profile.h"
 #include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
+#include "servers/rendering/renderer_rd/environment/weather.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -130,6 +131,29 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 	}
 }
 
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr3(RendererRD::FSR3Effect *p_effect) {
+	// Like FSR 2's, made at the largest render size dynamic 3D resolution will ask for. A larger one starts the history over.
+	const Size2i internal_size = render_buffers->get_internal_size().max(render_buffers->get_max_internal_size());
+	bool created = false;
+	if (fsr3_context != nullptr) {
+		const Size2i max_render_size = RendererRD::FSR3Effect::get_max_render_size(fsr3_context);
+		if (internal_size.x > max_render_size.x || internal_size.y > max_render_size.y) {
+			RendererRD::FSR3Effect::destroy_context(fsr3_context);
+			fsr3_context = nullptr;
+			fsr3_context = p_effect->create_context(internal_size.max(max_render_size), render_buffers->get_target_size());
+			created = true;
+		}
+	}
+	if (fsr3_context == nullptr) {
+		fsr3_context = p_effect->create_context(internal_size, render_buffers->get_target_size());
+		created = true;
+	}
+	if (fsr3_context == nullptr) {
+		fsr3_failed = true;
+	}
+	return created;
+}
+
 #ifdef DLSS_ENABLED
 bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss(bool p_auto_exposure, bool p_ray_reconstruction) {
 	// Like FSR 2's, the context is made at the largest render size dynamic 3D resolution will ask for.
@@ -206,6 +230,11 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		fsr2_context = nullptr;
 	}
 
+	if (fsr3_context) {
+		RendererRD::FSR3Effect::destroy_context(fsr3_context);
+		fsr3_context = nullptr;
+	}
+
 #ifdef DLSS_ENABLED
 	if (dlss_context) {
 		DLSSVulkan::context_free(dlss_context);
@@ -228,12 +257,15 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 void RenderForwardClustered::RenderBufferDataForwardClustered::free_data_for_reconfigure() {
 	RendererRD::FSR2Context *kept_fsr2_context = fsr2_context;
 	fsr2_context = nullptr;
+	RendererRD::FSR3Context *kept_fsr3_context = fsr3_context;
+	fsr3_context = nullptr;
 #ifdef DLSS_ENABLED
 	DLSSVulkan::Context *kept_dlss_context = dlss_context;
 	dlss_context = nullptr;
 #endif
 	free_data();
 	fsr2_context = kept_fsr2_context;
+	fsr3_context = kept_fsr3_context;
 #ifdef DLSS_ENABLED
 	dlss_context = kept_dlss_context;
 #endif
@@ -254,6 +286,12 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderS
 	if (fsr2_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || RendererRD::FSR2Effect::get_display_size(fsr2_context) != render_buffers->get_target_size())) {
 		memdelete(fsr2_context);
 		fsr2_context = nullptr;
+	}
+
+	// And FSR 3's: it keeps its history over a reconfigure until the display size or the mode changes.
+	if (fsr3_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR3 || RendererRD::FSR3Effect::get_display_size(fsr3_context) != render_buffers->get_target_size())) {
+		RendererRD::FSR3Effect::destroy_context(fsr3_context);
+		fsr3_context = nullptr;
 	}
 
 #ifdef DLSS_ENABLED
@@ -942,6 +980,46 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
 	RD::get_singleton()->draw_list_end();
 }
 
+// The weather's wet surfaces: RenderingServer's state, as the scene shader reads it. Everything stays zero where the
+// device cannot run the term, which is what makes a disabled weather a no-op.
+void RenderForwardClustered::_setup_weather_ubo() {
+	scene_state.ubo.weather_enabled = false;
+	scene_state.ubo.weather_mask_enabled = false;
+	scene_state.weather_mask_rd = RID();
+	RS *rs = RS::get_singleton();
+	if (rs == nullptr || !RendererRD::Weather::device_supported() || !rs->is_weather_supported() || !rs->weather_is_enabled()) {
+		return;
+	}
+	const float wetness = rs->weather_get_parameter(RSE::WEATHER_PARAM_WETNESS);
+	const float puddles = rs->weather_get_parameter(RSE::WEATHER_PARAM_PUDDLES);
+	if (wetness <= 0.001f && puddles <= 0.001f) {
+		return;
+	}
+	scene_state.ubo.weather_enabled = true;
+	scene_state.ubo.weather_wetness = MAX(wetness, puddles * 0.5f);
+	scene_state.ubo.weather_puddles = puddles;
+	scene_state.ubo.weather_rain = rs->weather_get_parameter(RSE::WEATHER_PARAM_RAIN);
+	scene_state.ubo.weather_darkening = rs->weather_get_parameter(RSE::WEATHER_PARAM_DARKENING);
+	scene_state.ubo.weather_puddle_size = rs->weather_get_parameter(RSE::WEATHER_PARAM_PUDDLE_SIZE);
+	scene_state.ubo.weather_time = float(Math::fmod(time, 3600.0));
+	const RSE::WeatherQuality quality = rs->weather_get_quality();
+	scene_state.ubo.weather_quality = uint32_t(quality);
+	scene_state.ubo.weather_dry_layers = rs->weather_get_dry_layers();
+	scene_state.ubo.weather_debug = OS::get_singleton()->has_environment("GODOT_WEATHER_NO_FOOTPRINT_FADE") ? 1u : 0u;
+	if (quality == RSE::WEATHER_QUALITY_HIGH && rs->weather_get_puddle_mask().is_valid()) {
+		RID mask = RendererRD::TextureStorage::get_singleton()->texture_get_rd_texture(rs->weather_get_puddle_mask());
+		const Rect2 rect = rs->weather_get_puddle_mask_rect();
+		if (mask.is_valid() && rect.size.x > 0.0f && rect.size.y > 0.0f) {
+			scene_state.weather_mask_rd = mask;
+			scene_state.ubo.weather_mask_enabled = true;
+			scene_state.ubo.weather_mask_rect[0] = rect.position.x;
+			scene_state.ubo.weather_mask_rect[1] = rect.position.y;
+			scene_state.ubo.weather_mask_rect[2] = rect.size.x;
+			scene_state.ubo.weather_mask_rect[3] = rect.size.y;
+		}
+	}
+}
+
 uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers, bool p_apply_alpha_multiplier, bool p_pancake_shadows) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
@@ -980,6 +1058,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 	scene_state.ubo.volumetric_fog_enabled = false;
 	scene_state.ubo.atmosphere_enabled = false;
 	scene_state.ubo.cloud_shadow_enabled = false;
+	_setup_weather_ubo();
 
 	if (rd.is_valid()) {
 		if (rd->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
@@ -1929,11 +2008,16 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	p_render_data->cube_shadows.clear();
 	p_render_data->shadows.clear();
 	p_render_data->directional_shadows.clear();
+	p_render_data->clipmap_shadows.clear();
 	p_render_data->contact_shadows.clear();
 
 	float lod_distance_multiplier = p_render_data->scene_data->cam_projection.get_lod_multiplier();
 	{
 		for (int i = 0; i < p_render_data->render_shadow_count; i++) {
+			if (p_render_data->render_shadows[i].clipmap_level >= 0) {
+				p_render_data->clipmap_shadows.push_back(i);
+				continue;
+			}
 			RID li = p_render_data->render_shadows[i].light;
 			RID base = light_storage->light_instance_get_base_light(li);
 
@@ -1973,7 +2057,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	// Render GI
 
-	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size();
+	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size() || p_render_data->clipmap_shadows.size();
 	bool render_gi = rb.is_valid() && p_use_gi;
 
 	if (render_shadows && render_gi) {
@@ -1995,6 +2079,10 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		//render positional shadows
 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
 			_render_shadow_pass(p_render_data->render_shadows[p_render_data->shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->shadows[i]].pass, p_render_data->render_shadows[p_render_data->shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, i == 0, i == p_render_data->shadows.size() - 1, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform);
+		}
+		//render the rectangles of the shadow clipmap that changed
+		for (uint32_t i = 0; i < p_render_data->clipmap_shadows.size(); i++) {
+			_render_shadow_clipmap_pass(p_render_data, p_render_data->render_shadows[p_render_data->clipmap_shadows[i]], lod_distance_multiplier, viewport_size);
 		}
 
 		_render_shadow_process();
@@ -2102,6 +2190,17 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	uint32_t directional_light_count = 0;
 	uint32_t positional_light_count = 0;
 	light_storage->set_raytraced_directional_shadows(_raytracing_shadows_active());
+	{
+		// The shadow clipmap answers for its light this frame, with the data the scene cull made for it.
+		Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(p_render_data->render_buffers, false);
+		if (clipmap.is_valid() && clipmap->active) {
+			light_storage->set_shadow_clipmap_light(clipmap->light, clipmap->max_distance);
+			clipmap->upload();
+			clipmap->active = false;
+		} else {
+			light_storage->set_shadow_clipmap_light(RID(), 0.0);
+		}
+	}
 	if (!_raytracing_shadows_active()) {
 		light_storage->set_raytraced_positional_shadow_layers(HashMap<RID, uint32_t>());
 	}
@@ -2413,9 +2512,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		SCALE_FSR2,
 		SCALE_MFX,
 		SCALE_DLSS,
+		SCALE_FSR3,
 	} scale_type = SCALE_NONE;
 
 	switch (rb->get_scaling_3d_mode()) {
+		case RSE::VIEWPORT_SCALING_3D_MODE_FSR3:
+			// FSR 3 wants a motion vector for every pixel, like DLSS and MetalFX do: the motion vectors store pass below. Not
+			// being able to set it up hands the viewport to FSR 2 from the next frame.
+			if (rb_data.is_valid() && rb_data->has_fsr3_failed()) {
+				scale_type = SCALE_FSR2;
+			} else {
+				scale_type = SCALE_FSR3;
+			}
+			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
 #ifdef DLSS_ENABLED
 			// DLSS needs a motion vector for every pixel, like MetalFX does: the motion vectors store pass below. NGX failing at
@@ -3021,7 +3130,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX || scale_type == SCALE_DLSS) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_DLSS || scale_type == SCALE_FSR3) {
+				if (motion_vectors_store == nullptr) {
+					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+				}
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -3297,6 +3409,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {
+		// GODOT_UPSCALER_TIMING=1 puts two GPU timestamps around the FSR 2 and FSR 3 passes, for measuring them (read through
+		// RenderingDevice.get_captured_timestamp_name() while the viewport measures its render time). Never needed in use.
+		static const bool upscaler_timing = OS::get_singleton()->get_environment("GODOT_UPSCALER_TIMING") == "1";
 		if (scale_type == SCALE_FSR2) {
 			rb_data->ensure_fsr2(fsr2_effect);
 
@@ -3307,6 +3422,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			RD::get_singleton()->draw_command_begin_label("FSR2");
 			RENDER_TIMESTAMP("FSR2");
+			if (upscaler_timing) {
+				RD::get_singleton()->capture_timestamp("Upscaler begin");
+			}
 
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				real_t fov = p_render_data->scene_data->cam_projection.get_fov();
@@ -3347,7 +3465,60 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				fsr2_effect->upscale(params);
 			}
 
+			if (upscaler_timing) {
+				RD::get_singleton()->capture_timestamp("Upscaler end");
+			}
 			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_FSR3) {
+			if (fsr3_effect == nullptr) {
+				fsr3_effect = memnew(RendererRD::FSR3Effect);
+			}
+			const bool fsr3_reset = rb_data->ensure_fsr3(fsr3_effect) || rb->consume_temporal_reset() || p_render_data->scene_data->camera_cut;
+
+			if (rb_data->get_fsr3_context() != nullptr) {
+				RID exposure;
+				if (RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
+					exposure = luminance->get_current_luminance_buffer(rb);
+				}
+
+				RD::get_singleton()->draw_command_begin_label("FSR3");
+				RENDER_TIMESTAMP("FSR3");
+				if (upscaler_timing) {
+					RD::get_singleton()->capture_timestamp("Upscaler begin");
+				}
+
+				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+					real_t fov = p_render_data->scene_data->cam_projection.get_fov();
+					real_t aspect = p_render_data->scene_data->cam_projection.get_aspect();
+					real_t fovy = p_render_data->scene_data->cam_projection.get_fovy(fov, 1.0 / aspect);
+					RendererRD::FSR3Effect::Parameters params;
+					params.context = rb_data->get_fsr3_context();
+					params.internal_size = rb->get_internal_size();
+					params.target_size = rb->get_target_size();
+					params.sharpness = CLAMP(1.0f - (rb->get_fsr_sharpness() / 2.0f), 0.0f, 1.0f);
+					params.color = rb->get_internal_texture(v);
+					// The reactivity is in the colour's alpha, as for FSR 2.
+					params.reactive = rb->get_internal_texture(v);
+					params.depth = rb->get_depth_texture(v);
+					params.velocity = rb->get_velocity_buffer(false, v);
+					params.exposure = exposure;
+					params.output = rb->get_upscaled_texture(v);
+					params.z_near = p_render_data->scene_data->z_near;
+					params.z_far = p_render_data->scene_data->z_far;
+					params.fovy = fovy;
+					params.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+					params.delta_time = float(time_step);
+					params.reset_accumulation = fsr3_reset;
+					if (!fsr3_effect->upscale(params)) {
+						rb_data->set_fsr3_failed();
+					}
+				}
+
+				if (upscaler_timing) {
+					RD::get_singleton()->capture_timestamp("Upscaler end");
+				}
+				RD::get_singleton()->draw_command_end_label();
+			}
 		} else if (scale_type == SCALE_DLSS) {
 #ifdef DLSS_ENABLED
 			// The camera's own exposure goes to NGX when it is fixed; with auto exposure (metered after the upscale, from its
@@ -3725,6 +3896,45 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		//render shadow
 		_render_shadow_append(render_fb, p_instances, light_projection, light_transform, zfar, 0, 0, reverse_cull_face, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_clear_region, p_open_pass, p_close_pass, p_render_info, p_viewport_size, p_main_cam_transform);
 	}
+}
+
+void RenderForwardClustered::_render_shadow_clipmap_pass(const RenderDataRD *p_render_data, const RenderShadowData &p_pass, float p_lod_distance_multiplier, const Size2i &p_viewport_size) {
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(p_render_data->render_buffers, false);
+	ERR_FAIL_COND(clipmap.is_null());
+	ERR_FAIL_COND(p_pass.clipmap_level < 0 || p_pass.clipmap_layer < 0 || uint32_t(p_pass.clipmap_layer) >= clipmap->framebuffers.size());
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	const RID base = light_storage->light_instance_get_base_light(p_pass.light);
+	const bool reverse_cull_face = base.is_valid() && light_storage->light_get_reverse_cull_face_mode(base);
+	// Pancaked always: a caster above the level's near plane has to cast onto it, not be clipped away.
+	// A coarse level only has to get the silhouette right: its meshes take the lower detail levels a distance of 2^(level / 2)
+	// times as far would.
+	const float lod_multiplier = p_lod_distance_multiplier * Math::pow(2.0f, 0.5f * float(p_pass.clipmap_level));
+	_render_shadow_append(clipmap->framebuffers[p_pass.clipmap_layer], p_pass.instances, p_pass.clipmap_projection, p_pass.clipmap_transform, p_pass.clipmap_zfar, 0, 0, reverse_cull_face, false, false, true, lod_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_pass.clipmap_rect, true, true, false, false, p_render_data->render_info, p_viewport_size, p_render_data->scene_data->cam_transform);
+}
+
+bool RenderForwardClustered::shadow_clipmap_is_supported() const {
+	return RendererRD::ShadowClipmapRD::device_supported();
+}
+
+uint64_t RenderForwardClustered::shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (rb.is_null() || !RendererRD::ShadowClipmapRD::device_supported()) {
+		return 0;
+	}
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, true);
+	return clipmap->ensure(p_resolution, p_levels);
+}
+
+void RenderForwardClustered::shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+	if (clipmap.is_null() || p_gpu_data == nullptr) {
+		return;
+	}
+	memcpy(&clipmap->frame_data, p_gpu_data, sizeof(ShadowClipmap::GPUData));
+	clipmap->light = p_light;
+	clipmap->max_distance = p_max_distance;
+	clipmap->active = true;
 }
 
 void RenderForwardClustered::_render_shadow_begin() {
@@ -4725,6 +4935,31 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.append_id(aerial.is_valid() ? aerial : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
 		uniforms.push_back(u);
 	}
+	if (RendererRD::ShadowClipmapRD::device_supported()) {
+		// The shadow clipmap's depth array and its per frame data, or stand-ins nothing reads while there is none.
+		Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+		const bool have_clipmap = clipmap.is_valid() && clipmap->texture.is_valid();
+		{
+			RD::Uniform u;
+			u.binding = 46;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.append_id(have_clipmap ? clipmap->texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE));
+			uniforms.push_back(u);
+		}
+		{
+			if (!have_clipmap && shadow_clipmap_dummy_ubo.is_null()) {
+				Vector<uint8_t> zeros;
+				zeros.resize(sizeof(ShadowClipmap::GPUData));
+				zeros.fill(0);
+				shadow_clipmap_dummy_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ShadowClipmap::GPUData), zeros);
+			}
+			RD::Uniform u;
+			u.binding = 47;
+			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
+			u.append_id(have_clipmap ? clipmap->ubo : shadow_clipmap_dummy_ubo);
+			uniforms.push_back(u);
+		}
+	}
 	if (RendererRD::Clouds::device_supported()) {
 		// The clouds' shadow map (the sun's transmittance through the layer), or white where there is none.
 		RD::Uniform u;
@@ -4738,6 +4973,15 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 			}
 		}
 		u.append_id(cloud_shadow.is_valid() ? cloud_shadow : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
+		uniforms.push_back(u);
+	}
+	if (RendererRD::Weather::device_supported()) {
+		// The authored puddle mask, or white (read only when weather_mask_enabled says there is one).
+		RD::Uniform u;
+		u.binding = 44;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		RID mask = scene_state.weather_mask_rd;
+		u.append_id(mask.is_valid() ? mask : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 		uniforms.push_back(u);
 	}
 	{
@@ -6499,6 +6743,9 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (shadow_clipmap_dummy_ubo.is_valid()) {
+		RD::get_singleton()->free_rid(shadow_clipmap_dummy_ubo);
+	}
 	if (clouds != nullptr) {
 		memdelete(clouds);
 		clouds = nullptr;
@@ -6543,18 +6790,22 @@ RenderForwardClustered::~RenderForwardClustered() {
 		fsr2_effect = nullptr;
 	}
 
+	if (fsr3_effect) {
+		memdelete(fsr3_effect);
+		fsr3_effect = nullptr;
+	}
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_effect) {
 		memdelete(mfx_temporal_effect);
 		mfx_temporal_effect = nullptr;
 	}
 #endif
-#if defined(METAL_MFXTEMPORAL_ENABLED) || defined(DLSS_ENABLED)
+	// Made with MetalFX or DLSS, or the first time FSR 3 needs dense motion vectors.
 	if (motion_vectors_store) {
 		memdelete(motion_vectors_store);
 		motion_vectors_store = nullptr;
 	}
-#endif
 
 	RD::get_singleton()->free_rid(shadow_sampler);
 	RSG::light_storage->directional_shadow_atlas_set_size(0);

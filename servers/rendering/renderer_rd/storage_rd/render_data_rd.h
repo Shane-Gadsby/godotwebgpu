@@ -94,6 +94,7 @@ public:
 	LocalVector<int> cube_shadows;
 	LocalVector<int> shadows;
 	LocalVector<int> directional_shadows;
+	LocalVector<int> clipmap_shadows; // Passes of the shadow clipmap (RenderShadowData::clipmap_level >= 0).
 	LocalVector<int> contact_shadows;
 
 	/* GI info */
