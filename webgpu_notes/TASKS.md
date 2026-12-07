@@ -5144,8 +5144,8 @@ is a sea of cloud with the ground through the gaps. Evidence: board looks `cloud
   stays at 0.6. Medium, the default, is well inside the 0.2 ms the task allowed and High at it; Ultra is over. If that
   matters, scale the effect down with the quality.
 - Tests: `webgpu_tests/scene_variant_guards/run.sh` passes; `webgpu_tests/bake_key/run.sh` passes unchanged (no file in the
-  toolchain list changed, and the clouds' shaders are never in a web bake). Evidence: board look hand-off (below in the board's
-  task 132), the before/after crops and a side-by-side video of the pan.
+  toolchain list changed, and the clouds' shaders are never in a web bake). Evidence: board look
+  `clouds-no-dotted-outlines-on-geometry-in-the-lay` (task 132): before/after crops and a side-by-side video of the pan.
 
 **Not done, and why.**
 
