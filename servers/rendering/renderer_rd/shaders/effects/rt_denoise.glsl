@@ -239,19 +239,19 @@ void main() {
 
 #endif // MODE_ATROUS
 
-#if defined(MODE_DOWNSAMPLE) || defined(MODE_UPSAMPLE)
+#if defined(MODE_DOWNSAMPLE) || defined(MODE_UPSAMPLE) || defined(MODE_UPSAMPLE_R8)
 
 // The spatial filter at half resolution (DenoiseSettings::half_res_filter), for a signal as smooth as diffuse bounce
 // light: the temporal pass's output goes down to half size (MODE_DOWNSAMPLE), the a trous filter runs there on a quarter
 // of the pixels, and MODE_UPSAMPLE brings it back up guided by each pixel's own depth and normal. A half size texel
 // stands for the top left pixel of its 2x2 block: its depth and normal are that pixel's, and the other three only add to
-// it where they lie on the same surface.
+// it where they lie on the same surface. MODE_UPSAMPLE_R8 is the same upsample into an R8 target (ambient occlusion).
 
 layout(push_constant, std430) uniform Params {
 	float depth_sigma; // Relative depth difference that halves a texel's weight.
 	float normal_power;
 	uint nearest; // MODE_UPSAMPLE: 1 takes the half size texel the pixel falls in, blind to edges (the tests' control).
-	float pad0;
+	float signal_sigma; // MODE_UPSAMPLE: above 0, a texel also weighs less the further its signal is from the pixel's own accumulated one.
 }
 params;
 
@@ -309,11 +309,15 @@ void main() {
 
 #endif // MODE_DOWNSAMPLE
 
-#ifdef MODE_UPSAMPLE
+#if defined(MODE_UPSAMPLE) || defined(MODE_UPSAMPLE_R8)
 
 layout(set = 1, binding = 0) uniform sampler2D half_signal; // The filtered half size signal, in the top left.
 layout(set = 1, binding = 1) uniform sampler2D half_depth;
+#ifdef MODE_UPSAMPLE_R8
+layout(r8, set = 1, binding = 2) uniform restrict writeonly image2D output_signal; // Full size: the scene shader's texture.
+#else
 layout(rgba16f, set = 1, binding = 2) uniform restrict writeonly image2D output_signal; // Full size: the scene shader's texture.
+#endif
 layout(set = 1, binding = 3) uniform sampler2D full_signal; // The temporal pass's output: where no half size texel matches.
 layout(set = 1, binding = 4) uniform sampler2D full_depth;
 
@@ -325,7 +329,8 @@ void main() {
 	}
 	ivec2 half_size = (full_size + 1) / 2;
 	ivec2 base = pixel / 2;
-	float depth = texelFetch(full_depth, pixel, 0).x;
+	vec2 depth_count = texelFetch(full_depth, pixel, 0).xy;
+	float depth = depth_count.x;
 	if (depth <= 0.0 || texelFetch(depth_buffer, pixel, 0).x <= 0.0) {
 		imageStore(output_signal, pixel, texelFetch(full_signal, pixel, 0));
 		return;
@@ -335,6 +340,10 @@ void main() {
 		return;
 	}
 	vec3 normal = rt_guide_normal(pixel);
+	vec4 own = texelFetch(full_signal, pixel, 0);
+	// The pixel's own accumulated signal as a guide too: a contact shadow lies within one surface, where depth and normals
+	// see no edge, and a texel across its border is told apart by its value. Wider where the history is short and noisy.
+	float signal_sigma = params.signal_sigma * (1.0 + 8.0 / max(depth_count.y, 1.0));
 	vec4 sum = vec4(0.0);
 	float weight_sum = 0.0;
 	for (int y = -1; y <= 1; y++) {
@@ -351,12 +360,19 @@ void main() {
 				continue;
 			}
 			w *= rt_guide_weight(depth, normal, tap_depth, rt_guide_normal(min(q * 2, full_size - 1)));
-			sum += texelFetch(half_signal, q, 0) * w;
+			vec4 tap = texelFetch(half_signal, q, 0);
+			if (params.signal_sigma > 0.0) {
+#ifdef MODE_UPSAMPLE_R8
+				w *= exp2(-abs(tap.r - own.r) / signal_sigma); // Ambient occlusion: g is the hit distance, not signal.
+#else
+				w *= exp2(-length(tap.rgb - own.rgb) / signal_sigma);
+#endif
+			}
+			sum += tap * w;
 			weight_sum += w;
 		}
 	}
 	// No texel on this surface nearby (a pole thinner than two pixels): the pixel keeps its own accumulated signal.
-	vec4 own = texelFetch(full_signal, pixel, 0);
 	vec4 result = weight_sum > 0.0 ? sum / weight_sum : own;
 	imageStore(output_signal, pixel, mix(own, result, clamp(weight_sum / 0.2, 0.0, 1.0)));
 }

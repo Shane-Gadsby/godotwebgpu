@@ -3764,11 +3764,52 @@ ultra the nearest.
     of the metrics and cost 0.02 to 0.03 ms. Three full size a trous iterations at High instead of four are worse than the
     half size filter on every metric and cost more.
   - Ambient occlusion is all filter too (Low 0.51 ms, Medium 0.71, at 1080p; compaction gained nothing measurable there,
-    its rays being short): a half size filter for it, with an R8 upsample and care for contact detail, is the next cut.
-    Reflections need their filter's sharpness and were not split in a reflective scene yet.
+    its rays being short): a half size filter for it, with an R8 upsample and care for contact detail, is the next cut
+    (done in follow-up 6). Reflections need their filter's sharpness and were not split in a reflective scene yet (also
+    follow-up 6).
   Measuring aids, read every frame: `GODOT_RT_TUNE_GI` and `GODOT_RT_TUNE_REFLECTIONS` (`samples=`, `interleave=`,
   `history=`, `atrous=`, `half=0|1|2`, comma separated) override the quality tables; `gi_metrics.py` computes the numbers
   above from the raw frames the `gi` case writes (`--gi-arms "name@quality@tune@skip|..."`).
+
+- **Ambient occlusion's filter at half size, and what reflections' filter costs (follow-up 6, board task 132).** With a new
+  mark where the AO trace ends (`Ray Traced AO Denoise`), at 1920 x 1080 in a quarter-size window, the AO pass was 0.51 ms
+  at Low (trace 0.03, filter 0.48), 0.71 at Medium (0.04, 0.68), 0.80 at High (0.12, 0.68) and 1.36 at Ultra (0.47, 0.88).
+  - **What changed.** `denoise()` now takes the half size path for an R8 target too (`MODE_UPSAMPLE_R8`), and AO uses it from
+    Low to High. Contact shadows are the risk: they lie within one surface (the floor under a pebble), where depth and
+    normals see no edge, so the upsample can only blur them. It now also follows the pixel's own accumulated value
+    (`DenoiseSettings::upsample_signal_sigma`, 0.1 for AO, ambient light only, widened where the history is short): a half
+    size texel across a contact shadow's border weighs less. GI keeps it off.
+  - **Cost** (same-round ratios over six rounds, the top clock level's ms): Low 0.51 to 0.26, Medium 0.71 to 0.34, High
+    0.80 to 0.43; the pass is about half of what it was at every quality, and the signal guide costs nothing measurable.
+    Ultra would go from 1.36 to 1.02 but keeps the full size filter (below).
+  - **Quality**, `webgpu_tests/raytracing`'s new `ao` case: an overcast courtyard lit by the sky alone (SSAO intensity 4),
+    with wall creases, a step, a sphere, a plank leaning into a corner, rods 2, 4 and 8 cm thick lying on the floor, pebbles
+    and a stack of small boxes, the gi case's still and camera path. `gi_metrics.py` gains `contact`: the error only near
+    edges where the occlusion itself is strong (the picture with AO differs from the one without by over 0.04 there, about
+    2% of the pixels). As multiples of the noise between two full size runs, at High: still 1.12, motion 1.18, flicker 1.10,
+    edges 1.34, contacts 1.29 (0.0162 against 0.0126); without the signal guide contacts are 1.44 to 1.52; the edge-blind
+    upsample (the control) 2.07. Low 1.09 at contacts, Medium 1.20. Ultra, guided, is 3.4 times its far smaller noise at contacts
+    (2.9 still), so it keeps the full size filter.
+  - **Against a converged picture.** Two full size runs only say the half size filter is as far from the full size one as
+    the noise is; near contacts that noise is large (0.012). So the arms were also measured against a picture of the same
+    estimator held 32 frames at each step of the path with a 512 frame history and one a trous pass (a fifth arm field,
+    `hold`, in main.gd). There the full size filter is already 0.121 off at High's contacts (its three iterations blur
+    contact shadows well before half size does), and half size adds 5.4% to that unguided, 2.7% guided; Low and Medium add
+    under 1%, Ultra 4% guided.
+  - **Found on the way, not fixed:** Low and Medium AO is much lighter than High and Ultra in the same scene (contact error
+    0.25 against a 32 sample picture, High 0.1). The trace applies `power` to each frame's mean visibility
+    (`rt_ao.glsl`), and with one sample a frame that mean is 0 or 1, which `pow()` leaves as it is, so the power curve never
+    darkens Low and Medium. Applying `power` after the temporal pass (or to a per-pixel accumulated mean) would make the
+    qualities agree. It is a look change for every scene using Low or Medium, so it wants its own look hand-off.
+  - **Reflections**, measured with a new `refl` case (a glossy metal floor of roughness 0.05, 0.25 or 0.5 reflecting
+    coloured boxes, thin posts and a sphere; `GODOT_RT_TUNE_REFLECTIONS=half=1`). The filter is most of the pass here too:
+    High 0.72 ms, trace 0.14, filter 0.58 (half size 0.27); Medium 0.66, 0.08 and 0.58; Low 0.46, 0.05 and 0.41, the same at
+    every roughness. But half size is not safe for sharp reflections: at roughness 0.05 it is 6 times the noise still and 4
+    to 5 times near edges at High; at 0.25 about twice near edges; only at 0.5 is it close (1.1 overall, 1.4 to 1.5 near
+    edges). So reflections keep the full size filter. If they need the cut, it must be keyed on roughness per pixel: half
+    size above about 0.5, and below it the full size filter or the temporal output as it is (the filter barely touches a
+    mirror once its history is long, since `young_history` is 2), in one pass so the saving survives. Not tried.
+  `GODOT_RT_TUNE_AO` takes the same keys as the other two, and every tune variable takes `upsigma=` too.
 
 **Known limits, in the order they should be closed:**
 1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non

@@ -152,6 +152,7 @@ RaytracingEffects::RaytracingEffects() {
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MIX_RAW\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DOWNSAMPLE\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_UPSAMPLE\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_UPSAMPLE_R8\n", false));
 		PipelineCompileLog::Scope log_scope("rt_denoise_shader");
 		denoise_shader.initialize(modes);
 		denoise_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
@@ -730,9 +731,9 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		RD::get_singleton()->compute_list_end();
 	}
 
-	const bool half_res = p_settings.half_res_filter != DenoiseSettings::HALF_RES_OFF && !p_target_is_r8 && rect == Rect2i(Vector2i(), frame_params.size) && p_settings.atrous_iterations > 0;
+	const bool half_res = p_settings.half_res_filter != DenoiseSettings::HALF_RES_OFF && rect == Rect2i(Vector2i(), frame_params.size) && p_settings.atrous_iterations > 0;
 	if (half_res) {
-		_denoise_half_res(p_render_buffers, p_context, p_layer, u_scene, u_depth, u_normal, history_out, depth_out, depth_in, p_settings, p_target);
+		_denoise_half_res(p_render_buffers, p_context, p_layer, u_scene, u_depth, u_normal, history_out, depth_out, depth_in, p_settings, p_target, p_target_is_r8);
 		return;
 	}
 
@@ -775,7 +776,7 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 	}
 }
 
-void RaytracingEffects::_denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, const RD::Uniform &p_u_scene, const RD::Uniform &p_u_depth, const RD::Uniform &p_u_normal, RID p_temporal, RID p_temporal_depth, RID p_spare_depth, const DenoiseSettings &p_settings, RID p_target) {
+void RaytracingEffects::_denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, const RD::Uniform &p_u_scene, const RD::Uniform &p_u_depth, const RD::Uniform &p_u_normal, RID p_temporal, RID p_temporal_depth, RID p_spare_depth, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	const Size2i half_size((frame_params.size.x + 1) / 2, (frame_params.size.y + 1) / 2);
 	// The half size images live in the top left of the full size scratch textures, and the half size depth in this frame's
@@ -789,6 +790,7 @@ void RaytracingEffects::_denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buf
 	resample.depth_sigma = p_settings.depth_sigma;
 	resample.normal_power = p_settings.normal_power;
 	resample.nearest = p_settings.half_res_filter == DenoiseSettings::HALF_RES_NEAREST ? 1 : 0;
+	resample.signal_sigma = p_settings.upsample_signal_sigma;
 
 	{
 		RID shader = denoise_shader.version_get_shader(denoise_shader_version, DENOISE_MODE_DOWNSAMPLE);
@@ -836,7 +838,8 @@ void RaytracingEffects::_denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buf
 	}
 
 	{
-		RID shader = denoise_shader.version_get_shader(denoise_shader_version, DENOISE_MODE_UPSAMPLE);
+		const DenoiseMode mode = p_target_is_r8 ? DENOISE_MODE_UPSAMPLE_R8 : DENOISE_MODE_UPSAMPLE;
+		RID shader = denoise_shader.version_get_shader(denoise_shader_version, mode);
 		RD::Uniform u_half(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, scratch[source] }));
 		RD::Uniform u_half_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_spare_depth }));
 		RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, p_target);
@@ -844,7 +847,7 @@ void RaytracingEffects::_denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buf
 		RD::Uniform u_full_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ nearest_sampler, p_temporal_depth }));
 
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[DENOISE_MODE_UPSAMPLE]);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[mode]);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, p_u_scene, p_u_depth, p_u_normal), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_half, u_half_depth, u_out, u_full, u_full_depth), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &resample, sizeof(resample));

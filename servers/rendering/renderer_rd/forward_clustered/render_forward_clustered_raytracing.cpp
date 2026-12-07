@@ -774,6 +774,35 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 	RD::get_singleton()->draw_command_end_label();
 }
 
+// A measuring and debugging aid, read every frame so a test can switch arms from one frame to the next: overrides of a
+// feature's quality table from the environment variable p_env (GODOT_RT_TUNE_AO, GODOT_RT_TUNE_GI,
+// GODOT_RT_TUNE_REFLECTIONS), comma separated key=value pairs: samples, interleave (1, 2 or 4), history (frames), atrous
+// (iterations), half (the spatial filter at half size: 0 off, 1 on, 2 with the edge-blind upsample that is the tests'
+// control: DenoiseSettings::HalfResFilter) and upsigma (DenoiseSettings::upsample_signal_sigma, 0 off).
+static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r_interleave, RendererRD::RaytracingEffects::DenoiseSettings &r_denoise) {
+	const String tune = OS::get_singleton()->get_environment(p_env);
+	if (tune.is_empty()) {
+		return;
+	}
+	for (const String &pair : tune.split(",", false)) {
+		const String key = pair.get_slicec('=', 0);
+		const String value = pair.get_slicec('=', 1);
+		if (key == "samples") {
+			r_samples = MAX(value.to_int(), 1);
+		} else if (key == "interleave") {
+			r_interleave = CLAMP(value.to_int(), 1, 4);
+		} else if (key == "history") {
+			r_denoise.max_history = MAX(value.to_float(), 1.0f);
+		} else if (key == "atrous") {
+			r_denoise.atrous_iterations = CLAMP(value.to_int(), 0, 6);
+		} else if (key == "half") {
+			r_denoise.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HalfResFilter(CLAMP(value.to_int(), 0, 2));
+		} else if (key == "upsigma") {
+			r_denoise.upsample_signal_sigma = MAX(value.to_float(), 0.0f);
+		}
+	}
+}
+
 void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	ERR_FAIL_NULL(ss_effects);
@@ -815,6 +844,16 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 		} break;
 	}
 	denoise_settings.signal_sigma = 0.1;
+	// As for global illumination, the filter was most of the cost (0.48 of 0.51 ms at Low, 1080p), and at half size it costs
+	// half. Contact shadows lie within one surface, where depth and normals see no edge, so the upsample also follows the
+	// pixel's own accumulated value. webgpu_tests/raytracing's ao check: near creases and contact shadows, Low to High stay
+	// within 1.5 times the noise between two full size runs, and add under 3% to what the full size filter already differs
+	// from a converged picture there. Ultra, at over three times that noise, keeps the full size filter.
+	if (quality <= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH) {
+		denoise_settings.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HALF_RES_BILATERAL;
+		denoise_settings.upsample_signal_sigma = 0.1;
+	}
+	_raytracing_tune("GODOT_RT_TUNE_AO", settings.samples, settings.interleave, denoise_settings);
 
 	// The texture the scene shader reads ambient occlusion from, as the screen space passes create it.
 	if (!rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
@@ -829,6 +868,7 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
+	RENDER_TIMESTAMP("Ray Traced AO Denoise");
 	if (rt.ray_reconstruction) {
 		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
 	} else {
@@ -1012,33 +1052,6 @@ static uint32_t _raytracing_hit_shadows(RSE::ViewportRaytracingQuality p_quality
 		}
 	}
 	return shadows;
-}
-
-// A measuring and debugging aid, read every frame so a test can switch arms from one frame to the next: overrides of a
-// feature's quality table from the environment variable p_env (GODOT_RT_TUNE_GI, GODOT_RT_TUNE_REFLECTIONS), comma
-// separated key=value pairs: samples, interleave (1, 2 or 4), history (frames), atrous (iterations) and half (the spatial
-// filter at half size: 0 off, 1 on, 2 with the edge-blind upsample that is the tests' control: DenoiseSettings::
-// HalfResFilter).
-static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r_interleave, RendererRD::RaytracingEffects::DenoiseSettings &r_denoise) {
-	const String tune = OS::get_singleton()->get_environment(p_env);
-	if (tune.is_empty()) {
-		return;
-	}
-	for (const String &pair : tune.split(",", false)) {
-		const String key = pair.get_slicec('=', 0);
-		const String value = pair.get_slicec('=', 1);
-		if (key == "samples") {
-			r_samples = MAX(value.to_int(), 1);
-		} else if (key == "interleave") {
-			r_interleave = CLAMP(value.to_int(), 1, 4);
-		} else if (key == "history") {
-			r_denoise.max_history = MAX(value.to_float(), 1.0f);
-		} else if (key == "atrous") {
-			r_denoise.atrous_iterations = CLAMP(value.to_int(), 0, 6);
-		} else if (key == "half") {
-			r_denoise.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HalfResFilter(CLAMP(value.to_int(), 0, 2));
-		}
-	}
 }
 
 void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness) {

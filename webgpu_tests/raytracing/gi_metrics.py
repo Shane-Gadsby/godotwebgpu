@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Error of each ray traced GI arm against a reference arm, from the raw frames main.gd's gi case writes.
+"""Error of each ray traced GI or AO arm against a reference arm, from the raw frames main.gd's gi and ao cases write.
 
     gi_metrics.py <frames dir> <width> <height> <reference arm> <arm> [<arm> ...] [--nogi <arm>] [--keep]
 
@@ -10,7 +10,10 @@ For each arm, against the reference (all in 0..1 per channel, mean over pixels a
            arm that shimmers, lags or swims scores higher even where its average is right
   edge     motion, only near the edges of the picture without indirect light (needs --nogi): where an upsample that
            ignores depth and normals bleeds light across a silhouette
-and, once, the size of the indirect light itself (mean |reference - nogi|) to read the others against.
+  contact  motion, only near those edges where the effect itself is strong (the reference differs from nogi by over 0.04
+           in luminance there): creases and the contact shadows of small things, which a half size filter blurs
+and, once, the size of the effect itself (mean |reference - nogi|) to read the others against, and the share of pixels
+each mask covers.
 The raw frames are deleted afterwards unless --keep.
 """
 
@@ -41,6 +44,10 @@ def edge_mask(img):
     return out
 
 
+def luminance(img):
+    return img @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+
 def frames_of(d, arm):
     names = sorted(
         n for n in os.listdir(d) if n.startswith(arm + "_") and n.endswith(".raw") and not n.endswith("_still.raw")
@@ -61,12 +68,18 @@ def main():
     ref_still = load(os.path.join(d, ref + "_still.raw"), w, h)
     ref_frames = [load(p, w, h) for p in frames_of(d, ref)]
     mask = None
+    contact = None
     if nogi is not None:
         nogi_still = load(os.path.join(d, nogi + "_still.raw"), w, h)
         print(f"GIMETRIC indirect={np.mean(np.abs(ref_still - nogi_still)):.5f}")
         masks = [edge_mask(load(p, w, h)) for p in frames_of(d, nogi)]
         print(f"GIMETRIC edge_fraction={np.mean([m.mean() for m in masks]):.4f}")
         mask = masks
+        nogi_frames = [load(p, w, h) for p in frames_of(d, nogi)]
+        contact = [
+            m & (np.abs(luminance(r) - luminance(n)) > 0.04) for m, r, n in zip(masks, ref_frames, nogi_frames)
+        ]
+        print(f"GIMETRIC contact_fraction={np.mean([c.mean() for c in contact]):.4f}")
 
     for arm in arms:
         still = load(os.path.join(d, arm + "_still.raw"), w, h)
@@ -75,17 +88,20 @@ def main():
         motion = []
         flicker = []
         edge = []
+        contact_err = []
         prev_err = None
         for t in range(n):
             err = load(frames[t], w, h) - ref_frames[t]
             motion.append(np.mean(np.abs(err)))
             if mask is not None and t < len(mask):
                 edge.append(np.mean(np.abs(err)[mask[t]]))
+            if contact is not None and t < len(contact) and contact[t].any():
+                contact_err.append(np.mean(np.abs(err)[contact[t]]))
             if prev_err is not None:
                 flicker.append(np.mean(np.abs(err - prev_err)))
             prev_err = err
         print(
-            f"GIMETRIC arm={arm} still={np.mean(np.abs(still - ref_still)):.5f} motion={np.mean(motion) if motion else -1:.5f} flicker={np.mean(flicker) if flicker else -1:.5f} edge={np.mean(edge) if edge else -1:.5f}"
+            f"GIMETRIC arm={arm} still={np.mean(np.abs(still - ref_still)):.5f} motion={np.mean(motion) if motion else -1:.5f} flicker={np.mean(flicker) if flicker else -1:.5f} edge={np.mean(edge) if edge else -1:.5f} contact={np.mean(contact_err) if contact_err else -1:.5f}"
         )
 
     if not keep:
