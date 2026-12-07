@@ -109,12 +109,16 @@ public:
 		float z_far = 0.0f;
 		float fovy = 0.0f;
 		float delta_time = 0.0f; // Seconds.
-		// The finished frame (3D and 2D) and the 3D image before the 2D was drawn over it, both at the display size, 8 bit
-		// sRGB. The interpolation runs on the latter; the user interface is put back from the difference of the two.
+		// The finished frame (3D and 2D) and the 3D image before the 2D was drawn over it, both at the display size: 8 bit
+		// sRGB encoded, or linear half float (HDR 2D, see hdr_max_value). The interpolation runs on the latter; the user
+		// interface is put back from the difference of the two.
 		RID present;
 		RID hudless;
 		// Where the interpolated frame goes: display size, the format of `hudless`, storage usage.
 		RID output;
+		// Zero: the images are sRGB encoded. Otherwise they are linear, 1.0 is SDR white, and this is the largest value
+		// they hold (the window's HDR peak; 1.0 for HDR 2D on an SDR window). The SDK reads them as scRGB scaled to it.
+		float hdr_max_value = 0.0f;
 		bool reset = false;
 	};
 

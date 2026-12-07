@@ -97,6 +97,8 @@ Patches:
   with a 64 character name for every binding slot, and `= {}` zeroed and `=` copied all of it several times for each job;
   the jobs are built in place with only what a backend reads. 0.17 ms of CPU a frame under frame generation)
 - `0009-mingw-swprintf.patch` (standard `swprintf` instead of MSVC's `swprintf_s`, which MinGW does not declare)
+- `0010-optical-flow-luma-clamp.patch` (the optical flow stores its luma as `uint(luma * 255)` in an `r8ui` image; HDR colour
+  above the luminance range given could wrap it, so it is clamped to 0..1 first. Identical for SDR, whose luma never leaves it)
 
 The backend that runs it on `RenderingDevice` is `servers/rendering/renderer_rd/effects/fsr3/fsr3.cpp`, written after the one in
 godotengine/godot#111631 (HydrogenC, MIT), which integrates the same SDK version.

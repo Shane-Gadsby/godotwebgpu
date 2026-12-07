@@ -6480,11 +6480,14 @@ pacing and the statistics are the same code.
   (`presented_fps`, `real_fps`, `latency_ms`; empty when it is off). Unlike DLSS's it works with any 3D scaling mode:
   Forward+ is made to write dense motion vectors whenever it is on (the same `motion_vectors_store` path FSR 2, FSR 3 and
   DLSS use), so native, FSR 3, FSR 2 and bilinear all feed it. It needs Forward+ on Vulkan with 32 bit image atomics (what
-  the FSR 3 upscaler needs); unsupported, or a window whose size is not the viewport's, or a viewport that is not 8 bit SDR:
-  one warning, nothing happens. If a viewport asks for both, DLSS frame generation wins. For a racing game: set
+  the FSR 3 upscaler needs); unsupported, or a viewport format other than 8 bit or HDR 2D half float: one warning,
+  nothing happens. HDR 2D (`use_hdr_2d`), HDR output and a viewport the window shows stretched or letterboxed
+  (`content_scale_mode` viewport) work since board task 132's second round (below). XR (stereo) does not. If a viewport
+  asks for both, DLSS frame generation wins. For a racing game: set
   `get_viewport().fsr3_frame_generation = Viewport.FSR3_FRAME_GENERATION_2X` (offer it when
-  `RenderingServer.is_fsr3_frame_generation_supported()`), keep the viewport the window's size, and read the statistics
-  for an fps readout; `Engine.get_frames_per_second()` and `_process` keep counting real frames.
+  `RenderingServer.is_fsr3_frame_generation_supported()`) and read the statistics for an fps readout;
+  `Engine.get_frames_per_second()` and `_process` keep counting real frames. No API changed for HDR or the stretched
+  viewport: the same property, with any stretch mode and HDR setting.
 - **SDK.** `thirdparty/amd-fsr3` gains `ffx_frameinterpolation.cpp`, `ffx_opticalflow.cpp`, their private and host
   headers and 18 GLSL passes, as released (one commit), then patches 0006 (flat shader includes, `//#version`, the linear
   sampler at binding 101 like the upscaler's) and 0007 (`_countof`, `wcscpy_s`, `<cstring>`, a larger context size for
@@ -6499,10 +6502,17 @@ pacing and the statistics are the same code.
   reset flag (camera cut, frame gap, new context) after the upscale, and copies hudless after the post stack.
   `RendererViewport::_draw_viewport` calls `finish_viewport()` when 3D and 2D are done; the render target, HUD
   included, is the present colour, and the SDK's inpainting keeps pixels where it differs from hudless, so the HUD is the
-  real frame's and is not smeared. There is no second canvas pass (DLSS's `pUI`). `FramePresenterVulkan`
+  real frame's and is not smeared. There is no second canvas pass (DLSS's `pUI`). The generated frame is not handed to
+  the swap chain as it is: `RendererCompositorRD::blit_render_targets_to_screen()` draws the window's blits a second time
+  with it in place of the render target (`begin_window_frame()`/`end_window_frame()`), into an image the window's size,
+  so it is scaled, letterboxed and converted to the window's colour space by the same shader and push constants as the
+  real frame. That image is 8 bit for an SDR window and half float for an HDR one, and a compute copy puts it in a storage
+  image, which leaves it in the general layout the presenter's `vkCmdBlitImage` expects. `FramePresenterVulkan`
   (`drivers/vulkan/frame_presenter_vulkan.*`, with `frame_presenter_stats.h` free of Vulkan headers) is §2.70's
   presenter moved out of `dlss_vulkan.*`; it takes a generated frame with no NGX context of its own.
-- **Test hooks.** `GODOT_FSR3_FG_DUMP=<dir>` with `GODOT_FSR3_FG_DUMP_RANGE=a-b` writes `real_N.png`/`gen_N.png`;
+- **Test hooks.** `GODOT_FSR3_FG_DUMP=<dir>` with `GODOT_FSR3_FG_DUMP_RANGE=a-b` writes `real_N`/`gen_N` at the viewport's
+  size and `win_real_N`/`win_gen_N` as the window shows them (PNG for 8 bit; `.f16` for half float: width and height as
+  two uint32, then RGBA halves);
   `GODOT_FSR3_FG_TEST=repeat` presents a copy of the previous real frame as the generated one (the control);
   `GODOT_UPSCALER_TIMING=1` puts "Frame generation begin/end" timestamps around the passes, and prints the interpolate
   call's CPU time every 300 frames (`FSR3 FG CPU interpolate median ... ms`).
@@ -6541,7 +6551,7 @@ camera path, a private headless gnome-shell Wayland session because Xvfb present
 - *GPU time per generated frame* (the timestamps above, median of 500 frames, five interleaved rounds; round 5 all at
   2595 MHz): native 1080p 0.95 ms, FSR 3 Quality at 1080p 0.67 ms, native 720p 0.52 ms. Rounds where the clock sat at
   1650-1845 MHz read up to 1.45 ms at 1080p, which is why they were interleaved (trap 128). Trap 126's quarter-size window
-  cannot apply: frame generation needs the window to be the viewport's size, and the Wayland session is not Xvfb.
+  cannot apply: the Wayland session is not Xvfb (and frame generation needed the window to be the viewport's size then).
 - *Quality.* Rendered at 60 Hz with frame generation and dumped, and again at 120 Hz without it on the same camera path,
   so every generated frame has a truth rendered at its moment. Mean PSNR over generated frames 100-220 (dB):
 
@@ -6560,14 +6570,61 @@ camera path, a private headless gnome-shell Wayland session because Xvfb present
   native, FSR 2, a 1000x600 window), and frame generation switched off and on ten times, run with no error.
 - *Builds.* The editor builds with `dev_mode=yes` (werror, gcc) and with `dlss=yes`.
 
+**HDR and the stretched viewport (board task 132, second round, 2026-12-07).**
+- *HDR.* An HDR 2D viewport is half float, linear, 1.0 SDR white. The interpolation now takes it as it is: the hudless
+  copy, the interpolated image and the SDK context are half float, and the optical flow and interpolation are told the
+  transfer function is scRGB with the luminance range 0 to 80 times the viewport's peak (`window_output_max_value`, the
+  tonemapper's), which maps the peak to 1.0 as the SDK's perceptual weights and 8 bit optical flow luma expect
+  (`FSR3FrameInterpolationEffect::Parameters::hdr_max_value`). SDK patch 0010 clamps that luma to 0..1 before it is stored
+  in an `r8ui` image (above the range it could wrap; SDR luma never leaves it, so SDR is unchanged). The SDK 1.1.4 has an
+  HDR context flag that nothing reads; it is set anyway. Then the window's blit (above) converts the generated frame like
+  the real one: linear to sRGB for an SDR window, reference multiplier and the peak clamp for an HDR (scRGB, half float)
+  swap chain. The engine has no 10 bit swap chain format (8 bit sRGB or half float scRGB only), so there is no separate
+  10 bit case; one would get the half float path.
+- *Stretched or letterboxed viewport.* Interpolation runs at the viewport's size and the window's blit scales it, which
+  needed nothing more once the blit draws the generated frame. The HUD still comes from the real frame (the inpainting,
+  at the viewport's size, before any scaling); the letterbox bars are black in both.
+- *Quality* (same scene, camera path and method as above: 60 Hz with frame generation against 120 Hz truth, native
+  1280x720 window, 150 m/s, a HUD label; frames 100-220 mean PSNR, dB). HDR dumps are half float: divided by the peak,
+  clipped and sRGB encoded before the PSNR, so the dB mean the same as SDR's. "Viewport" is the render target, "window"
+  the image the window shows.
+
+  | Run | Viewport: interpolated / repeat | Window: interpolated / repeat |
+  |---|---|---|
+  | SDR (8 bit), unchanged code path | 22.7 / 19.3 | 22.7 / 19.3 |
+  | HDR 2D, SDR window (peak 1) | 24.0 / 20.9 | 24.0 / 20.9 |
+  | HDR 2D, peak 4 (`GODOT_FORCE_OUTPUT_MAX_VALUE=4`, AgX) | 28.0 / 24.6 | 23.0 / 19.6 |
+  | 960x540 viewport stretched to 1280x720 | 22.9 / 19.6 | 22.9 / 19.6 |
+  | 1280x600 viewport letterboxed in 1280x720 | 22.1 / 19.2 | 22.9 / 20.0 |
+
+  The interpolation beats the repeat control by 3 to 3.4 dB everywhere, as it did in SDR. SDR is the first round's
+  22.7 / 19.3 exactly, and its window images are bit identical to the viewport's (three frames compared, 0 pixels
+  differ). The window measure can fail: the HDR generated frame copied into the 8 bit window without the blit (what the
+  presenter did with the render target before) scores 12.4 dB against the window's truth, through the blit 23.0. The
+  peak 4 window column is lower than its viewport column because the SDR window clamps at 1.0 and the run tonemaps for 4.
+- *What failed before:* the previous build on the same two runs warns "supports 8 bit SDR viewports only" and "needs the
+  viewport to be as large as its window" and presents real frames only (empty statistics); this one presents 2.0x
+  (718 presented / 358 real fps for both). Cycling scaling modes, quality and window size every 20 frames with HDR on and
+  with the stretched viewport, and ten on/off toggles with HDR and letterbox together, ran without an error.
+- *Not tried:* an HDR swap chain. GNOME Shell 46 here has no Wayland colour management, so the headless session cannot
+  give one (as in §2.90). The generated frame takes the same blit and push constants as the real frame there too, so it
+  should match it, but nobody has looked at it on an HDR display.
+- *Cost:* one more full window blit and a compute copy of the window's size each frame (both trivial next to the
+  interpolation, not timed separately).
+- *More than 2x:* the SDK 1.1.4 cannot. The half way point is fixed in its shaders (`* 0.5f` for the game and optical
+  flow vector fields, the previous depth reconstruction, the interpolation's blend), and one dispatch makes one frame.
+  3x/4x would need those made a per dispatch constant (an SDK patch across about five passes), the field passes,
+  disocclusion, interpolation and inpainting run once per generated frame, and the presenter pacing three frames in a real
+  frame's time. Not done; AMD's later SDKs are where multi frame generation lives.
+
 **Not done.**
-- **Frame generation:** more than 2x (the SDK's interpolation makes one frame between two), HDR and 10 bit output, a
-  window whose size is not the viewport's, the SDK's own pacing and async compute (we present through §2.70's presenter on
+- **Frame generation:** more than 2x (see above: the SDK cannot), an HDR swap chain looked at on an HDR display, the
+  SDK's own pacing and async compute (we present through §2.70's presenter on
   the graphics queue), the SDK's debug view, motion blur halved for
   generated frames, and a latency reducer. What is left of the call's CPU (0.08 ms) is mostly one compute list per
   dispatch (34 a frame); one list with barriers between the passes would save some of 0.04 ms. Not tried on AMD or Intel hardware, which is the point of being vendor-neutral: only on the 4080 SUPER.
 - The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
-- Stereo (XR), HDR output, a transparency and composition mask.
+- Stereo (XR), a transparency and composition mask.
 
 ### 2.88 Dynamic weather and wet surfaces on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07 (native Forward+)` *(AAA list item, board task 120, tag `aaa`)*
 

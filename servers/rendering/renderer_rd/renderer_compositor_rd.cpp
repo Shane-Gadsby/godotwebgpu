@@ -35,6 +35,7 @@
 #include "core/io/dir_access.h"
 #include "core/os/os.h"
 #include "servers/display/display_server.h"
+#include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -49,7 +50,32 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin_for_screen(p_screen, Color(0, 0, 0, 1));
 	ERR_FAIL_COND(draw_list == RD::INVALID_ID);
+	_blit_render_targets(draw_list, blit_pipelines, p_screen, p_render_targets, p_amount, RID(), RID());
+	RD::get_singleton()->draw_list_end();
 
+	// FSR 3 frame generation: the generated frame is drawn to the window the way the real frame just was (scaled to the
+	// same rectangle, converted to the window's colour space), into an image of the window's size that the driver
+	// presents before the real frame.
+	RendererRD::FSR3FrameGeneration::WindowFrame generated;
+	const Size2i screen_size(RD::get_singleton()->screen_get_width(p_screen), RD::get_singleton()->screen_get_height(p_screen));
+	const bool linear = RD::get_singleton()->screen_get_color_space(p_screen) == RD::COLOR_SPACE_REC709_LINEAR;
+	if (RendererRD::FSR3FrameGeneration::begin_window_frame(p_screen, screen_size, linear, generated)) {
+		const BlitPipelines pipelines = _get_blit_pipelines_for_format(RD::get_singleton()->framebuffer_get_format(generated.framebuffer));
+		const Color black(0, 0, 0, 1);
+		draw_list = RD::get_singleton()->draw_list_begin(generated.framebuffer, RD::DRAW_CLEAR_COLOR_0, black);
+		_blit_render_targets(draw_list, pipelines, p_screen, p_render_targets, p_amount, generated.render_target, generated.generated);
+		RD::get_singleton()->draw_list_end();
+		if (generated.real_framebuffer.is_valid()) {
+			// GODOT_FSR3_FG_DUMP: the real frame as the window shows it, for comparing with the generated one.
+			draw_list = RD::get_singleton()->draw_list_begin(generated.real_framebuffer, RD::DRAW_CLEAR_COLOR_0, black);
+			_blit_render_targets(draw_list, pipelines, p_screen, p_render_targets, p_amount, RID(), RID());
+			RD::get_singleton()->draw_list_end();
+		}
+		RendererRD::FSR3FrameGeneration::end_window_frame(p_screen);
+	}
+}
+
+void RendererCompositorRD::_blit_render_targets(RD::DrawListID p_draw_list, const BlitPipelines &p_pipelines, DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount, RID p_replaced_render_target, RID p_replacement) {
 	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(p_screen);
 	const float reference_luminance = RD::get_singleton()->get_context_driver()->window_get_hdr_output_reference_luminance(p_screen);
 	const float linear_luminance_scale = RD::get_singleton()->get_context_driver()->window_get_hdr_output_linear_luminance_scale(p_screen);
@@ -57,7 +83,7 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 	const float reference_multiplier = _compute_reference_multiplier(color_space, reference_luminance, linear_luminance_scale);
 
 	for (int i = 0; i < p_amount; i++) {
-		RID rd_texture = texture_storage->render_target_get_rd_texture(p_render_targets[i].render_target);
+		RID rd_texture = p_render_targets[i].render_target == p_replaced_render_target ? p_replacement : texture_storage->render_target_get_rd_texture(p_render_targets[i].render_target);
 		ERR_CONTINUE(rd_texture.is_null());
 
 		BlitMode mode = p_render_targets[i].lens_distortion.apply ? BLIT_MODE_LENS : (p_render_targets[i].multi_view.use_layer ? BLIT_MODE_USE_LAYER : BLIT_MODE_NORMAL);
@@ -78,9 +104,9 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 
 		Size2 screen_size(RD::get_singleton()->screen_get_width(p_screen), RD::get_singleton()->screen_get_height(p_screen));
 
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[mode]);
-		RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, it->value, 0);
+		RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, p_pipelines.pipelines[mode]);
+		RD::get_singleton()->draw_list_bind_index_array(p_draw_list, blit.array);
+		RD::get_singleton()->draw_list_bind_uniform_set(p_draw_list, it->value, 0);
 
 		// We need to invert the phone rotation.
 		const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(p_screen);
@@ -113,11 +139,9 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 		blit.push_constant.reference_multiplier = reference_multiplier;
 		blit.push_constant.output_max_value = output_max_value;
 
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
-		RD::get_singleton()->draw_list_draw(draw_list, true);
+		RD::get_singleton()->draw_list_set_push_constant(p_draw_list, &blit.push_constant, sizeof(BlitPushConstant));
+		RD::get_singleton()->draw_list_draw(p_draw_list, true);
 	}
-
-	RD::get_singleton()->draw_list_end();
 }
 
 void RendererCompositorRD::begin_frame(double frame_step) {

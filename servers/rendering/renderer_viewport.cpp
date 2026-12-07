@@ -1518,7 +1518,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 #ifdef RD_ENABLED
 			if (fsr3_frame_generation && p_swap_buffers) {
 				// 3D and 2D are drawn: this is the real frame, and the frame before it is interpolated from it.
-				RendererRD::FSR3FrameGeneration::finish_viewport(vp->render_target, vp->viewport_to_screen, Engine::get_singleton()->get_frame_ticks());
+				RendererRD::FSR3FrameGeneration::finish_viewport(vp->render_target, vp->viewport_to_screen, Engine::get_singleton()->get_frame_ticks(), vp->window_output_max_value);
 			}
 #endif
 

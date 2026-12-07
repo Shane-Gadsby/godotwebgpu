@@ -98,7 +98,7 @@ void PrepareLuma(FfxInt32x2 iGlobalId, FfxInt32 iLocalIndex)
                 fY = LuminanceToPerceivedLuminance(fY);
             }
 
-            StoreOpticalFlowInput(pos, FfxUInt32(fY * 255));
+            StoreOpticalFlowInput(pos, FfxUInt32(ffxSaturate(fY) * 255));
         }
     }
 }
