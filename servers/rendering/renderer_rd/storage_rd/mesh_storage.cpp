@@ -32,6 +32,7 @@
 
 #include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
 #include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
+#include "servers/rendering/virtual_geometry_data.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -609,7 +610,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	s->mesh_to_skeleton_xform = p_surface.mesh_to_skeleton_xform;
 
 	s->uv_scale = new_surface.uv_scale;
-	s->virtual_geometry = new_surface.virtual_geometry;
+	s->virtual_geometry = _virtual_geometry_current(new_surface.virtual_geometry);
 
 	if (mesh->blend_shape_count > 0) {
 		s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);
@@ -739,6 +740,22 @@ RSE::BlendShapeMode MeshStorage::mesh_get_blend_shape_mode(RID p_mesh) const {
 	return mesh->blend_shape_mode;
 }
 
+// Data saved in an earlier format is rewritten in the current one as it arrives (the hierarchy and whatever else the
+// newer format adds are built here, from the clusters), so the rest of the renderer only ever sees one format. Saving the
+// mesh again stores the new one.
+Vector<uint8_t> MeshStorage::_virtual_geometry_current(const Vector<uint8_t> &p_data) {
+	if (!VirtualGeometry::is_upgradable(p_data)) {
+		return p_data;
+	}
+	Vector<uint8_t> upgraded = VirtualGeometry::upgrade(p_data);
+	if (upgraded.is_empty()) {
+		WARN_PRINT_ONCE("Virtual geometry data in an older format could not be converted; the mesh draws normally. Reimport it, or call ArrayMesh.generate_virtual_geometry() again.");
+		return Vector<uint8_t>();
+	}
+	WARN_PRINT_ONCE("Virtual geometry data in an older format was converted when the mesh loaded (a one-off cost at every load). Reimport the scene, or call ArrayMesh.generate_virtual_geometry() and save the mesh, to store the new format.");
+	return upgraded;
+}
+
 void MeshStorage::mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
@@ -747,7 +764,7 @@ void MeshStorage::mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, c
 	Mesh::Surface &s = *mesh->surfaces[p_surface];
 	VirtualGeometryRD::free_surface_data(s.virtual_geometry_gpu);
 	s.virtual_geometry_gpu = nullptr;
-	s.virtual_geometry = p_data;
+	s.virtual_geometry = _virtual_geometry_current(p_data);
 
 	// Instances cache what they draw per surface; this makes them look again.
 	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);

@@ -3923,8 +3923,14 @@
 		<member name="rendering/virtual_geometry/max_clusters_per_shadow_view" type="int" setter="" getter="" default="2048">
 			The most clusters one instance of a virtual geometry mesh can draw into one shadow map (one cascade of a directional light, one face of an omnidirectional light, one spot light). Like [member rendering/virtual_geometry/max_clusters_per_instance], and as a ceiling only: a shadow map gives each instance room for an estimate of what its size on the map needs, so the many small ones cost little. Clusters past the room are not drawn (holes in the shadow), so raise it if shadows of close-up meshes show holes. Read when the project starts.
 		</member>
+		<member name="rendering/virtual_geometry/max_visible_triangles" type="int" setter="" getter="" default="16000000">
+			The most triangles of virtual geometry meshes the transient index buffer of one pass (the camera, the shadow maps, the moving surfaces) can hold, which is 12 bytes a triangle. The cull writes the indices of the clusters it draws into that buffer every frame, so what it has to hold is the number of triangles drawn, not the size of the meshes. It starts small and grows when a scene needs more, up to this limit; a frame that needs more than it has draws without the clusters that do not fit (a warning says so once), and the next frames have room. Read when the project starts.
+		</member>
 		<member name="rendering/virtual_geometry/shadow_error_threshold" type="float" setter="" getter="" default="1.0">
 			The starting value of [member Viewport.virtual_geometry_shadow_error_threshold] for new viewports, in shadow map texels.
+		</member>
+		<member name="rendering/virtual_geometry/use_hierarchy" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the GPU cull walks a bounding volume hierarchy over each mesh's clusters, so its cost follows what is drawn. If [code]false[/code], it tests every cluster of every instance (the fallback, kept for comparison; it is slower the more clusters a mesh has). Read when the project starts.
 		</member>
 		<member name="rendering/vrs/mode" type="int" setter="" getter="" default="0">
 			Set the default Variable Rate Shading (VRS) mode for the main viewport. See [member Viewport.vrs_mode] to change this at runtime, and [enum Viewport.VRSMode] for possible values.

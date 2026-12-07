@@ -2122,7 +2122,14 @@ Dictionary ArrayMesh::surface_get_virtual_geometry_info(int p_surface) const {
 	d["leaf_cluster_count"] = (int64_t)view.header.leaf_cluster_count;
 	d["level_count"] = (int64_t)view.header.level_count;
 	d["source_triangle_count"] = (int64_t)view.header.source_triangle_count;
-	d["stored_triangle_count"] = (int64_t)(view.header.index_count / 3);
+	int64_t stored_triangles = 0;
+	for (uint32_t i = 0; i < view.header.cluster_count; i++) {
+		stored_triangles += view.clusters[i].get_triangle_count();
+	}
+	d["stored_triangle_count"] = stored_triangles;
+	d["payload_size_in_bytes"] = (int64_t)view.header.payload_words * 4;
+	d["version"] = (int64_t)view.header.version;
+	d["task_count"] = (int64_t)view.header.task_count;
 	d["size_in_bytes"] = (int64_t)data.size();
 	return d;
 }

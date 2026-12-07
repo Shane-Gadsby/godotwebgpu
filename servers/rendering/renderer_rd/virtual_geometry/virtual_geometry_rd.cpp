@@ -83,18 +83,24 @@ VirtualGeometryRD::VirtualGeometryRD() {
 
 	max_clusters_per_instance = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_instance"));
 	max_clusters_per_shadow_view = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_shadow_view"));
+	max_visible_indices = (uint32_t)MIN((int64_t)MAX(1000, (int)GLOBAL_GET("rendering/virtual_geometry/max_visible_triangles")) * 3, (int64_t)UINT32_MAX / 2);
 	print_statistics = OS::get_singleton()->has_environment("GODOT_VG_STATS");
+	use_hierarchy = GLOBAL_GET("rendering/virtual_geometry/use_hierarchy") && !OS::get_singleton()->has_environment("GODOT_VG_FLAT");
 	occlusion_enabled = !OS::get_singleton()->has_environment("GODOT_VG_NO_HZB");
 
 	for (int i = 0; i < CONTEXT_MAX; i++) {
-		buffers[i].stats_buffer = RD::get_singleton()->storage_buffer_create(4 * sizeof(uint32_t));
+		buffers[i].stats_buffer = RD::get_singleton()->storage_buffer_create(STATS_WORDS * sizeof(uint32_t));
+		buffers[i].dummy_buffer = RD::get_singleton()->storage_buffer_create(4 * sizeof(uint32_t));
 	}
 }
 
 VirtualGeometryRD::~VirtualGeometryRD() {
 	for (int i = 0; i < CONTEXT_MAX; i++) {
 		const Buffers &b = buffers[i];
-		for (const RID &rid : { b.view_buffer, b.stats_buffer, b.instance_buffer, b.command_buffer, b.count_buffer }) {
+		if (b.index_array.is_valid()) {
+			RD::get_singleton()->free_rid(b.index_array);
+		}
+		for (const RID &rid : { b.view_buffer, b.stats_buffer, b.instance_buffer, b.command_buffer, b.count_buffer, b.work_buffer, b.args_buffer, b.dummy_buffer, b.index_buffer }) {
 			if (rid.is_valid()) {
 				RD::get_singleton()->free_rid(rid);
 			}
@@ -114,14 +120,14 @@ void VirtualGeometryRD::free_surface_data(void *p_data) {
 	}
 	RD *rd = RD::get_singleton();
 	if (rd) {
-		if (s->index_array.is_valid()) {
-			rd->free_rid(s->index_array);
-		}
-		if (s->index_buffer.is_valid()) {
-			rd->free_rid(s->index_buffer);
+		if (s->payload.is_valid()) {
+			rd->free_rid(s->payload);
 		}
 		if (s->clusters.is_valid()) {
 			rd->free_rid(s->clusters);
+		}
+		if (s->tasks.is_valid()) {
+			rd->free_rid(s->tasks);
 		}
 	}
 	memdelete(s);
@@ -156,7 +162,6 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	RD *rd = RD::get_singleton();
 	gpu->cluster_count = view.header.cluster_count;
 	gpu->leaf_cluster_count = view.header.leaf_cluster_count;
-	gpu->index_count = view.header.index_count;
 	gpu->level_count = view.header.level_count;
 	gpu->source_triangle_count = view.header.source_triangle_count;
 	{
@@ -195,8 +200,14 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 		}
 	}
 	gpu->clusters = rd->storage_buffer_create(view.header.cluster_count * sizeof(VirtualGeometry::Cluster), Span<uint8_t>((const uint8_t *)view.clusters, view.header.cluster_count * sizeof(VirtualGeometry::Cluster)));
-	gpu->index_buffer = rd->index_buffer_create(view.header.index_count, RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>((const uint8_t *)view.indices, view.header.index_count * sizeof(uint32_t)));
-	gpu->index_array = rd->index_array_create(gpu->index_buffer, 0, view.header.index_count);
+	gpu->payload = rd->storage_buffer_create(MAX(view.header.payload_words, 1u) * sizeof(uint32_t), view.header.payload_words ? Span<uint8_t>((const uint8_t *)view.payload, view.header.payload_words * sizeof(uint32_t)) : Span<uint8_t>());
+	gpu->task_count = view.header.task_count;
+	if (view.header.task_count) {
+		gpu->tasks = rd->storage_buffer_create(view.header.task_count * sizeof(VirtualGeometry::Task), Span<uint8_t>((const uint8_t *)view.tasks, view.header.task_count * sizeof(VirtualGeometry::Task)));
+	} else {
+		// A blob without tasks: the cull tests every cluster, as the fallback does.
+		gpu->tasks = rd->storage_buffer_create(sizeof(VirtualGeometry::Task));
+	}
 	gpu->valid = true;
 	return gpu;
 }
@@ -415,7 +426,7 @@ void VirtualGeometryRD::_cluster_range(const SurfaceGPU *p_surface, const CullIn
 }
 
 void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int64_t p_key, int64_t p_context, int64_t p_frame, int64_t p_instances) {
-	if (!singleton || p_data.size() < (int64_t)(4 * sizeof(uint32_t)) || p_context < 0 || p_context >= CONTEXT_MAX) {
+	if (!singleton || p_data.size() < (int64_t)(STATS_WORDS * sizeof(uint32_t)) || p_context < 0 || p_context >= CONTEXT_MAX) {
 		return;
 	}
 	const uint32_t *st = reinterpret_cast<const uint32_t *>(p_data.ptr());
@@ -426,14 +437,23 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 		counter.frame = p_frame;
 	}
 	counter.accum += st[2];
+	{
+		// The index buffer grows to what the cull asked for (and then some), for the frames to come.
+		Buffers &b = singleton->buffers[p_context];
+		if (st[4] > b.index_capacity / 2 || st[3] > 0) {
+			uint64_t wanted = MAX((uint64_t)st[4] + (uint64_t)st[4] / 2, (uint64_t)b.index_capacity + (st[3] > 0 ? (uint64_t)b.index_capacity : 0));
+			b.index_wanted = (uint32_t)MIN(wanted, (uint64_t)singleton->max_visible_indices);
+		}
+	}
 	if (st[3] > 0) {
-		WARN_PRINT_ONCE(vformat("Virtual geometry: %d clusters did not fit the buffer region of their instance and were not drawn (holes in the mesh). Raise the project setting rendering/virtual_geometry/%s.", (int)st[3], p_context == CONTEXT_SHADOW ? "max_clusters_per_shadow_view" : "max_clusters_per_instance"));
+		WARN_PRINT_ONCE(vformat("Virtual geometry: %d clusters did not fit the buffer region of their instance or the transient index buffer and were not drawn (holes in the mesh for a few frames while the index buffer grows). If it persists raise rendering/virtual_geometry/%s or rendering/virtual_geometry/max_visible_triangles.", (int)st[3], p_context == CONTEXT_SHADOW ? "max_clusters_per_shadow_view" : "max_clusters_per_instance"));
 	}
 	if (singleton->print_statistics) {
 		static uint32_t printed[CONTEXT_MAX] = {};
 		if (++printed[p_context] % 120 == 0) {
 			static const char *const names[CONTEXT_MAX] = { "", "shadow ", "motion " };
 			print_line(vformat("VG %sstats: %d instances, %d clusters drawn, %d triangles drawn", names[p_context], (int)p_instances, (int)st[1], (int)st[2]));
+			print_line(vformat("VG %scull work: %d tasks and clusters tested", names[p_context], (int)st[0]));
 		}
 	}
 
@@ -453,6 +473,27 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 			singleton->viewport_stats.erase(key);
 		}
 	}
+}
+
+void VirtualGeometryRD::_ensure_index_buffer(Buffers &r_buffers) {
+	// Room for 2 million triangles to begin with; the cull's report makes it bigger when a scene needs it.
+	const uint32_t initial = 2000000u * 3u;
+	const uint32_t wanted = MIN(MAX(r_buffers.index_wanted, initial), max_visible_indices);
+	if (r_buffers.index_buffer.is_valid() && r_buffers.index_capacity >= wanted) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	if (r_buffers.index_array.is_valid()) {
+		rd->free_rid(r_buffers.index_array);
+		r_buffers.index_array = RID();
+	}
+	if (r_buffers.index_buffer.is_valid()) {
+		rd->free_rid(r_buffers.index_buffer);
+	}
+	// A whole number of clusters' worth, so a draw never reads past what the cull wrote.
+	r_buffers.index_capacity = ((wanted + 383u) / 384u) * 384u;
+	r_buffers.index_buffer = rd->index_buffer_create(r_buffers.index_capacity, RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>(), false, RD::BUFFER_CREATION_AS_STORAGE_BIT);
+	r_buffers.index_array = rd->index_array_create(r_buffers.index_buffer, 0, r_buffers.index_capacity);
 }
 
 uint64_t VirtualGeometryRD::get_triangles_drawn(Context p_context, uint64_t p_stats_key) const {
@@ -535,7 +576,6 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		possible += s->cluster_count;
 
 		Draw d;
-		d.index_array = s->index_array;
 		d.command_offset = g.region_offset * COMMAND_STRIDE;
 		d.count_offset = k * sizeof(uint32_t);
 		d.max_draw_count = g.region_capacity;
@@ -548,12 +588,57 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		r_result.draws.push_back(d);
 	}
 
+	// The dispatches. A surface's instances are handled in chunks small enough that a chunk's tasks fit the grid and the work
+	// list; each chunk lists its passing tasks in a region of the work list of its own, so no chunk waits for another's.
+	struct Iteration {
+		uint32_t surface_first; // The surface's first item.
+		uint32_t first; // The chunk's first item and its size.
+		uint32_t count;
+		uint32_t work_offset;
+		uint32_t args_index;
+	};
+	LocalVector<Iteration> iterations;
+	uint32_t work_total = 0;
+	uint32_t args_total = 0;
+	{
+		const uint32_t max_work_groups = RD::get_singleton()->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_X);
+		uint32_t group_start = 0;
+		while (group_start < items.size()) {
+			const SurfaceGPU *s = items[group_start].surface;
+			uint32_t group_end = group_start;
+			while (group_end < items.size() && items[group_end].surface == s) {
+				group_end++;
+			}
+			const bool hierarchy = use_hierarchy && s->task_count > 0;
+			// The grid of the first pass is (tasks / 64, instances) and the second is as long as the passing tasks.
+			const uint32_t per_chunk = hierarchy ? MAX(1u, MIN(MIN(65535u, max_work_groups / s->task_count), 4194304u / s->task_count)) : 65535u;
+			for (uint32_t first = group_start; first < group_end; first += per_chunk) {
+				Iteration it;
+				it.surface_first = group_start;
+				it.first = first;
+				it.count = MIN(group_end - first, per_chunk);
+				it.work_offset = work_total;
+				it.args_index = args_total;
+				if (hierarchy) {
+					work_total += it.count * s->task_count;
+					args_total++;
+				}
+				iterations.push_back(it);
+			}
+			group_start = group_end;
+		}
+	}
+
 	RD *rd = RD::get_singleton();
 	_grow(buffer.instance_buffer, buffer.instance_buffer_capacity, items.size(), sizeof(InstanceGPU), false);
 	_grow(buffer.command_buffer, buffer.command_buffer_capacity, total_commands, COMMAND_STRIDE, true);
 	_grow(buffer.count_buffer, buffer.count_buffer_capacity, items.size(), sizeof(uint32_t), true);
 	_grow(buffer.view_buffer, buffer.view_buffer_capacity, p_views.size(), sizeof(ViewGPU), false);
+	_grow(buffer.work_buffer, buffer.work_buffer_capacity, MAX(work_total, 1u), 2 * sizeof(uint32_t), false);
+	_grow(buffer.args_buffer, buffer.args_buffer_capacity, MAX(args_total, 1u), 4 * sizeof(uint32_t), true);
+	_ensure_index_buffer(buffer);
 	for (Draw &d : r_result.draws) {
+		d.index_array = buffer.index_array;
 		d.command_buffer = buffer.command_buffer;
 		d.count_buffer = buffer.count_buffer;
 	}
@@ -598,58 +683,100 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	rd->buffer_update(buffer.instance_buffer, 0, items.size() * sizeof(InstanceGPU), gpu_instances.ptr());
 	rd->buffer_update(buffer.view_buffer, 0, gpu_views.size() * sizeof(ViewGPU), gpu_views.ptr());
 	rd->buffer_clear(buffer.count_buffer, 0, items.size() * sizeof(uint32_t));
-	rd->buffer_clear(buffer.stats_buffer, 0, 4 * sizeof(uint32_t));
+	rd->buffer_clear(buffer.stats_buffer, 0, STATS_WORDS * sizeof(uint32_t));
+	if (args_total) {
+		// Each dispatch of the second pass starts at no workgroups, and the first pass counts them up.
+		LocalVector<uint32_t> args;
+		args.resize(args_total * 4);
+		for (uint32_t i = 0; i < args_total; i++) {
+			args[i * 4 + 0] = 0;
+			args[i * 4 + 1] = 1;
+			args[i * 4 + 2] = 1;
+			args[i * 4 + 3] = 0;
+		}
+		rd->buffer_update(buffer.args_buffer, 0, args.size() * sizeof(uint32_t), args.ptr());
+	}
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	RID shader_rid = shader.version_get_shader(shader_version, 0);
 	// Nearest, but with the mips: a sampler without them reads level 0 whatever the shader asks for.
 	RID hzb_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
-	RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, pipeline);
-
-	uint32_t group_start = 0;
-	while (group_start < items.size()) {
-		SurfaceGPU *s = items[group_start].surface;
-		uint32_t group_end = group_start;
-		while (group_end < items.size() && items[group_end].surface == s) {
-			group_end++;
-		}
-
-		RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, s->clusters);
-		RD::Uniform u_instances(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, buffer.instance_buffer);
-		RD::Uniform u_commands(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, buffer.command_buffer);
-		RD::Uniform u_counts(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, buffer.count_buffer);
-		RD::Uniform u_view(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, buffer.view_buffer);
-		RD::Uniform u_stats(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, buffer.stats_buffer);
-		RD::Uniform u_hzb(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>({ hzb_sampler, hzb_texture }));
-		rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats, u_hzb), 0);
-
-		// The y dimension of a dispatch is capped at 65535 groups.
-		for (uint32_t first = group_start; first < group_end; first += 65535) {
-			PushConstant pc;
-			pc.instance_first = first;
-			pc.instance_count = MIN(group_end - first, 65535u);
-			// Each instance tests its own run of clusters; the grid is as wide as the longest.
-			uint32_t widest = 0;
-			for (uint32_t k = first; k < first + pc.instance_count; k++) {
-				widest = MAX(widest, gpu_instances[k].cluster_count);
-			}
-			pc.cluster_count = widest;
-			pc.debug = p_debug ? 1 : 0;
-			if (widest == 0) {
+	// The first pass of the tasks writes the dispatch arguments of the second, which an indirect dispatch can only read
+	// from a compute list after the one that wrote them (the barrier inside a list does not cover that read), so they
+	// are two lists.
+	auto run = [&](bool p_first_pass) {
+		RD::ComputeListID list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, pipeline);
+		uint32_t bound_surface = UINT32_MAX;
+		for (const Iteration &it : iterations) {
+			SurfaceGPU *s = items[it.surface_first].surface;
+			const bool hierarchy = use_hierarchy && s->task_count > 0;
+			if (p_first_pass && !hierarchy) {
 				continue;
 			}
-			rd->compute_list_set_push_constant(list, &pc, sizeof(PushConstant));
-			rd->compute_list_dispatch(list, (widest + 63) / 64, pc.instance_count, 1);
+			uint32_t widest = 0;
+			if (!hierarchy) {
+				// Each instance tests its own run of clusters; the grid is as wide as the longest.
+				for (uint32_t k = it.first; k < it.first + it.count; k++) {
+					widest = MAX(widest, gpu_instances[k].cluster_count);
+				}
+				if (widest == 0) {
+					continue;
+				}
+			}
+			if (bound_surface != it.surface_first) {
+				bound_surface = it.surface_first;
+				RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, s->clusters);
+				RD::Uniform u_instances(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, buffer.instance_buffer);
+				RD::Uniform u_commands(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, buffer.command_buffer);
+				RD::Uniform u_counts(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, buffer.count_buffer);
+				RD::Uniform u_view(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, buffer.view_buffer);
+				RD::Uniform u_stats(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, buffer.stats_buffer);
+				RD::Uniform u_hzb(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>({ hzb_sampler, hzb_texture }));
+				RD::Uniform u_tasks(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, s->tasks);
+				RD::Uniform u_work(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, buffer.work_buffer);
+				RD::Uniform u_args(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_first_pass ? buffer.args_buffer : buffer.dummy_buffer);
+				RD::Uniform u_payload(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, s->payload);
+				RD::Uniform u_index(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, buffer.index_buffer);
+				rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats, u_hzb, u_tasks, u_work, u_args, u_payload, u_index), 0);
+			}
+
+			PushConstant pc;
+			pc.instance_first = it.first;
+			pc.instance_count = it.count;
+			pc.task_first = 0;
+			pc.task_total = s->task_count;
+			pc.debug = p_debug ? 1 : 0;
+			pc.work_offset = it.work_offset;
+			pc.args_index = it.args_index;
+			pc.index_capacity = buffer.index_capacity;
+			pc.pad[0] = pc.pad[1] = pc.pad[2] = 0;
+			if (hierarchy) {
+				// First pass: a thread per task of every instance. Second: a workgroup per task that passed.
+				pc.mode = p_first_pass ? 0 : 1;
+				rd->compute_list_set_push_constant(list, &pc, sizeof(PushConstant));
+				if (p_first_pass) {
+					rd->compute_list_dispatch(list, (s->task_count + 63) / 64, pc.instance_count, 1);
+				} else {
+					rd->compute_list_dispatch_indirect(list, buffer.args_buffer, it.args_index * 4 * sizeof(uint32_t));
+				}
+			} else {
+				pc.mode = 2;
+				rd->compute_list_set_push_constant(list, &pc, sizeof(PushConstant));
+				rd->compute_list_dispatch(list, (widest + 63) / 64, pc.instance_count, 1);
+			}
 		}
-		group_start = group_end;
+		rd->compute_list_end();
+	};
+	if (args_total) {
+		run(true);
 	}
-	rd->compute_list_end();
+	run(false);
 
 	// What was drawn comes back a few frames later, for the rendering info and the statistics.
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
-	rd->buffer_get_data_async(buffer.stats_buffer, callable_mp_static(&VirtualGeometryRD::_stats_readback_done).bind((int64_t)p_stats_key, (int64_t)p_context, (int64_t)frame, (int64_t)items.size()), 0, 4 * sizeof(uint32_t));
+	rd->buffer_get_data_async(buffer.stats_buffer, callable_mp_static(&VirtualGeometryRD::_stats_readback_done).bind((int64_t)p_stats_key, (int64_t)p_context, (int64_t)frame, (int64_t)items.size()), 0, STATS_WORDS * sizeof(uint32_t));
 	frame_counter++;
 	if (print_statistics && frame_counter % 120 == 0) {
 		print_line(vformat("VG cull %d: %d instances in %d views test %d of %d clusters, %d command slots", (int)p_context, (int)items.size(), (int)p_views.size(), (int)tested, (int)possible, (int)total_commands));

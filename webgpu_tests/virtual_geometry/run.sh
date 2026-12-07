@@ -94,4 +94,27 @@ for arm in "fsr2 fsr2=1 spin=1" "probe probe=1"; do
     awk "BEGIN{exit !(${rmse:-1} < 0.06)}" && r=ok || r=bad; check "$name: the picture stays close to the normal path" $r
 done
 unset GODOT_VG_STATS
+
+# The cull walks tasks (groups of up to 64 neighbouring clusters with their own error bounds) instead of testing every
+# cluster of every instance. It must pick exactly the clusters the test of every one picks (same picture, same GPU
+# triangle count, with and without the sun's shadows), and do less work to get there.
+echo "== the task hierarchy against testing every cluster"
+export GODOT_VG_STATS=1
+for arm in "view" "shadow shadows=1"; do
+    set -- $arm
+    name="$1"; shift
+    run -- mode=vg n=12 frames=130 shot="$WORK/${name}_tree.png" detail=300 "$@" >"$WORK/${name}_tree.log" 2>&1 || true
+    GODOT_VG_FLAT=1 run -- mode=vg n=12 frames=130 shot="$WORK/${name}_flat.png" detail=300 "$@" >"$WORK/${name}_flat.log" 2>&1 || true
+    rmse="$(cmp_rmse "$WORK/${name}_tree.png" "$WORK/${name}_flat.png")"
+    prefix="VG"; [[ "$name" == shadow ]] && prefix="VG shadow"
+    t_tris="$(sed -n "s/^$prefix stats: .* clusters drawn, \([0-9]*\) triangles drawn/\1/p" "$WORK/${name}_tree.log" | tail -1)"
+    f_tris="$(sed -n "s/^$prefix stats: .* clusters drawn, \([0-9]*\) triangles drawn/\1/p" "$WORK/${name}_flat.log" | tail -1)"
+    t_work="$(sed -n "s/^$prefix cull work: \([0-9]*\) .*/\1/p" "$WORK/${name}_tree.log" | tail -1)"
+    f_work="$(sed -n "s/^$prefix cull work: \([0-9]*\) .*/\1/p" "$WORK/${name}_flat.log" | tail -1)"
+    echo "$name: RMSE ${rmse}; triangles drawn ${t_tris:-?} (hierarchy) against ${f_tris:-?} (every cluster); tests ${t_work:-?} against ${f_work:-?}"
+    awk "BEGIN{exit !(${rmse:-1} == 0)}" && r=ok || r=bad; check "$name: the hierarchy draws the same picture as testing every cluster" $r
+    awk "BEGIN{exit !(${t_tris:-0} > 0 && ${t_tris:-0} == ${f_tris:--1})}" && r=ok || r=bad; check "$name: the GPU draws the same triangles" $r
+    awk "BEGIN{exit !(${t_work:-0} > 0 && ${t_work:-0} * 2 < ${f_work:-0})}" && r=ok || r=bad; check "$name: the hierarchy tests under half as much" $r
+done
+unset GODOT_VG_STATS
 exit $fail

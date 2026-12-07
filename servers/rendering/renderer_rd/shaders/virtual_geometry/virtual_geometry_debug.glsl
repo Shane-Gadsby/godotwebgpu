@@ -13,8 +13,12 @@ struct Cluster {
 	vec4 parent;
 	float self_error;
 	float parent_error;
-	uint first_index;
-	uint triangle_count_and_level;
+	uint data_offset;
+	uint info; // Triangle count in the low 8 bits, vertex count in the next 8, level in the high 16
+	uint page;
+	uint child_page;
+	uint reserved0;
+	uint reserved1;
 };
 
 layout(location = 0) in vec3 vertex_attrib;
@@ -44,7 +48,7 @@ void main() {
 	vec3 world = vec3(dot(params.xform_x.xyz, vertex_attrib) + params.xform_x.w, dot(params.xform_y.xyz, vertex_attrib) + params.xform_y.w, dot(params.xform_z.xyz, vertex_attrib) + params.xform_z.w);
 	uint id = uint(gl_InstanceIndex);
 	cluster_id_interp = id;
-	level_interp = clusters.data[id].triangle_count_and_level >> 16;
+	level_interp = clusters.data[id].info >> 16;
 	world_interp = world;
 	gl_Position = params.projection * vec4(world, 1.0);
 }

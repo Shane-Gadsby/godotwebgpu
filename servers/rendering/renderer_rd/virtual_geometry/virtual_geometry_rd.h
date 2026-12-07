@@ -61,11 +61,11 @@ public:
 	struct SurfaceGPU {
 		bool valid = false;
 		RID clusters;
-		RID index_buffer;
-		RID index_array;
+		RID tasks; // The groups of clusters the cull tests as a whole first.
+		RID payload; // The clusters' vertex tables and triangles.
+		uint32_t task_count = 0;
 		uint32_t cluster_count = 0;
 		uint32_t leaf_cluster_count = 0;
-		uint32_t index_count = 0;
 		uint32_t level_count = 0;
 		uint32_t source_triangle_count = 0;
 		float radius = 0.0f; // Around the surface's origin, in object space, of every sphere the clusters carry.
@@ -128,6 +128,7 @@ public:
 	};
 
 	static constexpr uint32_t COMMAND_STRIDE = 20; // VkDrawIndexedIndirectCommand.
+	static constexpr uint32_t STATS_WORDS = 8; // The cull's counters (see the shader).
 
 private:
 	struct InstanceGPU {
@@ -182,9 +183,16 @@ private:
 	struct PushConstant {
 		uint32_t instance_first;
 		uint32_t instance_count;
-		uint32_t cluster_count;
+		uint32_t task_first; // The first task this dispatch covers,
+		uint32_t task_total; // and how many tasks the surface has in all.
 		uint32_t debug; // 1: the draw's firstInstance is the cluster's index, for the debug view.
+		uint32_t mode; // 0: test the tasks, 1: test the clusters of the tasks that passed, 2: test every cluster (no tasks).
+		uint32_t work_offset; // Where this dispatch's list of passing tasks starts, and which dispatch-argument entry counts them.
+		uint32_t args_index;
+		uint32_t index_capacity; // The size of the transient index buffer, in indices.
+		uint32_t pad[3];
 	};
+	static_assert(sizeof(PushConstant) == 48, "Must match the shader.");
 
 	struct DebugPushConstant {
 		float projection[16];
@@ -214,13 +222,25 @@ private:
 		uint32_t count_buffer_capacity = 0; // In counts.
 		RID view_buffer;
 		uint32_t view_buffer_capacity = 0; // In views.
+		RID work_buffer; // The tasks that passed the first pass of the cull.
+		uint32_t work_buffer_capacity = 0; // In entries.
+		RID args_buffer; // The indirect dispatch of the second pass, one per first pass.
+		uint32_t args_buffer_capacity = 0; // In dispatches.
 		RID stats_buffer;
+		RID index_buffer; // The 32-bit indices of the clusters drawn this frame, written by the cull, read by the draws.
+		RID index_array;
+		uint32_t index_capacity = 0; // In indices.
+		uint32_t index_wanted = 0; // What the GPU's last report says it needed.
+		RID dummy_buffer; // Stands in for the dispatch arguments in the second pass, which reads them as an indirect dispatch instead.
 	};
 	Buffers buffers[CONTEXT_MAX];
 
 	uint32_t max_clusters_per_instance = 4096;
 	uint32_t max_clusters_per_shadow_view = 2048;
+	uint32_t max_visible_indices = 48000000;
+	void _ensure_index_buffer(Buffers &r_buffers);
 	bool print_statistics = false;
+	bool use_hierarchy = true;
 	uint64_t frame_counter = 0;
 
 	bool enabled = true;

@@ -1,14 +1,15 @@
 extends Node3D
-# Args after "--": mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  probe=1  closeup=1  taa=1  fsr2=1  spin=1 (rocks turn)  debug=motion  animate=1 (nudge the light so a positional shadow map renders every frame)
+# Args after "--": mesh=rock (the file name in user://)  mode=normal|vg|clusters|levels  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  probe=1  closeup=1  taa=1  fsr2=1  spin=1 (rocks turn)  debug=motion  animate=1 (nudge the light so a positional shadow map renders every frame)
 
 var args := {}
-const MESH_PATH := "user://rock.res"
+var MESH_PATH := "user://rock.res"
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.split("=")
 		if kv.size() == 2:
 			args[kv[0]] = kv[1]
+	MESH_PATH = "user://%s.res" % args.get("mesh", "rock")
 	var mode: String = args.get("mode", "vg")
 	var side: int = int(args.get("n", "20"))
 	var detail: int = int(args.get("detail", "400"))

@@ -3731,12 +3731,70 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   from a Vulkan editor does not bake them; they are not in `wgsl_precompile.py`'s list either. A mesh carrying VG data
   loaded on the web draws normally (the data just rides along in the surface; leave the import option off for web-only
   projects).
-- **Later phases (written down, not built).** Cluster BVH so culling is O(visible) (see the limits below). Phase 3:
-  streaming: pages of clusters (a group and its parents together) loaded on demand by a feedback buffer of requested
-  pages, with the coarsest levels resident, so a mesh needs only its screen-visible detail in VRAM; the index data
-  moves to 8-bit meshlet-local triangles plus a vertex table, which also shrinks the blob about 3x. Phase 4: a compute
-  software rasteriser for clusters whose triangles are under about 8 pixels, writing a visibility buffer, because a
-  hardware raster is wasteful on pixel-sized triangles.
+- **Later phases.** Phase 3 (below) is the cluster tasks, the compact format and streaming. Phase 4 (written down, not
+  built): a compute software rasteriser for clusters whose triangles are under about 8 pixels, writing a visibility
+  buffer, because a hardware raster is wasteful on pixel-sized triangles.
+
+**Phase 3 design (board task 108; native Vulkan Forward+ only, the WebGPU driver still reports no
+`SUPPORTS_VIRTUAL_GEOMETRY`).** Three pieces, in this order, each behind a setting or automatic, each with the older way as
+its fallback. Format versions: 1 is phase 2's, 2 adds the tasks, 3 the compact payload, 4 the pages. A blob in an older
+format is rewritten in the current one when the mesh surface reaches the renderer (`VirtualGeometry::upgrade()`, called
+from `MeshStorage`), once, with a warning that says to reimport to store the new format. Nothing is lost: everything the
+newer formats add is built from the clusters and their triangles.
+
+1. **Tasks instead of testing every cluster.** The phase 2 cull has one thread per (instance, cluster) of the levels that
+   could be drawn, and about 60% of the clusters pass that level filter, so its cost is the size of the DAG times the
+   number of instances. Now the clusters of each level are cut into **tasks** of up to 64 neighbouring clusters (median
+   splits along the longest axis, rounded to whole tasks, so a task is spatially tight and nearly full), and the clusters
+   are stored in task order. A task carries a sphere around the spheres of its clusters (bounds, own LOD, parent LOD) and
+   the smallest self error and largest parent error among them. The cull is two passes: pass one is a thread per (instance,
+   task) that tests the task as a whole (frustum, "every cluster is too coarse", "every cluster is replaced by something
+   coarser", the depth pyramid) and writes the passing ones to a list, counting them into an indirect dispatch's x; pass
+   two is a workgroup per listed task with a lane per cluster, which does the phase 2 test and appends the draw. Every task
+   test is a bound on the cluster tests (a task is dropped only when each of its clusters would be), so the drawn set is
+   exactly the same, which the test tier checks with a picture and the GPU's own triangle count. The cost is then a 64th of
+   the clusters plus what is in view. A plain tree walk with one thread per task and a stack was built first and was slower
+   than testing everything (divergent lanes, 0.26 ms against 0.13 ms on the 20 x 20 field), and so was a workgroup per task
+   (the launches of the 521,000 pruned workgroups cost 0.87 ms against 0.34 ms); only the listing pass wins, because pruned
+   tasks cost one lane and no launch. `rendering/virtual_geometry/use_hierarchy` (default on, and the environment variable
+   `GODOT_VG_FLAT=1` for a comparison run) falls back to the phase 2 cull, which stays in the shader (mode 2).
+2. **A compact payload.** Per cluster the blob holds a vertex table (up to 64 global vertex indices, 32 bits each) and its
+   triangles as three 8-bit table positions each, padded to four bytes: about 3 times smaller than 32-bit global indices
+   for every level. Clusters keep indexing the surface's own vertex buffer, so material and lighting still see the
+   ordinary vertex arrays and the scene shader is untouched. The index buffer the draw reads is therefore **built each frame
+   from the clusters that are drawn**: the cull's second pass reserves room for a surviving cluster's indices in a
+   transient index buffer (one atomic on a cursor per drawn cluster) and writes them out as 32-bit global indices, and the
+   cluster's draw command points there. That trades the permanent index data of every level (2 times the source) for 12
+   bytes per drawn triangle, per context (camera, shadow, motion) for one frame: the transient buffer starts at what the
+   viewport's pixel count asks for and grows when the cull reports it did not fit
+   (`rendering/virtual_geometry/max_visible_triangles` caps it), so a first frame that outgrows it can have holes for the
+   few frames the readback takes, which is warned about once.
+3. **Streaming.** The payload (not the cluster records, the tasks or the vertex buffer: records are 80 bytes against about
+   600 bytes of payload per cluster, so a tenth of the data stays resident) is cut into **pages** of at most 32 KB. A page
+   is whole **sibling sets**: the clusters one group consumed (the ones that share a parent LOD sphere and error), so a
+   group's decision to refine always has all its children or none. Pages are ordered coarse first and spatially, and each
+   lists the pages its sets' parents live in. The draw rule changes in one place: a cluster is drawn when its page is
+   resident, its parent group refines, and either it is fine enough or **the page of its own children is not resident**
+   (the coarser cluster stands in for them until they arrive). A fine cluster whose page is missing is a **request**: the
+   cull writes the page's index and the frame into a request buffer, and drawn resident pages stamp a use buffer. Because a
+   page may be loaded only when every page it depends on is resident (or loaded first), the invariant is that a resident
+   page has all its ancestors resident, so there is always a resident cluster to stand in and **there are no holes**,
+   only detail that arrives late. The coarsest pages (and every cluster nothing replaces) are pinned. The CPU reads the
+   request buffer back asynchronously (the frames of lag are covered by the coarser stand-in), orders the requests
+   coarse first, then loads each page with its missing ancestors into a free 32 KB slot of one **pool** buffer shared by
+   every virtual geometry mesh. When no slot is free it evicts the least recently used page that nothing resident depends
+   on. Each page load asks `RenderingStreamingBudget::try_consume_upload()` (task 109's hook), so geometry shares the
+   per-frame byte allowance with textures and meshes, never stalls the main thread (a `buffer_update` of one slot,
+   spread over frames) and shows in `streaming_get_stats()`. A surface's page table (page to slot, or none) is one small
+   storage buffer the cull and the index writer read. The data a mesh keeps in system memory is the whole blob (as any
+   resource); only the VRAM follows what is seen. The budget is
+   `rendering/virtual_geometry/streaming_budget_mb`; with streaming off (`rendering/virtual_geometry/streaming`), every
+   page of a surface is loaded when it is first used, into a pool of its own, and the same shader runs.
+
+   Debug view: `DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES` colours each cluster by its page, and a page whose clusters are standing
+   in for missing children shows as such. The test tier flies the camera at high speed and checks the frame never has a
+   hole (the picture against a fully resident run), that residency stays under the budget, and that no frame of the
+   main thread's own time goes over a few milliseconds.
 
 **Status 2026-12-06 (phase 1, native Vulkan, RTX 4080 SUPER).**
 
