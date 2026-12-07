@@ -44,6 +44,29 @@ bool rt_pixel_traced(ivec2 p_pixel, uint p_frame, uint p_interleave) {
 	return true;
 }
 
+// Bit set in a trace pass's interleave when its dispatch covers only the traced pixels (RaytracingEffects::
+// trace_dispatch_size()): a quarter or half of the threads, each mapped onto the pixel rt_pixel_traced() picks in its
+// 2x2 block or row pair. Without it every pixel gets a thread and the untraced ones return at once, which leaves three
+// lanes in four of every warp idle at an interleave of 4 while the fourth traces.
+#define RT_INTERLEAVE_COMPACT 0x100u
+
+// The pixel a trace pass's thread works on, and whether it traces it this frame (the same pixels either way).
+bool rt_trace_pixel(uvec2 p_thread, uint p_frame, uint p_interleave, out ivec2 r_pixel) {
+	uint interleave = p_interleave & 0xFFu;
+	if ((p_interleave & RT_INTERLEAVE_COMPACT) == 0u || interleave < 2u) {
+		r_pixel = ivec2(p_thread);
+		return rt_pixel_traced(r_pixel, p_frame, interleave);
+	}
+	if (interleave == 2u) {
+		// One pixel of each horizontal pair, alternating by row and frame: the checkerboard of rt_pixel_traced().
+		r_pixel = ivec2(int(p_thread.x * 2u + ((p_thread.y + p_frame) & 1u)), int(p_thread.y));
+	} else {
+		uint k = (p_frame * 3u) & 3u;
+		r_pixel = ivec2(p_thread * 2u + uvec2(k & 1u, k >> 1u));
+	}
+	return true;
+}
+
 vec3 rt_view_position(vec2 p_uv, float p_depth) {
 	vec4 p = rt_scene.inv_projection * vec4(p_uv * 2.0 - 1.0, p_depth, 1.0);
 	return p.xyz / p.w;

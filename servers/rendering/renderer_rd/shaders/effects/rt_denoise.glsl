@@ -164,14 +164,15 @@ layout(push_constant, std430) uniform Params {
 	float normal_power;
 	float signal_sigma; // Signal difference that halves a tap's weight; 0 turns the signal term off.
 	float young_history; // Frames of history under which the filter widens.
-	float pad0;
+	int guide_scale; // 1: the signal is at the render's size; 2: at half of it (DenoiseSettings::half_res_filter), each texel standing for the top left pixel of its 2x2 block.
 	ivec2 rect_offset;
 }
 params;
 
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + params.rect_offset;
-	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
+	ivec2 size = (ivec2(rt_scene.size.xy) + params.guide_scale - 1) / params.guide_scale;
+	if (any(greaterThanEqual(pixel, size))) {
 		return;
 	}
 
@@ -185,7 +186,7 @@ void main() {
 		return;
 	}
 
-	vec3 center_normal = normalize(texelFetch(normal_roughness_buffer, pixel, 0).xyz * 2.0 - 1.0);
+	vec3 center_normal = normalize(texelFetch(normal_roughness_buffer, pixel * params.guide_scale, 0).xyz * 2.0 - 1.0);
 
 	// Where the history is short the signal is noisy, so the kernel takes in more.
 	int step_size = params.step_size;
@@ -202,7 +203,7 @@ void main() {
 	for (int y = -2; y <= 2; y++) {
 		for (int x = -2; x <= 2; x++) {
 			ivec2 p = pixel + ivec2(x, y) * step_size;
-			if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, ivec2(rt_scene.size.xy)))) {
+			if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size))) {
 				continue;
 			}
 
@@ -217,7 +218,7 @@ void main() {
 			float depth_diff = abs(tap_depth - center_depth) / max(center_depth, 0.001);
 			w *= exp2(-depth_diff / params.depth_sigma);
 
-			vec3 tap_normal = normalize(texelFetch(normal_roughness_buffer, p, 0).xyz * 2.0 - 1.0);
+			vec3 tap_normal = normalize(texelFetch(normal_roughness_buffer, p * params.guide_scale, 0).xyz * 2.0 - 1.0);
 			w *= pow(max(dot(center_normal, tap_normal), 0.0), params.normal_power);
 
 			if (params.signal_sigma > 0.0) {
@@ -237,6 +238,130 @@ void main() {
 }
 
 #endif // MODE_ATROUS
+
+#if defined(MODE_DOWNSAMPLE) || defined(MODE_UPSAMPLE)
+
+// The spatial filter at half resolution (DenoiseSettings::half_res_filter), for a signal as smooth as diffuse bounce
+// light: the temporal pass's output goes down to half size (MODE_DOWNSAMPLE), the a trous filter runs there on a quarter
+// of the pixels, and MODE_UPSAMPLE brings it back up guided by each pixel's own depth and normal. A half size texel
+// stands for the top left pixel of its 2x2 block: its depth and normal are that pixel's, and the other three only add to
+// it where they lie on the same surface.
+
+layout(push_constant, std430) uniform Params {
+	float depth_sigma; // Relative depth difference that halves a texel's weight.
+	float normal_power;
+	uint nearest; // MODE_UPSAMPLE: 1 takes the half size texel the pixel falls in, blind to edges (the tests' control).
+	float pad0;
+}
+params;
+
+vec3 rt_guide_normal(ivec2 p_pixel) {
+	return normalize(texelFetch(normal_roughness_buffer, p_pixel, 0).xyz * 2.0 - 1.0);
+}
+
+float rt_guide_weight(float p_depth, vec3 p_normal, float p_tap_depth, vec3 p_tap_normal) {
+	float depth_diff = abs(p_tap_depth - p_depth) / max(p_depth, 0.001);
+	return exp2(-depth_diff / params.depth_sigma) * pow(max(dot(p_normal, p_tap_normal), 0.0), params.normal_power);
+}
+
+#endif
+
+#ifdef MODE_DOWNSAMPLE
+
+layout(set = 1, binding = 0) uniform sampler2D input_signal; // The temporal pass's output, full size.
+layout(set = 1, binding = 1) uniform sampler2D input_depth; // Its linear depth and history length.
+layout(rgba16f, set = 1, binding = 2) uniform restrict writeonly image2D output_signal; // Half size, in the top left.
+layout(rg32f, set = 1, binding = 3) uniform restrict writeonly image2D output_depth;
+
+void main() {
+	ivec2 half_pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 full_size = ivec2(rt_scene.size.xy);
+	if (any(greaterThanEqual(half_pixel, (full_size + 1) / 2))) {
+		return;
+	}
+	ivec2 anchor = half_pixel * 2;
+	vec2 anchor_depth_count = texelFetch(input_depth, anchor, 0).xy;
+	vec4 anchor_signal = texelFetch(input_signal, anchor, 0);
+	if (anchor_depth_count.x <= 0.0 || texelFetch(depth_buffer, anchor, 0).x <= 0.0) {
+		imageStore(output_signal, half_pixel, anchor_signal);
+		imageStore(output_depth, half_pixel, vec4(0.0, 1.0, 0.0, 0.0));
+		return;
+	}
+	vec3 anchor_normal = rt_guide_normal(anchor);
+	vec4 sum = anchor_signal;
+	float weight_sum = 1.0;
+	for (int i = 1; i < 4; i++) {
+		ivec2 p = anchor + ivec2(i & 1, i >> 1);
+		if (any(greaterThanEqual(p, full_size))) {
+			continue;
+		}
+		float d = texelFetch(input_depth, p, 0).x;
+		if (d <= 0.0) {
+			continue;
+		}
+		float w = rt_guide_weight(anchor_depth_count.x, anchor_normal, d, rt_guide_normal(p));
+		sum += texelFetch(input_signal, p, 0) * w;
+		weight_sum += w;
+	}
+	imageStore(output_signal, half_pixel, sum / weight_sum);
+	imageStore(output_depth, half_pixel, vec4(anchor_depth_count, 0.0, 0.0));
+}
+
+#endif // MODE_DOWNSAMPLE
+
+#ifdef MODE_UPSAMPLE
+
+layout(set = 1, binding = 0) uniform sampler2D half_signal; // The filtered half size signal, in the top left.
+layout(set = 1, binding = 1) uniform sampler2D half_depth;
+layout(rgba16f, set = 1, binding = 2) uniform restrict writeonly image2D output_signal; // Full size: the scene shader's texture.
+layout(set = 1, binding = 3) uniform sampler2D full_signal; // The temporal pass's output: where no half size texel matches.
+layout(set = 1, binding = 4) uniform sampler2D full_depth;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 full_size = ivec2(rt_scene.size.xy);
+	if (any(greaterThanEqual(pixel, full_size))) {
+		return;
+	}
+	ivec2 half_size = (full_size + 1) / 2;
+	ivec2 base = pixel / 2;
+	float depth = texelFetch(full_depth, pixel, 0).x;
+	if (depth <= 0.0 || texelFetch(depth_buffer, pixel, 0).x <= 0.0) {
+		imageStore(output_signal, pixel, texelFetch(full_signal, pixel, 0));
+		return;
+	}
+	if (params.nearest != 0u) {
+		imageStore(output_signal, pixel, texelFetch(half_signal, base, 0));
+		return;
+	}
+	vec3 normal = rt_guide_normal(pixel);
+	vec4 sum = vec4(0.0);
+	float weight_sum = 0.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			ivec2 q = base + ivec2(x, y);
+			if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, half_size))) {
+				continue;
+			}
+			// A tent over the full size pixels between this pixel and the texel's anchor: 1 on it, 0 at 2.5 pixels.
+			vec2 offset = abs(vec2(q * 2 - pixel));
+			float w = max(0.0, 1.0 - offset.x / 2.5) * max(0.0, 1.0 - offset.y / 2.5);
+			float tap_depth = texelFetch(half_depth, q, 0).x;
+			if (w <= 0.0 || tap_depth <= 0.0) {
+				continue;
+			}
+			w *= rt_guide_weight(depth, normal, tap_depth, rt_guide_normal(min(q * 2, full_size - 1)));
+			sum += texelFetch(half_signal, q, 0) * w;
+			weight_sum += w;
+		}
+	}
+	// No texel on this surface nearby (a pole thinner than two pixels): the pixel keeps its own accumulated signal.
+	vec4 own = texelFetch(full_signal, pixel, 0);
+	vec4 result = weight_sum > 0.0 ? sum / weight_sum : own;
+	imageStore(output_signal, pixel, mix(own, result, clamp(weight_sum / 0.2, 0.0, 1.0)));
+}
+
+#endif // MODE_UPSAMPLE
 
 #if defined(MODE_COPY) || defined(MODE_COPY_R8) || defined(MODE_MIX_RAW)
 

@@ -20,6 +20,13 @@
 #   gishadow   GI on the shaded side of a wall, lit by floor behind the camera that a roof partly shades: the shadow rays
 #              of off screen hits matter (none differs from full by over 10 times full's noise floor, a second full run),
 #              and one shared ray per pixel stays within a fifth of that difference.
+#   gi         GI's spatial filter at half size (High, the default from Low to High) against the full size one: still, along
+#              a camera path and near edges, and in how it changes from frame to frame (flicker), within 1.5 times the
+#              noise between two full size runs; an edge-blind upsample (the control) must be twice as far off near edges.
+#              Low's trace dispatched only over the pixels it traces against the full dispatch (GODOT_RT_SKIP=compact),
+#              within the same noise. Then the cost, from the renderer's pass timestamps (median of four interleaved
+#              rounds): the half size filter's GI pass under 85% of the full size one's at High, and Low's compact trace
+#              cheaper than its full dispatch. Frames and gi_metrics.py's numbers in the out dir.
 # Exit 0 all passed, 1 a check failed, 2 no ray tracing on this machine.
 B=${1:?usage: run.sh <godot binary> [out dir]}
 OUT=${2:-$(mktemp -d)}
@@ -42,6 +49,8 @@ run() { # log name, then the arguments after --
 }
 
 metric() { grep -E "^METRIC $1 $2 " "$OUT/$1.log" | awk '{print $4}'; }
+# gimetric <metrics file> <arm> <still|motion|flicker|edge>
+gimetric() { grep -E "^GIMETRIC arm=$2 " "$1" | tr ' ' '\n' | grep "^$3=" | cut -d= -f2; }
 
 run particles --case particles --mode shots --count 10000
 on=$(metric particles on)
@@ -96,6 +105,64 @@ if [ -n "$none" ] && awk -v f="$full2" -v s="$shared" -v n="$none" 'BEGIN { exit
 	echo "PASS off screen hits' shadow rays shape GI, and a shared ray matches them"
 else
 	echo "FAIL gishadow: none $none not over 10x full2 $full2 (and 0.01), or shared $shared not under a fifth of it"
+	fail=1
+fi
+
+run gi --case gi --mode shots --gi-arms "nogi@off|full@high@half=0|full2@high@half=0|half@high|nearest@high@half=2|low@low|low2@low|lowfull@low@@compact"
+read -r W H < <(grep ^GI_SIZE "$OUT/gi.log" | awk '{print $2, $3}')
+python3 "$HERE/gi_metrics.py" "$OUT/gi_frames" "$W" "$H" full full2 half nearest --nogi nogi --keep > "$OUT/gi_metrics_high.txt"
+python3 "$HERE/gi_metrics.py" "$OUT/gi_frames" "$W" "$H" low low2 lowfull > "$OUT/gi_metrics_low.txt"
+cat "$OUT/gi_metrics_high.txt" "$OUT/gi_metrics_low.txt"
+gi_ok=1
+for m in still motion flicker edge; do
+	floor=$(gimetric "$OUT/gi_metrics_high.txt" full2 $m)
+	half=$(gimetric "$OUT/gi_metrics_high.txt" half $m)
+	if ! awk -v h="$half" -v f="$floor" 'BEGIN { exit !(h != "" && h <= 1.5 * f) }'; then
+		echo "FAIL gi: half size filter's $m error $half over 1.5 times the full size noise $floor"
+		gi_ok=0
+	fi
+done
+for m in still motion flicker; do
+	floor=$(gimetric "$OUT/gi_metrics_low.txt" low2 $m)
+	compact=$(gimetric "$OUT/gi_metrics_low.txt" lowfull $m)
+	if ! awk -v h="$compact" -v f="$floor" 'BEGIN { exit !(h != "" && h <= 1.5 * f) }'; then
+		echo "FAIL gi: Low's compact and full dispatch differ in $m by $compact, over 1.5 times the noise $floor"
+		gi_ok=0
+	fi
+done
+near=$(gimetric "$OUT/gi_metrics_high.txt" nearest edge)
+half=$(gimetric "$OUT/gi_metrics_high.txt" half edge)
+if ! awk -v n="$near" -v h="$half" 'BEGIN { exit !(n != "" && n > 2 * h) }'; then
+	echo "FAIL gi: the edge-blind control's edge error $near not over twice the bilateral upsample's $half (the metric would miss a bad upsample)"
+	gi_ok=0
+fi
+GPU_PROFILE_SAVED=$GPU_PROFILE
+GPU_PROFILE=--gpu-profile
+run gi_cost --case gi --mode bench --rounds 4 --block 40 --gi-arms "full@high@half=0|half@high|lowfull@low@@compact|low@low"
+GPU_PROFILE=$GPU_PROFILE_SAVED
+grep ^BENCH "$OUT/gi_cost.log"
+# Median over the rounds of one arm's ray traced pass time over another's from the same round.
+ratio() {
+	grep ^BENCH "$OUT/gi_cost.log" | tr ' ' '\n' | grep -E "^(round|arm|rt_pass_ms)=" | paste -d' ' - - - | awk -v a="$1" -v b="$2" '
+		{ split($1, r, "="); split($2, m, "="); split($3, t, "="); ms[r[2], m[2]] = t[2]; rounds[r[2]] = 1 }
+		END { n = 0; for (k in rounds) if (ms[k, b] > 0) v[++n] = ms[k, a] / ms[k, b]
+			for (i = 2; i <= n; i++) { x = v[i]; j = i - 1; while (j > 0 && v[j] > x) { v[j + 1] = v[j]; j-- } v[j + 1] = x }
+			print (n % 2) ? v[(n + 1) / 2] : (v[n / 2] + v[n / 2 + 1]) / 2 }'
+}
+half_ratio=$(ratio half full)
+low_ratio=$(ratio low lowfull)
+echo "gi cost: High's GI pass with the half size filter / full size $half_ratio; Low's compact trace / full dispatch $low_ratio"
+if ! awk -v r="$half_ratio" 'BEGIN { exit !(r != "" && r < 0.85) }'; then
+	echo "FAIL gi: the half size filter's GI pass is $half_ratio of the full size one's, not under 0.85"
+	gi_ok=0
+fi
+if ! awk -v r="$low_ratio" 'BEGIN { exit !(r != "" && r < 1.0) }'; then
+	echo "FAIL gi: Low's compact trace is $low_ratio of the full dispatch, not cheaper"
+	gi_ok=0
+fi
+if [ $gi_ok = 1 ]; then
+	echo "PASS GI's half size filter matches the full size one within its noise, for $half_ratio of the cost"
+else
 	fail=1
 fi
 
