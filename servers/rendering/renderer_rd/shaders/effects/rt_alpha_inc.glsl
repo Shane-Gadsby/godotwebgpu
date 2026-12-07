@@ -5,6 +5,13 @@
 // a table with one entry for each (mesh surface, material), the mesh data the entries point into (indices and attributes,
 // copied as they are), and one layer of a mask texture array for each distinct albedo texture (its alpha channel, resampled).
 // The instance's custom index is its entry in the table.
+//
+// The set it sits in is 1 unless the including shader defines RT_ALPHA_SET first (the reflection and global
+// illumination passes, whose set 1 is the hit table, put it in 2).
+
+#ifndef RT_ALPHA_SET
+#define RT_ALPHA_SET 1
+#endif
 
 struct RTAlphaEntry {
 	uint index_offset; // Where the surface's indices start in the pool, in uints.
@@ -23,17 +30,17 @@ struct RTAlphaEntry {
 	float pad2;
 };
 
-layout(set = 1, binding = 0, std430) restrict readonly buffer RTAlphaEntries {
+layout(set = RT_ALPHA_SET, binding = 0, std430) restrict readonly buffer RTAlphaEntries {
 	RTAlphaEntry data[];
 }
 rt_alpha_entries;
 
-layout(set = 1, binding = 1, std430) restrict readonly buffer RTAlphaPool {
+layout(set = RT_ALPHA_SET, binding = 1, std430) restrict readonly buffer RTAlphaPool {
 	uint data[];
 }
 rt_alpha_pool;
 
-layout(set = 1, binding = 2) uniform sampler2DArray rt_alpha_masks;
+layout(set = RT_ALPHA_SET, binding = 2) uniform sampler2DArray rt_alpha_masks;
 
 uint rt_alpha_index(RTAlphaEntry p_entry, uint p_primitive, uint p_corner) {
 	uint i = p_primitive * 3u + p_corner;

@@ -62,13 +62,17 @@ bool RenderForwardClustered::raytracing_wants_scene(RID p_viewport) {
 	return false;
 }
 
-void RenderForwardClustered::raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) {
+void RenderForwardClustered::raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count, const RID *p_lights, uint32_t p_light_count) {
 	rt.pending = true;
 	rt.pending_scenario = p_scenario;
 	rt.pending_viewport = p_viewport;
 	rt.pending_instances.resize(p_count);
 	if (p_count > 0) {
 		memcpy(rt.pending_instances.ptr(), p_instances, sizeof(RaytracingInstance) * p_count);
+	}
+	rt.pending_lights.clear();
+	for (uint32_t i = 0; i < p_light_count; i++) {
+		rt.pending_lights.push_back(p_lights[i]);
 	}
 }
 
@@ -490,6 +494,15 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 	for (const RaytracingInstance &instance : rt.pending_instances) {
 		_raytracing_collect_surfaces(instance, rt.surfaces);
 	}
+	// Reflection and GI rays test alpha only when something they can hit has an alpha test, so a scene without one keeps
+	// the opaque-only traversal (the difference was within noise, 0.02 to 0.03 ms of 2 at a quarter of 1080p).
+	rt.visible_alpha = false;
+	for (const RendererRD::RaytracingScene::Surface &surf : rt.surfaces) {
+		if (surf.mask & RendererRD::RaytracingScene::MASK_ALPHA) {
+			rt.visible_alpha = true;
+			break;
+		}
+	}
 
 	const uint64_t frame = Engine::get_singleton()->get_frames_drawn();
 	// What MultiMesh instances may cost: the highest quality any feature asks for sets the budget.
@@ -552,6 +565,7 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 	RendererRD::RaytracingEffects::FrameParams params;
 	params.tlas = rt.tlas;
 	params.alpha = rt.scene->get_alpha();
+	params.visible_alpha = rt.visible_alpha;
 	params.projection = p_render_data->scene_data->view_projection[0];
 	params.prev_projection = p_render_data->scene_data->prev_view_projection[0];
 	params.jitter = p_render_data->scene_data->taa_jitter;
@@ -760,6 +774,35 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 	RD::get_singleton()->draw_command_end_label();
 }
 
+// A measuring and debugging aid, read every frame so a test can switch arms from one frame to the next: overrides of a
+// feature's quality table from the environment variable p_env (GODOT_RT_TUNE_AO, GODOT_RT_TUNE_GI,
+// GODOT_RT_TUNE_REFLECTIONS), comma separated key=value pairs: samples, interleave (1, 2 or 4), history (frames), atrous
+// (iterations), half (the spatial filter at half size: 0 off, 1 on, 2 with the edge-blind upsample that is the tests'
+// control: DenoiseSettings::HalfResFilter) and upsigma (DenoiseSettings::upsample_signal_sigma, 0 off).
+static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r_interleave, RendererRD::RaytracingEffects::DenoiseSettings &r_denoise) {
+	const String tune = OS::get_singleton()->get_environment(p_env);
+	if (tune.is_empty()) {
+		return;
+	}
+	for (const String &pair : tune.split(",", false)) {
+		const String key = pair.get_slicec('=', 0);
+		const String value = pair.get_slicec('=', 1);
+		if (key == "samples") {
+			r_samples = MAX(value.to_int(), 1);
+		} else if (key == "interleave") {
+			r_interleave = CLAMP(value.to_int(), 1, 4);
+		} else if (key == "history") {
+			r_denoise.max_history = MAX(value.to_float(), 1.0f);
+		} else if (key == "atrous") {
+			r_denoise.atrous_iterations = CLAMP(value.to_int(), 0, 6);
+		} else if (key == "half") {
+			r_denoise.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HalfResFilter(CLAMP(value.to_int(), 0, 2));
+		} else if (key == "upsigma") {
+			r_denoise.upsample_signal_sigma = MAX(value.to_float(), 0.0f);
+		}
+	}
+}
+
 void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	ERR_FAIL_NULL(ss_effects);
@@ -801,6 +844,16 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 		} break;
 	}
 	denoise_settings.signal_sigma = 0.1;
+	// As for global illumination, the filter was most of the cost (0.48 of 0.51 ms at Low, 1080p), and at half size it costs
+	// half. Contact shadows lie within one surface, where depth and normals see no edge, so the upsample also follows the
+	// pixel's own accumulated value. webgpu_tests/raytracing's ao check: near creases and contact shadows, Low to High stay
+	// within 1.5 times the noise between two full size runs, and add under 3% to what the full size filter already differs
+	// from a converged picture there. Ultra, at over three times that noise, keeps the full size filter.
+	if (quality <= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH) {
+		denoise_settings.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HALF_RES_BILATERAL;
+		denoise_settings.upsample_signal_sigma = 0.1;
+	}
+	_raytracing_tune("GODOT_RT_TUNE_AO", settings.samples, settings.interleave, denoise_settings);
 
 	// The texture the scene shader reads ambient occlusion from, as the screen space passes create it.
 	if (!rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
@@ -815,6 +868,7 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 
 	RID depth = rb->get_depth_texture(0);
 	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
+	RENDER_TIMESTAMP("Ray Traced AO Denoise");
 	if (rt.ray_reconstruction) {
 		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
 	} else {
@@ -825,11 +879,14 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 }
 
 // What off screen hits are lit with (rt_hit_inc.glsl): the ambient light as the scene shader works it out
-// (RenderSceneDataRD::update_ubo()), and the directional lights as LightStorage::update_light_buffers() gives them to it,
-// without flicker. The light buffers themselves are only filled after the ray traced passes, so this is worked out here.
-void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data) {
+// (RenderSceneDataRD::update_ubo()), and the directional, omni and spot lights as LightStorage::update_light_buffers() gives
+// them to it, without flicker. The light buffers themselves are only filled after the ray traced passes, so this is worked out
+// here. Omni and spot lights come from the whole scenario (the scene cull's list only has the ones the camera sees), the
+// nearest and brightest HitShading::MAX_POSITIONAL of them. p_shadows: which shadow rays a hit casts (HitShading::SHADOWS_*).
+void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows) {
 	RendererRD::RaytracingEffects::HitShading hit;
 	hit.enabled = true;
+	hit.shadows = p_shadows;
 	hit.table = rt.scene->get_hit_table(rt.pending_scenario);
 	hit.textures = rt.scene->get_texture_averages();
 	hit.sky_array = is_using_radiance_octmap_array();
@@ -892,7 +949,109 @@ void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data
 			light.shadow_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
 		}
 	}
+
+	struct PositionalCandidate {
+		RID light_instance;
+		RID base;
+		float score = 0.0;
+		float fade = 1.0;
+	};
+	LocalVector<PositionalCandidate> candidates;
+	const Vector3 camera_position = p_render_data->scene_data->cam_transform.origin;
+	for (const RID &light_instance : rt.pending_lights) {
+		if (!light_storage->owns_light_instance(light_instance)) {
+			continue;
+		}
+		const RID base = light_storage->light_instance_get_base_light(light_instance);
+		const RSE::LightType type = light_storage->light_get_type(base);
+		if (type != RSE::LIGHT_OMNI && type != RSE::LIGHT_SPOT) {
+			continue;
+		}
+		const float energy = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY);
+		const float range = light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
+		if (energy <= 0.0f || range <= 0.0f) {
+			continue;
+		}
+		const float distance = light_storage->light_instance_get_base_transform(light_instance).origin.distance_to(camera_position);
+		PositionalCandidate candidate;
+		if (light_storage->light_is_distance_fade_enabled(base)) {
+			// As LightStorage fades it for the camera.
+			const float begin = light_storage->light_get_distance_fade_begin(base);
+			const float length = MAX(light_storage->light_get_distance_fade_length(base), 0.001f);
+			if (distance > begin) {
+				candidate.fade = Math::smoothstep(0.0f, 1.0f, 1.0f - (distance - begin) / length);
+			}
+			if (candidate.fade <= 0.0f) {
+				continue;
+			}
+		}
+		candidate.light_instance = light_instance;
+		candidate.base = base;
+		candidate.score = energy * candidate.fade * range * range / (distance * distance + 1.0f);
+		candidates.push_back(candidate);
+	}
+	candidates.sort_custom<PositionalCandidateSort>();
+	// GODOT_RT_SKIP=positional lights off screen hits without omni and spot lights, as before: the control for the tests,
+	// read every frame like offscreen.
+	if (OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("positional")) {
+		candidates.clear();
+	}
+	for (uint32_t i = 0; i < candidates.size() && hit.positional_count < RendererRD::RaytracingEffects::HitShading::MAX_POSITIONAL; i++) {
+		const PositionalCandidate &candidate = candidates[i];
+		const RID base = candidate.base;
+		const RSE::LightType type = light_storage->light_get_type(base);
+		const Transform3D transform = light_storage->light_instance_get_base_transform(candidate.light_instance);
+		RendererRD::RaytracingEffects::HitShading::Positional &light = hit.positional[hit.positional_count++];
+		light.position = transform.origin;
+		light.inv_range = 1.0f / MAX(0.001f, light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE));
+		light.attenuation = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ATTENUATION);
+		float energy = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY) * candidate.fade * (light_storage->light_is_negative(base) ? -1.0f : 1.0f);
+		if (is_using_physical_light_units()) {
+			// Luminous power to luminous intensity, as LightStorage does it.
+			energy *= light_storage->light_get_param(base, RSE::LIGHT_PARAM_INTENSITY) / (type == RSE::LIGHT_OMNI ? Math::PI * 4.0f : Math::PI);
+		} else {
+			energy *= Math::PI;
+		}
+		energy *= exposure;
+		light.color = light_storage->light_get_color(base).srgb_to_linear() * energy;
+		if (type == RSE::LIGHT_SPOT) {
+			light.spot_direction = transform.basis.xform(Vector3(0, 0, -1)).normalized();
+			light.spot_cos_angle = Math::cos(Math::deg_to_rad(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SPOT_ANGLE)));
+			light.spot_exponent = 1.0f / MAX(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SPOT_ATTENUATION), 0.0001f);
+		}
+		if (light_storage->light_has_shadow(base)) {
+			light.shadow_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
+		}
+	}
 	rt.effects->set_hit_shading(hit);
+}
+
+// Which shadow rays an off screen hit casts (HitShading::SHADOWS_*) at p_quality. The directional lights' rays stay at every
+// quality: measured in webgpu_tests/raytracing's gishadow case they cost 0.06 to 0.09 ms at High and nothing measurable at
+// Medium, and without them light leaks under a roof (40 times the noise floor's error). Sharing one ray per pixel was as
+// good but no cheaper. Debugging aid and the cost and quality arms of that test: GODOT_RT_HIT_SHADOWS=full, shared or none
+// sets the directional lights' rays (read every frame, so a test can switch it between frames), positional=0 or 1 after a
+// comma the omni and spot lights' rays.
+static uint32_t _raytracing_hit_shadows(RSE::ViewportRaytracingQuality p_quality) {
+	using HitShading = RendererRD::RaytracingEffects::HitShading;
+	uint32_t shadows = HitShading::SHADOWS_DIRECTIONAL;
+	if (p_quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH) {
+		shadows |= HitShading::SHADOWS_POSITIONAL;
+	}
+	const String debug = OS::get_singleton()->get_environment("GODOT_RT_HIT_SHADOWS");
+	if (!debug.is_empty()) {
+		const Vector<String> parts = debug.split(",");
+		shadows &= ~uint32_t(HitShading::SHADOWS_DIRECTIONAL | HitShading::SHADOWS_SHARED);
+		if (parts[0] == "full") {
+			shadows |= HitShading::SHADOWS_DIRECTIONAL;
+		} else if (parts[0] == "shared") {
+			shadows |= HitShading::SHADOWS_DIRECTIONAL | HitShading::SHADOWS_SHARED;
+		}
+		if (parts.size() > 1) {
+			shadows = parts[1] == "positional=1" ? (shadows | HitShading::SHADOWS_POSITIONAL) : (shadows & ~uint32_t(HitShading::SHADOWS_POSITIONAL));
+		}
+	}
+	return shadows;
 }
 
 void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness) {
@@ -934,6 +1093,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	denoise_settings.normal_power = 64.0;
 	denoise_settings.young_history = 2.0;
 	denoise_settings.firefly = 2.0;
+	_raytracing_tune("GODOT_RT_TUNE_REFLECTIONS", settings.samples, settings.interleave, denoise_settings);
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_reflections(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_reflections())) {
@@ -955,8 +1115,9 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	}
 
 	RID depth = rb->get_depth_texture(0);
-	_raytracing_hit_shading(p_render_data);
+	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality));
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
+	RENDER_TIMESTAMP("Ray Traced Reflections Denoise");
 	const RID final_texture = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections());
 	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, final_texture, false);
 	if (rt.ray_reconstruction) {
@@ -1010,9 +1171,17 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 		} break;
 	}
 	settings.closest_hit = quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH;
+	// The spatial filter cost more than the rays at every quality (0.85 ms of 1.55 at High, 1080p), and bounce light is
+	// smooth enough to filter at half size: webgpu_tests/raytracing's gi check puts the difference at Low to High within
+	// the noise between two runs of the full size filter, still and in motion, edges included, for a third of the cost.
+	// Ultra keeps the full size filter: there the difference, small as it is, is above that noise.
+	if (quality <= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH) {
+		denoise_settings.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HALF_RES_BILATERAL;
+	}
 	denoise_settings.signal_sigma = 0.5;
 	denoise_settings.normal_power = 16.0;
 	denoise_settings.firefly = 2.0;
+	_raytracing_tune("GODOT_RT_TUNE_GI", settings.samples, settings.interleave, denoise_settings);
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
@@ -1026,8 +1195,9 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	}
 
 	RID depth = rb->get_depth_texture(0);
-	_raytracing_hit_shading(p_render_data);
+	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality));
 	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
+	RENDER_TIMESTAMP("Ray Traced GI Denoise");
 	if (rt.ray_reconstruction) {
 		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false, Rect2i(), denoise_settings.firefly);
 	} else {

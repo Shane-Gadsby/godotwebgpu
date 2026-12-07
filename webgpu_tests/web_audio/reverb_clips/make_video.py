@@ -31,13 +31,33 @@ def main():
         # off, a pause, on, as one 16 bit stereo file.
         subprocess.run(
             [
-                "ffmpeg", "-y", "-loglevel", "error", "-i", off, "-f", "lavfi", "-t", str(GAP), "-i", "anullsrc=r=44100:cl=stereo",
-                "-i", on, "-filter_complex", "[0:a]aresample=44100[a];[1:a]aformat=sample_rates=44100:channel_layouts=stereo[g];[2:a]aresample=44100[c];[a][g][c]concat=n=3:v=0:a=1[o]",
-                "-map", "[o]", "-c:a", "pcm_s16le", joined,
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                off,
+                "-f",
+                "lavfi",
+                "-t",
+                str(GAP),
+                "-i",
+                "anullsrc=r=44100:cl=stereo",
+                "-i",
+                on,
+                "-filter_complex",
+                "[0:a]aresample=44100[a];[1:a]aformat=sample_rates=44100:channel_layouts=stereo[g];[2:a]aresample=44100[c];[a][g][c]concat=n=3:v=0:a=1[o]",
+                "-map",
+                "[o]",
+                "-c:a",
+                "pcm_s16le",
+                joined,
             ],
             check=True,
         )
-        caption_off = f"drawtext=fontfile={FONT}:text='REVERB OFF':fontsize=44:fontcolor=white:x=40:y=70:enable='lt(t,{a})'"
+        caption_off = (
+            f"drawtext=fontfile={FONT}:text='REVERB OFF':fontsize=44:fontcolor=white:x=40:y=70:enable='lt(t,{a})'"
+        )
         caption_on = f"drawtext=fontfile={FONT}:text='REVERB ON':fontsize=44:fontcolor=0x7fd4ff:x=40:y=70:enable='gte(t,{a + GAP})'"
         head = f"drawtext=fontfile={FONT}:text='{title}':fontsize=28:fontcolor=0xcccccc:x=40:y=24"
         graph = (
@@ -45,8 +65,33 @@ def main():
             f"color=c=0x181a20:s=960x120:d={total}[top];[top][s]vstack,{head},{caption_off},{caption_on}[v]"
         )
         subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", joined, "-filter_complex", graph, "-map", "[v]", "-map", "0:a",
-             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "128k", "-t", str(total), out],
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                joined,
+                "-filter_complex",
+                graph,
+                "-map",
+                "[v]",
+                "-map",
+                "0:a",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-r",
+                "30",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-t",
+                str(total),
+                out,
+            ],
             check=True,
         )
 

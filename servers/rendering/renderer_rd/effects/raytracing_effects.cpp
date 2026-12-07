@@ -150,6 +150,9 @@ RaytracingEffects::RaytracingEffects() {
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_COPY\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_COPY_R8\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MIX_RAW\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DOWNSAMPLE\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_UPSAMPLE\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_UPSAMPLE_R8\n", false));
 		PipelineCompileLog::Scope log_scope("rt_denoise_shader");
 		denoise_shader.initialize(modes);
 		denoise_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
@@ -267,6 +270,8 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 	ubo.misc[0] = hit_shading.emission_scale;
 	ubo.counts[0] = MIN(hit_shading.light_count, HitShading::MAX_LIGHTS);
 	ubo.counts[1] = hit_shading.enabled ? 1 : 0;
+	ubo.counts[2] = MIN(hit_shading.positional_count, HitShading::MAX_POSITIONAL);
+	ubo.counts[3] = hit_shading.shadows;
 	for (uint32_t i = 0; i < ubo.counts[0]; i++) {
 		const HitShading::Light &light = hit_shading.lights[i];
 		ubo.lights[i][0] = light.direction.x;
@@ -276,6 +281,24 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 		ubo.lights[i][4] = light.color.r;
 		ubo.lights[i][5] = light.color.g;
 		ubo.lights[i][6] = light.color.b;
+	}
+	for (uint32_t i = 0; i < ubo.counts[2]; i++) {
+		const HitShading::Positional &light = hit_shading.positional[i];
+		float *out = ubo.positional[i];
+		out[0] = light.position.x;
+		out[1] = light.position.y;
+		out[2] = light.position.z;
+		out[3] = light.inv_range;
+		out[4] = light.color.r;
+		out[5] = light.color.g;
+		out[6] = light.color.b;
+		out[7] = light.attenuation;
+		out[8] = light.spot_direction.x;
+		out[9] = light.spot_direction.y;
+		out[10] = light.spot_direction.z;
+		out[11] = light.spot_cos_angle;
+		out[12] = light.spot_exponent;
+		out[13] = float(light.shadow_mask);
 	}
 	RD::get_singleton()->buffer_update(hit_lighting_ubo, 0, sizeof(HitLightingUBO), &ubo);
 }
@@ -395,6 +418,21 @@ void RaytracingEffects::trace_shadow(Ref<RenderSceneBuffersRD> p_render_buffers,
 	RD::get_singleton()->compute_list_end();
 }
 
+Size2i RaytracingEffects::trace_dispatch_size(const Size2i &p_size, uint32_t p_interleave) {
+	if (p_interleave < 2 || (trace_interleave(p_interleave) & TRACE_INTERLEAVE_COMPACT) == 0) {
+		return p_size;
+	}
+	// Half the columns at an interleave of 2 (one pixel of each pair, alternating by row), half of both at 4 (one of each 2x2).
+	return Size2i((p_size.x + 1) / 2, p_interleave >= 4 ? (p_size.y + 1) / 2 : p_size.y);
+}
+
+uint32_t RaytracingEffects::trace_interleave(uint32_t p_interleave) {
+	if (p_interleave < 2 || OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("compact")) {
+		return p_interleave;
+	}
+	return p_interleave | TRACE_INTERLEAVE_COMPACT;
+}
+
 void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, const AOSettings &p_settings) {
 	if (_skip_stage("trace")) {
 		return;
@@ -416,7 +454,7 @@ void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	push_constant.fade_add = p_settings.fade_from / fade_range + 1.0f;
 	push_constant.samples = MAX(p_settings.samples, 1u);
 	push_constant.frame = frame_params.frame;
-	push_constant.interleave = p_settings.interleave;
+	push_constant.interleave = trace_interleave(p_settings.interleave);
 
 	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
 	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
@@ -431,8 +469,15 @@ void RaytracingEffects::trace_ao(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader), 1);
 	}
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
+	const Size2i dispatch = trace_dispatch_size(frame_params.size, p_settings.interleave);
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, dispatch.x, dispatch.y, 1);
 	RD::get_singleton()->compute_list_end();
+}
+
+// GODOT_RT_SKIP=alpharays leaves alpha tested surfaces out of reflection and global illumination rays, as before they were
+// tested there: the control for the tests, read every frame like offscreen.
+static bool _alpha_rays_skipped() {
+	return OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("alpharays");
 }
 
 void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const ReflectionSettings &p_settings) {
@@ -456,8 +501,9 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	push_constant.samples = MAX(p_settings.samples, 1u);
 	push_constant.frame = frame_params.frame;
 	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
-	push_constant.interleave = p_settings.interleave;
+	push_constant.interleave = trace_interleave(p_settings.interleave);
 	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
+	push_constant.alpha_test = (frame_params.alpha != nullptr && frame_params.visible_alpha && !_alpha_rays_skipped()) ? 1 : 0;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -473,6 +519,9 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, reflections_pipelines[variant]);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, _hit_set(shader), 1);
+	if (frame_params.alpha != nullptr) {
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader, 2), 2);
+	}
 	if (write_hit_distance) {
 		RD::Uniform u_hit_distance(RD::UNIFORM_TYPE_IMAGE, 6, p_settings.hit_distance_output);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last, u_hit_distance), 0);
@@ -480,7 +529,8 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last), 0);
 	}
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
+	const Size2i dispatch = trace_dispatch_size(frame_params.size, p_settings.interleave);
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, dispatch.x, dispatch.y, 1);
 	RD::get_singleton()->compute_list_end();
 }
 
@@ -504,8 +554,9 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	push_constant.samples = MAX(p_settings.samples, 1u);
 	push_constant.frame = frame_params.frame;
 	push_constant.last_frame_valid = p_last_frame.is_valid() ? 1 : 0;
-	push_constant.interleave = p_settings.interleave;
+	push_constant.interleave = trace_interleave(p_settings.interleave);
 	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
+	push_constant.alpha_test = (frame_params.alpha != nullptr && frame_params.visible_alpha && !_alpha_rays_skipped()) ? 1 : 0;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -521,9 +572,13 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi_pipelines[variant]);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, _hit_set(shader), 1);
+	if (frame_params.alpha != nullptr) {
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader, 2), 2);
+	}
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last), 0);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
+	const Size2i dispatch = trace_dispatch_size(frame_params.size, p_settings.interleave);
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, dispatch.x, dispatch.y, 1);
 	RD::get_singleton()->compute_list_end();
 }
 
@@ -676,6 +731,12 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		RD::get_singleton()->compute_list_end();
 	}
 
+	const bool half_res = p_settings.half_res_filter != DenoiseSettings::HALF_RES_OFF && rect == Rect2i(Vector2i(), frame_params.size) && p_settings.atrous_iterations > 0;
+	if (half_res) {
+		_denoise_half_res(p_render_buffers, p_context, p_layer, u_scene, u_depth, u_normal, history_out, depth_out, depth_in, p_settings, p_target, p_target_is_r8);
+		return;
+	}
+
 	// Spatial filter: the last iteration writes the target.
 	const int iterations = MAX(p_settings.atrous_iterations, 1);
 	RID source = history_out;
@@ -695,6 +756,7 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		push_constant.normal_power = p_settings.normal_power;
 		push_constant.signal_sigma = p_settings.signal_sigma;
 		push_constant.young_history = p_settings.young_history;
+		push_constant.guide_scale = 1;
 		push_constant.rect_offset[0] = rect.position.x;
 		push_constant.rect_offset[1] = rect.position.y;
 
@@ -711,5 +773,85 @@ void RaytracingEffects::denoise(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		RD::get_singleton()->compute_list_end();
 
 		source = destination;
+	}
+}
+
+void RaytracingEffects::_denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, const RD::Uniform &p_u_scene, const RD::Uniform &p_u_depth, const RD::Uniform &p_u_normal, RID p_temporal, RID p_temporal_depth, RID p_spare_depth, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	const Size2i half_size((frame_params.size.x + 1) / 2, (frame_params.size.y + 1) / 2);
+	// The half size images live in the top left of the full size scratch textures, and the half size depth in this frame's
+	// spare history depth (the one the temporal pass read: the next frame's temporal pass writes it before reading it).
+	RID scratch[2] = {
+		p_render_buffers->get_texture_slice(p_context, RB_RT_SCRATCH_0, p_layer, 0),
+		p_render_buffers->get_texture_slice(p_context, RB_RT_SCRATCH_1, p_layer, 0),
+	};
+
+	ResamplePushConstant resample = {};
+	resample.depth_sigma = p_settings.depth_sigma;
+	resample.normal_power = p_settings.normal_power;
+	resample.nearest = p_settings.half_res_filter == DenoiseSettings::HALF_RES_NEAREST ? 1 : 0;
+	resample.signal_sigma = p_settings.upsample_signal_sigma;
+
+	{
+		RID shader = denoise_shader.version_get_shader(denoise_shader_version, DENOISE_MODE_DOWNSAMPLE);
+		RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, p_temporal }));
+		RD::Uniform u_input_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_temporal_depth }));
+		RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, scratch[0]);
+		RD::Uniform u_out_depth(RD::UNIFORM_TYPE_IMAGE, 3, p_spare_depth);
+
+		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[DENOISE_MODE_DOWNSAMPLE]);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, p_u_scene, p_u_depth, p_u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_input, u_input_depth, u_out, u_out_depth), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &resample, sizeof(resample));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, half_size.x, half_size.y, 1);
+		RD::get_singleton()->compute_list_end();
+	}
+
+	// One iteration fewer than at full size: the 2x2 average stands in for the first, and each one here covers what the
+	// next one up did there.
+	const int iterations = MAX(p_settings.atrous_iterations - 1, 1);
+	int source = 0;
+	for (int i = 0; i < iterations; i++) {
+		RID shader = denoise_shader.version_get_shader(denoise_shader_version, DENOISE_MODE_ATROUS);
+
+		AtrousPushConstant push_constant = {};
+		push_constant.step_size = 1 << i;
+		push_constant.depth_sigma = p_settings.depth_sigma;
+		push_constant.normal_power = p_settings.normal_power;
+		push_constant.signal_sigma = p_settings.signal_sigma;
+		push_constant.young_history = p_settings.young_history;
+		push_constant.guide_scale = 2;
+
+		RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, scratch[source] }));
+		RD::Uniform u_input_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_spare_depth }));
+		RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, scratch[source ^ 1]);
+
+		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[DENOISE_MODE_ATROUS]);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, p_u_scene, p_u_depth, p_u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_input, u_input_depth, u_out), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, half_size.x, half_size.y, 1);
+		RD::get_singleton()->compute_list_end();
+		source ^= 1;
+	}
+
+	{
+		const DenoiseMode mode = p_target_is_r8 ? DENOISE_MODE_UPSAMPLE_R8 : DENOISE_MODE_UPSAMPLE;
+		RID shader = denoise_shader.version_get_shader(denoise_shader_version, mode);
+		RD::Uniform u_half(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, scratch[source] }));
+		RD::Uniform u_half_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_spare_depth }));
+		RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, p_target);
+		RD::Uniform u_full(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest_sampler, p_temporal }));
+		RD::Uniform u_full_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ nearest_sampler, p_temporal_depth }));
+
+		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, denoise_pipelines[mode]);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, p_u_scene, p_u_depth, p_u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_half, u_half_depth, u_out, u_full, u_full_depth), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &resample, sizeof(resample));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);
+		RD::get_singleton()->compute_list_end();
 	}
 }

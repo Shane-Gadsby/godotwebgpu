@@ -36,6 +36,7 @@
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
 
+#include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -268,6 +269,11 @@ void Utilities::update_dirty_resources() {
 bool Utilities::has_os_feature(const String &p_feature) const {
 	if (!RD::get_singleton()) {
 		return false;
+	}
+
+	if (p_feature == "fsr3_frame_generation") {
+		// The FSR 3 upscaler's needs, and the Vulkan driver's frame presenting (fsr3_frame_generation.h).
+		return RendererRD::FSR3FrameGeneration::is_supported();
 	}
 
 	if (p_feature == "dlss_frame_generation") {

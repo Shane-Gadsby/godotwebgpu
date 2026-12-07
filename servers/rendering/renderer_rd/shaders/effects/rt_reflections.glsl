@@ -8,6 +8,9 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+// Alpha tested surfaces (leaves, fences): set 2, since set 1 is the hit table.
+#define RT_ALPHA_SET 2
+#include "rt_alpha_inc.glsl"
 #include "rt_common_inc.glsl"
 
 layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
@@ -42,19 +45,15 @@ layout(push_constant, std430) uniform Params {
 	uint last_frame_valid;
 	uint interleave;
 	uint closest_hit; // 1: find the nearest surface along the ray; 0: any surface is good enough (several times cheaper).
-	uint pad0;
+	uint alpha_test; // 1: alpha tested surfaces are in the scene and tested (mask 0xC0); 0: left out (mask 0x80).
 	uint pad1;
 	uint pad2;
 }
 params;
 
 void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
-		return;
-	}
-
-	if (!rt_pixel_traced(pixel, params.frame, params.interleave)) {
+	ivec2 pixel;
+	if (!rt_trace_pixel(gl_GlobalInvocationID.xy, params.frame, params.interleave, pixel) || any(greaterThanEqual(pixel, ivec2(rt_scene.size.xy)))) {
 		return;
 	}
 
@@ -87,6 +86,7 @@ void main() {
 
 	vec3 color_sum = vec3(0.0);
 	float weight_sum = 0.0;
+	vec4 shared_visibility = vec4(-1.0); // RT_HIT_SHADOWS_SHARED: the directional lights' visibility, once per pixel.
 	float nearest_hit = 65504.0;
 
 	for (uint s = 0u; s < params.samples; s++) {
@@ -108,9 +108,10 @@ void main() {
 		}
 
 		rayQueryEXT ray_query;
-		rayQueryInitializeEXT(ray_query, tlas, params.closest_hit != 0u ? gl_RayFlagsOpaqueEXT : (gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT), 0x80u, origin, 0.0, reflected, params.max_distance);
-		while (rayQueryProceedEXT(ray_query)) {
-		}
+		uint ray_flags = params.closest_hit != 0u ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT;
+		rayQueryInitializeEXT(ray_query, tlas, params.alpha_test != 0u ? ray_flags : (ray_flags | gl_RayFlagsOpaqueEXT), params.alpha_test != 0u ? 0xC0u : 0x80u, origin, 0.0, reflected, params.max_distance);
+		// Opaque surfaces commit on their own; the triangles of an alpha tested one are tested here.
+		RT_ALPHA_TRACE(ray_query)
 
 		if (rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
 			continue; // The sky or the probe reflects there.
@@ -128,7 +129,7 @@ void main() {
 		float weight;
 		if (edge_fade < 1.0 && rt_hit_shading_enabled()) {
 			// Off screen, behind something nearer, or no last frame yet: the surface's own colour, lit as rt_hit_inc.glsl does.
-			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, reflected, scaled_bias + t * 0.001);
+			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, reflected, scaled_bias + t * 0.001, shared_visibility);
 			hit_color = mix(shaded, screen_color, edge_fade);
 			weight = 1.0;
 		} else {

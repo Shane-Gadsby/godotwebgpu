@@ -34,9 +34,9 @@
 
 #include "core/os/mutex.h"
 #include "core/templates/hash_set.h"
-#include "core/templates/safe_refcount.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/self_list.h"
 #include "servers/physics_3d/physics_server_3d.h"
 

@@ -1,12 +1,25 @@
 extends Node3D
-# Hardware ray tracing tier (native Vulkan Forward+, TASKS.md 2.71): GPU particles in the ray traced scene, and the colour
-# reflections and global illumination give a surface the last frame did not show. Arguments after "--":
-#   --case particles|offscreen   which scene
+# Hardware ray tracing tier (native Vulkan Forward+, TASKS.md 2.71): GPU particles in the ray traced scene, the colour
+# reflections and global illumination give a surface the last frame did not show, alpha tested leaves in reflections,
+# omni and spot lights on off screen hits, and what the off screen hits' shadow rays cost. Arguments after "--":
+#   --case particles|offscreen|foliage|night|gishadow|gi|ao|refl   which scene
+#   --roughness R                refl case: the floor's roughness (default 0.2)
 #   --count N                    particles (particles case), default 10000
 #   --mode shots|bench           shots: settle each arm, screenshot it and print its metric; bench: interleave the arms
 #   --out DIR                    where shots go
-#   --features reflections,gi    offscreen case: which ray traced features run (default reflections)
+#   --features reflections,gi    offscreen, foliage and night cases: which ray traced features run (default reflections)
+#   --quality low|medium|high|ultra   of those features (default high)
+#   --control x                  the off arm sets GODOT_RT_SKIP=x instead of the case's own control
+#   --arms a,b                   only these arms, in this order
+#   --scene offscreen            gishadow case: its arms in the offscreen case's scene
 #   --rounds N --block N         bench: rounds of every arm, frames per arm per round (the first quarter is skipped)
+#   --gi-arms SPEC               gi, ao and refl cases: their arms, "name@quality@tune@skip|..." (tune: GODOT_RT_TUNE_GI's
+#                                value, GODOT_RT_TUNE_AO's or GODOT_RT_TUNE_REFLECTIONS'; skip: GODOT_RT_SKIP's; quality off turns the
+#                                feature and its screen space twin off: the picture without indirect light or occlusion)
+#   --frames N                   gi and ao cases, shots: frames of the camera path after the still (default 48)
+#                                An arm's fifth field, "name@quality@tune@skip@hold", holds the camera that many frames at
+#                                each step of the path (and 600 for the still): with a long history and many samples, a
+#                                converged picture to measure the others against (the ao case's truth arm).
 # The 3D renders at 1920 x 1080 in a quarter-size window (project.godot), so Xvfb's copy does not idle the GPU (trap 126).
 
 var case_name := "particles"
@@ -14,6 +27,12 @@ var count := 10000
 var mode := "shots"
 var out_dir := "/tmp"
 var features: PackedStringArray = ["reflections"]
+var quality := Viewport.RAYTRACING_QUALITY_HIGH
+var gishadow_scene := "gishadow"
+var arms_override: PackedStringArray = []
+var control_override := ""
+var world_env: WorldEnvironment
+var full_image: Image
 var rounds := 6
 var block := 60
 var camera: Camera3D
@@ -21,6 +40,9 @@ var particles: GPUParticles3D
 var arms: PackedStringArray = []
 var metric_rect := Rect2()
 var floor_node: MeshInstance3D
+var gi_arms := {} # gi case: arm name -> [quality, GODOT_RT_TUNE_GI value].
+var motion_frames := 48
+var floor_roughness := 0.2
 
 
 func _ready() -> void:
@@ -43,11 +65,35 @@ func _ready() -> void:
 			"--features":
 				features = args[i + 1].split(",")
 				i += 1
+			"--control":
+				control_override = args[i + 1]
+				i += 1
+			"--arms":
+				arms_override = args[i + 1].split(",")
+				i += 1
+			"--scene":
+				gishadow_scene = args[i + 1]
+				i += 1
+			"--quality":
+				quality = {"low": Viewport.RAYTRACING_QUALITY_LOW, "medium": Viewport.RAYTRACING_QUALITY_MEDIUM, "high": Viewport.RAYTRACING_QUALITY_HIGH, "ultra": Viewport.RAYTRACING_QUALITY_ULTRA}[args[i + 1]]
+				i += 1
 			"--rounds":
 				rounds = int(args[i + 1])
 				i += 1
 			"--block":
 				block = int(args[i + 1])
+				i += 1
+			"--gi-arms":
+				for spec in args[i + 1].split("|"):
+					var parts := spec.split("@")
+					gi_arms[parts[0]] = [parts[1], parts[2] if parts.size() > 2 else "", parts[3] if parts.size() > 3 else "", int(parts[4]) if parts.size() > 4 else 1]
+					arms.append(parts[0])
+				i += 1
+			"--roughness":
+				floor_roughness = float(args[i + 1])
+				i += 1
+			"--frames":
+				motion_frames = int(args[i + 1])
 				i += 1
 		i += 1
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -58,12 +104,39 @@ func _ready() -> void:
 		return
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	_environment()
+	if case_name == "gi" or case_name == "ao" or case_name == "refl":
+		if case_name == "gi":
+			_gi_scene()
+		elif case_name == "ao":
+			_ao_scene()
+		else:
+			_refl_scene()
+		if mode == "bench":
+			_bench()
+		else:
+			_gi_shots()
+		return
 	if case_name == "particles":
 		_particles_scene()
 		arms = ["off", "on"] if mode == "bench" else ["raster", "off", "on"]
+	elif case_name == "gishadow":
+		if gishadow_scene == "offscreen":
+			_offscreen_scene()
+		else:
+			_gishadow_scene()
+		# full: a shadow ray per off screen hit and light; shared: once per pixel; none: no shadow rays; full2: full again, the
+		# noise floor of the comparison; noshade: off screen shading off (the cost before it).
+		arms = ["noshade", "full", "shared", "none"] if mode == "bench" else ["full", "full2", "shared", "none"]
 	else:
-		_offscreen_scene()
+		if case_name == "foliage":
+			_foliage_scene()
+		elif case_name == "night":
+			_night_scene()
+		else:
+			_offscreen_scene()
 		arms = ["off", "on"] if mode == "bench" else ["off", "on", "truth"]
+	if not arms_override.is_empty():
+		arms = arms_override
 	if mode == "bench":
 		_bench()
 	else:
@@ -101,6 +174,7 @@ func _environment() -> void:
 	env.ssil_enabled = true
 	we.environment = env
 	add_child(we)
+	world_env = we
 	camera = Camera3D.new()
 	camera.fov = 70.0
 	add_child(camera)
@@ -183,6 +257,297 @@ func _offscreen_scene() -> void:
 	metric_rect = Rect2(Vector2(0, 540), Vector2(1920, 540))
 
 
+# A leaf card texture: green disks on nothing, so an alpha tested card is mostly holes.
+func _leaf_texture() -> ImageTexture:
+	var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.6, 0.1, 0.6, 0.0)) # Magenta under the holes: a wrong average shows.
+	for cy in 4:
+		for cx in 4:
+			var center := Vector2(16 + cx * 32, 16 + cy * 32)
+			for y in range(int(center.y) - 13, int(center.y) + 13):
+				for x in range(int(center.x) - 13, int(center.x) + 13):
+					if Vector2(x, y).distance_to(center) < 12.0:
+						img.set_pixel(x, y, Color(0.15, 0.75, 0.1, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+func _foliage_scene() -> void:
+	# The mirror floor of the offscreen case under a cut-out plant: crossed leaf cards (StandardMaterial3D, alpha scissor),
+	# their lower part on screen and their tops above it, in front of a grey wall. Before reflections tested alpha the
+	# rays went through the cards to the wall; now they stop at the leaves.
+	_offscreen_floor()
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.2
+	sun.rotation_degrees = Vector3(-50, 30, 0)
+	add_child(sun)
+	camera.position = Vector3(0, 1.5, 0)
+	camera.rotation_degrees = Vector3(-25, 0, 0)
+	_box(Vector3(0, 3.0, -9.0), Vector3(14, 6, 0.5), _mat(Color(0.5, 0.5, 0.5), 0.8))
+	var leaf := StandardMaterial3D.new()
+	leaf.albedo_texture = _leaf_texture()
+	leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	leaf.alpha_scissor_threshold = 0.5
+	leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
+	leaf.roughness = 0.8
+	for k in 3:
+		var mi := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(2.4, 3.2)
+		mi.mesh = qm
+		mi.material_override = leaf
+		mi.position = Vector3(0, 1.6, -4.5)
+		mi.rotation_degrees = Vector3(0, k * 60.0, 0)
+		add_child(mi)
+	metric_rect = Rect2(Vector2(560, 560), Vector2(800, 520))
+
+
+func _night_scene() -> void:
+	# The offscreen case at night: no sun, a black sky with next to no ambient light, and the red slab above the picture lit
+	# only by an omni light under it and the green box by a spot light, both off screen. Before, off screen hits had
+	# ambient and directional light only, so the floor reflected black there.
+	_offscreen_floor()
+	var env := world_env.environment
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0, 0, 0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.02, 0.02, 0.03)
+	env.ambient_light_energy = 1.0
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	camera.position = Vector3(0, 1.5, 0)
+	camera.rotation_degrees = Vector3(-25, 0, 0)
+	_box(Vector3(0, 6.0, -8.0), Vector3(10, 1.0, 4), _mat(Color(0.85, 0.08, 0.05), 0.6))
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 4.3, -8.0)
+	lamp.omni_range = 6.0
+	lamp.light_energy = 4.0
+	lamp.shadow_enabled = true
+	add_child(lamp)
+	_box(Vector3(-6.0, 5.0, -6.0), Vector3(2, 2, 2), _mat(Color(0.1, 0.8, 0.15), 0.6))
+	var spot := SpotLight3D.new()
+	spot.position = Vector3(-6.0, 2.0, -3.0)
+	spot.look_at_from_position(spot.position, Vector3(-6.0, 5.0, -6.0))
+	spot.spot_range = 8.0
+	spot.spot_angle = 30.0
+	spot.light_energy = 6.0
+	add_child(spot)
+	metric_rect = Rect2(Vector2(0, 540), Vector2(1920, 540))
+
+
+func _gishadow_scene() -> void:
+	# Global illumination whose bounce rays mostly hit what the picture does not show: the camera faces the shaded side of a
+	# wall (the sun is behind it), so the wall is lit only by light bounced off the floor, much of it the floor behind the
+	# camera, and a roof over the camera's back shades part of that floor. Whether those off screen floor points are in the
+	# roof's shadow is what the hits' shadow rays decide.
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(60, 60)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.8, 0.75, 0.6), 1.0)
+	add_child(floor_mesh)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.5
+	sun.rotation_degrees = Vector3(-50, 180, 0)
+	add_child(sun)
+	camera.position = Vector3(0, 1.5, 0)
+	camera.rotation_degrees = Vector3(-5, 0, 0)
+	_box(Vector3(0, 2.0, -4.0), Vector3(10, 4, 0.3), _mat(Color(0.8, 0.8, 0.8), 1.0))
+	_box(Vector3(0, 3.0, 5.0), Vector3(14, 0.3, 8), _mat(Color(0.8, 0.3, 0.2), 1.0))
+	metric_rect = Rect2(Vector2(0, 0), Vector2(1920, 1080))
+
+
+func _gi_scene() -> void:
+	# A room open to the sky at the front, lit by a low sun through the opening, so most of what the camera sees is lit by
+	# light bounced off the floor and the coloured walls. Thin pillars and a box in front of the back wall give depth and
+	# normal edges, where an upsample that ignores them bleeds one surface's light onto another.
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40, 40)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.85, 0.8, 0.7), 1.0)
+	add_child(floor_mesh)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 2.0
+	sun.rotation_degrees = Vector3(-35, 20, 0)
+	add_child(sun)
+	_box(Vector3(0, 2.0, -6.0), Vector3(10, 4, 0.3), _mat(Color(0.85, 0.85, 0.85), 1.0))
+	_box(Vector3(-4.9, 2.0, -2.0), Vector3(0.3, 4, 8), _mat(Color(0.8, 0.15, 0.1), 1.0))
+	_box(Vector3(4.9, 2.0, -2.0), Vector3(0.3, 4, 8), _mat(Color(0.15, 0.7, 0.2), 1.0))
+	_box(Vector3(0, 4.15, -3.5), Vector3(10, 0.3, 5), _mat(Color(0.8, 0.8, 0.8), 1.0))
+	for p in [Vector3(-2.2, 1.5, -3.0), Vector3(-0.6, 1.5, -4.2), Vector3(1.2, 1.5, -2.4), Vector3(2.8, 1.5, -4.6)]:
+		_box(p, Vector3(0.25, 3.0, 0.25), _mat(Color(0.9, 0.9, 0.9), 1.0))
+	_box(Vector3(2.4, 0.6, -0.8), Vector3(1.2, 1.2, 1.2), _mat(Color(0.2, 0.3, 0.85), 1.0))
+	_box(Vector3(-2.6, 0.4, 0.2), Vector3(0.8, 0.8, 0.8), _mat(Color(0.9, 0.75, 0.2), 1.0))
+	_gi_camera(0)
+
+
+func _ao_scene() -> void:
+	# Contact detail for ambient occlusion: an overcast courtyard (no sun, a bright sky as the only light), so what the
+	# camera sees is mostly ambient light and the occlusion is the picture. Creases where walls meet the floor and each
+	# other, a step, and small things on the floor whose contact shadows are a few pixels wide: thin rods lying down
+	# (2, 4 and 8 cm), pebbles, a sphere, a leaning plank and a stack of small boxes. A half size filter blurs exactly
+	# these, so the ao check measures its error near them.
+	var env := world_env.environment
+	env.ssao_enabled = true
+	env.ssao_intensity = 4.0
+	env.ssil_enabled = false
+	env.ssr_enabled = false
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.0
+	var sky_mat: ProceduralSkyMaterial = env.sky.sky_material
+	sky_mat.sky_top_color = Color(0.75, 0.78, 0.82)
+	sky_mat.sky_horizon_color = Color(0.8, 0.8, 0.82)
+	sky_mat.ground_horizon_color = Color(0.6, 0.6, 0.6)
+	sky_mat.ground_bottom_color = Color(0.5, 0.5, 0.5)
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40, 40)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.8, 0.8, 0.78), 1.0)
+	add_child(floor_mesh)
+	var light := _mat(Color(0.85, 0.85, 0.85), 1.0)
+	_box(Vector3(0, 1.5, -5.0), Vector3(8, 3, 0.3), light)
+	_box(Vector3(-4.0, 1.5, -2.5), Vector3(0.3, 3, 5), light)
+	_box(Vector3(2.0, 0.15, -4.2), Vector3(3.0, 0.3, 1.3), light) # A step against the back wall.
+	for k in 3: # Rods lying on the floor, 2, 4 and 8 cm thick.
+		var w := 0.02 * pow(2.0, k)
+		_box(Vector3(-1.5 + k * 0.9, w * 0.5, -1.5), Vector3(w, w, 2.0), light)
+	for k in 12: # Pebbles.
+		var size := 0.05 + 0.03 * float(k % 4)
+		_box(Vector3(0.6 + float(k % 6) * 0.35, size * 0.5, -0.3 - float(k / 6) * 0.5), Vector3(size, size, size), light)
+	var sphere := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.35
+	sm.height = 0.7
+	sphere.mesh = sm
+	sphere.material_override = light
+	sphere.position = Vector3(-2.4, 0.35, -3.6)
+	add_child(sphere)
+	var plank := _box(Vector3(-3.6, 1.0, -4.2), Vector3(0.6, 2.4, 0.04), light) # Leaning into the corner.
+	plank.rotation_degrees = Vector3(-18, 30, 0)
+	_box(Vector3(3.0, 0.2, -2.0), Vector3(0.6, 0.4, 0.6), light) # A stack of small boxes.
+	for k in 3:
+		_box(Vector3(3.0 + k * 0.08, 0.5 + 0.2 * k, -2.0 - k * 0.05), Vector3(0.4 - k * 0.1, 0.2, 0.4 - k * 0.1), light)
+	_gi_camera(0)
+
+
+func _refl_scene() -> void:
+	# Reflections' filter at half size: a glossy floor (roughness from --roughness), lit by a sun, reflecting coloured boxes,
+	# thin posts and a sphere, whose reflections have sharp edges at low roughness and blurred ones higher up.
+	world_env.environment.ssil_enabled = false
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40, 40)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.3, 0.3, 0.32), floor_roughness, 0.8)
+	add_child(floor_mesh)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.5
+	sun.rotation_degrees = Vector3(-40, 30, 0)
+	add_child(sun)
+	_box(Vector3(0, 2.0, -7.0), Vector3(10, 4, 0.3), _mat(Color(0.8, 0.8, 0.8), 0.9))
+	_box(Vector3(-2.0, 0.6, -4.0), Vector3(1.2, 1.2, 1.2), _mat(Color(0.85, 0.1, 0.08), 0.6))
+	_box(Vector3(2.2, 0.9, -4.5), Vector3(1.0, 1.8, 1.0), _mat(Color(0.1, 0.3, 0.9), 0.6))
+	for k in 5:
+		_box(Vector3(-3.0 + k * 1.4, 1.0, -2.5 - (k % 2) * 0.6), Vector3(0.08, 2.0, 0.08), _mat(Color(0.95, 0.85, 0.2), 0.5))
+	var sphere := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sphere.mesh = sm
+	sphere.material_override = _mat(Color(0.2, 0.8, 0.3), 0.4)
+	sphere.position = Vector3(0.3, 0.5, -3.2)
+	add_child(sphere)
+	_gi_camera(0)
+
+
+# The gi and ao cases' camera at frame p_t of its path: a sideways sway, forward and back, and a yaw, so every arm sees the
+# same picture at the same frame and the motion uncovers surfaces behind the pillars every few frames. The ao case looks
+# down more, at the floor and the things on it, from closer.
+func _gi_camera(p_t: int) -> void:
+	var t := float(p_t)
+	if case_name == "refl":
+		camera.position = Vector3(sin(t * 0.05) * 1.0, 1.2, 1.5 + cos(t * 0.035) * 0.5)
+		camera.rotation_degrees = Vector3(-14.0, sin(t * 0.04) * 15.0, 0.0)
+		return
+	if case_name == "ao":
+		camera.position = Vector3(sin(t * 0.05) * 1.0, 1.1, 1.0 + cos(t * 0.035) * 0.5)
+		camera.rotation_degrees = Vector3(-26.0, sin(t * 0.04) * 15.0, 0.0)
+		return
+	camera.position = Vector3(sin(t * 0.05) * 1.5, 1.6, 3.0 + cos(t * 0.035) * 0.8)
+	camera.rotation_degrees = Vector3(-8.0, sin(t * 0.04) * 20.0, 0.0)
+
+
+func _apply_gi_arm(arm: String) -> void:
+	var vp := get_viewport()
+	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
+		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
+	var q: String = gi_arms[arm][0]
+	var feature: Viewport.RaytracingFeature = {"ao": Viewport.RAYTRACING_AMBIENT_OCCLUSION, "refl": Viewport.RAYTRACING_REFLECTIONS}.get(case_name, Viewport.RAYTRACING_GLOBAL_ILLUMINATION)
+	if case_name == "ao":
+		world_env.environment.ssao_enabled = q != "off"
+	elif case_name == "refl":
+		world_env.environment.ssr_enabled = q != "off"
+	else:
+		world_env.environment.ssil_enabled = q != "off"
+	OS.set_environment({"ao": "GODOT_RT_TUNE_AO", "refl": "GODOT_RT_TUNE_REFLECTIONS"}.get(case_name, "GODOT_RT_TUNE_GI"), gi_arms[arm][1])
+	OS.set_environment("GODOT_RT_SKIP", gi_arms[arm][2])
+	if q != "off":
+		vp.set_raytracing_quality(feature, {"low": Viewport.RAYTRACING_QUALITY_LOW, "medium": Viewport.RAYTRACING_QUALITY_MEDIUM, "high": Viewport.RAYTRACING_QUALITY_HIGH, "ultra": Viewport.RAYTRACING_QUALITY_ULTRA}[q])
+
+
+func _save_raw(img: Image, path: String) -> void:
+	img.convert(Image.FORMAT_RGB8)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(img.get_data())
+	f.close()
+
+
+# Each arm from no history: the still picture at the path's start after 120 frames, then the camera path frame by frame.
+# Frames go out raw (RGB8, the viewport's size) for gi_metrics.py; the still also as a PNG.
+func _gi_shots() -> void:
+	var frames_dir := out_dir.path_join("%s_frames" % case_name)
+	DirAccess.make_dir_recursive_absolute(frames_dir)
+	var size := get_viewport().get_texture().get_size()
+	print("GI_SIZE %d %d" % [size.x, size.y])
+	for arm in arms:
+		# A frame or two with the feature off throws the last arm's history away.
+		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, Viewport.RAYTRACING_QUALITY_OFF)
+		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_QUALITY_OFF)
+		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_QUALITY_OFF)
+		_gi_camera(0)
+		for f in 3:
+			await RenderingServer.frame_post_draw
+		_apply_gi_arm(arm)
+		var hold: int = gi_arms[arm][3]
+		for f in (120 if hold <= 1 else 600):
+			await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(out_dir.path_join("%s_%s.png" % [case_name, arm]))
+		_save_raw(img, frames_dir.path_join("%s_still.raw" % arm))
+		for t in motion_frames:
+			_gi_camera(t + 1)
+			for h in hold:
+				await RenderingServer.frame_post_draw
+			_save_raw(get_viewport().get_texture().get_image(), frames_dir.path_join("%s_%03d.raw" % [arm, t]))
+		print("GI_ARM %s" % arm)
+	print("RT_DONE")
+	get_tree().quit()
+
+
+func _offscreen_floor() -> void:
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(60, 60)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.8, 0.8, 0.8), 0.03, 1.0)
+	add_child(floor_mesh)
+	floor_node = floor_mesh
+
+
 func _screen_rect(points: Array) -> Rect2:
 	var r := Rect2(camera.unproject_position(points[0]), Vector2.ZERO)
 	for p in points:
@@ -191,6 +556,9 @@ func _screen_rect(points: Array) -> Rect2:
 
 
 func _apply_arm(arm: String) -> void:
+	if case_name == "gi" or case_name == "ao" or case_name == "refl":
+		_apply_gi_arm(arm)
+		return
 	var vp := get_viewport()
 	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
 		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
@@ -198,6 +566,12 @@ func _apply_arm(arm: String) -> void:
 		if arm != "raster":
 			vp.set_raytracing_quality(Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_QUALITY_HIGH)
 		particles.raytracing_enabled = arm == "on"
+	elif case_name == "gishadow":
+		vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, quality)
+		if features.has("reflections"):
+			vp.set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, quality)
+		OS.set_environment("GODOT_RT_SKIP", "offscreen" if arm == "noshade" else "")
+		OS.set_environment("GODOT_RT_HIT_SHADOWS", "full" if arm.begins_with("full") else arm)
 	else:
 		# "truth": what a perfect mirror would show, the camera mirrored under the floor with the floor hidden, raster only.
 		floor_node.visible = arm != "truth"
@@ -206,13 +580,17 @@ func _apply_arm(arm: String) -> void:
 		if arm == "truth":
 			return
 		if features.has("reflections"):
-			vp.set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_QUALITY_HIGH)
+			vp.set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, quality)
 		if features.has("gi"):
-			vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, Viewport.RAYTRACING_QUALITY_HIGH)
-		OS.set_environment("GODOT_RT_SKIP", "offscreen" if arm == "off" else "")
+			vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, quality)
+		# The control of each case: what it changes, switched off.
+		var control: String = {"offscreen": "offscreen", "foliage": "alpharays", "night": "positional"}[case_name] if control_override.is_empty() else control_override
+		OS.set_environment("GODOT_RT_SKIP", control if arm == "off" else "")
 
 
-# Mean luminance of the patch (particles), or how red the lower half is (offscreen: red minus the mean of green and blue).
+# Mean luminance of the patch (particles), how red the lower half is (offscreen and night: red minus the mean of green and
+# blue), how green the plant's reflection is (foliage: green minus the mean of red and blue), or the mean absolute
+# difference from the "full" arm's picture (gishadow).
 func _metric(img: Image) -> float:
 	var r := Rect2i(metric_rect).intersection(Rect2i(0, 0, img.get_width(), img.get_height()))
 	var sum := 0.0
@@ -220,7 +598,16 @@ func _metric(img: Image) -> float:
 	for y in range(r.position.y, r.end.y, 4):
 		for x in range(r.position.x, r.end.x, 4):
 			var c := img.get_pixel(x, y)
-			sum += c.get_luminance() if case_name == "particles" else c.r - 0.5 * (c.g + c.b)
+			match case_name:
+				"particles":
+					sum += c.get_luminance()
+				"foliage":
+					sum += c.g - 0.5 * (c.r + c.b)
+				"gishadow":
+					var f := full_image.get_pixel(x, y)
+					sum += (abs(c.r - f.r) + abs(c.g - f.g) + abs(c.b - f.b)) / 3.0
+				_:
+					sum += c.r - 0.5 * (c.g + c.b)
 			n += 1
 	return sum / max(n, 1)
 
@@ -233,24 +620,56 @@ func _shots() -> void:
 		var img := get_viewport().get_texture().get_image()
 		if arm == "truth":
 			img.flip_y()
+		if arm == "full":
+			full_image = img
 		img.save_png(out_dir.path_join("%s_%s.png" % [case_name, arm]))
 		print("METRIC %s %s %.5f rect=%s" % [case_name, arm, _metric(img), str(metric_rect)])
 	print("RT_DONE")
 	get_tree().quit()
 
 
+# GPU milliseconds of the frame's ray traced passes, from the renderer's own timestamps (each "Ray Traced ..." mark to the
+# next mark), or -1 when the frame has none. r_parts gets each mark's own time by its name.
+func _rt_pass_ms(rd: RenderingDevice, r_parts := {}) -> float:
+	var n := rd.get_captured_timestamps_count()
+	var total := 0.0
+	var found := false
+	for k in range(0, n - 1):
+		var name := rd.get_captured_timestamp_name(k)
+		if name.begins_with("Ray Traced"):
+			var ms := (rd.get_captured_timestamp_gpu_time(k + 1) - rd.get_captured_timestamp_gpu_time(k)) / 1000000.0
+			total += ms
+			r_parts[name] = r_parts.get(name, 0.0) + ms
+			found = true
+	return total if found else -1.0
+
+
 func _bench() -> void:
 	var vp_rid := get_viewport().get_viewport_rid()
+	var rd := RenderingServer.get_rendering_device()
 	for round in rounds:
 		for arm in arms:
 			_apply_arm(arm)
 			var sum := 0.0
 			var n := 0
+			var pass_sum := 0.0
+			var pass_n := 0
+			var parts := {}
 			for f in block:
 				await RenderingServer.frame_post_draw
 				if f >= block / 4:
 					sum += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 					n += 1
-			print("BENCH %s count=%d round=%d arm=%s gpu_ms=%.4f" % [case_name, count, round, arm, sum / n])
+					var frame_parts := {}
+					var pass_ms := _rt_pass_ms(rd, frame_parts)
+					if pass_ms >= 0.0:
+						pass_sum += pass_ms
+						pass_n += 1
+						for k in frame_parts:
+							parts[k] = parts.get(k, 0.0) + frame_parts[k]
+			var part_text := ""
+			for k in parts:
+				part_text += " %s=%.4f" % [String(k).replace("Ray Traced ", "").replace(" ", "_"), parts[k] / max(pass_n, 1)]
+			print("BENCH %s count=%d round=%d arm=%s gpu_ms=%.4f rt_pass_ms=%.4f%s" % [case_name, count, round, arm, sum / n, pass_sum / max(pass_n, 1), part_text])
 	print("RT_DONE")
 	get_tree().quit()

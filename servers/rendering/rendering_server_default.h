@@ -826,6 +826,7 @@ public:
 	FUNC2(viewport_set_fsr3_quality, RID, RSE::ViewportFSR3Quality)
 	FUNC2(viewport_set_dlss_ray_reconstruction, RID, bool)
 	FUNC2(viewport_set_dlss_frame_generation, RID, RSE::ViewportDLSSFrameGeneration)
+	FUNC2(viewport_set_fsr3_frame_generation, RID, RSE::ViewportFSR3FrameGeneration)
 	FUNC1(viewport_reset_temporal_history, RID)
 	FUNC2(viewport_set_texture_mipmap_bias, RID, float)
 	FUNC2(viewport_set_anisotropic_filtering_level, RID, RSE::ViewportAnisotropicFiltering)
@@ -1400,6 +1401,8 @@ public:
 	virtual bool is_dlss_frame_generation_supported() const override;
 	virtual bool is_dlss_ray_reconstruction_supported() const override;
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;
+	virtual bool is_fsr3_frame_generation_supported() const override;
+	virtual Dictionary get_fsr3_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
 	virtual bool is_shadow_clipmap_supported() const override;
 	virtual bool is_atmosphere_supported() const override;

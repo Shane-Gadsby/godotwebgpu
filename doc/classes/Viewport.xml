@@ -415,6 +415,11 @@
 			Ray tracing traces only a few rays per pixel, so what it computes is noisy. With this on, that noise is no longer filtered: shadows, ambient occlusion, reflections and global illumination go into the lit image as they were traced, and one neural network removes the noise and upscales the result, guided by the scene's depth, motion vectors, normals, roughness and the surfaces' diffuse and specular albedo. Fast moving reflections and thin shadows hold detail better than with the engine's filter, and the noise and the speckles it leaves are much less visible. The cost is a larger pass than Super Resolution's, and every pixel is traced every frame (the quality levels that spread rays over several frames do not do so), so the ray tracing passes cost more.
 			Ray Reconstruction needs NVIDIA's [code]libnvidia-ngx-dlssd.so[/code] next to the executable (or in the folder named by [code]GODOT_DLSS_PATH[/code]), and a depth pass that also writes the albedos: it is not used with VoxelGI, stereo (XR) rendering or in the editor's 3D view. To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dlss_ray_reconstruction] project setting.
 		</member>
+		<member name="fsr3_frame_generation" type="int" setter="set_fsr3_frame_generation" getter="get_fsr3_frame_generation" enum="Viewport.FSR3FrameGeneration" default="0">
+			Turns on FSR 3 frame generation (2x) for this viewport: AMD FidelityFX frame interpolation makes a frame between every two the engine renders, so twice as many frames reach the display. It runs on any GPU vendor and with any [member scaling_3d_mode] ([constant SCALING_3D_MODE_FSR3] and native resolution included): while it is on, the renderer stores a motion vector for every pixel, which the interpolation follows together with an optical flow of the image. It takes effect only on a viewport that is shown on a window (the root [Window]). Check [method RenderingServer.is_fsr3_frame_generation_supported] before offering it; where it is unsupported or cannot run for the viewport this setting does nothing. When [member dlss_frame_generation] runs too, DLSS Frame Generation is used and this is ignored.
+			With it on, [method Engine.get_frames_per_second] and the delta passed to [method Node._process] still count the frames the engine renders; [method RenderingServer.get_fsr3_frame_generation_statistics] says how many frames reach the display. The 2D canvas (the user interface) is not interpolated: the 3D image is interpolated before the 2D is drawn, and the user interface of the real frame is laid over it. Call [method reset_temporal_history] on a camera cut so the interpolation does not blend across it (a camera switch does so by itself).
+			[b]Note:[/b] The real frame is shown half a frame time later than it would be without frame generation, so the game responds a little later even though it looks smoother. With V-Sync on, the engine renders at half the display's refresh rate. The window's size must equal the viewport's (no viewport stretch mode that scales it) and the image must be 8-bit SDR. To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/fsr3_frame_generation] project setting.
+		</member>
 		<member name="fsr3_quality" type="int" setter="set_fsr3_quality" getter="get_fsr3_quality" enum="Viewport.FSR3Quality" default="1">
 			The FSR 3 quality level, used when [member scaling_3d_mode] is [constant SCALING_3D_MODE_FSR3]. It fixes the render resolution, so [member scaling_3d_scale] does not apply to FSR 3 (dynamic 3D resolution still does). [member fsr_sharpness] sets the strength of its sharpening pass. To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/fsr3_quality] project setting.
 		</member>
@@ -783,6 +788,15 @@
 		</constant>
 		<constant name="DLSS_FRAME_GENERATION_MAX" value="2" enum="DLSSFrameGeneration">
 			Represents the size of the [enum DLSSFrameGeneration] enum.
+		</constant>
+		<constant name="FSR3_FRAME_GENERATION_DISABLED" value="0" enum="FSR3FrameGeneration">
+			Frame generation is off: every presented frame is one the engine rendered.
+		</constant>
+		<constant name="FSR3_FRAME_GENERATION_2X" value="1" enum="FSR3FrameGeneration">
+			One generated frame is presented between every two rendered ones (2x the frame rate on the display).
+		</constant>
+		<constant name="FSR3_FRAME_GENERATION_MAX" value="2" enum="FSR3FrameGeneration">
+			Represents the size of the [enum FSR3FrameGeneration] enum.
 		</constant>
 		<constant name="SCALING_3D_DYNAMIC_STATE_OFF" value="0" enum="Scaling3DDynamicState">
 			Dynamic 3D resolution is off.

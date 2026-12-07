@@ -118,6 +118,12 @@ public:
 		DLSS_FRAME_GENERATION_MAX
 	};
 
+	enum FSR3FrameGeneration {
+		FSR3_FRAME_GENERATION_DISABLED,
+		FSR3_FRAME_GENERATION_2X,
+		FSR3_FRAME_GENERATION_MAX
+	};
+
 	enum GPUDrivenQuality {
 		GPU_DRIVEN_QUALITY_FRUSTUM,
 		GPU_DRIVEN_QUALITY_OCCLUSION,
@@ -423,6 +429,7 @@ private:
 	DLSSQuality dlss_quality = DLSS_QUALITY_QUALITY;
 	FSR3Quality fsr3_quality = FSR3_QUALITY_QUALITY;
 	DLSSFrameGeneration dlss_frame_generation = DLSS_FRAME_GENERATION_DISABLED;
+	FSR3FrameGeneration fsr3_frame_generation = FSR3_FRAME_GENERATION_DISABLED;
 	bool dlss_ray_reconstruction = false;
 	float texture_mipmap_bias = 0.0f;
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
@@ -754,6 +761,9 @@ public:
 	bool is_dlss_ray_reconstruction_enabled() const;
 	void set_dlss_frame_generation(DLSSFrameGeneration p_mode);
 	DLSSFrameGeneration get_dlss_frame_generation() const;
+
+	void set_fsr3_frame_generation(FSR3FrameGeneration p_mode);
+	FSR3FrameGeneration get_fsr3_frame_generation() const;
 	void reset_temporal_history();
 
 	void set_texture_mipmap_bias(float p_texture_mipmap_bias);
@@ -1121,6 +1131,7 @@ VARIANT_ENUM_CAST(Viewport::DLSSQuality);
 VARIANT_ENUM_CAST(Viewport::FSR3Quality);
 VARIANT_ENUM_CAST(Viewport::GPUDrivenQuality);
 VARIANT_ENUM_CAST(Viewport::DLSSFrameGeneration);
+VARIANT_ENUM_CAST(Viewport::FSR3FrameGeneration);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicState);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicSource);
 VARIANT_ENUM_CAST(SubViewport::UpdateMode);

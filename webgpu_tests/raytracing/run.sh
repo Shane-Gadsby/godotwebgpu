@@ -2,13 +2,37 @@
 # Hardware ray tracing tier (native Vulkan Forward+ with ray queries, TASKS.md 2.71). Needs a GPU with VK_KHR_ray_query.
 #
 #   run.sh <godot editor binary> [out dir]            shots and checks (about a minute)
-#   BENCH=1 run.sh <godot editor binary> [out dir]    also the GPU cost: particles at 1k, 10k and 100k, off screen shading
+#   BENCH=1 run.sh <godot editor binary> [out dir]    also the GPU cost: particles at 1k, 10k and 100k, off screen shading,
+#                                                     alpha tested reflection and GI rays, positional lights, hit shadows
+#                                                     (rt_pass_ms: the ray traced passes alone; compare arms within a round)
 #
 # Checks, each against a control run in the same process (so each can fail):
 #   particles  GPUParticles3D.raytracing_enabled: the floor under the cloud is darker with the particles in the ray
 #              traced scene than without (ray traced shadows replace the shadow map, which does have them).
 #   offscreen  A red slab above the top of the picture: the mirror floor reflects it red with off screen hit shading,
 #              and not with GODOT_RT_SKIP=offscreen (the colour before: the sky).
+#   foliage    Alpha scissor leaf cards over a mirror floor: the reflection under them is green with alpha tested
+#              reflection rays and closer to a mirrored raster render (truth) than with GODOT_RT_SKIP=alpharays, where
+#              the rays pass through the cards to the grey wall behind.
+#   night      A red slab and a green box lit by an omni and a spot light, both above the picture, in a dark scene: the
+#              floor reflects the slab red with the positional lights in off screen hit shading, closer to the truth
+#              render than with GODOT_RT_SKIP=positional (unlit, black).
+#   gishadow   GI on the shaded side of a wall, lit by floor behind the camera that a roof partly shades: the shadow rays
+#              of off screen hits matter (none differs from full by over 10 times full's noise floor, a second full run),
+#              and one shared ray per pixel stays within a fifth of that difference.
+#   gi         GI's spatial filter at half size (High, the default from Low to High) against the full size one: still, along
+#              a camera path and near edges, and in how it changes from frame to frame (flicker), within 1.5 times the
+#              noise between two full size runs; an edge-blind upsample (the control) must be twice as far off near edges.
+#              Low's trace dispatched only over the pixels it traces against the full dispatch (GODOT_RT_SKIP=compact),
+#              within the same noise. Then the cost, from the renderer's pass timestamps (median of four interleaved
+#              rounds): the half size filter's GI pass under 85% of the full size one's at High, and Low's compact trace
+#              cheaper than its full dispatch. Frames and gi_metrics.py's numbers in the out dir.
+#   ao         Ambient occlusion's spatial filter at half size (the default from Low to High, with the upsample following
+#              each pixel's own value) against the full size one, in an overcast courtyard of creases, thin rods and pebbles:
+#              still, in motion, in flicker, near edges and near contacts (edges where the occlusion is strong), within 1.5
+#              times the noise between two full size runs, at High and at Low. Controls: an edge-blind upsample must be 1.4
+#              times as far off near contacts, and the upsample without the signal guide no closer than with it. Cost (median
+#              of four interleaved rounds): the half size filter's AO pass under 70% of the full size one's at High and Low.
 # Exit 0 all passed, 1 a check failed, 2 no ray tracing on this machine.
 B=${1:?usage: run.sh <godot binary> [out dir]}
 OUT=${2:-$(mktemp -d)}
@@ -16,11 +40,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 export PULSE_SINK=claude_silent
 mkdir -p "$OUT"
 fail=0
+# The renderer's per pass GPU timestamps, for the benches' rt_pass_ms.
+[ "$BENCH" = 1 ] && GPU_PROFILE=--gpu-profile
 
 run() { # log name, then the arguments after --
 	local log=$OUT/$1.log
 	shift
-	timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$B" --path "$HERE/project" --rendering-driver vulkan --resolution 480x270 -- --out "$OUT" "$@" > "$log" 2>&1
+	timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$B" --path "$HERE/project" --rendering-driver vulkan --resolution 480x270 $GPU_PROFILE -- --out "$OUT" "$@" > "$log" 2>&1
 	if grep -q RT_UNSUPPORTED "$log"; then
 		echo "SKIP: no hardware ray tracing here"
 		exit 2
@@ -29,6 +55,8 @@ run() { # log name, then the arguments after --
 }
 
 metric() { grep -E "^METRIC $1 $2 " "$OUT/$1.log" | awk '{print $4}'; }
+# gimetric <metrics file> <arm> <still|motion|flicker|edge>
+gimetric() { grep -E "^GIMETRIC arm=$2 " "$1" | tr ' ' '\n' | grep "^$3=" | cut -d= -f2; }
 
 run particles --case particles --mode shots --count 10000
 on=$(metric particles on)
@@ -53,6 +81,147 @@ else
 	fail=1
 fi
 
+# A case whose on arm must beat its control (off) by a margin and land closer to the truth render.
+toward_truth() { # case, what it shows
+	local on off truth
+	on=$(metric "$1" on)
+	off=$(metric "$1" off)
+	truth=$(metric "$1" truth)
+	echo "$1: off $off, on $on, truth $truth"
+	if [ -n "$on" ] && awk -v a="$on" -v b="$off" -v t="$truth" 'BEGIN { d1 = a - t; d2 = b - t; if (d1 < 0) d1 = -d1; if (d2 < 0) d2 = -d2; exit !(a > b + 0.03 && d1 < d2) }'; then
+		echo "PASS $2"
+	else
+		echo "FAIL $1: on $on not above off $off + 0.03 or not closer to truth $truth"
+		fail=1
+	fi
+}
+
+run foliage --case foliage --mode shots
+toward_truth foliage "reflection rays alpha test the leaf cards"
+
+run night --case night --mode shots
+toward_truth night "off screen hits are lit by omni and spot lights"
+
+run gishadow --case gishadow --mode shots --features gi
+full2=$(metric gishadow full2)
+shared=$(metric gishadow shared)
+none=$(metric gishadow none)
+echo "gishadow: mean difference from full GI: full again $full2, shared shadow ray $shared, no shadow rays $none"
+if [ -n "$none" ] && awk -v f="$full2" -v s="$shared" -v n="$none" 'BEGIN { exit !(n > 10 * f && n > 0.01 && s < n * 0.2) }'; then
+	echo "PASS off screen hits' shadow rays shape GI, and a shared ray matches them"
+else
+	echo "FAIL gishadow: none $none not over 10x full2 $full2 (and 0.01), or shared $shared not under a fifth of it"
+	fail=1
+fi
+
+run gi --case gi --mode shots --gi-arms "nogi@off|full@high@half=0|full2@high@half=0|half@high|nearest@high@half=2|low@low|low2@low|lowfull@low@@compact"
+read -r W H < <(grep ^GI_SIZE "$OUT/gi.log" | awk '{print $2, $3}')
+python3 "$HERE/gi_metrics.py" "$OUT/gi_frames" "$W" "$H" full full2 half nearest --nogi nogi --keep > "$OUT/gi_metrics_high.txt"
+python3 "$HERE/gi_metrics.py" "$OUT/gi_frames" "$W" "$H" low low2 lowfull > "$OUT/gi_metrics_low.txt"
+cat "$OUT/gi_metrics_high.txt" "$OUT/gi_metrics_low.txt"
+gi_ok=1
+for m in still motion flicker edge; do
+	floor=$(gimetric "$OUT/gi_metrics_high.txt" full2 $m)
+	half=$(gimetric "$OUT/gi_metrics_high.txt" half $m)
+	if ! awk -v h="$half" -v f="$floor" 'BEGIN { exit !(h != "" && h <= 1.5 * f) }'; then
+		echo "FAIL gi: half size filter's $m error $half over 1.5 times the full size noise $floor"
+		gi_ok=0
+	fi
+done
+for m in still motion flicker; do
+	floor=$(gimetric "$OUT/gi_metrics_low.txt" low2 $m)
+	compact=$(gimetric "$OUT/gi_metrics_low.txt" lowfull $m)
+	if ! awk -v h="$compact" -v f="$floor" 'BEGIN { exit !(h != "" && h <= 1.5 * f) }'; then
+		echo "FAIL gi: Low's compact and full dispatch differ in $m by $compact, over 1.5 times the noise $floor"
+		gi_ok=0
+	fi
+done
+near=$(gimetric "$OUT/gi_metrics_high.txt" nearest edge)
+half=$(gimetric "$OUT/gi_metrics_high.txt" half edge)
+if ! awk -v n="$near" -v h="$half" 'BEGIN { exit !(n != "" && n > 2 * h) }'; then
+	echo "FAIL gi: the edge-blind control's edge error $near not over twice the bilateral upsample's $half (the metric would miss a bad upsample)"
+	gi_ok=0
+fi
+GPU_PROFILE_SAVED=$GPU_PROFILE
+GPU_PROFILE=--gpu-profile
+run gi_cost --case gi --mode bench --rounds 4 --block 40 --gi-arms "full@high@half=0|half@high|lowfull@low@@compact|low@low"
+GPU_PROFILE=$GPU_PROFILE_SAVED
+grep ^BENCH "$OUT/gi_cost.log"
+# Median over the rounds of one arm's ray traced pass time over another's from the same round.
+ratio() {
+	grep ^BENCH "$cost_log" | tr ' ' '\n' | grep -E "^(round|arm|rt_pass_ms)=" | paste -d' ' - - - | awk -v a="$1" -v b="$2" '
+		{ split($1, r, "="); split($2, m, "="); split($3, t, "="); ms[r[2], m[2]] = t[2]; rounds[r[2]] = 1 }
+		END { n = 0; for (k in rounds) if (ms[k, b] > 0) v[++n] = ms[k, a] / ms[k, b]
+			for (i = 2; i <= n; i++) { x = v[i]; j = i - 1; while (j > 0 && v[j] > x) { v[j + 1] = v[j]; j-- } v[j + 1] = x }
+			print (n % 2) ? v[(n + 1) / 2] : (v[n / 2] + v[n / 2 + 1]) / 2 }'
+}
+cost_log=$OUT/gi_cost.log
+half_ratio=$(ratio half full)
+low_ratio=$(ratio low lowfull)
+echo "gi cost: High's GI pass with the half size filter / full size $half_ratio; Low's compact trace / full dispatch $low_ratio"
+if ! awk -v r="$half_ratio" 'BEGIN { exit !(r != "" && r < 0.85) }'; then
+	echo "FAIL gi: the half size filter's GI pass is $half_ratio of the full size one's, not under 0.85"
+	gi_ok=0
+fi
+if ! awk -v r="$low_ratio" 'BEGIN { exit !(r != "" && r < 1.0) }'; then
+	echo "FAIL gi: Low's compact trace is $low_ratio of the full dispatch, not cheaper"
+	gi_ok=0
+fi
+if [ $gi_ok = 1 ]; then
+	echo "PASS GI's half size filter matches the full size one within its noise, for $half_ratio of the cost"
+else
+	fail=1
+fi
+
+run ao --case ao --mode shots --gi-arms "noao@off|full@high@half=0|full2@high@half=0|half@high|plain@high@half=1,upsigma=0|nearest@high@half=2|low@low@half=0|low2@low@half=0|lowhalf@low"
+read -r W H < <(grep ^GI_SIZE "$OUT/ao.log" | awk '{print $2, $3}')
+python3 "$HERE/gi_metrics.py" "$OUT/ao_frames" "$W" "$H" full full2 half plain nearest --nogi noao --keep > "$OUT/ao_metrics_high.txt"
+python3 "$HERE/gi_metrics.py" "$OUT/ao_frames" "$W" "$H" low low2 lowhalf --nogi noao > "$OUT/ao_metrics_low.txt"
+cat "$OUT/ao_metrics_high.txt" "$OUT/ao_metrics_low.txt"
+ao_ok=1
+for m in still motion flicker edge contact; do
+	for pair in "high full2 half" "low low2 lowhalf"; do
+		read -r q floor_arm arm <<< "$pair"
+		floor=$(gimetric "$OUT/ao_metrics_$q.txt" "$floor_arm" $m)
+		half=$(gimetric "$OUT/ao_metrics_$q.txt" "$arm" $m)
+		if ! awk -v h="$half" -v f="$floor" 'BEGIN { exit !(h != "" && h <= 1.5 * f) }'; then
+			echo "FAIL ao: $q half size filter's $m error $half over 1.5 times the full size noise $floor"
+			ao_ok=0
+		fi
+	done
+done
+near=$(gimetric "$OUT/ao_metrics_high.txt" nearest contact)
+plain=$(gimetric "$OUT/ao_metrics_high.txt" plain contact)
+half=$(gimetric "$OUT/ao_metrics_high.txt" half contact)
+if ! awk -v n="$near" -v h="$half" 'BEGIN { exit !(n != "" && n > 1.4 * h) }'; then
+	echo "FAIL ao: the edge-blind control's contact error $near not over 1.4 times the upsample's $half (the metric would miss a bad upsample)"
+	ao_ok=0
+fi
+if ! awk -v p="$plain" -v h="$half" 'BEGIN { exit !(p != "" && h <= p) }'; then
+	echo "FAIL ao: the signal guided upsample's contact error $half is above the unguided one's $plain"
+	ao_ok=0
+fi
+GPU_PROFILE_SAVED=$GPU_PROFILE
+GPU_PROFILE=--gpu-profile
+run ao_cost --case ao --mode bench --rounds 4 --block 40 --gi-arms "full@high@half=0|half@high|lowfull@low@half=0|low@low"
+GPU_PROFILE=$GPU_PROFILE_SAVED
+grep ^BENCH "$OUT/ao_cost.log"
+cost_log=$OUT/ao_cost.log
+high_ratio=$(ratio half full)
+low_ratio=$(ratio low lowfull)
+echo "ao cost: the AO pass with the half size filter / full size: High $high_ratio, Low $low_ratio"
+for r in "$high_ratio" "$low_ratio"; do
+	if ! awk -v r="$r" 'BEGIN { exit !(r != "" && r < 0.7) }'; then
+		echo "FAIL ao: the half size filter's AO pass is $r of the full size one's, not under 0.7"
+		ao_ok=0
+	fi
+done
+if [ $ao_ok = 1 ]; then
+	echo "PASS ambient occlusion's half size filter matches the full size one within its noise, contacts included, for $high_ratio of the cost at High"
+else
+	fail=1
+fi
+
 if [ "$BENCH" = 1 ]; then
 	for n in 1000 10000 100000; do
 		run "bench_particles_$n" --case particles --mode bench --count $n
@@ -62,6 +231,14 @@ if [ "$BENCH" = 1 ]; then
 	grep ^BENCH "$OUT/bench_offscreen_refl.log"
 	run bench_offscreen_gi --case offscreen --mode bench --features reflections,gi
 	grep ^BENCH "$OUT/bench_offscreen_gi.log"
+	run bench_foliage --case foliage --mode bench --features reflections,gi
+	grep ^BENCH "$OUT/bench_foliage.log"
+	run bench_night --case night --mode bench --features reflections,gi
+	grep ^BENCH "$OUT/bench_night.log"
+	for q in medium high; do
+		run "bench_gishadow_$q" --case gishadow --mode bench --features reflections,gi --quality $q
+		grep ^BENCH "$OUT/bench_gishadow_$q.log"
+	done
 fi
 echo "shots and logs in $OUT"
 exit $fail

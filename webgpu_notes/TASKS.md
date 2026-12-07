@@ -3496,8 +3496,10 @@ is in the presenting.
   asks for the hudless copy once the post stack is done; `RendererViewport::_draw_viewport` draws the canvas a second time
   into its own transparent render target (premultiplied colour and opacity, NGX's `pUI`) and calls `finish_viewport()`
   when 3D and 2D are done. `RenderingDevice::screen_set_generated_frame()` passes the interpolated texture to the swap
-  chain (`RDD::swap_chain_set_generated_frame()`, a no-op on every driver but Vulkan). `DLSSVulkan::FGContext` and
-  `DLSSVulkan::FramePresenter` (`drivers/vulkan/dlss_vulkan.*`) are the NGX feature and the presenter.
+  chain (`RDD::swap_chain_set_generated_frame()`, a no-op on every driver but Vulkan). `DLSSVulkan::FGContext`
+  (`drivers/vulkan/dlss_vulkan.*`) is the NGX feature. The presenter was `DLSSVulkan::FramePresenter`; since FSR 3
+  frame generation (§2.87) it is `FramePresenterVulkan` (`drivers/vulkan/frame_presenter_vulkan.*`, built with Vulkan
+  whether or not `dlss=yes`), shared by both.
 - **Presenting.** In `command_queue_execute_and_present()`, after the frame's commands are submitted: acquire a second
   swap chain image, blit the interpolated texture into it in a small command buffer of the presenter's own, present it;
   the real image's present is handed to the presenter's thread, which waits for the GPU to finish the copy, then until
@@ -3695,6 +3697,122 @@ ultra the nearest.
   +0.05 ms (1.30 against 1.31 over three like-clock rounds), reflections and global illumination together 2.71 to 3.38
   (+0.65; four bounce rays a pixel, most of which hit something the picture does not show, each with a shadow ray).
 
+- **Alpha tested reflections and GI, positional lights on off screen hits, the hits' cost (follow-up 4, board task 132),
+  limit 2 closed.** Reflection and GI rays now alpha test with the shadow pass's mask array and `RT_ALPHA_TRACE`
+  (`rt_alpha_inc.glsl` takes its set from `RT_ALPHA_SET`, 2 in those passes), with mask 0xC0 and without the opaque flag,
+  but only on a frame whose scene has a visible alpha tested surface (`FrameParams::visible_alpha`); otherwise they keep
+  the opaque only traversal. Since an alpha instance's custom index is its alpha entry, every instance's hit table entry
+  now also rides in its shader binding table offset (`hit_sbt_range`, 24 bits; ray queries ignore it), which
+  `rt_hit_shade()` reads, and the multimesh pass writes it there too. The texture average is weighted by alpha, so a leaf
+  texture averages to its leaf colour, not the colour of its transparent texels. Off screen hits are now also lit by up to
+  eight omni and spot lights a frame: the renderer gathers the scenario's visible ones (`raytracing_set_scene()` takes
+  them), and the CPU picks the eight that matter most at the camera (energy times distance fade times range squared over
+  distance squared) and fills them in as `LightStorage` does (attenuation, spot cone, physical units, exposure). Each gets
+  a shadow ray at High and Ultra only. Results, all in `webgpu_tests/raytracing` (`run.sh` checks each against its
+  control, with a mirrored raster render as the truth):
+  - foliage (alpha scissor leaf cards over a mirror floor, greenness of the reflection): before -0.008 (the rays passed
+    through the cards to the grey wall), now 0.050, truth 0.065. Cost +0.33 ms of 2.2 for reflections and GI at High,
+    in a scene where the cards fill much of the reflection; in a scene without alpha surfaces, nothing measurable.
+  - night (a red slab and a green box above the picture, lit by an omni and a spot light, redness of the reflection):
+    before 0.001 (black), now 0.080, truth 0.080; only the specular highlight is missing. Cost +0.05 ms median.
+  - GI cost. The +0.65 ms above was whole frames compared across rounds, which trap 128's clock changes swamp. Timed
+    with the renderer's own pass timestamps (`--gpu-profile`) within a round, off screen hit shading costs 0.10 to 0.12
+    ms of the reflection and GI passes' 1.7 to 2.6 ms at High, at a quarter of 1080p. The directional lights' shadow
+    rays are 0.06 to 0.09 of that at High and nothing measurable at Medium. Without them, GI on the shaded side of a
+    wall lit by floor under a roof behind the camera (the gishadow case) differs from the full version by 0.058 mean
+    absolute, 130 times the noise floor (0.00044, full against a second full run), and light leaks under the roof. A
+    shared shadow ray, traced once per pixel and reused by its other hits (`GODOT_RT_HIT_SHADOWS=shared`), was as good
+    (0.0015) but no cheaper. So the shadow rays stay at every quality: the cost is the trace itself (the GI pass is 1.05
+    ms, reflections 0.73, at High), not the hit shading. Fewer samples or half resolution tracing is where a cut would
+    come from, and that is a quality setting's job, not this one's.
+  Debugging aids, read every frame: `GODOT_RT_SKIP=alpharays` (reflections and GI pass through alpha surfaces),
+  `GODOT_RT_SKIP=positional` (no omni or spot light on hits), `GODOT_RT_HIT_SHADOWS=full|shared|none[,positional=0|1]`.
+
+- **The GI pass's cost: a half size spatial filter, and compact interleaved traces (follow-up 5, board task 132).** With the
+  renderer's pass timestamps split where the trace ends (new marks `Ray Traced GI Denoise` and `Ray Traced Reflections
+  Denoise`), 1920 x 1080 shown in a quarter-size window (trap 126), arms interleaved and compared within same-clock rounds
+  (trap 128), the GI pass at High was 1.55 ms: the trace 0.60, the temporal pass 0.11 and the a trous filter 0.85 (four
+  iterations of about 0.2 ms each, whatever the step size). At Low and Medium the trace is 0.06 to 0.10 ms and the filter
+  (three iterations) 0.62. So the filter, not the rays, was most of the cost at every quality, and that is what changed:
+  - **Half size filter** (`DenoiseSettings::half_res_filter`, `rt_denoise.glsl` `MODE_DOWNSAMPLE` and `MODE_UPSAMPLE`). The
+    temporal pass stays at full size; its output goes down to half size, each texel the top left pixel of its 2x2 block plus
+    whichever of the other three lie on the same surface (depth and normal weights); the a trous iterations run there, one
+    fewer than at full size; and a joint bilateral upsample brings it back (the 3 x 3 half size texels around a pixel, a tent
+    times depth times normal weight; where none is on the pixel's surface, a pole thinner than two pixels, the pixel keeps
+    its own temporal value). No new textures: the half size images use the top left quarter of the scratch textures and the
+    history depth the temporal pass has just read. On at Low, Medium and High; Ultra keeps the full size filter.
+  - **Compact interleaved traces** (`RT_INTERLEAVE_COMPACT`, `RaytracingEffects::trace_dispatch_size()`): at an interleave of
+    2 or 4 the trace passes (GI, reflections, ambient occlusion) dispatched a thread per pixel and three in four (or one in
+    two) returned at once, leaving most lanes of every warp idle. Now the dispatch covers only the traced pixels, each
+    thread mapped onto the pixel `rt_pixel_traced()` picks, so the same pixels are traced. `GODOT_RT_SKIP=compact` is the old
+    dispatch.
+  - GI pass, before and after (ms, median of like-clock rounds): Low 0.83 to 0.39 (trace 0.12 to 0.06, filter 0.62 to 0.23),
+    Medium 0.86 to 0.47, High 1.54 to 0.99 (filter 0.85 to 0.30), Ultra 2.37 unchanged (it would be 1.64).
+  - Quality, `webgpu_tests/raytracing`'s new `gi` case (a room lit mostly by bounce light, thin pillars in front of a wall,
+    a still after 120 frames and 48 frames of a camera path that is a function of the frame index; mean absolute error per
+    channel against the full size filter, the indirect light itself being 0.118): High's half size filter 0.00081 still,
+    0.00054 in motion, 0.00050 flicker (the change of the error from frame to frame), 0.00105 near edges, against the noise
+    between two full size runs of 0.00096, 0.00065, 0.00051 and 0.00103. An upsample blind to edges, the control, is 0.00356
+    near edges (3.4 times) and 0.00073 flicker, so the metric does catch a bad upsample. Medium and Low are as close (Medium
+    0.00132 against 0.00131 still). Ultra's half size filter is 0.00025, 0.00029 and 0.00038 against a noise of 0.00015,
+    0.00019 and 0.00028: tiny, but above the noise, so Ultra keeps the full size filter. The compact dispatch is within the
+    noise for GI, ambient occlusion and reflections at Low and Medium. `run.sh` checks the half size filter against the
+    noise, the control against the filter, and both costs (the half size filter's GI pass under 85% of the full size one's,
+    0.64 measured; Low's compact trace cheaper than the full dispatch, 0.86).
+  - Tried and left out: High at an interleave of 2 or at 2 samples halves the trace (0.60 to 0.31 ms) but its error in
+    motion (0.0010 and 0.0012) is well over the noise (0.00065), so High keeps 4 samples in every pixel. Rays cut at half the
+    GI distance cost the same here (they end within it anyway) for five times the error. Filling a pixel the interleave
+    skipped from its traced neighbours (depth and normal aware) instead of the noisy image's last value there changed none
+    of the metrics and cost 0.02 to 0.03 ms. Three full size a trous iterations at High instead of four are worse than the
+    half size filter on every metric and cost more.
+  - Ambient occlusion is all filter too (Low 0.51 ms, Medium 0.71, at 1080p; compaction gained nothing measurable there,
+    its rays being short): a half size filter for it, with an R8 upsample and care for contact detail, is the next cut
+    (done in follow-up 6). Reflections need their filter's sharpness and were not split in a reflective scene yet (also
+    follow-up 6).
+  Measuring aids, read every frame: `GODOT_RT_TUNE_GI` and `GODOT_RT_TUNE_REFLECTIONS` (`samples=`, `interleave=`,
+  `history=`, `atrous=`, `half=0|1|2`, comma separated) override the quality tables; `gi_metrics.py` computes the numbers
+  above from the raw frames the `gi` case writes (`--gi-arms "name@quality@tune@skip|..."`).
+
+- **Ambient occlusion's filter at half size, and what reflections' filter costs (follow-up 6, board task 132).** With a new
+  mark where the AO trace ends (`Ray Traced AO Denoise`), at 1920 x 1080 in a quarter-size window, the AO pass was 0.51 ms
+  at Low (trace 0.03, filter 0.48), 0.71 at Medium (0.04, 0.68), 0.80 at High (0.12, 0.68) and 1.36 at Ultra (0.47, 0.88).
+  - **What changed.** `denoise()` now takes the half size path for an R8 target too (`MODE_UPSAMPLE_R8`), and AO uses it from
+    Low to High. Contact shadows are the risk: they lie within one surface (the floor under a pebble), where depth and
+    normals see no edge, so the upsample can only blur them. It now also follows the pixel's own accumulated value
+    (`DenoiseSettings::upsample_signal_sigma`, 0.1 for AO, ambient light only, widened where the history is short): a half
+    size texel across a contact shadow's border weighs less. GI keeps it off.
+  - **Cost** (same-round ratios over six rounds, the top clock level's ms): Low 0.51 to 0.26, Medium 0.71 to 0.34, High
+    0.80 to 0.43; the pass is about half of what it was at every quality, and the signal guide costs nothing measurable.
+    Ultra would go from 1.36 to 1.02 but keeps the full size filter (below).
+  - **Quality**, `webgpu_tests/raytracing`'s new `ao` case: an overcast courtyard lit by the sky alone (SSAO intensity 4),
+    with wall creases, a step, a sphere, a plank leaning into a corner, rods 2, 4 and 8 cm thick lying on the floor, pebbles
+    and a stack of small boxes, the gi case's still and camera path. `gi_metrics.py` gains `contact`: the error only near
+    edges where the occlusion itself is strong (the picture with AO differs from the one without by over 0.04 there, about
+    2% of the pixels). As multiples of the noise between two full size runs, at High: still 1.12, motion 1.18, flicker 1.10,
+    edges 1.34, contacts 1.29 (0.0162 against 0.0126); without the signal guide contacts are 1.44 to 1.52; the edge-blind
+    upsample (the control) 2.07. Low 1.09 at contacts, Medium 1.20. Ultra, guided, is 3.4 times its far smaller noise at contacts
+    (2.9 still), so it keeps the full size filter.
+  - **Against a converged picture.** Two full size runs only say the half size filter is as far from the full size one as
+    the noise is; near contacts that noise is large (0.012). So the arms were also measured against a picture of the same
+    estimator held 32 frames at each step of the path with a 512 frame history and one a trous pass (a fifth arm field,
+    `hold`, in main.gd). There the full size filter is already 0.121 off at High's contacts (its three iterations blur
+    contact shadows well before half size does), and half size adds 5.4% to that unguided, 2.7% guided; Low and Medium add
+    under 1%, Ultra 4% guided.
+  - **Found on the way, not fixed:** Low and Medium AO is much lighter than High and Ultra in the same scene (contact error
+    0.25 against a 32 sample picture, High 0.1). The trace applies `power` to each frame's mean visibility
+    (`rt_ao.glsl`), and with one sample a frame that mean is 0 or 1, which `pow()` leaves as it is, so the power curve never
+    darkens Low and Medium. Applying `power` after the temporal pass (or to a per-pixel accumulated mean) would make the
+    qualities agree. It is a look change for every scene using Low or Medium, so it wants its own look hand-off.
+  - **Reflections**, measured with a new `refl` case (a glossy metal floor of roughness 0.05, 0.25 or 0.5 reflecting
+    coloured boxes, thin posts and a sphere; `GODOT_RT_TUNE_REFLECTIONS=half=1`). The filter is most of the pass here too:
+    High 0.72 ms, trace 0.14, filter 0.58 (half size 0.27); Medium 0.66, 0.08 and 0.58; Low 0.46, 0.05 and 0.41, the same at
+    every roughness. But half size is not safe for sharp reflections: at roughness 0.05 it is 6 times the noise still and 4
+    to 5 times near edges at High; at 0.25 about twice near edges; only at 0.5 is it close (1.1 overall, 1.4 to 1.5 near
+    edges). So reflections keep the full size filter. If they need the cut, it must be keyed on roughness per pixel: half
+    size above about 0.5, and below it the full size filter or the temporal output as it is (the filter barely touches a
+    mirror once its history is long, since `young_history` is 2), in one pass so the saving survives. Not tried.
+  `GODOT_RT_TUNE_AO` takes the same keys as the other two, and every tune variable takes `upsigma=` too.
+
 **Known limits, in the order they should be closed:**
 1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non
    billboard surfaces, without trails. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
@@ -3702,12 +3820,12 @@ ultra the nearest.
 2. Alpha testing covers shaders that cut with `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` (StandardMaterial3D's scissor and
    hash) and name their albedo texture like it (`texture_albedo`, anything with "albedo", or their one source colour texture).
    Hash is tested as a threshold of 0.5, vertex colour alpha and triplanar mapping are ignored, a texture whose content changes
-   after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out. Only
-   shadows and ambient occlusion see these surfaces; making reflections and global illumination test alpha is the same macro
-   in their shaders plus mask 0xC0, left out because a reflected leaf card needs its hit colour right, which is limit 3.
-3. ~~Off screen hits get the probe or nothing~~ **closed in follow-up 3** (above): they are shaded from the hit table. What is
-   left is the stand in's limits: no omni or spot light, no specular, the texture as its average colour. The next step, if a
-   game needs it, is a world space radiance cache fed by the last frame.
+   after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out.
+   Every pass sees these surfaces since follow-up 4; an off screen hit on one is shaded as its alpha weighted average colour.
+3. ~~Off screen hits get the probe or nothing~~ **closed in follow-up 3** (above): they are shaded from the hit table, and
+   since follow-up 4 lit by omni and spot lights too (eight a frame, the ones that matter most at the camera). What is left
+   is the stand in's limits: no specular, no projector or light cookie, the texture as its average colour. The next step, if
+   a game needs it, is a world space radiance cache fed by the last frame.
 4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
 5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
@@ -6325,7 +6443,7 @@ queue: tells a fault of the split from one of the queue), `..._DEBUG_MAX_ASYNC=n
 barrier stripping), `rendering_server.{h,cpp}`, `core/config/project_settings.cpp`, `render_forward_clustered.cpp` and
 `renderer_scene_render_rd.cpp` (the scopes), docs in `RenderingServer.xml` and `ProjectSettings.xml`.
 
-### 2.87 FSR 3 upscaling on native Vulkan Forward+; XeSS and frame generation ruled out for now `BUILT 2026-12-07` *(AAA list item 11, board task 119, tag `aaa`)*
+### 2.87 FSR 3 upscaling and frame generation on native Vulkan Forward+; XeSS ruled out for now `BUILT 2026-12-07` *(AAA list item 11, board task 119, tag `aaa`)*
 
 Native Linux, Vulkan, Forward+, RTX 4080 SUPER. The web build must keep compiling and does: the effect and its shaders are
 compiled into every build, but `RenderingServer.is_fsr3_supported()` is false without 32 bit image atomics (WebGPU has none), the
@@ -6351,7 +6469,8 @@ FSR 2 that comes with it is left out, so FSR 2 keeps working as it did.
   platform and nothing to test against the 4080 SUPER. A `SCALING_3D_MODE_XESS` with no runtime behind it would be a switch
   that does nothing, so there is none. When Intel ships a Linux library it slots in beside FSR 3 the way DLSS does (a
   driver-side module, `xess=yes`, an installer script, never committed).
-- **FSR 3 frame generation** is not built; see "Not done".
+- **FSR 3 frame generation** is built (board task 132): the SDK's frame interpolation and optical flow, same version,
+  same licence, vendored beside the upscaler. See "Frame generation" below.
 
 **API (mirrors DLSS's, §2.70).**
 - `Viewport.SCALING_3D_MODE_FSR3` (= `RenderingServer.VIEWPORT_SCALING_3D_MODE_FSR3`, value 7; `rendering/scaling_3d/mode`'s list
@@ -6432,13 +6551,79 @@ the resolution, 1280x720, 30 frames. FSR 2 runs at the same ratios as FSR 3's le
   (the SDK's header's `-Wmissing-braces` and unknown MSVC pragmas are silenced around its include in `fsr3.cpp`).
   The shader bake key reference is unchanged: no file of `servers/rendering/shader_toolchain.py`'s list was touched.
 
+**Frame generation (built 2026-12-07, board task 132).** Vendor-neutral 2x frame generation: the engine renders a frame,
+the SDK's frame interpolation invents the one half way back, and §2.70's presenter shows the invented one at once and the
+real one half a real frame later. Only the interpolation source differs from DLSS frame generation; the presenting, the
+pacing and the statistics are the same code.
+- **API.** `Viewport.fsr3_frame_generation` (`Viewport.FSR3FrameGeneration`: `FSR3_FRAME_GENERATION_DISABLED`, `_2X`;
+  project setting `rendering/scaling_3d/fsr3_frame_generation`), `RenderingServer.viewport_set_fsr3_frame_generation()`,
+  `RenderingServer.is_fsr3_frame_generation_supported()`, `RenderingServer.get_fsr3_frame_generation_statistics()`
+  (`presented_fps`, `real_fps`, `latency_ms`; empty when it is off). Unlike DLSS's it works with any 3D scaling mode:
+  Forward+ is made to write dense motion vectors whenever it is on (the same `motion_vectors_store` path FSR 2, FSR 3 and
+  DLSS use), so native, FSR 3, FSR 2 and bilinear all feed it. It needs Forward+ on Vulkan with 32 bit image atomics (what
+  the FSR 3 upscaler needs); unsupported, or a window whose size is not the viewport's, or a viewport that is not 8 bit SDR:
+  one warning, nothing happens. If a viewport asks for both, DLSS frame generation wins. For a racing game: set
+  `get_viewport().fsr3_frame_generation = Viewport.FSR3_FRAME_GENERATION_2X` (offer it when
+  `RenderingServer.is_fsr3_frame_generation_supported()`), keep the viewport the window's size, and read the statistics
+  for an fps readout; `Engine.get_frames_per_second()` and `_process` keep counting real frames.
+- **SDK.** `thirdparty/amd-fsr3` gains `ffx_frameinterpolation.cpp`, `ffx_opticalflow.cpp`, their private and host
+  headers and 18 GLSL passes, as released (one commit), then patches 0006 (flat shader includes, `//#version`, the linear
+  sampler at binding 101 like the upscaler's) and 0007 (`_countof`, `wcscpy_s`, `<cstring>`, a larger context size for
+  the Godot backend's state). The backend in `fsr3.cpp` grew buffer resources, buffer bindings, per-effect pass tables and
+  a mip clamp (the inpainting pyramid binds 13 mips whatever the image has); `fsr3.cpp` is still the only file that
+  includes SDK headers. `FSR3FrameInterpolationEffect` holds one shared device and a backend scratch per component; each
+  frame runs prepare, optical flow, then interpolation in the frame's own command buffer. The passes are one bake group
+  that needs image atomics, like the upscaler's, so the web never compiles them.
+- **Where the code is.** `RendererRD::FSR3FrameGeneration` (`servers/rendering/renderer_rd/effects/fsr3_frame_generation.*`,
+  always compiled, inert off Vulkan) holds per render target the hudless copy, the interpolated image, the previous
+  frame and the SDK context. `RenderForwardClustered` hands it depth, motion vectors, near/far, field of view, jitter and a
+  reset flag (camera cut, frame gap, new context) after the upscale, and copies hudless after the post stack.
+  `RendererViewport::_draw_viewport` calls `finish_viewport()` when 3D and 2D are done; the render target, HUD
+  included, is the present colour, and the SDK's inpainting keeps pixels where it differs from hudless, so the HUD is the
+  real frame's and is not smeared. There is no second canvas pass (DLSS's `pUI`). `FramePresenterVulkan`
+  (`drivers/vulkan/frame_presenter_vulkan.*`, with `frame_presenter_stats.h` free of Vulkan headers) is §2.70's
+  presenter moved out of `dlss_vulkan.*`; it takes a generated frame with no NGX context of its own.
+- **Test hooks.** `GODOT_FSR3_FG_DUMP=<dir>` with `GODOT_FSR3_FG_DUMP_RANGE=a-b` writes `real_N.png`/`gen_N.png`;
+  `GODOT_FSR3_FG_TEST=repeat` presents a copy of the previous real frame as the generated one (the control);
+  `GODOT_UPSCALER_TIMING=1` puts "Frame generation begin/end" timestamps around the passes.
+
+**Frame generation results (2026-12-07; RTX 4080 SUPER, the city road scene of the FSR 3 upscaler work, deterministic
+camera path, a private headless gnome-shell Wayland session because Xvfb presents nothing to pace).**
+- *Presented against real fps.* Always 2.0x: native 1280x720 648/324, 1080p 292-358/145-179, FSR 3 Quality 720p
+  285-344/142-172; latency (engine frame start to the real frame on screen) 7 to 14 ms at those rates. The scene is tiny
+  (0.2-0.5 ms of GPU a frame), so frame generation's own cost decides the real rate: off it runs at 330-560 fps. The
+  `GODOT_DLSS_FG_PASSTHROUGH=1` arm (all the work, the generated frame not presented) holds about 150 real fps and the
+  repeat control (presenting, no interpolation) 217-235, so the cost is the interpolation call. Its CPU side is 1.36 ms a
+  frame (the SDK's host code and about 25 dispatches through `UniformSetCacheRD` and `buffer_update`); in a game at
+  60 to 120 real fps that is a small share, here it is most of the frame.
+- *GPU time per generated frame* (the timestamps above, median of 500 frames, five interleaved rounds; round 5 all at
+  2595 MHz): native 1080p 0.95 ms, FSR 3 Quality at 1080p 0.67 ms, native 720p 0.52 ms. Rounds where the clock sat at
+  1650-1845 MHz read up to 1.45 ms at 1080p, which is why they were interleaved (trap 128). Trap 126's quarter-size window
+  cannot apply: frame generation needs the window to be the viewport's size, and the Wayland session is not Xvfb.
+- *Quality.* Rendered at 60 Hz with frame generation and dumped, and again at 120 Hz without it on the same camera path,
+  so every generated frame has a truth rendered at its moment. Mean PSNR over generated frames 100-220 (dB):
+
+  | Run | Interpolated | Repeat previous (control) | Previous / next real | 50/50 blend |
+  |---|---|---|---|---|
+  | Native, 60 m/s | 26.1 | 19.4 | 19.4 / 19.5 | 21.2 |
+  | Native, 150 m/s | 22.7 | 19.3 | 19.3 / 19.3 | 21.2 |
+  | FSR 3 Quality, 150 m/s | 23.4 | 20.1 | 20.1 / 20.1 | 22.0 |
+
+  The repeat control is always worse than the interpolation, by 3 to 7 dB, so the measure can fail. The real frames line
+  up with the truth run (93 dB native; 29.8 under FSR 3, which is temporal), so the comparison is at the right moment.
+  §2.70's DLSS frame generation measured 23.4 dB on this scene at its own settings. The artefacts that remain are thin
+  things against the sky (power lines, fence rails) doubled or broken at 150 m/s, and the near road markings' edges.
+- *HUD.* A `Label` on a `CanvasLayer` stays sharp and where it is in generated frames (look hand-off).
+- *Runtime.* A cycle of scaling mode, quality and window size every 20 frames with frame generation on (FSR 3 modes,
+  native, FSR 2, a 1000x600 window), and frame generation switched off and on ten times, run with no error.
+- *Builds.* The editor builds with `dev_mode=yes` (werror, gcc) and with `dlss=yes`.
+
 **Not done.**
-- **Frame generation.** FSR 3's frame generation is the SDK's frame interpolation and optical flow components (about two dozen
-  passes, GPU buffers and a counter readback) plus a presenter. §2.70's presenter (two swap chain images, the real one a half
-  frame late, `RD::screen_set_generated_frame()`) is vendor-neutral and would take FSR 3's interpolated image in place of NGX's,
-  but the SDK's own version of that presenter is DX12 only and its backend interface needs buffers, which the one written here
-  does not have. It was not started, so nothing in this section claims it: the work is the backend's buffer support, the
-  optical flow and interpolation pass tables, and feeding `DLSSFrameGeneration`'s textures.
+- **Frame generation:** more than 2x (the SDK's interpolation makes one frame between two), HDR and 10 bit output, a
+  window whose size is not the viewport's, the SDK's own pacing and async compute (we present through §2.70's presenter on
+  the graphics queue), the SDK's debug view, motion blur halved for
+  generated frames, a latency reducer, and the CPU cost of the call (fewer uniform set lookups, constant buffers in one
+  ring update). Not tried on AMD or Intel hardware, which is the point of being vendor-neutral: only on the 4080 SUPER.
 - The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
 - Stereo (XR), HDR output, a transparency and composition mask.
 

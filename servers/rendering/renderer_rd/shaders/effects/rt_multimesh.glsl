@@ -36,7 +36,7 @@ layout(push_constant, std430) uniform Params {
 	uint address_low;
 	uint address_high;
 	uint custom_mask; // instanceCustomIndex | mask << 24, the same for every instance.
-	uint flags; // Instance flags, already shifted into the top eight bits.
+	uint flags; // Instance flags, already shifted into the top eight bits, | the shader binding table offset (the hit table entry).
 }
 params;
 

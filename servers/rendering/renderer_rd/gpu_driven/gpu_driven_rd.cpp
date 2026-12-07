@@ -504,7 +504,7 @@ bool GpuDrivenRD::_cull(Context p_context, bool p_two_phase, DepthSource p_depth
 		v.camera_near[0] = view.camera_position.x;
 		v.camera_near[1] = view.camera_position.y;
 		v.camera_near[2] = view.camera_position.z;
-		v.camera_near[3] = view.near;
+		v.camera_near[3] = view.z_near;
 		v.params[0] = view.min_pixels;
 		v.params[1] = view.pixel_scale;
 		v.params[2] = view.orthogonal ? 1.0f : 0.0f;

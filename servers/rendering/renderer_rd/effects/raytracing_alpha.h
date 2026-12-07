@@ -117,8 +117,9 @@ public:
 	// mask layers, an unusable texture): the surface then stays out of the scene.
 	uint32_t get_entry(const Request &p_request);
 
-	// The uniform set (set 1) the passes that test alpha bind, made for p_shader.
-	RID get_uniform_set(RID p_shader);
+	// The uniform set the passes that test alpha bind (set 1, or set 2 in the reflection and global illumination passes),
+	// made for p_shader.
+	RID get_uniform_set(RID p_shader, uint32_t p_set = 1);
 
 	RaytracingAlpha();
 	~RaytracingAlpha();

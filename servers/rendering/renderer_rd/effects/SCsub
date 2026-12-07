@@ -67,10 +67,16 @@ env_thirdparty = env_effects.Clone()
 env_thirdparty.disable_warnings()
 env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
 
-# FSR 3's upscaler (FidelityFX SDK 1.1.4). Its ffx_assert.cpp is the same file as FSR 2's (same symbols, same
-# signatures), so only FSR 2's is compiled.
+# FSR 3's upscaler, frame interpolation and optical flow (FidelityFX SDK 1.1.4). Its ffx_assert.cpp is the same file
+# as FSR 2's (same symbols, same signatures), so only FSR 2's is compiled.
 fsr3_dir = "#thirdparty/amd-fsr3/"
-fsr3_sources = ["ffx_fsr3upscaler.cpp", "ffx_message.cpp", "ffx_object_management.cpp"]
+fsr3_sources = [
+    "ffx_fsr3upscaler.cpp",
+    "ffx_frameinterpolation.cpp",
+    "ffx_opticalflow.cpp",
+    "ffx_message.cpp",
+    "ffx_object_management.cpp",
+]
 fsr3_sources = [fsr3_dir + file for file in fsr3_sources]
 
 env_thirdparty_fsr3 = env_effects.Clone()

@@ -998,6 +998,8 @@ private:
 		RID pending_scenario;
 		RID pending_viewport;
 		LocalVector<RaytracingInstance> pending_instances;
+		LocalVector<RID> pending_lights; // The scenario's omni and spot light instances, on screen or not.
+		bool visible_alpha = false; // This frame's surfaces include one with MASK_ALPHA.
 		LocalVector<RendererRD::RaytracingScene::Surface> surfaces;
 
 		// The render in progress.
@@ -1019,7 +1021,7 @@ private:
 	void _raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness);
 	bool _raytracing_reflections_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	void _raytracing_process_gi(RenderDataRD *p_render_data, RID p_normal_roughness);
-	void _raytracing_hit_shading(RenderDataRD *p_render_data);
+	void _raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows);
 	bool _raytracing_gi_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	Rect2i _raytracing_light_screen_rect(RenderDataRD *p_render_data, const Vector3 &p_position, float p_radius);
 
@@ -1077,7 +1079,7 @@ public:
 	virtual bool volumetric_clouds_is_supported() const override { return clouds != nullptr && atmosphere != nullptr; }
 	virtual bool particle_lights_is_supported() const override { return particle_lights != nullptr; }
 	virtual bool raytracing_wants_scene(RID p_viewport) override;
-	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) override;
+	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count, const RID *p_lights, uint32_t p_light_count) override;
 
 	/* SDFGI UPDATE */
 

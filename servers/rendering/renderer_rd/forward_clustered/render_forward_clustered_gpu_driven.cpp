@@ -194,7 +194,7 @@ bool RenderForwardClustered::_gpu_driven_cull(const RenderDataRD *p_render_data,
 		view.planes[i] = planes[i];
 	}
 	view.camera_position = transform.origin;
-	view.near = projection.get_z_near();
+	view.z_near = projection.get_z_near();
 	view.orthogonal = projection.is_orthogonal();
 	view.pixel_scale = 0.5f * p_render_buffers->get_internal_size().y * Math::abs(projection.columns[1][1]);
 	view.use_occlusion = p_use_occlusion && gpu_driven->uses_occlusion();
@@ -327,7 +327,7 @@ void RenderForwardClustered::_gpu_driven_add_shadow_view(RID p_framebuffer, cons
 		view.planes[Projection::PLANE_NEAR] = Plane(Vector3(0.0f, 1.0f, 0.0f), 1.0e30f);
 	}
 	view.camera_position = p_transform.origin;
-	view.near = p_projection.get_z_near();
+	view.z_near = p_projection.get_z_near();
 	if (two_phase) {
 		// The matrix the map was drawn through (RenderSceneDataRD::update_ubo()).
 		Projection correction;

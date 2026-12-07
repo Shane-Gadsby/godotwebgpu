@@ -66,7 +66,8 @@ public:
 
 	struct FrameParams {
 		RID tlas;
-		RaytracingAlpha *alpha = nullptr; // What the shadow and ambient occlusion passes alpha test with.
+		RaytracingAlpha *alpha = nullptr; // What every pass alpha tests with.
+		bool visible_alpha = false; // A surface reflection and GI rays can hit (MASK_ALPHA) has an alpha test.
 		Projection projection; // The view's projection, as the renderer gives it.
 		Projection prev_projection;
 		// TAA/DLSS/FSR 2 jitter, in the units Projection::add_jitter_offset() takes. view_projection carries none: the
@@ -91,6 +92,18 @@ public:
 		float signal_sigma = 0.0;
 		float young_history = 4.0;
 		float firefly = 0.0; // Colour signals: how many times brighter than its brightest neighbour a sample may be (0: no limit).
+		// The spatial filter at half size: down after the temporal pass, the a trous iterations there (one fewer, each
+		// covering what the next one up did), and back up guided by depth and normals. About a third of the filter's cost, for
+		// signals smooth enough not to show it (global illumination, ambient occlusion). Only for a full size target.
+		enum HalfResFilter {
+			HALF_RES_OFF,
+			HALF_RES_BILATERAL,
+			HALF_RES_NEAREST, // Upsampled from the texel each pixel falls in, blind to edges: only the tests' control.
+		};
+		HalfResFilter half_res_filter = HALF_RES_OFF;
+		// The upsample also weighs each half size texel by how close its signal is to the pixel's own accumulated one (0:
+		// off), so detail within one surface, which depth and normals cannot see (a contact shadow), keeps its edge.
+		float upsample_signal_sigma = 0.0;
 	};
 
 	// How reflection and global illumination rays shade a surface the last frame's picture does not show (rt_hit_inc.glsl).
@@ -116,6 +129,27 @@ public:
 		};
 		Light lights[MAX_LIGHTS];
 		uint32_t light_count = 0;
+		// Omni and spot lights (RTHitPositional): a few per frame, nearest and brightest first.
+		static constexpr uint32_t MAX_POSITIONAL = 8;
+		struct Positional {
+			Vector3 position;
+			float inv_range = 1.0;
+			Color color; // Linear, times its energy as the scene shader gets it.
+			float attenuation = 1.0; // The attenuation (decay) exponent.
+			Vector3 spot_direction; // The way a spot light shines.
+			float spot_cos_angle = -2.0; // -2: an omni light.
+			float spot_exponent = 1.0; // 1 / spot_attenuation.
+			uint32_t shadow_mask = 0; // Folded caster layers; 0 for a light without shadows.
+		};
+		Positional positional[MAX_POSITIONAL];
+		uint32_t positional_count = 0;
+		// Which shadow rays a hit casts (RT_HIT_SHADOWS_* in rt_hit_inc.glsl): by the pass's quality.
+		enum : uint32_t {
+			SHADOWS_DIRECTIONAL = 1,
+			SHADOWS_POSITIONAL = 2,
+			SHADOWS_SHARED = 4, // The directional lights' rays once per pixel, not once per hit.
+		};
+		uint32_t shadows = SHADOWS_DIRECTIONAL;
 	};
 
 	struct ShadowLight {
@@ -142,6 +176,9 @@ private:
 		DENOISE_MODE_COPY,
 		DENOISE_MODE_COPY_R8,
 		DENOISE_MODE_MIX_RAW,
+		DENOISE_MODE_DOWNSAMPLE,
+		DENOISE_MODE_UPSAMPLE,
+		DENOISE_MODE_UPSAMPLE_R8,
 		DENOISE_MODE_MAX,
 	};
 
@@ -191,7 +228,8 @@ private:
 		uint32_t last_frame_valid;
 		uint32_t interleave;
 		uint32_t closest_hit;
-		uint32_t pad[3];
+		uint32_t alpha_test;
+		uint32_t pad[2];
 	};
 
 	struct HitLightingUBO {
@@ -201,6 +239,7 @@ private:
 		float misc[4];
 		uint32_t counts[4];
 		float lights[HitShading::MAX_LIGHTS][8];
+		float positional[HitShading::MAX_POSITIONAL][16];
 	};
 
 	struct GIPushConstant {
@@ -213,7 +252,8 @@ private:
 		uint32_t last_frame_valid;
 		uint32_t interleave;
 		uint32_t closest_hit;
-		uint32_t pad[3];
+		uint32_t alpha_test;
+		uint32_t pad[2];
 	};
 
 	struct TemporalPushConstant {
@@ -232,8 +272,15 @@ private:
 		float normal_power;
 		float signal_sigma;
 		float young_history;
-		float pad;
+		int32_t guide_scale; // 2: the signal is at half size (DenoiseSettings::half_res_filter).
 		int32_t rect_offset[2];
+	};
+
+	struct ResamplePushConstant {
+		float depth_sigma;
+		float normal_power;
+		uint32_t nearest;
+		float signal_sigma;
 	};
 
 	RtShadowsShaderRD shadows_shader;
@@ -268,6 +315,8 @@ private:
 	RtDenoiseShaderRD denoise_shader;
 	RID denoise_shader_version;
 	RID denoise_pipelines[DENOISE_MODE_MAX];
+	// denoise()'s spatial filter at half size (DenoiseSettings::half_res_filter), after its temporal pass.
+	void _denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, const RD::Uniform &p_u_scene, const RD::Uniform &p_u_depth, const RD::Uniform &p_u_normal, RID p_temporal, RID p_temporal_depth, RID p_spare_depth, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8);
 
 	RID scene_ubo;
 	RID hit_lighting_ubo;
@@ -339,6 +388,14 @@ public:
 		uint32_t interleave = 1;
 		bool closest_hit = false;
 	};
+
+	static constexpr uint32_t TRACE_INTERLEAVE_COMPACT = 0x100; // RT_INTERLEAVE_COMPACT in rt_common_inc.glsl.
+	// The threads a trace pass with this interleave dispatches over a p_size render: only the pixels it traces (see
+	// RT_INTERLEAVE_COMPACT in rt_common_inc.glsl).
+	static Size2i trace_dispatch_size(const Size2i &p_size, uint32_t p_interleave);
+	// The interleave value a trace pass's push constant takes: p_interleave with the compact flag, unless
+	// GODOT_RT_SKIP=compact asks for the full dispatch (a debugging aid, read every frame; the same pixels either way).
+	static uint32_t trace_interleave(uint32_t p_interleave);
 
 	// Traces diffuse bounce rays into the noisy texture of the global illumination context.
 	void trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const GISettings &p_settings);
