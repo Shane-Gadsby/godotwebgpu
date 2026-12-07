@@ -7392,6 +7392,13 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
     in a scene with movers should be near the cascades', not a multiple. Related: do not poll a shared scratchpad name; another session
     overwrote `build1.log` and the build looked like it had failed.
 
+125. **A feature's scene-shader code must be guarded for every variant it lands in, and tested next to the other features** (2026-12-07,
+§2.88, §2.89). Weather's functions compiled into the SDFGI voxelisation pass (`MODE_RENDER_SDF`), which has no
+`weather_mask_texture`, and the shadow clipmap's into `shadows_disabled` materials, which have no `quick_hash()`. Every
+check passed: each tier ran its own feature with the others off. The racing game found it at once (an abort on one track,
+no first frame on another). Guard the definitions exactly like their only caller, and add the feature to
+`webgpu_tests/scene_variant_guards/`, which turns the scene-shader features on together.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,

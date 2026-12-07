@@ -1071,7 +1071,8 @@ layout(location = 2) out vec2 motion_vector;
 #include "../scene_forward_gi_inc.glsl"
 #include "../scene_forward_lights_inc.glsl"
 
-#ifdef SHADOW_CLIPMAP_ENABLED
+#if defined(SHADOW_CLIPMAP_ENABLED) && !defined(SHADOWS_DISABLED)
+// Not with shadows_disabled: quick_hash() and every caller are left out then.
 // One bilinear shadow comparison against a level's torus: the 2x2 texels around the point, each compared the way the
 // cascades' sampler does (the point nearer to the light than what the map holds is lit), weighted like a bilinear fetch.
 float shadow_clipmap_tap(uint p_level, uint p_dynamic_layer, vec2 p_uv, float p_ref, float p_resolution) {
@@ -1163,11 +1164,12 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	}
 	return 1.0;
 }
-#endif // SHADOW_CLIPMAP_ENABLED
+#endif // SHADOW_CLIPMAP_ENABLED && !SHADOWS_DISABLED
 
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
-#ifdef WEATHER_ENABLED
+#if defined(WEATHER_ENABLED) && !defined(MODE_RENDER_SDF)
+// Not in the SDFGI voxelisation pass: it has no weather_mask_texture, and weather_apply() is not called there.
 // Wet surfaces (webgpu_notes/TASKS.md section 2.88): the weather's wetness applied to every lit material after its own
 // code and the decals have run, so the colour pass and the normal-roughness pass (which the screen-space and the ray
 // traced reflections read) see the same surface. Everything is a function of the surface's world position, never of
@@ -1308,7 +1310,7 @@ void weather_apply(inout vec3 p_albedo, inout float p_roughness, inout float p_m
 	}
 	p_normal = normalize(mix(p_normal, flat_normal, smoothstep(0.0, 0.5, puddle)));
 }
-#endif // WEATHER_ENABLED
+#endif // WEATHER_ENABLED && !MODE_RENDER_SDF
 
 #ifndef MODE_RENDER_DEPTH
 
