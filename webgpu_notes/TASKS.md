@@ -4666,7 +4666,7 @@ each piece did not need its own ten files of plumbing.
   SSR and glow on as a frame's worth of other work, the camera turning every frame so nothing is cached, the mean of
   `viewport_get_measured_render_time_gpu` over every frame, six arms interleaved over ten rounds). **There is no locked clock:
   `nvidia-smi -lgc` needs root.** The same arm took 1.0 to 1.4 ms in some rounds and 8.0 to 9.0 ms in others, the GPU switching
-  between its boost and its idle clock under a frame this small (trap 127), so the table is two tables:
+  between its boost and its idle clock under a frame this small (trap 128), so the table is two tables:
 
   | Arm | boost clock rounds, mean ms | low clock rounds, mean ms |
   |---|---|---|
@@ -7714,7 +7714,7 @@ back, and `set_general_defines()` freed the `CharString` that the editor's own b
 `set_variant_define_text()` now wait for every version's compiles first; ASan then passed 10 runs of 10. Text that a
 background compile reads by pointer is only replaced after `_compile_all_versions_ensure_finished()`.
 
-127. **A small frame measures the GPU's clock, not the pass** (2026-12-07, §2.77 phase 2). At 1080p the whole Forward+ test scene is
+128. **A small frame measures the GPU's clock, not the pass** (2026-12-07, §2.77 phase 2). At 1080p the whole Forward+ test scene is
 1.3 ms of GPU time at the 4080's boost clock and about 8.5 ms at its idle one, and the card flips between the two from one round
 to the next (the same arm: 1.0, 1.4, 8.2, 8.3, 7.5 ms). Round after round of interleaved arms still gave "shafts cost 1.1 ms" and
 then "shafts cost nothing", both read off the same table. Without root there is no `nvidia-smi -lgc`. Either bring the frame to
