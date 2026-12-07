@@ -381,6 +381,7 @@ void Box3DSpace3D::dequeue_call_queries(SelfList<Box3DArea3D> *p_area) {
 void Box3DSpace3D::enqueue_shapes_changed(SelfList<Box3DObject3D> *p_object) {
 	if (!p_object->in_list()) {
 		shapes_changed_list.add(p_object);
+		pending_changes.set();
 	}
 }
 
@@ -417,6 +418,7 @@ void Box3DSpace3D::dequeue_kinematic(SelfList<Box3DBody3D> *p_body) {
 void Box3DSpace3D::enqueue_joints_changed(SelfList<Box3DJoint3D> *p_joint) {
 	if (!p_joint->in_list()) {
 		joints_changed_list.add(p_joint);
+		pending_changes.set();
 	}
 }
 
@@ -427,6 +429,14 @@ void Box3DSpace3D::dequeue_joints_changed(SelfList<Box3DJoint3D> *p_joint) {
 }
 
 void Box3DSpace3D::flush_pending_shapes() {
+	// The lists only grow on the thread that owns the scene, never while queries run, so a clear flag means nothing to do.
+	if (!pending_changes.is_set()) {
+		return;
+	}
+	MutexLock lock(flush_mutex);
+	if (!pending_changes.is_set()) {
+		return; // Another query thread flushed while this one waited.
+	}
 	while (shapes_changed_list.first()) {
 		Box3DObject3D *object = shapes_changed_list.first()->self();
 		object->commit_shapes();
@@ -436,6 +446,7 @@ void Box3DSpace3D::flush_pending_shapes() {
 		Box3DJoint3D *joint = joints_changed_list.first()->self();
 		joint->rebuild();
 	}
+	pending_changes.clear();
 }
 
 int Box3DSpace3D::get_awake_body_count() const {

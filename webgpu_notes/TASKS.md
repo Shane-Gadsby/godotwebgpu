@@ -7812,6 +7812,16 @@ then "shafts cost nothing", both read off the same table. Without root there is 
 where the clock stays up (a game's worth of work, not a plane and some boxes) or split the rounds by their level before comparing,
 and never mix the two; and compare against the same scene with only the one switch off (a night against a night, not against a day).
 
+129. **A physics query that tidies up first is not thread safe** (2026-12-07). The path-traced reverb casts rays from up to
+   8 WorkerThreadPool tasks while the main thread waits. Box3D's queries start with `flush_pending_shapes()`, which
+   rebuilds the shapes of every object changed since the last step, so when the scene had changed that frame several
+   query threads rebuilt them at once, and one destroyed a hull another was casting against (SIGSEGV in
+   `b3RayCastHull` on a shape with `id -1`, or an abort; about one run in three of the reverb clip test, at its end). Fix:
+   one thread flushes under a mutex while the others wait, behind a flag so an idle frame takes no lock
+   (`Box3DSpace3D::flush_pending_shapes()`). `webgpu_tests/box3d_concurrent_queries/run.sh` moves 200 hull shapes every
+   frame and casts from 8 pool tasks: it crashed 5 runs in 5 before, and passes on all three engines after. Any new query
+   entry point that changes state first must take the same lock.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,

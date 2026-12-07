@@ -32,7 +32,9 @@
 
 #include "../misc/box3d_common.h"
 
+#include "core/os/mutex.h"
 #include "core/templates/hash_set.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/templates/self_list.h"
@@ -51,6 +53,10 @@ class Box3DSpace3D {
 	SelfList<Box3DBody3D>::List force_bodies_list;
 	SelfList<Box3DBody3D>::List kinematic_bodies_list;
 	SelfList<Box3DJoint3D>::List joints_changed_list;
+	// Queries flush the lists above, and they may come from several threads at once (the reverb tracer's pool tasks):
+	// one thread rebuilds while the others wait, or one would destroy shapes another is casting against.
+	SafeFlag pending_changes;
+	BinaryMutex flush_mutex;
 
 	HashSet<Box3DBody3D *> bodies;
 	HashSet<Box3DBody3D *> contact_reporters;
