@@ -114,7 +114,7 @@ public:
 	struct View {
 		Plane planes[6]; // Outward normals, as Projection::get_projection_planes() returns them.
 		Vector3 camera_position;
-		float near = 0.05f;
+		float z_near = 0.05f; // Not "near": a macro on Windows.
 		float pixel_scale = 1.0f; // Pixels per unit at distance 1 (per unit when orthographic).
 		bool orthogonal = false;
 		float error_threshold = 1.0f; // Pixels.

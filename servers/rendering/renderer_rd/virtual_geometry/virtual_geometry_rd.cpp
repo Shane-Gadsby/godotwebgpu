@@ -721,7 +721,7 @@ uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU
 		// each at the full size would cost memory a frame's worth of shadow views cannot spare. Generous on purpose: a
 		// cut that outgrows its region loses clusters (counted by the cull and warned about).
 		const float radius = p_surface->radius * p_max_scale;
-		const float distance = p_view.orthogonal ? 1.0f : MAX((p_instance.transform.origin - p_view.camera_position).length() - radius, p_view.near);
+		const float distance = p_view.orthogonal ? 1.0f : MAX((p_instance.transform.origin - p_view.camera_position).length() - radius, p_view.z_near);
 		const float diameter = 2.0f * radius * p_view.pixel_scale / distance / MAX(p_view.error_threshold, 0.1f);
 		const float estimate = 256.0f + diameter * diameter * 0.25f;
 		capacity = MIN(capacity, (uint32_t)MIN(estimate, 1.0e9f));
@@ -739,7 +739,7 @@ void VirtualGeometryRD::_cluster_range(const SurfaceGPU *p_surface, const CullIn
 	const float radius = p_surface->radius * p_max_scale;
 	const float distance = (p_instance.transform.origin - p_view.camera_position).length();
 	const float far_distance = distance + radius;
-	const float near_distance = MAX(distance - radius, p_view.near);
+	const float near_distance = MAX(distance - radius, p_view.z_near);
 	const float pixels = p_max_scale * p_view.pixel_scale;
 	// A hair of room each way for the float differences between here and the shader.
 	const float threshold = p_view.error_threshold;
@@ -936,7 +936,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 			// most all of the mesh), so the first frame, before the GPU's own count is known, has room.
 			const View &v = p_views[ci.view_index];
 			const float radius = s->radius * g.max_scale;
-			const float distance = v.orthogonal ? 1.0f : MAX((ci.transform.origin - v.camera_position).length() - radius, v.near);
+			const float distance = v.orthogonal ? 1.0f : MAX((ci.transform.origin - v.camera_position).length() - radius, v.z_near);
 			const float pixels = radius * v.pixel_scale / distance;
 			const float area = 3.1416f * pixels * pixels / MAX(v.error_threshold * v.error_threshold, 0.01f);
 			estimated_triangles += (uint64_t)MIN(2.0f * area, (float)s->source_triangle_count);
@@ -1041,7 +1041,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		v.camera_near[0] = view.camera_position.x;
 		v.camera_near[1] = view.camera_position.y;
 		v.camera_near[2] = view.camera_position.z;
-		v.camera_near[3] = view.near;
+		v.camera_near[3] = view.z_near;
 		v.params[0] = view.pixel_scale;
 		v.params[1] = view.error_threshold;
 		v.params[2] = view.orthogonal ? 1.0f : 0.0f;

@@ -2320,7 +2320,7 @@ void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render
 		view.planes[i] = planes[i];
 	}
 	view.camera_position = transform.origin;
-	view.near = projection.get_z_near();
+	view.z_near = projection.get_z_near();
 	view.orthogonal = projection.is_orthogonal();
 	view.pixel_scale = 0.5f * p_render_buffers->get_internal_size().y * Math::abs(projection.columns[1][1]);
 	view.error_threshold = virtual_geometry->get_error_threshold();
@@ -2376,7 +2376,7 @@ void RenderForwardClustered::_virtual_geometry_add_shadow_view(const Projection 
 		view.planes[Projection::PLANE_NEAR] = Plane(Vector3(0.0f, 1.0f, 0.0f), 1.0e30f);
 	}
 	view.camera_position = p_transform.origin;
-	view.near = p_projection.get_z_near();
+	view.z_near = p_projection.get_z_near();
 	// Pixels per unit on the shadow map, as the camera's is on the screen. The error threshold is in shadow map texels.
 	view.pixel_scale = 0.5f * p_pixels.y * Math::abs(p_projection.columns[1][1]);
 	view.error_threshold = virtual_geometry->get_shadow_error_threshold();
