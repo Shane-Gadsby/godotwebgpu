@@ -186,6 +186,16 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	SafeNumeric<uint64_t> present_blocked_usec;
 	bool present_id_support = false;
 	bool timeline_semaphore_support = false;
+
+	// Async compute (webgpu_notes/TASKS.md section 2.86).
+	struct AsyncCompute {
+		bool requested = false; // The project setting, read before the device is made.
+		bool ready = false; // A compute queue exists, timeline semaphores are on, and the sharing mode is set.
+		uint32_t family = UINT32_MAX; // A compute family without graphics.
+		// The families a buffer or texture is shared between (main, transfer and compute), so the compute queue needs no
+		// ownership transfers. Empty when async compute is off, which keeps every resource exclusive as before.
+		TightLocalVector<uint32_t> concurrent_families;
+	} async_compute;
 	// VK_NV_low_latency2: swap chains are made latency capable and RenderingLowLatency sleeps and stamps frames through them.
 	struct LowLatency {
 		bool supported = false;
@@ -415,14 +425,22 @@ private:
 public:
 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) override final;
 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) override final;
+	virtual Error command_queue_execute_timeline(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_wait_value, SemaphoreID p_signal_timeline, uint64_t p_signal_value) override final;
 	virtual void command_queue_free(CommandQueueID p_cmd_queue) override final;
 
+	virtual bool async_compute_is_supported() const override final { return async_compute.ready; }
+	virtual CommandQueueFamilyID async_compute_queue_family_get() override final;
+	virtual SemaphoreID timeline_semaphore_create() override final;
+
 private:
+	Error _command_queue_execute(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_timeline_wait_value, SemaphoreID p_signal_timeline, uint64_t p_timeline_signal_value);
+
 	// ----- POOL -----
 
 	struct CommandPool {
 		VkCommandPool vk_command_pool = VK_NULL_HANDLE;
 		CommandBufferType buffer_type = COMMAND_BUFFER_TYPE_PRIMARY;
+		bool graphics_capable = true; // False for a pool of a family without graphics: barriers must not name graphics stages.
 		LocalVector<CommandBufferInfo *> command_buffers_created;
 	};
 
@@ -438,6 +456,7 @@ private:
 		VkCommandBuffer vk_command_buffer = VK_NULL_HANDLE;
 		Framebuffer *active_framebuffer = nullptr;
 		RenderPassInfo *active_render_pass = nullptr;
+		bool graphics_capable = true;
 	};
 
 public:

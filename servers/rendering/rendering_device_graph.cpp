@@ -30,6 +30,8 @@
 
 #include "rendering_device_graph.h"
 
+#include "core/os/os.h"
+
 #define PRINT_RENDER_GRAPH 0
 #define FORCE_FULL_ACCESS_BITS 0
 #define PRINT_RESOURCE_TRACKER_TOTAL 0
@@ -393,15 +395,20 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 	}
 
 	if (r_command->type == RecordedCommand::TYPE_CAPTURE_TIMESTAMP) {
-		// All previous commands starting from the previous timestamp should be adjacent to this command.
+		// All previous commands starting from the previous timestamp should be adjacent to this command. Async compute
+		// commands are left out: they run on another queue, so the timestamps time the main queue, which is what the
+		// frame's measured GPU time is for (and a timestamp that waited for them would put the overlap back).
 		int32_t start_command_index = uint32_t(MAX(command_timestamp_index, 0));
 		for (int32_t i = start_command_index; i < p_command_index; i++) {
+			if (async_compute_enabled && reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offsets[i]])->async_queue) {
+				continue;
+			}
 			_add_adjacent_command(i, p_command_index, r_command);
 		}
 
 		// Make this command the new active timestamp command.
 		command_timestamp_index = p_command_index;
-	} else if (command_timestamp_index >= 0) {
+	} else if (command_timestamp_index >= 0 && !r_command->async_queue) {
 		// Timestamp command should be adjacent to this command.
 		_add_adjacent_command(command_timestamp_index, p_command_index, r_command);
 	}
@@ -599,6 +606,22 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		ResourceTracker *search_tracker = resource_has_parent ? resource_tracker->parent : resource_tracker;
 		bool different_usage = resource_tracker->usage != new_resource_usage;
 		bool write_usage_after_write = (write_usage && search_tracker->write_command_or_list_index >= 0);
+		if (async_compute_enabled) {
+#ifdef DEV_ENABLED
+			static const bool debug_skip_state_edges = OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_DEBUG_SKIP_STATE_EDGES") == "1";
+#else
+			constexpr bool debug_skip_state_edges = false;
+#endif
+			if (!debug_skip_state_edges && search_tracker->state_command_index >= 0 && search_tracker->state_command_index != p_command_index && search_tracker->state_command_async != r_command->async_queue) {
+				// The layout or barrier this resource is in was set by a command on the other queue. This command may
+				// rely on it, and two queues do not order themselves, so wait for that command.
+				_add_adjacent_command(search_tracker->state_command_index, p_command_index, r_command);
+			}
+			if (different_usage || write_usage_after_write) {
+				search_tracker->state_command_index = p_command_index;
+				search_tracker->state_command_async = r_command->async_queue;
+			}
+		}
 		if (different_usage || write_usage_after_write) {
 			// A barrier must be pushed if the usage is different of it's a write usage and there was already a command that wrote to this resource previously.
 			if (resource_tracker->texture_driver_id.id != 0) {
@@ -1194,7 +1217,7 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 
 				const RecordedDrawListCommand *draw_list_command = reinterpret_cast<const RecordedDrawListCommand *>(command);
 
-				if (draw_list_command->split_cmd_buffer) {
+				if (draw_list_command->split_cmd_buffer && !recording_async_segments) {
 					// Create or reuse a command buffer and finish recording the current one.
 					driver->command_buffer_end(r_command_buffer);
 
@@ -1830,6 +1853,10 @@ void RenderingDeviceGraph::begin() {
 	frames[frame].secondary_command_buffers_used = 0;
 	draw_instruction_list.index = 0;
 	compute_instruction_list.index = 0;
+	async_command_count = 0;
+#ifdef DEV_ENABLED
+	debug_tagged_count = 0;
+#endif
 	tracking_frame++;
 
 #ifdef DEV_ENABLED
@@ -2070,8 +2097,18 @@ void RenderingDeviceGraph::add_raytracing_list_end() {
 	_add_command_to_graph(raytracing_instruction_list.command_trackers.ptr(), raytracing_instruction_list.command_tracker_usages.ptr(), raytracing_instruction_list.command_trackers.size(), command_index, command);
 }
 
-void RenderingDeviceGraph::add_compute_list_begin(RDD::BreadcrumbMarker p_phase, uint32_t p_breadcrumb_data) {
+void RenderingDeviceGraph::add_compute_list_begin(RDD::BreadcrumbMarker p_phase, uint32_t p_breadcrumb_data, bool p_async) {
 	compute_instruction_list.clear();
+	compute_instruction_list.async = p_async && async_compute_enabled;
+#ifdef DEV_ENABLED
+	// Debug: only the first N tagged lists of a frame (and, with ONLY, just the Nth) go to the compute queue.
+	static const int debug_max_async = OS::get_singleton()->has_environment("GODOT_ASYNC_COMPUTE_DEBUG_MAX_ASYNC") ? OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_DEBUG_MAX_ASYNC").to_int() : -1;
+	static const bool debug_only_nth = OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_DEBUG_ONLY") == "1";
+	if (compute_instruction_list.async && debug_max_async >= 0) {
+		const int index = debug_tagged_count++;
+		compute_instruction_list.async = debug_only_nth ? (index == debug_max_async) : (index < debug_max_async);
+	}
+#endif
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 	compute_instruction_list.breadcrumb = p_breadcrumb_data | (p_phase & ((1 << 16) - 1));
 #endif
@@ -2171,6 +2208,10 @@ void RenderingDeviceGraph::add_compute_list_end() {
 	uint32_t command_size = sizeof(RecordedComputeListCommand) + instruction_data_size;
 	RecordedComputeListCommand *command = static_cast<RecordedComputeListCommand *>(_allocate_command(command_size, command_index));
 	command->type = RecordedCommand::TYPE_COMPUTE_LIST;
+	command->async_queue = compute_instruction_list.async;
+	if (command->async_queue) {
+		async_command_count++;
+	}
 	command->self_stages = compute_instruction_list.stages;
 	command->instruction_data_size = instruction_data_size;
 	memcpy(command->instruction_data(), compute_instruction_list.data.ptr(), instruction_data_size);
@@ -2655,7 +2696,395 @@ void RenderingDeviceGraph::end_label() {
 	command_label_index = -1;
 }
 
-void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool) {
+bool RenderingDeviceGraph::_record_async_segments(const RecordedCommandSort *p_sorted_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, AsyncCompute &r_async) {
+	// Splits the frame between the main queue and the async compute queue (webgpu_notes/TASKS.md section 2.86).
+	//
+	// Every command is on one queue. The commands are emitted in sorted (so topological) order into segments, one
+	// command buffer each, and the order of the segments is the order they are submitted in, so a segment only ever waits
+	// for segments before it. Per round:
+	//   1. the main queue commands the async work needs (the depth prepass, say), so the compute queue can start;
+	//   2. the async commands that are ready;
+	//   3. the main queue commands that need none of the async work (the shadow passes), which run beside it.
+	// What is left after the last round (everything that uses an async result, and the end of the frame) is the tail.
+	const uint32_t count = command_count;
+
+	// A draw list that asks for a command buffer of its own (the swap chain pass) cannot have one here: the segments are
+	// the command buffers, and a split would leave the part before it recorded and never submitted.
+	struct RecordingScope {
+		bool &flag;
+		explicit RecordingScope(bool &p_flag) :
+				flag(p_flag) {
+			flag = true;
+		}
+		~RecordingScope() { flag = false; }
+	} recording_scope(recording_async_segments);
+
+	thread_local LocalVector<uint32_t> unmet;
+	thread_local LocalVector<uint32_t> sorted_position;
+	thread_local LocalVector<uint8_t> emitted;
+	thread_local LocalVector<uint8_t> needed;
+	thread_local LocalVector<uint8_t> needed_by_any;
+	thread_local LocalVector<uint8_t> is_async;
+	thread_local LocalVector<int32_t> other_wait;
+	thread_local LocalVector<int32_t> taint_round;
+	thread_local LocalVector<RecordedCommandSort> entries;
+	struct SegmentInfo {
+		uint32_t first = 0;
+		uint32_t count = 0;
+		bool async = false;
+		int32_t wait = -1;
+	};
+	thread_local LocalVector<SegmentInfo> segments;
+
+	unmet.resize(count);
+	sorted_position.resize(count);
+	emitted.resize(count);
+	needed.resize(count);
+	needed_by_any.resize(count);
+	is_async.resize(count);
+	other_wait.resize(count);
+	taint_round.resize(count);
+	entries.clear();
+	segments.clear();
+	for (uint32_t i = 0; i < count; i++) {
+		unmet[i] = 0;
+		emitted[i] = 0;
+		needed[i] = 0;
+		other_wait[i] = -1;
+		taint_round[i] = -1;
+	}
+
+	for (uint32_t i = 0; i < count; i++) {
+		const RecordedCommand &command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offsets[i]]);
+		is_async[i] = command.async_queue ? 1 : 0;
+		int32_t list_index = command.adjacent_command_list_index;
+		while (list_index >= 0) {
+			unmet[command_list_nodes[list_index].command_index]++;
+			list_index = command_list_nodes[list_index].next_list_index;
+		}
+	}
+
+	for (int32_t i = int32_t(count) - 1; i >= 0; i--) {
+		sorted_position[p_sorted_commands[i].index] = i;
+	}
+
+	// Marks the target and everything it depends on, walking the sorted order backwards. With no target, marks every
+	// async command nothing has run yet, and what they depend on.
+	auto mark_ancestors = [&](int32_t p_target) {
+		uint8_t *marks = p_target >= 0 ? needed.ptr() : needed_by_any.ptr();
+		for (int32_t i = int32_t(count) - 1; i >= 0; i--) {
+			const uint32_t c = p_sorted_commands[i].index;
+			uint8_t is_needed = 0;
+			if (p_target >= 0) {
+				is_needed = int32_t(c) == p_target ? 1 : 0;
+			} else {
+				is_needed = (is_async[c] && !emitted[c]) ? 1 : 0;
+			}
+			const RecordedCommand &command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offsets[c]]);
+			int32_t list_index = command.adjacent_command_list_index;
+			while (list_index >= 0 && !is_needed) {
+				is_needed = marks[command_list_nodes[list_index].command_index];
+				list_index = command_list_nodes[list_index].next_list_index;
+			}
+			marks[c] = is_needed;
+		}
+	};
+
+	auto begin_segment = [&](bool p_async) {
+		SegmentInfo info;
+		info.first = entries.size();
+		info.async = p_async;
+		segments.push_back(info);
+	};
+
+	auto end_segment = [&]() {
+		// An empty segment is dropped, except the first (it carries the previous frame's and the uploads' waits).
+		if (segments[segments.size() - 1].count == 0 && segments.size() > 1) {
+			segments.resize(segments.size() - 1);
+		}
+	};
+
+	auto emit = [&](uint32_t p_command) {
+		SegmentInfo &segment = segments[segments.size() - 1];
+		entries.push_back(p_sorted_commands[sorted_position[p_command]]);
+		segment.count++;
+		emitted[p_command] = 1;
+		const RecordedCommand &command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offsets[p_command]]);
+		int32_t list_index = command.adjacent_command_list_index;
+		while (list_index >= 0) {
+			const uint32_t successor = command_list_nodes[list_index].command_index;
+			unmet[successor]--;
+			if (is_async[successor] != is_async[p_command]) {
+				other_wait[successor] = MAX(other_wait[successor], int32_t(segments.size() - 1));
+			}
+			list_index = command_list_nodes[list_index].next_list_index;
+		}
+	};
+
+	// One forward sweep emits a command after the ones it depends on, because the sorted order is topological.
+	auto sweep = [&](int p_queue, int p_mode, int32_t p_round) {
+		uint32_t emitted_count = 0;
+		for (uint32_t i = 0; i < count; i++) {
+			const uint32_t c = p_sorted_commands[i].index;
+			if (emitted[c] || unmet[c] != 0) {
+				continue;
+			}
+			if (p_queue >= 0 && int(is_async[c]) != p_queue) {
+				continue;
+			}
+			if (p_mode == 1 && !needed[c]) {
+				continue; // Only what this round's async command needs.
+			}
+			if (p_mode == 2 && (needed_by_any[c] || taint_round[c] == p_round)) {
+				continue; // Not what a later async command needs (its own round brings it, after this one's async work is on its way), nor what uses what this round's async commands produce.
+			}
+			emit(c);
+			emitted_count++;
+		}
+		return emitted_count;
+	};
+
+	// Each round picks the async command that needs the least main queue work still to run (ties: the earliest; only
+	// those whose async ancestors have all run) and gets it going as soon as it can: first the main queue commands it needs
+	// (and no more, so a late consumer like volumetric fog does not hold back an early one like SSAO behind the shadow
+	// passes), then every async command that is ready, then whatever main queue work does not wait for what they make.
+	bool progress = true;
+	int32_t round = 0;
+	while (progress) {
+		int32_t target = -1;
+		uint32_t target_cost = UINT32_MAX;
+		bool any_async_left = false;
+		for (uint32_t i = 0; i < count; i++) {
+			const uint32_t c = p_sorted_commands[i].index;
+			if (!is_async[c] || emitted[c]) {
+				continue;
+			}
+			any_async_left = true;
+			mark_ancestors(int32_t(c));
+			uint32_t cost = 0;
+			bool blocked = false;
+			for (uint32_t j = 0; j < count; j++) {
+				if (needed[j] && !emitted[j] && j != c) {
+					if (is_async[j]) {
+						blocked = true;
+						break;
+					}
+					cost++;
+				}
+			}
+			if (!blocked && cost < target_cost) {
+				target = int32_t(c);
+				target_cost = cost;
+			}
+		}
+		if (!any_async_left || target < 0) {
+			break;
+		}
+		mark_ancestors(target);
+		mark_ancestors(-1);
+
+		progress = false;
+		begin_segment(false);
+		uint32_t emitted_now = sweep(0, 1, round);
+		progress = emitted_now > 0;
+		end_segment();
+
+		begin_segment(true);
+		const uint32_t async_first = entries.size();
+		emitted_now = sweep(1, 0, round);
+		progress = progress || emitted_now > 0;
+		for (uint32_t i = async_first; i < entries.size(); i++) {
+			// Whatever uses what these produce has to wait for them: it is not "free" in this round.
+			const RecordedCommand &command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offsets[entries[i].index]]);
+			int32_t list_index = command.adjacent_command_list_index;
+			while (list_index >= 0) {
+				taint_round[command_list_nodes[list_index].command_index] = round;
+				list_index = command_list_nodes[list_index].next_list_index;
+			}
+		}
+		end_segment();
+
+		begin_segment(false);
+		emitted_now = sweep(0, 2, round);
+		progress = progress || emitted_now > 0;
+		end_segment();
+		round++;
+	}
+
+	// The tail: everything left, on the main queue, in order. It joins the async queue (so the frame's fence and the
+	// present still mean "the frame is done"). Anything async that is somehow still left runs here as well.
+	begin_segment(false);
+	sweep(-1, 0, round);
+	const uint32_t tail_index = segments.size() - 1;
+	bool any_async = false;
+	int32_t last_async = -1;
+	for (uint32_t i = 0; i < segments.size(); i++) {
+		if (segments[i].async) {
+			any_async = true;
+			last_async = int32_t(i);
+		}
+	}
+	if (!any_async) {
+		// Nothing was split off after all; the caller records the frame the usual way.
+		return false;
+	}
+
+	// The waits: the highest other-queue segment any command of the segment needs, minus what the queue has waited for.
+	int32_t waited[2] = { -1, -1 };
+	for (uint32_t i = 0; i < segments.size(); i++) {
+		SegmentInfo &segment = segments[i];
+		int32_t wait = -1;
+		for (uint32_t j = 0; j < segment.count; j++) {
+			wait = MAX(wait, other_wait[entries[segment.first + j].index]);
+		}
+		if (segment.async) {
+			wait = MAX(wait, 0); // Everything the main queue had before this, and the uploads and acquire it waits for.
+		} else if (i == tail_index) {
+			wait = MAX(wait, last_async); // The join.
+		}
+		const int queue = segment.async ? 1 : 0;
+		if (wait <= waited[queue]) {
+			wait = -1;
+		} else {
+			waited[queue] = wait;
+		}
+		segment.wait = wait;
+	}
+
+#ifdef DEV_ENABLED
+	// GODOT_ASYNC_COMPUTE_LOG=1 prints what the frame was split into: command type, index and level of every command that
+	// is not a buffer update or copy, per segment (and the submissions, see RenderingDevice).
+	static const bool log_segments = OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_LOG") == "1";
+	if (log_segments) {
+		print_line(vformat("ASYNC COMPUTE frame: %d commands, %d async, %d segments", count, async_command_count, segments.size()));
+		static const char *type_names[] = { "NONE", "BLAS", "TLAS", "BUF_CLEAR", "BUF_COPY", "BUF_GET", "BUF_UPD", "COMPUTE", "RAYTRACE", "DRAW", "TEX_CLR_C", "TEX_CLR_DS", "TEX_COPY", "TEX_GET", "TEX_RESOLVE", "TEX_UPD", "TIMESTAMP", "CALLBACK" };
+		static_assert(std_size(type_names) == RecordedCommand::TYPE_MAX, "type_names must have one entry per RecordedCommand::Type");
+		for (uint32_t i = 0; i < segments.size(); i++) {
+			String line = vformat("  segment %d %s wait=%d:", i, segments[i].async ? "ASYNC" : "main", segments[i].wait);
+			for (uint32_t j = 0; j < segments[i].count; j++) {
+				const uint32_t c = entries[segments[i].first + j].index;
+				const RecordedCommand &command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offsets[c]]);
+				if (command.type == RecordedCommand::TYPE_BUFFER_UPDATE || command.type == RecordedCommand::TYPE_BUFFER_COPY) {
+					continue;
+				}
+				line += vformat(" %s#%d(L%d)", type_names[command.type], c, entries[segments[i].first + j].level);
+			}
+			print_line(line);
+		}
+	}
+#endif
+
+	r_async.main_pool.buffers_used = 0;
+	r_async.compute_pool.buffers_used = 0;
+	r_async.segments.clear();
+
+	for (uint32_t i = 0; i < segments.size(); i++) {
+		SegmentInfo &segment = segments[i];
+		RDD::CommandBufferID command_buffer;
+		if (i == 0) {
+			command_buffer = r_command_buffer;
+		} else {
+#ifdef DEV_ENABLED
+			static const bool debug_same_queue = OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_DEBUG_SAME_QUEUE") == "1";
+#else
+			constexpr bool debug_same_queue = false;
+#endif
+			CommandBufferPool &pool = (segment.async && !debug_same_queue) ? r_async.compute_pool : r_async.main_pool;
+			while (pool.buffers_used >= pool.buffers.size()) {
+				pool.buffers.push_back(driver->command_buffer_create(pool.pool));
+			}
+			command_buffer = pool.buffers[pool.buffers_used++];
+			driver->command_buffer_begin(command_buffer);
+		}
+
+#ifdef DEV_ENABLED
+		const bool profile = r_async.profile_pool && 2 * i + 1 < r_async.profile_pool_size;
+		if (profile) {
+			if (i == 0) {
+				driver->command_timestamp_query_pool_reset(command_buffer, r_async.profile_pool, r_async.profile_pool_size);
+			}
+			driver->command_timestamp_write(command_buffer, r_async.profile_pool, 2 * i);
+		}
+#endif
+
+		if (segment.wait >= 0 || i == 0) {
+			// The timeline wait orders this segment after the other queue's work. A barrier on top of it makes what that
+			// work wrote visible to everything this segment does: a barrier recorded for a command on the other queue
+			// cannot cover a sibling that reads the same resource here (a buffer a copy wrote, read by a compute list
+			// there and a draw here), and the stages it names may not even exist on the compute queue. The first segment
+			// has the same barrier for the frame before it: a frame's commands are ordered by the graph's barriers, and
+			// those cannot see across the segments a split frame is recorded in.
+			RDD::MemoryAccessBarrier memory_barrier;
+			memory_barrier.src_access = RDD::BARRIER_ACCESS_MEMORY_READ_BIT | RDD::BARRIER_ACCESS_MEMORY_WRITE_BIT;
+			memory_barrier.dst_access = RDD::BARRIER_ACCESS_MEMORY_READ_BIT | RDD::BARRIER_ACCESS_MEMORY_WRITE_BIT;
+			driver->command_pipeline_barrier(command_buffer, RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT, RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT, memory_barrier, VectorView<RDD::BufferBarrier>(), VectorView<RDD::TextureBarrier>(), VectorView<RDD::AccelerationStructureBarrier>());
+		}
+
+		if (i == 0 && segment.count == 0 && command_label_count > 0) {
+			// end() already began its "Command Graph" label on this command buffer.
+			driver->command_end_label(command_buffer);
+		}
+
+		if (segment.count > 0) {
+			int32_t current_label_index = -1;
+			int32_t current_label_level = -1;
+			if (i > 0) {
+				// The first command buffer got its label from end(); the others begin their own.
+				_run_label_command_change(command_buffer, -1, -1, true, true, nullptr, 0, current_label_index, current_label_level);
+			}
+
+			uint32_t boosted_priority = 0;
+			uint32_t group_start = 0;
+			while (group_start < segment.count) {
+				RecordedCommandSort *group = &entries[segment.first + group_start];
+				uint32_t group_count = 1;
+				while (group_start + group_count < segment.count && group[group_count].level == group[0].level) {
+					group_count++;
+				}
+				_boost_priority_for_render_commands(group, group_count, boosted_priority);
+				_group_barriers_for_render_commands(command_buffer, group, group_count, p_full_barriers);
+				_run_render_commands(group[0].level, group, group_count, command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
+				group_start += group_count;
+			}
+
+			_run_label_command_change(command_buffer, -1, -1, false, false, nullptr, 0, current_label_index, current_label_level);
+		}
+
+#ifdef DEV_ENABLED
+		if (profile) {
+			driver->command_timestamp_write(command_buffer, r_async.profile_pool, 2 * i + 1);
+		}
+#endif
+		AsyncSegment out;
+		out.command_buffer = command_buffer;
+		out.async_queue = segment.async;
+		out.wait_segment = segment.wait;
+		r_async.segments.push_back(out);
+
+		if (i + 1 < segments.size()) {
+			driver->command_buffer_end(command_buffer);
+		} else {
+			// The frame's last command buffer closes with the same barrier the first opens with, so the next frame (split
+			// or not) starts after everything this one wrote. A frame recorded as one command buffer gets that order from
+			// the graph's own barriers; a split one does not have them across its segments.
+			RDD::MemoryAccessBarrier memory_barrier;
+			memory_barrier.src_access = RDD::BARRIER_ACCESS_MEMORY_READ_BIT | RDD::BARRIER_ACCESS_MEMORY_WRITE_BIT;
+			memory_barrier.dst_access = RDD::BARRIER_ACCESS_MEMORY_READ_BIT | RDD::BARRIER_ACCESS_MEMORY_WRITE_BIT;
+			driver->command_pipeline_barrier(command_buffer, RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT, RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT, memory_barrier, VectorView<RDD::BufferBarrier>(), VectorView<RDD::TextureBarrier>(), VectorView<RDD::AccelerationStructureBarrier>());
+
+			// The caller ends the last one.
+			r_command_buffer = command_buffer;
+		}
+	}
+
+	return true;
+}
+
+void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, AsyncCompute *r_async) {
+	if (r_async != nullptr) {
+		r_async->segments.clear();
+	}
+
 	if (command_count == 0) {
 		// No commands have been logged, do nothing.
 		return;
@@ -2799,6 +3228,14 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			print_line("AFTER SORT");
 			_print_render_commands(commands_sorted.ptr(), command_count);
 #endif
+
+			if (r_async != nullptr && async_compute_enabled && async_command_count > 0 && !driver_workarounds.avoid_compute_after_draw) {
+				// Some of the frame runs on the async compute queue: record it as a list of segments instead of one command buffer.
+				if (_record_async_segments(commands_sorted.ptr(), p_full_barriers, r_command_buffer, r_command_buffer_pool, *r_async)) {
+					frame = (frame + 1) % frames.size();
+					return;
+				}
+			}
 
 #if PRINT_COMMAND_RECORDING
 			print_line(vformat("Recording %d commands", command_count));

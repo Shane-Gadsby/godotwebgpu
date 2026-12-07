@@ -7479,7 +7479,7 @@ RenderingDevice::ComputeListID RenderingDevice::compute_list_begin() {
 
 	compute_list.active = true;
 
-	draw_graph.add_compute_list_begin();
+	draw_graph.add_compute_list_begin(RDD::BreadcrumbMarker::NONE, 0, async_compute_scope_depth > 0);
 
 	return ID_TYPE_COMPUTE_LIST;
 }
@@ -7922,6 +7922,10 @@ void RenderingDevice::compute_list_end() {
 	draw_graph.add_compute_list_end();
 
 	compute_list = ComputeList();
+}
+
+RenderingDevice::AsyncComputeStatistics RenderingDevice::async_compute_get_statistics() const {
+	return async_compute_statistics;
 }
 
 #ifndef DISABLE_DEPRECATED
@@ -9048,6 +9052,10 @@ void RenderingDevice::_begin_frame(bool p_presented) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
 		bool reset = driver->command_pool_reset(frames[frame].command_pool);
 		ERR_FAIL_COND(!reset);
+		if (frames[frame].async_command_pool) {
+			reset = driver->command_pool_reset(frames[frame].async_command_pool);
+			ERR_FAIL_COND(!reset);
+		}
 	}
 
 	if (p_presented) {
@@ -9062,8 +9070,10 @@ void RenderingDevice::_begin_frame(bool p_presented) {
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_begin");
 	driver->command_buffer_begin(frames[frame].command_buffer);
 
-	// Reset the graph.
+	// Reset the graph. Whether the frame may split across two queues is read once, here, so a toggle from another thread
+	// never lands in the middle of a frame.
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
+	draw_graph.set_async_compute_enabled(async_compute_is_enabled());
 	draw_graph.begin();
 
 	// Erase pending resources.
@@ -9152,7 +9162,18 @@ void RenderingDevice::_end_frame() {
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.end");
 	{
 		RD_HITCH_SCOPE(SLOT_DRAW_GRAPH_END);
-		draw_graph.end(reorder_commands, full_barriers, command_buffer, frames[frame].command_buffer_pool);
+		if (!draw_graph.is_async_compute_enabled()) {
+			frames[frame].async_compute.segments.clear();
+		}
+		draw_graph.end(reorder_commands, full_barriers, command_buffer, frames[frame].command_buffer_pool, draw_graph.is_async_compute_enabled() ? &frames[frame].async_compute : nullptr);
+		if (async_compute_queue) {
+			async_compute_statistics.frames_total++;
+			async_compute_statistics.last_frame_async_lists = draw_graph.get_async_command_count();
+			async_compute_statistics.last_frame_segments = frames[frame].async_compute.segments.size();
+			if (!frames[frame].async_compute.segments.is_empty()) {
+				async_compute_statistics.frames_split++;
+			}
+		}
 	}
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
 	driver->command_buffer_end(command_buffer);
@@ -9160,9 +9181,87 @@ void RenderingDevice::_end_frame() {
 	driver->end_segment();
 }
 
+void RenderingDevice::execute_async_compute_segments(bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
+		RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal) {
+	// The frame was recorded as a list of command buffers on two queues (RenderingDeviceGraph::_record_async_segments).
+	// Each queue has a timeline semaphore of its own and counts its segments: the n-th segment on a queue signals the
+	// queue's base + n, and a segment waits for the other queue's value of the segment it needs, which covers every
+	// earlier one on that queue. Only the last segment, always on the main queue and always waiting for the compute
+	// queue's last one, carries the fence, the present and the semaphore the separate present queue waits on, so what the
+	// fence says is still "the frame has finished".
+	const LocalVector<RDG::AsyncSegment> &segments = frames[frame].async_compute.segments;
+	const uint64_t main_base = main_timeline_value;
+	const uint64_t async_base = async_compute_timeline_value;
+	thread_local LocalVector<uint64_t> segment_values;
+	segment_values.resize(segments.size());
+	uint64_t main_count = 0;
+	uint64_t async_count = 0;
+	int32_t last_async_segment = -1;
+	for (uint32_t i = 0; i < segments.size(); i++) {
+		if (segments[i].async_queue) {
+			segment_values[i] = async_base + ++async_count;
+			last_async_segment = int32_t(i);
+		} else {
+			segment_values[i] = main_base + ++main_count;
+		}
+	}
+#ifdef DEV_ENABLED
+	static const bool debug_same_queue = OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_DEBUG_SAME_QUEUE") == "1";
+#else
+	constexpr bool debug_same_queue = false;
+#endif
+	thread_local LocalVector<RDD::SwapChainID> swap_chains;
+	for (uint32_t i = 0; i < segments.size(); i++) {
+		const RDG::AsyncSegment &segment = segments[i];
+		const bool last = i + 1 == segments.size();
+		uint64_t wait_value = segment.wait_segment >= 0 ? segment_values[segment.wait_segment] : 0;
+		const RDD::SemaphoreID wait_timeline = (segment.wait_segment >= 0 && segments[segment.wait_segment].async_queue) ? async_compute_timeline : main_timeline;
+		const RDD::SemaphoreID signal_timeline = segment.async_queue ? async_compute_timeline : main_timeline;
+#ifdef DEV_ENABLED
+		// A way to prove the checks can fail: with this set the queues are no longer ordered, and the validation layer's
+		// synchronisation checks and the frame comparison have to notice (webgpu_notes/TASKS.md section 2.86).
+		static const bool debug_skip_waits = OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_DEBUG_SKIP_WAITS") == "1";
+		if (debug_skip_waits) {
+			wait_value = 0;
+		}
+		static const bool log_submits = OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_LOG") == "1";
+		if (log_submits) {
+			print_line(vformat("ASYNC COMPUTE submit frame %d segment %d/%d %s cb=%d wait=%d (%s) signal=%d%s", frames_drawn, i, segments.size(), segment.async_queue ? "ASYNC" : "main", uint64_t(segment.command_buffer.id), wait_value, wait_timeline == async_compute_timeline ? "async" : "main", segment_values[i], last ? " LAST" : ""));
+		}
+#endif
+		const bool last_async = segment.async_queue && int32_t(i) == last_async_segment;
+		RDD::CommandBufferID command_buffer = segment.command_buffer;
+		swap_chains.clear();
+		if (last && p_present_swap_chain) {
+			swap_chains = frames[frame].swap_chains_to_present;
+		}
+		driver->command_queue_execute_timeline((segment.async_queue && !debug_same_queue) ? async_compute_queue : main_queue,
+				i == 0 ? VectorView<RDD::SemaphoreID>(frames[frame].semaphores_to_wait_on) : VectorView<RDD::SemaphoreID>(),
+				command_buffer,
+				(last && p_dst_draw_semaphore_to_signal) ? VectorView<RDD::SemaphoreID>(p_dst_draw_semaphore_to_signal) : VectorView<RDD::SemaphoreID>(),
+				last ? p_draw_fence : (last_async ? frames[frame].async_fence : RDD::FenceID()),
+				swap_chains,
+				wait_timeline, wait_value, signal_timeline, segment_values[i]);
+	}
+#ifdef DEV_ENABLED
+	frames[frame].profile_segment_count = segments.size();
+#endif
+	main_timeline_value = main_base + main_count;
+	async_compute_timeline_value = async_base + async_count;
+	if (last_async_segment >= 0) {
+		frames[frame].async_fence_signaled = true;
+	}
+	frames[frame].semaphores_to_wait_on.clear();
+}
+
 void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
 		RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal) {
 	RD_HITCH_SCOPE(SLOT_CHAINED_EXEC);
+	if (!frames[frame].async_compute.segments.is_empty()) {
+		execute_async_compute_segments(p_present_swap_chain, p_draw_fence, p_dst_draw_semaphore_to_signal);
+		return;
+	}
+
 	// Execute command buffers and use semaphores to wait on the execution of the previous one.
 	// Normally there's only one command buffer, but driver workarounds can force situations where
 	// there'll be more.
@@ -9266,6 +9365,31 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
 			blocked_usec.add(OS::get_singleton()->get_ticks_usec() - wait_begin);
 		}
 		frames[p_frame].fence_signaled = false;
+		if (frames[p_frame].async_fence_signaled) {
+			driver->fence_wait(frames[p_frame].async_fence);
+			frames[p_frame].async_fence_signaled = false;
+#ifdef DEV_ENABLED
+			if (frames[p_frame].async_compute.profile_pool && frames[p_frame].profile_segment_count > 0) {
+				// Where each command buffer of the frame ran, in microseconds from the first one's start.
+				const uint32_t count = MIN(frames[p_frame].profile_segment_count * 2, frames[p_frame].async_compute.profile_pool_size);
+				thread_local LocalVector<uint64_t> results;
+				results.resize(count);
+				driver->timestamp_query_pool_get_results(frames[p_frame].async_compute.profile_pool, count, results.ptr());
+				uint64_t first = UINT64_MAX;
+				for (uint32_t i = 0; i < count; i++) {
+					first = MIN(first, driver->timestamp_query_result_to_time(results[i]));
+				}
+				String line = "ASYNC COMPUTE timeline (us):";
+				const LocalVector<RDG::AsyncSegment> &segs = frames[p_frame].async_compute.segments;
+				for (uint32_t i = 0; i * 2 + 1 < count && i < segs.size(); i++) {
+					const double start = double(driver->timestamp_query_result_to_time(results[i * 2]) - first) / 1000.0;
+					const double end = double(driver->timestamp_query_result_to_time(results[i * 2 + 1]) - first) / 1000.0;
+					line += vformat(" [%d %s %.0f-%.0f]", i, segs[i].async_queue ? "A" : "M", start, end);
+				}
+				print_line(line);
+			}
+#endif
+		}
 
 		// Hand the frame's asynchronous downloads to the batch queue, which flushes them below once their staging
 		// buffers can be read (at once, on every backend but WebGPU).
@@ -9608,6 +9732,36 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		transfer_queue_family = main_queue_family;
 	}
 
+	// Async compute: a second queue, made before the transfer queue so that, when there is no family of its own for the
+	// transfers, they do not take the main family's second queue. A device without it leaves every piece unset.
+	if (is_main_instance && driver->async_compute_is_supported()) {
+		async_compute_queue_family = driver->async_compute_queue_family_get();
+		if (async_compute_queue_family) {
+			async_compute_queue = driver->command_queue_create(async_compute_queue_family);
+			async_compute_timeline = driver->timeline_semaphore_create();
+			main_timeline = driver->timeline_semaphore_create();
+		}
+		if (!async_compute_queue || !async_compute_timeline || !main_timeline) {
+			if (async_compute_queue) {
+				driver->command_queue_free(async_compute_queue);
+			}
+			if (async_compute_timeline) {
+				driver->semaphore_free(async_compute_timeline);
+			}
+			if (main_timeline) {
+				driver->semaphore_free(main_timeline);
+			}
+			async_compute_queue = RDD::CommandQueueID();
+			async_compute_timeline = RDD::SemaphoreID();
+			main_timeline = RDD::SemaphoreID();
+			async_compute_queue_family = RDD::CommandQueueFamilyID();
+		} else {
+			// The setting decides whether it starts on; set_async_compute_enabled() flips it at run time.
+			async_compute_enabled.set_to(bool(GLOBAL_GET("rendering/rendering_device/async_compute/enabled")));
+			print_verbose("RenderingDevice: async compute is on a queue family of its own.");
+		}
+	}
+
 	// Create the transfer queue.
 	transfer_queue = driver->command_queue_create(transfer_queue_family);
 	ERR_FAIL_COND_V(!transfer_queue, FAILED);
@@ -9672,6 +9826,27 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		// Assign the main queue family and command pool to the command buffer pool.
 		frames[i].command_buffer_pool.pool = frames[i].command_pool;
 
+		if (async_compute_queue) {
+			frames[i].async_command_pool = driver->command_pool_create(async_compute_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
+			if (!frames[i].async_command_pool) {
+				frame_failed = true;
+				break;
+			}
+			frames[i].async_compute.main_pool.pool = frames[i].command_pool;
+			frames[i].async_compute.compute_pool.pool = frames[i].async_command_pool;
+			frames[i].async_fence = driver->fence_create();
+			if (!frames[i].async_fence) {
+				frame_failed = true;
+				break;
+			}
+#ifdef DEV_ENABLED
+			if (OS::get_singleton()->get_environment("GODOT_ASYNC_COMPUTE_PROFILE") == "1") {
+				frames[i].async_compute.profile_pool_size = 64;
+				frames[i].async_compute.profile_pool = driver->timestamp_query_pool_create(64);
+			}
+#endif
+		}
+
 		// Create the semaphores for the transfer workers.
 		frames[i].transfer_worker_semaphores.resize(transfer_worker_pool_max_size);
 		for (uint32_t j = 0; j < transfer_worker_pool_max_size; j++) {
@@ -9687,6 +9862,15 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		for (uint32_t i = 0; i < frames.size(); i++) {
 			if (frames[i].command_pool) {
 				driver->command_pool_free(frames[i].command_pool);
+			}
+			if (frames[i].async_command_pool) {
+				driver->command_pool_free(frames[i].async_command_pool);
+			}
+			if (frames[i].async_fence) {
+				driver->fence_free(frames[i].async_fence);
+			}
+			if (frames[i].async_compute.profile_pool) {
+				driver->timestamp_query_pool_free(frames[i].async_compute.profile_pool);
 			}
 			if (frames[i].semaphore) {
 				driver->semaphore_free(frames[i].semaphore);
@@ -10145,6 +10329,15 @@ void RenderingDevice::finalize() {
 		int f = (frame + i) % frames.size();
 		_free_pending_resources(f, true);
 		driver->command_pool_free(frames[i].command_pool);
+		if (frames[i].async_command_pool) {
+			driver->command_pool_free(frames[i].async_command_pool);
+		}
+		if (frames[i].async_fence) {
+			driver->fence_free(frames[i].async_fence);
+		}
+		if (frames[i].async_compute.profile_pool) {
+			driver->timestamp_query_pool_free(frames[i].async_compute.profile_pool);
+		}
 		driver->timestamp_query_pool_free(frames[i].timestamp_pool);
 		driver->semaphore_free(frames[i].semaphore);
 		driver->fence_free(frames[i].fence);
@@ -10222,6 +10415,18 @@ void RenderingDevice::finalize() {
 		transfer_queue = RDD::CommandQueueID();
 	}
 
+	if (async_compute_queue) {
+		driver->command_queue_free(async_compute_queue);
+		async_compute_queue = RDD::CommandQueueID();
+	}
+	if (async_compute_timeline) {
+		driver->semaphore_free(async_compute_timeline);
+		async_compute_timeline = RDD::SemaphoreID();
+	}
+	if (main_timeline) {
+		driver->semaphore_free(main_timeline);
+		main_timeline = RDD::SemaphoreID();
+	}
 	if (main_queue) {
 		driver->command_queue_free(main_queue);
 		main_queue = RDD::CommandQueueID();

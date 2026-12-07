@@ -17,7 +17,9 @@
 		For anything more than that, [Buoyancy3D] does the work: it floats a [RigidBody3D] on this node with the pressure of the water integrated over a hull, or over a grid of points.
 		Only the node's height is used; its rotation and scale are ignored. The waves are in world space, so moving the node sideways does not move them.
 		The ocean's quality is a global setting, not a property of the node: see [method RenderingServer.water_set_quality] and [member ProjectSettings.rendering/water/quality].
-		[b]Note:[/b] The surface bends and reflects the screen, so it is drawn with the transparent objects. Reflections of the screen only show what is on screen; off screen, the sky and reflection probes are reflected. Wakes, spray and breaking shore waves are not part of the node yet.
+		The sun is drawn as the glitter of a sea: an anisotropic Gaussian of slopes whose width is the slope variance of the waves the pixel cannot resolve, so it is the same from frame to frame under temporal anti-aliasing and stays right to the horizon ([member slope_filtering], [member glitter_strength]). Light shows through thin crests ([member crest_scattering]), and the sun's light is focused into caustics on what lies under the water ([member caustics]).
+		Near a coast the node captures the ground from above (an orthographic render of the scene's opaque geometry, made now and then, which a compositor effect turns into a map), and runs the waves of the shore on it: they rise, steepen, break and run up the sand ([member shore_waves]). The highest water that has lately been over each spot is kept as the swash map, and published as global shader parameters, so a beach can be wet by the sea: see [SandMaterial3D].
+		[b]Note:[/b] The surface bends and reflects the screen, so it is drawn with the transparent objects. Reflections of the screen only show what is on screen; off screen, the sky and reflection probes are reflected. Wakes, spray, caustics and breaking shore waves are not part of the node yet.
 		Under the surface the node draws fog, absorption and caustics, and a waterline split when the camera is half in the water; see [member underwater_effect]. To float things on the sea, see [Buoyancy3D], [ShipPropulsion3D] and [Swimmer3D].
 	</description>
 	<tutorials>
@@ -68,6 +70,30 @@
 				The share, from 0 to 1, of the wave energy of the two longest cascades that the height queries evaluate. The rest is small ripples. 0.997 means the queries carry 99.7% of that energy; on a one metre sea the largest miss measured was 0.18 m.
 			</description>
 		</method>
+		<method name="get_shore_ground_texture" qualifiers="const">
+			<return type="Texture2DRD" />
+			<description>
+				The ground map of the shore window (RGBA32F: x the height of the ground in metres, y and z its slope towards the land, w 1 where the capture saw ground), for custom shaders. Empty while the shore data is not running; see [member shore_waves].
+			</description>
+		</method>
+		<method name="get_shore_swash_texture" qualifiers="const">
+			<return type="Texture2DRD" />
+			<description>
+				The swash map of the shore window (RGBA16F): x the highest water above the sea's rest level that has lately been over this spot, y the water's height above that level now, z 1 where the swash has just left. It is what [SandMaterial3D] reads; the same texture is published as the global shader parameter [code]water_shore_swash[/code]. Empty while the shore data is not running.
+			</description>
+		</method>
+		<method name="get_shore_wave_texture" qualifiers="const">
+			<return type="Texture2DRD" />
+			<description>
+				The shore waves of the shore window (RGBA16F): x the height of the shore wave in metres (added to the sea's own waves), y and z how far the crest leans towards the land, w the foam that breaking leaves behind. Empty while the shore data is not running.
+			</description>
+		</method>
+		<method name="get_slope_variance">
+			<return type="Vector3" />
+			<description>
+				The mean square slope of all the waves, time averaged, as (xx, zz, xz) in the world's axes: the width of the Gaussian of slopes that the sun's glitter is drawn from. It is the sum, over the spectrum, of the squared wave number times the squared amplitude, and agrees with the slope texture to within a fraction of a percent. A calm sea is near 0.01, a storm near 0.1.
+			</description>
+		</method>
 		<method name="get_surface_position_at">
 			<return type="Vector3" />
 			<param index="0" name="world_position" type="Vector3" />
@@ -103,13 +129,18 @@
 		<method name="is_underwater_effect_active" qualifiers="const">
 			<return type="bool" />
 			<description>
-				[code]true[/code] while the underwater pass is being drawn: the effect is on, supported, and the camera is at or under the surface.
 			</description>
 		</method>
 		<method name="is_underwater_effect_supported" qualifiers="static">
 			<return type="bool" />
 			<description>
 				[code]true[/code] where the underwater pass can be drawn: the same renderers as [method RenderingServer.is_water_supported] (native Vulkan with the Forward+ renderer). Where it is [code]false[/code] the surface is simply not drawn from below, and [method is_camera_underwater] and [signal camera_submerged_changed] are still there to drive a fog of your own.
+			</description>
+		</method>
+		<method name="request_shore_capture">
+			<return type="void" />
+			<description>
+				[code]true[/code] while the underwater pass is being drawn: the effect is on, supported, and the camera is at or under the surface.
 			</description>
 		</method>
 	</methods>
@@ -119,6 +150,9 @@
 		</member>
 		<member name="ambient_glow" type="float" setter="set_ambient_glow" getter="get_ambient_glow" default="0.12">
 			How much of the water's own colour it gives off whatever the light, so it keeps its hue under a bright or dim sun instead of going grey. [code]0[/code] is lit by the scene only.
+		</member>
+		<member name="caustics" type="float" setter="set_caustics" getter="get_caustics" default="1.0">
+			How strongly the sun's light is focused into bright filaments on what lies under the water, from 0 (none) to about 2. The pattern is projected along the refracted sun ray from the depth buffer, so it falls on the seabed, rocks and piers alike, fades with depth and is split into colours at its edges. It needs a directional light (see [member sun_path]) above the horizon, and it costs nothing where the water is deeper than about 16 m. Low quality does not draw it. This is the view from above; for a camera under the surface see [member caustics_strength].
 		</member>
 		<member name="caustics_light_direction" type="Vector3" setter="set_caustics_light_direction" getter="get_caustics_light_direction" default="Vector3(0.35, -1, 0.25)">
 			The direction the light travels in under the water, which sets where the caustics fall on the sea floor and how they stretch on slopes. Point it along your sun's direction.
@@ -135,6 +169,12 @@
 		<member name="choppiness" type="float" setter="set_choppiness" getter="get_choppiness" default="1.0">
 			How far the crests are pushed together and the troughs spread out. [code]0[/code] is rolling sine-like swells, higher values give sharp crests that fold over and foam. Changing it changes [member sea_state] to [constant SEA_STATE_CUSTOM].
 		</member>
+		<member name="crest_color" type="Color" setter="set_crest_color" getter="get_crest_color" default="Color(0.1, 0.62, 0.45, 1)">
+			The colour of the light that comes through a thin wave crest towards the eye.
+		</member>
+		<member name="crest_scattering" type="float" setter="set_crest_scattering" getter="get_crest_scattering" default="1.0">
+			How much sunlight shows through the crests of waves when the sun is behind them: a turquoise glow in the thin, high part of a wave, strongest at a low sun. 0 turns it off.
+		</member>
 		<member name="deep_color" type="Color" setter="set_deep_color" getter="get_deep_color" default="Color(0.01, 0.1, 0.2, 1)">
 			The colour of deep water, lit by the sun and the sky.
 		</member>
@@ -149,6 +189,9 @@
 		</member>
 		<member name="foam_persistence" type="float" setter="set_foam_persistence" getter="get_foam_persistence" default="1.5">
 			How many seconds foam takes to fade to a third of itself.
+		</member>
+		<member name="glitter_strength" type="float" setter="set_glitter_strength" getter="get_glitter_strength" default="0.6">
+			A multiplier on the sun's highlight on the sea (and every other light's). A sea's glitter is physically far brighter than the sky, which fills the picture with white; the value is the portion that is kept, and the brightest part is rolled off softly. 1 is the unscaled physical highlight.
 		</member>
 		<member name="normal_strength" type="float" setter="set_normal_strength" getter="get_normal_strength" default="1.0">
 			A multiplier for the slope of the small waves in the shading. It changes how rough the water looks, not the waves themselves.
@@ -174,11 +217,38 @@
 		<member name="shallow_color" type="Color" setter="set_shallow_color" getter="get_shallow_color" default="Color(0.1, 0.5, 0.52, 1)">
 			The colour of the water over a pale bottom, and of the thin crest of a wave.
 		</member>
+		<member name="shore_capture_mask" type="int" setter="set_shore_capture_mask" getter="get_shore_capture_mask" default="1048575">
+			The render layers the ground capture sees. Leave out layers with things that move (cars, boats, characters) so they do not leave a bump in the ground map. The water itself is never captured.
+		</member>
+		<member name="shore_extent" type="float" setter="set_shore_extent" getter="get_shore_extent" default="1024.0">
+			The width in metres of the window around the camera that the shore data covers. The window is recaptured when the camera strays a quarter of this. The map has 512 texels a side at Medium quality and 1024 at High and Ultra, so a 1024 m window has 1 or 2 m texels. Low quality has no shore data.
+		</member>
 		<member name="shore_foam" type="float" setter="set_shore_foam" getter="get_shore_foam" default="1.0">
 			How much foam lines the edge where the water meets the ground or an object. [code]0[/code] has none.
 		</member>
-		<member name="shore_foam_distance" type="float" setter="set_shore_foam_distance" getter="get_shore_foam_distance" default="1.5">
+		<member name="shore_foam_distance" type="float" setter="set_shore_foam_distance" getter="get_shore_foam_distance" default="0.9">
 			How deep, in metres, the water can be and still foam along the shore.
+		</member>
+		<member name="shore_publish" type="bool" setter="set_shore_publish" getter="get_shore_publish" default="true">
+			If [code]true[/code], the swash map and the sea level are published as the global shader parameters [code]water_shore_swash[/code] (sampler2D), [code]water_shore_rect[/code] (vec4: the window's corner x and z, one over its width, 1 where the map is live) and [code]water_sea_level[/code] (float), for [SandMaterial3D] and your own beach shaders. With several seas, the last to publish wins.
+		</member>
+		<member name="shore_wave_height" type="float" setter="set_shore_wave_height" getter="get_shore_wave_height" default="1.0">
+			The height from the bottom of a wave to its crest, in metres, of the waves that arrive at the shore far from it. They grow as the water shallows, break when their height is about 0.8 of the depth, and run up the beach as a thin sheet. It is multiplied by [member wave_height].
+		</member>
+		<member name="shore_wave_period" type="float" setter="set_shore_wave_period" getter="get_shore_wave_period" default="7.0">
+			The time between waves at the shore, in seconds. It sets how far apart the crests are as they rise on the beach.
+		</member>
+		<member name="shore_waves" type="float" setter="set_shore_waves" getter="get_shore_waves" default="1.0">
+			How much the shore shapes the sea: the sea's own waves shrink in shallow water, and shore waves rise on the slope, steepen, lean forward, break into foam and run up the beach. 0 turns the shore off, and with it the ground capture and the swash map, which costs nothing. Needs ground to read, so it only has an effect near a coast. Low quality has no shore.
+		</member>
+		<member name="slope_filtering" type="float" setter="set_slope_filtering" getter="get_slope_filtering" default="1.0">
+			How much of the waves that a pixel is too small to resolve is kept as roughness. The waves of a cascade that fades out with distance are not dropped: their slope variance (from the spectrum, so it is exact) widens the sun's highlight into the stretched glitter path of a real sea and blurs the reflection of the sky, which also stops the highlight from sparkling from frame to frame. 1 is the physical amount, 0 leaves only a minimum.
+		</member>
+		<member name="sun_path" type="NodePath" setter="set_sun_path" getter="get_sun_path" default="NodePath(&quot;&quot;)">
+			The directional light that is the sun, for the caustics. When empty, the first visible [DirectionalLight3D] in the scene is used.
+		</member>
+		<member name="swash_dry_rate" type="float" setter="set_swash_dry_rate" getter="get_swash_dry_rate" default="0.004">
+			How fast the wet line of the beach falls when the sea has gone, in metres of height a second. Sand the sea reached stays wet until the line has dropped below it: 0.004 dries a 10 cm high wet band in 25 seconds.
 		</member>
 		<member name="swell" type="float" setter="set_swell" getter="get_swell" default="0.3">
 			How much of the sea is long, smooth swell that travelled in from far away, compared with the waves the local wind is making.

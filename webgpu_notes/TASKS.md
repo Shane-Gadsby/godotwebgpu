@@ -4722,10 +4722,13 @@ keeps the hue under the game's bright sun.
 - **Wakes and spray from craft.** Needs a dynamic displacement and foam texture a craft writes into; the cascades are
   read-only to the scene today. The query and the foam texture (`get_normal_texture()`, `.z`) are the seams for it.
 - **Caustics and underwater.** The surface is culled from below and there is no underwater fog or caustic projection.
+  (Caustics seen from above: done in 2.83. The view from below: 2.85.)
 - **Shoreline breakers.** The foam line at zero thickness is there; waves that rise and break on a slope are not.
+  (Done in 2.83, with a captured ground map.)
 - **Reflections from ray tracing.** The surface is drawn with the transparent objects, after the opaque pass where
   SSR and the ray traced reflections of 2.71 are resolved, so it cannot read them. It does its own short screen space
   search and falls back to the sky and reflection probes. Joining the ray traced reflection buffer is the follow-up.
+  (2.83 says why it does not fit and what was done to the search instead.)
 - **Mip maps of the cascades.** There are none: a cascade fades out of the normal by pixel footprint instead. Fast
   fly-bys over the finest cascade will sparkle a little at the fade.
 - **Several seas at once** each run their own simulation; sharing one between nodes of the same settings is easy but
@@ -5154,6 +5157,212 @@ Medium rather than Low: Low saves 0.05 ms and shows the clipmap's rings at 32 ce
 - Not measured on the web: the module builds there (no native-only code), the shader uses only features WebGPU has, but
   the task is native Vulkan Forward+ only.
 
+### 2.83 Water upgrades: what makes a sea look like a AAA one `PHASE 1 DONE 2026-12-07 (native Forward+)` *(board task 127, follows 2.79)*
+
+The user looked at the 2.79 ocean and said "right direction, but research what makes AAA water look so amazing". The
+research (two sourced reports, kept with the board task) ranked what a sea like that does that ours did not. This is
+those items in that order, each a `WaterSurface3D` property with a look, native Vulkan Forward+ only (the web keeps the
+flat plane and compiles the same code). Nothing here changes the height queries.
+
+**What I checked before building.** The reports are another model's work. The load-bearing claims:
+
+- *Slope variance from the spectrum.* A pixel that cannot resolve a cascade sees its waves as slope variance, and for a
+  Gaussian sea that is the sum over modes of `k_i k_j |h|^2` (Parseval). Checked against the slope texture the GPU wrote
+  (`get_slope_variance()` against the mean of `sx^2, sz^2, sx sz` over every cascade layer read back
+  with `texture_get_data`, at a frozen wave time): choppy sea (0.03259, 0.02706, 0.00886) from the GPU against (0.03264,
+  0.02711, 0.00890) from the spectrum, storm (0.05227, 0.04457, 0.02191) against (0.05242, 0.04466, 0.02200). Within 0.3%.
+- *Beckmann with a covariance is the right lobe.* `D(h) = exp(-q/2) / (2 pi sqrt(det S) cos^4 theta_h)` with `q` the
+  Mahalanobis distance of the half vector's slope, `S` the slope covariance: it integrates to one over the projected area,
+  and for `S = sigma^2 I` it is Beckmann with `alpha^2 = 2 sigma^2`. The report's text mixes that up; the code uses the
+  covariance directly.
+- *The report's caustic ranking assumed a Hessian from the slope texture would do.* It does not: the second derivative
+  of a texture is noise below a metre of depth (see below).
+
+**1. Wave slope variance, anisotropic glitter (`slope_filtering`, `glitter_strength`).** Each cascade that fades out with
+the pixel's footprint hands `(1 - w^2) V_c` of its slope covariance `V_c` to the pixel's roughness, in world axes, from
+`OceanSpectrum::get_wave_statistics()` (computed once per spectrum, a loop over the grid; at Ultra a millisecond or two).
+The surface shader now has a `light()` function, because the engine's GGX is isotropic: it evaluates the covariance
+Beckmann lobe, so the sun's highlight is stretched along the view as on a real sea, and does not move when the
+resolution does. It also sets the roughness the engine's sky reflection uses (`trace(S)^(1/4)`), lowers Fresnel at
+grazing angles by the roughness (Lagarde), and rolls the brightest part of the highlight off (`x / (1 + 0.4 x)`) after a
+`glitter_strength` of 0.6: physically a sea's glitter is several times brighter than anything else in view, which turns
+the path into a white slab on a tonemapped screen. **Measured** (1080p, `sun` pose, 12 frames at a fixed 30 fps, the
+high-pass of the luminance, i.e. frame minus its 7x7 blur, over the water): high-pass energy 0.0281 to 0.0154 on a choppy
+sea and 0.0410 to 0.0302 in a storm; frame to frame change of it 0.0310 to 0.0187 and 0.0599 to 0.0450. With the
+filtering alone switched off (everything else new) the choppy figure is 0.0204, so a quarter of the improvement is the
+variance and the rest is the narrower normal the reflection reads and the rolled off highlight. A storm gains less
+because its resolved waves are steep.
+
+**2. Crest scattering (`crest_scattering`, `crest_color`).** Light through a thin crest towards the eye, in `light()`:
+`pow(saturate(V . -(L + 0.6 N)), 3)` (the Barre-Brisebois form) times a thickness that is the crest's height over the sea's
+height spread plus the pinch of the Jacobian. Everything is already in the shader; no extra texture reads.
+
+**3. Caustics (`caustics`, `sun_path`).** Reconstructs the seabed from the depth buffer behind the water, lays a
+procedural filament pattern (four folded sine fields, two layers drifting opposite ways, a slightly different offset per
+colour for the fringes) along the refracted sun ray, and multiplies the colour behind the water. The pattern is not wave
+locked: I first built the physically motivated version (`1 / det(I + a H)` with the Hessian of the surface from
+differences of the slope texture) and it is a speckle, not a web of lines, because the second derivative of a texture
+two texels apart is noise at the scale caustics form (Hessian version removed; the commit history has it). The sun comes
+from `sun_path` or the first visible `DirectionalLight3D`, found by walking the tree every two seconds while none is
+cached. Faded out below 4 to 16 m of water, and not drawn at Low. **Trap 2.83-a: `mix(1.0, gain, 0.0)` is NaN when `gain`
+is infinite**, and the pattern's `1 / length(...)` is, so a sea turned white wherever the caustic ran: clamp the gain
+before the mix.
+
+**4. Reflections: ray traced reflections not used, the depth search improved.** The ray traced reflections of 2.71 are
+launched from the G-buffer the depth pre-pass writes (depth and normal/roughness of the opaque surfaces) and read back by
+the scene shader at the pixel's screen position. The water is a transparent surface drawn after the opaque pass, so it is
+not in that G-buffer, and putting it there (a proxy surface in the pre-pass) would put the water's top into the depth
+buffer that the water reads to find what is underneath it, which is how it gets its thickness, refraction and caustics.
+Doing the trace inside the water's own shader needs ray queries, which a spatial shader cannot use. So the 2.71 path does
+not fit without a second copy of its resolve, and I did not build one. Instead the existing march was fixed where it
+was visibly wrong: on the game's beach the reflection was a stipple of single pixels. It marches a smoothed normal (the
+cascades the pixel covers at least four times, so the finest ripples do not choose the ray), refines a hit by bisection,
+accepts a thicker hit (`3 stride + 1 m`, because a ray at a grazing angle passes behind a thin strip of beach and was
+counted a miss), reads the screen's mip chain at a level that grows with the cone's width (`log2(alpha * travel / pixel)`)
+and fades the hit out with roughness. A per pixel jitter of the start was tried and gave a dither pattern that only
+temporal anti-aliasing would hide; it is out. A hierarchical depth buffer would help rays that skip over thin geometry;
+the engine has none for the transparent pass (the fork's occlusion culling keeps one, of last frame's depth, in a layout
+the water cannot bind), so that stays open.
+
+**5. Shoreline (`shore_waves`, `shore_wave_height`, `shore_wave_period`, `shore_extent`, `shore_capture_mask`).** The
+water needs the ground to know where the shore is, and the depth buffer from the main camera is the wrong place to read it:
+it gives the ground along the view ray, which moves with the camera. So `WaterSurface3D` renders the ground itself.
+
+- *Capture.* An orthographic camera looking down, on a viewport of its own (`viewport_create` and friends, nothing in
+  the scene tree), made when the camera has strayed a quarter of the window (never more often than every 0.4 s) and on
+  `request_shore_capture()`. A compositor effect at the post-opaque stage hands the viewport's depth texture to the
+  `OceanGPU`, whose compute pass (`water_shore.glsl`, `MODE_GATHER`) writes the ground map: height, slope (over three
+  texel scales, so a bumpy terrain does not make the waves wobble), and a valid flag. The window is a whole number of
+  texels so the same ground is the same numbers in every capture. The water's own vertex shader draws nothing into the
+  capture (`CAMERA_VISIBLE_LAYERS` bit 30; assigning `POSITION` in a spatial `vertex()` was tried first and removes the
+  whole surface even when its `if` never runs: **trap 2.83-b**).
+- *Waves.* `MODE_SIM`, every frame over the window. The phase of a wave is `-F(k0 d) / slope - omega t` with `F(u) =
+  sqrt(u^2 + 4u)` an approximation of the integral of the wave number (Eckart's dispersion), so the crests follow the
+  isobaths however the beach bends. Height grows by Green's law until it reaches 0.78 of the depth, then follows it down;
+  close to the waterline a swash tongue (0.7 of the offshore height) keeps going up the beach with its height decaying
+  and a slower phase. The profile steepens and warps towards a sawtooth as the wave breaks, the crest leans towards the
+  land, and the foam of the crest decays behind it (0.6 a second). Crest position and height vary along the shore with
+  noise. The sea's own waves are scaled to 15% in the shallows (`sea_weight`, the same function in the vertex shader).
+- *Texture cost.* Medium 512x512, High and Ultra 1024x1024: the ground RGBA32F, waves and swash RGBA16F, plus a previous
+  copy of the two for when the window moves (the maps are read back at the shifted position, so the wet line survives
+  a recapture); 48 MB at 1024.
+- *Not done.* The shoreline crests do not refract around headlands by anything but the isobaths; there is no longshore
+  current; the surf is the same everywhere along a straight beach apart from the noise. `shore_wave_height` is one value
+  for the whole coast, not read from the spectrum.
+
+**Waterline and underwater view: 2.85, not here.** The buoyancy work (2.85) landed on `webgpu-4.8` while this
+was being finished and built the view from under the surface (fog, absorption, a waterline split, its own caustics:
+`caustics_strength` and friends). The two sets are different things: `caustics` here is the web of light on what a camera
+above the sea sees through it, `caustics_strength` there is the same light for a camera below it. The statement in 2.85
+that "nothing seen from above the surface gets caustics" was true until this section. Spray particles: not built.
+
+**The height queries follow the shore (the 2.85 constraint).** Buoyancy reads `get_height_at()`, so a shore that changes
+the drawn surface has to change the answer. The surface shader scales the sea's own waves by a weight of the water's
+depth and adds the shore wave; the CPU now does the same. After each capture the ground map is read back
+(`texture_get_data_async`, 16 MB at 1024 texels, once per capture) and `_apply_shore_height()` evaluates `sea_weight`
+and the shore wave (the same formulas as `water_shore.glsl`, ported line for line, including its hash noise) at the four
+texels round the point and interpolates, as the GPU's sampler does; only the horizontal lean of the crests is left out.
+`get_height_at()`, `get_heights_at()` and the height of `get_surface_position_at()` use it; `get_normal_at()` does not (the
+long waves' normal, un-shrunk). **Checked** with a frozen sea, `webgpu_tests/water_look/run.sh x --shorecheck`: 3433 random
+points over the beach where the shore wave is above 2 mm, GPU map (half precision, bilinear) against `get_height_at()`:
+rms 0.376 m of wave, rms difference 0.015 m, largest 0.107 m (at a steep crest, where a phase of 100 rad turns single
+precision rounding into a few millimetres). The old check (`--verify`, shore off) is unchanged: rms difference 0.053 m on
+a 1.01 m rms sea at Medium, where the CPU sums only the two long cascades. `webgpu_tests/buoyancy/run.sh` passes after the
+merge (headless, so with no shore data; the shore is untested under floating bodies).
+
+**Cost** (RTX 4080 SUPER, 1920x1080, the viewport's own GPU timer, p10 of 300 frames under a fixed 1500 layer overdraw
+so the clocks stay up, best of three; the card is shared). The simulation passes run between frames and the viewport
+timer does not see them; the shore passes are in that group.
+
+Ultra quality, a view that is half water (`horizon`) and a view down a beach (`shore`), 1920x1080, no overdraw
+load (the frames are under a millisecond, so the clocks are low and the figures are an upper bound; best of three
+runs by the 10th percentile of 600 frames, repeatable to about 0.02 ms). The overdraw load of 2.79's table was tried
+first and is useless for a cost this small: the 22 ms frame it makes buries it in a run to run noise of 0.7 ms.
+
+| GPU ms, viewport timer | horizon view | shore view |
+| --- | --- | --- |
+| 2.79 water (the previous binary) | 0.84 | 0.78 |
+| this water, crest scattering, caustics and shore waves off (the new light(), slope variance, the new reflection march) | 0.85 | 0.82 |
+| + crest scattering | 0.83 | 0.79 |
+| + caustics | 0.96 | 0.84 |
+| + shore waves (the surface's share) | 0.89 | 0.82 |
+| all on | 0.95 | 0.89 |
+
+So the whole of this section costs 0.11 ms at Ultra against 2.79 on both views. Outside the viewport timer:
+
+- *The shore simulation pass* (1024x1024 texels, High and Ultra): about 0.06 ms a run (wall time of a CPU bound frame
+  at `GODOT_WATER_SHORE_BENCH_REPEAT` 41 against 1; noise 0.01 ms). Medium (512x512) a quarter of that.
+- *A ground capture*: one orthographic render of the scene's opaque geometry at 1024x1024 plus the gather pass, made
+  when the camera has strayed a quarter of the window, at most every 0.4 s. On the small scratch scene (a dev build, CPU
+  bound) it lengthens its frame by 2 to 7 ms (the longest frame 30.5 ms against 28.9 and 23.9). In a real scene it is a
+  second view of the scene's static geometry; `shore_capture_mask` leaves out what is not needed, and
+  `shore_waves = 0` takes it away.
+- *The spectrum statistics*: a loop over every grid texel of every cascade when the spectrum changes (a few
+  milliseconds at Ultra on the main thread, once), not per frame.
+- *Memory at 1024 texels*: 16 MB for the ground map, 8 MB each for waves, swash and their two copies, 48 MB.
+
+
+**Files.** `modules/water/water_shaders.cpp` (the surface shader), `water_shore.glsl`, `ocean_gpu.{h,cpp}` (the shore
+maps), `ocean_spectrum.{h,cpp}` (`get_wave_statistics`), `water_surface_3d.{h,cpp}` (properties, capture, sun),
+`register_types.cpp` (the three global shader parameters), `doc_classes/WaterSurface3D.xml`. The new compute shader is in
+the water group's bake requirement (`GROUP_BAKE_REQUIRES_WATER`), so no new bit was taken and `shader_baker_export_plugin.cpp`
+is unchanged. `GODOT_WATER_SHADER=<file>` replaces the surface shader at run time (a developer aid, so a look can be
+tuned without relinking).
+
+### 2.84 Beach sand that the sea wets: `SandMaterial3D` and the swash map `PHASE 1 DONE 2026-12-07 (native Forward+)` *(board task 129, follows 2.83)*
+
+The user, of the racing game's beach: "look up how to make the sand even more realistic and AAA". The research report
+ranks six things (the first, wet sand driven by wave run-up, is by far the largest in looks per millisecond); this is
+that item and the three behind it, as an engine offer rather than a game-side shader: a material, and the shore data the
+sea already has. The game's own terrain shader is not replaced; a copy of it read the same data for the look hand-off
+(it already had a sine "tide", ripples, footprints and sparkle, which is why its beach looked good in a still).
+
+**The data (2.83).** `water_shore_swash`, `water_shore_rect` and `water_sea_level` are global shader parameters, added when
+the module starts (so a shader that declares them compiles whether or not a `WaterSurface3D` is running; `get_*` on a
+global parameter is editor only, so the node never queries them) and written every frame by the node that has shore data on
+(`shore_publish`). The swash map's R channel is the highest water that has been over each 1 to 2 m texel lately, relative
+to the sea's rest level, falling at `swash_dry_rate` (0.004 m/s) once the sea has gone; G is the water's height now; B is
+1 where the swash has just left. It needs no ground height: sand is wet where its own height is below the highest recent
+water, and the sand's own fragment position says so at full resolution. The map survives a window move (the previous
+copy is read at the shifted position).
+
+**The material.** `SandMaterial3D` is a `ShaderMaterial` subclass that owns its shader (not saved with the scene, so a
+better shader reaches old scenes), so its parameters are the shader's. `get_shader_source()` returns the code for a
+material of your own. In `light()` because of the glints, so it has its own diffuse, GGX and Fresnel.
+
+1. *Wet and dry.* `wet = 1 - smoothstep(-edge_softness, 0, y - peak)` with `y` the fragment's height over the sea and
+   `peak` the swash's R plus a little noise, so the edge is the sea's and not a clean line. Porosity darkening after
+   Lagarde and Jensen et al.: `albedo^(1 + 1.1 d) * (1 - 0.18 d)` (a power, not a multiply, so the saturation rises as the
+   light is lost), roughness 0.95 to 0.5. A thin film on sand the water has just left (a band 12 cm of height above the
+   water now, thinning upwards) takes roughness to 0.1 and flattens the ripples under it, so it catches sun and sky.
+2. *Ripples and grain.* Crests across the wind, phase warped by fbm and broken along their length by another, a sharpened
+   crest, from the world position (no tiling, works on any mesh), differentiated by two taps for the normal; fading out
+   with the wetness, the slope (steeper than about 25 degrees has none) and the distance. Grain: a high frequency
+   normal and albedo noise, fading at 15 to 30 m.
+3. *Foam residue.* A band 3.5 to 10 cm of height below the peak where the water now is lower than it was, times a two
+   scale threshold noise, mixed to a white.
+4. *Glints.* Hash per 4 mm cell, 18% of cells have a grain whose normal is tilted at random; it shines where the half
+   vector falls inside `pow(dot(n, h), 900)`; the weight fades to zero with the dry-sand mask and the distance. This is
+   the cheap form (random normals per cell, not the stochastic microfacet BRDF of Deliot and Belcour, which needs a
+   per-light table); it is stable because the cells are fixed in the world.
+
+**Not built, written down.** Footprints and vehicle tracks (a scrolling displacement buffer the same shape as the swash
+map, written by whatever walks or drives, the sand reading it for a normal and a darker, wetter print; the swash map's
+texture layout and the `water_shore_rect` convention are meant to be copied for it) and shell, pebble and weed scatter
+(GPU placement from the wrack line `peak - y` band, indirect draws). Neither needs anything the maps do not already
+give. Parallax occlusion on the ripples: left out, they are 5 mm high.
+
+**What the numbers say.** the sand shader, at 1920x1080 with sand filling the picture (best of three runs by the 10th
+percentile of 600 frames, GPU ms, clocks low so an upper bound): a `StandardMaterial3D` beach 0.18 ms, the sand shader
+0.24 to 0.25 ms (so it costs about 0.06 ms more with the water switched off: the ripples, the grain and the glints), and
+with the sea running (the swash lookup, the film, the lace) the sand shader is about 0.18 to 0.21 ms over the
+`StandardMaterial3D` beach (0.53 against 0.32 ms on one view, 0.75 against 0.57 on the other), mostly the second
+lighting term it adds to a sea that is also drawn. The swash map itself is the shore simulation of 2.83 (0.06 ms a
+frame at 1024x1024) and costs nothing extra for the sand.
+
+**Files.** `modules/water/sand_material_3d.{h,cpp}`, `sand_shaders.{h,cpp}`, `doc_classes/SandMaterial3D.xml`,
+`register_types.cpp`. `GODOT_SAND_SHADER=<file>` replaces the shader at run time (a developer aid).
+
 ### 2.85 Buoyancy, ships and swimming on the water module `PHASE 1 DONE 2026-12-07 (native; Box3D, Jolt and GodotPhysics3D)` *(AAA list follow-up to 2.79, board task 128, tag `aaa`)*
 
 2.79 gave the sea a height query and nothing that uses it: a boat in the racing game would have to do its own sums. This
@@ -5271,6 +5480,35 @@ inwards); reversing the sign of the rudder's lift fails `rudder_starboard_turns_
 (+12.4 and -12.8 deg/s: it turns the wrong way); reversing the surface spring of the swimmer fails the three checks
 that need it to float (feet at -1.649 m, not -1.350 m).
 
+**Follow-up: the boats floated beside the drawn waves (2026-12-07, board task 128, look `buoyancy-float-look-2`).** The
+user's note on the first videos: the objects "look almost like they float on invisible waves above/below the water".
+They did. The shader read the FFT's displacement texture at `p / tile`, but texel `i` holds the sea at `i / N` of a tile
+while a lookup at `i / N` lands halfway between texels `i - 1` and `i`, so every cascade was drawn **half a texel late**:
+0.78 m in x and z on the 400 m tile (the 100 m tile 0.2 m, the rest less). OceanSpectrum, and so every body, had the
+sea where the maths puts it. On a 1 m sea that is 0.1 to 0.2 m of height, in both signs, a body riding a different wave
+from the one beside it. Measured with `webgpu_tests/buoyancy/surface_match.gd` (an orthographic camera looking along +x
+at a 12 cm slab, so the picture is the drawn profile across one x; `get_height_at()` along the same line; 16 slabs at four
+wave times, choppy sea, wave_height 0.9): the difference was **0.126 m rms overall, 0.22 m at worst** (0.127 with
+choppiness 0, so the sideways push of the crests was not it), and shifting the query by (-0.5..-1) m in x and z cut it
+to 0.04, which is what pointed at the half texel. Fixed in `water_shaders.cpp` (`cascade_offset()` adds
+`0.5 * inv_resolution`, which moves the displacement and the normal and foam lookups together): **0.045 m rms
+overall, 0.067 at worst** with the two long cascades the query sums, 0.029 with all four (that missing 0.035 is the
+25 m and 6 m tiles: ripples a boat does not feel, and the reason `QUERY_CASCADES` stays 2). Ruled out by measurement:
+the time base (a physics tick sees `wave_time` 0 to one frame old, 25 ms at 30 fps, under 3 cm on a 1 m sea; not
+changed), the mode subset (4 cascades instead of 2 moves 0.126 to 0.119 before the fix), choppiness, the sample
+grid (1.5 m spacing is far below the waves that matter). The check `surface_match.gd` is in `run.sh` (once, on the
+first engine; needs Vulkan and xvfb-run or a display) with limit 0.08 m, and `MUTATE=1` runs it with the query moved by the
+old 0.78 m, which must fail. The demo gained `boat_low` and `debris_low` (camera just above the waves, so the waterline of
+the hull is in view) and `MARKERS=1` (yellow beads at `get_height_at()` round the boat and beside each piece of debris).
+
+The same videos had a second fault of the demo's own: the boat, the crates and the barrels were on render layer 1, which
+`shore_capture_mask` captures by default, so each of them was a shoal in the ground map. The sea was flattened round
+every one (the waves are damped to 15% in water that shallow, for the CPU query too) and a shore wave was raised beside
+it, which from a low camera showed as a pale 30 m slab on the horizon: floating things on a patch of water of their own.
+The demo now puts its floating visuals on layer 2 and the sea's `shore_capture_mask` is 1; `Buoyancy3D`'s class
+description says the same to users (the capture mask documentation already did). Nothing in the engine did that
+automatically and nothing does now: a node that moves layers of its parent's meshes behind the user's back would be worse.
+
 **CPU cost.** One tick of one `Buoyancy3D` on a choppy sea (`perf.gd`, an optimised editor build, `speed_trace`, not `dev_build`;
 a dev build is 50 to 100 times slower on the water query, trap 2.85-g): a `get_height_at()` is **about 20 us**, and a tick
 is that times the points it asks about, plus 0.15 ms once a frame for the water node to move its 4000 modes to the new
@@ -5311,6 +5549,144 @@ them on a hidden Xvfb with the engine's own movie writer, and `FRAMES=n demo.sh`
 `servers/rendering/rendering_server.cpp` (`rendering/water/underwater_effect`); docs in `modules/water/doc_classes/`
 (`Buoyancy3D`, `ShipPropulsion3D`, `Swimmer3D` and the new members of `WaterSurface3D`) and `ProjectSettings.xml`; tests
 and demo in `webgpu_tests/buoyancy/`.
+
+### 2.86 Async compute: independent compute passes on their own queue on native Vulkan `BUILT 2026-12-07; gain 2 to 5 percent of GPU time on the one test setup, off by default` *(AAA list item 10, board task 118)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here reaches the web: `drivers/webgpu`, Metal and
+D3D12 keep the base class defaults and `RenderingDevice` answers "not supported" (the web template builds, see Checks).
+
+**The gap, confirmed in the 4.8 tree (2026-12-07).**
+- `RenderingDeviceDriverVulkan::_add_queue_create_info()` made **one queue per family** and `command_queue_create()` handed out
+  "virtual queues" on top of it. The RTX 4080 SUPER offers family 0 (graphics, compute, transfer; 16 queues), family 1
+  (transfer only; 2) and family 2 (**compute and transfer, no graphics; 8 queues**).
+- `RenderingDevice` made three queues: `main_queue` (every frame's one command buffer), `transfer_queue` (staging uploads
+  only) and `present_queue`. No compute work ever left the main queue.
+- `RenderingDeviceGraph` already builds a dependency DAG of every recorded command (draw lists, compute lists, copies) from
+  the resource trackers, sorts it into levels and records each level into **one** command buffer behind one barrier. The
+  information that says "this SSAO list only needs the depth prepass, not the shadow maps" was there; it never reached a
+  second queue. The only multi-command-buffer path was the Adreno `split_cmd_buffer` workaround, chained on one queue.
+- Consequence: AO, SSIL, volumetric fog, SDFGI updates and the ray traced passes sat in the same queue as the shadow passes.
+
+**Upstream.** Research through Antigravity (`agy`, Neon high; not checked by me against the repositories): no merged or open
+pull request adds a compute queue to `RenderingDevice`. The nearest merged work is the driver split (godotengine/godot#83452,
+4.3), the command graph (#84976, 4.3) and the dedicated transfer queue with `TransferWorker` (#90400, 4.4), with the
+transfer-worker race fix #115865. The wanted feature is discussed in godot-proposals discussion #7163 (multithreading in the
+Vulkan `RenderingDevice`, which names a separate async compute queue), #11567 (explicit semaphores) and #10481 (non-blocking
+`sync()`), all open. So this is ours alone.
+
+**Design, as built.**
+1. *Which queue.* `RDD::async_compute_is_supported()`, `async_compute_queue_family_get()`, `timeline_semaphore_create()` and
+   `command_queue_execute_timeline()`, all with base defaults that say "no". The Vulkan driver, with the project setting
+   `rendering/rendering_device/async_compute/enabled` on (restart: it decides the queue and the sharing mode), picks a
+   **compute family without graphics** (family 2 here). **A second queue in the graphics family is not offered**: it was built
+   first (it needs no ownership handling at all) and measured 6 percent *slower* than not splitting, with a hazard report
+   nobody explained (below). Also unsupported with OpenXR hooks and without timeline semaphores.
+2. *Ownership.* Every buffer and texture the device makes is `VK_SHARING_MODE_CONCURRENT` over the main, transfer and compute
+   families (which also makes the existing transfer-queue uploads valid). No queue family ownership transfers are recorded.
+   Swap chain images stay exclusive. Local devices (`create_local_device`) share the setting, so their resources are
+   concurrent too, and nothing else of this reaches them.
+3. *Which commands.* The renderer wraps independent passes in `RD::AsyncComputeScope`; every compute list opened inside it is
+   tagged async. Tagged today: ASSAO's depth downsample, ASSAO, GTAO, SSIL, the ray traced AO, GI, shadows and reflections,
+   `GI::process_gi()` (VoxelGI and SDFGI lighting), the SDFGI probe update, store and dynamic light update, and
+   `_update_volumetric_fog()`. Draw lists, copies, clears, acceleration structure builds and everything else stay on the
+   main queue. With the feature off or unsupported the tag is ignored: one code path.
+4. *Scheduling.* `RenderingDeviceGraph::_record_async_segments()` runs after the DAG is levelled and sorted. It splits the
+   frame into **segments**, one command buffer each, in an order where every segment's cross-queue predecessors come
+   earlier. Each round picks the async command that needs the **least main queue work still to run** (not the earliest: a
+   late consumer like volumetric fog, whose ancestors include the shadow passes, must not hold an early one like SSAO behind
+   them), emits exactly the main queue commands it needs, then every async command that is ready, then every main queue
+   command that needs no async result and is not needed by a later async command (the shadow passes: this is where the
+   overlap comes from). Segment 0 is always main (it carries the transfer-worker and swap chain acquire waits), the last is
+   always main (it joins the last async segment, signals the frame fence and presents). A frame with no async command is
+   recorded as one command buffer exactly as before.
+5. *Synchronisation.* **One timeline semaphore per queue** (`main_timeline`, `async_compute_timeline`), each signaled only
+   by its own queue's submissions, with a counter of its own. A submission waits for the other queue's value of the one
+   segment it needs, which covers every earlier segment on that queue. The compute queue's last submission carries a fence of
+   its own (`Frame::async_fence`) that `_stall_for_frame()` waits too: the main fence already covers it through the join,
+   but only the validation layer could not see that.
+6. *Barriers.* The graph attaches a layout transition or buffer barrier to the **first** command that needs it and a second
+   reader with the same usage gets none, which is safe in one command buffer. Across two queues a command that uses a
+   resource whose last state change was made on the other queue therefore gets an extra DAG edge from that command
+   (`ResourceTracker::state_command_index`). On top of that, each segment that waits on the other queue opens with a full
+   `ALL_COMMANDS` memory barrier, the first segment opens and the last closes with one (so the frame before and after, split
+   or not, is ordered against the split one), and the driver strips graphics stages and accesses from the barriers of a
+   command buffer whose family cannot draw (they only describe work on the other queue, which the semaphore orders).
+7. *Timestamps.* `RENDER_TIMESTAMP` commands are DAG nodes that every earlier and later command hangs off. Async commands
+   are left out of that, so the timestamps time the main queue's wall clock, which is what `viewport_get_measured_render_time_gpu`
+   is for, and a timestamp never waits for the compute queue. With the feature off nothing changes.
+8. *The swap chain pass.* A draw list that asks for a command buffer of its own (`split_swapchain_into_its_own_cmd_buffer`)
+   is recorded into the last segment instead. The old split put the part before it in a command buffer that was never
+   submitted in a split frame (the `UNDEFINED` swap chain image of the first run, then a lost device).
+9. *API.* `RenderingServer.is_async_compute_supported()`, `set_async_compute_enabled(bool)`, `is_async_compute_enabled()`,
+   `get_async_compute_statistics()`, project setting `rendering/rendering_device/async_compute/enabled` (default **off**).
+   `set_async_compute_enabled(true)` does nothing (and warns once) when the device or the startup setting does not allow it;
+   turning it off is always safe and lands on the next frame, which is how the A/B runs flip it in one process.
+
+**Checks** (the scene is `scratchpad/ac_proj`: a 1080p `SubViewport` so the window's present cost is out of the frame, 12000
+multimesh instances, a 4 split 8192 sun, 10 shadowed omni lights, SSAO + SSIL at ultra, volumetric fog 128 cubed, SDFGI six
+cascades at 96 rays; editor `dev_build=yes dev_mode=yes`).
+- *Correctness.* Frames rendered with async on and off, 240 frames after warm-up, fixed camera, four shots (off, on, off, on),
+  compared pixel by pixel: **identical**, mean difference 0.0001 and largest 1 of 255 in every pairing (off against off is the
+  same figure, so that is the noise floor).
+- *Validation.* The Ubuntu package (1.3.275) reports hazards on the cross-queue frames that the 1.4 layer does not, and as far
+  as I could tell it does not model timeline semaphores (not confirmed against its source); use the LunarG SDK's layer (1.4.363.1, extract
+  `x86_64/lib/libVkLayer_khronos_validation.so` and its JSON, point `VK_LAYER_PATH` at a folder with a JSON whose
+  `library_path` is absolute) with `--gpu-validation` and `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`.
+  SSAO, SSIL, fog, SDFGI and all four together: **no message** (core and synchronisation), through three off/on toggles.
+- *A check that can fail.* `GODOT_ASYNC_COMPUTE_DEBUG_SKIP_WAITS=1` (dev builds) drops every cross-queue wait: the validation
+  layer reports four kinds of hazard, ten of each before its duplicate limit (WRITE-RACING-WRITE,
+  WRITE-RACING-READ, WRITE-AFTER-WRITE, READ-RACING-WRITE), and the screenshot
+  comparison goes from 0.0001 to mean 3.7 with 15.7 percent of pixels more than 8 off (6.9 percent more than 16).
+  `GODOT_ASYNC_COMPUTE_DEBUG_SKIP_STATE_EDGES=1` (drops the edge rule of point 6) makes the layer report a WRITE-AFTER-WRITE.
+- *Other drivers.* The base class defaults are all there is. The no-threads `dlink` web release template builds and links
+  from this tree with Emscripten 6.0.12. Metal and Direct3D 12 were not built (no toolchain here); they inherit the defaults.
+
+**Measured** (`viewport_get_measured_render_time_gpu`, interleaved off/on blocks in one process, the machine and its GPU
+shared with other workers, load average about 40, so the numbers have noise; compare the blocks, not the runs).
+
+| scene | off p10 | on p10 | off p50 | on p50 |
+| --- | --- | --- | --- | --- |
+| 1080p, 12000 instances, all four effects, SDFGI at its heaviest (8 blocks of 60 frames) | 8.31 ms | 8.08 ms (-2.8%) | 8.75 ms | 8.29 ms (-5.3%) |
+| 1080p scene at 1440p / 2160p, SDFGI at its default (4 blocks of 50) | 7.55 / 9.46 | 7.43 / 9.17 (-1.6% / -3.1%) | 7.58 / 9.62 | 7.47 / 9.23 |
+| 45000 instances (GPU bound on geometry: 20 ms) | 22.27 ms | 22.11 ms (-0.7%) | 22.42 | 22.66 |
+
+Every "on" block of the first row beat every "off" block at p10. Why it is small: the passes are cheap next to the shadows on
+this GPU (each alone adds 0.15 ms SSAO, 0.3 ms SSIL, 0.4 ms fog, 0.65 ms SDFGI to a 20 ms frame), so there is little to hide,
+and the overlap that does happen stretches (`GODOT_ASYNC_COMPUTE_PROFILE=1` prints each command buffer's start and end: the
+compute queue's first job, the SDFGI probe work, takes 1.9 ms beside a 2.5 ms depth pre-pass that fills the GPU, and the SSAO and
+SSIL jobs of about 0.25 ms each run beside 3.7 ms of shadow passes). A second queue
+in the graphics family: 8.29 ms off, 8.78 ms on (+6%). Asking for a higher priority for the compute queue changed nothing.
+
+**Limits.** Native Vulkan Forward+ only; needs a compute-only family (NVIDIA and AMD have one, mobile GPUs mostly not: then it
+is off); off by default and needs the setting at startup (the sharing mode is fixed when resources are created); a frame's
+async work is joined before the frame ends, so nothing overlaps the next frame (that would also have to carry resources over
+frames); SSR and contact shadows are not tagged; tested on one GPU, not on AMD or Intel; Mobile and Compatibility ignore it.
+
+**Trap 2.86-a: a timeline semaphore must be signaled with rising values in the order the signals run.** One timeline for both
+queues (values 1, 2, 3 ... in submission order) lets the main queue signal 3 before the compute queue has signaled 2; the
+spec forbids it, nothing validates it, and NVIDIA answers with `VK_ERROR_DEVICE_LOST` a frame later, only when the passes
+overlap enough (SSAO alone ran, SSIL did not). One timeline per queue. The bisect that found it: `GODOT_ASYNC_COMPUTE_DEBUG_MAX_ASYNC=n`
+(only the first n tagged lists go async, with `..._ONLY=1` just the nth).
+
+**Trap 2.86-b: the swap chain split and the validation layer.** `split_swapchain_into_its_own_cmd_buffer` ends the current
+command buffer inside `_run_render_commands()` and carries on in the next from the old pool; recording a segment through it
+loses everything before the split. The first symptom was one core validation error about an `UNDEFINED` image, then a lost
+device; recording the same commands as two plain command buffers on one queue reproduced it, which is how it was found.
+
+**Trap 2.86-c: sibling readers across queues.** A buffer a copy wrote, read first by a compute list on the compute queue and
+then by a draw on the main queue: the barrier the graph recorded for the first reader sits in the compute command buffer
+and names only its stages. The edge rule plus the barrier at the start of every waiting segment is what covers the second.
+
+**Debugging hooks (dev builds only).** `GODOT_ASYNC_COMPUTE_LOG=1` (what each frame was split into and every submission),
+`..._PROFILE=1` (per command buffer GPU timeline), `..._DEBUG_SAME_QUEUE=1` (the compute segments submitted on the main
+queue: tells a fault of the split from one of the queue), `..._DEBUG_MAX_ASYNC=n` and `..._DEBUG_ONLY=1`, `..._DEBUG_SKIP_WAITS=1`,
+`..._DEBUG_SKIP_STATE_EDGES=1`.
+
+**Files.** `servers/rendering/rendering_device_graph.{h,cpp}` (tags, edge rule, `_record_async_segments()`),
+`rendering_device.{h,cpp}` (queue, timelines, `AsyncComputeScope`, submission, statistics), `rendering_device_driver.h`
+(defaults), `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}` (family choice, concurrent sharing, timeline submit,
+barrier stripping), `rendering_server.{h,cpp}`, `core/config/project_settings.cpp`, `render_forward_clustered.cpp` and
+`renderer_scene_render_rd.cpp` (the scopes), docs in `RenderingServer.xml` and `ProjectSettings.xml`.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -6439,6 +6815,17 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.85-g: a dev build is 50 to 100 times slower than a release one on the water queries.** One `get_height_at()` is
   about 100 us at `-O0` against 2.5 us optimised, so a 100 vertex hull costs 10 ms in the editor's dev build and the
   numbers of `webgpu_tests/buoyancy/perf.gd` mean nothing from it; time hulls in an optimised build.
+- **Trap 2.85-h: a texel is a point, a texture lookup is a cell.** The FFT output's texel `i` is the sea at `i * tile / N`;
+  `texture(t, i / N)` returns the blend of texels `i - 1` and `i`, half a texel (0.78 m on the 400 m tile) away, so a
+  water shader that samples at `p / tile` draws the sea shifted from its own spectrum. Nothing that compares the GPU's texels
+  with the CPU's modes can see it (`--verify` reads the texels, rms 0.053 m, and passed throughout), and trap 2.79-c's
+  shift check only covered the cascade offsets. Compare the **drawn** surface: `buoyancy/surface_match.gd` renders a slab of
+  the scene and finds the profile in the picture. Measure the picture, not the data behind it.
+- **Trap 2.85-i: a boat in the ground capture is a shoal.** With `shore_waves` on (the default) and the default
+  `shore_capture_mask` (all layers) every floating mesh is photographed as sea floor: the waves round it are damped to 15% and a
+  shore wave stands next to it. It looks exactly like a body riding "invisible waves", and the height queries agree with
+  it (they follow the shore), so no height check sees it. `NOSHORE=1` in `demo.sh` (shore_waves 0) is the quick test: if the
+  slab or the flat patch goes, it was the capture.
 
 120. **Two engine builds running one project deleted each other's shader caches** (2026-12-07, board task 123).
   `ShaderRD::initialize()` removed every cache group directory the running build would never ask for, so two worker

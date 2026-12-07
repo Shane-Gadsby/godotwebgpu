@@ -37,6 +37,7 @@
 #include "core/templates/rb_map.h"
 #include "core/templates/rb_set.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/type_info.h"
 #include "core/variant/typed_array.h"
 #include "servers/display/display_server_enums.h"
@@ -1805,6 +1806,39 @@ private:
 
 public:
 	ComputeListID compute_list_begin();
+	// Async compute (webgpu_notes/TASKS.md section 2.86). Every compute list begun while one of these is alive is
+	// tagged as one that may run on the async compute queue, beside the main queue's work. A tag does nothing when
+	// the device has no compute queue, or async compute is off: the list is recorded on the main queue as ever.
+	// Wrap passes that nothing else in the frame needs the result of until later (SSAO, SSIL, volumetric fog), and
+	// leave anything alone that a draw list or copy has to touch in between.
+	class AsyncComputeScope {
+		RenderingDevice *rd = nullptr;
+
+	public:
+		AsyncComputeScope() {
+			rd = RenderingDevice::get_singleton();
+			if (rd) {
+				rd->async_compute_scope_depth++;
+			}
+		}
+		~AsyncComputeScope() {
+			if (rd) {
+				rd->async_compute_scope_depth--;
+			}
+		}
+	};
+	bool async_compute_is_supported() const { return async_compute_queue.id != 0; }
+	void async_compute_set_enabled(bool p_enabled) { async_compute_enabled.set_to(p_enabled); }
+	bool async_compute_is_enabled() const { return async_compute_queue.id != 0 && async_compute_enabled.is_set(); }
+	// What the last finished frame did: how many compute lists were tagged async, how many command buffers it was
+	// split into, and how many frames in all ran on two queues.
+	struct AsyncComputeStatistics {
+		uint32_t last_frame_async_lists = 0;
+		uint32_t last_frame_segments = 0;
+		uint64_t frames_split = 0;
+		uint64_t frames_total = 0;
+	};
+	AsyncComputeStatistics async_compute_get_statistics() const;
 	void compute_list_bind_compute_pipeline(ComputeListID p_list, RID p_compute_pipeline);
 	void compute_list_bind_uniform_set(ComputeListID p_list, RID p_uniform_set, uint32_t p_index);
 	void compute_list_set_push_constant(ComputeListID p_list, const void *p_data, uint32_t p_data_size);
@@ -1899,6 +1933,20 @@ private:
 	RDD::CommandQueueID transfer_queue;
 	RDD::CommandQueueID present_queue;
 
+	// Async compute: a second queue (in the main family, or a compute family of its own) and the timeline semaphore
+	// that orders the two. Unset when the driver does not offer it.
+	RDD::CommandQueueFamilyID async_compute_queue_family;
+	RDD::CommandQueueID async_compute_queue;
+	// One timeline semaphore per queue, each signaled only by its own queue's submissions, in order (a timeline may only
+	// be signaled with rising values, and two queues do not run in step). A submission waits for the other queue's.
+	RDD::SemaphoreID async_compute_timeline;
+	RDD::SemaphoreID main_timeline;
+	uint64_t async_compute_timeline_value = 0;
+	uint64_t main_timeline_value = 0;
+	SafeFlag async_compute_enabled;
+	uint32_t async_compute_scope_depth = 0;
+	AsyncComputeStatistics async_compute_statistics;
+
 	/**************************/
 	/**** FRAME MANAGEMENT ****/
 	/**************************/
@@ -1967,6 +2015,18 @@ private:
 		// Extra command buffer pool used for driver workarounds or to reduce GPU bubbles by
 		// splitting the final render pass to the swapchain into its own cmd buffer.
 		RDG::CommandBufferPool command_buffer_pool;
+
+		// Async compute: the compute queue family's command pool, and the command buffers of a frame that is split
+		// across the two queues, with the order to submit them in.
+		RDD::CommandPoolID async_command_pool;
+		RDG::AsyncCompute async_compute;
+
+		// Signaled by the last command buffer the frame submitted to the compute queue. The frame's own fence covers it
+		// (the last main queue submission waits for it), but only through a semaphore, and nothing that watches
+		// command buffers can follow that: waiting for this one too says it outright.
+		RDD::FenceID async_fence;
+		bool async_fence_signaled = false;
+		uint32_t profile_segment_count = 0;
 
 		struct Timestamp {
 			String description;
@@ -2038,6 +2098,7 @@ private:
 	SafeNumeric<uint64_t> buffer_memory;
 
 protected:
+	void execute_async_compute_segments(bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence, RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal);
 	void execute_chained_cmds(bool p_present_swap_chain,
 			RenderingDeviceDriver::FenceID p_draw_fence,
 			RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal);
