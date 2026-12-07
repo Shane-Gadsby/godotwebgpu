@@ -5538,7 +5538,10 @@ choppiness 0, so the sideways push of the crests was not it), and shifting the q
 to 0.04, which is what pointed at the half texel. Fixed in `water_shaders.cpp` (`cascade_offset()` adds
 `0.5 * inv_resolution`, which moves the displacement and the normal and foam lookups together): **0.045 m rms
 overall, 0.067 at worst** with the two long cascades the query sums, 0.029 with all four (that missing 0.035 is the
-25 m and 6 m tiles: ripples a boat does not feel, and the reason `QUERY_CASCADES` stays 2). Ruled out by measurement:
+25 m and 6 m tiles: ripples a boat does not feel, and the reason `QUERY_CASCADES` stays 2). **Re-measured 2026-12-07 with all
+four summed** (each short cascade given its own 2000-mode budget, since in one shared pool its ripples never outweigh a long
+wave and none was ever picked): 0.045 m rms overall both ways, worst case 0.067 against 0.065. So the residual is not the
+short cascades, and summing them buys nothing; the experiment was not kept. Ruled out by measurement:
 the time base (a physics tick sees `wave_time` 0 to one frame old, 25 ms at 30 fps, under 3 cm on a 1 m sea; not
 changed), the mode subset (4 cascades instead of 2 moves 0.126 to 0.119 before the fix), choppiness, the sample
 grid (1.5 m spacing is far below the waves that matter). The check `surface_match.gd` is in `run.sh` (once, on the
