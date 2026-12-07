@@ -1,0 +1,279 @@
+diff --git a/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp b/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp
+index b2a3c15b11f..3ac88a75a00 100644
+--- a/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp
++++ b/thirdparty/amd-fsr3/ffx_frameinterpolation.cpp
+@@ -579,7 +579,8 @@ static FfxErrorCode frameinterpolationRelease(FfxFrameInterpolationContext_Priva
+ 
+ static void scheduleDispatch(FfxFrameInterpolationContext_Private* context, const FfxPipelineState* pipeline, uint32_t dispatchX, uint32_t dispatchY)
+ {
+-    FfxComputeJobDescription jobDescriptor = {};
++    FfxGpuJobDescription dispatchJob;
++    FfxComputeJobDescription& jobDescriptor = *ffxGodotInitComputeJob(&dispatchJob, pipeline);
+ 
+     for (uint32_t currentShaderResourceViewIndex = 0; currentShaderResourceViewIndex < pipeline->srvTextureCount; ++currentShaderResourceViewIndex)
+     {
+@@ -615,7 +616,6 @@ static void scheduleDispatch(FfxFrameInterpolationContext_Private* context, cons
+     jobDescriptor.dimensions[0] = dispatchX;
+     jobDescriptor.dimensions[1] = dispatchY;
+     jobDescriptor.dimensions[2] = 1;
+-    jobDescriptor.pipeline = *pipeline;
+ 
+     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
+ #ifdef FFX_DEBUG
+@@ -642,9 +642,7 @@ static void scheduleDispatch(FfxFrameInterpolationContext_Private* context, cons
+ #endif
+     }
+ 
+-    FfxGpuJobDescription dispatchJob = { FFX_GPU_JOB_COMPUTE };
+     wcscpy_s(dispatchJob.jobLabel, pipeline->name);
+-    dispatchJob.computeJobDescriptor = jobDescriptor;
+ 
+     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &dispatchJob);
+ }
+@@ -897,7 +895,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationPrepare(FfxFrameInterpolationContext*
+ 
+     // clear estimated depth resources
+     {
+-        FfxGpuJobDescription clearJob = {FFX_GPU_JOB_CLEAR_FLOAT};
++        FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+         const bool bInverted = (contextPrivate->contextDescription.flags & FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED) == FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED;
+         const float clearDepthValue[]{bInverted ? 0.f : 1.f, bInverted ? 0.f : 1.f, bInverted ? 0.f : 1.f, bInverted ? 0.f : 1.f};
+         memcpy(clearJob.clearJobDescriptor.color, clearDepthValue, 4 * sizeof(float));
+@@ -1111,7 +1109,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
+         };
+         for (int i = 0; i < _countof(aliasableResources); ++i)
+         {
+-            FfxGpuJobDescription discardJob        = {FFX_GPU_JOB_DISCARD};
++            FfxGpuJobDescription discardJob;        ffxGodotInitSmallJob(&discardJob, FFX_GPU_JOB_DISCARD);
+             discardJob.discardJobDescriptor.target = aliasableResources[i];
+             contextPrivate->contextDescription.backendInterface.fpScheduleGpuJob(&contextPrivate->contextDescription.backendInterface, &discardJob);
+         }
+@@ -1148,7 +1146,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
+         {
+             // clear estimated depth resources
+             {
+-                FfxGpuJobDescription clearJob = {FFX_GPU_JOB_CLEAR_FLOAT};
++                FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+ 
+                 const bool bInverted =
+                     (contextPrivate->contextDescription.flags & FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED) == FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED;
+@@ -1207,7 +1205,8 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
+ 
+         // store current buffer
+         {
+-            FfxGpuJobDescription copyJobs[] = { {FFX_GPU_JOB_COPY} };
++            FfxGpuJobDescription copyJobs[1];
++            ffxGodotInitSmallJob(&copyJobs[0], FFX_GPU_JOB_COPY);
+             FfxResourceInternal  copySources[_countof(copyJobs)] = { contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE] };
+             FfxResourceInternal destSources[_countof(copyJobs)] = { contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE] };
+ 
+@@ -1245,7 +1244,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
+             if (currentSurfaceDescription->usage == FFX_RESOURCE_USAGE_READ_ONLY) initialState = FFX_RESOURCE_STATE_COMPUTE_READ;
+             if (currentSurfaceDescription->usage == FFX_RESOURCE_USAGE_RENDERTARGET) initialState = FFX_RESOURCE_STATE_RENDER_TARGET;
+ 
+-            FfxGpuJobDescription barrier = {FFX_GPU_JOB_BARRIER};
++            FfxGpuJobDescription barrier; ffxGodotInitSmallJob(&barrier, FFX_GPU_JOB_BARRIER);
+             barrier.barrierDescriptor.resource = contextPrivate->srvResources[currentSurfaceDescription->id];
+             barrier.barrierDescriptor.subResourceID = 0;
+             barrier.barrierDescriptor.newState = (currentSurfaceDescription->id == FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_COUNTERS) ? FFX_RESOURCE_STATE_COPY_DEST : initialState;
+diff --git a/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp b/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp
+index 25cffbc2fd9..c6ae0d4d4ec 100644
+--- a/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp
++++ b/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp
+@@ -767,7 +767,8 @@ static void setupDeviceDepthToViewSpaceDepthParams(FfxFsr3UpscalerContext_Privat
+ 
+ static void scheduleDispatch(FfxFsr3UpscalerContext_Private* context, const FfxFsr3UpscalerDispatchDescription*, const FfxPipelineState* pipeline, uint32_t dispatchX, uint32_t dispatchY)
+ {
+-    FfxComputeJobDescription jobDescriptor = {};
++    FfxGpuJobDescription dispatchJob;
++    FfxComputeJobDescription& jobDescriptor = *ffxGodotInitComputeJob(&dispatchJob, pipeline);
+ 
+     for (uint32_t currentShaderResourceViewIndex = 0; currentShaderResourceViewIndex < pipeline->srvTextureCount; ++currentShaderResourceViewIndex) {
+ 
+@@ -803,7 +804,6 @@ static void scheduleDispatch(FfxFsr3UpscalerContext_Private* context, const FfxF
+     jobDescriptor.dimensions[0] = dispatchX;
+     jobDescriptor.dimensions[1] = dispatchY;
+     jobDescriptor.dimensions[2] = 1;
+-    jobDescriptor.pipeline = *pipeline;
+ 
+     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
+ #ifdef FFX_DEBUG
+@@ -812,9 +812,7 @@ static void scheduleDispatch(FfxFsr3UpscalerContext_Private* context, const FfxF
+         jobDescriptor.cbs[currentRootConstantIndex] = context->constantBuffers[pipeline->constantBufferBindings[currentRootConstantIndex].resourceIdentifier];
+     }
+ 
+-    FfxGpuJobDescription dispatchJob = { FFX_GPU_JOB_COMPUTE };
+     wcscpy_s(dispatchJob.jobLabel, pipeline->name);
+-    dispatchJob.computeJobDescriptor = jobDescriptor;
+ 
+     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &dispatchJob);
+ }
+@@ -852,7 +850,7 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
+ 
+     if (context->firstExecution)
+     {
+-        FfxGpuJobDescription clearJob = { FFX_GPU_JOB_CLEAR_FLOAT };
++        FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+         
+         const float clearValuesToZeroFloat[]{ 0.f, 0.f, 0.f, 0.f };
+         memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
+@@ -1051,7 +1049,7 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
+     // Clear reconstructed depth for max depth store.
+     if (resetAccumulation) {
+ 
+-        FfxGpuJobDescription clearJob = { FFX_GPU_JOB_CLEAR_FLOAT };
++        FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+         wcscpy_s(clearJob.jobLabel, L"Clear Resource");
+ 
+         const float clearValuesToZeroFloat[]{ 0.f, 0.f, 0.f, 0.f };
+@@ -1074,7 +1072,7 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
+     }
+ 
+     {
+-        FfxGpuJobDescription clearJob = {FFX_GPU_JOB_CLEAR_FLOAT};
++        FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+         // FSR3: need to clear here since we need the content of this surface for frameinterpolation
+         // so clearing in the lock pass is not an option
+         const bool  bInverted = (context->contextDescription.flags & FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED) == FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
+@@ -1087,7 +1085,7 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
+ 
+     // Suggested by Enduring to resolve issues with running FSR3 on console via the RHI backend in the plugin as this resource won't be cleared to 0 by default.
+ 	{
+-		FfxGpuJobDescription clearJob = { FFX_GPU_JOB_CLEAR_FLOAT };
++		FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+ 		wcscpy_s(clearJob.jobLabel, L"Clear Spd Atomic Count");
+ 		const float clearValuesToZeroFloat[]{ 0.f, 0.f, 0.f, 0.f };
+ 		memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
+@@ -1133,13 +1131,13 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
+         };
+         for(int i = 0; i<_countof(aliasableResources); ++i)
+         {
+-            FfxGpuJobDescription discardJob = { FFX_GPU_JOB_DISCARD };
++            FfxGpuJobDescription discardJob; ffxGodotInitSmallJob(&discardJob, FFX_GPU_JOB_DISCARD);
+             discardJob.discardJobDescriptor.target = aliasableResources[i];
+             context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &discardJob);
+         }
+         // SPD counter needs to be cleared
+         {
+-            FfxGpuJobDescription clearJob = { FFX_GPU_JOB_CLEAR_FLOAT };
++            FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+             wcscpy_s(clearJob.jobLabel, L"Clear Spd Atomic Count");
+             const float clearValuesToZeroFloat[]{ 0.f, 0.f, 0.f, 0.f };
+             memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
+diff --git a/thirdparty/amd-fsr3/ffx_object_management.h b/thirdparty/amd-fsr3/ffx_object_management.h
+index 7c4e0f2767b..f72db22da36 100644
+--- a/thirdparty/amd-fsr3/ffx_object_management.h
++++ b/thirdparty/amd-fsr3/ffx_object_management.h
+@@ -36,3 +36,45 @@ FFX_API void ffxSafeReleaseResource(FfxInterface* backendInterface, FfxResourceI
+ #if defined(__cplusplus)
+ }
+ #endif  // #if defined(__cplusplus)
++
++// Godot: FfxGpuJobDescription is about 72 KB here (its FfxPipelineState holds every binding slot with a 64 character name,
++// and wchar_t is four bytes), so `= {}` zeroes and `=` copies all of that, several times for each job the SDK schedules.
++// These build a job with only the parts a backend reads.
++#if defined(__cplusplus)
++#include <cstddef>
++#include <cstring>
++
++// A clear, copy, discard or barrier job: the header and the small descriptors zeroed, not the compute one.
++static inline void ffxGodotInitSmallJob(FfxGpuJobDescription* job, FfxGpuJobType type)
++{
++    static_assert(sizeof(FfxClearFloatJobDescription) <= 64 && sizeof(FfxCopyJobDescription) <= 64 && sizeof(FfxBarrierDescription) <= 64 && sizeof(FfxDiscardJobDescription) <= 64, "a small job descriptor grew");
++    memset(job, 0, offsetof(FfxGpuJobDescription, clearJobDescriptor) + 64);
++    job->jobType = type;
++}
++
++// A compute job's pipeline: the counts and the bindings in use, not the unused slots.
++static inline void ffxGodotCopyPipelineState(FfxPipelineState* dst, const FfxPipelineState* src)
++{
++    memcpy(dst, src, offsetof(FfxPipelineState, uavTextureBindings));
++    memcpy(dst->uavTextureBindings, src->uavTextureBindings, src->uavTextureCount * sizeof(FfxResourceBinding));
++    memcpy(dst->srvTextureBindings, src->srvTextureBindings, src->srvTextureCount * sizeof(FfxResourceBinding));
++    memcpy(dst->srvBufferBindings, src->srvBufferBindings, src->srvBufferCount * sizeof(FfxResourceBinding));
++    memcpy(dst->uavBufferBindings, src->uavBufferBindings, src->uavBufferCount * sizeof(FfxResourceBinding));
++    memcpy(dst->constantBufferBindings, src->constantBufferBindings, src->constCount * sizeof(FfxResourceBinding));
++    memcpy(dst->name, src->name, sizeof(dst->name));
++}
++
++// A compute job built in place: everything but the resource arrays, which the caller fills up to the pipeline's counts.
++static inline FfxComputeJobDescription* ffxGodotInitComputeJob(FfxGpuJobDescription* job, const FfxPipelineState* pipeline)
++{
++    job->jobType = FFX_GPU_JOB_COMPUTE;
++    job->jobLabel[0] = 0;
++    FfxComputeJobDescription* compute = &job->computeJobDescriptor;
++    ffxGodotCopyPipelineState(&compute->pipeline, pipeline);
++    memset(compute->dimensions, 0, sizeof(compute->dimensions));
++    compute->cmdArgument = {};
++    compute->cmdArgumentOffset = 0;
++    memset(compute->cbs, 0, sizeof(compute->cbs));
++    return compute;
++}
++#endif  // #if defined(__cplusplus)
+diff --git a/thirdparty/amd-fsr3/ffx_opticalflow.cpp b/thirdparty/amd-fsr3/ffx_opticalflow.cpp
+index bd120b7ded1..c051c3246d6 100644
+--- a/thirdparty/amd-fsr3/ffx_opticalflow.cpp
++++ b/thirdparty/amd-fsr3/ffx_opticalflow.cpp
+@@ -474,7 +474,8 @@ static FfxErrorCode opticalflowRelease(FfxOpticalflowContext_Private* context)
+ 
+ static void scheduleDispatch(FfxOpticalflowContext_Private* context, const FfxPipelineState* pipeline, const wchar_t* pipelineName, uint32_t dispatchX, uint32_t dispatchY, uint32_t dispatchZ = 1)
+ {
+-    FfxComputeJobDescription jobDescriptor = {};
++    FfxGpuJobDescription dispatchJob;
++    FfxComputeJobDescription& jobDescriptor = *ffxGodotInitComputeJob(&dispatchJob, pipeline);
+ 
+     for (uint32_t currentShaderResourceViewIndex = 0; currentShaderResourceViewIndex < pipeline->srvTextureCount; ++currentShaderResourceViewIndex) {
+ 
+@@ -506,7 +507,6 @@ static void scheduleDispatch(FfxOpticalflowContext_Private* context, const FfxPi
+     jobDescriptor.dimensions[0] = dispatchX;
+     jobDescriptor.dimensions[1] = dispatchY;
+     jobDescriptor.dimensions[2] = dispatchZ;
+-    jobDescriptor.pipeline = *pipeline;
+ 
+     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
+ #ifdef FFX_DEBUG
+@@ -515,9 +515,7 @@ static void scheduleDispatch(FfxOpticalflowContext_Private* context, const FfxPi
+         jobDescriptor.cbs[currentRootConstantIndex] = context->constantBuffers[pipeline->constantBufferBindings[currentRootConstantIndex].resourceIdentifier];
+     }
+ 
+-    FfxGpuJobDescription dispatchJob = { FFX_GPU_JOB_COMPUTE };
+     wcscpy_s(dispatchJob.jobLabel, pipelineName);
+-    dispatchJob.computeJobDescriptor = jobDescriptor;
+ 
+     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &dispatchJob);
+ }
+@@ -575,7 +573,7 @@ static FfxErrorCode dispatch(FfxOpticalflowContext_Private* context, const FfxOp
+     if (resetAccumulation)
+     {
+         const float clearValuesToZeroFloat[]{ 0.f, 0.f, 0.f, 0.f };
+-        FfxGpuJobDescription clearJob = { FFX_GPU_JOB_CLEAR_FLOAT };
++        FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
+         memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
+ 
+         wcscpy_s(clearJob.jobLabel, L"Clear Optical Flow SCD Temp");
+@@ -824,14 +822,14 @@ static FfxErrorCode dispatch(FfxOpticalflowContext_Private* context, const FfxOp
+                     }
+ 
+                     {
+-                        FfxGpuJobDescription barrierJob = {FFX_GPU_JOB_BARRIER};
++                        FfxGpuJobDescription barrierJob; ffxGodotInitSmallJob(&barrierJob, FFX_GPU_JOB_BARRIER);
+                         barrierJob.barrierDescriptor = { context->srvBindings[FFX_OF_BINDING_IDENTIFIER_OPTICAL_FLOW], FFX_BARRIER_TYPE_TRANSITION, FFX_RESOURCE_STATE_COMPUTE_READ, FFX_RESOURCE_STATE_UNORDERED_ACCESS, 0};
+                         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &barrierJob);
+                     }
+                 }
+ 
+                 {
+-                    FfxGpuJobDescription barrierJob = {FFX_GPU_JOB_BARRIER};
++                    FfxGpuJobDescription barrierJob; ffxGodotInitSmallJob(&barrierJob, FFX_GPU_JOB_BARRIER);
+                     barrierJob.barrierDescriptor = { context->srvBindings[FFX_OF_BINDING_IDENTIFIER_OPTICAL_FLOW_PREVIOUS], FFX_BARRIER_TYPE_TRANSITION, FFX_RESOURCE_STATE_COMPUTE_READ, FFX_RESOURCE_STATE_UNORDERED_ACCESS, 0};
+                     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &barrierJob);
+                 }
+@@ -840,7 +838,7 @@ static FfxErrorCode dispatch(FfxOpticalflowContext_Private* context, const FfxOp
+     }
+ 
+     {
+-        FfxGpuJobDescription barrierJob = {FFX_GPU_JOB_BARRIER};
++        FfxGpuJobDescription barrierJob; ffxGodotInitSmallJob(&barrierJob, FFX_GPU_JOB_BARRIER);
+ 
+         wcscpy_s(barrierJob.jobLabel, L"Transition Optical Flow Input 1");
+         barrierJob.barrierDescriptor = { context->resources[FFX_OF_RESOURCE_IDENTIFIER_OPTICAL_FLOW_INPUT_1], FFX_BARRIER_TYPE_TRANSITION, FFX_RESOURCE_STATE_COMPUTE_READ, FFX_RESOURCE_STATE_UNORDERED_ACCESS, 0};

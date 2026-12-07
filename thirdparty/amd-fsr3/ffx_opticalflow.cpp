@@ -474,7 +474,8 @@ static FfxErrorCode opticalflowRelease(FfxOpticalflowContext_Private* context)
 
 static void scheduleDispatch(FfxOpticalflowContext_Private* context, const FfxPipelineState* pipeline, const wchar_t* pipelineName, uint32_t dispatchX, uint32_t dispatchY, uint32_t dispatchZ = 1)
 {
-    FfxComputeJobDescription jobDescriptor = {};
+    FfxGpuJobDescription dispatchJob;
+    FfxComputeJobDescription& jobDescriptor = *ffxGodotInitComputeJob(&dispatchJob, pipeline);
 
     for (uint32_t currentShaderResourceViewIndex = 0; currentShaderResourceViewIndex < pipeline->srvTextureCount; ++currentShaderResourceViewIndex) {
 
@@ -506,7 +507,6 @@ static void scheduleDispatch(FfxOpticalflowContext_Private* context, const FfxPi
     jobDescriptor.dimensions[0] = dispatchX;
     jobDescriptor.dimensions[1] = dispatchY;
     jobDescriptor.dimensions[2] = dispatchZ;
-    jobDescriptor.pipeline = *pipeline;
 
     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
 #ifdef FFX_DEBUG
@@ -515,9 +515,7 @@ static void scheduleDispatch(FfxOpticalflowContext_Private* context, const FfxPi
         jobDescriptor.cbs[currentRootConstantIndex] = context->constantBuffers[pipeline->constantBufferBindings[currentRootConstantIndex].resourceIdentifier];
     }
 
-    FfxGpuJobDescription dispatchJob = { FFX_GPU_JOB_COMPUTE };
     wcscpy_s(dispatchJob.jobLabel, pipelineName);
-    dispatchJob.computeJobDescriptor = jobDescriptor;
 
     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &dispatchJob);
 }
@@ -575,7 +573,7 @@ static FfxErrorCode dispatch(FfxOpticalflowContext_Private* context, const FfxOp
     if (resetAccumulation)
     {
         const float clearValuesToZeroFloat[]{ 0.f, 0.f, 0.f, 0.f };
-        FfxGpuJobDescription clearJob = { FFX_GPU_JOB_CLEAR_FLOAT };
+        FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
         memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
 
         wcscpy_s(clearJob.jobLabel, L"Clear Optical Flow SCD Temp");
@@ -824,14 +822,14 @@ static FfxErrorCode dispatch(FfxOpticalflowContext_Private* context, const FfxOp
                     }
 
                     {
-                        FfxGpuJobDescription barrierJob = {FFX_GPU_JOB_BARRIER};
+                        FfxGpuJobDescription barrierJob; ffxGodotInitSmallJob(&barrierJob, FFX_GPU_JOB_BARRIER);
                         barrierJob.barrierDescriptor = { context->srvBindings[FFX_OF_BINDING_IDENTIFIER_OPTICAL_FLOW], FFX_BARRIER_TYPE_TRANSITION, FFX_RESOURCE_STATE_COMPUTE_READ, FFX_RESOURCE_STATE_UNORDERED_ACCESS, 0};
                         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &barrierJob);
                     }
                 }
 
                 {
-                    FfxGpuJobDescription barrierJob = {FFX_GPU_JOB_BARRIER};
+                    FfxGpuJobDescription barrierJob; ffxGodotInitSmallJob(&barrierJob, FFX_GPU_JOB_BARRIER);
                     barrierJob.barrierDescriptor = { context->srvBindings[FFX_OF_BINDING_IDENTIFIER_OPTICAL_FLOW_PREVIOUS], FFX_BARRIER_TYPE_TRANSITION, FFX_RESOURCE_STATE_COMPUTE_READ, FFX_RESOURCE_STATE_UNORDERED_ACCESS, 0};
                     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &barrierJob);
                 }
@@ -840,7 +838,7 @@ static FfxErrorCode dispatch(FfxOpticalflowContext_Private* context, const FfxOp
     }
 
     {
-        FfxGpuJobDescription barrierJob = {FFX_GPU_JOB_BARRIER};
+        FfxGpuJobDescription barrierJob; ffxGodotInitSmallJob(&barrierJob, FFX_GPU_JOB_BARRIER);
 
         wcscpy_s(barrierJob.jobLabel, L"Transition Optical Flow Input 1");
         barrierJob.barrierDescriptor = { context->resources[FFX_OF_RESOURCE_IDENTIFIER_OPTICAL_FLOW_INPUT_1], FFX_BARRIER_TYPE_TRANSITION, FFX_RESOURCE_STATE_COMPUTE_READ, FFX_RESOURCE_STATE_UNORDERED_ACCESS, 0};

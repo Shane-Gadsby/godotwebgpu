@@ -579,7 +579,8 @@ static FfxErrorCode frameinterpolationRelease(FfxFrameInterpolationContext_Priva
 
 static void scheduleDispatch(FfxFrameInterpolationContext_Private* context, const FfxPipelineState* pipeline, uint32_t dispatchX, uint32_t dispatchY)
 {
-    FfxComputeJobDescription jobDescriptor = {};
+    FfxGpuJobDescription dispatchJob;
+    FfxComputeJobDescription& jobDescriptor = *ffxGodotInitComputeJob(&dispatchJob, pipeline);
 
     for (uint32_t currentShaderResourceViewIndex = 0; currentShaderResourceViewIndex < pipeline->srvTextureCount; ++currentShaderResourceViewIndex)
     {
@@ -615,7 +616,6 @@ static void scheduleDispatch(FfxFrameInterpolationContext_Private* context, cons
     jobDescriptor.dimensions[0] = dispatchX;
     jobDescriptor.dimensions[1] = dispatchY;
     jobDescriptor.dimensions[2] = 1;
-    jobDescriptor.pipeline = *pipeline;
 
     for (uint32_t currentRootConstantIndex = 0; currentRootConstantIndex < pipeline->constCount; ++currentRootConstantIndex) {
 #ifdef FFX_DEBUG
@@ -642,9 +642,7 @@ static void scheduleDispatch(FfxFrameInterpolationContext_Private* context, cons
 #endif
     }
 
-    FfxGpuJobDescription dispatchJob = { FFX_GPU_JOB_COMPUTE };
     wcscpy_s(dispatchJob.jobLabel, pipeline->name);
-    dispatchJob.computeJobDescriptor = jobDescriptor;
 
     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &dispatchJob);
 }
@@ -897,7 +895,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationPrepare(FfxFrameInterpolationContext* 
 
     // clear estimated depth resources
     {
-        FfxGpuJobDescription clearJob = {FFX_GPU_JOB_CLEAR_FLOAT};
+        FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
         const bool bInverted = (contextPrivate->contextDescription.flags & FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED) == FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED;
         const float clearDepthValue[]{bInverted ? 0.f : 1.f, bInverted ? 0.f : 1.f, bInverted ? 0.f : 1.f, bInverted ? 0.f : 1.f};
         memcpy(clearJob.clearJobDescriptor.color, clearDepthValue, 4 * sizeof(float));
@@ -1111,7 +1109,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
         };
         for (int i = 0; i < _countof(aliasableResources); ++i)
         {
-            FfxGpuJobDescription discardJob        = {FFX_GPU_JOB_DISCARD};
+            FfxGpuJobDescription discardJob;        ffxGodotInitSmallJob(&discardJob, FFX_GPU_JOB_DISCARD);
             discardJob.discardJobDescriptor.target = aliasableResources[i];
             contextPrivate->contextDescription.backendInterface.fpScheduleGpuJob(&contextPrivate->contextDescription.backendInterface, &discardJob);
         }
@@ -1148,7 +1146,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
         {
             // clear estimated depth resources
             {
-                FfxGpuJobDescription clearJob = {FFX_GPU_JOB_CLEAR_FLOAT};
+                FfxGpuJobDescription clearJob; ffxGodotInitSmallJob(&clearJob, FFX_GPU_JOB_CLEAR_FLOAT);
 
                 const bool bInverted =
                     (contextPrivate->contextDescription.flags & FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED) == FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED;
@@ -1207,7 +1205,8 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
 
         // store current buffer
         {
-            FfxGpuJobDescription copyJobs[] = { {FFX_GPU_JOB_COPY} };
+            FfxGpuJobDescription copyJobs[1];
+            ffxGodotInitSmallJob(&copyJobs[0], FFX_GPU_JOB_COPY);
             FfxResourceInternal  copySources[_countof(copyJobs)] = { contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE] };
             FfxResourceInternal destSources[_countof(copyJobs)] = { contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE] };
 
@@ -1245,7 +1244,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
             if (currentSurfaceDescription->usage == FFX_RESOURCE_USAGE_READ_ONLY) initialState = FFX_RESOURCE_STATE_COMPUTE_READ;
             if (currentSurfaceDescription->usage == FFX_RESOURCE_USAGE_RENDERTARGET) initialState = FFX_RESOURCE_STATE_RENDER_TARGET;
 
-            FfxGpuJobDescription barrier = {FFX_GPU_JOB_BARRIER};
+            FfxGpuJobDescription barrier; ffxGodotInitSmallJob(&barrier, FFX_GPU_JOB_BARRIER);
             barrier.barrierDescriptor.resource = contextPrivate->srvResources[currentSurfaceDescription->id];
             barrier.barrierDescriptor.subResourceID = 0;
             barrier.barrierDescriptor.newState = (currentSurfaceDescription->id == FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_COUNTERS) ? FFX_RESOURCE_STATE_COPY_DEST : initialState;
