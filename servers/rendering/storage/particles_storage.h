@@ -109,6 +109,7 @@ public:
 	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) {}
 	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) {}
 	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const { return RSE::PARTICLE_LIGHTS_QUALITY_OFF; }
+	virtual void particles_set_raytracing_enabled(RID p_particles, bool p_enabled) {}
 
 	virtual int particles_get_draw_passes(RID p_particles) const = 0;
 	virtual RID particles_get_draw_pass_mesh(RID p_particles, int p_pass) const = 0;

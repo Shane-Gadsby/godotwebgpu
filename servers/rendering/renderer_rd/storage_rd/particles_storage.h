@@ -186,6 +186,7 @@ private:
 		AABB custom_aabb = AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8));
 		bool use_local_coords = false;
 		bool has_collision_cache = false;
+		bool raytracing_enabled = false; // In the ray traced scene (native Vulkan, Forward+): see particles_get_raytracing_info().
 
 		bool has_sdf_collision = false;
 		Transform2D sdf_collision_transform;
@@ -520,6 +521,33 @@ public:
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp_to_end) override;
 	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) override;
 	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) override;
+	virtual void particles_set_raytracing_enabled(RID p_particles, bool p_enabled) override;
+
+	// What the ray traced scene needs to put a 3D particle system's instances in it: the instance buffer the copy pass
+	// fills (a 3x4 transform, colour and custom data per particle, the layout of a MultiMesh with both), read on the GPU
+	// like a multimesh's. False when the system did not opt in, is 2D, draws trails, or has no buffer yet.
+	struct ParticlesRaytracingInfo {
+		RID buffer;
+		uint32_t instance_count = 0;
+		uint32_t stride = 0; // vec4s per instance.
+		uint32_t first = 0; // vec4 index of the first instance (the current half when motion vectors double the buffer).
+		bool local_coords = false; // The transforms are relative to the node; otherwise they are in world space.
+	};
+	_FORCE_INLINE_ bool particles_get_raytracing_info(RID p_particles, ParticlesRaytracingInfo &r_info) {
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		if (particles == nullptr || !particles->raytracing_enabled || particles->mode != RSE::PARTICLES_MODE_3D || particles->particle_instance_buffer.is_null() || particles->amount <= 0) {
+			return false;
+		}
+		if (particles->trails_enabled && particles->trail_bind_poses.size() > 1) {
+			return false;
+		}
+		r_info.buffer = particles->particle_instance_buffer;
+		r_info.instance_count = particles->amount;
+		r_info.stride = 3 + 1 + 1;
+		r_info.first = particles->instance_motion_vectors_current_offset * r_info.stride;
+		r_info.local_coords = particles->use_local_coords;
+		return true;
+	}
 	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) override;
 	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const override { return particle_lights_quality; }
 

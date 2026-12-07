@@ -31,12 +31,14 @@
 #pragma once
 
 #include "core/math/aabb.h"
+#include "core/math/color.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/renderer_rd/effects/raytracing_alpha.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_multimesh.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/rt_texture_average.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {
@@ -79,6 +81,13 @@ public:
 		uint32_t multimesh_stride = 0;
 		uint32_t multimesh_first = 0;
 		Vector3 multimesh_center; // Where the multimesh is in world space, to give the nearest ones the instance budget first.
+
+		// What a reflection or global illumination ray that hits this surface where the last frame did not show it sees
+		// (rt_hit_inc.glsl): linear albedo, times the average of the albedo texture when there is one, and linear emission
+		// times its energy.
+		Color hit_albedo = Color(0.5, 0.5, 0.5);
+		Color hit_emission = Color(0, 0, 0, 0);
+		RID hit_albedo_texture;
 	};
 
 	// A multimesh surface waiting for its share of the instance budget.
@@ -107,6 +116,26 @@ public:
 
 private:
 	static constexpr uint32_t INSTANCE_BUFFER_COUNT = 3;
+	// Distinct albedo textures whose average colour the hit table can point at; slot 0 is white (no texture).
+	static constexpr uint32_t TEXTURE_AVERAGE_SLOTS = 4096;
+
+	// One entry of the hit table per surface of the scene, in the order update() got them; an opaque instance's custom index
+	// is its surface's entry. RTHitEntry in rt_hit_inc.glsl.
+	struct HitEntry {
+		float albedo[4];
+		float emission[4];
+		uint32_t vertex_address[2]; // The structure's own copy of the positions (float3, or unorm16 x 4 when compressed).
+		uint32_t index_address[2]; // Its copy of the indices; 0 for a surface without.
+		uint32_t flags; // HIT_FLAG_*.
+		uint32_t texture_slot; // The albedo texture's average colour, 0 for none.
+		uint32_t pad[2];
+	};
+	static_assert(sizeof(HitEntry) == 64, "RTHitEntry in rt_hit_inc.glsl is 64 bytes.");
+	enum : uint32_t {
+		HIT_FLAG_INDEXED = 1,
+		HIT_FLAG_INDEX_16 = 2,
+		HIT_FLAG_COMPRESSED = 4,
+	};
 
 	struct SurfaceBLAS {
 		RID vertex_copy;
@@ -128,6 +157,8 @@ private:
 		uint32_t instance_count = 0;
 		uint64_t built_frame = UINT64_MAX;
 		uint64_t last_used_frame = 0;
+		RID hit_table;
+		uint32_t hit_table_capacity = 0; // Entries.
 	};
 
 	static RaytracingScene *singleton;
@@ -144,6 +175,15 @@ private:
 	RtMultimeshShaderRD multimesh_shader;
 	RID multimesh_shader_version;
 	RID multimesh_pipeline;
+
+	RtTextureAverageShaderRD texture_average_shader;
+	RID texture_average_shader_version;
+	RID texture_average_pipeline;
+	RID texture_averages;
+	RID texture_average_sampler;
+	HashMap<RID, uint32_t> texture_average_slots;
+	uint32_t texture_average_slot_count = 1;
+	LocalVector<HitEntry> hit_scratch;
 	uint64_t frame = 0;
 	uint64_t last_gc_frame = 0;
 
@@ -158,6 +198,8 @@ private:
 	void _free_scenario(ScenarioTLAS &p_scenario);
 	RID _update_with_multimeshes(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces, const MultiMeshLimits &p_limits);
 	void _collect_garbage();
+	uint32_t _texture_average_slot(RID p_texture);
+	void _update_hit_table(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces);
 
 public:
 	static RaytracingScene *get_singleton() { return singleton; }
@@ -169,6 +211,10 @@ public:
 	// returns it. An invalid RID when there is nothing to trace or building failed.
 	RID update(RID p_scenario, const LocalVector<Surface> &p_surfaces, uint64_t p_frame, const MultiMeshLimits &p_multimesh_limits);
 	RID get_tlas(RID p_scenario) const;
+	// The hit table of the scenario's last update() (RTHitTable in rt_hit_inc.glsl), and the average colour of every albedo
+	// texture it points at (RTHitTextures).
+	RID get_hit_table(RID p_scenario) const;
+	RID get_texture_averages() const { return texture_averages; }
 	uint32_t get_surface_count() const { return stat_surface_count; }
 	uint32_t get_blas_count() const { return blas_cache.size(); }
 	uint32_t get_multimesh_instance_count() const { return stat_multimesh_instances; }

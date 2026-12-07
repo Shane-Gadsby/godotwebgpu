@@ -15,9 +15,12 @@ layout(set = 0, binding = 2) uniform sampler2D depth_buffer;
 layout(set = 0, binding = 3) uniform sampler2D normal_roughness_buffer;
 layout(set = 0, binding = 5) uniform sampler2D last_frame_color;
 
+#include "rt_hit_inc.glsl"
+
 // The noisy indirect light, in the form the scene shader takes screen space indirect lighting in: rgb is the light the
 // surfaces around bounce onto this pixel, a how much of the ambient light they replace (what they hide of the sky).
-// Rays that leave the scene, or hit something the last frame did not show, add nothing: the ambient light stands in.
+// Rays that leave the scene add nothing: the ambient light stands in. A surface the last frame did not show is shaded
+// from the hit table (rt_hit_inc.glsl); with that off (GODOT_RT_SKIP=offscreen) it adds nothing either.
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D output_noisy;
 
 layout(push_constant, std430) uniform Params {
@@ -47,7 +50,7 @@ void main() {
 	}
 
 	float depth = texelFetch(depth_buffer, pixel, 0).x;
-	if (depth <= 0.0 || params.last_frame_valid == 0u) {
+	if (depth <= 0.0 || (params.last_frame_valid == 0u && !rt_hit_shading_enabled())) {
 		imageStore(output_noisy, pixel, vec4(0.0));
 		return;
 	}
@@ -78,40 +81,18 @@ void main() {
 
 		float t = rayQueryGetIntersectionTEXT(ray_query, true);
 		vec3 hit_world = origin + direction * t;
-		vec3 hit_view = (rt_scene.world_to_view * vec4(hit_world, 1.0)).xyz;
 
-		vec4 hit_clip = rt_scene.projection * vec4(hit_view, 1.0);
-		if (hit_clip.w <= 0.0) {
-			continue;
+		vec3 screen_color = vec3(0.0);
+		float edge_fade = rt_last_frame_lookup(hit_world, params.depth_tolerance, params.last_frame_valid != 0u, screen_color);
+		vec3 hit_color = screen_color;
+		if (edge_fade < 1.0 && rt_hit_shading_enabled()) {
+			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, direction, scaled_bias + t * 0.001);
+			hit_color = mix(shaded, screen_color, edge_fade);
+			edge_fade = 1.0;
 		}
-		vec2 hit_uv = (hit_clip.xy / hit_clip.w) * 0.5 + 0.5;
-		if (any(lessThan(hit_uv, vec2(0.0))) || any(greaterThanEqual(hit_uv, vec2(1.0)))) {
-			continue;
-		}
-		float stored_depth = texelFetch(depth_buffer, ivec2(hit_uv * rt_scene.size.xy), 0).x;
-		if (stored_depth <= 0.0) {
-			continue;
-		}
-		float hit_view_depth = -hit_view.z;
-		if (abs(rt_view_depth(rt_view_position(hit_uv, stored_depth)) - hit_view_depth) > params.depth_tolerance * hit_view_depth + 0.05) {
-			continue;
-		}
-
-		vec4 prev_clip = rt_scene.prev_world_to_clip * vec4(hit_world, 1.0);
-		if (prev_clip.w <= 0.0) {
-			continue;
-		}
-		vec2 prev_uv = (prev_clip.xy / prev_clip.w) * 0.5 + 0.5;
-		if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThanEqual(prev_uv, vec2(1.0)))) {
-			continue;
-		}
-
-		vec2 edge = min(prev_uv, 1.0 - prev_uv);
-		float edge_fade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
 		// Closer surfaces bounce more light onto the pixel than distant ones.
 		float distance_fade = 1.0 - smoothstep(0.5, 1.0, t / params.max_distance);
 
-		vec3 hit_color = textureLod(last_frame_color, prev_uv, 0.0).rgb;
 		// A bright light seen directly (the sun's glint) is not an indirect surface: keep it from flooding the neighbours.
 		hit_color = min(hit_color, vec3(8.0));
 

@@ -4218,6 +4218,14 @@
 				Sets the emission randomness ratio. This randomizes the emission of particles within their phase. Equivalent to [member GPUParticles3D.randomness].
 			</description>
 		</method>
+		<method name="particles_set_raytracing_enabled">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				If [param enabled] is [code]true[/code], the particles are part of the hardware ray traced scene. Equivalent to [member GPUParticles3D.raytracing_enabled].
+			</description>
+		</method>
 		<method name="particles_set_speed_scale">
 			<return type="void" />
 			<param index="0" name="particles" type="RID" />

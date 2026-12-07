@@ -695,6 +695,7 @@ public:
 	FUNC2(particles_set_interp_to_end, RID, float)
 	FUNC2(particles_set_emission_interpolation, RID, bool)
 	FUNC5(particles_set_lights, RID, int, float, float, const Color &)
+	FUNC2(particles_set_raytracing_enabled, RID, bool)
 	FUNC1(particle_lights_set_quality, RSE::ParticleLightsQuality)
 	FUNC0RC(RSE::ParticleLightsQuality, particle_lights_get_quality)
 

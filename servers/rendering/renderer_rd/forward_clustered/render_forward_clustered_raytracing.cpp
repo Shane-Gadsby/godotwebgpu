@@ -39,6 +39,7 @@
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server_globals.h"
 
@@ -108,18 +109,13 @@ static bool _raytracing_shader_has_alpha_mask(const SceneShaderForwardClustered:
 	return false;
 }
 
-static bool _raytracing_alpha_material(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material, RendererRD::RaytracingAlpha::Request &r_request) {
-	if (p_material == nullptr) {
-		return false;
-	}
-	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
-	const RID material = p_material->get_material_rid();
-	const Vector<RID> &textures = p_material->get_texture_cache();
-
-	// The index of the albedo texture among the material's textures, counted as the material storage fills them.
-	int albedo_index = -1;
-	int mask_index = -1;
-	bool mask_clamp = false;
+// Where a material's albedo texture and its rt_alpha_mask sit among its textures, counted as the material storage fills
+// them (-1: none). The albedo texture is StandardMaterial3D's texture_albedo, anything with "albedo" in its name, or a
+// shader's one texture with the source colour hint.
+static void _raytracing_texture_indices(const SceneShaderForwardClustered::ShaderData *p_shader, int &r_albedo_index, int &r_mask_index, bool &r_mask_clamp) {
+	r_albedo_index = -1;
+	r_mask_index = -1;
+	r_mask_clamp = false;
 	int source_color_index = -1;
 	int source_color_count = 0;
 	int index = 0;
@@ -131,11 +127,11 @@ static bool _raytracing_alpha_material(const SceneShaderForwardClustered::Shader
 		const String name = String(texture.name).to_lower();
 		if (texture.array_size == 0 && texture.type == ShaderLanguage::TYPE_SAMPLER2D) {
 			if (String(texture.name) == "rt_alpha_mask") {
-				mask_index = index;
-				mask_clamp = texture.repeat == ShaderLanguage::REPEAT_DISABLE;
+				r_mask_index = index;
+				r_mask_clamp = texture.repeat == ShaderLanguage::REPEAT_DISABLE;
 			}
-			if (name == "texture_albedo" || (albedo_index < 0 && name.contains("albedo"))) {
-				albedo_index = index;
+			if (name == "texture_albedo" || (r_albedo_index < 0 && name.contains("albedo"))) {
+				r_albedo_index = index;
 			}
 			if (texture.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR) {
 				source_color_index = index;
@@ -144,9 +140,60 @@ static bool _raytracing_alpha_material(const SceneShaderForwardClustered::Shader
 		}
 		index += texture.array_size > 0 ? texture.array_size : 1;
 	}
-	if (albedo_index < 0 && source_color_count == 1) {
-		albedo_index = source_color_index;
+	if (r_albedo_index < 0 && source_color_count == 1) {
+		r_albedo_index = source_color_index;
 	}
+}
+
+// What a ray that hits this surface off screen sees (RaytracingScene's hit table, rt_hit_inc.glsl): the material's albedo
+// colour, its albedo texture (averaged on the GPU once) and its emission, read from the parameters StandardMaterial3D sets
+// (albedo, texture_albedo, emission, emission_energy) or a custom shader's uniforms of the same names. A shader that has
+// none of them is a mid grey that emits nothing.
+static void _raytracing_hit_material(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material, RendererRD::RaytracingScene::Surface &r_surface) {
+	if (p_material == nullptr) {
+		return;
+	}
+	const RID material = p_material->get_material_rid();
+	const Variant albedo = _raytracing_material_param(p_shader, material, "albedo");
+	if (albedo.get_type() == Variant::COLOR) {
+		r_surface.hit_albedo = Color(albedo).srgb_to_linear();
+		r_surface.hit_albedo.a = 1.0;
+	}
+	int albedo_index = -1;
+	int mask_index = -1;
+	bool mask_clamp = false;
+	_raytracing_texture_indices(p_shader, albedo_index, mask_index, mask_clamp);
+	const Vector<RID> &textures = p_material->get_texture_cache();
+	if (albedo_index >= 0 && albedo_index < textures.size()) {
+		r_surface.hit_albedo_texture = textures[albedo_index];
+		if (albedo.get_type() != Variant::COLOR) {
+			r_surface.hit_albedo = Color(1, 1, 1);
+		}
+	}
+	// Emission only where the shader has it (StandardMaterial3D keeps setting the parameters with the feature off).
+	if (p_shader->uniforms.has("emission")) {
+		const Variant emission = _raytracing_material_param(p_shader, material, "emission");
+		const Variant energy = _raytracing_material_param(p_shader, material, "emission_energy");
+		if (emission.get_type() == Variant::COLOR) {
+			const float multiplier = (energy.get_type() == Variant::FLOAT || energy.get_type() == Variant::INT) ? float(energy) : 1.0f;
+			r_surface.hit_emission = Color(emission).srgb_to_linear() * multiplier;
+			r_surface.hit_emission.a = 0.0;
+		}
+	}
+}
+
+static bool _raytracing_alpha_material(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material, RendererRD::RaytracingAlpha::Request &r_request) {
+	if (p_material == nullptr) {
+		return false;
+	}
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	const RID material = p_material->get_material_rid();
+	const Vector<RID> &textures = p_material->get_texture_cache();
+
+	int albedo_index = -1;
+	int mask_index = -1;
+	bool mask_clamp = false;
+	_raytracing_texture_indices(p_shader, albedo_index, mask_index, mask_clamp);
 	if (mask_index >= 0) {
 		// An explicit mask wins over the albedo texture, with its own threshold and no albedo colour alpha.
 		if (mask_index >= textures.size()) {
@@ -196,33 +243,94 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 	if (geometry_instance == nullptr || geometry_instance->data == nullptr || geometry_instance->data->base.is_null()) {
 		return;
 	}
-	const bool is_multimesh = geometry_instance->data->base_type == RSE::INSTANCE_MULTIMESH;
-	if (geometry_instance->data->base_type != RSE::INSTANCE_MESH && !is_multimesh) {
+	const RSE::InstanceType base_type = geometry_instance->data->base_type;
+	const bool is_multimesh = base_type == RSE::INSTANCE_MULTIMESH;
+	const bool is_particles = base_type == RSE::INSTANCE_PARTICLES;
+	if (base_type != RSE::INSTANCE_MESH && !is_multimesh && !is_particles) {
 		return;
 	}
 
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 
 	// A multimesh keeps its transforms in a GPU buffer; the scene turns them into instances there (see RaytracingScene).
+	// A particle system that opted in is taken the same way: its copy pass fills a buffer of the same layout.
 	RendererRD::MeshStorage::MultiMeshRaytracingInfo multimesh_info;
 	Vector3 multimesh_center;
+	Transform3D instance_transform = geometry_instance->transform;
 	RID mesh = geometry_instance->data->base;
+	// Particles draw each pass with its own mesh: which mesh and surface index each surface cache's surface belongs to.
+	struct ParticleSurface {
+		void *surface = nullptr;
+		RID mesh;
+		uint32_t index = 0;
+	};
+	LocalVector<ParticleSurface> particle_surfaces;
 	if (is_multimesh) {
 		mesh = mesh_storage->multimesh_get_mesh(geometry_instance->data->base);
 		if (mesh.is_null() || !mesh_storage->multimesh_get_raytracing_info(geometry_instance->data->base, multimesh_info)) {
 			return;
 		}
 		multimesh_center = geometry_instance->transform.xform(mesh_storage->multimesh_get_aabb(geometry_instance->data->base).get_center());
+	} else if (is_particles) {
+		static const bool skip_particles = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("particles");
+		RendererRD::ParticlesStorage *particles_storage = RendererRD::ParticlesStorage::get_singleton();
+		RendererRD::ParticlesStorage::ParticlesRaytracingInfo particles_info;
+		if (skip_particles || !particles_storage->particles_get_raytracing_info(geometry_instance->data->base, particles_info)) {
+			return;
+		}
+		multimesh_info.buffer = particles_info.buffer;
+		multimesh_info.instance_count = particles_info.instance_count;
+		multimesh_info.stride = particles_info.stride;
+		multimesh_info.first = particles_info.first;
+		// Particles in world space (the default) carry their whole transform; the node's is only drawn with local coordinates.
+		if (!particles_info.local_coords) {
+			instance_transform = Transform3D();
+		}
+		multimesh_center = geometry_instance->transformed_aabb.get_center();
+		const int draw_passes = particles_storage->particles_get_draw_passes(geometry_instance->data->base);
+		for (int j = 0; j < draw_passes; j++) {
+			RID pass_mesh = particles_storage->particles_get_draw_pass_mesh(geometry_instance->data->base, j);
+			if (pass_mesh.is_null()) {
+				continue;
+			}
+			const int surface_count = mesh_storage->mesh_get_surface_count(pass_mesh);
+			for (int k = 0; k < surface_count; k++) {
+				ParticleSurface ps;
+				ps.surface = mesh_storage->mesh_get_surface(pass_mesh, uint32_t(k));
+				ps.mesh = pass_mesh;
+				ps.index = uint32_t(k);
+				particle_surfaces.push_back(ps);
+			}
+		}
 	} else if (geometry_instance->mesh_instance.is_null() && geometry_instance->data->skeleton.is_valid()) {
 		// Skinned and blend shaped meshes deform on the GPU into a per-instance buffer, which is what their structure is built
 		// from (see below). One whose instance does not exist yet has nothing to build from.
 		return;
 	}
+	const bool instanced = is_multimesh || is_particles;
 
 	uint64_t seen_surfaces = 0;
+	LocalVector<void *> seen_particle_surfaces;
 	for (GeometryInstanceSurfaceDataCache *sd = geometry_instance->surface_caches; sd != nullptr; sd = sd->next) {
-		const uint32_t surface_index = sd->surface_index;
-		if (surface_index < 64) {
+		uint32_t surface_index = sd->surface_index;
+		if (is_particles) {
+			// A material overlay adds a second cache for the same surface.
+			if (seen_particle_surfaces.has(sd->surface)) {
+				continue;
+			}
+			seen_particle_surfaces.push_back(sd->surface);
+			mesh = RID();
+			for (const ParticleSurface &ps : particle_surfaces) {
+				if (ps.surface == sd->surface) {
+					mesh = ps.mesh;
+					surface_index = ps.index;
+					break;
+				}
+			}
+			if (mesh.is_null()) {
+				continue;
+			}
+		} else if (surface_index < 64) {
 			// A material overlay adds a second cache for the same surface.
 			if (seen_surfaces & (uint64_t(1) << surface_index)) {
 				continue;
@@ -253,6 +361,11 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		if ((masked && !alpha_tested) || translucent || shader->uses_point_size || shader->wireframe || shader->uses_particle_trails) {
 			continue;
 		}
+		// A billboard (a material that writes MODELVIEW_MATRIX) turns to face the camera in its vertex shader, which a ray
+		// query never runs: its quad would sit in the scene unturned. Particles are the usual case; meshes keep the old rule.
+		if (is_particles && shader->writes_modelview_or_projection) {
+			continue;
+		}
 
 		if (mesh_storage->mesh_surface_get_format(sd->surface) & RSE::ARRAY_FLAG_USE_2D_VERTICES) {
 			continue;
@@ -267,8 +380,8 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		if (surface.vertex_buffer.is_null() || surface.vertex_count == 0) {
 			continue;
 		}
-		surface.transform = geometry_instance->transform;
-		if (is_multimesh) {
+		surface.transform = instance_transform;
+		if (instanced) {
 			surface.multimesh_buffer = multimesh_info.buffer;
 			surface.multimesh_count = multimesh_info.instance_count;
 			surface.multimesh_stride = multimesh_info.stride;
@@ -276,7 +389,7 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 			surface.multimesh_center = multimesh_center;
 		}
 		surface.compressed = (mesh_storage->mesh_surface_get_format(sd->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0;
-		if (!is_multimesh && geometry_instance->mesh_instance.is_valid()) {
+		if (!instanced && geometry_instance->mesh_instance.is_valid()) {
 			// Deformed on the GPU into float3 positions in this instance's own buffer, rebuilt whenever it is deformed again.
 			RID stable_buffer;
 			uint64_t deformed_version = 0;
@@ -289,6 +402,7 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 			}
 		}
 		surface.aabb = mesh_storage->mesh_surface_get_aabb(sd->surface);
+		_raytracing_hit_material(shader, sd->material, surface);
 
 		if (masked) {
 			// Debugging aid, like GODOT_RT_SKIP=multimesh: GODOT_RT_SKIP=alpha leaves alpha tested surfaces out.
@@ -710,6 +824,77 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 	RD::get_singleton()->draw_command_end_label();
 }
 
+// What off screen hits are lit with (rt_hit_inc.glsl): the ambient light as the scene shader works it out
+// (RenderSceneDataRD::update_ubo()), and the directional lights as LightStorage::update_light_buffers() gives them to it,
+// without flicker. The light buffers themselves are only filled after the ray traced passes, so this is worked out here.
+void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data) {
+	RendererRD::RaytracingEffects::HitShading hit;
+	hit.enabled = true;
+	hit.table = rt.scene->get_hit_table(rt.pending_scenario);
+	hit.textures = rt.scene->get_texture_averages();
+	hit.sky_array = is_using_radiance_octmap_array();
+	hit.sky_max_lod = float(MAX(get_roughness_layers() - 1, 0));
+
+	const RID env = p_render_data->environment;
+	float exposure = 1.0f;
+	if (p_render_data->camera_attributes.is_valid()) {
+		exposure = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
+	}
+	hit.emission_scale = exposure;
+	if (is_environment(env)) {
+		const RSE::EnvironmentBG env_bg = environment_get_background(env);
+		const RSE::EnvironmentAmbientSource ambient_src = environment_get_ambient_source(env);
+		hit.sky_energy = environment_get_bg_energy_multiplier(env);
+		if (ambient_src == RSE::ENV_AMBIENT_SOURCE_BG && (env_bg == RSE::ENV_BG_CLEAR_COLOR || env_bg == RSE::ENV_BG_COLOR)) {
+			const Color color = env_bg == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color() : environment_get_bg_color(env);
+			hit.ambient = color.srgb_to_linear() * hit.sky_energy;
+		} else if (ambient_src != RSE::ENV_AMBIENT_SOURCE_DISABLED) {
+			hit.ambient = environment_get_ambient_light(env).srgb_to_linear() * environment_get_ambient_light_energy(env);
+			const bool use_sky = (ambient_src == RSE::ENV_AMBIENT_SOURCE_BG && env_bg == RSE::ENV_BG_SKY) || ambient_src == RSE::ENV_AMBIENT_SOURCE_SKY;
+			const RID sky_rid = environment_get_sky(env);
+			if (use_sky && sky_rid.is_valid()) {
+				hit.sky = sky.sky_get_radiance_texture_rd(sky_rid);
+				hit.sky_mix = environment_get_ambient_sky_contribution(env);
+				hit.sky_border = sky.sky_get_uv_border_size(sky_rid);
+				hit.sky_inverse_orientation = environment_get_sky_orientation(env).inverse();
+				if (p_render_data->camera_attributes.is_valid()) {
+					hit.ibl_exposure = exposure * environment_get_bg_intensity(env) / MAX(0.001f, sky.sky_get_baked_exposure(sky_rid));
+				}
+			}
+		}
+		hit.ambient.a = 1.0;
+	} else {
+		hit.ambient = RSG::texture_storage->get_default_clear_color().srgb_to_linear();
+	}
+
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	for (uint32_t i = 0; i < p_render_data->lights->size() && hit.light_count < RendererRD::RaytracingEffects::HitShading::MAX_LIGHTS; i++) {
+		const RID light_instance = (*p_render_data->lights)[i];
+		const RID base = light_storage->light_instance_get_base_light(light_instance);
+		if (light_storage->light_get_type(base) != RSE::LIGHT_DIRECTIONAL || light_storage->light_directional_get_sky_mode(base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
+			continue;
+		}
+		RendererRD::RaytracingEffects::HitShading::Light &light = hit.lights[hit.light_count++];
+		const Vector3 direction = light_storage->light_instance_get_base_transform(light_instance).basis.xform(Vector3(0, 0, 1)).normalized();
+		light.direction = direction;
+		float energy = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY) * (light_storage->light_is_negative(base) ? -1.0f : 1.0f);
+		energy *= is_using_physical_light_units() ? light_storage->light_get_param(base, RSE::LIGHT_PARAM_INTENSITY) : Math::PI;
+		energy *= exposure;
+		Color color = light_storage->light_get_color(base).srgb_to_linear();
+		if (p_render_data->atmosphere_sun.active) {
+			const Vector3 transmittance = p_render_data->atmosphere_sun.transmittance(direction, Math::deg_to_rad(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SIZE)) * 0.5f);
+			color.r *= transmittance.x;
+			color.g *= transmittance.y;
+			color.b *= transmittance.z;
+		}
+		light.color = color * energy;
+		if (light_storage->light_has_shadow(base)) {
+			light.shadow_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
+		}
+	}
+	rt.effects->set_hit_shading(hit);
+}
+
 void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 
@@ -770,6 +955,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	}
 
 	RID depth = rb->get_depth_texture(0);
+	_raytracing_hit_shading(p_render_data);
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
 	const RID final_texture = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections());
 	rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_reflections(), 0, depth, p_normal_roughness, denoise_settings, final_texture, false);
@@ -840,6 +1026,7 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	}
 
 	RID depth = rb->get_depth_texture(0);
+	_raytracing_hit_shading(p_render_data);
 	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
 	if (rt.ray_reconstruction) {
 		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false, Rect2i(), denoise_settings.firefly);

@@ -525,6 +525,7 @@ public:
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp) = 0;
 	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) = 0;
 	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) = 0;
+	virtual void particles_set_raytracing_enabled(RID p_particles, bool p_enabled) = 0;
 
 	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) = 0;
 	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const = 0;

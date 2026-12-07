@@ -748,6 +748,12 @@ void ParticlesStorage::particles_set_emission_interpolation(RID p_particles, boo
 	particles->prev_emission_origin_valid = false;
 }
 
+void ParticlesStorage::particles_set_raytracing_enabled(RID p_particles, bool p_enabled) {
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+	particles->raytracing_enabled = p_enabled;
+}
+
 void ParticlesStorage::particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
