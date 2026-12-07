@@ -137,6 +137,7 @@ protected:
 	PagedArray<RenderGeometryInstance *> cull_argument; //need this to exist
 
 	RendererRD::SkyRD sky;
+	RID atmosphere_fallback_sky; // The Sky an Environment with the atmosphere and no Sky resource draws.
 	RendererRD::GI gi;
 
 	virtual void _update_shader_quality_settings() {}

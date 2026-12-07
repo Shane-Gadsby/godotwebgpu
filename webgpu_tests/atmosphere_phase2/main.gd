@@ -226,3 +226,126 @@ func case_sun_sets_behind_the_planet() -> void:
 	_check("sun_is_whole_above_the_horizon", counts[0] > 100, str(counts))
 	_check("sun_is_cut_by_the_horizon", counts[1] > 0 and counts[1] < counts[0] and counts[2] < counts[1], str(counts))
 	_check("sun_is_gone_below_the_planet", counts[3] == 0, str(counts))
+
+# --- Light shafts ---
+
+func _add_shaft_wall() -> Array:
+	# A row of tall slabs between the camera and a low sun, with gaps: the air behind it is in shadow in stripes.
+	var made := []
+	for i in range(-8, 9):
+		var b := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(16, 300, 6)
+		b.mesh = bm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.2, 0.2, 0.22)
+		b.material_override = m
+		b.position = Vector3(i * 40.0, 150.0, -330.0)
+		add_child(b)
+		made.append(b)
+	return made
+
+func case_shafts() -> void:
+	props.visible = false
+	var wall := _add_shaft_wall()
+	_aim_light(sun, 7.0)
+	_look(5.0, 0.0, 75.0)
+	env.atmosphere_aerial_distance_scale = 10.0
+	env.atmosphere_mie_density = 4.0
+	var off := await _shot("shafts_off")
+	env.atmosphere_shafts = 1.0
+	var on := await _shot("shafts_on")
+	var whole := Rect2i(Vector2i.ZERO, off.get_size())
+	var l_off := _lum(_mean(off, whole))
+	var l_on := _lum(_mean(on, whole))
+	var diff := 0.0
+	for y in range(0, 720, 4):
+		for x in range(0, 1280, 4):
+			diff += absf(_lum(on.get_pixel(x, y)) - _lum(off.get_pixel(x, y)))
+	diff /= (720 / 4) * (1280 / 4)
+	_check("shafts_take_light_from_the_shadowed_air", l_on < 0.99 * l_off and diff > 0.004, "mean off %.4f on %.4f, mean difference %.4f" % [l_off, l_on, diff])
+	for b in wall:
+		b.queue_free()
+
+func _row_variation(img: Image, y: int) -> float:
+	var sum := 0.0
+	var sum2 := 0.0
+	var n := 0
+	for x in range(0, img.get_width(), 2):
+		var l := _lum(img.get_pixel(x, y))
+		sum += l
+		sum2 += l * l
+		n += 1
+	var mean := sum / n
+	return sqrt(max(sum2 / n - mean * mean, 0.0))
+
+# --- No Sky resource ---
+
+func case_no_sky_resource() -> void:
+	_aim_light(sun, 35.0)
+	_look(20.0, 0.0, 75.0)
+	env.sky = null
+	var on := await _shot("no_sky_atmosphere")
+	var l_on := _lum(_mean(on, Rect2i(0, 0, 1280, 200)))
+	env.atmosphere_enabled = false
+	var off := await _shot("no_sky_atmosphere_off")
+	var l_off := _lum(_mean(off, Rect2i(0, 0, 1280, 200)))
+	_check("atmosphere_draws_the_sky_without_a_sky_resource", l_on > 0.1 and l_off < 0.02, "on %.3f off %.3f" % [l_on, l_off])
+
+# --- The moon, stars and the Milky Way ---
+
+func _night_setup() -> void:
+	ground.visible = false
+	props.visible = false
+	_aim_light(sun, -40.0)
+	sun.light_energy = 1.0
+	moon.visible = true
+	moon.light_energy = 0.2
+	moon.light_color = Color(0.8, 0.88, 1.0)
+	moon.light_angular_distance = 0.0
+	_aim_light(moon, 32.0, 20.0)
+	env.atmosphere_moon_enabled = true
+
+func case_moon() -> void:
+	_night_setup()
+	_look(32.0, 20.0, 12.0)
+	env.atmosphere_moon_enabled = false
+	var off := await _shot("moon_off")
+	env.atmosphere_moon_enabled = true
+	var on := await _shot("moon_on")
+	var disc := _count_bright(on, 0.5)
+	var sky_off := _lum(_mean(off, Rect2i(0, 0, 300, 200)))
+	var sky_on := _lum(_mean(on, Rect2i(0, 0, 300, 200)))
+	_check("moon_disc_is_drawn", disc > 100 and _count_bright(off, 0.5) == 0, "bright px on %d off %d" % [disc, _count_bright(off, 0.5)])
+	_check("moon_scatters_light_into_the_night_sky", sky_on > 1.5 * sky_off, "sky off %.4f on %.4f" % [sky_off, sky_on])
+	# A moon on the other side of the sun is a full moon; beside it, a crescent.
+	_aim_light(sun, -40.0, 20.0 + 180.0)
+	var full := _count_bright(await _shot("moon_full"), 0.5)
+	_aim_light(sun, 0.0, 20.0 + 100.0)
+	var half := _count_bright(await _shot("moon_quarter"), 0.5)
+	_check("moon_has_phases", half < 0.8 * full, "bright px full %d quarter %d" % [full, half])
+
+func case_stars() -> void:
+	_night_setup()
+	env.atmosphere_moon_enabled = false
+	_look(60.0, 0.0, 90.0)
+	var off := await _shot("stars_off")
+	env.atmosphere_stars_intensity = 1.0
+	var stars := await _shot("stars_on")
+	env.atmosphere_milky_way_intensity = 1.0
+	var mw := await _shot("stars_milky_way")
+	var n_off := _count_bright(off, 0.12)
+	var n_stars := _count_bright(stars, 0.12)
+	_check("stars_appear_at_night", n_stars > n_off + 20, "bright px off %d on %d" % [n_off, n_stars])
+	var whole := Rect2i(Vector2i.ZERO, off.get_size())
+	_check("milky_way_adds_a_band", _lum(_mean(mw, whole)) > 1.2 * _lum(_mean(stars, whole)), "mean %.4f vs %.4f" % [_lum(_mean(mw, whole)), _lum(_mean(stars, whole))])
+	# By day they are hidden.
+	_aim_light(sun, 45.0)
+	env.atmosphere_stars_intensity = 0.0
+	env.atmosphere_milky_way_intensity = 0.0
+	var day_off := await _shot("stars_by_day_off")
+	env.atmosphere_stars_intensity = 1.0
+	env.atmosphere_milky_way_intensity = 1.0
+	var day := await _shot("stars_by_day")
+	var day_diff := absf(_lum(_mean(day, whole)) - _lum(_mean(day_off, whole)))
+	_check("stars_are_hidden_by_day", day_diff < 0.003, "mean difference by day %.5f" % day_diff)

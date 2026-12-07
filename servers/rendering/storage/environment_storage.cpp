@@ -124,6 +124,10 @@ RSE::EnvironmentBG RendererEnvironmentStorage::environment_get_background(RID p_
 RID RendererEnvironmentStorage::environment_get_sky(RID p_env) const {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, RID());
+	if (env->sky.is_null() && env->background == RSE::ENV_BG_SKY && env->atmosphere.enabled) {
+		// No Sky to draw, but an atmosphere to draw it with: a new scene needs no sky set-up.
+		return atmosphere_fallback_sky;
+	}
 	return env->sky;
 }
 

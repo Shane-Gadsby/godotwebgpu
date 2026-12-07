@@ -129,6 +129,7 @@ public:
 
 	RSE::EnvironmentBG environment_get_background(RID p_env) const;
 	RID environment_get_sky(RID p_env) const;
+	void environment_set_atmosphere_fallback_sky(RID p_sky);
 	float environment_get_sky_custom_fov(RID p_env) const;
 	Basis environment_get_sky_orientation(RID p_env) const;
 	Color environment_get_bg_color(RID p_env) const;

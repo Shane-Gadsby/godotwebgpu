@@ -343,12 +343,12 @@ vec3 atmosphere_night_sky(vec3 dir) {
 			vec3 centre = cell + 0.3 + 0.4 * rnd2;
 			// How bright it is: the few bright ones out of many faint ones.
 			float mag = pow(rnd.y, 5.0);
-			float sigma = 0.11 + 0.1 * mag;
+			float sigma = 0.07 + 0.06 * mag;
 			vec3 off = p - centre;
 			float profile = exp(-dot(off, off) / (2.0 * sigma * sigma));
 			vec3 tint = mix(vec3(1.0, 0.72, 0.5), vec3(0.62, 0.78, 1.0), rnd2.z);
 			tint = mix(vec3(1.0), tint, 0.65);
-			result += tint * profile * (0.25 + 5.0 * mag) * sky_scene_data.atmosphere_night.x;
+			result += tint * profile * (0.04 + 4.0 * mag) * sky_scene_data.atmosphere_night.x;
 		}
 	}
 

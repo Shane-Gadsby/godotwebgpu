@@ -182,6 +182,10 @@ RSE::EnvironmentBG RendererSceneRender::environment_get_background(RID p_env) co
 	return environment_storage.environment_get_background(p_env);
 }
 
+void RendererSceneRender::environment_set_atmosphere_fallback_sky(RID p_sky) {
+	environment_storage.environment_set_atmosphere_fallback_sky(p_sky);
+}
+
 RID RendererSceneRender::environment_get_sky(RID p_env) const {
 	return environment_storage.environment_get_sky(p_env);
 }

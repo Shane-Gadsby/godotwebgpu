@@ -158,6 +158,7 @@ private:
 
 	uint32_t light_shafts_sample_count = 32; // From ProjectSettings rendering/environment/light_shafts/quality.
 	uint32_t atmosphere_quality = 1; // From ProjectSettings rendering/environment/atmosphere/quality.
+	RID atmosphere_fallback_sky;
 	uint32_t volumetric_clouds_quality = RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM; // From ProjectSettings rendering/environment/volumetric_clouds/quality.
 
 	// Environment
@@ -337,6 +338,8 @@ public:
 
 	RSE::EnvironmentBG environment_get_background(RID p_env) const;
 	RID environment_get_sky(RID p_env) const;
+	// The sky an Environment with the atmosphere on and BG_SKY but no Sky resource draws: made by a renderer that has the atmosphere.
+	void environment_set_atmosphere_fallback_sky(RID p_sky) { atmosphere_fallback_sky = p_sky; }
 	float environment_get_sky_custom_fov(RID p_env) const;
 	Basis environment_get_sky_orientation(RID p_env) const;
 	Color environment_get_bg_color(RID p_env) const;

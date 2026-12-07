@@ -8,4 +8,4 @@ with weather on, or a `shadows_disabled` material with clipmaps on (`webgpu_note
     webgpu_tests/scene_variant_guards/run.sh bin/godot.linuxbsd.editor.dev.x86_64
 
 Against 28c2ea1b1f it fails with `'weather_mask_texture' : undeclared identifier`, `'quick_hash' : no matching
-overloaded function found` and an abort. Add a new feature that puts code in the scene shader to this scene.
+overloaded function found` and an abort. The atmosphere (shafts, a moon, stars) is in it too. Add a new feature that puts code in the scene shader to this scene.
