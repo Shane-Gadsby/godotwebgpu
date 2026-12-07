@@ -7,6 +7,10 @@
  * engine's C++ against Web Audio, sample for sample.
  */
 
+// Firefox has no OfflineAudioContext.suspend(), so nothing can happen mid-render there: the impulse response is not
+// switched, and the tests that do not depend on the switch compare only the part of the run before it (reverbEnd()).
+const CAN_SUSPEND = typeof OfflineAudioContext.prototype.suspend === 'function';
+
 /** @return {!Object} */
 function parseReverbReference(bytes) {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -41,9 +45,10 @@ function parseReverbReference(bytes) {
  * reverb with the reference's two impulse responses and send gains, and returns the stereo output interleaved.
  * @param {function(!Object): !Object=} mapRef Changes the reference: a control that must not match.
  * @param {function(!Object, number): void=} extra Called with the driver and the render helper's `at` before rendering.
+ * @param {number=} buses How many buses the driver has (the reverb goes to bus 0, Master, unless `extra` says otherwise).
  * @return {!Promise<!Float32Array>}
  */
-async function renderReverbReference(mapRef = (r) => r, extra) {
+async function renderReverbReference(mapRef = (r) => r, extra, buses = 1) {
 	const ref = mapRef(REVERB_REF);
 	const frames = ref.blocks * ref.frames;
 	const left = new Float32Array(frames);
@@ -54,6 +59,7 @@ async function renderReverbReference(mapRef = (r) => r, extra) {
 	}
 	const { out } = await render({
 		frames,
+		buses,
 		async setup(d, at) {
 			d.createStream(1, left, right, 'disabled', 0, 0);
 			play(d, 1, 1, { vol: volumes(0, 0) });
@@ -63,9 +69,11 @@ async function renderReverbReference(mapRef = (r) => r, extra) {
 			for (let blk = 0; blk < ref.blocks; blk++) {
 				playback.setReverbSend(ref.send[blk], (blk * ref.frames) / RATE);
 			}
-			at(ref.switchBlock * ref.frames / QUANTUM, () => {
-				d.setReverbImpulse(ref.rate, ref.b[0], ref.b[1]);
-			});
+			if (CAN_SUSPEND) {
+				at(ref.switchBlock * ref.frames / QUANTUM, () => {
+					d.setReverbImpulse(ref.rate, ref.b[0], ref.b[1]);
+				});
+			}
 			if (extra) {
 				extra(d, at);
 			}
@@ -77,6 +85,11 @@ async function renderReverbReference(mapRef = (r) => r, extra) {
 		result[i * 2 + 1] = out[1][i];
 	}
 	return result;
+}
+
+/** The frame the comparisons of the tests that do not look at the switch run to: the whole run, or the part before it. */
+function reverbEnd() {
+	return CAN_SUSPEND ? REVERB_REF.blocks * REVERB_REF.frames : REVERB_REF.switchBlock * REVERB_REF.frames;
 }
 
 function reverbDifference(a, b, from = 0, to = a.length / 2) {
@@ -91,12 +104,12 @@ test('reverb: the send, the convolution and the crossfade match the native rever
 	const rendered = await renderReverbReference();
 	const ref = REVERB_REF;
 	const block = ref.frames;
-	const whole = reverbDifference(rendered, ref.output);
+	const whole = reverbDifference(rendered, ref.output, 0, reverbEnd());
 	// The same, apart: the first half second (the first fade in), the crossfade, and the settled end.
 	const fade = Math.round(0.5 * RATE);
 	const fadeIn = reverbDifference(rendered, ref.output, 0, fade);
-	const crossfade = reverbDifference(rendered, ref.output, ref.switchBlock * block, ref.switchBlock * block + fade);
-	const settled = reverbDifference(rendered, ref.output, ref.switchBlock * block + fade);
+	const crossfade = CAN_SUSPEND ? reverbDifference(rendered, ref.output, ref.switchBlock * block, ref.switchBlock * block + fade) : NaN;
+	const settled = CAN_SUSPEND ? reverbDifference(rendered, ref.output, ref.switchBlock * block + fade) : NaN;
 	let peak = 0;
 	for (let i = 0; i < ref.output.length; i++) {
 		peak = Math.max(peak, Math.abs(ref.output[i]));
@@ -104,7 +117,7 @@ test('reverb: the send, the convolution and the crossfade match the native rever
 	const pass = whole < 5e-4 && peak > 0.1;
 	return {
 		pass,
-		detail: `largest difference ${whole.toExponential(2)} over the run (fade in ${fadeIn.toExponential(2)}, crossfade ${crossfade.toExponential(2)}, after ${settled.toExponential(2)}) against an output peak of ${peak.toFixed(2)}; limit 5e-4`,
+		detail: `${CAN_SUSPEND ? '' : '(only up to the switch of impulse responses, which this browser cannot do mid-render) '}largest difference ${whole.toExponential(2)} over the run (fade in ${fadeIn.toExponential(2)}, crossfade ${crossfade.toExponential(2)}, after ${settled.toExponential(2)}) against an output peak of ${peak.toFixed(2)}; limit 5e-4`,
 	};
 });
 
@@ -235,4 +248,37 @@ test('reverb: the send comes after the occlusion filter and before the 3D attenu
 	const shelved = await level(20000, true, 0);
 	const pass = open > 0.3 && muffled < open * 0.05 && shelved > open * 0.9;
 	return { pass, detail: `a 4 kHz tone sends ${open.toFixed(3)} open, ${muffled.toFixed(4)} through a 500 Hz occlusion low-pass, ${shelved.toFixed(3)} with the 3D shelf closed on the dry sound (limits: over 0.3, under 5% of open, over 90% of open)` };
+});
+
+/** The largest absolute value of a rendered output. */
+function reverbPeak(a) {
+	let peak = 0;
+	for (let i = 0; i < a.length; i++) {
+		peak = Math.max(peak, Math.abs(a[i]));
+	}
+	return peak;
+}
+
+/** @return {!Float32Array} The reference output times `factor`. */
+function reverbScaled(factor) {
+	return REVERB_REF.output.map((v) => v * factor);
+}
+
+test('reverb: a source\'s reverb_send scales the wet signal (a send of 0.5 is half the amplitude, 0 is none)', async () => {
+	// AudioStreamPlayer3D multiplies the send it gives the driver by reverb_send, and the convolution is linear: the
+	// native output (reverb_reference.bin, whose sends are the unscaled ones) times the amount is what the web must make.
+	const half = await renderReverbReference((r) => ({ ...r, send: r.send.map((g) => g * 0.5) }));
+	const quarter = await renderReverbReference((r) => ({ ...r, send: r.send.map((g) => g * 0.25) }));
+	const none = await renderReverbReference((r) => ({ ...r, send: r.send.map(() => 0) }));
+	const halfDifference = reverbDifference(half, reverbScaled(0.5), 0, reverbEnd());
+	const quarterDifference = reverbDifference(quarter, reverbScaled(0.25), 0, reverbEnd());
+	const nonePeak = reverbPeak(none);
+	const pass = halfDifference < 5e-4 && quarterDifference < 5e-4 && nonePeak < 1e-6;
+	return { pass, detail: `largest difference from the native output times the amount: ${halfDifference.toExponential(2)} at 0.5, ${quarterDifference.toExponential(2)} at 0.25, a peak of ${nonePeak.toExponential(2)} at 0; limit 5e-4` };
+});
+
+test('reverb: the send amount comparison can fail (a driver that ignored the amount makes the full wet signal)', async () => {
+	const ignored = await renderReverbReference((r) => r); // The unscaled sends: what ignoring a send of 0.5 would send.
+	const difference = reverbDifference(ignored, reverbScaled(0.5), 0, reverbEnd());
+	return { pass: difference > 5e-3, detail: `the unscaled sends differ from half the native output by ${difference.toExponential(2)}, over 10 times the limit` };
 });
