@@ -5881,7 +5881,7 @@
 			<param index="0" name="enabled" type="bool" />
 			<description>
 				Turns wet surfaces on or off for every viewport. Off costs nothing and changes no pixel: the scene shader's term is skipped by a uniform branch. It is also off while [constant WEATHER_PARAM_WETNESS] and [constant WEATHER_PARAM_PUDDLES] are both [code]0[/code]. [Weather3D] does this for you.
-			[b]Note:[/b] Only the Forward+ renderer on a native Vulkan driver draws wet surfaces; see [method is_weather_supported].
+				[b]Note:[/b] Only the Forward+ renderer on a native Vulkan driver draws wet surfaces; see [method is_weather_supported].
 			</description>
 		</method>
 		<method name="weather_set_parameter">
