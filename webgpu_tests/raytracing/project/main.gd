@@ -2,7 +2,8 @@ extends Node3D
 # Hardware ray tracing tier (native Vulkan Forward+, TASKS.md 2.71): GPU particles in the ray traced scene, the colour
 # reflections and global illumination give a surface the last frame did not show, alpha tested leaves in reflections,
 # omni and spot lights on off screen hits, and what the off screen hits' shadow rays cost. Arguments after "--":
-#   --case particles|offscreen|foliage|night|gishadow   which scene
+#   --case particles|offscreen|foliage|night|gishadow|gi|ao|refl   which scene
+#   --roughness R                refl case: the floor's roughness (default 0.2)
 #   --count N                    particles (particles case), default 10000
 #   --mode shots|bench           shots: settle each arm, screenshot it and print its metric; bench: interleave the arms
 #   --out DIR                    where shots go
@@ -12,9 +13,13 @@ extends Node3D
 #   --arms a,b                   only these arms, in this order
 #   --scene offscreen            gishadow case: its arms in the offscreen case's scene
 #   --rounds N --block N         bench: rounds of every arm, frames per arm per round (the first quarter is skipped)
-#   --gi-arms SPEC               gi case: its arms, "name@quality@tune@skip|..." (tune: GODOT_RT_TUNE_GI's value, skip:
-#                                GODOT_RT_SKIP's; quality off turns GI and SSIL off: the picture without indirect light)
-#   --frames N                   gi case, shots: frames of the camera path after the still (default 48)
+#   --gi-arms SPEC               gi, ao and refl cases: their arms, "name@quality@tune@skip|..." (tune: GODOT_RT_TUNE_GI's
+#                                value, GODOT_RT_TUNE_AO's or GODOT_RT_TUNE_REFLECTIONS'; skip: GODOT_RT_SKIP's; quality off turns the
+#                                feature and its screen space twin off: the picture without indirect light or occlusion)
+#   --frames N                   gi and ao cases, shots: frames of the camera path after the still (default 48)
+#                                An arm's fifth field, "name@quality@tune@skip@hold", holds the camera that many frames at
+#                                each step of the path (and 600 for the still): with a long history and many samples, a
+#                                converged picture to measure the others against (the ao case's truth arm).
 # The 3D renders at 1920 x 1080 in a quarter-size window (project.godot), so Xvfb's copy does not idle the GPU (trap 126).
 
 var case_name := "particles"
@@ -37,6 +42,7 @@ var metric_rect := Rect2()
 var floor_node: MeshInstance3D
 var gi_arms := {} # gi case: arm name -> [quality, GODOT_RT_TUNE_GI value].
 var motion_frames := 48
+var floor_roughness := 0.2
 
 
 func _ready() -> void:
@@ -80,8 +86,11 @@ func _ready() -> void:
 			"--gi-arms":
 				for spec in args[i + 1].split("|"):
 					var parts := spec.split("@")
-					gi_arms[parts[0]] = [parts[1], parts[2] if parts.size() > 2 else "", parts[3] if parts.size() > 3 else ""]
+					gi_arms[parts[0]] = [parts[1], parts[2] if parts.size() > 2 else "", parts[3] if parts.size() > 3 else "", int(parts[4]) if parts.size() > 4 else 1]
 					arms.append(parts[0])
+				i += 1
+			"--roughness":
+				floor_roughness = float(args[i + 1])
 				i += 1
 			"--frames":
 				motion_frames = int(args[i + 1])
@@ -95,8 +104,13 @@ func _ready() -> void:
 		return
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	_environment()
-	if case_name == "gi":
-		_gi_scene()
+	if case_name == "gi" or case_name == "ao" or case_name == "refl":
+		if case_name == "gi":
+			_gi_scene()
+		elif case_name == "ao":
+			_ao_scene()
+		else:
+			_refl_scene()
 		if mode == "bench":
 			_bench()
 		else:
@@ -369,10 +383,100 @@ func _gi_scene() -> void:
 	_gi_camera(0)
 
 
-# The gi case's camera at frame p_t of its path: a sideways sway, forward and back, and a yaw, so every arm sees the same
-# picture at the same frame and the motion uncovers surfaces behind the pillars every few frames.
+func _ao_scene() -> void:
+	# Contact detail for ambient occlusion: an overcast courtyard (no sun, a bright sky as the only light), so what the
+	# camera sees is mostly ambient light and the occlusion is the picture. Creases where walls meet the floor and each
+	# other, a step, and small things on the floor whose contact shadows are a few pixels wide: thin rods lying down
+	# (2, 4 and 8 cm), pebbles, a sphere, a leaning plank and a stack of small boxes. A half size filter blurs exactly
+	# these, so the ao check measures its error near them.
+	var env := world_env.environment
+	env.ssao_enabled = true
+	env.ssao_intensity = 4.0
+	env.ssil_enabled = false
+	env.ssr_enabled = false
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.0
+	var sky_mat: ProceduralSkyMaterial = env.sky.sky_material
+	sky_mat.sky_top_color = Color(0.75, 0.78, 0.82)
+	sky_mat.sky_horizon_color = Color(0.8, 0.8, 0.82)
+	sky_mat.ground_horizon_color = Color(0.6, 0.6, 0.6)
+	sky_mat.ground_bottom_color = Color(0.5, 0.5, 0.5)
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40, 40)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.8, 0.8, 0.78), 1.0)
+	add_child(floor_mesh)
+	var light := _mat(Color(0.85, 0.85, 0.85), 1.0)
+	_box(Vector3(0, 1.5, -5.0), Vector3(8, 3, 0.3), light)
+	_box(Vector3(-4.0, 1.5, -2.5), Vector3(0.3, 3, 5), light)
+	_box(Vector3(2.0, 0.15, -4.2), Vector3(3.0, 0.3, 1.3), light) # A step against the back wall.
+	for k in 3: # Rods lying on the floor, 2, 4 and 8 cm thick.
+		var w := 0.02 * pow(2.0, k)
+		_box(Vector3(-1.5 + k * 0.9, w * 0.5, -1.5), Vector3(w, w, 2.0), light)
+	for k in 12: # Pebbles.
+		var size := 0.05 + 0.03 * float(k % 4)
+		_box(Vector3(0.6 + float(k % 6) * 0.35, size * 0.5, -0.3 - float(k / 6) * 0.5), Vector3(size, size, size), light)
+	var sphere := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.35
+	sm.height = 0.7
+	sphere.mesh = sm
+	sphere.material_override = light
+	sphere.position = Vector3(-2.4, 0.35, -3.6)
+	add_child(sphere)
+	var plank := _box(Vector3(-3.6, 1.0, -4.2), Vector3(0.6, 2.4, 0.04), light) # Leaning into the corner.
+	plank.rotation_degrees = Vector3(-18, 30, 0)
+	_box(Vector3(3.0, 0.2, -2.0), Vector3(0.6, 0.4, 0.6), light) # A stack of small boxes.
+	for k in 3:
+		_box(Vector3(3.0 + k * 0.08, 0.5 + 0.2 * k, -2.0 - k * 0.05), Vector3(0.4 - k * 0.1, 0.2, 0.4 - k * 0.1), light)
+	_gi_camera(0)
+
+
+func _refl_scene() -> void:
+	# Reflections' filter at half size: a glossy floor (roughness from --roughness), lit by a sun, reflecting coloured boxes,
+	# thin posts and a sphere, whose reflections have sharp edges at low roughness and blurred ones higher up.
+	world_env.environment.ssil_enabled = false
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40, 40)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.3, 0.3, 0.32), floor_roughness, 0.8)
+	add_child(floor_mesh)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.5
+	sun.rotation_degrees = Vector3(-40, 30, 0)
+	add_child(sun)
+	_box(Vector3(0, 2.0, -7.0), Vector3(10, 4, 0.3), _mat(Color(0.8, 0.8, 0.8), 0.9))
+	_box(Vector3(-2.0, 0.6, -4.0), Vector3(1.2, 1.2, 1.2), _mat(Color(0.85, 0.1, 0.08), 0.6))
+	_box(Vector3(2.2, 0.9, -4.5), Vector3(1.0, 1.8, 1.0), _mat(Color(0.1, 0.3, 0.9), 0.6))
+	for k in 5:
+		_box(Vector3(-3.0 + k * 1.4, 1.0, -2.5 - (k % 2) * 0.6), Vector3(0.08, 2.0, 0.08), _mat(Color(0.95, 0.85, 0.2), 0.5))
+	var sphere := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sphere.mesh = sm
+	sphere.material_override = _mat(Color(0.2, 0.8, 0.3), 0.4)
+	sphere.position = Vector3(0.3, 0.5, -3.2)
+	add_child(sphere)
+	_gi_camera(0)
+
+
+# The gi and ao cases' camera at frame p_t of its path: a sideways sway, forward and back, and a yaw, so every arm sees the
+# same picture at the same frame and the motion uncovers surfaces behind the pillars every few frames. The ao case looks
+# down more, at the floor and the things on it, from closer.
 func _gi_camera(p_t: int) -> void:
 	var t := float(p_t)
+	if case_name == "refl":
+		camera.position = Vector3(sin(t * 0.05) * 1.0, 1.2, 1.5 + cos(t * 0.035) * 0.5)
+		camera.rotation_degrees = Vector3(-14.0, sin(t * 0.04) * 15.0, 0.0)
+		return
+	if case_name == "ao":
+		camera.position = Vector3(sin(t * 0.05) * 1.0, 1.1, 1.0 + cos(t * 0.035) * 0.5)
+		camera.rotation_degrees = Vector3(-26.0, sin(t * 0.04) * 15.0, 0.0)
+		return
 	camera.position = Vector3(sin(t * 0.05) * 1.5, 1.6, 3.0 + cos(t * 0.035) * 0.8)
 	camera.rotation_degrees = Vector3(-8.0, sin(t * 0.04) * 20.0, 0.0)
 
@@ -382,11 +486,17 @@ func _apply_gi_arm(arm: String) -> void:
 	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
 		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
 	var q: String = gi_arms[arm][0]
-	world_env.environment.ssil_enabled = q != "off"
-	OS.set_environment("GODOT_RT_TUNE_GI", gi_arms[arm][1])
+	var feature: Viewport.RaytracingFeature = {"ao": Viewport.RAYTRACING_AMBIENT_OCCLUSION, "refl": Viewport.RAYTRACING_REFLECTIONS}.get(case_name, Viewport.RAYTRACING_GLOBAL_ILLUMINATION)
+	if case_name == "ao":
+		world_env.environment.ssao_enabled = q != "off"
+	elif case_name == "refl":
+		world_env.environment.ssr_enabled = q != "off"
+	else:
+		world_env.environment.ssil_enabled = q != "off"
+	OS.set_environment({"ao": "GODOT_RT_TUNE_AO", "refl": "GODOT_RT_TUNE_REFLECTIONS"}.get(case_name, "GODOT_RT_TUNE_GI"), gi_arms[arm][1])
 	OS.set_environment("GODOT_RT_SKIP", gi_arms[arm][2])
 	if q != "off":
-		vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, {"low": Viewport.RAYTRACING_QUALITY_LOW, "medium": Viewport.RAYTRACING_QUALITY_MEDIUM, "high": Viewport.RAYTRACING_QUALITY_HIGH, "ultra": Viewport.RAYTRACING_QUALITY_ULTRA}[q])
+		vp.set_raytracing_quality(feature, {"low": Viewport.RAYTRACING_QUALITY_LOW, "medium": Viewport.RAYTRACING_QUALITY_MEDIUM, "high": Viewport.RAYTRACING_QUALITY_HIGH, "ultra": Viewport.RAYTRACING_QUALITY_ULTRA}[q])
 
 
 func _save_raw(img: Image, path: String) -> void:
@@ -399,25 +509,29 @@ func _save_raw(img: Image, path: String) -> void:
 # Each arm from no history: the still picture at the path's start after 120 frames, then the camera path frame by frame.
 # Frames go out raw (RGB8, the viewport's size) for gi_metrics.py; the still also as a PNG.
 func _gi_shots() -> void:
-	var frames_dir := out_dir.path_join("gi_frames")
+	var frames_dir := out_dir.path_join("%s_frames" % case_name)
 	DirAccess.make_dir_recursive_absolute(frames_dir)
 	var size := get_viewport().get_texture().get_size()
 	print("GI_SIZE %d %d" % [size.x, size.y])
 	for arm in arms:
-		# A frame or two with GI off throws the last arm's history away.
+		# A frame or two with the feature off throws the last arm's history away.
 		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, Viewport.RAYTRACING_QUALITY_OFF)
+		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_QUALITY_OFF)
+		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_QUALITY_OFF)
 		_gi_camera(0)
 		for f in 3:
 			await RenderingServer.frame_post_draw
 		_apply_gi_arm(arm)
-		for f in 120:
+		var hold: int = gi_arms[arm][3]
+		for f in (120 if hold <= 1 else 600):
 			await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
-		img.save_png(out_dir.path_join("gi_%s.png" % arm))
+		img.save_png(out_dir.path_join("%s_%s.png" % [case_name, arm]))
 		_save_raw(img, frames_dir.path_join("%s_still.raw" % arm))
 		for t in motion_frames:
 			_gi_camera(t + 1)
-			await RenderingServer.frame_post_draw
+			for h in hold:
+				await RenderingServer.frame_post_draw
 			_save_raw(get_viewport().get_texture().get_image(), frames_dir.path_join("%s_%03d.raw" % [arm, t]))
 		print("GI_ARM %s" % arm)
 	print("RT_DONE")
@@ -442,7 +556,7 @@ func _screen_rect(points: Array) -> Rect2:
 
 
 func _apply_arm(arm: String) -> void:
-	if case_name == "gi":
+	if case_name == "gi" or case_name == "ao" or case_name == "refl":
 		_apply_gi_arm(arm)
 		return
 	var vp := get_viewport()

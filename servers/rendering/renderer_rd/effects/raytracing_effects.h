@@ -94,13 +94,16 @@ public:
 		float firefly = 0.0; // Colour signals: how many times brighter than its brightest neighbour a sample may be (0: no limit).
 		// The spatial filter at half size: down after the temporal pass, the a trous iterations there (one fewer, each
 		// covering what the next one up did), and back up guided by depth and normals. About a third of the filter's cost, for
-		// signals smooth enough not to show it (global illumination). Only for a full size, non R8 target.
+		// signals smooth enough not to show it (global illumination, ambient occlusion). Only for a full size target.
 		enum HalfResFilter {
 			HALF_RES_OFF,
 			HALF_RES_BILATERAL,
 			HALF_RES_NEAREST, // Upsampled from the texel each pixel falls in, blind to edges: only the tests' control.
 		};
 		HalfResFilter half_res_filter = HALF_RES_OFF;
+		// The upsample also weighs each half size texel by how close its signal is to the pixel's own accumulated one (0:
+		// off), so detail within one surface, which depth and normals cannot see (a contact shadow), keeps its edge.
+		float upsample_signal_sigma = 0.0;
 	};
 
 	// How reflection and global illumination rays shade a surface the last frame's picture does not show (rt_hit_inc.glsl).
@@ -175,6 +178,7 @@ private:
 		DENOISE_MODE_MIX_RAW,
 		DENOISE_MODE_DOWNSAMPLE,
 		DENOISE_MODE_UPSAMPLE,
+		DENOISE_MODE_UPSAMPLE_R8,
 		DENOISE_MODE_MAX,
 	};
 
@@ -276,7 +280,7 @@ private:
 		float depth_sigma;
 		float normal_power;
 		uint32_t nearest;
-		float pad;
+		float signal_sigma;
 	};
 
 	RtShadowsShaderRD shadows_shader;
@@ -312,7 +316,7 @@ private:
 	RID denoise_shader_version;
 	RID denoise_pipelines[DENOISE_MODE_MAX];
 	// denoise()'s spatial filter at half size (DenoiseSettings::half_res_filter), after its temporal pass.
-	void _denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, const RD::Uniform &p_u_scene, const RD::Uniform &p_u_depth, const RD::Uniform &p_u_normal, RID p_temporal, RID p_temporal_depth, RID p_spare_depth, const DenoiseSettings &p_settings, RID p_target);
+	void _denoise_half_res(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, const RD::Uniform &p_u_scene, const RD::Uniform &p_u_depth, const RD::Uniform &p_u_normal, RID p_temporal, RID p_temporal_depth, RID p_spare_depth, const DenoiseSettings &p_settings, RID p_target, bool p_target_is_r8);
 
 	RID scene_ubo;
 	RID hit_lighting_ubo;

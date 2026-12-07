@@ -27,6 +27,12 @@
 #              within the same noise. Then the cost, from the renderer's pass timestamps (median of four interleaved
 #              rounds): the half size filter's GI pass under 85% of the full size one's at High, and Low's compact trace
 #              cheaper than its full dispatch. Frames and gi_metrics.py's numbers in the out dir.
+#   ao         Ambient occlusion's spatial filter at half size (the default from Low to High, with the upsample following
+#              each pixel's own value) against the full size one, in an overcast courtyard of creases, thin rods and pebbles:
+#              still, in motion, in flicker, near edges and near contacts (edges where the occlusion is strong), within 1.5
+#              times the noise between two full size runs, at High and at Low. Controls: an edge-blind upsample must be 1.4
+#              times as far off near contacts, and the upsample without the signal guide no closer than with it. Cost (median
+#              of four interleaved rounds): the half size filter's AO pass under 70% of the full size one's at High and Low.
 # Exit 0 all passed, 1 a check failed, 2 no ray tracing on this machine.
 B=${1:?usage: run.sh <godot binary> [out dir]}
 OUT=${2:-$(mktemp -d)}
@@ -143,12 +149,13 @@ GPU_PROFILE=$GPU_PROFILE_SAVED
 grep ^BENCH "$OUT/gi_cost.log"
 # Median over the rounds of one arm's ray traced pass time over another's from the same round.
 ratio() {
-	grep ^BENCH "$OUT/gi_cost.log" | tr ' ' '\n' | grep -E "^(round|arm|rt_pass_ms)=" | paste -d' ' - - - | awk -v a="$1" -v b="$2" '
+	grep ^BENCH "$cost_log" | tr ' ' '\n' | grep -E "^(round|arm|rt_pass_ms)=" | paste -d' ' - - - | awk -v a="$1" -v b="$2" '
 		{ split($1, r, "="); split($2, m, "="); split($3, t, "="); ms[r[2], m[2]] = t[2]; rounds[r[2]] = 1 }
 		END { n = 0; for (k in rounds) if (ms[k, b] > 0) v[++n] = ms[k, a] / ms[k, b]
 			for (i = 2; i <= n; i++) { x = v[i]; j = i - 1; while (j > 0 && v[j] > x) { v[j + 1] = v[j]; j-- } v[j + 1] = x }
 			print (n % 2) ? v[(n + 1) / 2] : (v[n / 2] + v[n / 2 + 1]) / 2 }'
 }
+cost_log=$OUT/gi_cost.log
 half_ratio=$(ratio half full)
 low_ratio=$(ratio low lowfull)
 echo "gi cost: High's GI pass with the half size filter / full size $half_ratio; Low's compact trace / full dispatch $low_ratio"
@@ -162,6 +169,55 @@ if ! awk -v r="$low_ratio" 'BEGIN { exit !(r != "" && r < 1.0) }'; then
 fi
 if [ $gi_ok = 1 ]; then
 	echo "PASS GI's half size filter matches the full size one within its noise, for $half_ratio of the cost"
+else
+	fail=1
+fi
+
+run ao --case ao --mode shots --gi-arms "noao@off|full@high@half=0|full2@high@half=0|half@high|plain@high@half=1,upsigma=0|nearest@high@half=2|low@low@half=0|low2@low@half=0|lowhalf@low"
+read -r W H < <(grep ^GI_SIZE "$OUT/ao.log" | awk '{print $2, $3}')
+python3 "$HERE/gi_metrics.py" "$OUT/ao_frames" "$W" "$H" full full2 half plain nearest --nogi noao --keep > "$OUT/ao_metrics_high.txt"
+python3 "$HERE/gi_metrics.py" "$OUT/ao_frames" "$W" "$H" low low2 lowhalf --nogi noao > "$OUT/ao_metrics_low.txt"
+cat "$OUT/ao_metrics_high.txt" "$OUT/ao_metrics_low.txt"
+ao_ok=1
+for m in still motion flicker edge contact; do
+	for pair in "high full2 half" "low low2 lowhalf"; do
+		read -r q floor_arm arm <<< "$pair"
+		floor=$(gimetric "$OUT/ao_metrics_$q.txt" "$floor_arm" $m)
+		half=$(gimetric "$OUT/ao_metrics_$q.txt" "$arm" $m)
+		if ! awk -v h="$half" -v f="$floor" 'BEGIN { exit !(h != "" && h <= 1.5 * f) }'; then
+			echo "FAIL ao: $q half size filter's $m error $half over 1.5 times the full size noise $floor"
+			ao_ok=0
+		fi
+	done
+done
+near=$(gimetric "$OUT/ao_metrics_high.txt" nearest contact)
+plain=$(gimetric "$OUT/ao_metrics_high.txt" plain contact)
+half=$(gimetric "$OUT/ao_metrics_high.txt" half contact)
+if ! awk -v n="$near" -v h="$half" 'BEGIN { exit !(n != "" && n > 1.4 * h) }'; then
+	echo "FAIL ao: the edge-blind control's contact error $near not over 1.4 times the upsample's $half (the metric would miss a bad upsample)"
+	ao_ok=0
+fi
+if ! awk -v p="$plain" -v h="$half" 'BEGIN { exit !(p != "" && h <= p) }'; then
+	echo "FAIL ao: the signal guided upsample's contact error $half is above the unguided one's $plain"
+	ao_ok=0
+fi
+GPU_PROFILE_SAVED=$GPU_PROFILE
+GPU_PROFILE=--gpu-profile
+run ao_cost --case ao --mode bench --rounds 4 --block 40 --gi-arms "full@high@half=0|half@high|lowfull@low@half=0|low@low"
+GPU_PROFILE=$GPU_PROFILE_SAVED
+grep ^BENCH "$OUT/ao_cost.log"
+cost_log=$OUT/ao_cost.log
+high_ratio=$(ratio half full)
+low_ratio=$(ratio low lowfull)
+echo "ao cost: the AO pass with the half size filter / full size: High $high_ratio, Low $low_ratio"
+for r in "$high_ratio" "$low_ratio"; do
+	if ! awk -v r="$r" 'BEGIN { exit !(r != "" && r < 0.7) }'; then
+		echo "FAIL ao: the half size filter's AO pass is $r of the full size one's, not under 0.7"
+		ao_ok=0
+	fi
+done
+if [ $ao_ok = 1 ]; then
+	echo "PASS ambient occlusion's half size filter matches the full size one within its noise, contacts included, for $high_ratio of the cost at High"
 else
 	fail=1
 fi
