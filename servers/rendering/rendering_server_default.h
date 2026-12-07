@@ -957,6 +957,7 @@ public:
 
 	FUNC8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
 	FUNC7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)
+	FUNC7(environment_set_volumetric_clouds_light, RID, const Color &, RSE::EnvironmentVolumetricCloudsAmbientSource, const Color &, float, float, float)
 	FUNC1(environment_set_volumetric_clouds_quality, RSE::EnvironmentVolumetricCloudsQuality)
 	FUNC1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 

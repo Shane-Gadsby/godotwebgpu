@@ -550,8 +550,23 @@
 		<member name="veiling_glare_strength" type="float" setter="set_veiling_glare_strength" getter="get_veiling_glare_strength" default="1.0">
 			[code]1.0[/code] spreads 2% of the frame's light, typical of a modern camera lens; old or uncoated lenses reach 5-10.
 		</member>
+		<member name="volumetric_clouds_aerial_perspective" type="float" setter="set_volumetric_clouds_aerial_perspective" getter="get_volumetric_clouds_aerial_perspective" default="1.0">
+			How much of the atmosphere's aerial perspective (the haze of [member atmosphere_aerial_perspective], stretched by [member atmosphere_aerial_distance_scale]) the clouds take, from [code]0.0[/code] (none) to [code]1.0[/code] (as the terrain). It scales the clouds' haze on its own, so a scene that stretches the terrain's haze with a large distance scale can keep its clouds clear. When [member atmosphere_aerial_color_mix] is above [code]0.0[/code] the clouds' haze is tinted towards [member atmosphere_aerial_color] exactly as the scene's surfaces are, so clouds and terrain fade to the same colour.
+		</member>
+		<member name="volumetric_clouds_albedo" type="Color" setter="set_volumetric_clouds_albedo" getter="get_volumetric_clouds_albedo" default="Color(1, 1, 1, 1)">
+			The colour of the clouds themselves: it multiplies all the light they scatter, the sun's and the ambient. White leaves the physical look; a warmer or greyer colour tints every cloud.
+		</member>
 		<member name="volumetric_clouds_altitude" type="float" setter="set_volumetric_clouds_altitude" getter="get_volumetric_clouds_altitude" default="2000.0">
 			The height of the bottom of the cloud layer above the world's [code]y = 0[/code], in meters. The layer follows the curve of the planet described by [member atmosphere_planet_radius], so it meets the horizon.
+		</member>
+		<member name="volumetric_clouds_ambient_color" type="Color" setter="set_volumetric_clouds_ambient_color" getter="get_volumetric_clouds_ambient_color" default="Color(1, 1, 1, 1)">
+			The flat ambient light on the clouds, used when [member volumetric_clouds_ambient_source] is [constant CLOUDS_AMBIENT_SOURCE_COLOR]. It lights the cloud everywhere the sun does not, a little dimmer at the base than at the top. Use it when the scene's sky is not the atmosphere, so the clouds can match it.
+		</member>
+		<member name="volumetric_clouds_ambient_energy" type="float" setter="set_volumetric_clouds_ambient_energy" getter="get_volumetric_clouds_ambient_energy" default="0.5">
+			The brightness of [member volumetric_clouds_ambient_color], on the scale of a sun of energy [code]1.0[/code]. Only used when [member volumetric_clouds_ambient_source] is [constant CLOUDS_AMBIENT_SOURCE_COLOR].
+		</member>
+		<member name="volumetric_clouds_ambient_source" type="int" setter="set_volumetric_clouds_ambient_source" getter="get_volumetric_clouds_ambient_source" enum="Environment.CloudsAmbientSource" default="0">
+			Where the light on the clouds that does not come from the sun comes from: the physical sky of the atmosphere, or the flat colour of [member volumetric_clouds_ambient_color].
 		</member>
 		<member name="volumetric_clouds_brightness" type="float" setter="set_volumetric_clouds_brightness" getter="get_volumetric_clouds_brightness" default="1.0">
 			Multiplies the light the clouds scatter (the sun's and the sky's). It does not change how much light they let through or how dark their shadows are.
@@ -576,6 +591,9 @@
 		</member>
 		<member name="volumetric_clouds_shadow_strength" type="float" setter="set_volumetric_clouds_shadow_strength" getter="get_volumetric_clouds_shadow_strength" default="1.0">
 			How strongly the clouds shadow the sun's light on the world. [code]0.0[/code] turns the shadows off and skips their cost. A thick cloud still lets some diffuse light through. Surfaces above the layer's base are shadowed less, and above its top not at all. Fog does not take the shadow into account.
+		</member>
+		<member name="volumetric_clouds_sun_energy" type="float" setter="set_volumetric_clouds_sun_energy" getter="get_volumetric_clouds_sun_energy" default="1.0">
+			Multiplies the sun's light on the clouds (their sunlit side, rim and silver lining), not the ambient light and not the shadows they cast. Raise it for a stylised scene whose sun has an energy around [code]1.0[/code] and whose clouds should read brighter.
 		</member>
 		<member name="volumetric_clouds_thickness" type="float" setter="set_volumetric_clouds_thickness" getter="get_volumetric_clouds_thickness" default="2500.0">
 			How tall the cloud layer is, in meters. Clouds fill it according to [member volumetric_clouds_type].
@@ -723,6 +741,12 @@
 		</constant>
 		<constant name="FOG_MODE_DEPTH" value="1" enum="FogMode">
 			Use a simple fog model defined by start and end positions and a custom curve. While not physically accurate, this model can be useful when you need more artistic control.
+		</constant>
+		<constant name="CLOUDS_AMBIENT_SOURCE_ATMOSPHERE" value="0" enum="CloudsAmbientSource">
+			The clouds take their ambient light from the atmosphere's sky, so it follows the sun and the time of day.
+		</constant>
+		<constant name="CLOUDS_AMBIENT_SOURCE_COLOR" value="1" enum="CloudsAmbientSource">
+			The clouds take a flat ambient light, [member volumetric_clouds_ambient_color] times [member volumetric_clouds_ambient_energy].
 		</constant>
 		<constant name="SDFGI_Y_SCALE_50_PERCENT" value="0" enum="SDFGIYScale">
 			Use 50% scale for SDFGI on the Y (vertical) axis. SDFGI cells will be twice as short as they are wide. This allows providing increased GI detail and reduced light leaking with thin floors and ceilings. This is usually the best choice for scenes that don't feature much verticality.

@@ -2124,6 +2124,19 @@
 			<description>
 			</description>
 		</method>
+		<method name="environment_set_volumetric_clouds_light">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="albedo" type="Color" />
+			<param index="2" name="ambient_source" type="int" enum="RenderingServer.EnvironmentVolumetricCloudsAmbientSource" />
+			<param index="3" name="ambient_color" type="Color" />
+			<param index="4" name="ambient_energy" type="float" />
+			<param index="5" name="aerial_perspective" type="float" />
+			<param index="6" name="sun_energy" type="float" />
+			<description>
+				Sets how the clouds of [param env] are lit: their [param albedo], where the ambient light comes from ([param ambient_source], with [param ambient_color] times [param ambient_energy] when it is the colour), how much of the atmosphere's haze they take ([param aerial_perspective], [code]0.0[/code] to [code]1.0[/code]) and a multiplier on the sun's light on them ([param sun_energy]). This is the equivalent of [member Environment.volumetric_clouds_albedo], [member Environment.volumetric_clouds_ambient_source], [member Environment.volumetric_clouds_ambient_color], [member Environment.volumetric_clouds_ambient_energy], [member Environment.volumetric_clouds_aerial_perspective] and [member Environment.volumetric_clouds_sun_energy].
+			</description>
+		</method>
 		<method name="environment_set_volumetric_clouds_look">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -7154,6 +7167,12 @@
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_ULTRA" value="3" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 384 x 216 with 48 steps, aerial perspective volume of 96 x 96 x 64 with 3 steps per slice.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE" value="0" enum="EnvironmentVolumetricCloudsAmbientSource">
+			The clouds' ambient light comes from the atmosphere's sky.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR" value="1" enum="EnvironmentVolumetricCloudsAmbientSource">
+			The clouds' ambient light is a flat colour.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF" value="0" enum="EnvironmentVolumetricCloudsQuality">
 		</constant>

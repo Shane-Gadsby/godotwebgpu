@@ -77,11 +77,11 @@ Clouds::QualityLevel Clouds::get_quality_level(uint32_t p_quality) {
 		case RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW:
 			return { 0.25f, 16, 40, 4, false, 256, 12 };
 		case RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH:
-			return { 0.65f, 32, 96, 6, true, 1024, 28 };
+			return { 0.65f, 30, 84, 5, true, 1024, 28 };
 		case RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA:
-			return { 1.0f, 48, 128, 8, true, 1536, 32 };
+			return { 1.0f, 42, 108, 6, true, 1536, 32 };
 		default:
-			return { 0.5f, 24, 64, 5, true, 512, 20 };
+			return { 0.5f, 22, 56, 5, true, 512, 20 };
 	}
 }
 
@@ -369,7 +369,7 @@ void Clouds::prepare(RenderDataRD *p_render_data, float p_time) {
 	ubo.atm[0] = float(bottom);
 	ubo.atm[1] = float(top);
 	ubo.atm[2] = atmosphere->camera_radius;
-	ubo.atm[3] = atmosphere->aerial_active ? atmosphere->aerial_strength : 0.0f;
+	ubo.atm[3] = atmosphere->aerial_active ? atmosphere->aerial_strength * settings.aerial_perspective : 0.0f;
 	for (int c = 0; c < 3; c++) {
 		ubo.ground[c] = atmosphere->frame_ubo.ground_albedo[c];
 		ubo.illum[c] = atmosphere->sun_illumination[c] * atmosphere->intensity;
@@ -412,6 +412,19 @@ void Clouds::prepare(RenderDataRD *p_render_data, float p_time) {
 	ubo.quality[1] = float(level.max_steps);
 	ubo.quality[2] = float(level.light_steps);
 	ubo.quality[3] = level.detail ? 1.0f : 0.0f;
+	// The art direction: a tint on the clouds' light, a flat ambient in place of the atmosphere's, the haze's hue.
+	ubo.tint[0] = settings.albedo.r;
+	ubo.tint[1] = settings.albedo.g;
+	ubo.tint[2] = settings.albedo.b;
+	ubo.tint[3] = settings.sun_energy;
+	const bool flat_ambient = settings.ambient_source == RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR;
+	ubo.ambient[0] = settings.ambient_color.r * settings.ambient_energy;
+	ubo.ambient[1] = settings.ambient_color.g * settings.ambient_energy;
+	ubo.ambient[2] = settings.ambient_color.b * settings.ambient_energy;
+	ubo.ambient[3] = flat_ambient ? 1.0f : 0.0f;
+	for (int c = 0; c < 4; c++) {
+		ubo.aerial_hue[c] = atmosphere->aerial_color[c];
+	}
 	ubo.sizes[0] = float(trace_size.x);
 	ubo.sizes[1] = float(trace_size.y);
 

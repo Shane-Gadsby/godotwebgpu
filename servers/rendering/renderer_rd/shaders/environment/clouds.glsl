@@ -49,6 +49,9 @@ layout(set = 0, binding = 0, std140) uniform CloudData {
 	vec4 sizes; // xy: the trace image's size in pixels, zw: unused.
 	vec4 shadow_right; // xyz: the shadow map's x axis, w: the camera's offset from the map's grid in x (m).
 	vec4 shadow_up; // xyz: the shadow map's y axis, w: the offset in y.
+	vec4 tint; // rgb: the clouds' albedo, a: the sun's energy multiplier.
+	vec4 ambient; // rgb: the flat ambient light (color times energy), a: 1 if that is used and not the atmosphere's sky.
+	vec4 aerial_hue; // rgb: Environment.atmosphere_aerial_color, a: how far the haze is mixed towards it.
 	mat4 view_inv_projection;
 	mat4 reproject; // A camera-relative world position to the previous frame's clip space.
 }
@@ -141,11 +144,18 @@ void main() {
 		return;
 	}
 	vec3 p = vec3((vec2(gl_GlobalInvocationID.xy) + 0.5) / vec2(size), 0.37);
-	float coverage = perlin_fbm(p, 6, 5, 11u) * 0.65 + worley_fbm(p, 4, 21u) * 0.35;
-	float type = perlin_fbm(p, 3, 3, 31u);
+	// The lattice of a gradient noise is axis aligned and shows as rectangles in the big shapes: the lookup is warped by a
+	// low frequency noise of its own first. The warp is periodic, so the map still tiles.
+	vec3 warp = vec3(perlin_fbm(p, 3, 3, 91u) - 0.5, perlin_fbm(p, 3, 3, 92u) - 0.5, 0.0) * 0.22;
+	vec3 pw = p + warp;
+	float coverage = perlin_fbm(pw, 5, 5, 11u) * 0.6 + worley_fbm(pw, 4, 21u) * 0.4;
+	float type = perlin_fbm(pw, 3, 3, 31u);
 	float wet = perlin_fbm(p, 10, 4, 41u);
+	// Each cloud's own height: a tall one next to a squat one is what makes a sky of cumulus not a sky of slabs.
+	float height = perlin_fbm(pw, 7, 3, 95u);
 	coverage = clamp((coverage - 0.5) * 1.7 + 0.5, 0.0, 1.0);
-	imageStore(dest_weather, ivec2(gl_GlobalInvocationID.xy), vec4(coverage, type, wet, 1.0));
+	height = clamp((height - 0.5) * 2.2 + 0.5, 0.0, 1.0);
+	imageStore(dest_weather, ivec2(gl_GlobalInvocationID.xy), vec4(coverage, type, wet, height));
 }
 #endif
 
@@ -173,13 +183,25 @@ void main() {
 #ifdef MODE_NOISE_DETAIL
 layout(set = 1, binding = 0, rgba8) uniform restrict writeonly image3D dest_volume;
 
+// A vector potential's curl: divergence free, so a lookup pushed along it swirls the clouds without bunching or tearing them.
+vec3 potential(vec3 p) {
+	return vec3(perlin_fbm(p, 3, 2, 101u), perlin_fbm(p, 3, 2, 102u), perlin_fbm(p, 3, 2, 103u)) - 0.5;
+}
+
 void main() {
 	ivec3 size = imageSize(dest_volume);
 	if (any(greaterThanEqual(gl_GlobalInvocationID, uvec3(size)))) {
 		return;
 	}
 	vec3 p = (vec3(gl_GlobalInvocationID) + 0.5) / vec3(size);
-	imageStore(dest_volume, ivec3(gl_GlobalInvocationID), vec4(worley3(p, 4, 81u), worley3(p, 8, 82u), worley3(p, 12, 83u), 1.0));
+	// R: the erosion, three Worley octaves already summed (it is only ever read that way). GBA: the curl.
+	float fbm = worley3(p, 4, 81u) * 0.625 + worley3(p, 8, 82u) * 0.25 + worley3(p, 12, 83u) * 0.125;
+	float e = 1.0 / float(size.x);
+	vec3 dx = (potential(p + vec3(e, 0.0, 0.0)) - potential(p - vec3(e, 0.0, 0.0))) / (2.0 * e);
+	vec3 dy = (potential(p + vec3(0.0, e, 0.0)) - potential(p - vec3(0.0, e, 0.0))) / (2.0 * e);
+	vec3 dz = (potential(p + vec3(0.0, 0.0, e)) - potential(p - vec3(0.0, 0.0, e))) / (2.0 * e);
+	vec3 curl = vec3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x);
+	imageStore(dest_volume, ivec3(gl_GlobalInvocationID), vec4(fbm, clamp(curl * 0.12 + 0.5, 0.0, 1.0)));
 }
 #endif
 
@@ -191,44 +213,74 @@ layout(set = 2, binding = 2) uniform sampler3D detail_tex;
 
 /* The density field */
 
-// The profile of a cloud over its height (0 at the base, 1 at the top): rounded at the bottom, and a stratus ends low
-// while a towering cumulus fills the layer.
-float height_profile(float hf, float type) {
-	float bottom = smoothstep(0.0, 0.1, hf);
-	float top = 1.0 - smoothstep(mix(0.12, 0.55, type), mix(0.35, 1.0, type), hf);
-	return bottom * top;
+// Where the clouds' own height comes from. A cloud type runs from a stratus (0, low and flat) through a cumulus (0.5, a flat
+// base and a rounded, billowing top) to a cumulonimbus (1, tall, with an anvil spread under the top of the layer), and each
+// cloud has a height of its own (the weather map's alpha) that is lower toward its edges, so a cloud is a dome and not a slab.
+float cloud_top_height(float type, float tall, float dome) {
+	float top = type < 0.5 ? mix(0.3, 0.62, type * 2.0) : mix(0.62, 1.0, (type - 0.5) * 2.0);
+	float variation = mix(0.2, 0.55, smoothstep(0.1, 0.6, type));
+	return top * (1.0 - variation * (1.0 - tall)) * mix(0.45, 1.0, dome);
+}
+
+// The profile of a cloud over its height (0 at its base, 1 at the top of the layer): h is the height as a fraction of this
+// cloud's own top. A flat base (soft in a stratus), a quarter ellipse for the top, and a flat anvil roof for a tall one.
+float height_profile(float hf, float h, float type) {
+	float bottom = smoothstep(0.0, mix(0.1, 0.025, smoothstep(0.0, 0.5, type)), hf);
+	float rounded = sqrt(clamp(1.0 - h * h * h, 0.0, 1.0));
+	float anvil = smoothstep(0.6, 0.95, type);
+	float flat_roof = 1.0 - smoothstep(0.9, 1.0, h);
+	return bottom * mix(rounded, flat_roof, anvil * smoothstep(0.55, 0.85, h));
 }
 
 // The cloud's density in [0, 1] at pm: x and z in meters from the camera, y in meters above the layer's base.
 // detail_amount in [0, 1] is how much of the fine erosion applies: none far away, where it would only alias.
 // far_amount in [0, 1] is how far from the camera the sample is, on a scale where 1 is far enough to drop the fine octaves.
-float cloud_density(vec3 pm, float hf, float detail_amount, float far_amount) {
-	vec4 w = textureLod(weather_tex, cd.weather.xy + pm.xz * cd.weather.z, 0.0);
+// lite skips the curl noise (the light's march through the cloud does not need the edges), which costs a lookup and moves the
+// shape by a few hundred meters at most.
+float cloud_density(vec3 pm, float hf, float detail_amount, float far_amount, bool lite) {
+	vec2 u = cd.weather.xy + pm.xz * cd.weather.z;
+	vec4 w = textureLod(weather_tex, u, 0.0);
 	float c = cd.look0.x;
 	// The weather map says where clouds can be: the coverage is how much of it counts, and how solid they are there.
-	float threshold = 1.0 - c * 1.1;
+	float threshold = 1.0 - c * 1.3;
 	float area = smoothstep(threshold - 0.12, threshold + 0.12, w.r);
-	float cov = area * (0.35 + 0.65 * c);
-	if (cov <= 0.002) {
+	if (area <= 0.002) {
 		return 0.0;
 	}
 	float type = clamp(cd.look0.z + (w.g - 0.5) * 0.7, 0.0, 1.0);
-	float profile = height_profile(hf, type);
-	if (profile <= 0.0) {
+	float top = cloud_top_height(type, w.a, sqrt(area));
+	float h = hf / max(top, 0.02);
+	if (h >= 1.0) {
+		return 0.0;
+	}
+	float profile = height_profile(hf, h, type);
+	// A cumulonimbus spreads out under its roof: the coverage grows there.
+	float spread = smoothstep(0.6, 0.95, type) * smoothstep(0.55, 0.9, h);
+	float cov = clamp(area * (0.35 + 0.65 * c) + spread * 0.3 * area, 0.0, 1.0);
+	if (profile <= 0.0 || cov <= 0.002) {
 		return 0.0;
 	}
 
-	vec4 s = textureLod(shape_tex, cd.shape.xyz + pm * cd.shape.w, 0.0);
+	// One lookup of the curl noise, at 1/12 of the weather map's tile, pushes the shape lookup and the erosion along: no edge
+	// keeps the straight lines of the noise lattices.
+	vec3 curl = vec3(0.0);
+	vec3 warp = vec3(0.0);
+	if (!lite && far_amount < 0.65) {
+		vec4 cv = textureLod(detail_tex, vec3(u.x * 12.0, pm.y * cd.detail.w * 0.3, u.y * 12.0), 0.0);
+		curl = cv.gba - 0.5;
+		// Fades out with the distance, where the weather map's own warp is all a cloud's edge needs.
+		warp = curl * vec3(0.006, 0.0025, 0.006) / cd.weather.z * (1.0 - far_amount / 0.65);
+	}
+	vec4 s = textureLod(shape_tex, cd.shape.xyz + (pm + warp) * cd.shape.w, 0.0);
 	float fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
 	// Far away the finer octaves would alias (a step there is longer than their cells): only the first, smooth one is used.
 	float base = mix(clamp((s.r - fbm + 1.0) / (2.0 - fbm), 0.0, 1.0), s.r, far_amount);
 	float d = clamp((base * profile - (1.0 - cov)) / max(cov, 0.002), 0.0, 1.0);
 
 	if (detail_amount > 0.0 && d > 0.0) {
-		vec3 dn = textureLod(detail_tex, cd.detail.xyz + pm * cd.detail.w, 0.0).rgb;
-		float df = dn.r * 0.625 + dn.g * 0.25 + dn.b * 0.125;
-		// Wispy at the base, billowy toward the top.
-		float dm = mix(df, 1.0 - df, clamp(hf * 6.0, 0.0, 1.0)) * 0.45 * detail_amount;
+		// The erosion, pushed along the curl as well: wisps and billows at the edges, billows more toward the top.
+		float df = textureLod(detail_tex, cd.detail.xyz + pm * cd.detail.w + curl * 0.15, 0.0).r;
+		float dm = mix(df, 1.0 - df, clamp(hf * 6.0, 0.0, 1.0)) * 0.55 * detail_amount;
 		d = clamp((d - dm) / (1.0 - dm), 0.0, 1.0);
 	}
 	return d;
@@ -369,7 +421,7 @@ float sun_energy(vec3 pm, vec3 sun_dir, float thickness_m, float cos_theta, floa
 			break;
 		}
 		if (hf >= 0.0 && hf <= 1.0) {
-			optical_depth += cloud_density(p, hf, 0.0, 0.0) * cd.look0.y * step_len;
+			optical_depth += cloud_density(p, hf, 0.0, 0.0, true) * cd.look0.y * step_len;
 		}
 		t += len;
 		len *= 2.0;
@@ -427,7 +479,8 @@ void main() {
 	float max_distance = cd.look0.w;
 	t_out = min(min(t_out, t_ground), max_distance);
 
-	vec3 radiance = vec3(0.0);
+	vec3 radiance = vec3(0.0); // The sun's part.
+	vec3 ambient_radiance = vec3(0.0); // The sky's, or the flat ambient's.
 	float transmittance = 1.0;
 	float weight_sum = 0.0;
 	float distance_sum = 0.0;
@@ -444,13 +497,19 @@ void main() {
 
 		// The ambient light: the sky above and to the sides, and the ground's bounce for the underside of a cloud.
 		vec3 side = normalize(cross(cd.sun.xyz, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
-		vec3 sky_up = atmosphere_sky(vec3(0.0, 1.0, 0.0));
-		vec3 sky_side = 0.5 * (atmosphere_sky(normalize(vec3(side.x, 0.35, side.z))) + atmosphere_sky(normalize(vec3(-side.x, 0.35, -side.z))));
-		vec3 ambient_top = 0.55 * sky_up + 0.45 * sky_side;
-		vec3 bounce = cd.ground.rgb * sample_transmittance(cd.atm.x + 0.001, max(cd.sun.y, 0.001)) * max(cd.sun.y, 0.0) / PI;
-		vec3 ambient_bottom = 0.5 * sky_side + bounce;
+		vec3 ambient_top = vec3(1.0);
+		vec3 ambient_bottom = vec3(0.65);
+		if (cd.ambient.a < 0.5) {
+			vec3 sky_up = atmosphere_sky(vec3(0.0, 1.0, 0.0));
+			vec3 sky_side = 0.5 * (atmosphere_sky(normalize(vec3(side.x, 0.35, side.z))) + atmosphere_sky(normalize(vec3(-side.x, 0.35, -side.z))));
+			ambient_top = 0.55 * sky_up + 0.45 * sky_side;
+			vec3 bounce = cd.ground.rgb * sample_transmittance(cd.atm.x + 0.001, max(cd.sun.y, 0.001)) * max(cd.sun.y, 0.0) / PI;
+			ambient_bottom = 0.5 * sky_side + bounce;
+		}
 
 		const float DISTRIBUTION = 1.35;
+		float last_sun = 0.0;
+		bool have_sun = false;
 		float sigma = cd.look0.y;
 		for (int i = 0; i < steps; i++) {
 			float u0 = float(i) / float(steps);
@@ -466,7 +525,7 @@ void main() {
 				continue;
 			}
 			vec3 pm = vec3(p_km.x * 1000.0, h_km * 1000.0, p_km.z * 1000.0);
-			float density = cloud_density(pm, hf, cd.quality.w * (1.0 - smoothstep(4.0, 22.0, t)), smoothstep(8.0, 30.0, t));
+			float density = cloud_density(pm, hf, cd.quality.w * (1.0 - smoothstep(6.0, 26.0, t)), smoothstep(10.0, 32.0, t), false);
 			// The far edge of the layer fades out instead of ending.
 			density *= 1.0 - smoothstep(0.65 * max_distance, max_distance, t);
 			if (density <= 0.002) {
@@ -476,12 +535,18 @@ void main() {
 			float extinction = density * sigma;
 			float step_transmittance = exp(-extinction * dt_km * 1000.0);
 
-			vec3 sun_light = MS_BOOST * sun_through_atmosphere(p_km) * sun_energy(pm, sun_dir_m, thickness_m, cos_theta, noise);
-			vec3 ambient = mix(ambient_bottom, ambient_top, smoothstep(0.0, 1.0, hf));
-			vec3 sample_light = sun_light + ambient;
-
 			float absorbed = transmittance * (1.0 - step_transmittance);
-			radiance += absorbed * sample_light;
+			// A sample that adds little to the pixel (a thin edge) takes the light of the last one that added more: the march
+			// toward the sun is the costly part, and an edge has many samples.
+			if (absorbed > 0.04 || !have_sun) {
+				last_sun = sun_energy(pm, sun_dir_m, thickness_m, cos_theta, noise);
+				have_sun = true;
+			}
+			vec3 sun_light = MS_BOOST * sun_through_atmosphere(p_km) * last_sun;
+			vec3 ambient = mix(ambient_bottom, ambient_top, smoothstep(0.0, 1.0, hf));
+
+			radiance += absorbed * sun_light;
+			ambient_radiance += absorbed * ambient;
 			weight_sum += absorbed;
 			distance_sum += absorbed * t;
 			transmittance *= step_transmittance;
@@ -492,7 +557,9 @@ void main() {
 		}
 	}
 
-	vec3 light = radiance * cd.illum.rgb * cd.illum.a;
+	// The atmosphere's sky is per unit of the sun's illuminance, a flat ambient is not.
+	vec3 ambient_scale = cd.ambient.a > 0.5 ? cd.ambient.rgb : cd.illum.rgb;
+	vec3 light = (radiance * cd.illum.rgb * cd.tint.a + ambient_radiance * ambient_scale) * cd.illum.a * cd.tint.rgb;
 	float opacity = 1.0 - transmittance;
 
 	if (cd.atm.w > 0.0 && weight_sum > 1e-4) {
@@ -504,6 +571,8 @@ void main() {
 		vec4 aerial = textureLod(aerial_lut, vec3(clamp(uv, vec2(0.0), vec2(1.0)), min(w, 1.0)), 0.0);
 		float fade = clamp(w * 2.0 * slices, 0.0, 1.0);
 		aerial.rgb *= fade * cd.atm.w * cd.illum.rgb;
+		// An art-directed hue for the haze, as the scene shaders do it, so the clouds and the terrain haze to one colour.
+		aerial.rgb = mix(aerial.rgb, cd.aerial_hue.rgb * dot(aerial.rgb, vec3(0.2126, 0.7152, 0.0722)), cd.aerial_hue.a);
 		aerial.a = mix(1.0, aerial.a, fade * cd.atm.w);
 		light = light * aerial.a + aerial.rgb * opacity;
 	}
@@ -552,7 +621,11 @@ void main() {
 	vec4 hi = mean + 2.6 * sigma;
 	// The trace is dithered, and a ray has few steps through a far, thin slab of cloud: half of the neighbourhood's
 	// average goes into this frame's colour, which takes the grain out at the price of a little sharpness.
-	cur = mix(cur, mean, 0.5);
+	// A near cloud has the detail back and is traced with steps short enough for it, so it keeps its sharpness: the blur
+	// fades in with the cloud's distance.
+	float near_opacity = 1.0 - cur.a;
+	float near_km = near_opacity > 0.002 ? cur_d / near_opacity : 1e3;
+	cur = mix(cur, mean, 0.5 * smoothstep(4.0, 16.0, near_km));
 
 	// Where this pixel's cloud was last frame: the cloud is a point at its distance along the ray.
 	vec2 uv = (vec2(px) + 0.5) / size;
@@ -643,7 +716,7 @@ void main() {
 					continue;
 				}
 				vec3 pm = vec3(p_km.x * 1000.0, h_km * 1000.0, p_km.z * 1000.0);
-				optical_depth += cloud_density(pm, hf, 0.0, 0.0) * fade * cd.look0.y * dt * 1000.0;
+				optical_depth += cloud_density(pm, hf, 0.0, 0.0, false) * fade * cd.look0.y * dt * 1000.0;
 			}
 			// A thick cloud still passes some light, scattered many times and no longer a shadow with an edge: a floor.
 			transmittance = 0.12 + 0.88 * exp(-optical_depth);

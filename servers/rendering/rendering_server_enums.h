@@ -956,6 +956,12 @@ enum EnvironmentAtmosphereQuality {
 	ENV_ATMOSPHERE_QUALITY_ULTRA,
 };
 
+// Where the light of the volumetric clouds that does not come from the sun comes from.
+enum EnvironmentVolumetricCloudsAmbientSource {
+	ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE,
+	ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR,
+};
+
 enum EnvironmentVolumetricCloudsQuality {
 	ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF,
 	ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW,

@@ -3280,6 +3280,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds", "env", "enable", "coverage", "density", "altitude", "thickness", "scale", "cloud_type"), &RenderingServer::environment_set_volumetric_clouds);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_look", "env", "brightness", "wind_direction", "wind_speed", "shadow_strength", "shadow_distance", "max_distance"), &RenderingServer::environment_set_volumetric_clouds_look);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_light", "env", "albedo", "ambient_source", "ambient_color", "ambient_energy", "aerial_perspective", "sun_energy"), &RenderingServer::environment_set_volumetric_clouds_light);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_quality", "quality"), &RenderingServer::environment_set_volumetric_clouds_quality);
 	ClassDB::bind_method(D_METHOD("is_volumetric_clouds_supported"), &RenderingServer::is_volumetric_clouds_supported);
 	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
@@ -3391,6 +3392,9 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF);
 	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW);
