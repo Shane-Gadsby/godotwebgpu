@@ -13,7 +13,10 @@
  * The nothreads export is served without COOP/COEP headers, as such exports usually are (TASKS.md §3 trap 22),
  * the threaded one with them.
  *
- * Usage: ./export.sh && node run_e2e.mjs [--only nothreads|threads] [--chrome <path>] [--console]
+ * Usage: ./export.sh && node run_e2e.mjs [--only nothreads|threads] [--chrome <path>] [--browser chrome|firefox] [--console]
+ *
+ * --browser firefox runs Playwright's Firefox with WebGPU switched on, headed (run it under xvfb-run). It cannot
+ * composite a WebGPU canvas on Xvfb, but the audio checks do not need the picture.
  */
 
 import { spawnSync } from 'child_process';
@@ -216,16 +219,21 @@ if (!native.done) {
 	process.exit(1);
 }
 
-const { chromium } = await import('playwright');
+const { chromium, firefox } = await import('playwright');
 // Headed system Chrome with the Vulkan flags, as every real-GPU tier launches it (TASKS §3 trap 43): headless Chrome
 // lost its WebGPU adapter entirely with Chrome 156.0.8078.79 ("WebGPU adapter not found", 2026-10-30). Run under
 // xvfb-run (local_ci.sh does) to keep the window off the desktop.
-const browser = await chromium.launch({
-	headless: !!process.env.CI,
-	executablePath: existsSync(chromePath) ? chromePath : undefined,
-	ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-});
+const browser = option('--browser') === 'firefox'
+	? await firefox.launch({
+		headless: !!process.env.CI,
+		firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webrender.all': true, 'dom.webgpu.workers.enabled': true, 'gfx.webgpu.ignore-blocklist': true, 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 },
+	})
+	: await chromium.launch({
+		headless: !!process.env.CI,
+		executablePath: existsSync(chromePath) ? chromePath : undefined,
+		ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
+		args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
+	});
 let failed = 0;
 let ran = 0;
 for (const [name, isolated] of [['nothreads', false], ['threads', true]]) {

@@ -7,6 +7,10 @@
  * engine's C++ against Web Audio, sample for sample.
  */
 
+// Firefox has no OfflineAudioContext.suspend(), so nothing can happen mid-render there: the impulse response is not
+// switched, and the tests that do not depend on the switch compare only the part of the run before it (reverbEnd()).
+const CAN_SUSPEND = typeof OfflineAudioContext.prototype.suspend === 'function';
+
 /** @return {!Object} */
 function parseReverbReference(bytes) {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -41,9 +45,10 @@ function parseReverbReference(bytes) {
  * reverb with the reference's two impulse responses and send gains, and returns the stereo output interleaved.
  * @param {function(!Object): !Object=} mapRef Changes the reference: a control that must not match.
  * @param {function(!Object, number): void=} extra Called with the driver and the render helper's `at` before rendering.
+ * @param {number=} buses How many buses the driver has (the reverb goes to bus 0, Master, unless `extra` says otherwise).
  * @return {!Promise<!Float32Array>}
  */
-async function renderReverbReference(mapRef = (r) => r, extra) {
+async function renderReverbReference(mapRef = (r) => r, extra, buses = 1) {
 	const ref = mapRef(REVERB_REF);
 	const frames = ref.blocks * ref.frames;
 	const left = new Float32Array(frames);
@@ -54,6 +59,7 @@ async function renderReverbReference(mapRef = (r) => r, extra) {
 	}
 	const { out } = await render({
 		frames,
+		buses,
 		async setup(d, at) {
 			d.createStream(1, left, right, 'disabled', 0, 0);
 			play(d, 1, 1, { vol: volumes(0, 0) });
@@ -63,9 +69,11 @@ async function renderReverbReference(mapRef = (r) => r, extra) {
 			for (let blk = 0; blk < ref.blocks; blk++) {
 				playback.setReverbSend(ref.send[blk], (blk * ref.frames) / RATE);
 			}
-			at(ref.switchBlock * ref.frames / QUANTUM, () => {
-				d.setReverbImpulse(ref.rate, ref.b[0], ref.b[1]);
-			});
+			if (CAN_SUSPEND) {
+				at(ref.switchBlock * ref.frames / QUANTUM, () => {
+					d.setReverbImpulse(ref.rate, ref.b[0], ref.b[1]);
+				});
+			}
 			if (extra) {
 				extra(d, at);
 			}
@@ -77,6 +85,11 @@ async function renderReverbReference(mapRef = (r) => r, extra) {
 		result[i * 2 + 1] = out[1][i];
 	}
 	return result;
+}
+
+/** The frame the comparisons of the tests that do not look at the switch run to: the whole run, or the part before it. */
+function reverbEnd() {
+	return CAN_SUSPEND ? REVERB_REF.blocks * REVERB_REF.frames : REVERB_REF.switchBlock * REVERB_REF.frames;
 }
 
 function reverbDifference(a, b, from = 0, to = a.length / 2) {
@@ -91,12 +104,12 @@ test('reverb: the send, the convolution and the crossfade match the native rever
 	const rendered = await renderReverbReference();
 	const ref = REVERB_REF;
 	const block = ref.frames;
-	const whole = reverbDifference(rendered, ref.output);
+	const whole = reverbDifference(rendered, ref.output, 0, reverbEnd());
 	// The same, apart: the first half second (the first fade in), the crossfade, and the settled end.
 	const fade = Math.round(0.5 * RATE);
 	const fadeIn = reverbDifference(rendered, ref.output, 0, fade);
-	const crossfade = reverbDifference(rendered, ref.output, ref.switchBlock * block, ref.switchBlock * block + fade);
-	const settled = reverbDifference(rendered, ref.output, ref.switchBlock * block + fade);
+	const crossfade = CAN_SUSPEND ? reverbDifference(rendered, ref.output, ref.switchBlock * block, ref.switchBlock * block + fade) : NaN;
+	const settled = CAN_SUSPEND ? reverbDifference(rendered, ref.output, ref.switchBlock * block + fade) : NaN;
 	let peak = 0;
 	for (let i = 0; i < ref.output.length; i++) {
 		peak = Math.max(peak, Math.abs(ref.output[i]));
@@ -104,7 +117,7 @@ test('reverb: the send, the convolution and the crossfade match the native rever
 	const pass = whole < 5e-4 && peak > 0.1;
 	return {
 		pass,
-		detail: `largest difference ${whole.toExponential(2)} over the run (fade in ${fadeIn.toExponential(2)}, crossfade ${crossfade.toExponential(2)}, after ${settled.toExponential(2)}) against an output peak of ${peak.toFixed(2)}; limit 5e-4`,
+		detail: `${CAN_SUSPEND ? '' : '(only up to the switch of impulse responses, which this browser cannot do mid-render) '}largest difference ${whole.toExponential(2)} over the run (fade in ${fadeIn.toExponential(2)}, crossfade ${crossfade.toExponential(2)}, after ${settled.toExponential(2)}) against an output peak of ${peak.toFixed(2)}; limit 5e-4`,
 	};
 });
 
@@ -235,4 +248,177 @@ test('reverb: the send comes after the occlusion filter and before the 3D attenu
 	const shelved = await level(20000, true, 0);
 	const pass = open > 0.3 && muffled < open * 0.05 && shelved > open * 0.9;
 	return { pass, detail: `a 4 kHz tone sends ${open.toFixed(3)} open, ${muffled.toFixed(4)} through a 500 Hz occlusion low-pass, ${shelved.toFixed(3)} with the 3D shelf closed on the dry sound (limits: over 0.3, under 5% of open, over 90% of open)` };
+});
+
+/** The largest absolute value of a rendered output. */
+function reverbPeak(a) {
+	let peak = 0;
+	for (let i = 0; i < a.length; i++) {
+		peak = Math.max(peak, Math.abs(a[i]));
+	}
+	return peak;
+}
+
+/** @return {!Float32Array} The reference output times `factor`. */
+function reverbScaled(factor) {
+	return REVERB_REF.output.map((v) => v * factor);
+}
+
+test('reverb: a source\'s reverb_send scales the wet signal (a send of 0.5 is half the amplitude, 0 is none)', async () => {
+	// AudioStreamPlayer3D multiplies the send it gives the driver by reverb_send, and the convolution is linear: the
+	// native output (reverb_reference.bin, whose sends are the unscaled ones) times the amount is what the web must make.
+	const half = await renderReverbReference((r) => ({ ...r, send: r.send.map((g) => g * 0.5) }));
+	const quarter = await renderReverbReference((r) => ({ ...r, send: r.send.map((g) => g * 0.25) }));
+	const none = await renderReverbReference((r) => ({ ...r, send: r.send.map(() => 0) }));
+	const halfDifference = reverbDifference(half, reverbScaled(0.5), 0, reverbEnd());
+	const quarterDifference = reverbDifference(quarter, reverbScaled(0.25), 0, reverbEnd());
+	const nonePeak = reverbPeak(none);
+	const pass = halfDifference < 5e-4 && quarterDifference < 5e-4 && nonePeak < 1e-6;
+	return { pass, detail: `largest difference from the native output times the amount: ${halfDifference.toExponential(2)} at 0.5, ${quarterDifference.toExponential(2)} at 0.25, a peak of ${nonePeak.toExponential(2)} at 0; limit 5e-4` };
+});
+
+test('reverb: the send amount comparison can fail (a driver that ignored the amount makes the full wet signal)', async () => {
+	const ignored = await renderReverbReference((r) => r); // The unscaled sends: what ignoring a send of 0.5 would send.
+	const difference = reverbDifference(ignored, reverbScaled(0.5), 0, reverbEnd());
+	return { pass: difference > 5e-3, detail: `the unscaled sends differ from half the native output by ${difference.toExponential(2)}, over 10 times the limit` };
+});
+
+test('reverb: the reverb bus takes the wet signal through its volume, mute and send (AudioServer.reverb_bus)', async () => {
+	// Bus 1 at -6.0206 dB (half), sending to Master like any new bus: the wet signal is half the native output.
+	const half = await renderReverbReference((r) => r, (d) => {
+		d.setBusVolumeDb(1, -6.0206);
+		d.setReverbBus(1);
+	}, 2);
+	const halfDifference = reverbDifference(half, reverbScaled(0.5), 0, reverbEnd());
+	// Through a chain: bus 2 to bus 1 to Master, each at half.
+	const chain = await renderReverbReference((r) => r, (d) => {
+		d.setBusVolumeDb(1, -6.0206);
+		d.setBusVolumeDb(2, -6.0206);
+		d.setBusSend(2, 1); // 2 -> 1 is backwards: AudioServer sends it to Master instead.
+		d.setReverbBus(2);
+	}, 3);
+	const backwardsDifference = reverbDifference(chain, reverbScaled(0.5), 0, reverbEnd());
+	const muted = await renderReverbReference((r) => r, (d) => {
+		d.setBusMute(1, true);
+		d.setReverbBus(1);
+	}, 2);
+	const mutedPeak = reverbPeak(muted);
+	const master = await renderReverbReference((r) => r, (d) => {
+		d.setBusVolumeDb(1, -6.0206);
+		d.setReverbBus(0);
+	}, 2);
+	const masterDifference = reverbDifference(master, REVERB_REF.output, 0, reverbEnd());
+	const pass = halfDifference < 5e-4 && backwardsDifference < 5e-4 && mutedPeak < 1e-6 && masterDifference < 5e-4;
+	return { pass, detail: `through bus 1 at half: ${halfDifference.toExponential(2)} from half the native output; through bus 2 (its send goes backwards, so to Master) at half: ${backwardsDifference.toExponential(2)}; a muted bus peaks at ${mutedPeak.toExponential(2)}; reverb on Master with bus 1 at half: ${masterDifference.toExponential(2)} from the native output; limit 5e-4` };
+});
+
+test('reverb: the reverb bus follows the buses when they are added or removed, and falls back to Master when it is gone', async () => {
+	// The engine says the new index of the reverb's bus after every change to the buses, and 0 when no bus has the name.
+	const added = await renderReverbReference((r) => r, (d) => {
+		d.setBusVolumeDb(1, -6.0206);
+		d.setReverbBus(1);
+		d.addBusAt(1); // The reverb's bus is bus 2 now; the new bus 1 is at full volume.
+		d.setReverbBus(2);
+	}, 2);
+	const addedDifference = reverbDifference(added, reverbScaled(0.5), 0, reverbEnd());
+	const removed = await renderReverbReference((r) => r, (d) => {
+		d.setBusVolumeDb(1, -6.0206);
+		d.setReverbBus(1);
+		d.removeBus(1); // Its name matches nothing any more: Master.
+		d.setReverbBus(0);
+	}, 2);
+	const removedDifference = reverbDifference(removed, REVERB_REF.output, 0, reverbEnd());
+	const pass = addedDifference < 5e-4 && removedDifference < 5e-4;
+	return { pass, detail: `after a bus is added in front of it: ${addedDifference.toExponential(2)} from half the native output; after it is removed: ${removedDifference.toExponential(2)} from the native output on Master; limit 5e-4` };
+});
+
+test('reverb: the reverb bus comparison can fail (a driver that kept the wet signal on Master ignores the bus volume)', async () => {
+	const ignored = await renderReverbReference((r) => r, (d) => d.setBusVolumeDb(1, -6.0206), 2); // Never told the bus.
+	const difference = reverbDifference(ignored, reverbScaled(0.5), 0, reverbEnd());
+	return { pass: difference > 5e-3, detail: `the wet signal left on Master differs from half the native output by ${difference.toExponential(2)}, over 10 times the limit` };
+});
+
+test('reverb: an impulse response keeps its time in a 44.1 kHz context', async () => {
+	// What went wrong in the first listening clips: the engine's impulse response and sound were made at the native mix
+	// rate (44.1 kHz) and rendered in a 48 kHz context as if they were 48 kHz, so everything played 8.8% fast, a pitch
+	// 1.5 semitones high. A delay of 10 ms must be 10 ms at the context's rate, and a tone must keep its frequency. (A
+	// ConvolverNode refuses an impulse response of another rate than its context's, so the engine always hands over one
+	// made at the mix rate, which on the web is the context's.)
+	const rate = 44100;
+	const frames = rate;
+	const delaySeconds = 0.01;
+	const noise = new Float32Array(frames);
+	let state = 5;
+	for (let i = 0; i < frames; i++) {
+		state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+		noise[i] = ((state >>> 8) / 8388608 - 1) * 0.5;
+	}
+	const delay = async (impulseRate) => {
+		const ir = new Float32Array(Math.round(impulseRate * delaySeconds) + 1);
+		ir[ir.length - 1] = 1;
+		const { out } = await render({
+			frames,
+			rate,
+			async setup(d) {
+				d.createStream(1, noise, noise, 'disabled', 0, 0);
+				play(d, 1, 1, { vol: volumes(0, 0) });
+				d.getPlayback(1).setReverbSend(1);
+				d.setReverbImpulse(impulseRate, ir, ir, 0);
+			},
+		});
+		// The delay in frames that best explains the output from the input, once the fade in (0.5 s) is over.
+		let best = 0;
+		let bestDot = -Infinity;
+		const from = Math.round(0.6 * rate);
+		for (let lag = 0; lag < 1000; lag++) {
+			let dot = 0;
+			for (let i = from; i < from + 4000; i++) {
+				dot += out[0][i] * noise[i - lag];
+			}
+			if (dot > bestDot) {
+				bestDot = dot;
+				best = lag;
+			}
+		}
+		return best;
+	};
+	const measured = await delay(rate);
+	const expected = Math.round(delaySeconds * rate);
+	const pass = Math.abs(measured - expected) <= 1;
+	return { pass, detail: `a ${delaySeconds * 1000} ms delay is ${expected} frames at 44.1 kHz, and the output lags the input by ${measured}` };
+});
+
+test('reverb: a tone played in a 44.1 kHz context keeps its frequency through the driver, dry and reverbed', async () => {
+	const rate = 44100;
+	const hz = 440;
+	const frames = rate * 2;
+	const tone = Float32Array.from({ length: frames }, (_, i) => 0.4 * Math.sin((2 * Math.PI * hz * i) / rate));
+	const one = new Float32Array(1);
+	one[0] = 1;
+	const measure = async (reverb) => {
+		const { out } = await render({
+			frames,
+			rate,
+			async setup(d) {
+				d.createStream(1, tone, tone, 'disabled', 0, 0);
+				play(d, 1, 1, { vol: volumes(reverb ? 0 : 1, reverb ? 0 : 1) });
+				if (reverb) {
+					d.getPlayback(1).setReverbSend(1);
+					d.setReverbImpulse(rate, one, one, 0);
+				}
+			},
+		});
+		// Zero crossings (upward) between 0.8 s and 1.8 s.
+		let crossings = 0;
+		for (let i = Math.round(0.8 * rate); i < Math.round(1.8 * rate); i++) {
+			if (out[0][i - 1] < 0 && out[0][i] >= 0) {
+				crossings++;
+			}
+		}
+		return crossings;
+	};
+	const dry = await measure(false);
+	const wet = await measure(true);
+	const pass = Math.abs(dry - hz) <= 1 && Math.abs(wet - hz) <= 1;
+	return { pass, detail: `a ${hz} Hz tone has ${dry} upward zero crossings in a second dry and ${wet} through the reverb (each should be ${hz})` };
 });

@@ -967,7 +967,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 
 	// Path-traced reverb (servers/audio/audio_reverb.h). Every playback that sends makes a mono mix of itself (a GainNode that
 	// downmixes to one channel) into one input, which feeds a ConvolverNode with the impulse response the engine's tracer
-	// made, and the result goes to the Master bus. A new impulse response gets a convolver of its own that fades in over
+	// made, and the result goes to the reverb bus (Master by default). A new impulse response gets a convolver of its own that fades in over
 	// REVERB_FADE_TIME while the old one fades out, and one that arrives during a fade waits for it, as in
 	// AudioReverbConvolver. A ConvolverNode that is made at that moment starts with no history, as the engine's does.
 	const REVERB_FADE_TIME = 0.5;
@@ -976,6 +976,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	/** @type {?GainNode} */
 	let reverbOutput = null;
 	let reverbLevel = 1;
+	/** @type {?GodotBus} The bus the reverb goes to, null for Master. */
+	let reverbBus = null;
 	/** @type {?{convolver: !ConvolverNode, fade: !GainNode, end: number}} */
 	let reverbCurrent = null;
 	/** @type {?{convolver: !ConvolverNode, fade: !GainNode, end: number}} */
@@ -994,8 +996,25 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		reverbInput.channelInterpretation = 'speakers';
 		reverbOutput = ctx.createGain();
 		reverbOutput.gain.value = reverbLevel;
-		const master = buses[0];
-		reverbOutput.connect(master ? master.input : ctx.destination);
+		connectReverbOutput();
+	}
+	/** Connects the reverb's output to its bus's input, Master's when the bus is gone (as the engine's mixer does). */
+	function connectReverbOutput() {
+		if (!reverbOutput) {
+			return;
+		}
+		reverbOutput.disconnect(); // Its one output: the bus it went to before.
+		const bus = reverbBus && buses.includes(reverbBus) ? reverbBus : buses[0];
+		reverbOutput.connect(bus ? bus.input : ctx.destination);
+	}
+	/**
+	 * AudioServer says which bus the wet signal goes to, again whenever the buses change (an index moves when a bus is
+	 * added or removed, and a name can stop or start matching one).
+	 * @param {number} index 0 is Master.
+	 */
+	function setReverbBus(index) {
+		reverbBus = index > 0 ? getBus(index) : null;
+		connectReverbOutput();
 	}
 	/** @param {{convolver: !ConvolverNode, fade: !GainNode}} slot */
 	function dropReverbSlot(slot) {
@@ -1598,6 +1617,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		// Path-traced reverb
 		setReverbImpulse,
 		setReverbLevel,
+		setReverbBus,
 		reverbHousekeeping,
 		// HRTF panning
 		isHrtfSupported,
@@ -1998,6 +2018,15 @@ const _GodotAudioSampleDriver = {
 			return;
 		}
 		GodotAudio.sample_driver.setReverbLevel(p_level);
+	},
+
+	godot_audio_sample_reverb_set_bus__proxy: 'sync',
+	godot_audio_sample_reverb_set_bus__sig: 'vi',
+	godot_audio_sample_reverb_set_bus: function (p_bus) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		GodotAudio.sample_driver.setReverbBus(p_bus);
 	},
 
 	godot_audio_sample_has_hrtf__proxy: 'sync',

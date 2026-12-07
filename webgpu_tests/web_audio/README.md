@@ -10,7 +10,7 @@ tests compare the two.
 
 ```bash
 npm install
-node run_tests.mjs [--filter <substring>]
+node run_tests.mjs [--filter <substring>] [--browser chrome|firefox]
 ```
 
 Loads `library_godot_audio.js` straight from the tree into a Chrome page and renders the real driver in an
@@ -29,7 +29,7 @@ Loads `library_godot_audio.js` straight from the tree into a Chrome page and ren
 
 ```bash
 ./export.sh            # exports/nothreads and exports/threads from bin/
-node run_e2e.mjs       # [--only nothreads|threads]
+node run_e2e.mjs       # [--only nothreads|threads] [--browser chrome|firefox]
 ```
 
 `fixture_project/main.gd` is a self-checking suite: finish times and positions through loops, seeks, pitch changes

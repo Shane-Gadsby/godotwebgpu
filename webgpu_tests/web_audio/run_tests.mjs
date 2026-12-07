@@ -11,7 +11,7 @@
  * engine's convolver (reverb_reference.bin).
  *
  * Usage:
- *   node run_tests.mjs [--filter <substring>] [--chrome <path>]
+ *   node run_tests.mjs [--filter <substring>] [--chrome <path>] [--browser chrome|firefox]
  * Needs Playwright (npm install here); uses system Chrome when present, Playwright's Chromium otherwise.
  */
 
@@ -23,17 +23,19 @@ const option = (name) => {
 	return i >= 0 ? args[i + 1] : undefined;
 };
 const filter = option('--filter');
-const { browser, page } = await openPage(option('--chrome'));
+const { browser, page } = await openPage(option('--chrome'), option('--browser') ?? 'chrome');
 
 const results = await page.evaluate((f) => runTests(f), filter);
 await browser.close();
 
 let failed = 0;
+let skipped = 0;
 for (const r of results) {
 	if (!r.pass) {
 		failed++;
 	}
-	console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}\n      ${r.detail}`);
+	skipped += r.skipped ? 1 : 0;
+	console.log(`${r.skipped ? 'SKIP' : r.pass ? 'PASS' : 'FAIL'}  ${r.name}\n      ${r.detail}`);
 }
-console.log(`\n${results.length - failed} / ${results.length} passed`);
+console.log(`\n${results.length - failed - skipped} / ${results.length} passed${skipped ? `, ${skipped} skipped` : ''}`);
 process.exit(failed || results.length === 0 ? 1 : 0);

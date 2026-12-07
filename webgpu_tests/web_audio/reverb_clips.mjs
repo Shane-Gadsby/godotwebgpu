@@ -23,6 +23,9 @@ const floats = (path) => {
 	return Array.from(new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4));
 };
 const source = floats(join(nativeDir, 'source.f32'));
+// The sound and the impulse responses were made at the native mix rate, which the clip's stats file records. They are rendered
+// at that rate: rendered in a 48 kHz context, the first set of clips played 8.8% fast, a pitch 1.5 semitones high.
+const nativeRate = JSON.parse(readFileSync(join(nativeDir, 'native_small_on.json'), 'utf8')).rate;
 const rooms = {};
 for (const room of ['small', 'hall', 'outdoor']) {
 	const both = floats(join(nativeDir, `native_${room}.ir.f32`));
@@ -32,10 +35,10 @@ for (const room of ['small', 'hall', 'outdoor']) {
 const chromeIndex = process.argv.indexOf('--chrome');
 const { browser, page } = await openPage(chromeIndex >= 0 ? process.argv[chromeIndex + 1] : undefined);
 
-const rendered = await page.evaluate(async ({ source, rooms }) => {
+const rendered = await page.evaluate(async ({ source, rooms, nativeRate }) => {
 	// The native clips wait 0.8 s after the first impulse response, so that it has faded in; the same here.
-	const lead = Math.round(1.3 * RATE);
-	const tail = Math.round(2.5 * RATE);
+	const lead = Math.round(1.3 * nativeRate);
+	const tail = Math.round(2.5 * nativeRate);
 	const frames = lead + source.length + tail;
 	const dry = new Float32Array(frames);
 	dry.set(source, lead);
@@ -55,20 +58,21 @@ const rendered = await page.evaluate(async ({ source, rooms }) => {
 		for (const mode of ['off', 'on']) {
 			const { out } = await render({
 				frames,
+				rate: nativeRate,
 				async setup(d) {
 					d.createStream(1, dry, dry, 'disabled', 0, 0);
 					play(d, 1, 1, { vol: volumes(...pan(-0.3, -distances[room])) });
 					if (mode === 'on') {
 						d.getPlayback(1).setReverbSend(1);
-						d.setReverbImpulse(RATE, Float32Array.from(rooms[room].left), Float32Array.from(rooms[room].right), 0);
+						d.setReverbImpulse(nativeRate, Float32Array.from(rooms[room].left), Float32Array.from(rooms[room].right), 0);
 					}
 				},
 			});
 			result[`${room}_${mode}`] = [Array.from(out[0].subarray(lead)), Array.from(out[1].subarray(lead))];
 		}
 	}
-	return { rate: RATE, clips: result };
-}, { source, rooms });
+	return { rate: nativeRate, clips: result };
+}, { source, rooms, nativeRate });
 await browser.close();
 
 for (const [name, [left, right]] of Object.entries(rendered.clips)) {

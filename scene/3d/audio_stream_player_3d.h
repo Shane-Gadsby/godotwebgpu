@@ -134,9 +134,11 @@ private:
 	float occlusion_gain = 1.0f;
 	float occlusion_cutoff_hz = 0.0f;
 	void _apply_occlusion(const Ref<AudioStreamPlayback> &p_playback);
-	// Path-traced reverb: the send (the sound at its own volume, without the distance) the last _update_panning() chose.
+	// Path-traced reverb: the send (the sound at its own volume, without the distance, times reverb_send) the last
+	// _update_panning() chose.
 	bool use_reverb = true;
-	float reverb_send = 0.0f;
+	float reverb_send = 1.0f;
+	float reverb_send_gain = 0.0f;
 	void _apply_reverb(const Ref<AudioStreamPlayback> &p_playback);
 	float cached_global_panning_strength = 0.5f;
 
@@ -233,6 +235,8 @@ public:
 	float get_occlusion_cutoff_frequency() const;
 	void set_use_reverb(bool p_enable);
 	bool is_using_reverb() const;
+	void set_reverb_send(float p_send);
+	float get_reverb_send() const;
 #ifndef PHYSICS_3D_DISABLED
 	// For AudioOcclusionTracer: where this sound and the listener that hears it are, or false when there is nothing to
 	// trace (not playing, out of range, opted out).

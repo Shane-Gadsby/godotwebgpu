@@ -143,6 +143,7 @@ public:
 	virtual bool is_reverb_supported() const override;
 	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse) override;
 	virtual void set_sample_reverb_level(float p_level) override;
+	virtual void set_sample_reverb_bus(int p_bus) override;
 	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send) override;
 
 	virtual void set_sample_bus_count(int p_count) override;

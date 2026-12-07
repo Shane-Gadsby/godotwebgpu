@@ -289,7 +289,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 				AudioReverbTracer::get_singleton()->unregister_player(this);
 			}
 #endif
-			reverb_send = 0.0f;
+			reverb_send_gain = 0.0f;
 			occlusion_gain = 1.0f;
 			occlusion_cutoff_hz = 0.0f;
 			AudioServer::get_singleton()->remove_listener_changed_callback(_listener_changed_cb, this);
@@ -594,7 +594,8 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	}
 
 	// The reverb gets the sound as it is at its own volume, whatever the distance, so a far sound in a hall is mostly hall.
-	reverb_send = (has_any_listener_in_range && use_reverb && AudioServer::get_singleton()->is_reverb_active()) ? Math::db_to_linear(internal->volume_db) * reverb_range : 0.0f;
+	// reverb_send scales it: 1 is the sound at its own volume, 0.5 half of that in amplitude.
+	reverb_send_gain = (has_any_listener_in_range && use_reverb && AudioServer::get_singleton()->is_reverb_active()) ? Math::db_to_linear(internal->volume_db) * reverb_range * reverb_send : 0.0f;
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		_apply_reverb(playback);
 	}
@@ -886,7 +887,7 @@ void AudioStreamPlayer3D::_apply_occlusion(const Ref<AudioStreamPlayback> &p_pla
 }
 
 void AudioStreamPlayer3D::_apply_reverb(const Ref<AudioStreamPlayback> &p_playback) {
-	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(reverb_send));
+	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(reverb_send_gain));
 }
 
 void AudioStreamPlayer3D::set_use_reverb(bool p_enable) {
@@ -896,6 +897,16 @@ void AudioStreamPlayer3D::set_use_reverb(bool p_enable) {
 
 bool AudioStreamPlayer3D::is_using_reverb() const {
 	return use_reverb;
+}
+
+void AudioStreamPlayer3D::set_reverb_send(float p_send) {
+	ERR_FAIL_COND(!Math::is_finite(p_send));
+	reverb_send = CLAMP(p_send, 0.0f, 1.0f);
+	force_update_panning = true;
+}
+
+float AudioStreamPlayer3D::get_reverb_send() const {
+	return reverb_send;
 }
 
 void AudioStreamPlayer3D::set_use_occlusion(bool p_enable) {
@@ -1092,6 +1103,8 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_using_hrtf"), &AudioStreamPlayer3D::is_using_hrtf);
 	ClassDB::bind_method(D_METHOD("set_use_reverb", "enable"), &AudioStreamPlayer3D::set_use_reverb);
 	ClassDB::bind_method(D_METHOD("is_using_reverb"), &AudioStreamPlayer3D::is_using_reverb);
+	ClassDB::bind_method(D_METHOD("set_reverb_send", "send"), &AudioStreamPlayer3D::set_reverb_send);
+	ClassDB::bind_method(D_METHOD("get_reverb_send"), &AudioStreamPlayer3D::get_reverb_send);
 	ClassDB::bind_method(D_METHOD("set_use_occlusion", "enable"), &AudioStreamPlayer3D::set_use_occlusion);
 	ClassDB::bind_method(D_METHOD("is_using_occlusion"), &AudioStreamPlayer3D::is_using_occlusion);
 	ClassDB::bind_method(D_METHOD("get_occlusion_gain"), &AudioStreamPlayer3D::get_occlusion_gain);
@@ -1113,6 +1126,7 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hrtf"), "set_use_hrtf", "is_using_hrtf");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion"), "set_use_occlusion", "is_using_occlusion");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_reverb"), "set_use_reverb", "is_using_reverb");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "reverb_send", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_reverb_send", "get_reverb_send");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "bus", PROPERTY_HINT_AUDIO_BUS), "set_bus", "get_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "area_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_area_mask", "get_area_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "playback_type", PROPERTY_HINT_ENUM, "Default,Stream,Sample"), "set_playback_type", "get_playback_type");

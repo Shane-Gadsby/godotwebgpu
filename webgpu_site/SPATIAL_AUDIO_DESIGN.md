@@ -218,8 +218,9 @@ What it is: a wall between a 3D sound and the listener makes the sound quieter a
 
 What it is: a 3D sound gets the reverb of the room the listener is in, found by tracing the colliders, so a tiled bathroom,
 a hall and open ground sound different without anyone setting reverb zones. Switchable at run time
-(`AudioServer.reverb_enabled`, `reverb_quality`, `reverb_level_db`), with the project settings `audio/general/3d_reverb`,
-`3d_reverb_quality` and `3d_reverb_level_db` as the start values and `AudioStreamPlayer3D.use_reverb` as a per-node opt-out.
+(`AudioServer.reverb_enabled`, `reverb_quality`, `reverb_level_db`, `reverb_bus`), with the project settings
+`audio/general/3d_reverb`, `3d_reverb_quality`, `3d_reverb_level_db` and `3d_reverb_bus` as the start values,
+`AudioStreamPlayer3D.use_reverb` as a per-node opt-out and `AudioStreamPlayer3D.reverb_send` (0 to 1) as a per-node amount.
 
 - **Why an impulse response.** The tracer already finds where the energy goes, and a convolution keeps what comes out of
   it: the early reflections, the slap from a far wall, a lows-and-highs decay that differs. A parametric reverb would need a
@@ -261,10 +262,10 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   who stands still costs the trace and nothing else, and the browser never re-prepares a convolver for the same room. A
   new estimate starts every `1 / update_hz` seconds from where the listener is then.
 - **The send.** Each playing 3D sound makes a mono mix of its signal (0.5 (L + R)) after HRTF and occlusion and before the
-  3D distance filter and the volumes. It is scaled by `volume_db` alone, with no distance attenuation (a diffuse field does
+  3D distance filter and the volumes. It is scaled by `volume_db` times the node's `reverb_send` and nothing else, with no distance attenuation (a diffuse field does
   not depend on distance, so a far sound in a hall is mostly hall), faded out towards `max_distance`, and quantised to 1/128
   so a settled send stops changing. Behind a wall it sends less, through the occlusion gain and low-pass. The sum is convolved
-  and added to the Master bus before its effects. A sound that is not in range of a listener sends nothing.
+  and added to the reverb bus before its effects. A sound that is not in range of a listener sends nothing.
 - **Native (`AudioReverbConvolver`).** Uniform partitioned FFT convolution: blocks of 512, FFT size 1024, the left and right
   ears packed into one transform in each direction, the input's spectrum kept for as many blocks as the response has
   partitions, silence skipped once the history is empty. It only gets impulse responses (and their spectra, taken off the
@@ -273,7 +274,7 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
 - **Web (`GodotSampleDriver`).** The same, with Web Audio nodes: a `GainNode` per playback that downmixes to one channel,
   tapped before the shelf and the volumes, into a shared mono input; a `ConvolverNode` (`normalize = false`, set before the
   buffer) per impulse response, with a gain that ramps 0 to 1 over 0.5 s as the old one ramps 1 to 0; and the sum into the
-  Master bus's input. A timer finds the end of a fade in a live context. Stereo from a mono input and a two channel buffer
+  reverb bus's input. A timer finds the end of a fade in a live context. Stereo from a mono input and a two channel buffer
   is what Chrome's `ConvolverNode` does without being asked.
 - **Parity.** `webgpu_tests/web_audio/reverb_reference.bin` is a run of the engine's `AudioReverbSend` and
   `AudioReverbConvolver` on stereo noise (a send gain that changes four times, an impulse response of 0.5 s and one of 0.75 s
@@ -281,8 +282,14 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   (level x1.25, the ears swapped, the send x0.8, no send) differ by 0.46 to 3.3.
 - **Not covered.** One room for the listener (a source in the next room hears the listener's reverb, less through the
   occlusion gain); no early reflections that depend on the source's position; no diffraction through an open door beyond what
-  the paths that escape cost the decay; the reverb goes to Master (not a bus of its own); surround output gets the reverb in
-  the front pair; no per-source send amount; two bands only.
+  the paths that escape cost the decay; surround output gets the reverb in
+  the front pair; two bands only.
+- **The reverb bus.** `AudioServer.reverb_bus` (project setting `audio/general/3d_reverb_bus`, `Master` by default) names the
+  bus the wet signal is added to, so a game can put effects, a volume or a mute on the reverb alone. The mixer looks the
+  name up at every block and uses Master for a name no bus has. The web driver is told the bus's index and gets it again
+  after every change to the buses (an index moves when a bus is added, removed or moved, a name can start or stop matching
+  one), and the convolvers' output follows it. Bus effects do not reach a Sample playback's reverb in a web export, as they
+  do not reach anything else a Sample playback plays.
 
 ## 4. The two halves of each feature
 
@@ -290,7 +297,7 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
 |---|---|---|
 | HRTF (built) | `AudioHRTFVoice` in `AudioServer::_mix_step()` | The same voice in an `AudioWorklet`, from the same table (§3.6): `PannerNode`'s own set differs per browser. |
 | occlusion (built) | `AudioOcclusionFilter` in `AudioServer::_mix_step()`: a per-voice gain and Butterworth low-pass whose parameters settle over a mix block (§3.7) | `GainNode` and `BiquadFilterNode` per voice, the same curve and settling |
-| reverb (built) | Partitioned FFT convolution of the sends of the Stream playbacks, added to Master (`AudioReverbConvolver`, §3.8) | `GainNode` sends into `ConvolverNode`s on Master; two crossfade when the impulse response changes |
+| reverb (built) | Partitioned FFT convolution of the sends of the Stream playbacks, added to the reverb bus, Master by default (`AudioReverbConvolver`, §3.8) | `GainNode` sends into `ConvolverNode`s into the reverb bus's input; two crossfade when the impulse response changes |
 
 The occlusion parameters cross into JS only when they change, as every other per-frame Sample update does
 (`CLAUDE.md`, web audio rules).
