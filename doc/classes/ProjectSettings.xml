@@ -3929,6 +3929,15 @@
 		<member name="rendering/virtual_geometry/shadow_error_threshold" type="float" setter="" getter="" default="1.0">
 			The starting value of [member Viewport.virtual_geometry_shadow_error_threshold] for new viewports, in shadow map texels.
 		</member>
+		<member name="rendering/virtual_geometry/streaming/budget_mb" type="int" setter="" getter="" default="256">
+			How much video memory the geometry of virtual geometry meshes can use, in megabytes, when [member rendering/virtual_geometry/streaming/enabled] is on. The geometry of every such mesh is cut into pages of 32 KB; the coarsest pages of a mesh stay resident and the rest are loaded as the cull asks for them (the pages a view needs, coarsest first) and dropped, least recently used first, when the budget is full. The pool grows as pages are needed, so a small scene does not use the whole budget. If the pages in use do not fit, detail stays coarser than it should be. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/streaming/enabled" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the geometry of virtual geometry meshes is streamed: it lives in a shared pool of pages in video memory (see [member rendering/virtual_geometry/streaming/budget_mb]), loaded on demand, and a mesh shows its coarser levels of detail in place of finer ones until their pages arrive, so streaming can lose detail for a moment but never leaves a hole. If [code]false[/code], the whole of each mesh is loaded to video memory the first time it is drawn. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/streaming/upload_mb_per_frame" type="float" setter="" getter="" default="4.0">
+			The most megabytes of pages the streaming loads in one frame (at least one page always goes), so that bringing detail in does not cost the main thread a hitch. It also draws on the engine's shared allowance, see [method RenderingServer.streaming_set_quality]. [code]0[/code] means no limit of its own. Read when the project starts.
+		</member>
 		<member name="rendering/virtual_geometry/use_hierarchy" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the GPU cull walks a bounding volume hierarchy over each mesh's clusters, so its cost follows what is drawn. If [code]false[/code], it tests every cluster of every instance (the fallback, kept for comparison; it is slower the more clusters a mesh has). Read when the project starts.
 		</member>

@@ -4652,6 +4652,7 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 		case VIEW_DISPLAY_DEBUG_AREA_LIGHT_ATLAS:
 		case VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_CLUSTERS:
 		case VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_LEVELS:
+		case VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_PAGES:
 		case VIEW_DISPLAY_DEBUG_SDFGI:
 		case VIEW_DISPLAY_DEBUG_SDFGI_PROBES:
 		case VIEW_DISPLAY_DEBUG_GI_BUFFER:
@@ -4686,6 +4687,7 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 				VIEW_DISPLAY_DEBUG_AREA_LIGHT_ATLAS,
 				VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_CLUSTERS,
 				VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_LEVELS,
+				VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_PAGES,
 				VIEW_DISPLAY_DEBUG_SDFGI,
 				VIEW_DISPLAY_DEBUG_SDFGI_PROBES,
 				VIEW_DISPLAY_DEBUG_CLUSTER_OMNI_LIGHTS,
@@ -4720,6 +4722,7 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 				Viewport::DEBUG_DRAW_AREA_LIGHT_ATLAS,
 				Viewport::DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS,
 				Viewport::DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS,
+				Viewport::DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES,
 				Viewport::DEBUG_DRAW_SDFGI,
 				Viewport::DEBUG_DRAW_SDFGI_PROBES,
 				Viewport::DEBUG_DRAW_CLUSTER_OMNI_LIGHTS,
@@ -7041,6 +7044,8 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 			TTRC("Colors every cluster of a mesh with virtual geometry data.\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Virtual Geometry Levels"), VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_LEVELS, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Colors a mesh with virtual geometry data by level of detail, from blue (full detail) to red (coarsest).\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Virtual Geometry Pages"), VIEW_DISPLAY_DEBUG_VIRTUAL_GEOMETRY_PAGES, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Colors a mesh with virtual geometry data by the page of streamed geometry each cluster is in.\nRequires a mesh with virtual geometry (the Generate > Virtual Geometry import option) and the Vulkan driver."));
 	display_submenu->add_separator();
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("VoxelGI Lighting"), VIEW_DISPLAY_DEBUG_VOXEL_GI_LIGHTING, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Requires a visible VoxelGI node that has been baked to have a visible effect."));

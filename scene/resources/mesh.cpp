@@ -2130,6 +2130,12 @@ Dictionary ArrayMesh::surface_get_virtual_geometry_info(int p_surface) const {
 	d["payload_size_in_bytes"] = (int64_t)view.header.payload_words * 4;
 	d["version"] = (int64_t)view.header.version;
 	d["task_count"] = (int64_t)view.header.task_count;
+	d["page_count"] = (int64_t)view.header.page_count;
+	int64_t pinned = 0;
+	for (uint32_t i = 0; i < view.header.page_count; i++) {
+		pinned += view.pages[i].is_pinned() ? 1 : 0;
+	}
+	d["pinned_page_count"] = pinned;
 	d["size_in_bytes"] = (int64_t)data.size();
 	return d;
 }

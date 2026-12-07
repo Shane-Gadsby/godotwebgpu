@@ -62,7 +62,21 @@ public:
 		bool valid = false;
 		RID clusters;
 		RID tasks; // The groups of clusters the cull tests as a whole first.
-		RID payload; // The clusters' vertex tables and triangles.
+		RID page_table; // Per page, the slot of the pool it is in, or NO_SLOT.
+		RID feedback; // Per page, the frame the cull last asked for it (first half) and last drew from it (second half).
+		RID dedicated_pool; // Where the pages are when streaming is off (the page table is then the identity).
+		bool streamed = false; // Its pages live in the shared pool and come and go.
+		bool partial = false; // Some pages are not resident: coarser clusters may stand in for finer ones.
+		uint64_t id = 0;
+		Vector<uint8_t> blob; // Keeps the data `view` points into alive.
+		VirtualGeometry::View view;
+		LocalVector<uint32_t> table; // The page table as the CPU knows it.
+		LocalVector<uint32_t> dependents; // Per page, how many resident pages depend on it.
+		uint32_t resident_pages = 0;
+		LocalVector<uint32_t> feedback_cpu; // The latest report that came back.
+		uint64_t feedback_frame = 0;
+		uint64_t feedback_read_frame = 0;
+		uint32_t page_count = 0;
 		uint32_t task_count = 0;
 		uint32_t cluster_count = 0;
 		uint32_t leaf_cluster_count = 0;
@@ -190,7 +204,9 @@ private:
 		uint32_t work_offset; // Where this dispatch's list of passing tasks starts, and which dispatch-argument entry counts them.
 		uint32_t args_index;
 		uint32_t index_capacity; // The size of the transient index buffer, in indices.
-		uint32_t pad[3];
+		uint32_t frame; // A stamp for the feedback (never 0).
+		uint32_t partial; // 1 when some pages of the surface are not resident.
+		uint32_t page_count;
 	};
 	static_assert(sizeof(PushConstant) == 48, "Must match the shader.");
 
@@ -239,6 +255,44 @@ private:
 	uint32_t max_clusters_per_shadow_view = 2048;
 	uint32_t max_visible_indices = 48000000;
 	void _ensure_index_buffer(Buffers &r_buffers);
+
+	// Streaming. The pages of every surface that streams share one pool of fixed size slots, a storage buffer that grows
+	// (doubling) up to the budget. A page is loaded when the cull asks for it (the report comes back from the GPU a few
+	// frames late), after the pages it depends on, and an unused page nothing depends on is evicted to make room.
+	static constexpr uint32_t NO_SLOT = 0xffffffffu;
+	static constexpr uint32_t PAGE_BYTES = VirtualGeometry::PAGE_WORDS * 4;
+	struct Slot {
+		SurfaceGPU *surface = nullptr;
+		uint32_t page = 0;
+		uint64_t last_used = 0;
+		uint64_t protect_frame = 0; // Not to be evicted in this frame: loaded, or a page the loads of this frame need.
+	};
+	bool streaming = true;
+	uint32_t pool_slots_max = 8192;
+	uint64_t upload_bytes_per_frame = 4 * 1024 * 1024;
+	RID pool;
+	uint32_t pool_slots = 0;
+	LocalVector<Slot> slots;
+	LocalVector<uint32_t> free_slots;
+	LocalVector<uint32_t> victim_queue; // Slots to evict next, the least recently used last.
+	HashMap<uint64_t, SurfaceGPU *> surfaces_by_id;
+	uint64_t next_surface_id = 1;
+	uint64_t stream_frame = UINT64_MAX; // The frame the streaming was last updated for.
+	uint64_t stat_loads = 0;
+	uint64_t stat_evictions = 0;
+	uint64_t stat_loads_frame = 0;
+	bool warned_pool_full = false;
+	void _grow_pool(uint32_t p_slots);
+	uint32_t _acquire_slot(uint64_t p_frame, bool p_evict_unused_only);
+	bool _load_page(SurfaceGPU *p_surface, uint32_t p_page, uint64_t p_frame, bool p_force);
+	bool _load_closure(SurfaceGPU *p_surface, uint32_t p_page, uint64_t p_frame, bool p_force);
+	uint64_t stream_upload_used = 0; // Bytes uploaded in the frame being streamed.
+	void _evict_page(SurfaceGPU *p_surface, uint32_t p_page);
+	void _set_table_entry(SurfaceGPU *p_surface, uint32_t p_page, uint32_t p_slot);
+	void _stream_surface(SurfaceGPU *p_surface, uint64_t p_frame);
+	void _release_surface(SurfaceGPU *p_surface);
+	void _update_partial(SurfaceGPU *p_surface);
+	static void _feedback_done(const PackedByteArray &p_data, int64_t p_surface_id, int64_t p_frame);
 	bool print_statistics = false;
 	bool use_hierarchy = true;
 	uint64_t frame_counter = 0;
@@ -269,6 +323,16 @@ private:
 	static void _grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_element_size, bool p_indirect);
 
 public:
+	// What the streaming holds right now: pages resident and the slots in the pool, loads and evictions so far.
+	struct StreamingStats {
+		uint64_t resident_pages = 0;
+		uint64_t total_pages = 0;
+		uint64_t pool_slots = 0;
+		uint64_t pool_slots_used = 0;
+		uint64_t loads = 0;
+		uint64_t evictions = 0;
+	};
+	StreamingStats get_streaming_stats() const;
 	static VirtualGeometryRD *get_singleton() { return singleton; }
 	// True when this device can run it (the singleton exists only then).
 	static bool is_supported() { return singleton != nullptr; }

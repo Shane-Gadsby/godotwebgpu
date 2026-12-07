@@ -44,7 +44,8 @@ run -- mode=vg n=20 frames=130 shot="$WORK/vg.png" detail=300 >"$WORK/vg.log" 2>
 GODOT_VG_NO_HZB=1 run -- mode=vg n=20 frames=130 shot="$WORK/vg_nohzb.png" detail=300 >"$WORK/vg_nohzb.log" 2>&1 || true
 unset GODOT_VG_STATS
 
-cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=//p'; }
+cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=\([0-9.]*\).*/\1/p'; }
+cmp_block() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE .*blockmax=\([0-9.]*\).*/\1/p'; }
 rmse_hzb="$(cmp_rmse "$WORK/vg.png" "$WORK/vg_nohzb.png")"
 rmse_normal="$(cmp_rmse "$WORK/normal.png" "$WORK/vg.png")"
 echo "occlusion on against off: RMSE ${rmse_hzb}; virtual geometry against the normal path: RMSE ${rmse_normal}"
@@ -116,5 +117,59 @@ for arm in "view" "shadow shadows=1"; do
     awk "BEGIN{exit !(${t_tris:-0} > 0 && ${t_tris:-0} == ${f_tris:--1})}" && r=ok || r=bad; check "$name: the GPU draws the same triangles" $r
     awk "BEGIN{exit !(${t_work:-0} > 0 && ${t_work:-0} * 2 < ${f_work:-0})}" && r=ok || r=bad; check "$name: the hierarchy tests under half as much" $r
 done
+unset GODOT_VG_STATS
+
+# Compact payload: the data a mesh carries is under 60% of what 32-bit indices for every level would take, and the picture is
+# the normal path's (the "stays close" checks above only pass if every cluster's indices come back right).
+echo "== the compact payload"
+info="$(run -s res://import_test.gd 2>&1 | sed -n 's/^importer mesh has VG: true //p' | head -1)"
+echo "$info" | cut -c1-260
+stored="$(sed -n 's/.*"stored_triangle_count": \([0-9]*\).*/\1/p' <<<"$info")"
+payload="$(sed -n 's/.*"payload_size_in_bytes": \([0-9]*\).*/\1/p' <<<"$info")"
+echo "stored triangles ${stored:-?}, payload ${payload:-?} bytes (32-bit indices would take $(( ${stored:-0} * 12 )))"
+awk "BEGIN{exit !(${stored:-0} > 0 && ${payload:-1} * 100 < ${stored:-0} * 12 * 60)}" && r=ok || r=bad; check "the payload is under 60% of 32-bit indices" $r
+
+# Streaming: the pages of every mesh share one small pool, a fast flight over a field of 3.2 M triangle rocks pages them in
+# and out, and the flight must look like the same flight with every page resident (a hole shows as one block that is
+# wrong), the pool must stay inside its budget, only a part of the data may be resident, the main thread must not
+# hitch, and the first frames (only the coarsest pages) must draw a whole mesh.
+echo "== streaming: a fast flight"
+run -- mode=vg mesh=big n=2 frames=20 rebuild=1 detail=900 >"$WORK/big.log" 2>&1 || true
+mkdir -p "$WORK/f_ref" "$WORK/f_str"
+flight="mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 seqn=130 every=6"
+GODOT_HITCH_LOG=0 GODOT_VG_STREAMING=0 run -- $flight seq="$WORK/f_ref" >"$WORK/flight_ref.log" 2>&1 || true
+GODOT_HITCH_LOG=0 GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=4 GODOT_VG_STREAM_UPLOAD_MB=0.04 run -- $flight seq="$WORK/f_str" >"$WORK/flight_str.log" 2>&1 || true
+seq_out="$(run -s res://compare_seq.gd -- "$WORK/f_ref" "$WORK/f_str" 2>&1 | grep '^VGSEQ frames' || true)"
+echo "$seq_out"
+rmse_max="$(sed -n 's/.*rmse_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+block_max="$(sed -n 's/.*block_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+awk "BEGIN{exit !(${rmse_max:-1} < 0.03 && ${block_max:-1} < 0.12)}" && r=ok || r=bad; check "the flight has no holes against every page resident (worst block ${block_max:-?})" $r
+stream_line="$(grep '^VG streaming:' "$WORK/flight_str.log" | tail -1)"
+echo "$stream_line"
+resident="$(sed -n 's/^VG streaming: \([0-9]*\) of \([0-9]*\) pages.*/\1/p' <<<"$stream_line")"
+total="$(sed -n 's/^VG streaming: \([0-9]*\) of \([0-9]*\) pages.*/\2/p' <<<"$stream_line")"
+slots_used="$(sed -n 's/.*resident, \([0-9]*\) of \([0-9]*\) pool slots.*/\1/p' <<<"$stream_line")"
+slots="$(sed -n 's/.*resident, \([0-9]*\) of \([0-9]*\) pool slots.*/\2/p' <<<"$stream_line")"
+evictions="$(sed -n 's/.* \([0-9]*\) evictions$/\1/p' <<<"$stream_line")"
+awk "BEGIN{exit !(${slots:-0} > 0 && ${slots_used:-1} <= ${slots:-0} && ${slots:-0} * 32 <= 4 * 1024)}" && r=ok || r=bad; check "the pool stays inside the 4 MB budget" $r
+awk "BEGIN{exit !(${total:-0} > 0 && ${resident:-0} * 5 < ${total:-0})}" && r=ok || r=bad; check "under a fifth of the pages are resident (${resident:-?} of ${total:-?})" $r
+awk "BEGIN{exit !(${evictions:-0} > 0)}" && r=ok || r=bad; check "the budget made it page out (${evictions:-?} evictions)" $r
+hitch_stats() { # log: p99 and max of the main thread's CPU ms outside the present call, over the flight's frames
+    sed -n 's/.* cpu \([0-9.]*\) |.*vk_present=\([0-9.]*\)(.*/\1 \2/p' "$1" | tail -n +65 | awk '{print $1-$2}' | sort -n | awk '{a[NR]=$1} END{printf "%.2f %.2f", a[int(NR*0.99)], a[NR]}'
+}
+read -r ref_p99 ref_max <<<"$(hitch_stats "$WORK/flight_ref.log")"
+read -r str_p99 str_max <<<"$(hitch_stats "$WORK/flight_str.log")"
+echo "main thread CPU outside the present call (p99, max ms): every page resident ${ref_p99:-?} ${ref_max:-?}, streaming ${str_p99:-?} ${str_max:-?}"
+awk "BEGIN{exit !(${str_p99:-99} < ${ref_p99:-0} + 1.0 && ${str_max:-99} < ${ref_max:-0} + 5.0)}" && r=ok || r=bad; check "streaming adds no main thread hitch (p99 within 1 ms, worst frame within 5 ms)" $r
+# With the loads throttled to one page a frame and the camera close to the first rocks, most of what the view needs has not
+# arrived by frame 70, so the coarser clusters stand in (the picture must differ a little: the check would otherwise not
+# have exercised them) and the meshes must still be whole.
+GODOT_VG_STREAM_UPLOAD_MB=0.0001 GODOT_VG_STREAM_BUDGET_MB=4 run -- mode=vg mesh=big n=12 spacing=3 closeup=1 frames=20 shot="$WORK/coarse.png" >"$WORK/coarse.log" 2>&1 || true
+GODOT_VG_STREAMING=0 run -- mode=vg mesh=big n=12 spacing=3 closeup=1 frames=20 shot="$WORK/full.png" >"$WORK/full.log" 2>&1 || true
+rmse="$(cmp_rmse "$WORK/coarse.png" "$WORK/full.png")"
+blk="$(cmp_block "$WORK/coarse.png" "$WORK/full.png")"
+echo "one page a frame against every page: RMSE ${rmse:-?}, worst block ${blk:-?}"
+awk "BEGIN{exit !(${rmse:-1} < 0.06 && ${blk:-1} < 0.12)}" && r=ok || r=bad; check "with most pages missing the meshes are whole (no holes)" $r
+awk "BEGIN{exit !(${rmse:-0} > 0.0005)}" && r=ok || r=bad; check "the throttled run really did draw stand-ins (it differs from the full one)" $r
 unset GODOT_VG_STATS
 exit $fail

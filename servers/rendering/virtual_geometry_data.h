@@ -59,19 +59,29 @@
 // each, padded to a whole word. That is about a third of 32-bit global indices; the cull writes the 32-bit indices of the
 // clusters it draws into a transient index buffer each frame.
 //
-// Serialized as one byte array: Header, then `cluster_count` Clusters, `task_count` Tasks and `payload_words` uint32
-// words of payload.
+// The payload is cut into pages of at most PAGE_WORDS words so it can be streamed: a page holds whole "sibling sets", the
+// clusters one group consumed (the ones that share a parent sphere and error), because the group's decision to refine
+// needs all its children or none. A cluster says which page its payload is in and where in the page, and which page holds
+// the children of the group that made it (so a cut can use the coarser cluster while that page is missing). Pages are
+// ordered coarsest first, and a page lists the pages it depends on, those that hold the clusters its sets' groups made
+// (always earlier in the order): a page may be resident only when everything it depends on is, so a missing page always has
+// a resident stand-in. The coarsest pages are marked pinned.
 //
-// Versions: 1 had 32-bit indices for every cluster and no tasks, 2 added the tasks, 3 is the compact payload. Only
-// version 1 ever left the development branch; upgrade() reads that.
+// Serialized as one byte array: Header, then `cluster_count` Clusters, `task_count` Tasks, `page_count` PageInfos,
+// `dep_count` uint32 page indices and `payload_words` uint32 words of payload (the pages one after the other).
+//
+// Versions: 1 had 32-bit indices for every cluster and no tasks, 2 added the tasks, 3 the compact payload, 4 the pages.
+// Only version 1 ever left the development branch; upgrade() reads that.
 namespace VirtualGeometry {
 
 constexpr uint32_t MAGIC = 0x4f454756; // "VGEO"
-constexpr uint32_t VERSION = 3;
+constexpr uint32_t VERSION = 4;
 constexpr uint32_t CLUSTER_MAX_TRIANGLES = 128;
 constexpr uint32_t CLUSTER_MAX_VERTICES = 64;
 constexpr uint32_t TASK_MAX_CLUSTERS = 64; // The width of a workgroup of the cull.
 constexpr uint32_t NO_PAGE = 0xffffffffu;
+constexpr uint32_t PAGE_WORDS = 8192; // 32 KB: the size of a slot of the GPU's page pool.
+constexpr uint32_t PAGE_FLAG_PINNED = 1;
 
 struct Header {
 	uint32_t magic = MAGIC;
@@ -83,7 +93,9 @@ struct Header {
 	uint32_t source_triangle_count = 0;
 	uint32_t source_vertex_count = 0; // The vertex count the indices were built for; a mismatch means the surface changed.
 	uint32_t task_count = 0;
-	uint32_t reserved[3] = {};
+	uint32_t page_count = 0;
+	uint32_t dep_count = 0;
+	uint32_t reserved = 0;
 };
 static_assert(sizeof(Header) == 48, "Header layout.");
 
@@ -97,9 +109,9 @@ struct Cluster {
 	float parent_radius;
 	float self_error; // Object space distance; 0 at level 0.
 	float parent_error; // FLT_MAX for a cluster nothing replaces.
-	uint32_t data_offset; // Where its vertex table starts, in words of the payload.
+	uint32_t data_offset; // Where its vertex table starts, in words from the start of its page.
 	uint32_t info; // Triangle count in the low 8 bits, vertex count in the next 8, level in the high 16.
-	uint32_t page; // The page its payload is in (always 0 until the payload is paged).
+	uint32_t page; // The page its payload is in.
 	uint32_t child_page; // The page of the clusters the group that made this one consumed (NO_PAGE at level 0).
 	uint32_t reserved[2];
 
@@ -121,10 +133,27 @@ struct Task {
 };
 static_assert(sizeof(Task) == 32, "Task must match the shader's struct.");
 
+// 32 bytes. A page is `size_words` words of the payload from `offset_words`.
+struct PageInfo {
+	uint32_t offset_words;
+	uint32_t size_words;
+	uint32_t dep_first; // Its dependencies are deps[dep_first, dep_first + dep_count).
+	uint32_t dep_count;
+	uint32_t min_level; // The lowest and highest level of the clusters in it.
+	uint32_t max_level;
+	uint32_t flags;
+	uint32_t cluster_count;
+
+	_FORCE_INLINE_ bool is_pinned() const { return flags & PAGE_FLAG_PINNED; }
+};
+static_assert(sizeof(PageInfo) == 32, "PageInfo layout.");
+
 struct View {
 	Header header;
 	const Cluster *clusters = nullptr;
 	const Task *tasks = nullptr;
+	const PageInfo *pages = nullptr;
+	const uint32_t *deps = nullptr;
 	const uint32_t *payload = nullptr;
 
 	_FORCE_INLINE_ bool is_valid() const { return clusters != nullptr && header.cluster_count > 0; }
@@ -141,7 +170,7 @@ inline bool parse(const Vector<uint8_t> &p_data, View &r_view) {
 	if (h.magic != MAGIC || h.version != VERSION) {
 		return false;
 	}
-	const uint64_t expected = sizeof(Header) + (uint64_t)h.cluster_count * sizeof(Cluster) + (uint64_t)h.task_count * sizeof(Task) + (uint64_t)h.payload_words * sizeof(uint32_t);
+	const uint64_t expected = sizeof(Header) + (uint64_t)h.cluster_count * sizeof(Cluster) + (uint64_t)h.task_count * sizeof(Task) + (uint64_t)h.page_count * sizeof(PageInfo) + (uint64_t)h.dep_count * sizeof(uint32_t) + (uint64_t)h.payload_words * sizeof(uint32_t);
 	if (expected != (uint64_t)p_data.size()) {
 		return false;
 	}
@@ -151,6 +180,10 @@ inline bool parse(const Vector<uint8_t> &p_data, View &r_view) {
 	at += (size_t)h.cluster_count * sizeof(Cluster);
 	r_view.tasks = reinterpret_cast<const Task *>(at);
 	at += (size_t)h.task_count * sizeof(Task);
+	r_view.pages = reinterpret_cast<const PageInfo *>(at);
+	at += (size_t)h.page_count * sizeof(PageInfo);
+	r_view.deps = reinterpret_cast<const uint32_t *>(at);
+	at += (size_t)h.dep_count * sizeof(uint32_t);
 	r_view.payload = reinterpret_cast<const uint32_t *>(at);
 	return true;
 }

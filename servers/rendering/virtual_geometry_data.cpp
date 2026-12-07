@@ -31,6 +31,7 @@
 #include "virtual_geometry_data.h"
 
 #include "core/templates/hash_map.h"
+#include "core/templates/hashfuncs.h"
 #include "core/templates/sort_array.h"
 
 #include <float.h>
@@ -45,6 +46,59 @@ struct CentroidLess {
 	int axis = 0;
 	_FORCE_INLINE_ bool operator()(uint32_t a, uint32_t b) const {
 		return (*clusters)[a].cluster.bounds_center[axis] < (*clusters)[b].cluster.bounds_center[axis];
+	}
+};
+
+// The bits of a group's sphere and error: what the clusters it consumed share (as their parent) and the clusters it made
+// share (as their own LOD). Equal keys are the same group.
+struct SetKey {
+	uint32_t v[5];
+	bool operator==(const SetKey &p_other) const { return memcmp(v, p_other.v, sizeof(v)) == 0; }
+};
+
+struct SetKeyHasher {
+	static _FORCE_INLINE_ uint32_t hash(const SetKey &p_key) { return hash_murmur3_buffer(p_key.v, sizeof(p_key.v)); }
+};
+
+SetKey make_key(const float *p_center, float p_radius, float p_error) {
+	SetKey k;
+	memcpy(k.v, p_center, sizeof(float) * 3);
+	memcpy(&k.v[3], &p_radius, sizeof(float));
+	memcpy(&k.v[4], &p_error, sizeof(float));
+	return k;
+}
+
+uint32_t morton_part(uint32_t p_x) {
+	p_x &= 0x3ff;
+	p_x = (p_x | (p_x << 16)) & 0x030000ff;
+	p_x = (p_x | (p_x << 8)) & 0x0300f00f;
+	p_x = (p_x | (p_x << 4)) & 0x030c30c3;
+	p_x = (p_x | (p_x << 2)) & 0x09249249;
+	return p_x;
+}
+
+struct SetInfo {
+	SetKey key;
+	bool root = false; // Nothing consumes these clusters.
+	uint32_t level = 0;
+	uint32_t words = 0;
+	uint32_t morton = 0;
+	LocalVector<uint32_t> members; // Clusters, in the order they are stored.
+	uint32_t page = 0;
+};
+
+struct SetOrder {
+	const LocalVector<SetInfo> *sets = nullptr;
+	bool operator()(uint32_t a, uint32_t b) const {
+		const SetInfo &x = (*sets)[a];
+		const SetInfo &y = (*sets)[b];
+		if (x.level != y.level) {
+			return x.level > y.level; // Coarsest first.
+		}
+		if (x.morton != y.morton) {
+			return x.morton < y.morton;
+		}
+		return a < b;
 	}
 };
 
@@ -183,8 +237,9 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 
 	// The compact payload: per cluster a table of its vertices, then its triangles as positions in the table.
 	LocalVector<Cluster> ordered;
-	LocalVector<uint32_t> payload;
+	LocalVector<LocalVector<uint32_t>> chunks; // Each cluster's words.
 	ordered.resize(count);
+	chunks.resize(count);
 	HashMap<uint32_t, uint32_t> local;
 	LocalVector<uint32_t> table;
 	LocalVector<uint8_t> triangles;
@@ -208,21 +263,187 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 		}
 		ERR_FAIL_COND_V_MSG(pc.indices.size() / 3 > 255, Vector<uint8_t>(), "A virtual geometry cluster has more than 255 triangles.");
 		Cluster c = pc.cluster;
-		c.data_offset = payload.size();
 		c.info = Cluster::make_info(pc.indices.size() / 3, table.size(), pc.cluster.get_level());
+		c.data_offset = 0;
 		c.page = 0;
 		c.child_page = NO_PAGE;
 		c.reserved[0] = c.reserved[1] = 0;
+		LocalVector<uint32_t> &chunk = chunks[i];
 		for (uint32_t v : table) {
-			payload.push_back(v);
+			chunk.push_back(v);
 		}
 		while (triangles.size() % 4) {
 			triangles.push_back(0);
 		}
 		for (uint32_t k = 0; k < triangles.size(); k += 4) {
-			payload.push_back((uint32_t)triangles[k] | ((uint32_t)triangles[k + 1] << 8) | ((uint32_t)triangles[k + 2] << 16) | ((uint32_t)triangles[k + 3] << 24));
+			chunk.push_back((uint32_t)triangles[k] | ((uint32_t)triangles[k + 1] << 8) | ((uint32_t)triangles[k + 2] << 16) | ((uint32_t)triangles[k + 3] << 24));
 		}
 		ordered[i] = c;
+	}
+
+	// The sibling sets: the clusters one group consumed. A cluster nothing consumes is a set of its own.
+	LocalVector<SetInfo> sets;
+	HashMap<SetKey, uint32_t, SetKeyHasher> set_of_key;
+	float lo[3] = { FLT_MAX, FLT_MAX, FLT_MAX };
+	float hi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+	for (uint32_t i = 0; i < count; i++) {
+		for (int k = 0; k < 3; k++) {
+			lo[k] = MIN(lo[k], ordered[i].bounds_center[k]);
+			hi[k] = MAX(hi[k], ordered[i].bounds_center[k]);
+		}
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		const Cluster &c = ordered[i];
+		SetKey key;
+		const bool root = c.parent_error >= FLT_MAX;
+		if (root) {
+			key.v[0] = i;
+			key.v[1] = key.v[2] = key.v[3] = 0;
+			key.v[4] = 0xffffffffu; // Not the bits of any error.
+		} else {
+			key = make_key(c.parent_center, c.parent_radius, c.parent_error);
+		}
+		const HashMap<SetKey, uint32_t, SetKeyHasher>::Iterator found = set_of_key.find(key);
+		uint32_t set_index;
+		if (found) {
+			set_index = found->value;
+		} else {
+			set_index = sets.size();
+			set_of_key.insert(key, set_index);
+			SetInfo info;
+			info.key = key;
+			info.root = root;
+			info.level = c.get_level();
+			uint32_t code[3];
+			for (int k = 0; k < 3; k++) {
+				const float center = root ? c.bounds_center[k] : c.parent_center[k];
+				const float span = MAX(hi[k] - lo[k], 1e-20f);
+				code[k] = (uint32_t)CLAMP((center - lo[k]) / span * 1023.0f, 0.0f, 1023.0f);
+			}
+			info.morton = morton_part(code[0]) | (morton_part(code[1]) << 1) | (morton_part(code[2]) << 2);
+			sets.push_back(info);
+		}
+		sets[set_index].members.push_back(i);
+		sets[set_index].words += chunks[i].size();
+	}
+
+	// Pages: the sets, coarsest first and neighbours together, filled up to the page size.
+	LocalVector<uint32_t> set_order;
+	set_order.resize(sets.size());
+	for (uint32_t i = 0; i < sets.size(); i++) {
+		set_order[i] = i;
+	}
+	{
+		SortArray<uint32_t, SetOrder> sorter;
+		sorter.compare.sets = &sets;
+		sorter.sort(set_order.ptr(), set_order.size());
+	}
+	LocalVector<PageInfo> pages;
+	LocalVector<uint32_t> payload;
+	LocalVector<uint32_t> page_first_set; // Per page: its first position in set_order.
+	LocalVector<uint32_t> page_words;
+	{
+		uint32_t used = 0;
+		for (uint32_t pos = 0; pos < set_order.size(); pos++) {
+			SetInfo &set = sets[set_order[pos]];
+			ERR_FAIL_COND_V_MSG(set.words > PAGE_WORDS, Vector<uint8_t>(), "A group of virtual geometry clusters does not fit in a page.");
+			if (pages.is_empty() || used + set.words > PAGE_WORDS) {
+				PageInfo page = {};
+				page.offset_words = payload.size();
+				page.min_level = UINT32_MAX;
+				pages.push_back(page);
+				page_first_set.push_back(pos);
+				page_words.push_back(0);
+				used = 0;
+			}
+			const uint32_t page_index = pages.size() - 1;
+			set.page = page_index;
+			PageInfo &page = pages[page_index];
+			for (uint32_t member : set.members) {
+				ordered[member].page = page_index;
+				ordered[member].data_offset = used;
+				for (uint32_t word : chunks[member]) {
+					payload.push_back(word);
+				}
+				used += chunks[member].size();
+				page.cluster_count++;
+				page.min_level = MIN(page.min_level, set.level);
+				page.max_level = MAX(page.max_level, set.level);
+			}
+			page.size_words = used;
+			page_words[page_index] = used;
+		}
+	}
+
+	// The page of the children of the group that made each cluster, and what each page depends on.
+	HashMap<SetKey, LocalVector<uint32_t>, SetKeyHasher> made_by; // Group key to the clusters it made.
+	for (uint32_t i = 0; i < count; i++) {
+		if (ordered[i].get_level() > 0) {
+			made_by[make_key(ordered[i].lod_center, ordered[i].lod_radius, ordered[i].self_error)].push_back(i);
+		}
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		Cluster &c = ordered[i];
+		if (c.get_level() == 0) {
+			continue;
+		}
+		const HashMap<SetKey, uint32_t, SetKeyHasher>::Iterator found = set_of_key.find(make_key(c.lod_center, c.lod_radius, c.self_error));
+		if (found) {
+			c.child_page = sets[found->value].page;
+		}
+	}
+	LocalVector<uint32_t> deps;
+	for (uint32_t pi = 0; pi < pages.size(); pi++) {
+		LocalVector<uint32_t> mine;
+		const uint32_t first = page_first_set[pi];
+		const uint32_t last = pi + 1 < pages.size() ? page_first_set[pi + 1] : set_order.size();
+		for (uint32_t pos = first; pos < last; pos++) {
+			const SetInfo &set = sets[set_order[pos]];
+			if (set.root) {
+				continue;
+			}
+			const HashMap<SetKey, LocalVector<uint32_t>, SetKeyHasher>::Iterator made = made_by.find(set.key);
+			if (!made) {
+				continue;
+			}
+			for (uint32_t output : made->value) {
+				const uint32_t dep = ordered[output].page;
+				if (dep != pi && !mine.has(dep)) {
+					mine.push_back(dep);
+				}
+			}
+		}
+		mine.sort();
+		pages[pi].dep_first = deps.size();
+		pages[pi].dep_count = mine.size();
+		for (uint32_t d : mine) {
+			ERR_FAIL_COND_V_MSG(d > pi, Vector<uint8_t>(), "A virtual geometry page depends on a later page.");
+			deps.push_back(d);
+		}
+	}
+
+	// The coarsest pages are always resident: those with a cluster nothing replaces, and the pages before them up to a
+	// sixteenth of the payload.
+	{
+		uint32_t root_words = 0;
+		for (uint32_t pi = 0; pi < pages.size(); pi++) {
+			const uint32_t first = page_first_set[pi];
+			const uint32_t last = pi + 1 < pages.size() ? page_first_set[pi + 1] : set_order.size();
+			bool has_root = false;
+			for (uint32_t pos = first; pos < last; pos++) {
+				has_root = has_root || sets[set_order[pos]].root;
+			}
+			if (has_root) {
+				pages[pi].flags |= PAGE_FLAG_PINNED;
+				root_words += pages[pi].size_words;
+			}
+		}
+		const uint32_t keep = MAX(root_words, (uint32_t)payload.size() / 16);
+		uint32_t pinned = 0;
+		for (uint32_t pi = 0; pi < pages.size() && pinned + pages[pi].size_words <= keep; pi++) {
+			pages[pi].flags |= PAGE_FLAG_PINNED;
+			pinned += pages[pi].size_words;
+		}
 	}
 
 	Header header;
@@ -233,9 +454,11 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 	header.source_triangle_count = p_info.source_triangle_count;
 	header.source_vertex_count = p_info.source_vertex_count;
 	header.task_count = tb.tasks.size();
+	header.page_count = pages.size();
+	header.dep_count = deps.size();
 
 	Vector<uint8_t> out;
-	out.resize(sizeof(Header) + (size_t)count * sizeof(Cluster) + (size_t)tb.tasks.size() * sizeof(Task) + (size_t)payload.size() * sizeof(uint32_t));
+	out.resize(sizeof(Header) + (size_t)count * sizeof(Cluster) + (size_t)tb.tasks.size() * sizeof(Task) + (size_t)pages.size() * sizeof(PageInfo) + (size_t)deps.size() * sizeof(uint32_t) + (size_t)payload.size() * sizeof(uint32_t));
 	uint8_t *w = out.ptrw();
 	memcpy(w, &header, sizeof(Header));
 	w += sizeof(Header);
@@ -243,6 +466,12 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 	w += (size_t)count * sizeof(Cluster);
 	memcpy(w, tb.tasks.ptr(), (size_t)tb.tasks.size() * sizeof(Task));
 	w += (size_t)tb.tasks.size() * sizeof(Task);
+	memcpy(w, pages.ptr(), (size_t)pages.size() * sizeof(PageInfo));
+	w += (size_t)pages.size() * sizeof(PageInfo);
+	if (deps.size()) {
+		memcpy(w, deps.ptr(), (size_t)deps.size() * sizeof(uint32_t));
+		w += (size_t)deps.size() * sizeof(uint32_t);
+	}
 	memcpy(w, payload.ptr(), (size_t)payload.size() * sizeof(uint32_t));
 	return out;
 }
@@ -251,7 +480,7 @@ void unpack_indices(const View &p_view, uint32_t p_cluster, LocalVector<uint32_t
 	r_indices.clear();
 	ERR_FAIL_UNSIGNED_INDEX(p_cluster, p_view.header.cluster_count);
 	const Cluster &c = p_view.clusters[p_cluster];
-	const uint32_t *table = p_view.payload + c.data_offset;
+	const uint32_t *table = p_view.payload + p_view.pages[c.page].offset_words + c.data_offset;
 	const uint8_t *triangles = reinterpret_cast<const uint8_t *>(table + c.get_vertex_count());
 	for (uint32_t i = 0; i < c.get_triangle_count() * 3; i++) {
 		r_indices.push_back(table[triangles[i]]);

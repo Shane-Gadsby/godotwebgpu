@@ -26,6 +26,10 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
+const uint PAGE_WORDS = 8192u; // The size of a page of the payload and of a slot of the pool, in words
+const uint NO_PAGE = 0xffffffffu;
+const uint NO_SLOT = 0xffffffffu;
+
 struct Cluster {
 	vec4 bounds; // xyz center, w radius
 	vec4 lod; // the group that made it
@@ -120,10 +124,20 @@ layout(set = 0, binding = 9, std430) restrict buffer Args {
 }
 args;
 
-layout(set = 0, binding = 10, std430) restrict readonly buffer Payload {
-	uint data[]; // The clusters' vertex tables and triangles
+layout(set = 0, binding = 10, std430) restrict readonly buffer Pool {
+	uint data[]; // The slots of the pool, each a page of the clusters' vertex tables and triangles
 }
-payload;
+pool;
+
+layout(set = 0, binding = 12, std430) restrict readonly buffer PageTable {
+	uint data[]; // Per page of this surface: the slot of the pool it is in, or NO_SLOT
+}
+page_table;
+
+layout(set = 0, binding = 13, std430) restrict buffer Feedback {
+	uint data[]; // Per page: the frame the cull last wanted a cluster of it that was not here, then (from page_count on) the frame it last drew from it
+}
+feedback;
 
 layout(set = 0, binding = 11, std430) restrict writeonly buffer IndexOut {
 	uint data[]; // The index buffer the draws read: the 32-bit indices of the clusters drawn this frame
@@ -140,9 +154,9 @@ layout(push_constant, std430) uniform Params {
 	uint work_offset; // Where this dispatch's list of tasks starts in `work`, and which `args` entry counts them
 	uint args_index;
 	uint index_capacity; // The size of `index_out`, in indices
-	uint pad0;
-	uint pad1;
-	uint pad2;
+	uint frame; // A frame stamp for the feedback (never 0)
+	uint partial; // 1 when some pages of this surface are not resident
+	uint page_count;
 }
 params;
 
@@ -203,9 +217,6 @@ bool cluster_drawn(Instance inst, Cluster c) {
 	vec3 lod_center = c.lod.xyz;
 	vec3 lod_world = vec3(dot(inst.xform_x.xyz, lod_center) + inst.xform_x.w, dot(inst.xform_y.xyz, lod_center) + inst.xform_y.w, dot(inst.xform_z.xyz, lod_center) + inst.xform_z.w);
 	float self_px = projected_error(c.lod, c.self_error, lod_world, scale);
-	if (self_px > view.params.y) {
-		return false;
-	}
 
 	vec3 parent_center = c.parent.xyz;
 	vec3 parent_world = vec3(dot(inst.xform_x.xyz, parent_center) + inst.xform_x.w, dot(inst.xform_y.xyz, parent_center) + inst.xform_y.w, dot(inst.xform_z.xyz, parent_center) + inst.xform_z.w);
@@ -214,10 +225,27 @@ bool cluster_drawn(Instance inst, Cluster c) {
 		return false;
 	}
 
+	// The one that replaces it is not fine enough, so this is the cluster for the view, if its page is here. When the page
+	// of the clusters that would replace a too coarse one is not here, the too coarse one stands in until it arrives.
+	bool resident = page_table.data[c.page] != NO_SLOT;
+	bool wanted_missing = false;
+	if (self_px <= view.params.y) {
+		wanted_missing = !resident;
+	} else if (!resident || c.child_page == NO_PAGE || page_table.data[c.child_page] != NO_SLOT) {
+		return false;
+	}
+
 	if (view.hzb.x > 0.5 && occluded(world_center, radius)) {
 		return false;
 	}
-	return true;
+	if (params.partial != 0u) {
+		if (wanted_missing) {
+			feedback.data[c.page] = params.frame;
+		} else {
+			feedback.data[params.page_count + c.page] = params.frame;
+		}
+	}
+	return !wanted_missing;
 }
 
 // Writes the 32-bit indices of a cluster into the index buffer from its compact payload: the lanes of a workgroup that
@@ -225,12 +253,12 @@ bool cluster_drawn(Instance inst, Cluster c) {
 void expand_cluster(Cluster c, uint first, uint lane, uint stride) {
 	uint triangles = c.info & 0xffu;
 	uint vertices = (c.info >> 8) & 0xffu;
-	uint table = c.data_offset;
+	uint table = page_table.data[c.page] * PAGE_WORDS + c.data_offset;
 	uint byte_base = (table + vertices) * 4u;
 	for (uint i = lane; i < triangles * 3u; i += stride) {
 		uint byte_at = byte_base + i;
-		uint local = (payload.data[byte_at >> 2u] >> ((byte_at & 3u) * 8u)) & 0xffu;
-		index_out.data[first + i] = payload.data[table + local];
+		uint local = (pool.data[byte_at >> 2u] >> ((byte_at & 3u) * 8u)) & 0xffu;
+		index_out.data[first + i] = pool.data[table + local];
 	}
 }
 
@@ -291,8 +319,9 @@ bool task_visible(Instance inst, Task t) {
 		self_px = t.min_self_error * scale * view.params.x / far_d;
 		parent_px = t.max_parent_error * scale * view.params.x / near_d;
 	}
-	// Every cluster is too coarse (its own error is over the threshold)...
-	if (self_px > view.params.y * 1.002) {
+	// Every cluster is too coarse (its own error is over the threshold)... (not while pages are missing: a coarse cluster
+	// stands in for finer ones that have not arrived)
+	if (params.partial == 0u && self_px > view.params.y * 1.002) {
 		return false;
 	}
 	// ...or every one is replaced by something coarser already.

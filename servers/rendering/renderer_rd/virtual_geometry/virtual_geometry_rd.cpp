@@ -32,11 +32,13 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
+#include "core/templates/sort_array.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_streaming_budget.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 #include <float.h>
@@ -83,6 +85,19 @@ VirtualGeometryRD::VirtualGeometryRD() {
 
 	max_clusters_per_instance = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_instance"));
 	max_clusters_per_shadow_view = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_shadow_view"));
+	streaming = GLOBAL_GET("rendering/virtual_geometry/streaming/enabled");
+	pool_slots_max = (uint32_t)CLAMP((int64_t)GLOBAL_GET("rendering/virtual_geometry/streaming/budget_mb") * 1024 * 1024 / (int64_t)PAGE_BYTES, 64, 1 << 20);
+	upload_bytes_per_frame = (uint64_t)(MAX(0.0, (double)GLOBAL_GET("rendering/virtual_geometry/streaming/upload_mb_per_frame")) * 1024.0 * 1024.0);
+	// Environment overrides, for the test tier and for trying budgets without editing the project.
+	if (OS::get_singleton()->has_environment("GODOT_VG_STREAMING")) {
+		streaming = OS::get_singleton()->get_environment("GODOT_VG_STREAMING") != "0";
+	}
+	if (OS::get_singleton()->has_environment("GODOT_VG_STREAM_BUDGET_MB")) {
+		pool_slots_max = (uint32_t)CLAMP(OS::get_singleton()->get_environment("GODOT_VG_STREAM_BUDGET_MB").to_int() * 1024 * 1024 / (int64_t)PAGE_BYTES, 8, 1 << 20);
+	}
+	if (OS::get_singleton()->has_environment("GODOT_VG_STREAM_UPLOAD_MB")) {
+		upload_bytes_per_frame = (uint64_t)(MAX(0.0, (double)OS::get_singleton()->get_environment("GODOT_VG_STREAM_UPLOAD_MB").to_float()) * 1024.0 * 1024.0);
+	}
 	max_visible_indices = (uint32_t)MIN((int64_t)MAX(1000, (int)GLOBAL_GET("rendering/virtual_geometry/max_visible_triangles")) * 3, (int64_t)UINT32_MAX / 2);
 	print_statistics = OS::get_singleton()->has_environment("GODOT_VG_STATS");
 	use_hierarchy = GLOBAL_GET("rendering/virtual_geometry/use_hierarchy") && !OS::get_singleton()->has_environment("GODOT_VG_FLAT");
@@ -106,6 +121,9 @@ VirtualGeometryRD::~VirtualGeometryRD() {
 			}
 		}
 	}
+	if (pool.is_valid()) {
+		RD::get_singleton()->free_rid(pool);
+	}
 	shader.version_free(shader_version);
 	debug_pipeline.clear();
 	hzb_shader.version_free(hzb_shader_version);
@@ -118,19 +136,32 @@ void VirtualGeometryRD::free_surface_data(void *p_data) {
 	if (!s) {
 		return;
 	}
+	if (singleton) {
+		singleton->_release_surface(s);
+	}
 	RD *rd = RD::get_singleton();
 	if (rd) {
-		if (s->payload.is_valid()) {
-			rd->free_rid(s->payload);
-		}
-		if (s->clusters.is_valid()) {
-			rd->free_rid(s->clusters);
-		}
-		if (s->tasks.is_valid()) {
-			rd->free_rid(s->tasks);
+		for (const RID &rid : { s->clusters, s->tasks, s->page_table, s->feedback, s->dedicated_pool }) {
+			if (rid.is_valid()) {
+				rd->free_rid(rid);
+			}
 		}
 	}
 	memdelete(s);
+}
+
+void VirtualGeometryRD::_release_surface(SurfaceGPU *p_surface) {
+	if (p_surface->id) {
+		surfaces_by_id.erase(p_surface->id);
+	}
+	if (p_surface->streamed) {
+		for (uint32_t i = 0; i < slots.size(); i++) {
+			if (slots[i].surface == p_surface) {
+				slots[i].surface = nullptr;
+				free_slots.push_back(i);
+			}
+		}
+	}
 }
 
 VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) {
@@ -149,8 +180,9 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	SurfaceGPU *gpu = memnew(SurfaceGPU);
 	gpu_slot = gpu;
 
-	VirtualGeometry::View view;
-	if (!VirtualGeometry::parse(blob, view) || !view.is_valid()) {
+	gpu->blob = blob;
+	VirtualGeometry::View &view = gpu->view;
+	if (!VirtualGeometry::parse(gpu->blob, view) || !view.is_valid() || view.header.page_count == 0) {
 		WARN_PRINT_ONCE("Virtual geometry data on a mesh surface is not valid; it is drawn as an ordinary mesh.");
 		return nullptr;
 	}
@@ -164,6 +196,7 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	gpu->leaf_cluster_count = view.header.leaf_cluster_count;
 	gpu->level_count = view.header.level_count;
 	gpu->source_triangle_count = view.header.source_triangle_count;
+	gpu->page_count = view.header.page_count;
 	{
 		bool ordered = true;
 		for (uint32_t i = 0; i < view.header.cluster_count; i++) {
@@ -200,7 +233,6 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 		}
 	}
 	gpu->clusters = rd->storage_buffer_create(view.header.cluster_count * sizeof(VirtualGeometry::Cluster), Span<uint8_t>((const uint8_t *)view.clusters, view.header.cluster_count * sizeof(VirtualGeometry::Cluster)));
-	gpu->payload = rd->storage_buffer_create(MAX(view.header.payload_words, 1u) * sizeof(uint32_t), view.header.payload_words ? Span<uint8_t>((const uint8_t *)view.payload, view.header.payload_words * sizeof(uint32_t)) : Span<uint8_t>());
 	gpu->task_count = view.header.task_count;
 	if (view.header.task_count) {
 		gpu->tasks = rd->storage_buffer_create(view.header.task_count * sizeof(VirtualGeometry::Task), Span<uint8_t>((const uint8_t *)view.tasks, view.header.task_count * sizeof(VirtualGeometry::Task)));
@@ -208,8 +240,320 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 		// A blob without tasks: the cull tests every cluster, as the fallback does.
 		gpu->tasks = rd->storage_buffer_create(sizeof(VirtualGeometry::Task));
 	}
+
+	// The pages. Streaming off: every page goes into a pool of this surface's own, now. Streaming on: the pinned pages go
+	// into the shared pool now (the mesh cannot draw without its coarsest levels) and the rest as the cull asks for them.
+	gpu->streamed = streaming;
+	gpu->table.resize(gpu->page_count);
+	gpu->dependents.resize(gpu->page_count);
+	for (uint32_t i = 0; i < gpu->page_count; i++) {
+		gpu->table[i] = NO_SLOT;
+		gpu->dependents[i] = 0;
+	}
+	gpu->feedback_cpu.resize(gpu->page_count * 2);
+	for (uint32_t i = 0; i < gpu->feedback_cpu.size(); i++) {
+		gpu->feedback_cpu[i] = 0;
+	}
+	gpu->feedback = rd->storage_buffer_create(gpu->page_count * 2 * sizeof(uint32_t), Span<uint8_t>((const uint8_t *)gpu->feedback_cpu.ptr(), gpu->feedback_cpu.size() * sizeof(uint32_t)));
+	gpu->id = next_surface_id++;
+	surfaces_by_id.insert(gpu->id, gpu);
+
+	if (!gpu->streamed) {
+		LocalVector<uint8_t> pool_data;
+		pool_data.resize_initialized((size_t)gpu->page_count * PAGE_BYTES);
+		for (uint32_t i = 0; i < gpu->page_count; i++) {
+			const VirtualGeometry::PageInfo &page = view.pages[i];
+			memcpy(pool_data.ptr() + (size_t)i * PAGE_BYTES, view.payload + page.offset_words, (size_t)page.size_words * 4);
+			gpu->table[i] = i;
+		}
+		gpu->dedicated_pool = rd->storage_buffer_create(pool_data.size(), Span<uint8_t>(pool_data.ptr(), pool_data.size()));
+		gpu->resident_pages = gpu->page_count;
+	}
+	gpu->page_table = rd->storage_buffer_create(gpu->page_count * sizeof(uint32_t), Span<uint8_t>((const uint8_t *)gpu->table.ptr(), gpu->table.size() * sizeof(uint32_t)));
+	if (gpu->streamed) {
+		const uint64_t frame = RSG::rasterizer->get_frame_number();
+		for (uint32_t i = 0; i < gpu->page_count; i++) {
+			if (view.pages[i].is_pinned() && !_load_closure(gpu, i, frame, true)) {
+				WARN_PRINT_ONCE("Virtual geometry: the streaming budget (rendering/virtual_geometry/streaming/budget_mb) cannot hold the coarsest pages of a mesh; it is drawn as an ordinary mesh.");
+				_release_surface(gpu);
+				return nullptr;
+			}
+		}
+	}
+	_update_partial(gpu);
 	gpu->valid = true;
 	return gpu;
+}
+
+void VirtualGeometryRD::_update_partial(SurfaceGPU *p_surface) {
+	p_surface->partial = p_surface->resident_pages < p_surface->page_count;
+}
+
+VirtualGeometryRD::StreamingStats VirtualGeometryRD::get_streaming_stats() const {
+	StreamingStats st;
+	for (const KeyValue<uint64_t, SurfaceGPU *> &kv : surfaces_by_id) {
+		st.total_pages += kv.value->page_count;
+		st.resident_pages += kv.value->resident_pages;
+	}
+	st.pool_slots = pool_slots;
+	st.pool_slots_used = pool_slots - free_slots.size();
+	st.loads = stat_loads;
+	st.evictions = stat_evictions;
+	return st;
+}
+
+void VirtualGeometryRD::_grow_pool(uint32_t p_slots) {
+	RD *rd = RD::get_singleton();
+	p_slots = MIN(p_slots, pool_slots_max);
+	if (p_slots <= pool_slots) {
+		return;
+	}
+	RID bigger = rd->storage_buffer_create((uint64_t)p_slots * PAGE_BYTES);
+	if (pool.is_valid()) {
+		rd->buffer_copy(pool, bigger, 0, 0, (uint64_t)pool_slots * PAGE_BYTES);
+		rd->free_rid(pool);
+	}
+	pool = bigger;
+	slots.resize(p_slots);
+	// The new slots go on the end of the free list, so the lowest numbers are used first.
+	LocalVector<uint32_t> fresh;
+	for (uint32_t i = p_slots; i > pool_slots; i--) {
+		fresh.push_back(i - 1);
+	}
+	for (uint32_t i = 0; i < free_slots.size(); i++) {
+		fresh.push_back(free_slots[i]);
+	}
+	free_slots = fresh;
+	pool_slots = p_slots;
+}
+
+// A slot for a page: a free one, a bigger pool, or the least recently used page that nothing resident depends on.
+uint32_t VirtualGeometryRD::_acquire_slot(uint64_t p_frame, bool p_force) {
+	if (free_slots.is_empty() && pool_slots < pool_slots_max) {
+		_grow_pool(MAX(pool_slots * 2, 128u));
+	}
+	if (!free_slots.is_empty()) {
+		const uint32_t slot = free_slots[free_slots.size() - 1];
+		free_slots.resize(free_slots.size() - 1);
+		return slot;
+	}
+	// The least recently used pages that can go: found for a whole batch with one pass over the slots, then handed out one at
+	// a time (each checked again, since the loads in between change what depends on what), so the loads of a frame do not
+	// each scan the pool.
+	(void)p_force;
+	uint32_t victim = NO_SLOT;
+	for (int attempt = 0; attempt < 2 && victim == NO_SLOT; attempt++) {
+		while (!victim_queue.is_empty() && victim == NO_SLOT) {
+			const uint32_t candidate = victim_queue[victim_queue.size() - 1];
+			victim_queue.resize(victim_queue.size() - 1);
+			const Slot &slot = slots[candidate];
+			if (slot.surface && slot.protect_frame != p_frame && !slot.surface->view.pages[slot.page].is_pinned() && slot.surface->dependents[slot.page] == 0) {
+				victim = candidate;
+			}
+		}
+		if (victim == NO_SLOT && attempt == 0) {
+			struct Candidate {
+				uint64_t last_used;
+				uint32_t slot;
+				bool operator<(const Candidate &p_other) const { return last_used != p_other.last_used ? last_used < p_other.last_used : slot < p_other.slot; }
+			};
+			LocalVector<Candidate> candidates;
+			for (uint32_t i = 0; i < slots.size(); i++) {
+				const Slot &slot = slots[i];
+				if (!slot.surface || slot.protect_frame == p_frame || slot.surface->view.pages[slot.page].is_pinned() || slot.surface->dependents[slot.page] > 0) {
+					continue;
+				}
+				candidates.push_back({ slot.last_used, i });
+			}
+			const uint32_t keep = MIN(candidates.size(), 256u);
+			if (keep == 0) {
+				break;
+			}
+			SortArray<Candidate> sorter;
+			sorter.partial_sort(0, candidates.size(), keep, candidates.ptr());
+			// The queue is popped from the end: the oldest last.
+			for (uint32_t i = keep; i > 0; i--) {
+				victim_queue.push_back(candidates[i - 1].slot);
+			}
+		}
+	}
+	if (victim == NO_SLOT) {
+		return NO_SLOT;
+	}
+	_evict_page(slots[victim].surface, slots[victim].page);
+	const uint32_t slot = free_slots[free_slots.size() - 1];
+	free_slots.resize(free_slots.size() - 1);
+	return slot;
+}
+
+void VirtualGeometryRD::_set_table_entry(SurfaceGPU *p_surface, uint32_t p_page, uint32_t p_slot) {
+	p_surface->table[p_page] = p_slot;
+	RD::get_singleton()->buffer_update(p_surface->page_table, p_page * sizeof(uint32_t), sizeof(uint32_t), &p_slot);
+}
+
+void VirtualGeometryRD::_evict_page(SurfaceGPU *p_surface, uint32_t p_page) {
+	const uint32_t slot = p_surface->table[p_page];
+	if (slot == NO_SLOT) {
+		return;
+	}
+	const VirtualGeometry::PageInfo &info = p_surface->view.pages[p_page];
+	for (uint32_t d = 0; d < info.dep_count; d++) {
+		p_surface->dependents[p_surface->view.deps[info.dep_first + d]]--;
+	}
+	_set_table_entry(p_surface, p_page, NO_SLOT);
+	p_surface->resident_pages--;
+	slots[slot].surface = nullptr;
+	free_slots.push_back(slot);
+	stat_evictions++;
+	_update_partial(p_surface);
+}
+
+// Loads a page whose dependencies are resident. False when there is no room or (unless forced) no upload allowance left.
+bool VirtualGeometryRD::_load_page(SurfaceGPU *p_surface, uint32_t p_page, uint64_t p_frame, bool p_force) {
+	if (p_surface->table[p_page] != NO_SLOT) {
+		return true;
+	}
+	const VirtualGeometry::PageInfo &info = p_surface->view.pages[p_page];
+	for (uint32_t d = 0; d < info.dep_count; d++) {
+		const uint32_t dep = p_surface->view.deps[info.dep_first + d];
+		if (p_surface->table[dep] == NO_SLOT) {
+			return false;
+		}
+		slots[p_surface->table[dep]].protect_frame = p_frame; // Evicting it now would orphan this page.
+	}
+	const uint64_t bytes = (uint64_t)info.size_words * 4;
+	if (!p_force) {
+		// The streaming's own allowance for the frame (at least one page always goes), then the engine's shared one.
+		if (upload_bytes_per_frame > 0 && stream_upload_used > 0 && stream_upload_used + bytes > upload_bytes_per_frame) {
+			return false;
+		}
+		RenderingStreamingBudget *budget = RenderingStreamingBudget::get_singleton();
+		if (budget && !budget->try_consume_upload(bytes)) {
+			return false;
+		}
+	}
+	const uint32_t slot = _acquire_slot(p_frame, p_force);
+	if (slot == NO_SLOT) {
+		if (!warned_pool_full) {
+			warned_pool_full = true;
+			WARN_PRINT("Virtual geometry: the streaming budget (rendering/virtual_geometry/streaming/budget_mb) is full of pages that are in use; detail will stay coarse until pages free up. Raise the budget.");
+		}
+		return false;
+	}
+	RD::get_singleton()->buffer_update(pool, (uint64_t)slot * PAGE_BYTES, bytes, p_surface->view.payload + info.offset_words);
+	stream_upload_used += bytes;
+	slots[slot].surface = p_surface;
+	slots[slot].page = p_page;
+	slots[slot].last_used = p_frame + 1;
+	slots[slot].protect_frame = p_frame;
+	for (uint32_t d = 0; d < info.dep_count; d++) {
+		p_surface->dependents[p_surface->view.deps[info.dep_first + d]]++;
+	}
+	_set_table_entry(p_surface, p_page, slot);
+	p_surface->resident_pages++;
+	stat_loads++;
+	_update_partial(p_surface);
+	return true;
+}
+
+void VirtualGeometryRD::_feedback_done(const PackedByteArray &p_data, int64_t p_surface_id, int64_t p_frame) {
+	if (!singleton) {
+		return;
+	}
+	HashMap<uint64_t, SurfaceGPU *>::Iterator found = singleton->surfaces_by_id.find((uint64_t)p_surface_id);
+	if (!found) {
+		return;
+	}
+	SurfaceGPU *s = found->value;
+	if ((uint64_t)p_frame < s->feedback_frame || p_data.size() != (int64_t)(s->feedback_cpu.size() * sizeof(uint32_t))) {
+		return;
+	}
+	memcpy(s->feedback_cpu.ptr(), p_data.ptr(), p_data.size());
+	s->feedback_frame = (uint64_t)p_frame;
+}
+
+// Reads the report that came back for this surface: which pages the cull asked for and which it drew from.
+void VirtualGeometryRD::_stream_surface(SurfaceGPU *p_surface, uint64_t p_frame) {
+	if (!p_surface->streamed || p_surface->feedback_frame == p_surface->feedback_read_frame) {
+		return;
+	}
+	p_surface->feedback_read_frame = p_surface->feedback_frame;
+	const uint32_t pages = p_surface->page_count;
+	const uint32_t *requests = p_surface->feedback_cpu.ptr();
+	const uint32_t *uses = requests + pages;
+	const uint32_t window = 12;
+	const uint32_t now = (uint32_t)p_frame + 1;
+
+	// Which pages were drawn from lately, for the eviction order.
+	for (uint32_t i = 0; i < pages; i++) {
+		const uint32_t slot = p_surface->table[i];
+		if (slot != NO_SLOT && uses[i]) {
+			slots[slot].last_used = MAX(slots[slot].last_used, (uint64_t)uses[i]);
+		}
+	}
+
+	// The pages asked for and not here, with the ones they need first, coarsest first.
+	LocalVector<uint32_t> wanted;
+	for (uint32_t i = 0; i < pages; i++) {
+		if (requests[i] && now - requests[i] <= window && p_surface->table[i] == NO_SLOT) {
+			wanted.push_back(i);
+		}
+	}
+	if (wanted.is_empty()) {
+		return;
+	}
+	struct ByLevel {
+		const VirtualGeometry::PageInfo *pages = nullptr;
+		bool operator()(uint32_t a, uint32_t b) const {
+			return pages[a].max_level != pages[b].max_level ? pages[a].max_level > pages[b].max_level : a < b;
+		}
+	};
+	{
+		SortArray<uint32_t, ByLevel> sorter;
+		sorter.compare.pages = p_surface->view.pages;
+		sorter.sort(wanted.ptr(), wanted.size());
+	}
+	for (uint32_t page : wanted) {
+		if (!_load_closure(p_surface, page, p_frame, false)) {
+			break;
+		}
+	}
+}
+
+// Loads a page and, before it, every page it needs that is not here.
+bool VirtualGeometryRD::_load_closure(SurfaceGPU *p_surface, uint32_t p_page, uint64_t p_frame, bool p_force) {
+	LocalVector<uint32_t> order;
+	LocalVector<uint32_t> stack;
+	LocalVector<uint8_t> queued;
+	queued.resize_initialized(p_surface->page_count);
+	stack.push_back(p_page);
+	while (!stack.is_empty()) {
+		const uint32_t page = stack[stack.size() - 1];
+		if (queued[page] || p_surface->table[page] != NO_SLOT) {
+			stack.resize(stack.size() - 1);
+			continue;
+		}
+		const VirtualGeometry::PageInfo &info = p_surface->view.pages[page];
+		bool pending = false;
+		for (uint32_t d = 0; d < info.dep_count; d++) {
+			const uint32_t dep = p_surface->view.deps[info.dep_first + d];
+			if (!queued[dep] && p_surface->table[dep] == NO_SLOT) {
+				stack.push_back(dep);
+				pending = true;
+			}
+		}
+		if (!pending) {
+			queued[page] = 1;
+			order.push_back(page);
+			stack.resize(stack.size() - 1);
+		}
+	}
+	for (uint32_t page : order) {
+		if (!_load_page(p_surface, page, p_frame, p_force)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 bool VirtualGeometryRD::surface_is_usable(void *p_surface) {
@@ -518,6 +862,16 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	}
 	Buffers &buffer = buffers[p_context];
 
+	// Streaming: act on what the GPU reported a few frames ago, before this frame's cull looks at the page tables.
+	const uint64_t frame_now = RSG::rasterizer->get_frame_number();
+	if (stream_frame != frame_now) {
+		stream_frame = frame_now;
+		stream_upload_used = 0;
+		for (const KeyValue<uint64_t, SurfaceGPU *> &kv : surfaces_by_id) {
+			_stream_surface(kv.value, frame_now);
+		}
+	}
+
 	struct Item {
 		SurfaceGPU *surface;
 		uint32_t instance;
@@ -541,6 +895,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	LocalVector<InstanceGPU> gpu_instances;
 	gpu_instances.resize(items.size());
 	uint32_t total_commands = 0;
+	uint64_t estimated_triangles = 0;
 	uint64_t tested = 0; // The clusters the instances test, against all they have.
 	uint64_t possible = 0;
 	for (uint32_t k = 0; k < items.size(); k++) {
@@ -567,10 +922,25 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		g.region_offset = total_commands;
 		// A draw's offset must be known on the CPU, so each instance owns a fixed-size region.
 		_cluster_range(s, ci, g.max_scale, p_views[ci.view_index], g.cluster_first, g.cluster_count);
+		if (s->partial) {
+			// A coarse cluster can stand in for finer ones that are not resident, so the level run does not hold.
+			g.cluster_first = 0;
+			g.cluster_count = s->cluster_count;
+		}
 		// A cut holds no more clusters than the levels it can come from do.
 		g.region_capacity = MAX(1u, MIN(_region_capacity(p_context, s, ci, g.max_scale, p_views[ci.view_index]), g.cluster_count));
 		g.count_slot = k;
 		g.view_index = ci.view_index;
+		{
+			// What the instance can need of the transient index buffer: about two triangles for each pixel it covers (at
+			// most all of the mesh), so the first frame, before the GPU's own count is known, has room.
+			const View &v = p_views[ci.view_index];
+			const float radius = s->radius * g.max_scale;
+			const float distance = v.orthogonal ? 1.0f : MAX((ci.transform.origin - v.camera_position).length() - radius, v.near);
+			const float pixels = radius * v.pixel_scale / distance;
+			const float area = 3.1416f * pixels * pixels / MAX(v.error_threshold * v.error_threshold, 0.01f);
+			estimated_triangles += (uint64_t)MIN(2.0f * area, (float)s->source_triangle_count);
+		}
 		total_commands += g.region_capacity;
 		tested += g.cluster_count;
 		possible += s->cluster_count;
@@ -636,6 +1006,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	_grow(buffer.view_buffer, buffer.view_buffer_capacity, p_views.size(), sizeof(ViewGPU), false);
 	_grow(buffer.work_buffer, buffer.work_buffer_capacity, MAX(work_total, 1u), 2 * sizeof(uint32_t), false);
 	_grow(buffer.args_buffer, buffer.args_buffer_capacity, MAX(args_total, 1u), 4 * sizeof(uint32_t), true);
+	buffer.index_wanted = MAX(buffer.index_wanted, (uint32_t)MIN(estimated_triangles * 3 + estimated_triangles * 3 / 4, (uint64_t)max_visible_indices));
 	_ensure_index_buffer(buffer);
 	for (Draw &d : r_result.draws) {
 		d.index_array = buffer.index_array;
@@ -737,9 +1108,11 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 				RD::Uniform u_tasks(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, s->tasks);
 				RD::Uniform u_work(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, buffer.work_buffer);
 				RD::Uniform u_args(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_first_pass ? buffer.args_buffer : buffer.dummy_buffer);
-				RD::Uniform u_payload(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, s->payload);
+				RD::Uniform u_pool(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, s->streamed ? pool : s->dedicated_pool);
 				RD::Uniform u_index(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, buffer.index_buffer);
-				rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats, u_hzb, u_tasks, u_work, u_args, u_payload, u_index), 0);
+				RD::Uniform u_table(RD::UNIFORM_TYPE_STORAGE_BUFFER, 12, s->page_table);
+				RD::Uniform u_feedback(RD::UNIFORM_TYPE_STORAGE_BUFFER, 13, s->feedback);
+				rd->compute_list_bind_uniform_set(list, cache->get_cache(shader_rid, 0, u_clusters, u_instances, u_commands, u_counts, u_view, u_stats, u_hzb, u_tasks, u_work, u_args, u_pool, u_index, u_table, u_feedback), 0);
 			}
 
 			PushConstant pc;
@@ -751,7 +1124,9 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 			pc.work_offset = it.work_offset;
 			pc.args_index = it.args_index;
 			pc.index_capacity = buffer.index_capacity;
-			pc.pad[0] = pc.pad[1] = pc.pad[2] = 0;
+			pc.frame = (uint32_t)frame_now + 1;
+			pc.partial = s->partial ? 1 : 0;
+			pc.page_count = s->page_count;
 			if (hierarchy) {
 				// First pass: a thread per task of every instance. Second: a workgroup per task that passed.
 				pc.mode = p_first_pass ? 0 : 1;
@@ -774,11 +1149,26 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	}
 	run(false);
 
+	// What the cull wanted and drew, page by page, for the surfaces that are not wholly resident: it comes back a few frames
+	// later and drives the loads. The camera's cull reads it, after the shadow views that came before it in the frame.
+	if (p_context == CONTEXT_CAMERA) {
+		SurfaceGPU *last = nullptr;
+		for (const Item &item : items) {
+			if (item.surface != last && item.surface->streamed && item.surface->partial) {
+				last = item.surface;
+				rd->buffer_get_data_async(item.surface->feedback, callable_mp_static(&VirtualGeometryRD::_feedback_done).bind((int64_t)item.surface->id, (int64_t)frame_now), 0, item.surface->page_count * 2 * sizeof(uint32_t));
+			}
+			last = item.surface;
+		}
+	}
+
 	// What was drawn comes back a few frames later, for the rendering info and the statistics.
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	rd->buffer_get_data_async(buffer.stats_buffer, callable_mp_static(&VirtualGeometryRD::_stats_readback_done).bind((int64_t)p_stats_key, (int64_t)p_context, (int64_t)frame, (int64_t)items.size()), 0, STATS_WORDS * sizeof(uint32_t));
 	frame_counter++;
 	if (print_statistics && frame_counter % 120 == 0) {
+		const StreamingStats ss = get_streaming_stats();
+		print_line(vformat("VG streaming: %d of %d pages resident, %d of %d pool slots used (%d KB), %d loads, %d evictions", (int)ss.resident_pages, (int)ss.total_pages, (int)ss.pool_slots_used, (int)ss.pool_slots, (int)(ss.pool_slots_used * PAGE_BYTES / 1024), (int)ss.loads, (int)ss.evictions));
 		print_line(vformat("VG cull %d: %d instances in %d views test %d of %d clusters, %d command slots", (int)p_context, (int)items.size(), (int)p_views.size(), (int)tested, (int)possible, (int)total_commands));
 	}
 }

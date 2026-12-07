@@ -1059,6 +1059,9 @@
 		<constant name="DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS" value="30" enum="DebugDraw">
 			Draws every virtual geometry mesh with a colour per level of detail, from blue (full detail) to red (coarsest). See [member virtual_geometry_enabled].
 		</constant>
+		<constant name="DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES" value="31" enum="DebugDraw">
+			Draws every virtual geometry mesh with a colour per page of its geometry (see [member ProjectSettings.rendering/virtual_geometry/streaming/enabled]). While a mesh streams, the clusters drawn from a page that arrived late show where detail is still coming in: neighbouring clusters of a coarse stand-in share a page. See [member virtual_geometry_enabled].
+		</constant>
 		<constant name="DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST" value="0" enum="DefaultCanvasItemTextureFilter">
 			The texture filter reads from the nearest pixel only. This makes the texture look pixelated from up close, and grainy from a distance (due to mipmaps not being sampled).
 		</constant>

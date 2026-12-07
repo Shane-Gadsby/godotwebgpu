@@ -33,7 +33,7 @@ layout(push_constant, std430) uniform Params {
 	vec4 xform_x; // Object to world, rows.
 	vec4 xform_y;
 	vec4 xform_z;
-	uint mode; // 0: colour per cluster, 1: colour per level
+	uint mode; // 0: colour per cluster, 1: colour per level, 2: colour per page
 	uint level_count;
 	uint pad0;
 	uint pad1;
@@ -43,12 +43,14 @@ params;
 layout(location = 0) out flat uint cluster_id_interp;
 layout(location = 1) out flat uint level_interp;
 layout(location = 2) out vec3 world_interp;
+layout(location = 3) out flat uint page_interp;
 
 void main() {
 	vec3 world = vec3(dot(params.xform_x.xyz, vertex_attrib) + params.xform_x.w, dot(params.xform_y.xyz, vertex_attrib) + params.xform_y.w, dot(params.xform_z.xyz, vertex_attrib) + params.xform_z.w);
 	uint id = uint(gl_InstanceIndex);
 	cluster_id_interp = id;
 	level_interp = clusters.data[id].info >> 16;
+	page_interp = clusters.data[id].page;
 	world_interp = world;
 	gl_Position = params.projection * vec4(world, 1.0);
 }
@@ -74,6 +76,7 @@ params;
 layout(location = 0) in flat uint cluster_id_interp;
 layout(location = 1) in flat uint level_interp;
 layout(location = 2) in vec3 world_interp;
+layout(location = 3) in flat uint page_interp;
 
 layout(location = 0) out vec4 frag_color;
 
@@ -93,6 +96,9 @@ void main() {
 	if (params.mode == 0u) {
 		float h = float(pcg(cluster_id_interp) & 0xffffu) / 65536.0;
 		albedo = hsv(h, 0.6, 0.9);
+	} else if (params.mode == 2u) {
+		float h = float(pcg(page_interp * 7919u + 13u) & 0xffffu) / 65536.0;
+		albedo = hsv(h, 0.7, 0.9);
 	} else {
 		float t = float(level_interp) / float(max(params.level_count - 1u, 1u));
 		albedo = hsv(0.66 * (1.0 - t), 0.85, 0.95);

@@ -7127,6 +7127,9 @@
 		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS" value="29" enum="ViewportDebugDraw">
 			Draws every virtual geometry mesh with a colour per cluster, so you can see how the surface is cut up and which clusters were chosen.
 		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES" value="31" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per page of its streamed geometry. Equivalent to [constant Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES].
+		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS" value="30" enum="ViewportDebugDraw">
 			Draws every virtual geometry mesh with a colour per level of detail, from blue (the full detail level) to red (the coarsest).
 		</constant>
