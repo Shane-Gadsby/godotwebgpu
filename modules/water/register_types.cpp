@@ -30,7 +30,10 @@
 
 #include "register_types.h"
 
+#include "buoyancy_3d.h"
 #include "sand_material_3d.h"
+#include "ship_propulsion_3d.h"
+#include "swimmer_3d.h"
 #include "water_surface_3d.h"
 
 #include "core/object/class_db.h"
@@ -48,6 +51,11 @@ void initialize_water_module(ModuleInitializationLevel p_level) {
 			RS::get_singleton()->global_shader_parameter_add("water_shore_swash", RSE::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
 			RS::get_singleton()->global_shader_parameter_add("water_sea_level", RSE::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 		}
+		GDREGISTER_CLASS(Swimmer3D);
+#ifndef PHYSICS_3D_DISABLED
+		GDREGISTER_CLASS(Buoyancy3D);
+		GDREGISTER_CLASS(ShipPropulsion3D);
+#endif // PHYSICS_3D_DISABLED
 	}
 }
 

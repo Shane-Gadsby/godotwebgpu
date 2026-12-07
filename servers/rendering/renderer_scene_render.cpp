@@ -508,6 +508,26 @@ RendererEnvironmentStorage::Atmosphere RendererSceneRender::environment_get_atmo
 	return environment_storage.environment_get_atmosphere(p_env);
 }
 
+void RendererSceneRender::environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type) {
+	environment_storage.environment_set_volumetric_clouds(p_env, p_enable, p_coverage, p_density, p_altitude, p_thickness, p_scale, p_cloud_type);
+}
+
+void RendererSceneRender::environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance) {
+	environment_storage.environment_set_volumetric_clouds_look(p_env, p_brightness, p_wind_direction, p_wind_speed, p_shadow_strength, p_shadow_distance, p_max_distance);
+}
+
+void RendererSceneRender::environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) {
+	environment_storage.environment_set_volumetric_clouds_quality(p_quality);
+}
+
+RSE::EnvironmentVolumetricCloudsQuality RendererSceneRender::environment_get_volumetric_clouds_quality() const {
+	return environment_storage.environment_get_volumetric_clouds_quality();
+}
+
+RendererEnvironmentStorage::VolumetricClouds RendererSceneRender::environment_get_volumetric_clouds(RID p_env) const {
+	return environment_storage.environment_get_volumetric_clouds(p_env);
+}
+
 // SSR
 
 void RendererSceneRender::environment_set_ssr(RID p_env, bool p_enable, int p_max_steps, float p_fade_int, float p_fade_out, float p_depth_tolerance) {

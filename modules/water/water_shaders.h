@@ -30,6 +30,10 @@
 
 #pragma once
 
+#include "core/string/ustring.h"
+
 // The GDShader source of the ocean surface (used with the FFT textures) and of the flat fallback plane.
 const char *water_get_surface_shader_code();
 const char *water_get_fallback_shader_code();
+// The full screen pass under the surface (fog, absorption and caustics); the add flavour is the light the water scatters.
+String water_get_underwater_shader_code(bool p_add_pass);

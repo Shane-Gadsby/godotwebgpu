@@ -334,7 +334,7 @@ void OceanSpectrum::update_time(double p_time) {
 	}
 }
 
-void OceanSpectrum::_evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_slope) const {
+void OceanSpectrum::_evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_slope, bool p_need_height) const {
 	// e^{i (kx x + kz z)} of a lattice mode is E_x^m E_z^n: the powers of the two base phasors, built by recurrence.
 	static constexpr int MAX_POWERS = 130;
 	double ex_re[QUERY_CASCADES][MAX_POWERS];
@@ -377,7 +377,9 @@ void OceanSpectrum::_evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_s
 		const double ei = xr * zi + xi * zr;
 		const QueryCoef &q = coefs[i];
 		// The real part of a mode's contribution; the opposite wave vector doubles it.
-		y += q.h_re * er - q.h_im * ei;
+		if (p_need_height) {
+			y += q.h_re * er - q.h_im * ei;
+		}
 		dx += q.dx_re * er - q.dx_im * ei;
 		dz += q.dz_re * er - q.dz_im * ei;
 		if (slopes) {
@@ -399,7 +401,7 @@ Vector3 OceanSpectrum::get_displaced_position(const Vector2 &p_xz) const {
 	Vector2 p = p_xz;
 	Vector3 d;
 	for (int i = 0; i < 3; i++) {
-		_evaluate(p, d, nullptr);
+		_evaluate(p, d, nullptr, false);
 		p = Vector2(p_xz.x - lambda * d.x, p_xz.y - lambda * d.z);
 	}
 	_evaluate(p, d, nullptr);
@@ -417,7 +419,7 @@ float OceanSpectrum::get_height(const Vector2 &p_xz, Vector3 *r_normal) const {
 	Vector2 p = p_xz;
 	Vector3 d;
 	for (int i = 0; i < 3; i++) {
-		_evaluate(p, d, nullptr);
+		_evaluate(p, d, nullptr, false);
 		p = Vector2(p_xz.x - lambda * d.x, p_xz.y - lambda * d.z);
 	}
 	Vector2 slope;

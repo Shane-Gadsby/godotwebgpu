@@ -954,6 +954,10 @@ public:
 	FUNC8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
 	FUNC8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
 	FUNC4(environment_set_atmosphere_look, RID, bool, const Color &, float)
+
+	FUNC8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
+	FUNC7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)
+	FUNC1(environment_set_volumetric_clouds_quality, RSE::EnvironmentVolumetricCloudsQuality)
 	FUNC1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 
 	FUNC4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
@@ -1384,6 +1388,7 @@ public:
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
 	virtual bool is_atmosphere_supported() const override;
+	virtual bool is_volumetric_clouds_supported() const override;
 	virtual bool is_particle_lights_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;

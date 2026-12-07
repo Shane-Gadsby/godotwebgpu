@@ -139,5 +139,6 @@ public:
 
 private:
 	// Sums over the modes at p_xz: out is (dx, dy, dz) and, when asked, slopes.
-	void _evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_slope) const;
+	// p_need_height false skips the height sum, for the fixed point iterations that only need the sideways push.
+	void _evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_slope, bool p_need_height = true) const;
 };

@@ -198,6 +198,11 @@ struct PresentRequest {
 	VkImage generated_image = VK_NULL_HANDLE; // In GENERAL layout, all its writes done by the frame's commands.
 	VkExtent2D generated_extent = {};
 	uint64_t frame_start_usec = 0;
+	// Low latency (VK_NV_low_latency2): the real frame's present carries this id and is bracketed by present markers.
+	// Zero when the mode is off. The generated frame is presented without one.
+	uint64_t present_id = 0;
+	VkDevice latency_device = VK_NULL_HANDLE;
+	PFN_vkSetLatencyMarkerNV latency_marker_function = nullptr;
 };
 
 // Returns false when the swap chain is out of date.

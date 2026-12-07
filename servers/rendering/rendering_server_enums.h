@@ -940,11 +940,28 @@ enum ParticleLightsQuality {
 	PARTICLE_LIGHTS_QUALITY_ULTRA,
 };
 
+// How much a HeightmapTerrain3D spends: the detail of each clipmap level, how many layers a pixel blends and whether steep
+// slopes are mapped from the side. See RenderingServer::terrain_set_quality().
+enum TerrainQuality {
+	TERRAIN_QUALITY_LOW,
+	TERRAIN_QUALITY_MEDIUM,
+	TERRAIN_QUALITY_HIGH,
+	TERRAIN_QUALITY_ULTRA,
+};
+
 enum EnvironmentAtmosphereQuality {
 	ENV_ATMOSPHERE_QUALITY_LOW,
 	ENV_ATMOSPHERE_QUALITY_MEDIUM,
 	ENV_ATMOSPHERE_QUALITY_HIGH,
 	ENV_ATMOSPHERE_QUALITY_ULTRA,
+};
+
+enum EnvironmentVolumetricCloudsQuality {
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA,
 };
 
 // How much the ocean of a WaterSurface3D simulates and draws: the FFT cascades and their resolution, the density of the
@@ -1147,6 +1164,22 @@ enum StreamingQuality {
 	STREAMING_QUALITY_STRICT,
 	STREAMING_QUALITY_CUSTOM, // Whatever the individual budgets were last set to.
 	STREAMING_QUALITY_MAX,
+};
+
+// Low latency mode. See RenderingLowLatency.
+enum LowLatencyMode {
+	LOW_LATENCY_DISABLED,
+	LOW_LATENCY_ON,
+	LOW_LATENCY_ON_BOOST, // Also keeps the GPU clocks up (NVIDIA Reflex Boost) or spins the last stretch of the wait (the limiter).
+	LOW_LATENCY_MAX,
+};
+
+// What does the work while the low latency mode is on.
+enum LowLatencyBackend {
+	LOW_LATENCY_BACKEND_NONE, // Nothing: no rendering device.
+	LOW_LATENCY_BACKEND_LIMITER, // The engine's own vendor-neutral frame limiter.
+	LOW_LATENCY_BACKEND_NVIDIA_REFLEX, // NVIDIA Reflex through VK_NV_low_latency2.
+	LOW_LATENCY_BACKEND_MAX,
 };
 
 #ifndef DISABLE_DEPRECATED

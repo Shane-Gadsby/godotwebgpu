@@ -979,6 +979,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 	scene_state.ubo.gi_upscale_for_msaa = false;
 	scene_state.ubo.volumetric_fog_enabled = false;
 	scene_state.ubo.atmosphere_enabled = false;
+	scene_state.ubo.cloud_shadow_enabled = false;
 
 	if (rd.is_valid()) {
 		if (rd->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
@@ -997,6 +998,24 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 				}
 				for (int i = 0; i < 4; i++) {
 					scene_state.ubo.atmosphere_aerial_color[i] = atmosphere_data->aerial_color[i];
+				}
+			}
+		}
+
+		if (rd->has_custom_data(RB_SCOPE_CLOUDS)) {
+			Ref<RendererRD::Clouds::RenderBuffersClouds> clouds_data = rd->get_custom_data(RB_SCOPE_CLOUDS);
+			if (clouds_data->active && clouds_data->shadow_active) {
+				scene_state.ubo.cloud_shadow_enabled = true;
+				scene_state.ubo.cloud_shadow_strength = clouds_data->shadow_strength;
+				scene_state.ubo.cloud_shadow_inv_extent = clouds_data->shadow_inv_extent;
+				scene_state.ubo.cloud_shadow_base_y = clouds_data->shadow_base_y;
+				scene_state.ubo.cloud_shadow_top_y = clouds_data->shadow_top_y;
+				scene_state.ubo.cloud_shadow_offset_a = clouds_data->shadow_offset_a;
+				scene_state.ubo.cloud_shadow_offset_b = clouds_data->shadow_offset_b;
+				for (int i = 0; i < 3; i++) {
+					scene_state.ubo.cloud_shadow_right[i] = clouds_data->shadow_right[i];
+					scene_state.ubo.cloud_shadow_up[i] = clouds_data->shadow_up[i];
+					scene_state.ubo.cloud_shadow_sun[i] = clouds_data->shadow_sun[i];
 				}
 			}
 		}
@@ -2568,6 +2587,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		atmosphere->prepare(p_render_data);
 		atmosphere->dispatch(p_render_data);
 	}
+	if (clouds != nullptr) {
+		// The clouds are lit from the atmosphere's tables and shadow the scene, so they follow it and precede the scene's uniforms.
+		clouds->prepare(p_render_data, time);
+		clouds->dispatch(p_render_data);
+	}
 
 	_setup_lightmaps(p_render_data, *p_render_data->lightmaps, p_render_data->scene_data->cam_transform);
 	_setup_voxelgis(*p_render_data->voxel_gi_instances);
@@ -3101,6 +3125,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RENDER_TIMESTAMP("Process Post Sky Compositor Effects");
 		// Don't need to check for depth or color resolve here, we've already triggered it.
 		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SKY, p_render_data);
+	}
+
+	if (clouds != nullptr && rb_data.is_valid() && !is_reflection_probe && rb->has_custom_data(RB_SCOPE_CLOUDS)) {
+		// The volumetric clouds over the sky, by the depth of everything drawn so far (the transparent pass comes after,
+		// so it draws over them).
+		Ref<RendererRD::Clouds::RenderBuffersClouds> clouds_data = rb->get_custom_data(RB_SCOPE_CLOUDS);
+		if (clouds_data->active) {
+			if (use_msaa) {
+				RENDER_TIMESTAMP("Resolve Depth (Clouds)");
+				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+			}
+			clouds->compose(p_render_data, use_msaa ? rb->get_color_msaa(0) : rb->get_internal_texture(0), use_msaa ? rb->get_texture_samples() : RD::TEXTURE_SAMPLES_1, rb->get_depth_texture(0));
+		}
 	}
 
 	if (using_separate_specular) {
@@ -4674,6 +4711,21 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.append_id(aerial.is_valid() ? aerial : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
 		uniforms.push_back(u);
 	}
+	if (RendererRD::Clouds::device_supported()) {
+		// The clouds' shadow map (the sun's transmittance through the layer), or white where there is none.
+		RD::Uniform u;
+		u.binding = 41;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		RID cloud_shadow;
+		if (rb_data.is_valid() && rb->has_custom_data(RB_SCOPE_CLOUDS)) {
+			Ref<RendererRD::Clouds::RenderBuffersClouds> clouds_data = rb->get_custom_data(RB_SCOPE_CLOUDS);
+			if (clouds_data->active && clouds_data->shadow_active) {
+				cloud_shadow = clouds_data->shadow;
+			}
+		}
+		u.append_id(cloud_shadow.is_valid() ? cloud_shadow : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
+		uniforms.push_back(u);
+	}
 	{
 		RD::Uniform u;
 		u.binding = 34;
@@ -6243,6 +6295,12 @@ RenderForwardClustered::RenderForwardClustered() {
 	if (RendererRD::Atmosphere::device_supported()) {
 		atmosphere = memnew(RendererRD::Atmosphere);
 	}
+	if (RendererRD::Atmosphere::device_supported()) {
+		atmosphere = memnew(RendererRD::Atmosphere);
+	}
+	if (RendererRD::Clouds::device_supported()) {
+		clouds = memnew(RendererRD::Clouds);
+	}
 
 	// Lights from GPUParticles3D: native devices only too.
 	if (RendererRD::ParticleLightsRD::device_supported()) {
@@ -6427,6 +6485,10 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (clouds != nullptr) {
+		memdelete(clouds);
+		clouds = nullptr;
+	}
 	if (gpu_driven != nullptr) {
 		memdelete(gpu_driven);
 		gpu_driven = nullptr;

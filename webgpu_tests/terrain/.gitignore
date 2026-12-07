@@ -1,0 +1,6 @@
+height.exr
+*_albedo.png
+*_normal.png
+*_height.png
+*.import
+.godot/

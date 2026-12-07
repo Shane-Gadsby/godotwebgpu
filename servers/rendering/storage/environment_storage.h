@@ -73,6 +73,25 @@ public:
 		uint32_t quality = 1; // The storage's, from the project quality.
 	};
 
+	// Volumetric clouds (Environment.volumetric_clouds_*): one raymarched shell above the atmosphere's planet. Distances
+	// are in meters. See renderer_rd/environment/clouds.h.
+	struct VolumetricClouds {
+		bool enabled = false;
+		float coverage = 0.5;
+		float density = 1.0;
+		float altitude = 2000.0; // m, base of the layer above world y = 0.
+		float thickness = 2500.0; // m
+		float scale = 1.0;
+		float cloud_type = 0.6; // 0 flat stratus, 1 towering cumulus.
+		float brightness = 1.0;
+		float wind_direction = 0.0; // Degrees, the heading the wind blows toward, clockwise from -Z seen from above.
+		float wind_speed = 10.0; // m/s
+		float shadow_strength = 1.0;
+		float shadow_distance = 16000.0; // m
+		float max_distance = 80000.0; // m
+		uint32_t quality = RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM; // The storage's, from the project quality.
+	};
+
 	union TonemapParameters {
 		// Shader vec4:
 		float tonemapper_params[4];
@@ -118,6 +137,7 @@ private:
 
 	uint32_t light_shafts_sample_count = 32; // From ProjectSettings rendering/environment/light_shafts/quality.
 	uint32_t atmosphere_quality = 1; // From ProjectSettings rendering/environment/atmosphere/quality.
+	uint32_t volumetric_clouds_quality = RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM; // From ProjectSettings rendering/environment/volumetric_clouds/quality.
 
 	// Environment
 	struct Environment {
@@ -207,6 +227,8 @@ private:
 
 		// Physically based atmosphere (quality is the storage's, from the project quality).
 		Atmosphere atmosphere;
+
+		VolumetricClouds volumetric_clouds;
 
 		// SSR
 		bool ssr_enabled = false;
@@ -398,6 +420,13 @@ public:
 	void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity);
 	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
 	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
+
+	// Volumetric clouds
+	void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type);
+	void environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance);
+	void environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality);
+	RSE::EnvironmentVolumetricCloudsQuality environment_get_volumetric_clouds_quality() const;
+	VolumetricClouds environment_get_volumetric_clouds(RID p_env) const;
 	void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality);
 	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
 	Atmosphere environment_get_atmosphere(RID p_env) const;

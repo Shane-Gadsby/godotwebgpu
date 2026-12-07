@@ -36,7 +36,7 @@
 // vertex is on (they are moved onto the next finer ring's edge) and UV2 the ring's spacing and level.
 static const char *water_shader_code = R"GDSHADER(
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_back;
+render_mode blend_mix, depth_draw_always, cull_disabled;
 
 uniform sampler2DArray ocean_disp : filter_linear, repeat_enable;
 uniform sampler2DArray ocean_norm : filter_linear, repeat_enable;
@@ -253,6 +253,27 @@ void fragment() {
 	vec3 nv = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 	NORMAL = nv;
 	vec3 V = normalize(-VERTEX);
+	if (!FRONT_FACING) {
+		// Seen from below: a window onto what is above, squeezed into the angle where light can leave the water, and
+		// beyond it a mirror of the water itself (total internal reflection).
+		vec3 nd = -nv;
+		NORMAL = nd;
+		float cosi = clamp(dot(nd, V), 0.0, 1.0);
+		float sin_t2 = 1.7689 * (1.0 - cosi * cosi);
+		float cos_t = sqrt(max(1.0 - sin_t2, 0.0));
+		float fres_u = sin_t2 >= 1.0 ? 1.0 : 0.02 + 0.98 * pow(1.0 - cos_t, 5.0);
+		vec3 t = refract(-V, nd, 1.33);
+		vec2 off = (t.xy - (-V).xy) * 0.5;
+		vec2 buv = clamp(SCREEN_UV + vec2(off.x, -off.y), vec2(0.001), vec2(0.999));
+		vec3 above = textureLod(screen_tex, buv, 1.0).rgb;
+		vec3 mirror = mix(shallow_color, deep_color, 0.7) * (0.35 + 0.65 * smoothstep(0.0, 1.0, cosi));
+		ALBEDO = vec3(0.0);
+		EMISSION = above * (1.0 - fres_u) * 0.85 + mirror * fres_u;
+		METALLIC = 0.0;
+		ROUGHNESS = 0.1;
+		SPECULAR = 0.0;
+		ALPHA = 1.0;
+	} else {
 	float ndv = clamp(dot(nv, V), 0.0, 1.0);
 	// Schlick with the grazing end lowered by roughness (Lagarde): a rough surface shadows itself at the horizon.
 	float fres = 0.02 + (max(1.0 - alpha_b, 0.02) - 0.02) * pow(1.0 - ndv, 5.0);
@@ -374,6 +395,7 @@ void fragment() {
 	ROUGHNESS = clamp(mix(rough, 0.75, foam_mask), 0.02, 0.9);
 	SPECULAR = 0.55 * min(reflection_strength, 1.0) * (1.0 - refl_conf) * (1.0 - foam_mask);
 	ALPHA = clamp(thick / 0.08, 0.0, 1.0);
+	}
 }
 
 // The sun's (and every other light's) contribution is computed here instead of by the engine, because the highlight of
@@ -451,10 +473,107 @@ void fragment() {
 }
 )GDSHADER";
 
+// Under the surface: a screen filling quad drawn after the water, in two passes. The multiply pass takes what the water
+// absorbs out of everything seen through it and lights the sea floor with caustics; the add pass puts back the light the
+// water scatters. Both rebuild the ray of every pixel and the flat plane of the surface under the camera from uniforms,
+// work out how much of the ray is under water (to the depth buffer or to where it leaves the water, whichever is
+// first) and do nothing for pixels whose near plane point is in the air, which is what splits the screen along the
+// waterline.
+static const char *underwater_shader_code = R"GDSHADER(
+shader_type spatial;
+render_mode unshaded, blend_mul, depth_test_disabled, depth_draw_never, cull_disabled, fog_disabled;
+//UW_DEFINE
+
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
+
+uniform float surf_y = 0.0;
+uniform vec3 surf_n = vec3(0.0, 1.0, 0.0);
+uniform vec3 absorption = vec3(0.30, 0.055, 0.035);
+uniform float visibility = 1.0;
+uniform float scatter_rate = 0.12;
+uniform vec3 shallow_color : source_color = vec3(0.10, 0.50, 0.52);
+uniform vec3 deep_color : source_color = vec3(0.01, 0.10, 0.20);
+uniform float glow = 0.12;
+uniform float caustic_strength = 0.8;
+uniform float caustic_scale = 0.4;
+uniform vec3 light_dir = vec3(0.3, -0.94, 0.2);
+uniform float water_time = 0.0;
+
+void vertex() {
+	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
+}
+
+float caustic(vec2 p, float t) {
+	float c = 0.0;
+	vec2 q = p;
+	for (int i = 0; i < 3; i++) {
+		float fi = float(i);
+		q += 0.75 * vec2(sin(q.y * 1.37 + t * 0.9 + fi * 2.1), cos(q.x * 1.19 - t * 0.8 + fi * 1.3));
+		float r = 1.0 - abs(sin(q.x + fi) * sin(q.y * 0.93 + 0.7 * fi));
+		c += pow(r, 8.0);
+	}
+	return c * 0.95;
+}
+
+void fragment() {
+	vec3 cam = INV_VIEW_MATRIX[3].xyz;
+	float d = texture(depth_tex, SCREEN_UV).r;
+	vec4 vf = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0);
+	vec3 wpos = (INV_VIEW_MATRIX * vec4(vf.xyz / vf.w, 1.0)).xyz;
+	vec4 vn = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, 1.0, 1.0);
+	vec3 npos = (INV_VIEW_MATRIX * vec4(vn.xyz / vn.w, 1.0)).xyz;
+
+	vec3 plane_pt = vec3(cam.x, surf_y, cam.z);
+	float t_near = length(npos - cam);
+	vec3 dir = (npos - cam) / max(t_near, 1e-4);
+	float t_end = length(wpos - cam);
+	float s0 = dot(cam - plane_pt, surf_n);
+	float s_near = dot(npos - plane_pt, surf_n);
+	float dn = dot(dir, surf_n);
+	float t_s = dn > 1e-4 ? -s0 / dn : 1e9;
+	float wet = s_near <= 0.0 ? 1.0 : 0.0;
+	float L = max(min(t_end, t_s) - t_near, 0.0) * wet;
+	vec3 trans = exp(-absorption * visibility * L);
+
+#ifdef UW_ADD
+	float cam_depth = max(-s0, 0.0);
+	vec3 body = mix(shallow_color, deep_color, 0.6 * (1.0 - exp(-cam_depth * 0.08)));
+	vec3 light = max(exp(-absorption * visibility * cam_depth * 0.5), vec3(0.12));
+	vec3 scatter = body * light * (1.0 - exp(-L * scatter_rate * 2.0)) * (0.6 + glow);
+	ALBEDO = scatter * wet;
+	ALPHA = 1.0;
+#else
+	vec3 gain = vec3(1.0);
+	if (wet > 0.5 && t_end < t_s && d > 0.0 && caustic_strength > 0.0) {
+		float fd = max(-dot(wpos - plane_pt, surf_n), 0.0);
+		vec3 nf = normalize(cross(dFdx(wpos), dFdy(wpos)));
+		if (dot(nf, cam - wpos) < 0.0) {
+			nf = -nf;
+		}
+		float ndl = max(dot(nf, -normalize(light_dir)), 0.0);
+		vec2 cp = (wpos.xz - wpos.y * (normalize(light_dir).xz / min(normalize(light_dir).y, -0.05))) * caustic_scale;
+		float c = caustic(cp, water_time);
+		float reach = exp(-absorption.g * visibility * fd * 0.6) * smoothstep(0.0, 0.6, fd);
+		gain = vec3(max(1.0 + caustic_strength * (c - 0.4) * ndl * reach, 0.5));
+	}
+	ALBEDO = mix(vec3(1.0), trans * gain, wet);
+	ALPHA = 1.0;
+#endif
+}
+)GDSHADER";
+
 const char *water_get_surface_shader_code() {
 	return water_shader_code;
 }
 
 const char *water_get_fallback_shader_code() {
 	return fallback_shader_code;
+}
+
+String water_get_underwater_shader_code(bool p_add_pass) {
+	// The two passes are one source: the multiply flavour is the shader as written, the add flavour switches on UW_ADD.
+	if (p_add_pass) {
+		return String(underwater_shader_code).replace("//UW_DEFINE", "#define UW_ADD").replace("blend_mul", "blend_add");
+	}
+	return String(underwater_shader_code).replace("//UW_DEFINE", "");
 }
