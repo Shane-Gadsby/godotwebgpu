@@ -27,6 +27,7 @@
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 const uint PAGE_WORDS = 8192u; // The size of a page of the payload and of a slot of the pool, in words
+const uint PAGE_VERTICES = 2048u; // The size of a slot of the vertex pool, in vertices
 const uint NO_PAGE = 0xffffffffu;
 const uint NO_SLOT = 0xffffffffu;
 
@@ -36,7 +37,7 @@ struct Cluster {
 	vec4 parent; // the group that consumes it
 	float self_error;
 	float parent_error;
-	uint data_offset; // Where its vertex table starts, in words of the payload
+	uint data_offset; // Where its vertex table starts, in words from the start of its page
 	uint info; // Triangle count in the low 8 bits, vertex count in the next 8, level in the high 16
 	uint page;
 	uint child_page;
@@ -125,7 +126,7 @@ layout(set = 0, binding = 9, std430) restrict buffer Args {
 args;
 
 layout(set = 0, binding = 10, std430) restrict readonly buffer Pool {
-	uint data[]; // The slots of the pool, each a page of the clusters' vertex tables and triangles
+	uint data[]; // The slots of the pool, each a page: its vertex list, then the clusters' vertex tables and triangles
 }
 pool;
 
@@ -157,6 +158,10 @@ layout(push_constant, std430) uniform Params {
 	uint frame; // A frame stamp for the feedback (never 0)
 	uint partial; // 1 when some pages of this surface are not resident
 	uint page_count;
+	uint pooled_vertices; // 1 when the vertices of each resident page are in the vertex pool at its slot, so the indices point there
+	uint pad0;
+	uint pad1;
+	uint pad2;
 }
 params;
 
@@ -249,16 +254,21 @@ bool cluster_drawn(Instance inst, Cluster c) {
 }
 
 // Writes the 32-bit indices of a cluster into the index buffer from its compact payload: the lanes of a workgroup that
-// share the work start at `lane` and step by `stride`.
+// share the work start at `lane` and step by `stride`. A triangle's corner is a position in the cluster's table, which
+// holds a position in the page's vertex list (16 bits); that is the vertex's place in the page's slot of the vertex pool,
+// or, without the vertex pool, where the list holds its index in the surface's vertex buffer.
 void expand_cluster(Cluster c, uint first, uint lane, uint stride) {
 	uint triangles = c.info & 0xffu;
 	uint vertices = (c.info >> 8) & 0xffu;
-	uint table = page_table.data[c.page] * PAGE_WORDS + c.data_offset;
-	uint byte_base = (table + vertices) * 4u;
+	uint slot = page_table.data[c.page];
+	uint page_base = slot * PAGE_WORDS;
+	uint table = page_base + c.data_offset;
+	uint byte_base = (table + (vertices + 1u) / 2u) * 4u;
 	for (uint i = lane; i < triangles * 3u; i += stride) {
 		uint byte_at = byte_base + i;
 		uint local = (pool.data[byte_at >> 2u] >> ((byte_at & 3u) * 8u)) & 0xffu;
-		index_out.data[first + i] = pool.data[table + local];
+		uint position = (pool.data[table + (local >> 1u)] >> ((local & 1u) * 16u)) & 0xffffu;
+		index_out.data[first + i] = params.pooled_vertices != 0u ? slot * PAGE_VERTICES + position : pool.data[page_base + position];
 	}
 }
 

@@ -1,5 +1,5 @@
 extends Node3D
-# Args after "--": mesh=rock (the file name in user://)  spacing=3 (between rocks)  flight=0 (a fast fly-over at this many metres a second from frame 60; every=6 saves each 6th frame to seq=dir)  mode=normal|vg|clusters|levels|pages  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  probe=1  closeup=1  taa=1  fsr2=1  spin=1 (rocks turn)  debug=motion  animate=1 (nudge the light so a positional shadow map renders every frame)
+# Args after "--": mesh=rock (the file name in user://)  spacing=3 (between rocks)  flight=0 (a fast fly-over at this many metres a second from frame 60; every=6 saves each 6th frame to seq=dir)  mode=normal|vg|clusters|levels|pages  n=20 (grid side)  frames=300  shot=path  detail=400  thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  light=dir|omni|spot  probe=1  closeup=1  taa=1  fsr2=1  spin=1 (rocks turn)  debug=motion  animate=1  budget=FRAME:MB  rate=FRAME:MB (the streaming runtime API) (nudge the light so a positional shadow map renders every frame)
 
 var args := {}
 var MESH_PATH := "user://rock.res"
@@ -170,9 +170,33 @@ func _process(_d: float) -> void:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args["shot"])
 		print("saved ", args["shot"])
+	# budget=FRAME:MB and rate=FRAME:MB change the streaming budget and upload rate through the runtime API at that frame.
+	for key in ["budget", "rate"]:
+		if args.has(key):
+			var parts: PackedStringArray = String(args[key]).split(":")
+			if parts.size() == 2 and frame == int(parts[0]):
+				var before: Dictionary = RenderingServer.virtual_geometry_get_streaming_info()
+				if key == "budget":
+					RenderingServer.virtual_geometry_set_streaming_budget(float(parts[1]))
+				else:
+					RenderingServer.virtual_geometry_set_streaming_upload_rate(float(parts[1]))
+				print("VGAPI frame=%d %s=%s budget=%.3f rate=%.3f pool_mb_before=%.3f" % [frame, key, parts[1], RenderingServer.virtual_geometry_get_streaming_budget(), RenderingServer.virtual_geometry_get_streaming_upload_rate(), before.get("pool_bytes", 0) / 1048576.0])
+	if args.has("budget") and frame == int(String(args["budget"]).split(":")[0]) + 2:
+		# Two frames on: the shrink happens at the start of the next frame's streaming step.
+		print("VGAPI after pool_mb=%.3f" % [RenderingServer.virtual_geometry_get_streaming_info().get("pool_bytes", 0) / 1048576.0])
 	if frame >= 60 + frames_target:
 		var n := float(frames_target)
 		print("RESULT mode=%s n=%s frame_ms=%.3f gpu_ms=%.3f primitives_reported=%d" % [args.get("mode", "vg"), args.get("n", "20"), cpu_ms / n, gpu_ms / n, prims / frames_target])
+		# Memory at the end: the renderer's buffers and all video memory, and what the streaming holds.
+		var info: Dictionary = RenderingServer.virtual_geometry_get_streaming_info()
+		print("VGMEM buffer_mb=%.2f video_mb=%.2f pool_mb=%.3f vertex_pool_mb=%.3f budget_mb=%.3f rate_mb=%.3f resident=%d total=%d no_buffers=%d saved_mb=%.2f static_mb=%.2f" % [
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) / 1048576.0,
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0,
+			info.get("pool_bytes", 0) / 1048576.0, info.get("vertex_pool_bytes", 0) / 1048576.0,
+			info.get("budget_bytes", 0) / 1048576.0, info.get("upload_bytes_per_frame", 0) / 1048576.0,
+			info.get("resident_pages", 0), info.get("total_pages", 0),
+			info.get("surfaces_without_buffers", 0), info.get("surface_buffer_bytes_saved", 0) / 1048576.0,
+			OS.get_static_memory_usage() / 1048576.0])
 		get_tree().quit()
 
 func build_rock(detail: int) -> ArrayMesh:

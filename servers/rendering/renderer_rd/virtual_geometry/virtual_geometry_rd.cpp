@@ -32,12 +32,14 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/rendering_streaming_budget.h"
 
@@ -86,14 +88,18 @@ VirtualGeometryRD::VirtualGeometryRD() {
 	max_clusters_per_instance = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_instance"));
 	max_clusters_per_shadow_view = MAX(1, (int)GLOBAL_GET("rendering/virtual_geometry/max_clusters_per_shadow_view"));
 	streaming = GLOBAL_GET("rendering/virtual_geometry/streaming/enabled");
-	pool_slots_max = (uint32_t)CLAMP((int64_t)GLOBAL_GET("rendering/virtual_geometry/streaming/budget_mb") * 1024 * 1024 / (int64_t)PAGE_BYTES, 64, 1 << 20);
+	stream_vertices = GLOBAL_GET("rendering/virtual_geometry/streaming/vertices");
+	budget_bytes = (uint64_t)MAX((int64_t)GLOBAL_GET("rendering/virtual_geometry/streaming/budget_mb"), (int64_t)2) * 1024 * 1024;
 	upload_bytes_per_frame = (uint64_t)(MAX(0.0, (double)GLOBAL_GET("rendering/virtual_geometry/streaming/upload_mb_per_frame")) * 1024.0 * 1024.0);
 	// Environment overrides, for the test tier and for trying budgets without editing the project.
 	if (OS::get_singleton()->has_environment("GODOT_VG_STREAMING")) {
 		streaming = OS::get_singleton()->get_environment("GODOT_VG_STREAMING") != "0";
 	}
+	if (OS::get_singleton()->has_environment("GODOT_VG_STREAM_VERTICES")) {
+		stream_vertices = OS::get_singleton()->get_environment("GODOT_VG_STREAM_VERTICES") != "0";
+	}
 	if (OS::get_singleton()->has_environment("GODOT_VG_STREAM_BUDGET_MB")) {
-		pool_slots_max = (uint32_t)CLAMP(OS::get_singleton()->get_environment("GODOT_VG_STREAM_BUDGET_MB").to_int() * 1024 * 1024 / (int64_t)PAGE_BYTES, 8, 1 << 20);
+		budget_bytes = (uint64_t)(MAX(0.25, OS::get_singleton()->get_environment("GODOT_VG_STREAM_BUDGET_MB").to_float()) * 1024.0 * 1024.0);
 	}
 	if (OS::get_singleton()->has_environment("GODOT_VG_STREAM_UPLOAD_MB")) {
 		upload_bytes_per_frame = (uint64_t)(MAX(0.0, (double)OS::get_singleton()->get_environment("GODOT_VG_STREAM_UPLOAD_MB").to_float()) * 1024.0 * 1024.0);
@@ -110,6 +116,9 @@ VirtualGeometryRD::VirtualGeometryRD() {
 }
 
 VirtualGeometryRD::~VirtualGeometryRD() {
+	if (gather_group != WorkerThreadPool::INVALID_TASK_ID) {
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(gather_group);
+	}
 	for (int i = 0; i < CONTEXT_MAX; i++) {
 		const Buffers &b = buffers[i];
 		if (b.index_array.is_valid()) {
@@ -121,9 +130,11 @@ VirtualGeometryRD::~VirtualGeometryRD() {
 			}
 		}
 	}
-	if (pool.is_valid()) {
-		RD::get_singleton()->free_rid(pool);
+	for (KeyValue<uint64_t, Pool *> &kv : pools) {
+		_free_pool_buffers(kv.value);
+		memdelete(kv.value);
 	}
+	pools.clear();
 	shader.version_free(shader_version);
 	debug_pipeline.clear();
 	hzb_shader.version_free(hzb_shader_version);
@@ -154,13 +165,23 @@ void VirtualGeometryRD::_release_surface(SurfaceGPU *p_surface) {
 	if (p_surface->id) {
 		surfaces_by_id.erase(p_surface->id);
 	}
-	if (p_surface->streamed) {
-		for (uint32_t i = 0; i < slots.size(); i++) {
-			if (slots[i].surface == p_surface) {
-				slots[i].surface = nullptr;
-				free_slots.push_back(i);
+	_finish_gathers();
+	for (uint32_t i = 0; i < pending_gathers.size();) {
+		if (pending_gathers[i].surface == p_surface) {
+			pending_gathers.remove_at(i);
+		} else {
+			i++;
+		}
+	}
+	if (p_surface->streamed && p_surface->pool) {
+		Pool *pool = p_surface->pool;
+		for (uint32_t i = 0; i < pool->slots.size(); i++) {
+			if (pool->slots[i].surface == p_surface) {
+				pool->slots[i].surface = nullptr;
+				pool->free_slots.push_back(i);
 			}
 		}
+		pool->victim_queue.clear(); // It may name the slots just freed.
 	}
 }
 
@@ -244,6 +265,26 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	// The pages. Streaming off: every page goes into a pool of this surface's own, now. Streaming on: the pinned pages go
 	// into the shared pool now (the mesh cannot draw without its coarsest levels) and the rest as the cull asks for them.
 	gpu->streamed = streaming;
+	gpu->mesh_surface = p_surface;
+	if (gpu->streamed) {
+		// The vertices stream with the pages when the mesh storage kept them for it (and made no buffers of the surface's).
+		const uint8_t *vertex_data = nullptr;
+		const uint8_t *attribute_data = nullptr;
+		const bool vertices = stream_vertices && mesh_storage->mesh_surface_get_virtual_geometry_vertex_source(p_surface, vertex_data, attribute_data);
+		if (vertices) {
+			// The pages' vertex lists are read on the CPU to copy the vertices out: every index must be in the surface.
+			for (uint32_t i = 0; i < view.header.page_count; i++) {
+				const uint32_t *list = view.payload + view.pages[i].offset_words;
+				for (uint32_t k = 0; k < view.pages[i].vertex_count; k++) {
+					if (list[k] >= view.header.source_vertex_count) {
+						WARN_PRINT_ONCE("Virtual geometry data names a vertex its mesh surface does not have; it is drawn as an ordinary mesh.");
+						return nullptr;
+					}
+				}
+			}
+		}
+		gpu->pool = _get_pool(mesh_storage->mesh_surface_get_format(p_surface), vertices);
+	}
 	gpu->table.resize(gpu->page_count);
 	gpu->dependents.resize(gpu->page_count);
 	for (uint32_t i = 0; i < gpu->page_count; i++) {
@@ -279,6 +320,8 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 				return nullptr;
 			}
 		}
+		_start_gathers();
+		_finish_gathers();
 	}
 	_update_partial(gpu);
 	gpu->valid = true;
@@ -295,59 +338,248 @@ VirtualGeometryRD::StreamingStats VirtualGeometryRD::get_streaming_stats() const
 		st.total_pages += kv.value->page_count;
 		st.resident_pages += kv.value->resident_pages;
 	}
-	st.pool_slots = pool_slots;
-	st.pool_slots_used = pool_slots - free_slots.size();
+	for (const KeyValue<uint64_t, Pool *> &kv : pools) {
+		const Pool *pool = kv.value;
+		const uint64_t used = pool->slot_count - pool->free_slots.size();
+		st.pool_slots += pool->slot_count;
+		st.pool_slots_used += used;
+		st.pool_bytes += pool->get_bytes();
+		st.pool_bytes_used += used * pool->slot_bytes;
+		if (pool->vertices) {
+			st.vertex_pool_bytes += pool->get_bytes();
+		}
+	}
+	st.pools = pools.size();
+	st.budget_bytes = budget_bytes;
+	st.upload_bytes_per_frame = upload_bytes_per_frame;
 	st.loads = stat_loads;
 	st.evictions = stat_evictions;
 	return st;
 }
 
-void VirtualGeometryRD::_grow_pool(uint32_t p_slots) {
+void VirtualGeometryRD::set_streaming_budget(uint64_t p_bytes) {
+	budget_bytes = MAX(p_bytes, (uint64_t)PAGE_BYTES);
+	warned_pool_full = false;
+	if (_get_pools_bytes() > budget_bytes) {
+		budget_changed = true;
+	}
+}
+
+uint64_t VirtualGeometryRD::_get_pools_bytes() const {
+	uint64_t total = 0;
+	for (const KeyValue<uint64_t, Pool *> &kv : pools) {
+		total += kv.value->get_bytes();
+	}
+	return total;
+}
+
+VirtualGeometryRD::Pool *VirtualGeometryRD::_get_pool(uint64_t p_format, bool p_vertices) {
+	const uint64_t key = p_vertices ? p_format : 0;
+	HashMap<uint64_t, Pool *>::Iterator found = pools.find(key);
+	if (found) {
+		return found->value;
+	}
+	Pool *pool = memnew(Pool);
+	pool->format = key;
+	pool->vertices = p_vertices;
+	if (p_vertices) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		pool->position_stride = rs->mesh_surface_get_format_vertex_stride(p_format, 1);
+		pool->normal_stride = rs->mesh_surface_get_format_normal_tangent_stride(p_format, 1);
+		pool->attribute_stride = rs->mesh_surface_get_format_attribute_stride(p_format, 1);
+		pool->slot_bytes = PAGE_BYTES + (uint64_t)VirtualGeometry::PAGE_VERTICES * (pool->position_stride + pool->normal_stride + pool->attribute_stride);
+	}
+	pools.insert(key, pool);
+	return pool;
+}
+
+void VirtualGeometryRD::_free_pool_buffers(Pool *p_pool) {
 	RD *rd = RD::get_singleton();
-	p_slots = MIN(p_slots, pool_slots_max);
-	if (p_slots <= pool_slots) {
+	MutexLock lock(p_pool->arrays_mutex);
+	p_pool->arrays.clear(); // Freed with the vertex buffer they read.
+	for (RID *rid : { &p_pool->pages, &p_pool->vertex_buffer, &p_pool->attribute_buffer }) {
+		if (rid->is_valid()) {
+			rd->free_rid(*rid);
+			*rid = RID();
+		}
+	}
+}
+
+// Makes the pool's buffers p_slots slots long. Without a remap the slots keep their numbers (the pool grows); with one,
+// p_remap gives each old slot's new number, or NO_SLOT for a slot whose page has gone (the pool is compacted).
+void VirtualGeometryRD::_resize_pool(Pool *p_pool, uint32_t p_slots, const LocalVector<uint32_t> *p_remap) {
+	RD *rd = RD::get_singleton();
+	const uint64_t vertices_new = (uint64_t)p_slots * VirtualGeometry::PAGE_VERTICES;
+	const uint64_t vertices_old = (uint64_t)p_pool->slot_count * VirtualGeometry::PAGE_VERTICES;
+	const uint64_t ps = p_pool->position_stride;
+	const uint64_t ns = p_pool->normal_stride;
+	const uint64_t as = p_pool->attribute_stride;
+
+	RID pages = rd->storage_buffer_create((uint64_t)p_slots * PAGE_BYTES);
+	RID vertex_buffer;
+	RID attribute_buffer;
+	if (p_pool->vertices) {
+		// An uncompressed normal without a tangent is read as four components (see MeshStorage::mesh_add_surface), so the
+		// last one reads 4 bytes past the end.
+		vertex_buffer = rd->vertex_buffer_create(vertices_new * (ps + ns) + 4);
+		if (as) {
+			attribute_buffer = rd->vertex_buffer_create(vertices_new * as);
+		}
+	}
+	// The normals and tangents follow the positions of every slot, so their block moves when the pool's size changes.
+	auto copy_slots = [&](uint32_t p_from, uint32_t p_to, uint32_t p_count) {
+		const uint64_t vf = (uint64_t)p_from * VirtualGeometry::PAGE_VERTICES;
+		const uint64_t vt = (uint64_t)p_to * VirtualGeometry::PAGE_VERTICES;
+		const uint64_t vc = (uint64_t)p_count * VirtualGeometry::PAGE_VERTICES;
+		rd->buffer_copy(p_pool->pages, pages, (uint64_t)p_from * PAGE_BYTES, (uint64_t)p_to * PAGE_BYTES, (uint64_t)p_count * PAGE_BYTES);
+		if (p_pool->vertices) {
+			rd->buffer_copy(p_pool->vertex_buffer, vertex_buffer, vf * ps, vt * ps, vc * ps);
+			if (ns) {
+				rd->buffer_copy(p_pool->vertex_buffer, vertex_buffer, vertices_old * ps + vf * ns, vertices_new * ps + vt * ns, vc * ns);
+			}
+			if (as) {
+				rd->buffer_copy(p_pool->attribute_buffer, attribute_buffer, vf * as, vt * as, vc * as);
+			}
+		}
+	};
+	LocalVector<Slot> slots;
+	slots.resize(p_slots);
+	if (p_pool->pages.is_valid() && p_pool->slot_count) {
+		if (!p_remap) {
+			const uint32_t kept = MIN(p_pool->slot_count, p_slots);
+			copy_slots(0, 0, kept);
+			for (uint32_t i = 0; i < kept; i++) {
+				slots[i] = p_pool->slots[i];
+			}
+		} else {
+			for (uint32_t i = 0; i < p_pool->slot_count; i++) {
+				const uint32_t to = (*p_remap)[i];
+				if (to == NO_SLOT) {
+					continue;
+				}
+				copy_slots(i, to, 1);
+				slots[to] = p_pool->slots[i];
+				const Slot &slot = slots[to];
+				if (slot.surface && to != i) {
+					_set_table_entry(slot.surface, slot.page, to);
+				}
+			}
+		}
+	}
+	_free_pool_buffers(p_pool);
+	p_pool->pages = pages;
+	p_pool->vertex_buffer = vertex_buffer;
+	p_pool->attribute_buffer = attribute_buffer;
+	p_pool->slots = slots;
+	p_pool->slot_count = p_slots;
+	p_pool->victim_queue.clear();
+	// The free slots, the lowest numbers on the end, so they are used first.
+	p_pool->free_slots.clear();
+	for (uint32_t i = p_slots; i > 0; i--) {
+		if (p_pool->slots[i - 1].surface == nullptr) {
+			p_pool->free_slots.push_back(i - 1);
+		}
+	}
+}
+
+void VirtualGeometryRD::_grow_pool(Pool *p_pool, uint32_t p_slots) {
+	const uint64_t others = _get_pools_bytes() - p_pool->get_bytes();
+	const uint64_t room = budget_bytes > others ? budget_bytes - others : 0;
+	p_slots = (uint32_t)MIN((uint64_t)p_slots, MIN(room / p_pool->slot_bytes, (uint64_t)(1 << 20)));
+	if (p_slots <= p_pool->slot_count) {
 		return;
 	}
-	RID bigger = rd->storage_buffer_create((uint64_t)p_slots * PAGE_BYTES);
-	if (pool.is_valid()) {
-		rd->buffer_copy(pool, bigger, 0, 0, (uint64_t)pool_slots * PAGE_BYTES);
-		rd->free_rid(pool);
+	_resize_pool(p_pool, p_slots, nullptr);
+}
+
+// The pools over a lowered budget: each shrinks in proportion. The unused pages go first, the finest of them first,
+// then the rest move down into the slots kept. Pages in use, the coarsest pages and the pages others depend on stay.
+void VirtualGeometryRD::_shrink_pools() {
+	const uint64_t total = _get_pools_bytes();
+	if (total <= budget_bytes || total == 0) {
+		return;
 	}
-	pool = bigger;
-	slots.resize(p_slots);
-	// The new slots go on the end of the free list, so the lowest numbers are used first.
-	LocalVector<uint32_t> fresh;
-	for (uint32_t i = p_slots; i > pool_slots; i--) {
-		fresh.push_back(i - 1);
+	const double ratio = (double)budget_bytes / (double)total;
+	for (KeyValue<uint64_t, Pool *> &kv : pools) {
+		Pool *pool = kv.value;
+		const uint32_t target = (uint32_t)((double)pool->slot_count * ratio);
+		struct Candidate {
+			uint32_t level;
+			uint64_t last_used;
+			uint32_t slot;
+			bool operator<(const Candidate &p_other) const {
+				if (level != p_other.level) {
+					return level < p_other.level;
+				}
+				return last_used != p_other.last_used ? last_used < p_other.last_used : slot < p_other.slot;
+			}
+		};
+		// Evicting a page can free the pages it depended on, so go round until nothing more goes.
+		bool progress = true;
+		while (progress && pool->slot_count - pool->free_slots.size() > target) {
+			progress = false;
+			LocalVector<Candidate> candidates;
+			for (uint32_t i = 0; i < pool->slot_count; i++) {
+				const Slot &slot = pool->slots[i];
+				if (_can_evict(slot, stream_frame)) {
+					candidates.push_back({ slot.surface->view.pages[slot.page].min_level, slot.last_used, i });
+				}
+			}
+			candidates.sort();
+			for (const Candidate &c : candidates) {
+				if (pool->slot_count - pool->free_slots.size() <= target) {
+					break;
+				}
+				const Slot &slot = pool->slots[c.slot];
+				if (_can_evict(slot, stream_frame)) {
+					_evict_page(slot.surface, slot.page);
+					progress = true;
+				}
+			}
+		}
+		const uint32_t used = pool->slot_count - pool->free_slots.size();
+		const uint32_t keep = MAX(target, used);
+		if (keep >= pool->slot_count) {
+			continue;
+		}
+		LocalVector<uint32_t> remap;
+		remap.resize(pool->slot_count);
+		uint32_t next = 0;
+		for (uint32_t i = 0; i < pool->slot_count; i++) {
+			remap[i] = pool->slots[i].surface ? next++ : NO_SLOT;
+		}
+		_resize_pool(pool, keep, &remap);
 	}
-	for (uint32_t i = 0; i < free_slots.size(); i++) {
-		fresh.push_back(free_slots[i]);
-	}
-	free_slots = fresh;
-	pool_slots = p_slots;
+}
+
+bool VirtualGeometryRD::_can_evict(const Slot &p_slot, uint64_t p_frame) const {
+	// A page a cull of this frame may have drawn from stays until the frame's draws have read its vertices.
+	return p_slot.surface && p_slot.protect_frame != p_frame && p_slot.surface->culled_frame != p_frame && !p_slot.surface->view.pages[p_slot.page].is_pinned() && p_slot.surface->dependents[p_slot.page] == 0;
 }
 
 // A slot for a page: a free one, a bigger pool, or the least recently used page that nothing resident depends on.
-uint32_t VirtualGeometryRD::_acquire_slot(uint64_t p_frame, bool p_force) {
-	if (free_slots.is_empty() && pool_slots < pool_slots_max) {
-		_grow_pool(MAX(pool_slots * 2, 128u));
+uint32_t VirtualGeometryRD::_acquire_slot(Pool *p_pool, uint64_t p_frame) {
+	if (p_pool->free_slots.is_empty()) {
+		const uint32_t first = (uint32_t)MAX((uint64_t)8, (uint64_t)(4 * 1024 * 1024) / p_pool->slot_bytes);
+		_grow_pool(p_pool, MAX(p_pool->slot_count * 2, first));
 	}
-	if (!free_slots.is_empty()) {
-		const uint32_t slot = free_slots[free_slots.size() - 1];
-		free_slots.resize(free_slots.size() - 1);
+	if (p_pool->free_slots.is_empty() && p_pool->slot_count == 0) {
+		_grow_pool(p_pool, 1); // A budget smaller than the first allocation still gets what fits.
+	}
+	if (!p_pool->free_slots.is_empty()) {
+		const uint32_t slot = p_pool->free_slots[p_pool->free_slots.size() - 1];
+		p_pool->free_slots.resize(p_pool->free_slots.size() - 1);
 		return slot;
 	}
 	// The least recently used pages that can go: found for a whole batch with one pass over the slots, then handed out one at
 	// a time (each checked again, since the loads in between change what depends on what), so the loads of a frame do not
 	// each scan the pool.
-	(void)p_force;
 	uint32_t victim = NO_SLOT;
 	for (int attempt = 0; attempt < 2 && victim == NO_SLOT; attempt++) {
-		while (!victim_queue.is_empty() && victim == NO_SLOT) {
-			const uint32_t candidate = victim_queue[victim_queue.size() - 1];
-			victim_queue.resize(victim_queue.size() - 1);
-			const Slot &slot = slots[candidate];
-			if (slot.surface && slot.protect_frame != p_frame && !slot.surface->view.pages[slot.page].is_pinned() && slot.surface->dependents[slot.page] == 0) {
+		while (!p_pool->victim_queue.is_empty() && victim == NO_SLOT) {
+			const uint32_t candidate = p_pool->victim_queue[p_pool->victim_queue.size() - 1];
+			p_pool->victim_queue.resize(p_pool->victim_queue.size() - 1);
+			if (candidate < p_pool->slot_count && _can_evict(p_pool->slots[candidate], p_frame)) {
 				victim = candidate;
 			}
 		}
@@ -358,12 +590,11 @@ uint32_t VirtualGeometryRD::_acquire_slot(uint64_t p_frame, bool p_force) {
 				bool operator<(const Candidate &p_other) const { return last_used != p_other.last_used ? last_used < p_other.last_used : slot < p_other.slot; }
 			};
 			LocalVector<Candidate> candidates;
-			for (uint32_t i = 0; i < slots.size(); i++) {
-				const Slot &slot = slots[i];
-				if (!slot.surface || slot.protect_frame == p_frame || slot.surface->view.pages[slot.page].is_pinned() || slot.surface->dependents[slot.page] > 0) {
-					continue;
+			for (uint32_t i = 0; i < p_pool->slot_count; i++) {
+				const Slot &slot = p_pool->slots[i];
+				if (_can_evict(slot, p_frame)) {
+					candidates.push_back({ slot.last_used, i });
 				}
-				candidates.push_back({ slot.last_used, i });
 			}
 			const uint32_t keep = MIN(candidates.size(), 256u);
 			if (keep == 0) {
@@ -373,16 +604,16 @@ uint32_t VirtualGeometryRD::_acquire_slot(uint64_t p_frame, bool p_force) {
 			sorter.partial_sort(0, candidates.size(), keep, candidates.ptr());
 			// The queue is popped from the end: the oldest last.
 			for (uint32_t i = keep; i > 0; i--) {
-				victim_queue.push_back(candidates[i - 1].slot);
+				p_pool->victim_queue.push_back(candidates[i - 1].slot);
 			}
 		}
 	}
 	if (victim == NO_SLOT) {
 		return NO_SLOT;
 	}
-	_evict_page(slots[victim].surface, slots[victim].page);
-	const uint32_t slot = free_slots[free_slots.size() - 1];
-	free_slots.resize(free_slots.size() - 1);
+	_evict_page(p_pool->slots[victim].surface, p_pool->slots[victim].page);
+	const uint32_t slot = p_pool->free_slots[p_pool->free_slots.size() - 1];
+	p_pool->free_slots.resize(p_pool->free_slots.size() - 1);
 	return slot;
 }
 
@@ -402,8 +633,8 @@ void VirtualGeometryRD::_evict_page(SurfaceGPU *p_surface, uint32_t p_page) {
 	}
 	_set_table_entry(p_surface, p_page, NO_SLOT);
 	p_surface->resident_pages--;
-	slots[slot].surface = nullptr;
-	free_slots.push_back(slot);
+	p_surface->pool->slots[slot].surface = nullptr;
+	p_surface->pool->free_slots.push_back(slot);
 	stat_evictions++;
 	_update_partial(p_surface);
 }
@@ -413,15 +644,18 @@ bool VirtualGeometryRD::_load_page(SurfaceGPU *p_surface, uint32_t p_page, uint6
 	if (p_surface->table[p_page] != NO_SLOT) {
 		return true;
 	}
+	Pool *pool = p_surface->pool;
 	const VirtualGeometry::PageInfo &info = p_surface->view.pages[p_page];
 	for (uint32_t d = 0; d < info.dep_count; d++) {
 		const uint32_t dep = p_surface->view.deps[info.dep_first + d];
 		if (p_surface->table[dep] == NO_SLOT) {
 			return false;
 		}
-		slots[p_surface->table[dep]].protect_frame = p_frame; // Evicting it now would orphan this page.
+		pool->slots[p_surface->table[dep]].protect_frame = p_frame; // Evicting it now would orphan this page.
 	}
-	const uint64_t bytes = (uint64_t)info.size_words * 4;
+	// With the vertices in the pool, the page's vertex list stays behind (the cull does not read it) and its vertices go.
+	const uint32_t skipped_words = pool->vertices ? info.vertex_count : 0;
+	const uint64_t bytes = (uint64_t)(info.size_words - skipped_words) * 4 + (pool->vertices ? (uint64_t)info.vertex_count * (pool->position_stride + pool->normal_stride + pool->attribute_stride) : 0);
 	if (!p_force) {
 		// The streaming's own allowance for the frame (at least one page always goes), then the engine's shared one.
 		if (upload_bytes_per_frame > 0 && stream_upload_used > 0 && stream_upload_used + bytes > upload_bytes_per_frame) {
@@ -432,7 +666,7 @@ bool VirtualGeometryRD::_load_page(SurfaceGPU *p_surface, uint32_t p_page, uint6
 			return false;
 		}
 	}
-	const uint32_t slot = _acquire_slot(p_frame, p_force);
+	const uint32_t slot = _acquire_slot(pool, p_frame);
 	if (slot == NO_SLOT) {
 		if (!warned_pool_full) {
 			warned_pool_full = true;
@@ -440,20 +674,184 @@ bool VirtualGeometryRD::_load_page(SurfaceGPU *p_surface, uint32_t p_page, uint6
 		}
 		return false;
 	}
-	RD::get_singleton()->buffer_update(pool, (uint64_t)slot * PAGE_BYTES, bytes, p_surface->view.payload + info.offset_words);
+	RD::get_singleton()->buffer_update(pool->pages, (uint64_t)slot * PAGE_BYTES + skipped_words * 4, (uint64_t)(info.size_words - skipped_words) * 4, p_surface->view.payload + info.offset_words + skipped_words);
+	if (pool->vertices) {
+		_gather_page_vertices(p_surface, p_page, slot);
+	}
 	stream_upload_used += bytes;
-	slots[slot].surface = p_surface;
-	slots[slot].page = p_page;
-	slots[slot].last_used = p_frame + 1;
-	slots[slot].protect_frame = p_frame;
+	Slot &s = pool->slots[slot];
+	s.surface = p_surface;
+	s.page = p_page;
+	s.last_used = p_frame + 1;
+	s.protect_frame = p_frame;
 	for (uint32_t d = 0; d < info.dep_count; d++) {
 		p_surface->dependents[p_surface->view.deps[info.dep_first + d]]++;
 	}
-	_set_table_entry(p_surface, p_page, slot);
+	if (pool->vertices) {
+		p_surface->table[p_page] = slot; // The GPU's entry is written when the vertices land (_finish_gathers()).
+	} else {
+		_set_table_entry(p_surface, p_page, slot);
+	}
 	p_surface->resident_pages++;
 	stat_loads++;
 	_update_partial(p_surface);
 	return true;
+}
+
+// Copies the vertices a page lists out of the surface's vertex data into the page's slot of the vertex pool. The copies of a
+// frame's loads are queued, started together on the worker threads at the end of the streaming step (_start_gathers()) and
+// uploaded at the start of the next one (_finish_gathers()), so the frame never waits for them. Until then the page is
+// resident on the CPU side (its slot is taken, the loader counts it) but not in the GPU's page table, so the cull draws its
+// stand-in for that frame.
+template <uint32_t S>
+static void _gather_fixed(uint8_t *r_out, const uint8_t *p_source, const uint32_t *p_list, uint32_t p_count) {
+	for (uint32_t i = 0; i < p_count; i++) {
+		memcpy(r_out + (size_t)i * S, p_source + (size_t)p_list[i] * S, S);
+	}
+}
+
+// The common strides as fixed-size copies (a copy of a size the compiler knows is a load and a store, a call otherwise); the
+// list is in ascending order, so the reads go forwards through the arrays.
+static void _gather_stream(uint8_t *r_out, const uint8_t *p_source, uint32_t p_stride, const uint32_t *p_list, uint32_t p_count) {
+	switch (p_stride) {
+		case 4:
+			_gather_fixed<4>(r_out, p_source, p_list, p_count);
+			break;
+		case 8:
+			_gather_fixed<8>(r_out, p_source, p_list, p_count);
+			break;
+		case 12:
+			_gather_fixed<12>(r_out, p_source, p_list, p_count);
+			break;
+		case 16:
+			_gather_fixed<16>(r_out, p_source, p_list, p_count);
+			break;
+		case 20:
+			_gather_fixed<20>(r_out, p_source, p_list, p_count);
+			break;
+		case 24:
+			_gather_fixed<24>(r_out, p_source, p_list, p_count);
+			break;
+		default:
+			for (uint32_t i = 0; i < p_count; i++) {
+				memcpy(r_out + (size_t)i * p_stride, p_source + (size_t)p_list[i] * p_stride, p_stride);
+			}
+	}
+}
+
+void VirtualGeometryRD::_gather_page_vertices(SurfaceGPU *p_surface, uint32_t p_page, uint32_t p_slot) {
+	PendingGather g;
+	g.surface = p_surface;
+	g.page = p_page;
+	g.slot = p_slot;
+	pending_gathers.push_back(g);
+}
+
+void VirtualGeometryRD::_gather_one(void *p_userdata, uint32_t p_index) {
+	const VirtualGeometryRD *self = static_cast<const VirtualGeometryRD *>(p_userdata);
+	const PendingGather &g = self->inflight_gathers[p_index];
+	if (g.vertex_data == nullptr) {
+		return;
+	}
+	const Pool *pool = g.surface->pool;
+	const VirtualGeometry::PageInfo &info = g.surface->view.pages[g.page];
+	const uint32_t *list = g.surface->view.payload + info.offset_words;
+	uint8_t *out = self->gather_out + g.scratch_offset;
+	_gather_stream(out, g.vertex_data, pool->position_stride, list, info.vertex_count);
+	out += (size_t)info.vertex_count * pool->position_stride;
+	if (pool->normal_stride) {
+		_gather_stream(out, g.vertex_data + (size_t)g.surface->view.header.source_vertex_count * pool->position_stride, pool->normal_stride, list, info.vertex_count);
+		out += (size_t)info.vertex_count * pool->normal_stride;
+	}
+	if (pool->attribute_stride && g.attribute_data) {
+		_gather_stream(out, g.attribute_data, pool->attribute_stride, list, info.vertex_count);
+	}
+}
+
+void VirtualGeometryRD::_start_gathers() {
+	_finish_gathers(); // One batch at a time: the scratch memory and the order of the table writes depend on it.
+	if (pending_gathers.is_empty()) {
+		return;
+	}
+	SWAP(inflight_gathers, pending_gathers);
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	size_t total = 0;
+	for (PendingGather &g : inflight_gathers) {
+		if (!mesh_storage->mesh_surface_get_virtual_geometry_vertex_source(g.surface->mesh_surface, g.vertex_data, g.attribute_data)) {
+			g.vertex_data = nullptr;
+			continue;
+		}
+		const Pool *pool = g.surface->pool;
+		g.scratch_offset = total;
+		total += (size_t)g.surface->view.pages[g.page].vertex_count * (pool->position_stride + pool->normal_stride + pool->attribute_stride);
+	}
+	gather_scratch.resize(total);
+	gather_out = gather_scratch.ptr();
+	// The copies read scattered vertices out of arrays far bigger than the caches, so they go to the worker threads.
+	gather_group = WorkerThreadPool::get_singleton()->add_native_group_task(&VirtualGeometryRD::_gather_one, this, inflight_gathers.size(), -1, false, "VirtualGeometryGather");
+}
+
+void VirtualGeometryRD::_finish_gathers() {
+	if (inflight_gathers.is_empty()) {
+		return;
+	}
+	if (gather_group != WorkerThreadPool::INVALID_TASK_ID) {
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(gather_group);
+		gather_group = WorkerThreadPool::INVALID_TASK_ID;
+	}
+	// The uploads, in the order the pages were loaded (a slot loaded twice ends up with the later page's vertices), then the
+	// page table entries of the pages still in their slots, in the same order, so a page never shows on the GPU before the
+	// pages it depends on (they were loaded first, in this batch or an earlier one).
+	RD *rd = RD::get_singleton();
+	for (const PendingGather &g : inflight_gathers) {
+		if (g.vertex_data == nullptr) {
+			continue;
+		}
+		const Pool *pool = g.surface->pool;
+		const uint64_t n = g.surface->view.pages[g.page].vertex_count;
+		if (n == 0) {
+			continue;
+		}
+		const uint64_t first = (uint64_t)g.slot * VirtualGeometry::PAGE_VERTICES;
+		const uint64_t pool_vertices = (uint64_t)pool->slot_count * VirtualGeometry::PAGE_VERTICES;
+		const uint8_t *data = gather_scratch.ptr() + g.scratch_offset;
+		rd->buffer_update(pool->vertex_buffer, first * pool->position_stride, n * pool->position_stride, data);
+		data += n * pool->position_stride;
+		if (pool->normal_stride) {
+			rd->buffer_update(pool->vertex_buffer, pool_vertices * pool->position_stride + first * pool->normal_stride, n * pool->normal_stride, data);
+			data += n * pool->normal_stride;
+		}
+		if (pool->attribute_stride && g.attribute_data) {
+			rd->buffer_update(pool->attribute_buffer, first * pool->attribute_stride, n * pool->attribute_stride, data);
+		}
+	}
+	for (const PendingGather &g : inflight_gathers) {
+		if (g.surface->table[g.page] == g.slot) {
+			_set_table_entry(g.surface, g.page, g.slot);
+		}
+	}
+	inflight_gathers.clear();
+}
+
+void VirtualGeometryRD::get_vertex_array(const Draw &p_draw, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array, RD::VertexFormatID &r_vertex_format) {
+	Pool *pool = p_draw.vertex_pool;
+	ERR_FAIL_NULL(pool);
+	MutexLock lock(pool->arrays_mutex);
+	for (const Pool::ArrayVersion &v : pool->arrays) {
+		if (v.input_mask == p_input_mask && v.motion_vectors == p_input_motion_vectors && v.point_size == p_point_size_emulated) {
+			r_vertex_array = v.array;
+			r_vertex_format = v.format;
+			return;
+		}
+	}
+	Pool::ArrayVersion v;
+	v.input_mask = p_input_mask;
+	v.motion_vectors = p_input_motion_vectors;
+	v.point_size = p_point_size_emulated;
+	v.array = MeshStorage::get_singleton()->mesh_format_vertex_array_create(pool->format, pool->vertex_buffer, pool->attribute_buffer, pool->slot_count * VirtualGeometry::PAGE_VERTICES, p_input_mask, p_input_motion_vectors, p_point_size_emulated, v.format);
+	pool->arrays.push_back(v);
+	r_vertex_array = v.array;
+	r_vertex_format = v.format;
 }
 
 void VirtualGeometryRD::_feedback_done(const PackedByteArray &p_data, int64_t p_surface_id, int64_t p_frame) {
@@ -488,7 +886,8 @@ void VirtualGeometryRD::_stream_surface(SurfaceGPU *p_surface, uint64_t p_frame)
 	for (uint32_t i = 0; i < pages; i++) {
 		const uint32_t slot = p_surface->table[i];
 		if (slot != NO_SLOT && uses[i]) {
-			slots[slot].last_used = MAX(slots[slot].last_used, (uint64_t)uses[i]);
+			Slot &s = p_surface->pool->slots[slot];
+			s.last_used = MAX(s.last_used, (uint64_t)uses[i]);
 		}
 	}
 
@@ -867,9 +1266,15 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	if (stream_frame != frame_now) {
 		stream_frame = frame_now;
 		stream_upload_used = 0;
+		_finish_gathers();
+		if (budget_changed) {
+			budget_changed = false;
+			_shrink_pools();
+		}
 		for (const KeyValue<uint64_t, SurfaceGPU *> &kv : surfaces_by_id) {
 			_stream_surface(kv.value, frame_now);
 		}
+		_start_gathers();
 	}
 
 	struct Item {
@@ -880,6 +1285,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	for (uint32_t i = 0; i < p_instances.size(); i++) {
 		SurfaceGPU *s = _get_surface(p_instances[i].surface);
 		if (s && p_instances[i].view_index < p_views.size()) {
+			s->culled_frame = frame_now; // Its pages stay until this frame's draws have read them.
 			items.push_back({ s, i });
 		}
 	}
@@ -954,6 +1360,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		d.transform = ci.transform;
 		d.clusters = s->clusters;
 		d.level_count = s->level_count;
+		d.vertex_pool = (s->streamed && s->pool->vertices) ? s->pool : nullptr;
 		r_result.draw_for_element[ci.list_index] = r_result.draws.size();
 		r_result.draws.push_back(d);
 	}
@@ -1108,7 +1515,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 				RD::Uniform u_tasks(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, s->tasks);
 				RD::Uniform u_work(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, buffer.work_buffer);
 				RD::Uniform u_args(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_first_pass ? buffer.args_buffer : buffer.dummy_buffer);
-				RD::Uniform u_pool(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, s->streamed ? pool : s->dedicated_pool);
+				RD::Uniform u_pool(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, s->streamed ? s->pool->pages : s->dedicated_pool);
 				RD::Uniform u_index(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, buffer.index_buffer);
 				RD::Uniform u_table(RD::UNIFORM_TYPE_STORAGE_BUFFER, 12, s->page_table);
 				RD::Uniform u_feedback(RD::UNIFORM_TYPE_STORAGE_BUFFER, 13, s->feedback);
@@ -1127,6 +1534,8 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 			pc.frame = (uint32_t)frame_now + 1;
 			pc.partial = s->partial ? 1 : 0;
 			pc.page_count = s->page_count;
+			pc.pooled_vertices = (s->streamed && s->pool->vertices) ? 1 : 0;
+			pc.pad[0] = pc.pad[1] = pc.pad[2] = 0;
 			if (hierarchy) {
 				// First pass: a thread per task of every instance. Second: a workgroup per task that passed.
 				pc.mode = p_first_pass ? 0 : 1;
@@ -1168,7 +1577,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	frame_counter++;
 	if (print_statistics && frame_counter % 120 == 0) {
 		const StreamingStats ss = get_streaming_stats();
-		print_line(vformat("VG streaming: %d of %d pages resident, %d of %d pool slots used (%d KB), %d loads, %d evictions", (int)ss.resident_pages, (int)ss.total_pages, (int)ss.pool_slots_used, (int)ss.pool_slots, (int)(ss.pool_slots_used * PAGE_BYTES / 1024), (int)ss.loads, (int)ss.evictions));
+		print_line(vformat("VG streaming: %d of %d pages resident, %d of %d pool slots used (%d of %d KB, %d KB of vertices, budget %d KB, %d pools), %d loads, %d evictions", (int)ss.resident_pages, (int)ss.total_pages, (int)ss.pool_slots_used, (int)ss.pool_slots, (int)(ss.pool_bytes_used / 1024), (int)(ss.pool_bytes / 1024), (int)(ss.vertex_pool_bytes / 1024), (int)(ss.budget_bytes / 1024), (int)ss.pools, (int)ss.loads, (int)ss.evictions));
 		print_line(vformat("VG cull %d: %d instances in %d views test %d of %d clusters, %d command slots", (int)p_context, (int)items.size(), (int)p_views.size(), (int)tested, (int)possible, (int)total_commands));
 	}
 }
@@ -1192,7 +1601,11 @@ void VirtualGeometryRD::draw_debug(RD::DrawListID p_list, RD::FramebufferFormatI
 		RID vertex_array;
 		RD::VertexFormatID vertex_format = RD::INVALID_ID;
 		// Positions are all it needs (attribute 0).
-		mesh_storage->mesh_surface_get_vertex_arrays_and_format(d.surface, 1, false, false, vertex_array, vertex_format);
+		if (d.vertex_pool) {
+			get_vertex_array(d, 1, false, false, vertex_array, vertex_format);
+		} else {
+			mesh_storage->mesh_surface_get_vertex_arrays_and_format(d.surface, 1, false, false, vertex_array, vertex_format);
+		}
 		RID pipeline_rid = debug_pipeline.get_render_pipeline(vertex_format, p_framebuffer_format);
 		if (pipeline_rid.is_null()) {
 			continue;

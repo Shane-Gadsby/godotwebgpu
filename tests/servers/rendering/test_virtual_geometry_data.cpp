@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_virtual_geometry_data)
 
+#include "core/templates/hash_set.h"
 #include "servers/rendering/virtual_geometry_data.h"
 
 #include <float.h>
@@ -286,6 +287,161 @@ TEST_CASE("[VirtualGeometry] A blob of the first format is rewritten in the curr
 	Vector<uint8_t> truncated = old;
 	truncated.resize(old.size() - 8);
 	CHECK(upgrade(truncated).is_empty());
+}
+
+TEST_CASE("[VirtualGeometry] Each page lists the vertices its clusters use, within the vertex pool's slot") {
+	// 256 leaves of 20 vertices each: the leaf level needs more vertices than a page may list, so the limit is what cuts it.
+	Dag dag = make_dag(256);
+	const Dag source_dag = make_dag(256);
+	const LocalVector<PackCluster> &original = source_dag.clusters;
+	Vector<uint8_t> blob = pack(dag.clusters, info_for(dag));
+	REQUIRE(!blob.is_empty());
+	View view;
+	REQUIRE(parse(blob, view));
+
+	uint32_t listed_total = 0;
+	uint32_t fullest = 0;
+	for (uint32_t p = 0; p < view.header.page_count; p++) {
+		const PageInfo &page = view.pages[p];
+		CHECK(page.vertex_count <= PAGE_VERTICES);
+		CHECK(page.vertex_count <= page.size_words);
+		fullest = MAX(fullest, page.vertex_count);
+		listed_total += page.vertex_count;
+		// No vertex twice in a list.
+		HashSet<uint32_t> seen;
+		const uint32_t *list = view.payload + page.offset_words;
+		for (uint32_t k = 0; k < page.vertex_count; k++) {
+			CHECK(!seen.has(list[k]));
+			seen.insert(list[k]);
+			CHECK(list[k] < view.header.source_vertex_count);
+		}
+	}
+	CHECK(view.header.page_vertex_count == listed_total);
+	CHECK(fullest > PAGE_VERTICES / 2); // The test is about the limit: some page comes near it.
+
+	// What the cull does with the vertex pool: a corner's position in its page's list, plus the slot's first vertex, finds
+	// the vertex the page copied there. Here the slot is the page's number and the pool is the pages' lists one after the other.
+	for (uint32_t i = 0; i < view.header.cluster_count; i++) {
+		const Cluster &c = view.clusters[i];
+		const PageInfo &page = view.pages[c.page];
+		const uint32_t *base = view.payload + page.offset_words;
+		const uint32_t *table = base + c.data_offset;
+		CHECK(c.data_offset >= page.vertex_count);
+		CHECK(c.data_offset + (c.get_vertex_count() + 1) / 2 + (c.get_triangle_count() * 3 + 3) / 4 <= page.size_words);
+		const uint8_t *triangles = reinterpret_cast<const uint8_t *>(table + (c.get_vertex_count() + 1) / 2);
+		const uint32_t source = (uint32_t)c.bounds_center[0];
+		REQUIRE(source < original.size());
+		for (uint32_t k = 0; k < c.get_triangle_count() * 3; k++) {
+			const uint32_t local = triangles[k];
+			REQUIRE(local < c.get_vertex_count());
+			const uint32_t position = (table[local >> 1] >> ((local & 1) * 16)) & 0xffff;
+			REQUIRE(position < page.vertex_count);
+			const uint32_t pooled = c.page * PAGE_VERTICES + position;
+			const uint32_t vertex = view.payload[view.pages[pooled / PAGE_VERTICES].offset_words + pooled % PAGE_VERTICES];
+			CHECK(vertex == original[source].indices[k]);
+		}
+	}
+}
+
+// Writes a version 4 blob of a parsed current one: no vertex lists, 32 byte pages, 32-bit global indices in each table.
+static Vector<uint8_t> downgrade_to_v4(const View &p_view) {
+	struct PageInfoV4 {
+		uint32_t offset_words, size_words, dep_first, dep_count, min_level, max_level, flags, cluster_count;
+	};
+	LocalVector<Cluster> clusters;
+	LocalVector<PageInfoV4> pages;
+	LocalVector<uint32_t> payload;
+	for (uint32_t i = 0; i < p_view.header.cluster_count; i++) {
+		clusters.push_back(p_view.clusters[i]);
+	}
+	for (uint32_t p = 0; p < p_view.header.page_count; p++) {
+		const PageInfo &page = p_view.pages[p];
+		PageInfoV4 old = { (uint32_t)payload.size(), 0, page.dep_first, page.dep_count, page.min_level, page.max_level, page.flags, page.cluster_count };
+		const uint32_t *base = p_view.payload + page.offset_words;
+		for (uint32_t i = 0; i < clusters.size(); i++) {
+			Cluster &c = clusters[i];
+			if (c.page != p) {
+				continue;
+			}
+			const uint32_t *table = base + c.data_offset;
+			const uint32_t vertices = c.get_vertex_count();
+			c.data_offset = payload.size() - old.offset_words;
+			for (uint32_t k = 0; k < vertices; k++) {
+				payload.push_back(base[(table[k >> 1] >> ((k & 1) * 16)) & 0xffff]);
+			}
+			const uint32_t triangle_words = (c.get_triangle_count() * 3 + 3) / 4;
+			for (uint32_t k = 0; k < triangle_words; k++) {
+				payload.push_back(table[(vertices + 1) / 2 + k]);
+			}
+		}
+		old.size_words = payload.size() - old.offset_words;
+		pages.push_back(old);
+	}
+	Header h = p_view.header;
+	h.version = 4;
+	h.payload_words = payload.size();
+	h.page_vertex_count = 0;
+	Vector<uint8_t> out;
+	out.resize(sizeof(Header) + clusters.size() * sizeof(Cluster) + h.task_count * sizeof(Task) + pages.size() * sizeof(PageInfoV4) + h.dep_count * sizeof(uint32_t) + payload.size() * sizeof(uint32_t));
+	uint8_t *w = out.ptrw();
+	memcpy(w, &h, sizeof(Header));
+	w += sizeof(Header);
+	memcpy(w, clusters.ptr(), clusters.size() * sizeof(Cluster));
+	w += clusters.size() * sizeof(Cluster);
+	memcpy(w, p_view.tasks, h.task_count * sizeof(Task));
+	w += h.task_count * sizeof(Task);
+	memcpy(w, pages.ptr(), pages.size() * sizeof(PageInfoV4));
+	w += pages.size() * sizeof(PageInfoV4);
+	memcpy(w, p_view.deps, h.dep_count * sizeof(uint32_t));
+	w += h.dep_count * sizeof(uint32_t);
+	memcpy(w, payload.ptr(), payload.size() * sizeof(uint32_t));
+	return out;
+}
+
+TEST_CASE("[VirtualGeometry] A blob of format 4 (pages without vertex lists) is rewritten in the current one") {
+	Dag dag = make_dag(128);
+	const Dag source_dag = make_dag(128);
+	const LocalVector<PackCluster> &original = source_dag.clusters;
+	Vector<uint8_t> blob = pack(dag.clusters, info_for(dag));
+	REQUIRE(!blob.is_empty());
+	View current;
+	REQUIRE(parse(blob, current));
+	const Vector<uint8_t> old = downgrade_to_v4(current);
+
+	View view;
+	CHECK(!parse(old, view));
+	REQUIRE(is_upgradable(old));
+	Vector<uint8_t> converted = upgrade(old);
+	REQUIRE(!converted.is_empty());
+	REQUIRE(parse(converted, view));
+	CHECK(view.header.version == VERSION);
+	CHECK(view.header.cluster_count == original.size());
+	CHECK(view.header.page_vertex_count > 0);
+	CHECK(view.header.source_vertex_count == current.header.source_vertex_count);
+	CHECK(view.header.level_count == current.header.level_count);
+
+	LocalVector<uint32_t> indices;
+	for (uint32_t i = 0; i < view.header.cluster_count; i++) {
+		const Cluster &c = view.clusters[i];
+		const uint32_t source = (uint32_t)c.bounds_center[0];
+		REQUIRE(source < original.size());
+		CHECK(c.self_error == original[source].cluster.self_error);
+		CHECK(c.parent_error == original[source].cluster.parent_error);
+		CHECK(c.get_level() == original[source].cluster.get_level());
+		unpack_indices(view, i, indices);
+		REQUIRE(indices.size() == original[source].indices.size());
+		for (uint32_t k = 0; k < indices.size(); k++) {
+			CHECK(indices[k] == original[source].indices[k]);
+		}
+	}
+
+	// A truncated one is refused, and so is a version this build never wrote.
+	Vector<uint8_t> truncated = old;
+	truncated.resize(old.size() - 4);
+	CHECK(upgrade(truncated).is_empty());
+	Vector<uint8_t> other = old;
+	other.ptrw()[4] = 3;
+	CHECK(!is_upgradable(other));
 }
 
 } // namespace TestVirtualGeometryData
