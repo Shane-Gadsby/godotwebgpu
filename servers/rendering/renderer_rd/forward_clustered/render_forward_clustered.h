@@ -398,6 +398,7 @@ private:
 			float atmosphere_pad;
 
 			float atmosphere_aerial_color[4];
+			float atmosphere_moon_illumination[4];
 
 			// The clouds' shadow map (environment/clouds.cpp).
 			uint32_t cloud_shadow_enabled;

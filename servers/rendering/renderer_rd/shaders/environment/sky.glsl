@@ -93,8 +93,16 @@ layout(set = 0, binding = 2, std140) uniform SkySceneData {
 	vec3 atmosphere_illumination;
 	float atmosphere_pad0;
 
-	vec3 atmosphere_disc_radiance;
+	vec3 atmosphere_disc_radiance; // The sun's illumination times the disc intensity, before the air in front of it.
 	float atmosphere_pad1;
+
+	vec4 atmosphere_sun_look; // x: limb darkening, y: corona, z: corona size in sun radii, w: the atmosphere's top radius.
+	vec3 atmosphere_moon_direction;
+	float atmosphere_moon_radius;
+	vec3 atmosphere_moon_illumination; // The moon's colour times its energy, before the air in front of it.
+	float atmosphere_moon_enabled;
+	vec4 atmosphere_night; // x: stars, y: Milky Way, z: the moon disc's intensity.
+	vec4 atmosphere_star_rotation[3]; // The celestial sphere's rotation, the rows of a mat3.
 #endif
 }
 sky_scene_data;
@@ -136,6 +144,9 @@ layout(set = 3, binding = 0) uniform texture3D volumetric_fog_texture;
 // The physically based atmosphere's sky-view LUT (environment/atmosphere.cpp, shaders/environment/atmosphere.glsl): the
 // light scattered toward the camera per unit of sun illumination, and in alpha how much of space shows through.
 layout(set = 0, binding = 16) uniform texture2D atmosphere_sky_view;
+layout(set = 0, binding = 17) uniform texture2D atmosphere_transmittance;
+// The same, for the moon's light, when there is one.
+layout(set = 0, binding = 18) uniform texture2D atmosphere_sky_view_moon;
 #endif
 
 #ifdef USE_CUBEMAP_PASS
@@ -223,12 +234,11 @@ float atan2_approx(float y, float x) {
 }
 
 #ifdef ATMOSPHERE_ENABLED
-vec4 atmosphere_sky(vec3 dir) {
+vec4 atmosphere_sky(texture2D p_view_lut, vec3 dir, vec3 sun) {
 	float r = sky_scene_data.atmosphere_camera_radius;
 	float bottom = sky_scene_data.atmosphere_bottom_radius;
 
 	// The LUT's frame: the azimuth is measured from the sun's.
-	vec3 sun = sky_scene_data.atmosphere_sun_direction;
 	vec2 sun_h = sun.xz;
 	float sun_h_length = length(sun_h);
 	sun_h = sun_h_length > 1e-4 ? sun_h / sun_h_length : vec2(1.0, 0.0);
@@ -251,7 +261,134 @@ vec4 atmosphere_sky(vec3 dir) {
 	}
 	lut_uv.x = sqrt(0.5 - 0.5 * light_view_cos);
 
-	return textureLod(sampler2D(atmosphere_sky_view, SAMPLER_LINEAR_CLAMP), lut_uv, 0.0);
+	return textureLod(sampler2D(p_view_lut, SAMPLER_LINEAR_CLAMP), lut_uv, 0.0);
+}
+
+// The light that survives a straight path from the camera along a direction whose cosine to the zenith is mu: the
+// transmittance LUT of environment/atmosphere.glsl, looked up the same way.
+vec3 atmosphere_transmittance_at(float mu) {
+	float bottom = sky_scene_data.atmosphere_bottom_radius;
+	float top = sky_scene_data.atmosphere_sun_look.w;
+	float r = clamp(sky_scene_data.atmosphere_camera_radius, bottom, top);
+	float h = sqrt(top * top - bottom * bottom);
+	float rho = sqrt(max(0.0, r * r - bottom * bottom));
+	float disc = r * r * (mu * mu - 1.0) + top * top;
+	float d = max(0.0, -r * mu + sqrt(max(0.0, disc)));
+	float d_min = top - r;
+	float d_max = rho + h;
+	vec2 uv = vec2((d - d_min) / max(d_max - d_min, 1e-6), rho / h);
+	return textureLod(sampler2D(atmosphere_transmittance, SAMPLER_LINEAR_CLAMP), uv, 0.0).rgb;
+}
+
+// 1 above the planet's horizon as the camera sees it, 0 below: a sun or a moon sets behind the curve of the planet.
+float atmosphere_above_horizon(float mu, float soft) {
+	float r = sky_scene_data.atmosphere_camera_radius;
+	float bottom = sky_scene_data.atmosphere_bottom_radius;
+	float horizon_mu = -sqrt(max(1.0 - (bottom * bottom) / (r * r), 0.0));
+	return smoothstep(horizon_mu - soft, horizon_mu + soft, mu);
+}
+
+float atmosphere_hash13(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.zyx + 31.32);
+	return fract((p.x + p.y) * p.z);
+}
+
+vec3 atmosphere_hash33(vec3 p) {
+	vec3 q = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	q += dot(q, q.yxz + 33.33);
+	return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+float atmosphere_value_noise(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float n000 = atmosphere_hash13(i);
+	float n100 = atmosphere_hash13(i + vec3(1, 0, 0));
+	float n010 = atmosphere_hash13(i + vec3(0, 1, 0));
+	float n110 = atmosphere_hash13(i + vec3(1, 1, 0));
+	float n001 = atmosphere_hash13(i + vec3(0, 0, 1));
+	float n101 = atmosphere_hash13(i + vec3(1, 0, 1));
+	float n011 = atmosphere_hash13(i + vec3(0, 1, 1));
+	float n111 = atmosphere_hash13(i + vec3(1, 1, 1));
+	return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
+
+float atmosphere_fbm(vec3 p) {
+	float a = 0.5;
+	float sum = 0.0;
+	for (int i = 0; i < 4; i++) {
+		sum += a * atmosphere_value_noise(p);
+		p = p * 2.03 + vec3(11.7, 3.1, 7.3);
+		a *= 0.5;
+	}
+	return sum / 0.9375;
+}
+
+// The stars and the Milky Way seen from outside the air, in the celestial frame: +Y is the celestial pole, the
+// rotation the Environment gives (the time of day helper sets it) carries the frame into the world.
+vec3 atmosphere_night_sky(vec3 dir) {
+	vec3 d = vec3(dot(sky_scene_data.atmosphere_star_rotation[0].xyz, dir), dot(sky_scene_data.atmosphere_star_rotation[1].xyz, dir), dot(sky_scene_data.atmosphere_star_rotation[2].xyz, dir));
+	vec3 result = vec3(0.0);
+
+	if (sky_scene_data.atmosphere_night.x > 0.0) {
+		// One star at most per cell of a grid on the unit sphere, jittered away from the cell's edges so it never crosses one.
+		const float CELLS = 70.0;
+		vec3 p = d * CELLS;
+		vec3 cell = floor(p);
+		vec3 rnd = atmosphere_hash33(cell);
+		if (rnd.x < 0.16) {
+			vec3 rnd2 = atmosphere_hash33(cell + 17.0);
+			vec3 centre = cell + 0.3 + 0.4 * rnd2;
+			// How bright it is: the few bright ones out of many faint ones.
+			float mag = pow(rnd.y, 5.0);
+			float sigma = 0.11 + 0.1 * mag;
+			vec3 off = p - centre;
+			float profile = exp(-dot(off, off) / (2.0 * sigma * sigma));
+			vec3 tint = mix(vec3(1.0, 0.72, 0.5), vec3(0.62, 0.78, 1.0), rnd2.z);
+			tint = mix(vec3(1.0), tint, 0.65);
+			result += tint * profile * (0.25 + 5.0 * mag) * sky_scene_data.atmosphere_night.x;
+		}
+	}
+
+	if (sky_scene_data.atmosphere_night.y > 0.0) {
+		// The galactic plane: the pole at RA 192.86, Dec +27.13 and the centre at RA 266.40, Dec -28.94, in the frame's axes.
+		const vec3 GALACTIC_POLE = vec3(-0.8676, 0.4560, 0.1980);
+		const vec3 GALACTIC_CENTRE = vec3(-0.0549, -0.4849, 0.8727);
+		vec3 e_perp = cross(GALACTIC_POLE, GALACTIC_CENTRE);
+		float b = dot(d, GALACTIC_POLE);
+		float l = atan(dot(d, e_perp), dot(d, GALACTIC_CENTRE));
+		float patch_noise = atmosphere_fbm(d * 7.0);
+		float fine_noise = atmosphere_fbm(d * 26.0 + 5.0);
+		float width = 0.20 + 0.10 * exp(-l * l * 0.9);
+		float band = exp(-(b * b) / (width * width * 0.5)) * (0.45 + 0.9 * patch_noise);
+		float bulge = exp(-l * l * 1.2) * exp(-(b * b) / 0.045);
+		float lane = smoothstep(0.25, 0.75, atmosphere_fbm(vec3(d.xz * 9.0, b * 40.0) + 2.0)) * exp(-(b * b) / 0.004);
+		float lum = (band + 1.2 * bulge) * (0.6 + 0.8 * fine_noise) * (1.0 - 0.8 * lane);
+		vec3 colour = mix(vec3(0.62, 0.7, 0.95), vec3(1.0, 0.85, 0.6), clamp(bulge * 1.6, 0.0, 1.0));
+		result += colour * lum * 0.045 * sky_scene_data.atmosphere_night.y;
+	}
+	return result;
+}
+
+// What the light shows of the moon's disc at one pixel: Lommel-Seeliger shading of a sphere lit from where the sun is,
+// so the phase follows the sun and the moon's places.
+vec3 atmosphere_moon_disc(vec3 dir, float s, vec3 moon_dir, vec3 sun_dir) {
+	vec3 tangent = dir - moon_dir * dot(dir, moon_dir);
+	float tangent_length = length(tangent);
+	tangent = tangent_length > 1e-9 ? tangent / tangent_length : vec3(0.0);
+	float facing = sqrt(max(1.0 - s * s, 0.0));
+	vec3 n = tangent * s - moon_dir * facing;
+	float cos_i = max(dot(n, sun_dir), 0.0);
+	float shade = 2.0 * cos_i / (cos_i + facing + 1e-3);
+	// Maria: the moon keeps one face to the camera, so the pattern lives in a frame that only turns with the moon's direction.
+	vec3 axis_x = normalize(cross(vec3(0.0, 1.0, 0.0), moon_dir) + vec3(1e-6, 0.0, 0.0));
+	vec3 axis_y = cross(moon_dir, axis_x);
+	vec3 local = vec3(dot(n, axis_x), dot(n, axis_y), facing);
+	float maria = smoothstep(0.42, 0.58, atmosphere_fbm(local * 2.6 + 3.0));
+	float albedo = mix(1.0, 0.55, maria * 0.8);
+	return vec3(1.0, 0.97, 0.9) * albedo * shade;
 }
 #endif // ATMOSPHERE_ENABLED
 
@@ -328,14 +465,65 @@ void main() {
 #ifdef ATMOSPHERE_ENABLED
 	if (sky_scene_data.atmosphere_enabled && !AT_HALF_RES_PASS && !AT_QUARTER_RES_PASS) {
 		// What the sky shader drew is what lies beyond the atmosphere (stars, say): seen through it, with its light on top.
-		vec4 atmosphere = atmosphere_sky(cube_normal);
-		color = color * atmosphere.a + atmosphere.rgb * sky_scene_data.atmosphere_illumination * sky_scene_data.atmosphere_intensity;
+		vec3 sun_dir = sky_scene_data.atmosphere_sun_direction;
+		vec4 atmosphere = atmosphere_sky(atmosphere_sky_view, cube_normal, sun_dir);
+		vec3 scattered = atmosphere.rgb * sky_scene_data.atmosphere_illumination;
+		color = color * atmosphere.a + scattered * sky_scene_data.atmosphere_intensity;
 
-		// The sun's disc, already dimmed and reddened by the air in front of it.
-		float cos_angle = dot(cube_normal, sky_scene_data.atmosphere_sun_direction);
-		float cos_radius = cos(sky_scene_data.atmosphere_sun_radius);
-		float edge = max(1.0 - cos_radius, 1e-7);
-		color += sky_scene_data.atmosphere_disc_radiance * smoothstep(-0.3 * edge, 0.3 * edge, cos_angle - cos_radius);
+		const bool moon_enabled = sky_scene_data.atmosphere_moon_enabled > 0.5;
+		vec3 moon_dir = sky_scene_data.atmosphere_moon_direction;
+		if (moon_enabled) {
+			// The moon's own light scattered by the air, from its own look-up texture.
+			vec4 moon_atmosphere = atmosphere_sky(atmosphere_sky_view_moon, cube_normal, moon_dir);
+			vec3 moon_scattered = moon_atmosphere.rgb * sky_scene_data.atmosphere_moon_illumination;
+			color += moon_scattered * sky_scene_data.atmosphere_intensity;
+			scattered += moon_scattered;
+		}
+
+		// Stars and the Milky Way: behind the air, and washed out by the sky's own light (twilight and day hide them).
+		if (sky_scene_data.atmosphere_night.x > 0.0 || sky_scene_data.atmosphere_night.y > 0.0) {
+			float sky_luminance = dot(scattered, vec3(0.2126, 0.7152, 0.0722));
+			float visibility = exp(-sky_luminance * 40.0) * atmosphere.a;
+			if (visibility > 0.001) {
+				color += atmosphere_night_sky(cube_normal) * visibility;
+			}
+		}
+
+		// The sun and the moon: the light a pixel of the disc sends, through the air along that pixel's own direction,
+		// cut by the planet's horizon.
+		vec3 transmittance = atmosphere_transmittance_at(cube_normal.y);
+		{
+			float radius = sky_scene_data.atmosphere_sun_radius;
+			float s = acos(clamp(dot(cube_normal, sun_dir), -1.0, 1.0)) / max(radius, 1e-6);
+			float limb_amount = sky_scene_data.atmosphere_sun_look.x;
+			float corona = sky_scene_data.atmosphere_sun_look.y;
+			float corona_size = sky_scene_data.atmosphere_sun_look.z;
+			if (s < max(corona_size, 1.05) && any(greaterThan(sky_scene_data.atmosphere_disc_radiance, vec3(0.0)))) {
+				float visible = atmosphere_above_horizon(cube_normal.y, 0.15 * radius);
+				vec3 radiance = sky_scene_data.atmosphere_disc_radiance * transmittance * visible;
+				float disc = 1.0 - smoothstep(0.96, 1.04, s);
+				// Limb darkening: dimmer toward the edge, more so in blue, normalised so the disc's total light is unchanged.
+				float mu_l = sqrt(max(1.0 - min(s, 1.0) * min(s, 1.0), 0.0));
+				vec3 u = limb_amount * vec3(0.45, 0.6, 0.75);
+				vec3 limb = (vec3(1.0) - u * (1.0 - mu_l)) / (vec3(1.0) - u / 3.0);
+				color += radiance * limb * disc;
+				if (corona > 0.0 && s > 0.9) {
+					// A glow around the disc that falls off as 1 / s^2.5 and ends at the corona's size.
+					float glow = corona * 0.02 * pow(max(s, 1.0), -2.5) * (1.0 - smoothstep(0.5 * corona_size, corona_size, s));
+					color += radiance * glow * (1.0 - disc);
+				}
+			}
+		}
+		if (moon_enabled) {
+			float radius = sky_scene_data.atmosphere_moon_radius;
+			float s = acos(clamp(dot(cube_normal, moon_dir), -1.0, 1.0)) / max(radius, 1e-6);
+			if (s < 1.05) {
+				float visible = atmosphere_above_horizon(cube_normal.y, 0.15 * radius);
+				vec3 radiance = sky_scene_data.atmosphere_moon_illumination * sky_scene_data.atmosphere_night.z * transmittance * visible;
+				float disc = 1.0 - smoothstep(0.96, 1.04, s);
+				color += radiance * atmosphere_moon_disc(cube_normal, min(s, 1.0), moon_dir, sun_dir) * disc;
+			}
+		}
 	}
 #endif
 

@@ -240,6 +240,20 @@ private:
 	bool atmosphere_affects_sky = true;
 	Color atmosphere_aerial_color = Color(1, 1, 1);
 	float atmosphere_aerial_color_mix = 0.0;
+	float atmosphere_sun_angular_size = 0.0;
+	float atmosphere_sun_limb_darkening = 1.0;
+	float atmosphere_sun_corona = 0.0;
+	float atmosphere_sun_corona_size = 4.0;
+	float atmosphere_shafts = 0.0;
+	bool atmosphere_moon_enabled = false;
+	float atmosphere_moon_disc_intensity = 1.0;
+	float atmosphere_stars_intensity = 0.0;
+	float atmosphere_milky_way_intensity = 0.0;
+	Vector3 atmosphere_stars_rotation = Vector3();
+	Color atmosphere_mie_color = Color(1, 1, 1);
+	Color atmosphere_ozone_absorption = Color(0.3455, 1.0, 0.0452);
+	float atmosphere_rayleigh_scale_height = 8000.0;
+	float atmosphere_mie_scale_height = 1200.0;
 	void _update_atmosphere();
 
 	bool volumetric_clouds_enabled = false;
@@ -625,6 +639,34 @@ public:
 	Color get_atmosphere_aerial_color() const;
 	void set_atmosphere_aerial_color_mix(float p_aerial_color_mix);
 	float get_atmosphere_aerial_color_mix() const;
+	void set_atmosphere_sun_angular_size(float p_value);
+	float get_atmosphere_sun_angular_size() const;
+	void set_atmosphere_sun_limb_darkening(float p_value);
+	float get_atmosphere_sun_limb_darkening() const;
+	void set_atmosphere_sun_corona(float p_value);
+	float get_atmosphere_sun_corona() const;
+	void set_atmosphere_sun_corona_size(float p_value);
+	float get_atmosphere_sun_corona_size() const;
+	void set_atmosphere_shafts(float p_value);
+	float get_atmosphere_shafts() const;
+	void set_atmosphere_moon_enabled(bool p_value);
+	bool is_atmosphere_moon_enabled() const;
+	void set_atmosphere_moon_disc_intensity(float p_value);
+	float get_atmosphere_moon_disc_intensity() const;
+	void set_atmosphere_stars_intensity(float p_value);
+	float get_atmosphere_stars_intensity() const;
+	void set_atmosphere_milky_way_intensity(float p_value);
+	float get_atmosphere_milky_way_intensity() const;
+	void set_atmosphere_stars_rotation(const Vector3 & p_value);
+	Vector3 get_atmosphere_stars_rotation() const;
+	void set_atmosphere_mie_color(const Color & p_value);
+	Color get_atmosphere_mie_color() const;
+	void set_atmosphere_ozone_absorption(const Color & p_value);
+	Color get_atmosphere_ozone_absorption() const;
+	void set_atmosphere_rayleigh_scale_height(float p_value);
+	float get_atmosphere_rayleigh_scale_height() const;
+	void set_atmosphere_mie_scale_height(float p_value);
+	float get_atmosphere_mie_scale_height() const;
 
 	// Fog
 

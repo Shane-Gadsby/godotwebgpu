@@ -25,8 +25,9 @@ layout(set = 0, binding = 0, std140) uniform AtmosphereData {
 	vec4 cam_right; // xyz: the camera's x axis in the world, w: kilometers per world meter along a view ray.
 	vec4 cam_up; // xyz, w: the depth in meters the aerial perspective volume covers.
 	vec4 cam_back; // xyz, w: exponent of the volume's depth distribution (a lookup is pow(depth / length, exponent)).
-	vec4 steps; // x: sky-view steps, y: aerial perspective steps per slice.
+	vec4 steps; // x: sky-view steps, y: aerial perspective steps per slice, z: the sun disc's angular radius, w: the shafts' strength.
 	mat4 view_inv_projection;
+	vec4 extra; // x: the sun's slot in the directional light buffer.
 }
 atm;
 
@@ -38,6 +39,70 @@ layout(set = 1, binding = 0, rgba16f) uniform restrict writeonly image3D dest;
 #else
 layout(set = 1, binding = 0, rgba16f) uniform restrict writeonly image2D dest;
 #endif
+
+#ifdef SHAFTS
+// The aerial perspective volume with the sun's shadows in it: the directional light buffer and its shadow atlas, as the
+// volumetric fog reads them (volumetric_fog_process.glsl).
+#include "../light_data_inc.glsl"
+
+layout(set = 3, binding = 0, std140) uniform DirectionalLights {
+	DirectionalLightData data[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS];
+}
+directional_lights;
+layout(set = 3, binding = 1) uniform texture2D directional_shadow_depth_atlas;
+layout(set = 3, binding = 2) uniform sampler depth_sampler;
+
+// Higher values make light fade out sooner when something shadows it, as in the volumetric fog.
+const float INV_FOG_FADE = 10.0;
+
+float texture_linear_depth(texture2D p_tex, vec2 p_uv) {
+	vec2 size = vec2(textureSize(sampler2D(p_tex, depth_sampler), 0));
+	vec2 f = fract(p_uv * size - 0.5);
+	// Components: x = (u0, v1), y = (u1, v1), z = (u1, v0), w = (u0, v0).
+	vec4 g = textureGather(sampler2D(p_tex, depth_sampler), p_uv, 0);
+	return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+}
+
+// How much of the sun reaches a point of the air: 1 in the light, less in a shadow. p is in kilometers from the planet's
+// center, the camera at (0, r, 0) and the axes the world's, so p minus the camera is a world offset.
+float sun_shadow(vec3 p) {
+	uint index = uint(atm.extra.x);
+	float opacity = directional_lights.data[index].shadow_opacity;
+	// A shadow the cascades do not hold (a ray traced one, or a clipmap's) leaves the haze as it was.
+	if (opacity <= 0.001 || directional_lights.data[index].rt_shadow != 0u) {
+		return 1.0;
+	}
+	vec3 rel = (p - vec3(0.0, atm.sun.w, 0.0)) / atm.cam_right.w; // meters
+	vec3 view_pos = vec3(dot(rel, atm.cam_right.xyz), dot(rel, atm.cam_up.xyz), dot(rel, atm.cam_back.xyz));
+	float depth_z = -view_pos.z;
+	if (depth_z <= 0.0) {
+		return 1.0;
+	}
+
+	vec4 pssm_coord;
+	float z_range;
+	vec4 v = vec4(view_pos, 1.0);
+	if (depth_z < directional_lights.data[index].shadow_split_offsets.x) {
+		pssm_coord = directional_lights.data[index].shadow_matrix1 * v;
+		z_range = directional_lights.data[index].shadow_z_range.x;
+	} else if (depth_z < directional_lights.data[index].shadow_split_offsets.y) {
+		pssm_coord = directional_lights.data[index].shadow_matrix2 * v;
+		z_range = directional_lights.data[index].shadow_z_range.y;
+	} else if (depth_z < directional_lights.data[index].shadow_split_offsets.z) {
+		pssm_coord = directional_lights.data[index].shadow_matrix3 * v;
+		z_range = directional_lights.data[index].shadow_z_range.z;
+	} else {
+		pssm_coord = directional_lights.data[index].shadow_matrix4 * v;
+		z_range = directional_lights.data[index].shadow_z_range.w;
+	}
+	pssm_coord /= pssm_coord.w;
+
+	float depth = texture_linear_depth(directional_shadow_depth_atlas, pssm_coord.xy);
+	float shadow = exp(min(0.0, pssm_coord.z - depth) * z_range * INV_FOG_FADE);
+	shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[index].fade_from, directional_lights.data[index].fade_to, view_pos.z));
+	return mix(1.0 - opacity, 1.0, shadow);
+}
+#endif // SHAFTS
 
 #ifndef MODE_TRANSMITTANCE
 layout(set = 2, binding = 0) uniform sampler2D transmittance_lut;
@@ -64,6 +129,19 @@ float ray_sphere_nearest(vec3 o, vec3 d, float radius) {
 		return t1;
 	}
 	return -1.0;
+}
+
+// How much of the sun's disc shows over the planet's limb from a point p: 1 in the open, 0 in the planet's shadow, and a
+// penumbra as wide as the disc is at that distance. atm.steps.z is the disc's angular radius.
+float planet_sun_visibility(vec3 p, vec3 sun_dir) {
+	float t_closest = -dot(p, sun_dir);
+	if (t_closest <= 0.0) {
+		return 1.0;
+	}
+	float d = sqrt(max(dot(p, p) - t_closest * t_closest, 0.0));
+	float bottom = BOTTOM_RADIUS;
+	float w = max(t_closest * atm.steps.z, 1e-4);
+	return smoothstep(bottom - w, bottom + w, d);
 }
 
 struct MediumSample {
@@ -161,11 +239,18 @@ void march(vec3 origin, vec3 dir, vec3 sun_dir, float t0, float t1, int steps, b
 
 		float mu_sun = dot(p / r, sun_dir);
 		vec3 sun_transmittance = sample_transmittance(r, mu_sun);
-		// The planet's shadow.
-		float lit = ray_sphere_nearest(p, sun_dir, bottom) > 0.0 ? 0.0 : 1.0;
+		// The planet's shadow, with the penumbra the sun's disc makes.
+		float lit = planet_sun_visibility(p, sun_dir);
 
 		vec3 phase_scattering = ms_mode ? m.scattering * (1.0 / (4.0 * PI)) : m.scattering_rayleigh * phase_rayleigh + m.scattering_mie * phase_mie;
 		vec3 S = lit * sun_transmittance * phase_scattering;
+#ifdef SHAFTS
+		// Light shafts: what the sun's shadow map takes from the direct light at this point of the air; the multiple
+		// scattering below is the sky's and stays.
+		if (!ms_mode && atm.steps.w > 0.0 && lit > 0.0) {
+			S *= clamp(mix(1.0, sun_shadow(p), atm.steps.w), 0.0, 1.0);
+		}
+#endif
 		if (!ms_mode) {
 #ifndef MODE_MULTISCATTER
 			vec2 ms_uv = vec2(clamp(mu_sun * 0.5 + 0.5, 0.0, 1.0), clamp((r - bottom) / (top - bottom), 0.0, 1.0));
@@ -338,7 +423,12 @@ void main() {
 			t = min(t, t_bottom);
 		}
 		if (t > t_prev) {
+#ifdef SHAFTS
+			// A shadow edge in the haze is thin: more steps through each slice than the plain volume takes.
+			march(origin, dir, sun_dir, t_prev, t, max(int(atm.steps.y), 6), false, L, T, ms1);
+#else
 			march(origin, dir, sun_dir, t_prev, t, int(atm.steps.y), false, L, T, ms1);
+#endif
 			t_prev = t;
 		}
 		imageStore(dest, ivec3(gl_GlobalInvocationID.xy, k), vec4(L, dot(T, vec3(1.0 / 3.0))));

@@ -893,6 +893,10 @@ void sky() {
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
 			uniforms.push_back(u);
+			u.binding = ATMOSPHERE_TRANSMITTANCE_BINDING;
+			uniforms.push_back(u);
+			u.binding = ATMOSPHERE_MOON_BINDING;
+			uniforms.push_back(u);
 		}
 
 		sky_scene_state.uniform_set = RD::get_singleton()->uniform_set_create(uniforms, sky_shader.default_shader_rd, SKY_SET_UNIFORMS);
@@ -1331,6 +1335,24 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 			sky_scene_state.ubo.atmosphere_sun_direction[i] = atmosphere_data->sun_direction[i];
 			sky_scene_state.ubo.atmosphere_illumination[i] = atmosphere_data->sun_illumination[i];
 			sky_scene_state.ubo.atmosphere_disc_radiance[i] = atmosphere_data->sun_disc_radiance[i];
+			sky_scene_state.ubo.atmosphere_moon_direction[i] = atmosphere_data->moon_direction[i];
+			sky_scene_state.ubo.atmosphere_moon_illumination[i] = atmosphere_data->moon_illumination[i];
+		}
+		sky_scene_state.ubo.atmosphere_sun_look[0] = atmosphere_data->sun_limb_darkening;
+		sky_scene_state.ubo.atmosphere_sun_look[1] = atmosphere_data->sun_corona;
+		sky_scene_state.ubo.atmosphere_sun_look[2] = atmosphere_data->sun_corona_size;
+		sky_scene_state.ubo.atmosphere_sun_look[3] = atmosphere_data->top_radius;
+		sky_scene_state.ubo.atmosphere_moon_radius = atmosphere_data->moon_angular_radius;
+		sky_scene_state.ubo.atmosphere_moon_enabled = atmosphere_data->moon_active ? 1.0f : 0.0f;
+		sky_scene_state.ubo.atmosphere_night[0] = atmosphere_data->stars_intensity;
+		sky_scene_state.ubo.atmosphere_night[1] = atmosphere_data->milky_way_intensity;
+		sky_scene_state.ubo.atmosphere_night[2] = atmosphere_data->moon_disc_intensity;
+		sky_scene_state.ubo.atmosphere_night[3] = 0.0f;
+		for (int row = 0; row < 3; row++) {
+			for (int col = 0; col < 3; col++) {
+				sky_scene_state.ubo.atmosphere_star_rotation[row * 4 + col] = atmosphere_data->stars_basis[row][col];
+			}
+			sky_scene_state.ubo.atmosphere_star_rotation[row * 4 + 3] = 0.0f;
 		}
 
 		// The same bindings as the static set, with this view's sky-view LUT in place of the dummy.
@@ -1363,6 +1385,21 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 			u.binding = ATMOSPHERE_BINDING;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.append_id(atmosphere_data->sky_view);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.binding = ATMOSPHERE_TRANSMITTANCE_BINDING;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.append_id(atmosphere_data->transmittance);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.binding = ATMOSPHERE_MOON_BINDING;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			// Without a moon the sun's own texture stands in: the shader does not read it then.
+			u.append_id(atmosphere_data->moon_active ? atmosphere_data->sky_view_moon : atmosphere_data->sky_view);
 			uniforms.push_back(u);
 		}
 		sky_scene_state.active_uniform_set = UniformSetCacheRD::get_singleton()->get_cache_vec(sky_shader.default_shader_rd, SKY_SET_UNIFORMS, uniforms);

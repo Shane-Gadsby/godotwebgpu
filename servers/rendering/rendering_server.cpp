@@ -3323,6 +3323,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere", "env", "enable", "planet_radius", "atmosphere_height", "ground_altitude", "ground_albedo", "intensity", "sun_disc_intensity"), &RenderingServer::environment_set_atmosphere);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_sun", "env", "angular_size", "limb_darkening", "corona", "corona_size", "shafts"), &RenderingServer::environment_set_atmosphere_sun);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_night", "env", "moon_enabled", "moon_disc_intensity", "stars_intensity", "milky_way_intensity", "stars_rotation"), &RenderingServer::environment_set_atmosphere_night);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_medium", "env", "mie_color", "ozone_absorption", "rayleigh_scale_height", "mie_scale_height"), &RenderingServer::environment_set_atmosphere_medium);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds", "env", "enable", "coverage", "density", "altitude", "thickness", "scale", "cloud_type"), &RenderingServer::environment_set_volumetric_clouds);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_look", "env", "brightness", "wind_direction", "wind_speed", "shadow_strength", "shadow_distance", "max_distance"), &RenderingServer::environment_set_volumetric_clouds_look);

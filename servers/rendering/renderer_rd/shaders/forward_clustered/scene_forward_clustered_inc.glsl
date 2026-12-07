@@ -375,6 +375,7 @@ struct ImplementationData {
 	float atmosphere_pad;
 
 	vec4 atmosphere_aerial_color; // rgb: a hue of luminance 1, a: how far the inscatter is mixed towards it.
+	vec4 atmosphere_moon_illumination; // rgb: the moon's light times the intensity, a: 1 when there is a moon.
 
 	// The clouds' shadow map (environment/clouds.cpp).
 	bool cloud_shadow_enabled;
@@ -551,6 +552,7 @@ layout(set = 1, binding = 33) uniform texture3D volumetric_fog_texture;
 
 #ifdef ATMOSPHERE_ENABLED
 layout(set = 1, binding = 39) uniform texture3D atmosphere_aerial_texture;
+layout(set = 1, binding = 45) uniform texture3D atmosphere_aerial_moon_texture;
 layout(set = 1, binding = 41) uniform texture2D cloud_shadow_texture;
 #endif
 

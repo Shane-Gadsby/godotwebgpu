@@ -1376,6 +1376,9 @@ public:
 	PASS8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
 	PASS8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
 	PASS4(environment_set_atmosphere_look, RID, bool, const Color &, float)
+	PASS6(environment_set_atmosphere_sun, RID, float, float, float, float, float)
+	PASS6(environment_set_atmosphere_night, RID, bool, float, float, float, const Basis &)
+	PASS5(environment_set_atmosphere_medium, RID, const Color &, const Color &, float, float)
 
 	PASS8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
 	PASS7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)

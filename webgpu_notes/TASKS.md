@@ -4497,6 +4497,52 @@ plumbing in `environment_storage.*`, `renderer_scene_render.*`, `renderer_scene_
 `rendering_server*.{h,cpp}`, `scene/resources/environment.*`; docs in `Environment.xml`, `RenderingServer.xml`,
 `ProjectSettings.xml`.
 
+**Phase 2 (board task 131, 2026-12-07): the sun, shafts, a moon, stars, no Sky needed, absorption presets, a time of day helper.**
+Everything is a setting that defaults to Earth, native Vulkan Forward+ only, and `RenderingServer.is_atmosphere_supported()` stays
+the one query: when it is false (Mobile, Compatibility, the web) none of it is read. The web build never sees the new GLSL: it sits
+under `ATMOSPHERE_ENABLED` like phase 1's, and the new shader variant is in the atmosphere's own group, which carries the bake
+requirement. Three RenderingServer calls carry the settings, `environment_set_atmosphere_sun()`, `_night()` and `_medium()`, so
+each piece did not need its own ten files of plumbing.
+
+*Design, written before the code.*
+
+- **The sun.** `atmosphere_sun_angular_size` (degrees across, 0 takes the DirectionalLight3D's own, or the real sun's 0.533),
+  `atmosphere_sun_limb_darkening` (0 to 1, default 1, a linear law per colour channel, 0.45, 0.6 and 0.75 at full strength,
+  divided by its own mean so the disc sends the light it did before), `atmosphere_sun_corona` and `atmosphere_sun_corona_size`
+  (default off; a glow that falls as 1 / s^2.5 out to a number of sun radii). The sky shader now reads the transmittance LUT for
+  the disc's own pixel, not once for its centre, so the disc is redder at the bottom, and cuts it at the planet's horizon as the
+  camera sees it, so a sun sets behind the curve a pixel row at a time. The light that reaches the scene gets the same cut
+  as the area of the disc still above the horizon (a circular segment) instead of the old smoothstep. The LUT passes take the
+  planet's shadow with the penumbra a disc of that size makes at that distance (`planet_sun_visibility()`), which was a hard
+  edge.
+- **Light shafts.** The aerial perspective volume is marched per column, so the sun's cascade shadow map can be asked at each step.
+  A new variant of the aerial pass (`MODE_AERIAL` plus `SHAFTS`) binds the directional light buffer and the shadow atlas as the
+  volumetric fog does, multiplies the direct sunlight term (not the multiple scattering, which is the sky's) by the shadow at the
+  point and takes at least six steps a slice. It needs the lights uploaded and the shadows drawn, so it runs in
+  `_pre_opaque_render()` just before the volumetric fog, and every frame, since the cascades move with the camera.
+  `atmosphere_shafts` is the strength (0 off, 1 the shadow map's own contrast). Limits: the volume is 48 x 48 at Medium, so a
+  shaft edge is a froxel wide; a sun whose shadow is a clipmap or ray traced (`rt_shadow` set) leaves the haze unshadowed, since
+  the pass reads only the cascades.
+- **A moon.** With `atmosphere_moon_enabled` the second brightest directional light that shows in the sky (the sun is the
+  brightest) is the moon. It gets its own sky-view and aerial volumes from the same passes with the moon where the sun was
+  (the transmittance and multiple scattering tables do not depend on the light's direction, so they are shared), its light is
+  already dimmed by the air by `LightStorage` like any directional light, and the sky shader draws a disc for it whose phase is
+  the sphere lit from where the sun is (Lommel-Seeliger, a little procedural maria). `atmosphere_moon_disc_intensity`.
+- **Stars and the Milky Way.** `atmosphere_stars_intensity`, `atmosphere_milky_way_intensity`, `atmosphere_stars_rotation` (the
+  celestial sphere's orientation; the time of day helper sets it). Procedural, in the sky shader: a jittered star per cell of a
+  grid on the sphere with a power law of brightnesses and temperature colours, and a band along the galactic plane (the real pole
+  and centre) with a bulge, a patchy brightness and a dust lane. They are seen through the air (the LUT's alpha) and washed out by
+  the sky's own light, so twilight hides them without a switch.
+- **No Sky resource.** `BG_SKY` with no Sky, when the atmosphere is on and supported, uses a sky the renderer makes for it.
+- **Presets.** `AtmospherePreset`, a Resource: the planet, the three media and their colours (`mie_color`, `ozone_absorption`, scale
+  heights), with Earth, Mars-like dust and an alien green as built in presets. `Environment.atmosphere_preset` supplies the
+  medium when set; the plain `atmosphere_*` properties stay for anyone who does not want a resource.
+- **Time of day.** `AtmosphereTimeOfDay`, a Node: latitude, longitude, date, hour, a north direction; it places the sun (and a
+  moon with a phase from the date) in the world, sets the star sphere's rotation from the local sidereal time, and can advance
+  the clock.
+- **Cost.** A locked clock A/B, 1920 x 1080 in a quarter size window under Xvfb (trap 126), the mean of
+  `viewport_get_measured_render_time_gpu` over every frame, arms interleaved. Results below once measured.
+
 ### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 6, board task 114, tag `aaa`)*
 
 Boost exhaust, sparks on scrapes, water spray and crowds of effects around a craft doing 100 to 250 m/s. Native Vulkan

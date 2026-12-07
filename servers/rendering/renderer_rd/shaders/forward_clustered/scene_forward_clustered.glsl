@@ -1336,6 +1336,11 @@ vec4 atmosphere_aerial_process(vec2 screen_uv, float z) {
 	float fade = clamp(w * 2.0 * depth_slices, 0.0, 1.0);
 	float strength = implementation_data.atmosphere_strength;
 	aerial.rgb *= fade * strength * implementation_data.atmosphere_illumination;
+	if (implementation_data.atmosphere_moon_illumination.a > 0.5) {
+		// The moon's light scattered by the same air, from its own volume; the transmittance is the same for any light.
+		vec3 moon = textureLod(sampler3D(atmosphere_aerial_moon_texture, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, min(w, 1.0)), 0.0).rgb;
+		aerial.rgb += moon * fade * strength * implementation_data.atmosphere_moon_illumination.rgb;
+	}
 	// An art-directed hue (Environment.atmosphere_aerial_color), keeping the inscatter's own brightness.
 	vec4 tint = implementation_data.atmosphere_aerial_color;
 	aerial.rgb = mix(aerial.rgb, tint.rgb * dot(aerial.rgb, vec3(0.2126, 0.7152, 0.0722)), tint.a);
