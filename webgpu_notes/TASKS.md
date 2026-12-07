@@ -3713,7 +3713,7 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3 BUILT 2026-12-07` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3B BUILT 2026-12-07` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -3988,9 +3988,92 @@ most `streaming/upload_mb_per_frame` bytes a frame, and an eviction is a four by
 
 The look hand-off `vg-stream-look-1` has the flight with the page view and the normal view.
 
+**Status 2026-12-07 (phase 3b: the vertices stream too; board task 108; same machine, load average 12 to 49 from other
+workers).** The page now carries the vertices its clusters use, and video memory holds only the vertices of the resident
+pages. Files: `virtual_geometry_data.{h,cpp}` (format 5, `upgrade_v4()`), `virtual_geometry_rd.{h,cpp}` (one pool per vertex
+format, the vertex copies, `_shrink_pools()`), the cull shader, `mesh_storage.{h,cpp}` (surfaces without their own buffers),
+`render_forward_clustered.cpp` (the pool's vertex array for a virtual geometry draw), the RenderingServer API, the unit test and
+`webgpu_tests/virtual_geometry/` (`main.gd` gained `budget=`, `rate=` and the `VGMEM` line).
+
+- **Format 5.** A page starts with its vertex list (the global indices of the vertices its clusters use, at most 2048,
+  ascending), and a cluster's table holds 16-bit positions in that list (two a word) instead of 32-bit global indices.
+  `PageInfo` is 40 bytes (`vertex_count`), the header's spare word is `page_vertex_count`. A page closes at 32 KB of words or
+  2048 vertices, whichever comes first, so the 3.2 M triangle rock has 1,886 pages (120 pinned) where it had 1,239 (88), and
+  44.3 MB of payload against 39.4 MB (the lists repeat a vertex two pages share). Blobs of format 4 are rebuilt through
+  `pack()` on load (and format 1 as before); `parse()` now refuses a page that lies outside the payload or lists more than
+  2048 vertices.
+- **The pool.** A slot is 32 KB of triangles plus room for 2048 vertices in the surface's own layout (position block, normal
+  block, attribute buffer: 88 KB for the rocks). The cull writes `slot * 2048 + position` as the index when the surface's
+  pool holds vertices, so the draw binds the pool's vertex array (one per input mask, cached) and the scene shader is
+  unchanged. Surfaces with another vertex format get a pool of their own; the budget is shared by all of them. When a page
+  loads, its vertices are copied out of the mesh's CPU copy. The copies read scattered vertices out of arrays bigger than the
+  caches (0.16 ms a page serial with the list unsorted, 0.057 ms sorted with fixed-size copies), so a frame's copies are
+  started together on the worker threads at the end of the streaming step and uploaded at the start of the next one; until
+  then the page holds its slot but is not in the GPU's page table, so the cull draws its stand-in for one more frame. The
+  table entries are written in load order, a batch at a time, so a page never shows before the pages it depends on, and an
+  entry is dropped if its page was evicted meanwhile. The pinned pages of a new mesh are copied at once.
+- **No buffers for a mesh only virtual geometry draws.** With `streaming/vertices` on (the default), a surface that has
+  valid data, triangles, indices and no bones, weights or 2D vertices keeps its vertex and index data in system memory and
+  makes its own GPU buffers only when something draws it the ordinary way (a viewport with virtual geometry off, a
+  transparent material, a bake), or reads them (`mesh_surface_get_*_buffer_rid`, the update functions). `mesh_get_surface()`
+  answers from the CPU copy.
+- **Runtime API** (for the games: the racing game's graphics menu): `RenderingServer.virtual_geometry_set_streaming_budget(mb)`,
+  `virtual_geometry_get_streaming_budget()`, `virtual_geometry_set_streaming_upload_rate(mb_per_frame)`,
+  `virtual_geometry_get_streaming_upload_rate()`, `virtual_geometry_get_streaming_info()` (a Dictionary: resident and total
+  pages, pool bytes and slots, vertex pool bytes, pools, budget, rate, loads, evictions, surfaces without buffers and the
+  memory that saves). A smaller budget applies at the next frame's streaming step: the unused pages go, finest first, and the
+  pools are compacted; the pinned pages and those in use stay. New project setting
+  `rendering/virtual_geometry/streaming/vertices` (true); `GODOT_VG_STREAM_VERTICES=0|1` for A/B runs, and
+  `GODOT_VG_STREAM_BUDGET_MB` now takes fractions.
+
+Memory on the flight (576 instances of the 3.2 M triangle rock, 1280x720, `RenderingServer.get_rendering_info()` at the end):
+
+| | Video memory | Buffers | Streaming pool | Process static memory |
+|---|---|---|---|---|
+| only the triangles stream, 16 MB budget | 371.2 MB | 271.4 MB | 8.0 MB (239 pages, all it needs) | 128 to 130 MB |
+| vertices stream too, 16 MB budget | 248.5 MB | 198.9 MB | 16.0 MB (186 of 1886 pages, paging) | 209 to 217 MB |
+| vertices stream too, 256 MB budget (the default) | 264.1 MB | 214.5 MB | 31.6 MB (239 pages) | 209 MB |
+
+So 107 to 123 MB less video memory: the rock's own vertex and index buffers (80.5 MB) are never made, and the buffers fall
+by 72.5 MB (those, less the bigger pool); the renderer's info does not break down the rest of the drop. **The 80 MB move to system memory**, though: the CPU copy is what the pool's copies read and
+what the buffers are made from if something needs them. The coarsest pages now cost 10.5 MB for this rock (120 slots of 88
+KB), so a budget under that draws the mesh the ordinary way (with a warning), as at 4 MB, where the tier used to run; the tier
+now uses 16 MB.
+
+The main thread, on the flight with the 16 MB pool churning (its working set is 239 pages, so it loads about 4 MB of pages
+every frame, the worst case), at load average 21 to 23 from other workers: CPU p99 outside the present call 2.01 ms against
+1.24 with every page resident, and the viewports' draw (wall time, where the streaming step runs) 2.03 ms against 0.70.
+The steps that got there, on the same check: copies made in the frame, unsorted, 7.65 to 9.4 ms of CPU p99; sorted, about 3 ms;
+spread over the worker threads but waited for in the frame, wall p99 2.72 against 0.63 (failing the wall check); copied
+between frames, as built, the numbers above. The remaining cost is the page uploads (about 300 `buffer_update` calls a frame
+while churning, 0.4 ms) and the worker threads competing with the main thread on a loaded machine. A pool bigger than the
+working set (the default 256 MB here) loads only while the view changes. The budget cut in the flight (32 MB to 12 MB at frame
+100) leaves the pool at 11.9 MB two frames later, and the flight's worst block is 0.040 to 0.041 against the 0.05 limit (the
+pages that go are the finest, so the detail they carried steps down for a few frames): close to the line, watch it.
+
+Tests: the unit test has 5 cases and 202,784 assertions (new: every page's vertex list is unique, inside its slot and decodes
+to the source indices through the pool layout; format 4 is rebuilt). The tier has 39 checks, all passing on the 4080 under
+Xvfb (new: the vertices stream, the rock's own buffers are never made, over 50 MB less video memory, no holes across a budget
+cut, the API takes effect, the viewports' wall time). Each new check was shown to fail on a mutation, then reverted: no
+2048-vertex limit in `pack()` fails the vertex limit, the pool lookup and the parse (13,560 failed assertions); format 4 not
+upgradable fails the upgrade case; `_mesh_surface_can_defer()` returning false fails the vertex, buffer and memory checks
+(371 MB both ways); the shrink never scheduled fails the API check (31.6 MB after the call); a wrong vertex position in the
+cull (`position ^ 1`) fails all three hole checks (worst block 0.13 and 0.11); the copies made serially in the frame fail both
+main thread checks (CPU p99 4.82 against 1.59, wall 4.36 against 1.17).
+
+Left (goal 2 and what this one showed):
+- **Pages from disk.** The blob and the mesh's vertex data stay in system memory; a page is never read from a file. The next
+  step is a `FileAccess` reader on a worker thread that fills a page's triangles and vertices into a staging copy, with the
+  pinned pages loaded with the mesh, so system memory holds what video memory holds plus a cache. Not started.
+- The CPU copy keeps the index data for the fallback buffers (39 MB for the rock's finest level alone, and its LOD levels
+  besides); building the fallback's indices from the leaf clusters instead would drop it.
+- Slots have room for 2048 vertices whether a page uses them or not (coarse pages use a few hundred), so the pinned pages
+  take more than they need; variable-sized vertex ranges would need a second allocator.
+- Skinned and blend-shaped surfaces keep the previous path (their buffers stay, only the triangles stream).
+
 **Format, API and settings added in phase 3** (for the games using this):
 `rendering/virtual_geometry/use_hierarchy` (true), `max_visible_triangles` (16 M, the transient index buffer's cap),
-`streaming/enabled` (true), `streaming/budget_mb` (256), `streaming/upload_mb_per_frame` (4); `Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES`
+`streaming/enabled` (true), `streaming/budget_mb` (256), `streaming/upload_mb_per_frame` (4), `streaming/vertices` (true, phase 3b, with the runtime API above); `Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES`
 (and the editor's Display menu); `ArrayMesh.surface_get_virtual_geometry_info()` gained `version`, `payload_size_in_bytes`,
 `task_count`, `page_count`, `pinned_page_count`. Environment variables for runs and the test tier: `GODOT_VG_FLAT=1`,
 `GODOT_VG_STREAMING=0|1`, `GODOT_VG_STREAM_BUDGET_MB`, `GODOT_VG_STREAM_UPLOAD_MB`. `GODOT_VG_STATS=1` prints "VG streaming"
@@ -4008,10 +4091,8 @@ Known limits (each a deliberate cut, listed so the next phase starts from them):
   `max_clusters_per_shadow_view` (default 2048) for a shadow view. A mesh close up at a tiny threshold can want more:
   clusters past the room are not drawn and a warning says so once.
 - The rendering info's GPU count lags a few frames and leaves a surface at a coarser mesh LOD as the CPU counted it.
-- **Only the index data streams.** Every level indexes the mesh's own vertex buffer, which stays whole in video memory (for
-  the 3.2 M triangle rock 1.6 M vertices, more than its 39 MB of payload), as do the cluster records (80 bytes each, a
-  tenth of the payload) and the tasks. Streaming the vertices means a vertex buffer per page (the clusters' vertices
-  copied, so a page is self contained); that grows the data back and is not built. The whole blob stays in system memory.
+- **The vertices stream since phase 3b** (above); the cluster records (80 bytes each, a tenth of the payload) and the tasks
+  stay whole in video memory, and the whole blob and the mesh's vertex data stay in system memory (no pages from disk yet).
 - **Pop-in after a load, not a hitch.** A mesh drawn for the first time shows its pinned (coarsest) pages and gains detail over
   the next frames (one report takes about three frames, and then 4 MB of pages a frame); a camera cut to a place the
   streaming has not seen shows stand-ins for a moment. Raise `streaming/upload_mb_per_frame` for a loading screen.

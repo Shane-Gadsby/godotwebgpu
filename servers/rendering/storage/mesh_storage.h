@@ -62,6 +62,11 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) {}
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const { return Vector<uint8_t>(); }
 	virtual bool is_virtual_geometry_supported() const { return false; }
+	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) {}
+	virtual double virtual_geometry_get_streaming_budget() const { return 0.0; }
+	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) {}
+	virtual double virtual_geometry_get_streaming_upload_rate() const { return 0.0; }
+	virtual Dictionary virtual_geometry_get_streaming_info() const { return Dictionary(); }
 	virtual bool is_gpu_driven_supported() const { return false; }
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;

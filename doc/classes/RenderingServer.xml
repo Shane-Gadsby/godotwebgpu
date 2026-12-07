@@ -5709,6 +5709,52 @@
 				If set to [constant RenderingServer.VIEWPORT_VRS_UPDATE_ONCE], the input texture is copied once and the mode is changed to [constant RenderingServer.VIEWPORT_VRS_UPDATE_DISABLED].
 			</description>
 		</method>
+		<method name="virtual_geometry_get_streaming_budget" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the video memory, in megabytes, that the streamed pages of virtual geometry meshes may use. See [method virtual_geometry_set_streaming_budget].
+			</description>
+		</method>
+		<method name="virtual_geometry_get_streaming_info" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the streaming of virtual geometry holds right now, for a settings screen or a debug overlay. The keys:
+				- [code]enabled[/code]: [code]true[/code] if the pages stream (see [member ProjectSettings.rendering/virtual_geometry/streaming/enabled]).
+				- [code]vertices[/code]: [code]true[/code] if the vertices stream with them (see [member ProjectSettings.rendering/virtual_geometry/streaming/vertices]).
+				- [code]resident_pages[/code], [code]total_pages[/code]: the pages in video memory, of all the pages of the meshes drawn so far.
+				- [code]pool_bytes[/code], [code]pool_bytes_used[/code]: the video memory the pools hold, and the part of it that holds pages.
+				- [code]vertex_pool_bytes[/code]: the part of [code]pool_bytes[/code] in pools that hold vertices.
+				- [code]pool_slots[/code], [code]pool_slots_used[/code], [code]pools[/code]: the same in slots (a page each), and how many pools there are (one per vertex format of the meshes whose vertices stream, and one for the rest).
+				- [code]budget_bytes[/code], [code]upload_bytes_per_frame[/code]: the budget and the upload rate in force.
+				- [code]loads[/code], [code]evictions[/code]: the pages loaded and dropped since the start.
+				- [code]surfaces_without_buffers[/code], [code]surface_buffer_bytes_saved[/code]: the mesh surfaces whose own vertex and index buffers have not been made because only virtual geometry draws them, and the video memory that saves.
+				Returns an empty dictionary when virtual geometry is not supported (see [method is_virtual_geometry_supported]).
+			</description>
+		</method>
+		<method name="virtual_geometry_get_streaming_upload_rate" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the most megabytes of pages that the streaming of virtual geometry uploads in one frame. See [method virtual_geometry_set_streaming_upload_rate].
+			</description>
+		</method>
+		<method name="virtual_geometry_set_streaming_budget">
+			<return type="void" />
+			<param index="0" name="megabytes" type="float" />
+			<description>
+				Sets how much video memory, in megabytes, the streamed pages of virtual geometry meshes (and, where they stream, their vertices) may use, in place of [member ProjectSettings.rendering/virtual_geometry/streaming/budget_mb]. Use it for a graphics quality setting, or to give memory back to something else for a while. A larger budget lets more detail stay resident. A smaller one takes effect at the start of the next frame: the pages no view is using go first, the finest first, and the rest are moved together into less memory. The coarsest pages of each mesh and the pages in use stay, so the pools can stay above a budget too small for them; detail then stays coarse until pages free up, but a mesh never shows a hole. Does nothing when virtual geometry is not supported.
+				[codeblock]
+				# A graphics menu: 128 MB on low settings, 512 MB on high.
+				RenderingServer.virtual_geometry_set_streaming_budget(128.0 if low_quality else 512.0)
+				[/codeblock]
+			</description>
+		</method>
+		<method name="virtual_geometry_set_streaming_upload_rate">
+			<return type="void" />
+			<param index="0" name="megabytes_per_frame" type="float" />
+			<description>
+				Sets the most megabytes of pages (and their vertices) that the streaming of virtual geometry uploads in one frame, in place of [member ProjectSettings.rendering/virtual_geometry/streaming/upload_mb_per_frame]. A higher rate brings detail in sooner after a camera cut or at speed; a lower one keeps the cost of a frame flatter. At least one page loads each frame, and the engine's shared allowance (see [method streaming_set_quality]) still applies. [code]0[/code] means no limit of its own.
+			</description>
+		</method>
 		<method name="visibility_notifier_create">
 			<return type="RID" />
 			<description>

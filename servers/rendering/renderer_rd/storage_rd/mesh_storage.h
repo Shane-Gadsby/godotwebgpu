@@ -30,8 +30,10 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/shaders/skeleton.glsl.gen.h"
@@ -159,6 +161,19 @@ private:
 			// owned by RendererRD::VirtualGeometry, freed with the surface).
 			Vector<uint8_t> virtual_geometry;
 			void *virtual_geometry_gpu = nullptr;
+
+			// When virtual geometry streams the vertices of a surface, the surface's own vertex and index buffers are
+			// made only when something draws or reads it the ordinary way (a viewport with virtual geometry off, a
+			// transparent pass, a bake): until then video memory holds only the pages the cull uses, which copy their
+			// vertices out of the data kept here. Null for every other surface.
+			struct Deferred {
+				Vector<uint8_t> vertex_data;
+				Vector<uint8_t> attribute_data;
+				Vector<uint8_t> index_data;
+				Vector<Vector<uint8_t>> lod_index_data;
+				SafeFlag buffers_made;
+			};
+			Deferred *deferred = nullptr;
 		};
 
 		uint32_t blend_shape_count = 0;
@@ -220,6 +235,18 @@ private:
 
 	RD::VertexFormatID _mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis = nullptr, uint32_t p_current_buffer = 0, uint32_t p_previous_buffer = 0);
+	RID _mesh_vertex_array_create(uint64_t p_format, RID p_vertex_buffer, RID p_vertex_buffer_previous, RID p_attribute_buffer, RID p_skin_buffer, uint32_t p_vertex_count, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, RD::VertexFormatID &r_vertex_format);
+
+	// Deferred surfaces (see Mesh::Surface::Deferred).
+	Mutex deferred_mutex;
+	bool _mesh_surface_can_defer(const RenderingServerTypes::SurfaceData &p_surface, const Vector<uint8_t> &p_virtual_geometry, bool p_use_as_storage) const;
+	void _mesh_surface_make_buffers(Mesh::Surface *s);
+	void _mesh_surface_update_deferred(Mesh::Surface *s, Vector<uint8_t> Mesh::Surface::Deferred::*p_data, int p_offset, const Vector<uint8_t> &p_update);
+	_FORCE_INLINE_ void _mesh_surface_ensure_buffers(Mesh::Surface *s) const {
+		if (unlikely(s->deferred != nullptr && !s->deferred->buffers_made.is_set())) {
+			const_cast<MeshStorage *>(this)->_mesh_surface_make_buffers(s);
+		}
+	}
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
 
 	void _mesh_instance_clear(MeshInstance *mi);
@@ -433,6 +460,11 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) override;
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const override;
 	virtual bool is_virtual_geometry_supported() const override;
+	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) override;
+	virtual double virtual_geometry_get_streaming_budget() const override;
+	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) override;
+	virtual double virtual_geometry_get_streaming_upload_rate() const override;
+	virtual Dictionary virtual_geometry_get_streaming_info() const override;
 	virtual bool is_gpu_driven_supported() const override;
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
@@ -521,10 +553,11 @@ public:
 	// The indices a draw of this surface at this mesh LOD uses (0 for a surface drawn without an index buffer).
 	_FORCE_INLINE_ uint32_t mesh_surface_get_index_count_at_lod(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		const bool deferred = s->deferred != nullptr; // Its index arrays are made when first asked for.
 		if (p_lod == 0) {
-			return s->index_array.is_valid() ? s->index_count : 0;
+			return (deferred || s->index_array.is_valid()) ? s->index_count : 0;
 		}
-		return (p_lod - 1 < s->lod_count && s->lods[p_lod - 1].index_array.is_valid()) ? s->lods[p_lod - 1].index_count : 0;
+		return (p_lod - 1 < s->lod_count && (deferred || s->lods[p_lod - 1].index_array.is_valid())) ? s->lods[p_lod - 1].index_count : 0;
 	}
 
 	_FORCE_INLINE_ AABB mesh_surface_get_aabb(void *p_surface) {
@@ -563,6 +596,32 @@ public:
 
 	_FORCE_INLINE_ const Vector<uint8_t> &mesh_surface_get_virtual_geometry_data(void *p_surface) const {
 		return reinterpret_cast<Mesh::Surface *>(p_surface)->virtual_geometry;
+	}
+
+	// Whether virtual geometry may stream this surface's vertices: its vertex data, kept in system memory, for copying the
+	// vertices of each page into the vertex pool. False when the surface has its own vertex buffers only.
+	_FORCE_INLINE_ bool mesh_surface_get_virtual_geometry_vertex_source(void *p_surface, const uint8_t *&r_vertex_data, const uint8_t *&r_attribute_data) const {
+		const Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (s->deferred == nullptr) {
+			return false;
+		}
+		r_vertex_data = s->deferred->vertex_data.ptr();
+		r_attribute_data = s->deferred->attribute_data.ptr();
+		return true;
+	}
+
+	// Whether the surface's own vertex and index buffers exist (false while virtual geometry streams its vertices and
+	// nothing has drawn it the ordinary way).
+	_FORCE_INLINE_ bool mesh_surface_has_buffers(void *p_surface) const {
+		const Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		return s->deferred == nullptr || s->deferred->buffers_made.is_set();
+	}
+
+	// A vertex array over buffers laid out as a surface of this format with p_vertex_count vertices is (positions, then
+	// normals and tangents, in the vertex buffer; the rest interleaved in the attribute buffer): virtual geometry's vertex
+	// pool.
+	RID mesh_format_vertex_array_create(uint64_t p_format, RID p_vertex_buffer, RID p_attribute_buffer, uint32_t p_vertex_count, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RD::VertexFormatID &r_vertex_format) {
+		return _mesh_vertex_array_create(p_format, p_vertex_buffer, RID(), p_attribute_buffer, RID(), p_vertex_count, p_input_mask, false, p_input_motion_vectors, p_point_size_emulated, r_vertex_format);
 	}
 
 	// The renderer's GPU copy of a surface's virtual geometry, owned by the surface (see VirtualGeometryRD).
@@ -637,6 +696,7 @@ public:
 
 	_FORCE_INLINE_ RID mesh_surface_get_index_array(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		_mesh_surface_ensure_buffers(s);
 
 		if (p_lod == 0) {
 			return s->index_array;
@@ -647,6 +707,7 @@ public:
 
 	_FORCE_INLINE_ void mesh_surface_get_vertex_arrays_and_format(void *p_surface, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		_mesh_surface_ensure_buffers(s);
 
 		s->version_lock.lock();
 

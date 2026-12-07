@@ -33,6 +33,8 @@
 #include "core/math/plane.h"
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
+#include "core/object/worker_thread_pool.h"
+#include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/virtual_geometry/virtual_geometry_cull.glsl.gen.h"
@@ -57,6 +59,8 @@ namespace RendererRD {
 // separate buffers (CONTEXT_*), because the shadow passes draw between the camera's cull and the camera's draws.
 class VirtualGeometryRD {
 public:
+	struct Pool;
+
 	// The GPU copy of one surface's DAG. Owned by the mesh surface (freed by free_surface_data()).
 	struct SurfaceGPU {
 		bool valid = false;
@@ -65,7 +69,10 @@ public:
 		RID page_table; // Per page, the slot of the pool it is in, or NO_SLOT.
 		RID feedback; // Per page, the frame the cull last asked for it (first half) and last drew from it (second half).
 		RID dedicated_pool; // Where the pages are when streaming is off (the page table is then the identity).
-		bool streamed = false; // Its pages live in the shared pool and come and go.
+		bool streamed = false; // Its pages live in a shared pool and come and go.
+		Pool *pool = nullptr; // The pool its pages live in when streamed.
+		void *mesh_surface = nullptr; // RendererRD::MeshStorage::Mesh::Surface *, for the vertex data of its pages.
+		uint64_t culled_frame = UINT64_MAX; // The last frame a cull drew from its pages: none of them may go before the frame ends.
 		bool partial = false; // Some pages are not resident: coarser clusters may stand in for finer ones.
 		uint64_t id = 0;
 		Vector<uint8_t> blob; // Keeps the data `view` points into alive.
@@ -133,6 +140,9 @@ public:
 		Transform3D transform;
 		RID clusters;
 		uint32_t level_count = 0;
+		// When the cull's indices point into a vertex pool rather than the surface's own vertex buffer (the vertices are
+		// streamed too): the pool, for get_vertex_array().
+		Pool *vertex_pool = nullptr;
 	};
 
 	struct Result {
@@ -207,8 +217,10 @@ private:
 		uint32_t frame; // A stamp for the feedback (never 0).
 		uint32_t partial; // 1 when some pages of the surface are not resident.
 		uint32_t page_count;
+		uint32_t pooled_vertices; // 1 when the surface's vertices are in the vertex pool (see Pool).
+		uint32_t pad[3];
 	};
-	static_assert(sizeof(PushConstant) == 48, "Must match the shader.");
+	static_assert(sizeof(PushConstant) == 64, "Must match the shader.");
 
 	struct DebugPushConstant {
 		float projection[16];
@@ -256,9 +268,15 @@ private:
 	uint32_t max_visible_indices = 48000000;
 	void _ensure_index_buffer(Buffers &r_buffers);
 
-	// Streaming. The pages of every surface that streams share one pool of fixed size slots, a storage buffer that grows
-	// (doubling) up to the budget. A page is loaded when the cull asks for it (the report comes back from the GPU a few
-	// frames late), after the pages it depends on, and an unused page nothing depends on is evicted to make room.
+	// Streaming. The pages of the surfaces that stream share pools of fixed size slots (storage buffers that grow by
+	// doubling while the budget allows). A page is loaded when the cull asks for it (the report comes back from the GPU a
+	// few frames late), after the pages it depends on, and an unused page nothing depends on is evicted to make room.
+	//
+	// A surface whose vertices stream too (MeshStorage keeps its vertex data in system memory and makes no buffers of its
+	// own) uses the pool of its vertex format: beside each page's slot, a slot of PAGE_VERTICES vertices in vertex buffers
+	// laid out as the surface's are, into which the vertices the page lists are copied when it loads. The cull's indices
+	// then point there, and the draw binds the pool's vertex array instead of the surface's. Every other surface uses the
+	// pool without vertices (key 0), and its indices point into its own vertex buffer.
 	static constexpr uint32_t NO_SLOT = 0xffffffffu;
 	static constexpr uint32_t PAGE_BYTES = VirtualGeometry::PAGE_WORDS * 4;
 	struct Slot {
@@ -267,14 +285,44 @@ private:
 		uint64_t last_used = 0;
 		uint64_t protect_frame = 0; // Not to be evicted in this frame: loaded, or a page the loads of this frame need.
 	};
+
+public:
+	struct Pool {
+		uint64_t format = 0; // The vertex format of its surfaces; 0 for the pool without vertices.
+		bool vertices = false;
+		uint32_t position_stride = 0; // Bytes per vertex, in the position block, the normal and tangent block (both in
+		uint32_t normal_stride = 0; // the vertex buffer, one after the other) and the attribute buffer.
+		uint32_t attribute_stride = 0;
+		uint64_t slot_bytes = PAGE_BYTES; // The page and, with vertices, PAGE_VERTICES of them.
+		RID pages; // The slots of pages (the cull's binding 10).
+		RID vertex_buffer;
+		RID attribute_buffer;
+		uint32_t slot_count = 0;
+		LocalVector<Slot> slots;
+		LocalVector<uint32_t> free_slots;
+		LocalVector<uint32_t> victim_queue; // Slots to evict next, the least recently used last.
+		// The vertex arrays over the vertex buffers, one per input mask the draws ask for; remade when the pool grows.
+		struct ArrayVersion {
+			uint64_t input_mask = 0;
+			bool motion_vectors = false;
+			bool point_size = false;
+			RID array;
+			RD::VertexFormatID format = RD::INVALID_ID;
+		};
+		LocalVector<ArrayVersion> arrays;
+		Mutex arrays_mutex;
+		uint64_t get_bytes() const { return slot_bytes * slot_count; }
+	};
+
+private:
 	bool streaming = true;
-	uint32_t pool_slots_max = 8192;
+	bool stream_vertices = true;
+	uint64_t budget_bytes = 256 * 1024 * 1024;
 	uint64_t upload_bytes_per_frame = 4 * 1024 * 1024;
-	RID pool;
-	uint32_t pool_slots = 0;
-	LocalVector<Slot> slots;
-	LocalVector<uint32_t> free_slots;
-	LocalVector<uint32_t> victim_queue; // Slots to evict next, the least recently used last.
+	HashMap<uint64_t, Pool *> pools;
+	uint64_t _get_pools_bytes() const;
+	Pool *_get_pool(uint64_t p_format, bool p_vertices);
+	void _free_pool_buffers(Pool *p_pool);
 	HashMap<uint64_t, SurfaceGPU *> surfaces_by_id;
 	uint64_t next_surface_id = 1;
 	uint64_t stream_frame = UINT64_MAX; // The frame the streaming was last updated for.
@@ -282,12 +330,34 @@ private:
 	uint64_t stat_evictions = 0;
 	uint64_t stat_loads_frame = 0;
 	bool warned_pool_full = false;
-	void _grow_pool(uint32_t p_slots);
-	uint32_t _acquire_slot(uint64_t p_frame, bool p_evict_unused_only);
+	bool budget_changed = false; // A smaller budget waits for the next frame's streaming step to shrink the pools.
+	void _shrink_pools();
+	void _resize_pool(Pool *p_pool, uint32_t p_slots, const LocalVector<uint32_t> *p_remap);
+	void _grow_pool(Pool *p_pool, uint32_t p_slots);
+	uint32_t _acquire_slot(Pool *p_pool, uint64_t p_frame);
+	// A page whose vertices are still to be copied into its slot (see _start_gathers()).
+	struct PendingGather {
+		SurfaceGPU *surface = nullptr;
+		uint32_t page = 0;
+		uint32_t slot = 0;
+		size_t scratch_offset = 0;
+		const uint8_t *vertex_data = nullptr;
+		const uint8_t *attribute_data = nullptr;
+	};
+	LocalVector<PendingGather> pending_gathers; // Queued by this frame's loads.
+	LocalVector<PendingGather> inflight_gathers; // Being copied by the worker threads (read by them: never resized meanwhile).
+	WorkerThreadPool::GroupID gather_group = WorkerThreadPool::INVALID_TASK_ID;
+	uint8_t *gather_out = nullptr;
+	void _gather_page_vertices(SurfaceGPU *p_surface, uint32_t p_page, uint32_t p_slot);
+	void _start_gathers();
+	void _finish_gathers();
+	static void _gather_one(void *p_userdata, uint32_t p_index);
+	LocalVector<uint8_t> gather_scratch;
 	bool _load_page(SurfaceGPU *p_surface, uint32_t p_page, uint64_t p_frame, bool p_force);
 	bool _load_closure(SurfaceGPU *p_surface, uint32_t p_page, uint64_t p_frame, bool p_force);
 	uint64_t stream_upload_used = 0; // Bytes uploaded in the frame being streamed.
 	void _evict_page(SurfaceGPU *p_surface, uint32_t p_page);
+	bool _can_evict(const Slot &p_slot, uint64_t p_frame) const;
 	void _set_table_entry(SurfaceGPU *p_surface, uint32_t p_page, uint32_t p_slot);
 	void _stream_surface(SurfaceGPU *p_surface, uint64_t p_frame);
 	void _release_surface(SurfaceGPU *p_surface);
@@ -329,10 +399,31 @@ public:
 		uint64_t total_pages = 0;
 		uint64_t pool_slots = 0;
 		uint64_t pool_slots_used = 0;
+		uint64_t pool_bytes = 0; // Video memory the pools hold, and how much of it holds resident pages.
+		uint64_t pool_bytes_used = 0;
+		uint64_t vertex_pool_bytes = 0; // The part of pool_bytes in vertex pools.
+		uint64_t budget_bytes = 0;
+		uint64_t upload_bytes_per_frame = 0;
+		uint64_t pools = 0;
 		uint64_t loads = 0;
 		uint64_t evictions = 0;
 	};
 	StreamingStats get_streaming_stats() const;
+
+	// The budget of the pools, in bytes. A smaller one than the pools hold evicts the pages not in use, finest first, and
+	// moves the rest together, at the start of the next frame; pages in use (and the coarsest) stay, so the pools may
+	// stay over a budget too small for them.
+	void set_streaming_budget(uint64_t p_bytes);
+	uint64_t get_streaming_budget() const { return budget_bytes; }
+	// How many bytes of pages (and their vertices) a frame may upload; 0 for no limit of its own (the engine's shared
+	// streaming budget still applies). At least one page loads each frame.
+	void set_streaming_upload_rate(uint64_t p_bytes_per_frame) { upload_bytes_per_frame = p_bytes_per_frame; }
+	uint64_t get_streaming_upload_rate() const { return upload_bytes_per_frame; }
+	bool is_streaming() const { return streaming; }
+	// Whether a surface's vertices stream as well (decided when the surface is added to the mesh storage).
+	bool is_streaming_vertices() const { return streaming && stream_vertices; }
+	// The vertex array a draw from a vertex pool binds in place of the surface's (Draw::vertex_pool).
+	void get_vertex_array(const Draw &p_draw, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array, RD::VertexFormatID &r_vertex_format);
 	static VirtualGeometryRD *get_singleton() { return singleton; }
 	// True when this device can run it (the singleton exists only then).
 	static bool is_supported() { return singleton != nullptr; }

@@ -31,6 +31,7 @@
 #include "virtual_geometry_data.h"
 
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/hashfuncs.h"
 #include "core/templates/sort_array.h"
 
@@ -235,19 +236,22 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 		}
 	}
 
-	// The compact payload: per cluster a table of its vertices, then its triangles as positions in the table.
+	// The compact payload: per cluster a table of its vertices (global indices here; positions in its page's vertex list in
+	// the blob), then its triangles as positions in the table.
 	LocalVector<Cluster> ordered;
-	LocalVector<LocalVector<uint32_t>> chunks; // Each cluster's words.
+	LocalVector<LocalVector<uint32_t>> tables; // Each cluster's vertices, global indices.
+	LocalVector<LocalVector<uint8_t>> triangle_bytes; // Each cluster's triangles, positions in its table, padded to 4 bytes.
+	LocalVector<uint32_t> cluster_words; // What each cluster takes in its page, beside the page's vertex list.
 	ordered.resize(count);
-	chunks.resize(count);
+	tables.resize(count);
+	triangle_bytes.resize(count);
+	cluster_words.resize(count);
 	HashMap<uint32_t, uint32_t> local;
-	LocalVector<uint32_t> table;
-	LocalVector<uint8_t> triangles;
 	for (uint32_t i = 0; i < count; i++) {
 		const PackCluster &pc = r_clusters[tb.order[i]];
 		local.clear();
-		table.clear();
-		triangles.clear();
+		LocalVector<uint32_t> &table = tables[i];
+		LocalVector<uint8_t> &triangles = triangle_bytes[i];
 		for (uint32_t v : pc.indices) {
 			const HashMap<uint32_t, uint32_t>::Iterator found = local.find(v);
 			uint32_t position;
@@ -262,22 +266,16 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 			triangles.push_back((uint8_t)position);
 		}
 		ERR_FAIL_COND_V_MSG(pc.indices.size() / 3 > 255, Vector<uint8_t>(), "A virtual geometry cluster has more than 255 triangles.");
+		while (triangles.size() % 4) {
+			triangles.push_back(0);
+		}
 		Cluster c = pc.cluster;
 		c.info = Cluster::make_info(pc.indices.size() / 3, table.size(), pc.cluster.get_level());
 		c.data_offset = 0;
 		c.page = 0;
 		c.child_page = NO_PAGE;
 		c.reserved[0] = c.reserved[1] = 0;
-		LocalVector<uint32_t> &chunk = chunks[i];
-		for (uint32_t v : table) {
-			chunk.push_back(v);
-		}
-		while (triangles.size() % 4) {
-			triangles.push_back(0);
-		}
-		for (uint32_t k = 0; k < triangles.size(); k += 4) {
-			chunk.push_back((uint32_t)triangles[k] | ((uint32_t)triangles[k + 1] << 8) | ((uint32_t)triangles[k + 2] << 16) | ((uint32_t)triangles[k + 3] << 24));
-		}
+		cluster_words[i] = (table.size() + 1) / 2 + triangles.size() / 4;
 		ordered[i] = c;
 	}
 
@@ -324,7 +322,7 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 			sets.push_back(info);
 		}
 		sets[set_index].members.push_back(i);
-		sets[set_index].words += chunks[i].size();
+		sets[set_index].words += cluster_words[i];
 	}
 
 	// Pages: the sets, coarsest first and neighbours together, filled up to the page size.
@@ -338,40 +336,103 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 		sorter.compare.sets = &sets;
 		sorter.sort(set_order.ptr(), set_order.size());
 	}
+	// A page is full when its clusters' words and its vertex list together would pass PAGE_WORDS, or its vertex list
+	// PAGE_VERTICES.
 	LocalVector<PageInfo> pages;
 	LocalVector<uint32_t> payload;
 	LocalVector<uint32_t> page_first_set; // Per page: its first position in set_order.
-	LocalVector<uint32_t> page_words;
+	uint32_t page_vertex_count = 0;
 	{
-		uint32_t used = 0;
+		LocalVector<LocalVector<uint32_t>> page_vertices; // Per page, its vertex list (global indices).
+		HashMap<uint32_t, uint32_t> page_local; // The open page's vertices: global index to position in its list.
+		HashSet<uint32_t> fresh;
+		uint32_t used = 0; // Words of clusters in the open page.
 		for (uint32_t pos = 0; pos < set_order.size(); pos++) {
 			SetInfo &set = sets[set_order[pos]];
-			ERR_FAIL_COND_V_MSG(set.words > PAGE_WORDS, Vector<uint8_t>(), "A group of virtual geometry clusters does not fit in a page.");
-			if (pages.is_empty() || used + set.words > PAGE_WORDS) {
+			// The vertices the set would add to the open page, and all it has on its own.
+			fresh.clear();
+			uint32_t own = 0;
+			{
+				HashSet<uint32_t> all;
+				for (uint32_t member : set.members) {
+					for (uint32_t v : tables[member]) {
+						all.insert(v);
+						if (!page_local.has(v)) {
+							fresh.insert(v);
+						}
+					}
+				}
+				own = all.size();
+			}
+			ERR_FAIL_COND_V_MSG(set.words + own > PAGE_WORDS || own > PAGE_VERTICES, Vector<uint8_t>(), "A group of virtual geometry clusters does not fit in a page.");
+			const uint32_t vertices_open = pages.is_empty() ? 0 : page_vertices[pages.size() - 1].size();
+			if (pages.is_empty() || used + set.words + vertices_open + fresh.size() > PAGE_WORDS || vertices_open + fresh.size() > PAGE_VERTICES) {
 				PageInfo page = {};
-				page.offset_words = payload.size();
 				page.min_level = UINT32_MAX;
 				pages.push_back(page);
 				page_first_set.push_back(pos);
-				page_words.push_back(0);
+				page_vertices.push_back(LocalVector<uint32_t>());
+				page_local.clear();
 				used = 0;
 			}
 			const uint32_t page_index = pages.size() - 1;
 			set.page = page_index;
 			PageInfo &page = pages[page_index];
+			LocalVector<uint32_t> &list = page_vertices[page_index];
 			for (uint32_t member : set.members) {
-				ordered[member].page = page_index;
-				ordered[member].data_offset = used;
-				for (uint32_t word : chunks[member]) {
-					payload.push_back(word);
+				for (uint32_t v : tables[member]) {
+					if (!page_local.has(v)) {
+						page_local.insert(v, list.size());
+						list.push_back(v);
+					}
 				}
-				used += chunks[member].size();
+				ordered[member].page = page_index;
+				ordered[member].data_offset = used; // From the end of the vertex list for now.
+				used += cluster_words[member];
 				page.cluster_count++;
 				page.min_level = MIN(page.min_level, set.level);
 				page.max_level = MAX(page.max_level, set.level);
 			}
 			page.size_words = used;
-			page_words[page_index] = used;
+		}
+
+		// Write the pages: the vertex list (in ascending order, so the loader copying the vertices into the pool reads the
+		// vertex arrays forwards), then each cluster's 16-bit table and its triangles.
+		for (uint32_t pi = 0; pi < pages.size(); pi++) {
+			PageInfo &page = pages[pi];
+			LocalVector<uint32_t> &list = page_vertices[pi];
+			list.sort();
+			page_local.clear();
+			for (uint32_t k = 0; k < list.size(); k++) {
+				page_local.insert(list[k], k);
+			}
+			page.offset_words = payload.size();
+			page.vertex_count = list.size();
+			page.size_words += list.size();
+			page_vertex_count += list.size();
+			for (uint32_t v : list) {
+				payload.push_back(v);
+			}
+			const uint32_t first = page_first_set[pi];
+			const uint32_t last = pi + 1 < pages.size() ? page_first_set[pi + 1] : set_order.size();
+			for (uint32_t pos = first; pos < last; pos++) {
+				for (uint32_t member : sets[set_order[pos]].members) {
+					ordered[member].data_offset += list.size();
+					DEV_ASSERT(page.offset_words + ordered[member].data_offset == payload.size());
+					const LocalVector<uint32_t> &table = tables[member];
+					for (uint32_t k = 0; k < table.size(); k += 2) {
+						const uint32_t low = page_local[table[k]];
+						const uint32_t high = k + 1 < table.size() ? page_local[table[k + 1]] : 0;
+						payload.push_back(low | (high << 16));
+					}
+					const LocalVector<uint8_t> &triangles = triangle_bytes[member];
+					for (uint32_t k = 0; k < triangles.size(); k += 4) {
+						payload.push_back((uint32_t)triangles[k] | ((uint32_t)triangles[k + 1] << 8) | ((uint32_t)triangles[k + 2] << 16) | ((uint32_t)triangles[k + 3] << 24));
+					}
+				}
+			}
+			DEV_ASSERT(payload.size() == page.offset_words + page.size_words);
+			DEV_ASSERT(page.size_words <= PAGE_WORDS);
 		}
 	}
 
@@ -456,6 +517,7 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 	header.task_count = tb.tasks.size();
 	header.page_count = pages.size();
 	header.dep_count = deps.size();
+	header.page_vertex_count = page_vertex_count;
 
 	Vector<uint8_t> out;
 	out.resize(sizeof(Header) + (size_t)count * sizeof(Cluster) + (size_t)tb.tasks.size() * sizeof(Task) + (size_t)pages.size() * sizeof(PageInfo) + (size_t)deps.size() * sizeof(uint32_t) + (size_t)payload.size() * sizeof(uint32_t));
@@ -480,10 +542,13 @@ void unpack_indices(const View &p_view, uint32_t p_cluster, LocalVector<uint32_t
 	r_indices.clear();
 	ERR_FAIL_UNSIGNED_INDEX(p_cluster, p_view.header.cluster_count);
 	const Cluster &c = p_view.clusters[p_cluster];
-	const uint32_t *table = p_view.payload + p_view.pages[c.page].offset_words + c.data_offset;
-	const uint8_t *triangles = reinterpret_cast<const uint8_t *>(table + c.get_vertex_count());
+	const uint32_t *page = p_view.payload + p_view.pages[c.page].offset_words;
+	const uint32_t *table = page + c.data_offset; // Two 16-bit positions in the page's vertex list a word, the first low.
+	const uint8_t *triangles = reinterpret_cast<const uint8_t *>(table + (c.get_vertex_count() + 1) / 2);
 	for (uint32_t i = 0; i < c.get_triangle_count() * 3; i++) {
-		r_indices.push_back(table[triangles[i]]);
+		const uint32_t local = triangles[i];
+		const uint32_t position = (table[local >> 1] >> ((local & 1) * 16)) & 0xffff;
+		r_indices.push_back(page[position]);
 	}
 }
 
@@ -493,12 +558,76 @@ bool is_upgradable(const Vector<uint8_t> &p_data) {
 	}
 	uint32_t head[2];
 	memcpy(head, p_data.ptr(), sizeof(head));
-	return head[0] == MAGIC && head[1] >= 1 && head[1] < VERSION;
+	return head[0] == MAGIC && (head[1] == 1 || head[1] == 4);
+}
+
+// Version 4: today's header, clusters and tasks, 32 byte pages without a vertex list, and per cluster a table of 32-bit
+// global vertex indices in place of the 16-bit positions.
+static Vector<uint8_t> upgrade_v4(const Vector<uint8_t> &p_data) {
+	struct PageInfoV4 {
+		uint32_t offset_words, size_words, dep_first, dep_count, min_level, max_level, flags, cluster_count;
+	};
+	static_assert(sizeof(PageInfoV4) == 32, "Version 4 page layout.");
+	if ((size_t)p_data.size() < sizeof(Header)) {
+		return Vector<uint8_t>();
+	}
+	Header h;
+	memcpy(&h, p_data.ptr(), sizeof(Header));
+	const uint64_t expected = sizeof(Header) + (uint64_t)h.cluster_count * sizeof(Cluster) + (uint64_t)h.task_count * sizeof(Task) + (uint64_t)h.page_count * sizeof(PageInfoV4) + (uint64_t)h.dep_count * sizeof(uint32_t) + (uint64_t)h.payload_words * sizeof(uint32_t);
+	if (h.version != 4 || expected != (uint64_t)p_data.size() || h.cluster_count == 0) {
+		return Vector<uint8_t>();
+	}
+	const uint8_t *at = p_data.ptr() + sizeof(Header);
+	const uint8_t *cluster_bytes = at;
+	at += (size_t)h.cluster_count * sizeof(Cluster) + (size_t)h.task_count * sizeof(Task);
+	const uint8_t *page_bytes = at;
+	at += (size_t)h.page_count * sizeof(PageInfoV4) + (size_t)h.dep_count * sizeof(uint32_t);
+	const uint32_t *payload = reinterpret_cast<const uint32_t *>(at);
+
+	LocalVector<PackCluster> in;
+	in.resize(h.cluster_count);
+	for (uint32_t i = 0; i < h.cluster_count; i++) {
+		Cluster c;
+		memcpy(&c, cluster_bytes + (size_t)i * sizeof(Cluster), sizeof(Cluster));
+		if (c.page >= h.page_count) {
+			return Vector<uint8_t>();
+		}
+		PageInfoV4 page;
+		memcpy(&page, page_bytes + (size_t)c.page * sizeof(PageInfoV4), sizeof(PageInfoV4));
+		const uint32_t vertices = c.get_vertex_count();
+		const uint32_t triangles = c.get_triangle_count();
+		const uint64_t start = (uint64_t)page.offset_words + c.data_offset;
+		if (start + vertices + (triangles * 3 + 3) / 4 > h.payload_words) {
+			return Vector<uint8_t>();
+		}
+		const uint32_t *table = payload + start;
+		const uint8_t *positions = reinterpret_cast<const uint8_t *>(table + vertices);
+		in[i].indices.resize(triangles * 3);
+		for (uint32_t k = 0; k < triangles * 3; k++) {
+			if (positions[k] >= vertices) {
+				return Vector<uint8_t>();
+			}
+			in[i].indices[k] = table[positions[k]];
+		}
+		c.info = Cluster::make_info(0, 0, c.get_level());
+		in[i].cluster = c;
+	}
+	PackInfo info;
+	info.leaf_cluster_count = h.leaf_cluster_count;
+	info.level_count = h.level_count;
+	info.source_triangle_count = h.source_triangle_count;
+	info.source_vertex_count = h.source_vertex_count;
+	return pack(in, info);
 }
 
 Vector<uint8_t> upgrade(const Vector<uint8_t> &p_data) {
 	if (!is_upgradable(p_data)) {
 		return Vector<uint8_t>();
+	}
+	uint32_t head[2];
+	memcpy(head, p_data.ptr(), sizeof(head));
+	if (head[1] == 4) {
+		return upgrade_v4(p_data);
 	}
 	// Version 1: a 32 byte header (the first eight words of today's), the clusters, the indices.
 	struct HeaderV1 {

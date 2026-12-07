@@ -725,7 +725,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			RD::VertexFormatID vertex_format = -1;
 			bool pipeline_motion_vectors = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
 			uint64_t input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
-			if (surf->owner->mesh_instance.is_valid()) {
+			if (virtual_geometry_draw >= 0 && !emulate_point_size && p_params->virtual_geometry->draws[virtual_geometry_draw].vertex_pool) {
+				// The cull's indices point into the vertex pool the surface's pages are streamed into.
+				RendererRD::VirtualGeometryRD::get_singleton()->get_vertex_array(p_params->virtual_geometry->draws[virtual_geometry_draw], input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
+			} else if (surf->owner->mesh_instance.is_valid()) {
 				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
 			} else {
 				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);

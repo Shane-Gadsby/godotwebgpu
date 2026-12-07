@@ -2433,6 +2433,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_virtual_geometry", "mesh", "surface", "data"), &RenderingServer::mesh_surface_set_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_virtual_geometry", "mesh", "surface"), &RenderingServer::mesh_surface_get_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("is_virtual_geometry_supported"), &RenderingServer::is_virtual_geometry_supported);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_set_streaming_budget", "megabytes"), &RenderingServer::virtual_geometry_set_streaming_budget);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_get_streaming_budget"), &RenderingServer::virtual_geometry_get_streaming_budget);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_set_streaming_upload_rate", "megabytes_per_frame"), &RenderingServer::virtual_geometry_set_streaming_upload_rate);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_get_streaming_upload_rate"), &RenderingServer::virtual_geometry_get_streaming_upload_rate);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_get_streaming_info"), &RenderingServer::virtual_geometry_get_streaming_info);
 	ClassDB::bind_method(D_METHOD("is_gpu_driven_supported"), &RenderingServer::is_gpu_driven_supported);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_attribute_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_attribute_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_skin_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_skin_region);
@@ -4418,6 +4423,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_shadow_view", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 2048);
 	GLOBAL_DEF("rendering/virtual_geometry/use_hierarchy", true);
 	GLOBAL_DEF("rendering/virtual_geometry/streaming/enabled", true);
+	GLOBAL_DEF("rendering/virtual_geometry/streaming/vertices", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/streaming/budget_mb", PROPERTY_HINT_RANGE, "2,16384,1,or_greater"), 256);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/streaming/upload_mb_per_frame", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater"), 4.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_visible_triangles", PROPERTY_HINT_RANGE, "100000,100000000,1,or_greater"), 16000000);

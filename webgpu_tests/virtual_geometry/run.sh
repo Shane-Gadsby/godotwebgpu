@@ -144,36 +144,69 @@ awk "BEGIN{exit !(${stored:-0} > 0 && ${payload:-1} * 100 < ${stored:-0} * 12 * 
 
 fi
 if want streaming; then
-# Streaming: the pages of every mesh share one small pool, a fast flight over a field of 3.2 M triangle rocks pages them in
-# and out, and the flight must look like the same flight with every page resident (a hole shows as one block that is
-# wrong: detail that arrives late reads at most 0.004 RMSE and 0.02 in a block, a mesh without its stand-in clusters 0.013
-# and 0.1), the pool must stay inside its budget, only a part of the data may be resident, the main thread must not
-# hitch, and the first frames (only the coarsest pages) must draw a whole mesh.
+# Streaming: the pages of every mesh, and the vertices they use, share one small pool; a fast flight over a field of 3.2 M
+# triangle rocks pages them in and out, and the flight must look like the same flight with every page resident (a hole shows
+# as one block that is wrong: detail that arrives late reads at most 0.004 RMSE and 0.02 in a block, a mesh without its
+# stand-in clusters 0.013 and 0.1), the pool must stay inside its budget, only a part of the data may be resident, the main
+# thread must not hitch, and the first frames (only the coarsest pages) must draw a whole mesh. A page's slot holds 32 KB of
+# triangles and room for 2048 vertices (88 KB in all for these rocks), and the 120 coarsest pages of the mesh stay resident,
+# so the budget is 16 MB (at 4 MB the coarsest pages do not fit and the rocks are drawn as ordinary meshes).
 echo "== streaming: a fast flight"
 run -- mode=vg mesh=big n=2 frames=20 rebuild=1 detail=900 >"$WORK/big.log" 2>&1 || true
-mkdir -p "$WORK/f_ref" "$WORK/f_str"
+mkdir -p "$WORK/f_ref" "$WORK/f_str" "$WORK/f_api"
 flight="mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 seqn=130 every=6"
 GODOT_VG_STREAMING=0 run -- $flight seq="$WORK/f_ref" >"$WORK/flight_ref.log" 2>&1 || true
-GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=4 GODOT_VG_STREAM_UPLOAD_MB=0.04 run -- $flight seq="$WORK/f_str" >"$WORK/flight_str.log" 2>&1 || true
+GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=16 GODOT_VG_STREAM_UPLOAD_MB=0.04 run -- $flight seq="$WORK/f_str" >"$WORK/flight_str.log" 2>&1 || true
 seq_out="$(run -s res://compare_seq.gd -- "$WORK/f_ref" "$WORK/f_str" 2>&1 | grep '^VGSEQ frames' || true)"
 echo "$seq_out"
 rmse_max="$(sed -n 's/.*rmse_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
 block_max="$(sed -n 's/.*block_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
 awk "BEGIN{exit !(${rmse_max:-1} < 0.008 && ${block_max:-1} < 0.05)}" && r=ok || r=bad; check "the flight has no holes against every page resident (worst block ${block_max:-?})" $r
-stream_line="$(grep '^VG streaming:' "$WORK/flight_str.log" | tail -1)"
+stream_line="$(grep '^VG streaming:' "$WORK/flight_str.log" | tail -1 || true)"
 echo "$stream_line"
 resident="$(sed -n 's/^VG streaming: \([0-9]*\) of \([0-9]*\) pages.*/\1/p' <<<"$stream_line")"
 total="$(sed -n 's/^VG streaming: \([0-9]*\) of \([0-9]*\) pages.*/\2/p' <<<"$stream_line")"
-slots_used="$(sed -n 's/.*resident, \([0-9]*\) of \([0-9]*\) pool slots.*/\1/p' <<<"$stream_line")"
-slots="$(sed -n 's/.*resident, \([0-9]*\) of \([0-9]*\) pool slots.*/\2/p' <<<"$stream_line")"
+pool_kb="$(sed -n 's/.*pool slots used ([0-9]* of \([0-9]*\) KB.*/\1/p' <<<"$stream_line")"
+vertex_kb="$(sed -n 's/.* KB, \([0-9]*\) KB of vertices.*/\1/p' <<<"$stream_line")"
 evictions="$(sed -n 's/.* \([0-9]*\) evictions$/\1/p' <<<"$stream_line")"
-awk "BEGIN{exit !(${slots:-0} > 0 && ${slots_used:-1} <= ${slots:-0} && ${slots:-0} * 32 <= 4 * 1024)}" && r=ok || r=bad; check "the pool stays inside the 4 MB budget" $r
+awk "BEGIN{exit !(${pool_kb:-0} > 0 && ${pool_kb:-1} <= 16 * 1024)}" && r=ok || r=bad; check "the pool stays inside the 16 MB budget (${pool_kb:-?} KB)" $r
+awk "BEGIN{exit !(${vertex_kb:-0} > 0)}" && r=ok || r=bad; check "the vertices stream with the pages (${vertex_kb:-?} KB of the pool)" $r
 awk "BEGIN{exit !(${total:-0} > 0 && ${resident:-0} * 5 < ${total:-0})}" && r=ok || r=bad; check "under a fifth of the pages are resident (${resident:-?} of ${total:-?})" $r
 awk "BEGIN{exit !(${evictions:-0} > 0)}" && r=ok || r=bad; check "the budget made it page out (${evictions:-?} evictions)" $r
+# Video memory: the same flight without saving pictures, the vertices streaming against only the triangles streaming. The
+# rock's own vertex and index buffers (80 MB) are never made when only virtual geometry draws it.
+GODOT_VG_STREAM_BUDGET_MB=16 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/mem_on.log" 2>&1 || true
+GODOT_VG_STREAM_VERTICES=0 GODOT_VG_STREAM_BUDGET_MB=16 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/mem_off.log" 2>&1 || true
+mem_on="$(grep '^VGMEM' "$WORK/mem_on.log" | tail -1 || true)"
+mem_off="$(grep '^VGMEM' "$WORK/mem_off.log" | tail -1 || true)"
+echo "vertices streaming: $mem_on"
+echo "only the triangles: $mem_off"
+video_on="$(sed -n 's/.* video_mb=\([0-9.]*\).*/\1/p' <<<"$mem_on")"
+video_off="$(sed -n 's/.* video_mb=\([0-9.]*\).*/\1/p' <<<"$mem_off")"
+no_buffers="$(sed -n 's/.* no_buffers=\([0-9]*\).*/\1/p' <<<"$mem_on")"
+awk "BEGIN{exit !(${no_buffers:-0} >= 1)}" && r=ok || r=bad; check "the rock's own buffers are never made (${no_buffers:-?} surfaces without them)" $r
+awk "BEGIN{exit !(${video_on:-999999} + 50 < ${video_off:-0})}" && r=ok || r=bad; check "streaming the vertices saves over 50 MB of video memory (${video_off:-?} MB down to ${video_on:-?} MB)" $r
+# The runtime API: the flight starts with 32 MB, and at frame 100, mid-flight, the game takes the budget down to 12 MB and the
+# upload rate to 1 MB a frame. The pool must be inside the new budget two frames later (the pages no view uses go, the rest
+# move), and the flight must still have no holes.
+GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=32 run -- $flight seq="$WORK/f_api" budget=100:12 rate=100:1 >"$WORK/flight_api.log" 2>&1 || true
+grep '^VGAPI' "$WORK/flight_api.log" || true
+seq_out="$(run -s res://compare_seq.gd -- "$WORK/f_ref" "$WORK/f_api" 2>&1 | grep '^VGSEQ frames' || true)"
+echo "$seq_out"
+rmse_max="$(sed -n 's/.*rmse_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+block_max="$(sed -n 's/.*block_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+awk "BEGIN{exit !(${rmse_max:-1} < 0.008 && ${block_max:-1} < 0.05)}" && r=ok || r=bad; check "the flight has no holes when the budget shrinks mid-flight (worst block ${block_max:-?})" $r
+before_mb="$(grep '^VGAPI frame=.* budget=12 ' "$WORK/flight_api.log" | sed -n 's/.*pool_mb_before=\([0-9.]*\).*/\1/p' | head -1 || true)"
+after_mb="$(sed -n 's/^VGAPI after pool_mb=\([0-9.]*\).*/\1/p' "$WORK/flight_api.log" | head -1)"
+api_mem="$(grep '^VGMEM' "$WORK/flight_api.log" | tail -1 || true)"
+api_pool="$(sed -n 's/.* pool_mb=\([0-9.]*\).*/\1/p' <<<"$api_mem")"
+api_rate="$(sed -n 's/.* rate_mb=\([0-9.]*\).*/\1/p' <<<"$api_mem")"
+echo "pool before the call ${before_mb:-?} MB, two frames later ${after_mb:-?} MB, at the end ${api_pool:-?} MB; upload rate ${api_rate:-?} MB a frame"
+awk "BEGIN{exit !(${before_mb:-0} > 12 && ${after_mb:-99} <= 12 && ${api_pool:-99} <= 12 && ${api_rate:-0} == 1)}" && r=ok || r=bad; check "the budget and upload rate set at run time take effect (the pool shrinks under 12 MB)" $r
 # The main thread's time: the same flight again without saving pictures (that is 40 ms a frame on its own), with the pool as
 # small as above and the default of 4 MB of pages a frame, against every page resident.
 GODOT_HITCH_LOG=0 GODOT_VG_STREAMING=0 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/hitch_ref.log" 2>&1 || true
-GODOT_HITCH_LOG=0 GODOT_VG_STREAM_BUDGET_MB=4 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/hitch_str.log" 2>&1 || true
+GODOT_HITCH_LOG=0 GODOT_VG_STREAM_BUDGET_MB=16 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/hitch_str.log" 2>&1 || true
 hitch_stats() { # log: p99 and max of the main thread's CPU ms outside the present call, over the flight's frames
     sed -n 's/.* cpu \([0-9.]*\) |.*vk_present=\([0-9.]*\)(.*/\1 \2/p' "$1" | tail -n +65 | awk '{print $1-$2}' | sort -n | awk '{a[NR]=$1} END{printf "%.2f %.2f", a[int(NR*0.99)], a[NR]}'
 }
@@ -181,10 +214,17 @@ read -r ref_p99 ref_max <<<"$(hitch_stats "$WORK/hitch_ref.log")"
 read -r str_p99 str_max <<<"$(hitch_stats "$WORK/hitch_str.log")"
 echo "main thread CPU outside the present call (p99, max ms): every page resident ${ref_p99:-?} ${ref_max:-?}, streaming ${str_p99:-?} ${str_max:-?}"
 awk "BEGIN{exit !(${str_p99:-99} < ${ref_p99:-0} + 1.0 && ${str_max:-99} < ${ref_max:-0} + 5.0)}" && r=ok || r=bad; check "streaming adds no main thread hitch (p99 within 1 ms, worst frame within 5 ms)" $r
+# The CPU time above leaves out the main thread's wait for the worker threads that copy the pages' vertices, so the wall
+# time of the viewports' draw (where the streaming step runs) is checked too.
+viewports_p99() { sed -n 's/.* rs_viewports=\([0-9.]*\)(.*/\1/p' "$1" | tail -n +65 | sort -n | awk '{a[NR]=$1} END{printf "%.2f", a[int(NR*0.99)]}'; }
+ref_vp="$(viewports_p99 "$WORK/hitch_ref.log")"
+str_vp="$(viewports_p99 "$WORK/hitch_str.log")"
+echo "the viewports' draw, wall time p99: every page resident ${ref_vp:-?} ms, streaming ${str_vp:-?} ms"
+awk "BEGIN{exit !(${str_vp:-99} < ${ref_vp:-0} + 2.0)}" && r=ok || r=bad; check "the vertex copies do not hold up the frame (the viewports' draw p99 within 2 ms of every page resident)" $r
 # With the loads throttled to one page a frame and the camera close to the first rocks, most of what the view needs has not
 # arrived by frame 70, so the coarser clusters stand in (the picture must differ a little: the check would otherwise not
 # have exercised them) and the meshes must still be whole.
-GODOT_VG_STREAM_UPLOAD_MB=0.0001 GODOT_VG_STREAM_BUDGET_MB=4 run -- mode=vg mesh=big n=12 spacing=3 closeup=1 frames=20 shot="$WORK/coarse.png" >"$WORK/coarse.log" 2>&1 || true
+GODOT_VG_STREAM_UPLOAD_MB=0.0001 GODOT_VG_STREAM_BUDGET_MB=16 run -- mode=vg mesh=big n=12 spacing=3 closeup=1 frames=20 shot="$WORK/coarse.png" >"$WORK/coarse.log" 2>&1 || true
 GODOT_VG_STREAMING=0 run -- mode=vg mesh=big n=12 spacing=3 closeup=1 frames=20 shot="$WORK/full.png" >"$WORK/full.log" 2>&1 || true
 rmse="$(cmp_rmse "$WORK/coarse.png" "$WORK/full.png")"
 blk="$(cmp_block "$WORK/coarse.png" "$WORK/full.png")"

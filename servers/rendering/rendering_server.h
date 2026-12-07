@@ -251,6 +251,11 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) = 0;
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const = 0;
 	virtual bool is_virtual_geometry_supported() const = 0; // Native Vulkan Forward+ only.
+	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) = 0;
+	virtual double virtual_geometry_get_streaming_budget() const = 0;
+	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) = 0;
+	virtual double virtual_geometry_get_streaming_upload_rate() const = 0;
+	virtual Dictionary virtual_geometry_get_streaming_info() const = 0;
 	virtual bool is_gpu_driven_supported() const = 0; // Native Vulkan Forward+ only.
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
