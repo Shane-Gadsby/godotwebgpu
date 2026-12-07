@@ -475,6 +475,28 @@ public:
 	virtual SemaphoreID semaphore_create() = 0;
 	virtual void semaphore_free(SemaphoreID p_semaphore) = 0;
 
+	/************************/
+	/**** ASYNC COMPUTE *****/
+	/************************/
+
+	// Compute passes on their own queue (webgpu_notes/TASKS.md section 2.86). Every function here has a default that says
+	// "not supported", so a driver that does not implement it (Metal, Direct3D 12, WebGPU) keeps one queue and
+	// RenderingDevice never asks for a second one.
+	//
+	// True when the driver prepared a compute queue the device can submit to concurrently with the main queue, and
+	// created the timeline semaphores and sharing modes that needs.
+	virtual bool async_compute_is_supported() const { return false; }
+	// The queue family to create the compute queue in: one that can compute but not draw, so its queue has hardware of
+	// its own to run on. Empty when unsupported.
+	virtual CommandQueueFamilyID async_compute_queue_family_get() { return CommandQueueFamilyID(); }
+	// A timeline semaphore starting at 0, for ordering work between the two queues. Freed with semaphore_free().
+	virtual SemaphoreID timeline_semaphore_create() { return SemaphoreID(); }
+	// command_queue_execute_and_present() with timeline semaphores on the side: the submission first waits for
+	// `p_wait_timeline` to reach `p_wait_value` (skipped when 0) and signals `p_signal_timeline` to `p_signal_value` when
+	// done (skipped when 0). A timeline semaphore may only ever be signaled with rising values in the order the signals
+	// run, so each queue signals its own and waits for the other's.
+	virtual Error command_queue_execute_timeline(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_wait_value, SemaphoreID p_signal_timeline, uint64_t p_signal_value) { return ERR_UNAVAILABLE; }
+
 	/*************************/
 	/**** COMMAND BUFFERS ****/
 	/*************************/

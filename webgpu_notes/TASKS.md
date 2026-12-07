@@ -5499,6 +5499,144 @@ them on a hidden Xvfb with the engine's own movie writer, and `FRAMES=n demo.sh`
 (`Buoyancy3D`, `ShipPropulsion3D`, `Swimmer3D` and the new members of `WaterSurface3D`) and `ProjectSettings.xml`; tests
 and demo in `webgpu_tests/buoyancy/`.
 
+### 2.86 Async compute: independent compute passes on their own queue on native Vulkan `BUILT 2026-12-07; gain 2 to 5 percent of GPU time on the one test setup, off by default` *(AAA list item 10, board task 118)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here reaches the web: `drivers/webgpu`, Metal and
+D3D12 keep the base class defaults and `RenderingDevice` answers "not supported" (the web template builds, see Checks).
+
+**The gap, confirmed in the 4.8 tree (2026-12-07).**
+- `RenderingDeviceDriverVulkan::_add_queue_create_info()` made **one queue per family** and `command_queue_create()` handed out
+  "virtual queues" on top of it. The RTX 4080 SUPER offers family 0 (graphics, compute, transfer; 16 queues), family 1
+  (transfer only; 2) and family 2 (**compute and transfer, no graphics; 8 queues**).
+- `RenderingDevice` made three queues: `main_queue` (every frame's one command buffer), `transfer_queue` (staging uploads
+  only) and `present_queue`. No compute work ever left the main queue.
+- `RenderingDeviceGraph` already builds a dependency DAG of every recorded command (draw lists, compute lists, copies) from
+  the resource trackers, sorts it into levels and records each level into **one** command buffer behind one barrier. The
+  information that says "this SSAO list only needs the depth prepass, not the shadow maps" was there; it never reached a
+  second queue. The only multi-command-buffer path was the Adreno `split_cmd_buffer` workaround, chained on one queue.
+- Consequence: AO, SSIL, volumetric fog, SDFGI updates and the ray traced passes sat in the same queue as the shadow passes.
+
+**Upstream.** Research through Antigravity (`agy`, Neon high; not checked by me against the repositories): no merged or open
+pull request adds a compute queue to `RenderingDevice`. The nearest merged work is the driver split (godotengine/godot#83452,
+4.3), the command graph (#84976, 4.3) and the dedicated transfer queue with `TransferWorker` (#90400, 4.4), with the
+transfer-worker race fix #115865. The wanted feature is discussed in godot-proposals discussion #7163 (multithreading in the
+Vulkan `RenderingDevice`, which names a separate async compute queue), #11567 (explicit semaphores) and #10481 (non-blocking
+`sync()`), all open. So this is ours alone.
+
+**Design, as built.**
+1. *Which queue.* `RDD::async_compute_is_supported()`, `async_compute_queue_family_get()`, `timeline_semaphore_create()` and
+   `command_queue_execute_timeline()`, all with base defaults that say "no". The Vulkan driver, with the project setting
+   `rendering/rendering_device/async_compute/enabled` on (restart: it decides the queue and the sharing mode), picks a
+   **compute family without graphics** (family 2 here). **A second queue in the graphics family is not offered**: it was built
+   first (it needs no ownership handling at all) and measured 6 percent *slower* than not splitting, with a hazard report
+   nobody explained (below). Also unsupported with OpenXR hooks and without timeline semaphores.
+2. *Ownership.* Every buffer and texture the device makes is `VK_SHARING_MODE_CONCURRENT` over the main, transfer and compute
+   families (which also makes the existing transfer-queue uploads valid). No queue family ownership transfers are recorded.
+   Swap chain images stay exclusive. Local devices (`create_local_device`) share the setting, so their resources are
+   concurrent too, and nothing else of this reaches them.
+3. *Which commands.* The renderer wraps independent passes in `RD::AsyncComputeScope`; every compute list opened inside it is
+   tagged async. Tagged today: ASSAO's depth downsample, ASSAO, GTAO, SSIL, the ray traced AO, GI, shadows and reflections,
+   `GI::process_gi()` (VoxelGI and SDFGI lighting), the SDFGI probe update, store and dynamic light update, and
+   `_update_volumetric_fog()`. Draw lists, copies, clears, acceleration structure builds and everything else stay on the
+   main queue. With the feature off or unsupported the tag is ignored: one code path.
+4. *Scheduling.* `RenderingDeviceGraph::_record_async_segments()` runs after the DAG is levelled and sorted. It splits the
+   frame into **segments**, one command buffer each, in an order where every segment's cross-queue predecessors come
+   earlier. Each round picks the async command that needs the **least main queue work still to run** (not the earliest: a
+   late consumer like volumetric fog, whose ancestors include the shadow passes, must not hold an early one like SSAO behind
+   them), emits exactly the main queue commands it needs, then every async command that is ready, then every main queue
+   command that needs no async result and is not needed by a later async command (the shadow passes: this is where the
+   overlap comes from). Segment 0 is always main (it carries the transfer-worker and swap chain acquire waits), the last is
+   always main (it joins the last async segment, signals the frame fence and presents). A frame with no async command is
+   recorded as one command buffer exactly as before.
+5. *Synchronisation.* **One timeline semaphore per queue** (`main_timeline`, `async_compute_timeline`), each signaled only
+   by its own queue's submissions, with a counter of its own. A submission waits for the other queue's value of the one
+   segment it needs, which covers every earlier segment on that queue. The compute queue's last submission carries a fence of
+   its own (`Frame::async_fence`) that `_stall_for_frame()` waits too: the main fence already covers it through the join,
+   but only the validation layer could not see that.
+6. *Barriers.* The graph attaches a layout transition or buffer barrier to the **first** command that needs it and a second
+   reader with the same usage gets none, which is safe in one command buffer. Across two queues a command that uses a
+   resource whose last state change was made on the other queue therefore gets an extra DAG edge from that command
+   (`ResourceTracker::state_command_index`). On top of that, each segment that waits on the other queue opens with a full
+   `ALL_COMMANDS` memory barrier, the first segment opens and the last closes with one (so the frame before and after, split
+   or not, is ordered against the split one), and the driver strips graphics stages and accesses from the barriers of a
+   command buffer whose family cannot draw (they only describe work on the other queue, which the semaphore orders).
+7. *Timestamps.* `RENDER_TIMESTAMP` commands are DAG nodes that every earlier and later command hangs off. Async commands
+   are left out of that, so the timestamps time the main queue's wall clock, which is what `viewport_get_measured_render_time_gpu`
+   is for, and a timestamp never waits for the compute queue. With the feature off nothing changes.
+8. *The swap chain pass.* A draw list that asks for a command buffer of its own (`split_swapchain_into_its_own_cmd_buffer`)
+   is recorded into the last segment instead. The old split put the part before it in a command buffer that was never
+   submitted in a split frame (the `UNDEFINED` swap chain image of the first run, then a lost device).
+9. *API.* `RenderingServer.is_async_compute_supported()`, `set_async_compute_enabled(bool)`, `is_async_compute_enabled()`,
+   `get_async_compute_statistics()`, project setting `rendering/rendering_device/async_compute/enabled` (default **off**).
+   `set_async_compute_enabled(true)` does nothing (and warns once) when the device or the startup setting does not allow it;
+   turning it off is always safe and lands on the next frame, which is how the A/B runs flip it in one process.
+
+**Checks** (the scene is `scratchpad/ac_proj`: a 1080p `SubViewport` so the window's present cost is out of the frame, 12000
+multimesh instances, a 4 split 8192 sun, 10 shadowed omni lights, SSAO + SSIL at ultra, volumetric fog 128 cubed, SDFGI six
+cascades at 96 rays; editor `dev_build=yes dev_mode=yes`).
+- *Correctness.* Frames rendered with async on and off, 240 frames after warm-up, fixed camera, four shots (off, on, off, on),
+  compared pixel by pixel: **identical**, mean difference 0.0001 and largest 1 of 255 in every pairing (off against off is the
+  same figure, so that is the noise floor).
+- *Validation.* The Ubuntu package (1.3.275) reports hazards on the cross-queue frames that the 1.4 layer does not, and as far
+  as I could tell it does not model timeline semaphores (not confirmed against its source); use the LunarG SDK's layer (1.4.363.1, extract
+  `x86_64/lib/libVkLayer_khronos_validation.so` and its JSON, point `VK_LAYER_PATH` at a folder with a JSON whose
+  `library_path` is absolute) with `--gpu-validation` and `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`.
+  SSAO, SSIL, fog, SDFGI and all four together: **no message** (core and synchronisation), through three off/on toggles.
+- *A check that can fail.* `GODOT_ASYNC_COMPUTE_DEBUG_SKIP_WAITS=1` (dev builds) drops every cross-queue wait: the validation
+  layer reports four kinds of hazard, ten of each before its duplicate limit (WRITE-RACING-WRITE,
+  WRITE-RACING-READ, WRITE-AFTER-WRITE, READ-RACING-WRITE), and the screenshot
+  comparison goes from 0.0001 to mean 3.7 with 15.7 percent of pixels more than 8 off (6.9 percent more than 16).
+  `GODOT_ASYNC_COMPUTE_DEBUG_SKIP_STATE_EDGES=1` (drops the edge rule of point 6) makes the layer report a WRITE-AFTER-WRITE.
+- *Other drivers.* The base class defaults are all there is. The no-threads `dlink` web release template builds and links
+  from this tree with Emscripten 6.0.12. Metal and Direct3D 12 were not built (no toolchain here); they inherit the defaults.
+
+**Measured** (`viewport_get_measured_render_time_gpu`, interleaved off/on blocks in one process, the machine and its GPU
+shared with other workers, load average about 40, so the numbers have noise; compare the blocks, not the runs).
+
+| scene | off p10 | on p10 | off p50 | on p50 |
+| --- | --- | --- | --- | --- |
+| 1080p, 12000 instances, all four effects, SDFGI at its heaviest (8 blocks of 60 frames) | 8.31 ms | 8.08 ms (-2.8%) | 8.75 ms | 8.29 ms (-5.3%) |
+| 1080p scene at 1440p / 2160p, SDFGI at its default (4 blocks of 50) | 7.55 / 9.46 | 7.43 / 9.17 (-1.6% / -3.1%) | 7.58 / 9.62 | 7.47 / 9.23 |
+| 45000 instances (GPU bound on geometry: 20 ms) | 22.27 ms | 22.11 ms (-0.7%) | 22.42 | 22.66 |
+
+Every "on" block of the first row beat every "off" block at p10. Why it is small: the passes are cheap next to the shadows on
+this GPU (each alone adds 0.15 ms SSAO, 0.3 ms SSIL, 0.4 ms fog, 0.65 ms SDFGI to a 20 ms frame), so there is little to hide,
+and the overlap that does happen stretches (`GODOT_ASYNC_COMPUTE_PROFILE=1` prints each command buffer's start and end: the
+compute queue's first job, the SDFGI probe work, takes 1.9 ms beside a 2.5 ms depth pre-pass that fills the GPU, and the SSAO and
+SSIL jobs of about 0.25 ms each run beside 3.7 ms of shadow passes). A second queue
+in the graphics family: 8.29 ms off, 8.78 ms on (+6%). Asking for a higher priority for the compute queue changed nothing.
+
+**Limits.** Native Vulkan Forward+ only; needs a compute-only family (NVIDIA and AMD have one, mobile GPUs mostly not: then it
+is off); off by default and needs the setting at startup (the sharing mode is fixed when resources are created); a frame's
+async work is joined before the frame ends, so nothing overlaps the next frame (that would also have to carry resources over
+frames); SSR and contact shadows are not tagged; tested on one GPU, not on AMD or Intel; Mobile and Compatibility ignore it.
+
+**Trap 2.86-a: a timeline semaphore must be signaled with rising values in the order the signals run.** One timeline for both
+queues (values 1, 2, 3 ... in submission order) lets the main queue signal 3 before the compute queue has signaled 2; the
+spec forbids it, nothing validates it, and NVIDIA answers with `VK_ERROR_DEVICE_LOST` a frame later, only when the passes
+overlap enough (SSAO alone ran, SSIL did not). One timeline per queue. The bisect that found it: `GODOT_ASYNC_COMPUTE_DEBUG_MAX_ASYNC=n`
+(only the first n tagged lists go async, with `..._ONLY=1` just the nth).
+
+**Trap 2.86-b: the swap chain split and the validation layer.** `split_swapchain_into_its_own_cmd_buffer` ends the current
+command buffer inside `_run_render_commands()` and carries on in the next from the old pool; recording a segment through it
+loses everything before the split. The first symptom was one core validation error about an `UNDEFINED` image, then a lost
+device; recording the same commands as two plain command buffers on one queue reproduced it, which is how it was found.
+
+**Trap 2.86-c: sibling readers across queues.** A buffer a copy wrote, read first by a compute list on the compute queue and
+then by a draw on the main queue: the barrier the graph recorded for the first reader sits in the compute command buffer
+and names only its stages. The edge rule plus the barrier at the start of every waiting segment is what covers the second.
+
+**Debugging hooks (dev builds only).** `GODOT_ASYNC_COMPUTE_LOG=1` (what each frame was split into and every submission),
+`..._PROFILE=1` (per command buffer GPU timeline), `..._DEBUG_SAME_QUEUE=1` (the compute segments submitted on the main
+queue: tells a fault of the split from one of the queue), `..._DEBUG_MAX_ASYNC=n` and `..._DEBUG_ONLY=1`, `..._DEBUG_SKIP_WAITS=1`,
+`..._DEBUG_SKIP_STATE_EDGES=1`.
+
+**Files.** `servers/rendering/rendering_device_graph.{h,cpp}` (tags, edge rule, `_record_async_segments()`),
+`rendering_device.{h,cpp}` (queue, timelines, `AsyncComputeScope`, submission, statistics), `rendering_device_driver.h`
+(defaults), `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}` (family choice, concurrent sharing, timeline submit,
+barrier stripping), `rendering_server.{h,cpp}`, `core/config/project_settings.cpp`, `render_forward_clustered.cpp` and
+`renderer_scene_render_rd.cpp` (the scopes), docs in `RenderingServer.xml` and `ProjectSettings.xml`.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure

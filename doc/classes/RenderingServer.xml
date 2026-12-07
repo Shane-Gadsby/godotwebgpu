@@ -2230,6 +2230,12 @@
 				Tries to free an object in the RenderingServer. To avoid memory leaks, this should be called after using an object as memory management does not occur automatically when using RenderingServer directly.
 			</description>
 		</method>
+		<method name="get_async_compute_statistics" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what async compute is doing, for tests and for a debug overlay. The keys are [code]supported[/code] ([method is_async_compute_supported]), [code]enabled[/code] ([method is_async_compute_enabled]), [code]last_frame_async_compute_lists[/code] (how many compute lists the renderer offered the compute queue in the last frame), [code]last_frame_command_buffers[/code] (how many command buffers that frame was split into, [code]0[/code] when it was not split), [code]frames_split[/code] and [code]frames_total[/code] (frames submitted on two queues, and frames in all, since the game started). Every value is [code]false[/code] or [code]0[/code] when async compute is not supported.
+			</description>
+		</method>
 		<method name="get_current_rendering_driver_name" qualifiers="const">
 			<return type="String" />
 			<description>
@@ -2729,6 +2735,18 @@
 			<description>
 				Returns an array of object IDs intersecting with the provided 3D ray. Only 3D nodes that inherit from [VisualInstance3D] are considered, such as [MeshInstance3D] or [DirectionalLight3D]. Use [method @GlobalScope.instance_from_id] to obtain the actual nodes. A scenario RID must be provided, which is available in the [World3D] you want to query. This forces an update for all resources queued to update.
 				[b]Warning:[/b] This function is primarily intended for editor usage. For in-game use cases, prefer physics collision.
+			</description>
+		</method>
+		<method name="is_async_compute_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if frames are currently allowed to run independent compute passes on the compute queue ([method set_async_compute_enabled]). Always [code]false[/code] where [method is_async_compute_supported] is.
+			</description>
+		</method>
+		<method name="is_async_compute_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer has a compute queue to run independent compute passes on beside the shadow and geometry work. That needs the Vulkan driver with the Forward+ renderer, a GPU that has a queue family which can compute but not draw (NVIDIA and AMD GPUs do), timeline semaphores, no OpenXR, and the project setting [member ProjectSettings.rendering/rendering_device/async_compute/enabled] on when the game starts. Everywhere else it is [code]false[/code], and frames use one queue as ever.
 			</description>
 		</method>
 		<method name="is_atmosphere_supported" qualifiers="const">
@@ -4408,6 +4426,14 @@
 			<param index="2" name="limit" type="float" />
 			<description>
 				Sets the screen-space roughness limiter parameters, such as whether it should be enabled and its thresholds. Equivalent to [member ProjectSettings.rendering/anti_aliasing/screen_space_roughness_limiter/enabled], [member ProjectSettings.rendering/anti_aliasing/screen_space_roughness_limiter/amount] and [member ProjectSettings.rendering/anti_aliasing/screen_space_roughness_limiter/limit].
+			</description>
+		</method>
+		<method name="set_async_compute_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns running independent compute passes (screen space ambient occlusion and indirect lighting, ray traced effects, volumetric fog, SDFGI and [VoxelGI] updates) on the compute queue on or off, from the next frame. The queue and the way every buffer and texture is shared with it are decided when the game starts, so this can only switch off and on again what [member ProjectSettings.rendering/rendering_device/async_compute/enabled] prepared; without that setting, or where [method is_async_compute_supported] is [code]false[/code], nothing happens (and a warning says so once).
+				[b]Note:[/b] It makes the GPU time of a frame shorter only where the GPU has room to spare while it draws the shadow maps and the depth pre-pass, and most of all when the passes are expensive: on the NVIDIA RTX 4080 SUPER it recovered about 2 to 3 percent of a frame in a test scene with the heaviest settings of all four effects. The rendered image is the same either way.
 			</description>
 		</method>
 		<method name="set_boot_image" deprecated="Use [method set_boot_image_with_stretch] instead.">

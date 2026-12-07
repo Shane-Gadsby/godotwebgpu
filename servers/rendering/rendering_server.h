@@ -1202,6 +1202,13 @@ public:
 	RSE::LowLatencyMode get_low_latency_mode() const;
 	RSE::LowLatencyBackend get_low_latency_backend() const;
 	Dictionary get_low_latency_statistics() const;
+	// Async compute (webgpu_notes/TASKS.md section 2.86): independent compute passes on a queue of their own, beside the
+	// main queue's shadow work. Not virtual: RenderingDevice holds the state. Supported only on native Vulkan with the
+	// project setting on at startup; every other driver answers false and ignores the setter.
+	bool is_async_compute_supported() const;
+	void set_async_compute_enabled(bool p_enabled);
+	bool is_async_compute_enabled() const;
+	Dictionary get_async_compute_statistics() const;
 	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
 	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
 	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its

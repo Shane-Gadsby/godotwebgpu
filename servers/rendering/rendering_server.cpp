@@ -2977,6 +2977,10 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_low_latency_mode"), &RenderingServer::get_low_latency_mode);
 	ClassDB::bind_method(D_METHOD("get_low_latency_backend"), &RenderingServer::get_low_latency_backend);
 	ClassDB::bind_method(D_METHOD("get_low_latency_statistics"), &RenderingServer::get_low_latency_statistics);
+	ClassDB::bind_method(D_METHOD("is_async_compute_supported"), &RenderingServer::is_async_compute_supported);
+	ClassDB::bind_method(D_METHOD("set_async_compute_enabled", "enabled"), &RenderingServer::set_async_compute_enabled);
+	ClassDB::bind_method(D_METHOD("is_async_compute_enabled"), &RenderingServer::is_async_compute_enabled);
+	ClassDB::bind_method(D_METHOD("get_async_compute_statistics"), &RenderingServer::get_async_compute_statistics);
 	ClassDB::bind_method(D_METHOD("is_water_supported"), &RenderingServer::is_water_supported);
 	ClassDB::bind_method(D_METHOD("water_set_enabled", "enabled"), &RenderingServer::water_set_enabled);
 	ClassDB::bind_method(D_METHOD("water_is_enabled"), &RenderingServer::water_is_enabled);
@@ -3992,6 +3996,59 @@ RSE::LowLatencyBackend RenderingServer::get_low_latency_backend() const {
 
 Dictionary RenderingServer::get_low_latency_statistics() const {
 	return low_latency->get_statistics();
+}
+
+bool RenderingServer::is_async_compute_supported() const {
+#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+	return false;
+#else
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	return rd != nullptr && rd->async_compute_is_supported();
+#endif
+}
+
+void RenderingServer::set_async_compute_enabled(bool p_enabled) {
+#if !defined(WEB_ENABLED) && defined(RD_ENABLED)
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd != nullptr && rd->async_compute_is_supported()) {
+		rd->async_compute_set_enabled(p_enabled);
+		return;
+	}
+#endif
+	if (p_enabled) {
+		WARN_PRINT_ONCE("Async compute is not available: it needs the Vulkan driver with the Forward+ renderer, a GPU with a second compute queue and timeline semaphores, and the project setting rendering/rendering_device/async_compute/enabled on at startup. Frames keep using one queue.");
+	}
+}
+
+bool RenderingServer::is_async_compute_enabled() const {
+#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+	return false;
+#else
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	return rd != nullptr && rd->async_compute_is_enabled();
+#endif
+}
+
+Dictionary RenderingServer::get_async_compute_statistics() const {
+	Dictionary stats;
+	stats["supported"] = is_async_compute_supported();
+	stats["enabled"] = is_async_compute_enabled();
+#if !defined(WEB_ENABLED) && defined(RD_ENABLED)
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd != nullptr && rd->async_compute_is_supported()) {
+		const RenderingDevice::AsyncComputeStatistics s = rd->async_compute_get_statistics();
+		stats["last_frame_async_compute_lists"] = s.last_frame_async_lists;
+		stats["last_frame_command_buffers"] = s.last_frame_segments;
+		stats["frames_split"] = s.frames_split;
+		stats["frames_total"] = s.frames_total;
+		return stats;
+	}
+#endif
+	stats["last_frame_async_compute_lists"] = 0;
+	stats["last_frame_command_buffers"] = 0;
+	stats["frames_split"] = 0;
+	stats["frames_total"] = 0;
+	return stats;
 }
 
 bool RenderingServer::is_water_supported() const {

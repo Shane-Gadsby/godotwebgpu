@@ -30,13 +30,12 @@
 
 #include "rendering_device_driver_vulkan.h"
 
-#include "servers/rendering/rd_hitch_stats.h"
-
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/rd_hitch_stats.h"
 #ifdef DLSS_ENABLED
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
@@ -1376,6 +1375,34 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 	uint32_t queue_family_count = queue_family_properties.size();
 	queue_families.resize(queue_family_count);
 
+	// Async compute (webgpu_notes/TASKS.md section 2.86): a compute family without graphics, so the queue runs on hardware
+	// beside the graphics queue's. A second queue in the graphics family was measured slower than none and is not offered.
+	// Buffers and textures are then shared between the families concurrently (no ownership transfers).
+	async_compute.ready = false;
+	async_compute.family = UINT32_MAX;
+	async_compute.concurrent_families.clear();
+	async_compute.requested = GLOBAL_GET("rendering/rendering_device/async_compute/enabled");
+	if (async_compute.requested) {
+		if (VulkanHooks::get_singleton() != nullptr) {
+			print_verbose("Vulkan: async compute is off: an external Vulkan device (OpenXR) owns the queues.");
+		} else if (!timeline_semaphore_support) {
+			print_verbose("Vulkan: async compute is off: the device has no timeline semaphores.");
+		} else {
+			for (uint32_t i = 0; i < queue_family_count; i++) {
+				const VkQueueFlags flags = queue_family_properties[i].queueFlags;
+				if ((flags & VK_QUEUE_COMPUTE_BIT) && !(flags & VK_QUEUE_GRAPHICS_BIT) && queue_family_properties[i].queueCount > 0 && queue_family_properties[i].timestampValidBits > 0) {
+					if (async_compute.family == UINT32_MAX || flags < queue_family_properties[async_compute.family].queueFlags) {
+						async_compute.family = i;
+					}
+				}
+			}
+			async_compute.ready = async_compute.family != UINT32_MAX;
+			if (!async_compute.ready) {
+				print_verbose("Vulkan: async compute is off: the device has no compute queue family without graphics.");
+			}
+		}
+	}
+
 	VkQueueFlags queue_flags_mask = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
 	const uint32_t max_queue_count_per_family = 1;
 	static const float queue_priorities[max_queue_count_per_family] = {};
@@ -1394,6 +1421,35 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 
 		// Prepare the vectors where the queues will be filled out.
 		queue_families[i].resize(create_info.queueCount);
+	}
+
+	if (async_compute.ready) {
+		// Every family the main, transfer and compute queues will come from. Buffers and textures are shared between
+		// them concurrently, so the compute queue can read what the main queue wrote and the other way round with no
+		// ownership transfer.
+		uint32_t main_family = UINT32_MAX;
+		uint32_t transfer_family = UINT32_MAX;
+		for (uint32_t i = 0; i < queue_family_count; i++) {
+			if (queue_families[i].is_empty()) {
+				continue;
+			}
+			const VkQueueFlags flags = queue_family_properties[i].queueFlags;
+			if ((flags & VK_QUEUE_GRAPHICS_BIT) && (flags & VK_QUEUE_COMPUTE_BIT) && (main_family == UINT32_MAX || flags < queue_family_properties[main_family].queueFlags)) {
+				main_family = i;
+			}
+			if ((flags & VK_QUEUE_TRANSFER_BIT) && (transfer_family == UINT32_MAX || flags < queue_family_properties[transfer_family].queueFlags)) {
+				transfer_family = i;
+			}
+		}
+		for (const uint32_t family : { main_family, transfer_family, async_compute.family }) {
+			if (family != UINT32_MAX && !async_compute.concurrent_families.has(family)) {
+				async_compute.concurrent_families.push_back(family);
+			}
+		}
+		if (async_compute.concurrent_families.size() < 2) {
+			async_compute.concurrent_families.clear();
+			async_compute.ready = false;
+		}
 	}
 
 	return OK;
@@ -1528,6 +1584,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		present_id_features.pNext = create_info_next;
 		present_id_features.presentId = VK_TRUE;
 		create_info_next = &present_id_features;
+	}
+	if (want_low_latency || async_compute.ready) {
+		// Async compute orders the two queues with a timeline semaphore too (webgpu_notes/TASKS.md section 2.86).
 		timeline_semaphore_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
 		timeline_semaphore_features.pNext = create_info_next;
 		timeline_semaphore_features.timelineSemaphore = VK_TRUE;
@@ -2107,6 +2166,12 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 	create_info.size = p_size;
 	create_info.usage = p_usage & ~BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT;
 	create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	if (!async_compute.concurrent_families.is_empty()) {
+		// The async compute queue is in a family of its own: share with it instead of transferring ownership.
+		create_info.sharingMode = VK_SHARING_MODE_CONCURRENT;
+		create_info.queueFamilyIndexCount = async_compute.concurrent_families.size();
+		create_info.pQueueFamilyIndices = async_compute.concurrent_families.ptr();
+	}
 
 	VmaMemoryUsage vma_usage = VMA_MEMORY_USAGE_UNKNOWN;
 	uint32_t vma_flags_to_remove = 0;
@@ -2476,6 +2541,12 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	}
 
 	create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	if (!async_compute.concurrent_families.is_empty()) {
+		// The async compute queue is in a family of its own: share with it instead of transferring ownership.
+		create_info.sharingMode = VK_SHARING_MODE_CONCURRENT;
+		create_info.queueFamilyIndexCount = async_compute.concurrent_families.size();
+		create_info.pQueueFamilyIndices = async_compute.concurrent_families.ptr();
+	}
 	create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
 	// Allocate memory.
@@ -3056,6 +3127,28 @@ static VkPipelineStageFlags _remove_pipeline_stage_shader_bits(VkPipelineStageFl
 	return p_flags;
 }
 
+// A command buffer from a family without graphics may only name stages and accesses that family can run
+// (VUID-vkCmdPipelineBarrier-srcStageMask-06461 and friends). A graphics stage or access in an async compute barrier can
+// only describe work on the other queue, which the timeline semaphore between the two already orders, so dropping it
+// loses nothing: an empty source becomes top of pipe and an empty destination bottom of pipe.
+static VkPipelineStageFlags _mask_stages_for_compute_only_queue(VkPipelineStageFlags p_flags, bool p_is_source) {
+	const VkPipelineStageFlags allowed = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+			VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT |
+			VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+	p_flags &= allowed;
+	if (p_flags == 0) {
+		return p_is_source ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+	}
+	return p_flags;
+}
+
+static VkAccessFlags _mask_access_for_compute_only_queue(VkAccessFlags p_flags) {
+	const VkAccessFlags allowed = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+			VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT |
+			VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+	return p_flags & allowed;
+}
+
 void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 		CommandBufferID p_cmd_buffer,
 		BitField<PipelineStageBits> p_src_stages,
@@ -3164,6 +3257,29 @@ void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 #endif
 
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	if (!command_buffer->graphics_capable) {
+		src_stage_flags = _mask_stages_for_compute_only_queue(src_stage_flags, true);
+		dst_stage_flags = _mask_stages_for_compute_only_queue(dst_stage_flags, false);
+		accel_src_stages = _mask_stages_for_compute_only_queue(accel_src_stages, true);
+		accel_dst_stages = _mask_stages_for_compute_only_queue(accel_dst_stages, false);
+		for (uint32_t i = 0; i < p_memory_barriers.size(); i++) {
+			vk_memory_barriers[i].srcAccessMask = _mask_access_for_compute_only_queue(vk_memory_barriers[i].srcAccessMask);
+			vk_memory_barriers[i].dstAccessMask = _mask_access_for_compute_only_queue(vk_memory_barriers[i].dstAccessMask);
+		}
+		for (uint32_t i = 0; i < p_buffer_barriers.size(); i++) {
+			vk_buffer_barriers[i].srcAccessMask = _mask_access_for_compute_only_queue(vk_buffer_barriers[i].srcAccessMask);
+			vk_buffer_barriers[i].dstAccessMask = _mask_access_for_compute_only_queue(vk_buffer_barriers[i].dstAccessMask);
+		}
+		for (uint32_t i = 0; i < p_texture_barriers.size(); i++) {
+			vk_image_barriers[i].srcAccessMask = _mask_access_for_compute_only_queue(vk_image_barriers[i].srcAccessMask);
+			vk_image_barriers[i].dstAccessMask = _mask_access_for_compute_only_queue(vk_image_barriers[i].dstAccessMask);
+		}
+		for (uint32_t i = 0; i < p_acceleration_structure_barriers.size(); i++) {
+			vk_accel_barriers[i].srcAccessMask = _mask_access_for_compute_only_queue(vk_accel_barriers[i].srcAccessMask);
+			vk_accel_barriers[i].dstAccessMask = _mask_access_for_compute_only_queue(vk_accel_barriers[i].dstAccessMask);
+		}
+	}
+
 	vkCmdPipelineBarrier(
 			command_buffer->vk_command_buffer,
 			src_stage_flags,
@@ -3297,6 +3413,29 @@ RDD::CommandQueueFamilyID RenderingDeviceDriverVulkan::command_queue_family_get(
 	return CommandQueueFamilyID(picked_family_index + 1);
 }
 
+RDD::CommandQueueFamilyID RenderingDeviceDriverVulkan::async_compute_queue_family_get() {
+	if (!async_compute.ready) {
+		return CommandQueueFamilyID();
+	}
+	// Since 0 is a valid index and we use 0 as the error case, the index starts from 1.
+	return CommandQueueFamilyID(async_compute.family + 1);
+}
+
+RDD::SemaphoreID RenderingDeviceDriverVulkan::timeline_semaphore_create() {
+	ERR_FAIL_COND_V(!async_compute.ready, SemaphoreID());
+	VkSemaphoreTypeCreateInfo type_info = {};
+	type_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+	type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+	type_info.initialValue = 0;
+	VkSemaphoreCreateInfo create_info = {};
+	create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+	create_info.pNext = &type_info;
+	VkSemaphore semaphore = VK_NULL_HANDLE;
+	VkResult err = vkCreateSemaphore(vk_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SEMAPHORE), &semaphore);
+	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, SemaphoreID(), vformat("Couldn't create Vulkan timeline semaphore (VkResult error %d).", err));
+	return SemaphoreID(semaphore);
+}
+
 // ----- QUEUE -----
 
 RDD::CommandQueueID RenderingDeviceDriverVulkan::command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue) {
@@ -3338,6 +3477,16 @@ RDD::CommandQueueID RenderingDeviceDriverVulkan::command_queue_create(CommandQue
 }
 
 Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
+	return _command_queue_execute(p_cmd_queue, p_wait_semaphores, p_cmd_buffers, p_cmd_semaphores, p_cmd_fence, p_swap_chains, SemaphoreID(), 0, SemaphoreID(), 0);
+}
+
+Error RenderingDeviceDriverVulkan::command_queue_execute_timeline(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_wait_value, SemaphoreID p_signal_timeline, uint64_t p_signal_value) {
+	ERR_FAIL_COND_V(!async_compute.ready, ERR_UNAVAILABLE);
+	ERR_FAIL_COND_V_MSG(p_cmd_buffers.size() == 0, ERR_INVALID_PARAMETER, "A timeline submission needs a command buffer, even an empty one.");
+	return _command_queue_execute(p_cmd_queue, p_wait_semaphores, p_cmd_buffers, p_cmd_semaphores, p_cmd_fence, p_swap_chains, p_wait_timeline, p_wait_value, p_signal_timeline, p_signal_value);
+}
+
+Error RenderingDeviceDriverVulkan::_command_queue_execute(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_timeline_wait_value, SemaphoreID p_signal_timeline, uint64_t p_timeline_signal_value) {
 	DEV_ASSERT(p_cmd_queue.id != 0);
 
 	VkResult err;
@@ -3365,6 +3514,19 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		// FIXME: Allow specifying the stage mask in more detail.
 		wait_semaphores.push_back(VkSemaphore(p_wait_semaphores[i].id));
 		wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+	}
+
+	// Async compute: the timeline semaphore goes last, with a value; every binary semaphore takes a 0 (ignored).
+	thread_local LocalVector<uint64_t> wait_values;
+	wait_values.clear();
+	if (p_wait_timeline.id != 0 && p_timeline_wait_value > 0) {
+		wait_values.resize(wait_semaphores.size());
+		for (uint32_t i = 0; i < wait_values.size(); i++) {
+			wait_values[i] = 0;
+		}
+		wait_semaphores.push_back(VkSemaphore(p_wait_timeline.id));
+		wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+		wait_values.push_back(p_timeline_wait_value);
 	}
 
 	if (!pending_flushes.allocations.is_empty()) {
@@ -3411,9 +3573,43 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			latency_submit_id.presentID = latency_frame_id;
 		}
 
+		thread_local LocalVector<uint64_t> signal_values;
+		signal_values.clear();
+		VkTimelineSemaphoreSubmitInfo timeline_submit_info = {};
+		if (p_signal_timeline.id != 0 && p_timeline_signal_value > 0) {
+			signal_values.resize(signal_semaphores.size());
+			for (uint32_t i = 0; i < signal_values.size(); i++) {
+				signal_values[i] = 0;
+			}
+			signal_semaphores.push_back(VkSemaphore(p_signal_timeline.id));
+			signal_values.push_back(p_timeline_signal_value);
+		}
+		const bool use_timeline_submit_info = !wait_values.is_empty() || !signal_values.is_empty();
+		if (use_timeline_submit_info) {
+			// Both counts must match the semaphore counts of the submission, with 0 for the binary ones.
+			if (wait_values.is_empty() && !wait_semaphores.is_empty()) {
+				wait_values.resize(wait_semaphores.size());
+				for (uint32_t i = 0; i < wait_values.size(); i++) {
+					wait_values[i] = 0;
+				}
+			}
+			if (signal_values.is_empty() && !signal_semaphores.is_empty()) {
+				signal_values.resize(signal_semaphores.size());
+				for (uint32_t i = 0; i < signal_values.size(); i++) {
+					signal_values[i] = 0;
+				}
+			}
+			timeline_submit_info.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+			timeline_submit_info.pNext = latency_frame_id != 0 ? &latency_submit_id : nullptr;
+			timeline_submit_info.waitSemaphoreValueCount = wait_values.size();
+			timeline_submit_info.pWaitSemaphoreValues = wait_values.ptr();
+			timeline_submit_info.signalSemaphoreValueCount = signal_values.size();
+			timeline_submit_info.pSignalSemaphoreValues = signal_values.ptr();
+		}
+
 		VkSubmitInfo submit_info = {};
 		submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-		submit_info.pNext = latency_frame_id != 0 ? &latency_submit_id : nullptr;
+		submit_info.pNext = use_timeline_submit_info ? (const void *)&timeline_submit_info : (latency_frame_id != 0 ? (const void *)&latency_submit_id : nullptr);
 		submit_info.waitSemaphoreCount = wait_semaphores.size();
 		submit_info.pWaitSemaphores = wait_semaphores.ptr();
 		submit_info.pWaitDstStageMask = wait_semaphores_stages.ptr();
@@ -3680,6 +3876,7 @@ RDD::CommandPoolID RenderingDeviceDriverVulkan::command_pool_create(CommandQueue
 	CommandPool *command_pool = memnew(CommandPool);
 	command_pool->vk_command_pool = vk_command_pool;
 	command_pool->buffer_type = p_cmd_buffer_type;
+	command_pool->graphics_capable = (queue_family_properties[family_index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
 	return CommandPoolID(command_pool);
 }
 
@@ -3728,6 +3925,7 @@ RDD::CommandBufferID RenderingDeviceDriverVulkan::command_buffer_create(CommandP
 
 	CommandBufferInfo *command_buffer = VersatileResource::allocate<CommandBufferInfo>(resources_allocator);
 	command_buffer->vk_command_buffer = vk_command_buffer;
+	command_buffer->graphics_capable = command_pool->graphics_capable;
 	command_pool->command_buffers_created.push_back(command_buffer);
 	return CommandBufferID(command_buffer);
 }
@@ -4621,7 +4819,6 @@ uint32_t RenderingDeviceDriverVulkan::swap_chain_low_latency_get_timings(SwapCha
 	}
 	return count;
 }
-
 
 #ifdef DLSS_ENABLED
 void RenderingDeviceDriverVulkan::swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) {
