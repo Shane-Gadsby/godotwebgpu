@@ -6,7 +6,8 @@
 #
 # Three arms: gd=0 (the normal path), gd=1 without this feature (GODOT_GPU_DRIVEN_NO_SHADOW_OCCLUSION: mesh instance casters are
 # left to the CPU's cull) and gd=1. Prints, per arm, the viewport's measured GPU time (the 10th percentile of each run's frames, then the best and the median over
-# the rounds) and the CPU time of the render thread (the same). Example, the town of 441 nodes:
+# the rounds) and the CPU time of the render thread (the same). The 3D is drawn at 1920 x 1080 into a quarter-size window, because a
+# full-size one on Xvfb measures the copy to Xvfb instead of the GPU (TASKS.md 3 trap 126). Example, the town of 441 nodes:
 #   ./bench_shadows.sh "" 5 -- side=24 mm=0 view=lap speed=1.2
 set -euo pipefail
 # The test makes no sound worth hearing: keep it off the real speakers.
@@ -26,7 +27,7 @@ for round in $(seq "$ROUNDS"); do
     for arm in "gd=0" "gd=1 quality=1 noshadow" "gd=1 quality=1"; do
         env_set=()
         [[ "$arm" == *noshadow* ]] && env_set=(GODOT_GPU_DRIVEN_NO_SHADOW_OCCLUSION=1)
-        env "${env_set[@]}" "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1920x1080 -- frames=300 "$@" ${arm/noshadow/} 2>&1 | sed -n 's/^RESULT //p' | sed "s/^/${arm// /_} /" >>"$WORK/results.txt"
+        env "${env_set[@]}" "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 480x270 -- frames=300 render=1920x1080 "$@" ${arm/noshadow/} 2>&1 | sed -n 's/^RESULT //p' | sed "s/^/${arm// /_} /" >>"$WORK/results.txt"
     done
 done
 python3 - "$WORK/results.txt" <<'PY'

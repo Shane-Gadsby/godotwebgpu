@@ -3391,6 +3391,23 @@ runs everything but the extra present (the cost of the NGX work alone); `GODOT_D
 `GODOT_DLSS_FG_DUMP_RANGE=a-b,c-d` writes the real and the generated frames as PNGs; `GODOT_VULKAN_HEADLESS_SURFACE=1`
 presents to `VK_EXT_headless_surface` (X11 build only; it crashed inside the NVIDIA driver at
 `vkGetPhysicalDeviceSurfaceSupportKHR`, so it is useless here; the Wayland route works).
+**Frame Generation results (2026-12-06, RTX 4080 SUPER, driver 620.73; the GPU was at 100% from other workers the whole
+time, so every figure is the best of three runs and the spread is large).**
+- Presented frames are 2.0 times the real ones, every second. Racing game, 1280x720, DLSS Quality, best of 3: off 51 fps
+  (engine frame start to the GPU finishing it, lowest run 14.5 ms); on 43 real / 86 presented fps (frame start to the real
+  frame's present, lowest run 30.9 ms). Light scratch scene, same settings, best of 3: off 329 fps, on 268 real / 611
+  presented (the NGX work alone, `GODOT_DLSS_FG_PASSTHROUGH=1`: 352 fps, so the evaluate, copies and the second 2D pass
+  are cheap there; the rest is the presenter and the compositor), latency median off 2.4 ms, on 5.5 ms at the best run.
+  The extra latency is the half real frame the real image waits, plus a little; it is not hidden by Reflex.
+- Image: the scratch scene is deterministic, so a run at 120 fps is the truth for a run at 60 fps with the generated
+  frames. Against it the generated frame is 23.4 dB, the previous real frame 20.9, the next 20.9 and a 50/50 blend 22.7:
+  NGX beats copying and blending. In the racing game the generated frames at the start straight and in the corkscrew are
+  the in-between pictures; the HUD stays sharp (user answered the look hand-off `dlss-fg-look-1`: looks good). A lap
+  timer digit that changes between two frames doubles up in the generated one.
+- A runtime mix (modes, quality levels, window sizes every 20 frames) with frame generation on, and switching it off and
+  on every second with a camera reset in between, ran with no error. V-Sync off could not be tried (the private
+  compositor only offers FIFO).
+
 ### 2.71 Hardware ray tracing on native Vulkan: shadows, ambient occlusion, reflections, global illumination `IN PROGRESS` *(request from the racing game, approved by the user; board task 107)*
 
 Native Vulkan, Forward+, `VK_KHR_ray_query` (the RTX 4080 SUPER here). Nothing here runs on the web: the web build compiles
@@ -3526,23 +3543,6 @@ ultra the nearest.
 5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
-
-**Frame Generation results (2026-12-06, RTX 4080 SUPER, driver 620.73; the GPU was at 100% from other workers the whole
-time, so every figure is the best of three runs and the spread is large).**
-- Presented frames are 2.0 times the real ones, every second. Racing game, 1280x720, DLSS Quality, best of 3: off 51 fps
-  (engine frame start to the GPU finishing it, lowest run 14.5 ms); on 43 real / 86 presented fps (frame start to the real
-  frame's present, lowest run 30.9 ms). Light scratch scene, same settings, best of 3: off 329 fps, on 268 real / 611
-  presented (the NGX work alone, `GODOT_DLSS_FG_PASSTHROUGH=1`: 352 fps, so the evaluate, copies and the second 2D pass
-  are cheap there; the rest is the presenter and the compositor), latency median off 2.4 ms, on 5.5 ms at the best run.
-  The extra latency is the half real frame the real image waits, plus a little; it is not hidden by Reflex.
-- Image: the scratch scene is deterministic, so a run at 120 fps is the truth for a run at 60 fps with the generated
-  frames. Against it the generated frame is 23.4 dB, the previous real frame 20.9, the next 20.9 and a 50/50 blend 22.7:
-  NGX beats copying and blending. In the racing game the generated frames at the start straight and in the corkscrew are
-  the in-between pictures; the HUD stays sharp (user answered the look hand-off `dlss-fg-look-1`: looks good). A lap
-  timer digit that changes between two frames doubles up in the generated one.
-- A runtime mix (modes, quality levels, window sizes every 20 frames) with frame generation on, and switching it off and
-  on every second with a camera reset in between, ran with no error. V-Sync off could not be tried (the private
-  compositor only offers FIFO).
 
 ### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 2 DONE 2026-12-07` *(user request, lowest priority of three; work task 108)*
 
@@ -4272,6 +4272,11 @@ and `GODOT_GPU_DRIVEN_FAULT=shadow`, which drops every third caster wrongly, mak
 atlases (not a cube map's faces, not dual paraboloid maps, which cannot be tested against a pyramid of this kind); 32 views a batch
 of lights keep a hidden count, the rest stay in unconditionally; the decision is per map and lags three frames; a map that hides
 many casters but cheap ones can still cost more than it saves (the threshold counts casters, not triangles).
+
+**Measured in a real game, 2026-12-07,** by the racing game (`ar-wing-racing-26`, engine d8d55769a3, RTX 4080 SUPER at full clock, 3D at 1920 x 1080 shown in a quarter-size window under Xvfb so the copy to Xvfb does not idle the card (§3 trap 126), the mean of `viewport_get_measured_render_time_gpu` over about 10 s of every frame, DLSS Quality, six craft racing; Goldie Coaster / Granite Belt; repeats agree within about 0.05 ms), `rendering/gpu_driven` modes: off 4.71 / 4.25 ms, frustum
+4.75 / 4.22, occlusion 4.91 / 4.36, max 4.88 / 4.34. No gain on these open tracks, where little hides anything; occlusion and
+max cost about 0.1 to 0.2 ms. GPU culling pays in dense scenes (the city above), not on an open racing circuit, so a game like
+this one should leave it off or at frustum.
 
 **Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
 
@@ -5692,6 +5697,9 @@ compute queue's first job, the SDFGI probe work, takes 1.9 ms beside a 2.5 ms de
 SSIL jobs of about 0.25 ms each run beside 3.7 ms of shadow passes). A second queue
 in the graphics family: 8.29 ms off, 8.78 ms on (+6%). Asking for a higher priority for the compute queue changed nothing.
 
+**Measured in a real game, 2026-12-07,** by the racing game (`ar-wing-racing-26`, engine d8d55769a3, RTX 4080 SUPER at full clock, 3D at 1920 x 1080 shown in a quarter-size window under Xvfb so the copy to Xvfb does not idle the card (§3 trap 126), the mean of `viewport_get_measured_render_time_gpu` over about 10 s of every frame, DLSS Quality, six craft racing; Goldie Coaster / Granite Belt; repeats agree within about 0.05 ms): off 4.93 / 4.35 ms, on 4.69 / 4.23 ms, the same both times it
+was measured. It saves 0.24 ms (5%) on Goldie Coaster and 0.1 ms (3%) on Granite Belt, in line with the 2 to 5 percent above.
+
 **Limits.** Native Vulkan Forward+ only; needs a compute-only family (NVIDIA and AMD have one, mobile GPUs mostly not: then it
 is off); off by default and needs the setting at startup (the sharing mode is fixed when resources are created); a frame's
 async work is joined before the frame ends, so nothing overlaps the next frame (that would also have to carry resources over
@@ -6159,6 +6167,10 @@ every frame, 20 km): quiet card, Medium: p10 3.18 ms (cascades) against 3.96 ms,
 triangles (2.3 to 4.3 million against 2.3), and `render-cpu` is 5.1 to 5.4 ms against 3.3 to 5.9 ms. The same scene without the dynamic
 layers (every page a moving craft crossed drawn again in all 10 levels) was 9 million triangles and 6 to 14 ms slower, which is why they
 exist (trap 124).
+
+**Measured in a real game, 2026-12-07,** by the racing game (`ar-wing-racing-26`, engine d8d55769a3, RTX 4080 SUPER at full clock, 3D at 1920 x 1080 shown in a quarter-size window under Xvfb so the copy to Xvfb does not idle the card (§3 trap 126), the mean of `viewport_get_measured_render_time_gpu` over about 10 s of every frame, DLSS Quality, six craft racing; Goldie Coaster / Granite Belt; repeats agree within about 0.05 ms): off 3.92 / 3.83 ms, Low 4.53 / 4.10, Medium 4.54 / 4.20,
+High 4.70 / 4.30, Ultra 4.80 / 4.44. Turning the clipmap on costs 0.3 to 0.6 ms (8 to 16 percent) and Low to Ultra about 0.3 ms more,
+inside the 0.4 to 0.8 ms measured above in the harder test scene.
 
 **Climbing** (the camera gaining 1.5 m a frame, which moves the depth range of the levels): the edge's mean error is 3.3 to 4.8 px for the
 clipmap against 1.9 to 5.4 px for the cascades (mostly the two texel bias; the cascades' own bias is smaller far out), worst 6.5 against 8.3 px: nothing jumps.
@@ -7398,6 +7410,12 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 check passed: each tier ran its own feature with the others off. The racing game found it at once (an abort on one track,
 no first frame on another). Guard the definitions exactly like their only caller, and add the feature to
 `webgpu_tests/scene_variant_guards/`, which turns the scene-shader features on together.
+126. **A full-size native game window on Xvfb measures the copy, not the GPU** (2026-12-07, found by the racing game). Each
+1080p frame copied from NVIDIA Vulkan to Xvfb takes about 70 ms, so the game runs at about 12 fps, the 4080 idles at about
+210 MHz and `viewport_get_measured_render_time_gpu` reads about 5 times too high and noisy (22 to 25 ms for every arm, no
+pattern between them). Keep the 3D at full size but show it small: root `content_scale_mode` VIEWPORT, `content_scale_size`
+1920 x 1080, the window a quarter of that, then average every frame (skip the two after any readback). That gave 75 fps,
+2805 MHz and 4.7 ms. Any GPU time measured under Xvfb at full window size before this is suspect (§2.76, §2.86, §2.89).
 
 ## 4. Archive: completed work
 

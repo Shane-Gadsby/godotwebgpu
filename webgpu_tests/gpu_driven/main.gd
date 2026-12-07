@@ -29,6 +29,12 @@ func _ready() -> void:
 		if kv.size() == 2:
 			args[kv[0]] = kv[1]
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	# render=WxH: draw the 3D at that size into a smaller window (VIEWPORT scaling). On Xvfb a full-size window measures the
+	# copy to Xvfb, not the GPU, which then idles at its lowest clock (TASKS.md 3 trap 126).
+	if args.has("render"):
+		var wh: PackedStringArray = args["render"].split("x")
+		get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		get_tree().root.content_scale_size = Vector2i(int(wh[0]), int(wh[1]))
 	side = int(args.get("side", "105"))
 	view = args.get("view", "street")
 	frames_target = int(args.get("frames", "300"))
