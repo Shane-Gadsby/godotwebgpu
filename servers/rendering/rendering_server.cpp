@@ -2785,6 +2785,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("particles_set_interp_to_end", "particles", "factor"), &RenderingServer::particles_set_interp_to_end);
 	ClassDB::bind_method(D_METHOD("particles_set_emission_interpolation", "particles", "enabled"), &RenderingServer::particles_set_emission_interpolation);
 	ClassDB::bind_method(D_METHOD("particles_set_lights", "particles", "count", "range", "energy", "color"), &RenderingServer::particles_set_lights);
+	ClassDB::bind_method(D_METHOD("particles_set_raytracing_enabled", "particles", "enabled"), &RenderingServer::particles_set_raytracing_enabled);
 	ClassDB::bind_method(D_METHOD("particle_lights_set_quality", "quality"), &RenderingServer::particle_lights_set_quality);
 	ClassDB::bind_method(D_METHOD("particle_lights_get_quality"), &RenderingServer::particle_lights_get_quality);
 	ClassDB::bind_method(D_METHOD("is_particle_lights_supported"), &RenderingServer::is_particle_lights_supported);

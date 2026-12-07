@@ -15,9 +15,12 @@ layout(set = 0, binding = 2) uniform sampler2D depth_buffer;
 layout(set = 0, binding = 3) uniform sampler2D normal_roughness_buffer;
 layout(set = 0, binding = 5) uniform sampler2D last_frame_color;
 
+#include "rt_hit_inc.glsl"
+
 // The noisy reflection, premultiplied the way the scene shader composites screen space reflections: rgb is the colour
 // seen along the reflected ray times how much of the pixel the ray accounts for (a), which is 0 where the ray left the
-// scene or found something the last frame did not show; there the scene shader falls back to the reflection probe or sky.
+// scene; there the scene shader falls back to the reflection probe or sky. A surface the last frame did not show is
+// shaded from the hit table (rt_hit_inc.glsl), or with that off (GODOT_RT_SKIP=offscreen) left to the probe too.
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D output_noisy;
 
 #ifdef WRITE_HIT_DISTANCE
@@ -116,51 +119,27 @@ void main() {
 		float t = rayQueryGetIntersectionTEXT(ray_query, true);
 		nearest_hit = min(nearest_hit, t);
 		vec3 hit_world = origin + reflected * t;
-		vec3 hit_view = (rt_scene.world_to_view * vec4(hit_world, 1.0)).xyz;
 
-		// Where the camera sees the hit point now.
-		vec4 hit_clip = rt_scene.projection * vec4(hit_view, 1.0);
-		if (hit_clip.w <= 0.0) {
-			continue;
-		}
-		vec2 hit_uv = (hit_clip.xy / hit_clip.w) * 0.5 + 0.5;
-		if (any(lessThan(hit_uv, vec2(0.0))) || any(greaterThanEqual(hit_uv, vec2(1.0)))) {
-			continue;
-		}
-		float stored_depth = texelFetch(depth_buffer, ivec2(hit_uv * rt_scene.size.xy), 0).x;
-		if (stored_depth <= 0.0) {
-			continue;
-		}
-		float stored_view_depth = rt_view_depth(rt_view_position(hit_uv, stored_depth));
-		float hit_view_depth = -hit_view.z;
-		if (abs(stored_view_depth - hit_view_depth) > params.depth_tolerance * hit_view_depth + 0.05) {
-			continue; // Something else is in front of it on screen: the last frame did not show this surface.
-		}
+		// The last frame's picture where it shows the hit point, faded towards its edge, where it runs out.
+		vec3 screen_color = vec3(0.0);
+		float edge_fade = rt_last_frame_lookup(hit_world, params.depth_tolerance, params.last_frame_valid != 0u, screen_color);
 
-		if (params.last_frame_valid == 0u) {
-			continue;
+		vec3 hit_color;
+		float weight;
+		if (edge_fade < 1.0 && rt_hit_shading_enabled()) {
+			// Off screen, behind something nearer, or no last frame yet: the surface's own colour, lit as rt_hit_inc.glsl does.
+			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, reflected, scaled_bias + t * 0.001);
+			hit_color = mix(shaded, screen_color, edge_fade);
+			weight = 1.0;
+		} else {
+			hit_color = screen_color;
+			weight = edge_fade;
 		}
-
-		// The same point in the last frame's picture.
-		vec4 prev_clip = rt_scene.prev_world_to_clip * vec4(hit_world, 1.0);
-		if (prev_clip.w <= 0.0) {
-			continue;
-		}
-		vec2 prev_uv = (prev_clip.xy / prev_clip.w) * 0.5 + 0.5;
-		if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThanEqual(prev_uv, vec2(1.0)))) {
-			continue;
-		}
-
-		// Fade out towards the screen edge, where the last frame's picture runs out.
-		vec2 edge = min(prev_uv, 1.0 - prev_uv);
-		float edge_fade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
-
-		vec3 hit_color = textureLod(last_frame_color, prev_uv, 0.0).rgb;
 		// A lamp's bulb or the sun's disc seen in a rough surface is hit by one ray in a few hundred; capped, it still
 		// reads as pure white once tonemapped, and it can't leave a speckle.
 		hit_color = min(hit_color, vec3(16.0));
-		color_sum += hit_color * edge_fade;
-		weight_sum += edge_fade;
+		color_sum += hit_color * weight;
+		weight_sum += weight;
 	}
 
 	// Rougher surfaces fade to the probe reflection before the cutoff.

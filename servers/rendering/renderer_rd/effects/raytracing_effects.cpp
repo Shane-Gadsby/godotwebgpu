@@ -33,6 +33,7 @@
 #include "core/os/os.h"
 #include "servers/rendering/pipeline_compile_log.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
@@ -103,25 +104,31 @@ RaytracingEffects::RaytracingEffects() {
 	{
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define USE_RADIANCE_OCTMAP_ARRAY\n", false));
 		PipelineCompileLog::Scope log_scope("rt_gi_shader");
 		gi_shader.initialize(modes);
 		gi_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		gi_shader.enable_group(0);
 		gi_shader_version = gi_shader.version_create();
-		gi_pipeline = rd->compute_pipeline_create(gi_shader.version_get_shader(gi_shader_version, 0));
+		for (int i = 0; i < 2; i++) {
+			gi_pipelines[i] = rd->compute_pipeline_create(gi_shader.version_get_shader(gi_shader_version, i));
+		}
 	}
 
 	{
 		Vector<ShaderRD::VariantDefine> modes;
 		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
 		modes.push_back(ShaderRD::VariantDefine(0, "\n#define WRITE_HIT_DISTANCE\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define USE_RADIANCE_OCTMAP_ARRAY\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define WRITE_HIT_DISTANCE\n#define USE_RADIANCE_OCTMAP_ARRAY\n", false));
 		PipelineCompileLog::Scope log_scope("rt_reflections_shader");
 		reflections_shader.initialize(modes);
 		reflections_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		reflections_shader.enable_group(0);
 		reflections_shader_version = reflections_shader.version_create();
-		reflections_pipeline = rd->compute_pipeline_create(reflections_shader.version_get_shader(reflections_shader_version, 0));
-		reflections_hit_distance_pipeline = rd->compute_pipeline_create(reflections_shader.version_get_shader(reflections_shader_version, 1));
+		for (int i = 0; i < 4; i++) {
+			reflections_pipelines[i] = rd->compute_pipeline_create(reflections_shader.version_get_shader(reflections_shader_version, i));
+		}
 	}
 
 	{
@@ -165,6 +172,7 @@ RaytracingEffects::RaytracingEffects() {
 	}
 
 	scene_ubo = rd->uniform_buffer_create(sizeof(SceneDataUBO));
+	hit_lighting_ubo = rd->uniform_buffer_create(sizeof(HitLightingUBO));
 	nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 }
 
@@ -178,6 +186,9 @@ RaytracingEffects::~RaytracingEffects() {
 	gi_shader.version_free(gi_shader_version);
 	if (scene_ubo.is_valid()) {
 		rd->free_rid(scene_ubo);
+	}
+	if (hit_lighting_ubo.is_valid()) {
+		rd->free_rid(hit_lighting_ubo);
 	}
 }
 
@@ -228,6 +239,66 @@ bool RaytracingEffects::has_history(Ref<RenderSceneBuffersRD> p_render_buffers, 
 void RaytracingEffects::begin_frame(const FrameParams &p_params) {
 	frame_params = p_params;
 	_write_scene_ubo(p_params);
+}
+
+void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
+	hit_shading = p_hit_shading;
+	// GODOT_RT_SKIP=offscreen leaves off screen hits to the probe or ambient light, as before: the control for the tests, read
+	// every frame so a test can switch it from one frame to the next (OS.set_environment()) and interleave the two.
+	const bool skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("offscreen");
+	if (skip || hit_shading.table.is_null() || hit_shading.textures.is_null()) {
+		hit_shading.enabled = false;
+	}
+
+	HitLightingUBO ubo = {};
+	ubo.ambient_color[0] = hit_shading.ambient.r;
+	ubo.ambient_color[1] = hit_shading.ambient.g;
+	ubo.ambient_color[2] = hit_shading.ambient.b;
+	ubo.ambient_color[3] = hit_shading.sky.is_valid() ? hit_shading.sky_mix : 0.0f;
+	ubo.sky[0] = hit_shading.sky_energy;
+	ubo.sky[1] = hit_shading.ibl_exposure;
+	ubo.sky[2] = hit_shading.sky_border;
+	ubo.sky[3] = hit_shading.sky_max_lod;
+	for (int i = 0; i < 3; i++) {
+		ubo.sky_rotation[i * 4 + 0] = hit_shading.sky_inverse_orientation.rows[i].x;
+		ubo.sky_rotation[i * 4 + 1] = hit_shading.sky_inverse_orientation.rows[i].y;
+		ubo.sky_rotation[i * 4 + 2] = hit_shading.sky_inverse_orientation.rows[i].z;
+	}
+	ubo.misc[0] = hit_shading.emission_scale;
+	ubo.counts[0] = MIN(hit_shading.light_count, HitShading::MAX_LIGHTS);
+	ubo.counts[1] = hit_shading.enabled ? 1 : 0;
+	for (uint32_t i = 0; i < ubo.counts[0]; i++) {
+		const HitShading::Light &light = hit_shading.lights[i];
+		ubo.lights[i][0] = light.direction.x;
+		ubo.lights[i][1] = light.direction.y;
+		ubo.lights[i][2] = light.direction.z;
+		ubo.lights[i][3] = float(light.shadow_mask);
+		ubo.lights[i][4] = light.color.r;
+		ubo.lights[i][5] = light.color.g;
+		ubo.lights[i][6] = light.color.b;
+	}
+	RD::get_singleton()->buffer_update(hit_lighting_ubo, 0, sizeof(HitLightingUBO), &ubo);
+}
+
+// Set 1 of the reflection and global illumination passes: the hit table, the albedo textures' averages, the lighting and the
+// sky (rt_hit_inc.glsl). With off screen shading off the shader reads none of it, but the set must still be complete.
+RID RaytracingEffects::_hit_set(RID p_shader) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	RID table = hit_shading.table.is_valid() ? hit_shading.table : hit_shading.textures;
+	RID textures = hit_shading.textures.is_valid() ? hit_shading.textures : hit_shading.table;
+	ERR_FAIL_COND_V_MSG(table.is_null(), RID(), "set_hit_shading() must give the hit table's buffers before tracing.");
+	RID sky = hit_shading.sky;
+	if (sky.is_null()) {
+		sky = texture_storage->texture_rd_get_default(hit_shading.sky_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_table(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, table);
+	RD::Uniform u_textures(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, textures);
+	RD::Uniform u_lighting(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, hit_lighting_ubo);
+	RD::Uniform u_sky(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ sampler, sky }));
+	return uniform_set_cache->get_cache(p_shader, 1, u_table, u_textures, u_lighting, u_sky);
 }
 
 bool RaytracingEffects::has_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) const {
@@ -373,7 +444,8 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	ERR_FAIL_COND(frame_params.tlas.is_null());
 
 	const bool write_hit_distance = p_settings.hit_distance_output.is_valid();
-	RID shader = reflections_shader.version_get_shader(reflections_shader_version, write_hit_distance ? 1 : 0);
+	const int variant = (write_hit_distance ? 1 : 0) + (hit_shading.sky_array ? 2 : 0);
+	RID shader = reflections_shader.version_get_shader(reflections_shader_version, variant);
 	RID noisy = p_render_buffers->get_texture_slice(context_reflections(), RB_RT_NOISY, 0, 0);
 
 	ReflectionPushConstant push_constant = {};
@@ -399,7 +471,8 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	RD::Uniform u_last(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ linear_sampler, last_frame }));
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, write_hit_distance ? reflections_hit_distance_pipeline : reflections_pipeline);
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, reflections_pipelines[variant]);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, _hit_set(shader), 1);
 	if (write_hit_distance) {
 		RD::Uniform u_hit_distance(RD::UNIFORM_TYPE_IMAGE, 6, p_settings.hit_distance_output);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last, u_hit_distance), 0);
@@ -419,7 +492,8 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	ERR_FAIL_NULL(uniform_set_cache);
 	ERR_FAIL_COND(frame_params.tlas.is_null());
 
-	RID shader = gi_shader.version_get_shader(gi_shader_version, 0);
+	const int variant = hit_shading.sky_array ? 1 : 0;
+	RID shader = gi_shader.version_get_shader(gi_shader_version, variant);
 	RID noisy = p_render_buffers->get_texture_slice(context_gi(), RB_RT_NOISY, 0, 0);
 
 	GIPushConstant push_constant = {};
@@ -445,7 +519,8 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	RD::Uniform u_last(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ linear_sampler, last_frame }));
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi_pipeline);
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi_pipelines[variant]);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, _hit_set(shader), 1);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_scene, u_tlas, u_depth, u_normal, u_noisy, u_last), 0);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, frame_params.size.x, frame_params.size.y, 1);

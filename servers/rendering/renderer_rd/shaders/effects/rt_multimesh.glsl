@@ -73,6 +73,16 @@ void main() {
 	vec3 origin = vec3(n0.w, n1.w, n2.w);
 	vec3 to_camera = origin - params.camera.xyz;
 	bool traced = params.aabb_position.w <= 0.0 || dot(to_camera, to_camera) <= params.aabb_position.w;
+	// A hidden instance has a zero basis, and a dead particle also sits at -infinity (particles_copy.glsl): either would
+	// put a degenerate or infinite box into the structure, so it is written inactive instead.
+	vec3 instance_origin = vec3(m0.w, m1.w, m2.w);
+	bool degenerate = dot(abs(m0.xyz) + abs(m1.xyz) + abs(m2.xyz), vec3(1.0)) == 0.0;
+	traced = traced && !degenerate && !any(isinf(instance_origin)) && !any(isnan(instance_origin));
+	if (!traced) {
+		f0 = vec4(0.0);
+		f1 = vec4(0.0);
+		f2 = vec4(0.0);
+	}
 
 	uint out_index = (params.out_first + i) * 4u;
 	instances.data[out_index + 0u] = uvec4(floatBitsToUint(f0.x), floatBitsToUint(f0.y), floatBitsToUint(f0.z), floatBitsToUint(f0.w));

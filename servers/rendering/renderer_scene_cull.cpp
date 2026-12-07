@@ -4043,11 +4043,12 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 }
 
 // Every mesh of the scenario, not only the ones the camera sees: a ray tracing shadow caster or reflected object is often off screen.
+// Particle systems too; the renderer keeps only those that opted in (GPUParticles3D.raytracing_enabled).
 void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario) {
 	raytracing_instances_scratch.clear();
 	for (SelfList<Instance> *E = p_scenario->instances.first(); E; E = E->next()) {
 		Instance *instance = E->self();
-		if (!instance->visible || (instance->base_type != RSE::INSTANCE_MESH && instance->base_type != RSE::INSTANCE_MULTIMESH) || instance->base_data == nullptr) {
+		if (!instance->visible || (instance->base_type != RSE::INSTANCE_MESH && instance->base_type != RSE::INSTANCE_MULTIMESH && instance->base_type != RSE::INSTANCE_PARTICLES) || instance->base_data == nullptr) {
 			continue;
 		}
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);

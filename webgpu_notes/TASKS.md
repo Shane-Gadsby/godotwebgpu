@@ -3650,12 +3650,48 @@ ultra the nearest.
   multimesh instances (10 surfaces) cost nothing the noise shows (6.12 without them). Every alpha tested leaf in the scratch
   scene passes through the alpha test; the game's palms are opaque, so only the multimesh path is in that number.
 
+- **GPU particles (follow-up 3, board task 132).** Opt-in per system: `GPUParticles3D.raytracing_enabled` (off by default),
+  `RenderingServer.particles_set_raytracing_enabled()`. The particles' instance buffer (the copy pass's, stride 5 vec4s, the
+  current half when motion vectors double it) goes through the multimesh compute pass as it is, so a system costs what a
+  multimesh of its count costs and shares the multimesh budget and distance of the highest quality in use (nearest systems
+  first, one that does not fit is left out whole). Dead particles (zero basis, translation at minus infinity) are written
+  inactive. World space particles take an identity node transform, local ones the node's. Each draw pass mesh's surfaces
+  are found by surface pointer (`mesh_get_surface()`), since a particle surface cache's index is per pass. What is traced:
+  opaque and alpha scissor or hash surfaces, as for meshes; alpha blended ones, billboards (`writes_modelview_or_projection`,
+  so StandardMaterial3D's billboard modes) and trails are left out, and a system is only there while a camera sees it (its
+  copy pass only runs then, as for raster shadows). `GODOT_RT_SKIP=particles` leaves every system out.
+  Measured with `webgpu_tests/raytracing/run.sh` (`BENCH=1`): 1920 x 1080 in a 480 x 270 window (trap 126), high quality
+  ray traced shadows, cubes in a 4 x 0.8 x 4 m cloud over a matte floor, the two arms interleaved in one process, six
+  rounds of 45 frames, mean GPU ms, every round at the same clock level (trap 128): 1000 particles 1.32 to 1.42 (+0.10),
+  10000 1.45 to 1.54 (+0.09), 100000 3.07 to 3.43 (+0.36; the scene itself costs 3 ms there, the particles' own simulation
+  and raster). Without the particles in the scene, ray traced shadows took away their shadow altogether (the floor under
+  the cloud 0.94 luminance against 0.44 with the shadow map); with them 0.44, the same as the map.
+
+- **Off screen hits (follow-up 3, board task 132), limit 3 closed.** Before: a reflection ray whose hit the last frame did
+  not show (off screen, behind the camera, hidden behind something nearer, or no last frame yet) counted for nothing, so
+  the scene shader showed the reflection probe or the sky there; a global illumination ray added nothing, and with no last
+  frame the whole pixel was 0. A mirror floor under a red slab above the top of the picture reflected sky. Now such a hit is
+  shaded from a hit table (`RaytracingScene::get_hit_table()`, `rt_hit_inc.glsl`, set 1 of both passes): one 64 byte entry
+  per surface, which an opaque instance's custom index now points at (it was unused), holding linear albedo, emission
+  times its energy, and the device addresses of the structure's own copies of the positions and indices. The shader reads
+  the hit triangle through `GL_EXT_buffer_reference` (no `VK_KHR_ray_tracing_position_fetch` needed), takes its geometric
+  normal facing the ray, and lights it with the scene shader's ambient light (the sky's radiance at its roughest level,
+  mixed as `ambient_color_sky_mix` says, IBL exposure included) plus up to four directional lights with a shadow ray each
+  (their caster mask; alpha tested casters cast nothing there), worked out on the CPU as `LightStorage` does (physical
+  units, exposure, atmosphere transmittance; no flicker, no sky only lights). Albedo is the material's `albedo` parameter
+  times its albedo texture's average colour (a 16 x 16 sample compute pass, `rt_texture_average.glsl`, once per texture,
+  4096 slots), emission the `emission` and `emission_energy` parameters where the shader has `emission`; a custom shader
+  without them is a mid grey. Inside the last frame's picture the edge fade now blends towards the shaded colour instead
+  of towards nothing. Not there: omni and spot lights, specular, metallic, normal maps, textures' detail. Against a raster
+  reference (the camera mirrored under the floor, floor hidden) the slab's underside comes out the same dark red; its lit
+  side lacks the reference's specular highlight. `GODOT_RT_SKIP=offscreen` is the old behaviour (read every frame, so a
+  test switches it from one frame to the next). Cost, same setup as the particles, high quality: reflections alone +0.0 to
+  +0.05 ms (1.30 against 1.31 over three like-clock rounds), reflections and global illumination together 2.71 to 3.38
+  (+0.65; four bounce rays a pixel, most of which hit something the picture does not show, each with a shadow ray).
+
 **Known limits, in the order they should be closed:**
-1. Particles are not in the scene (MultiMesh is, see above; skinned and blend shape meshes are, since the follow-up). GPU
-   particles keep their instances in a buffer of the same layout as a multimesh with colour and custom data (stride 5 vec4s,
-   zero transforms for the dead ones), so the compute pass would take them as they are; what is missing is the draw passes
-   (each has its own mesh, and a surface cache does not say which) and trails. Most particles are translucent quads, which
-   stay out anyway. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
+1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non
+   billboard surfaces, without trails. MultiMeshes with an indirect command buffer count all their instances. A multimesh over its budget is left
    out whole, and one more than 524288 instances never gets in at any quality.
 2. Alpha testing covers shaders that cut with `ALPHA_SCISSOR_THRESHOLD` or `ALPHA_HASH_SCALE` (StandardMaterial3D's scissor and
    hash) and name their albedo texture like it (`texture_albedo`, anything with "albedo", or their one source colour texture).
@@ -3663,15 +3699,9 @@ ultra the nearest.
    after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out. Only
    shadows and ambient occlusion see these surfaces; making reflections and global illumination test alpha is the same macro
    in their shaders plus mask 0xC0, left out because a reflected leaf card needs its hit colour right, which is limit 3.
-3. Reflections and global illumination take their colour from the last frame where the hit is on screen. A surface the
-   camera cannot see (behind the camera, or hidden) falls back to the probe or sky for reflections and adds nothing for
-   global illumination. **Decision (follow-up): kept as it is.** Shading an off-screen hit from the surface's average
-   albedo and a flat sun term would be a guess without the triangle's normal or its texture, and it would disagree with the
-   lit picture the rest of the frame shows, which reads worse than the probe. The way to do it properly: enable
-   `VK_KHR_ray_tracing_position_fetch` (a geometric normal at the hit, with a BLAS flag `ALLOW_DATA_ACCESS` that
-   `RD::AccelerationStructureFlagBits` does not have yet), a per instance table of albedo, emission and a texture handle
-   filled each frame beside the instance list, one shadow ray to the sun, and the same probe fallback for the ambient
-   term. Or a world space radiance cache fed by the last frame, which also catches what is behind the camera.
+3. ~~Off screen hits get the probe or nothing~~ **closed in follow-up 3** (above): they are shaded from the hit table. What is
+   left is the stand in's limits: no omni or spot light, no specular, the texture as its average colour. The next step, if a
+   game needs it, is a world space radiance cache fed by the last frame.
 4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
 5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.

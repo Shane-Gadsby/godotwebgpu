@@ -32,6 +32,7 @@
 
 #include "core/os/os.h"
 #include "servers/rendering/pipeline_compile_log.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
@@ -186,11 +187,114 @@ void RaytracingScene::_free_scenario(ScenarioTLAS &p_scenario) {
 		buffer = RID();
 	}
 	p_scenario.tlas = RID();
+	if (p_scenario.hit_table.is_valid()) {
+		rd->free_rid(p_scenario.hit_table);
+	}
+	p_scenario.hit_table = RID();
+	p_scenario.hit_table_capacity = 0;
 }
 
 RID RaytracingScene::get_tlas(RID p_scenario) const {
 	const ScenarioTLAS *entry = scenarios.getptr(p_scenario);
 	return entry ? entry->tlas : RID();
+}
+
+RID RaytracingScene::get_hit_table(RID p_scenario) const {
+	const ScenarioTLAS *entry = scenarios.getptr(p_scenario);
+	return entry ? entry->hit_table : RID();
+}
+
+// The slot holding p_texture's average colour, computed on the GPU the first time it is asked for. 0 (white) for no texture
+// or when the slots ran out.
+uint32_t RaytracingScene::_texture_average_slot(RID p_texture) {
+	if (p_texture.is_null()) {
+		return 0;
+	}
+	HashMap<RID, uint32_t>::Iterator existing = texture_average_slots.find(p_texture);
+	if (existing) {
+		return existing->value;
+	}
+	RD *rd = RD::get_singleton();
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	if (uniform_set_cache == nullptr || texture_average_slot_count >= TEXTURE_AVERAGE_SLOTS || !rd->texture_is_valid(p_texture)) {
+		return 0;
+	}
+	const RD::TextureFormat format = rd->texture_get_format(p_texture);
+	if (format.texture_type != RD::TEXTURE_TYPE_2D || format.width == 0 || format.height == 0) {
+		texture_average_slots[p_texture] = 0;
+		return 0;
+	}
+	const uint32_t slot = texture_average_slot_count++;
+	texture_average_slots[p_texture] = slot;
+
+	struct Push {
+		uint32_t slot;
+		float lod;
+		uint32_t pad[2];
+	} push = {};
+	push.slot = slot;
+	// The shader takes 16 x 16 samples: read the mip where each covers about one texel.
+	const float ratio = float(MAX(format.width, format.height)) / 16.0f;
+	push.lod = CLAMP(Math::log2(MAX(ratio, 1.0f)), 0.0f, float(MAX(format.mipmaps, 1u) - 1));
+
+	RID shader = texture_average_shader.version_get_shader(texture_average_shader_version, 0);
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ texture_average_sampler, p_texture }));
+	RD::Uniform u_averages(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, texture_averages);
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, texture_average_pipeline);
+	rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_averages), 0);
+	rd->compute_list_set_push_constant(compute_list, &push, sizeof(push));
+	rd->compute_list_dispatch(compute_list, 1, 1, 1);
+	rd->compute_list_end();
+	return slot;
+}
+
+// The hit table for the scene just gathered: one entry per surface, indexed by the custom index of its instances.
+void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces) {
+	RD *rd = RD::get_singleton();
+	const uint32_t count = MAX(1u, p_surfaces.size());
+	if (p_scenario.hit_table.is_null() || p_scenario.hit_table_capacity < count) {
+		if (p_scenario.hit_table.is_valid()) {
+			rd->free_rid(p_scenario.hit_table);
+		}
+		p_scenario.hit_table_capacity = MAX(256u, count + count / 2);
+		p_scenario.hit_table = rd->storage_buffer_create(p_scenario.hit_table_capacity * sizeof(HitEntry));
+		ERR_FAIL_COND(p_scenario.hit_table.is_null());
+	}
+
+	hit_scratch.resize(p_surfaces.size());
+	for (uint32_t i = 0; i < p_surfaces.size(); i++) {
+		const Surface &surface = p_surfaces[i];
+		HitEntry &entry = hit_scratch[i];
+		entry = HitEntry();
+		entry.albedo[0] = surface.hit_albedo.r;
+		entry.albedo[1] = surface.hit_albedo.g;
+		entry.albedo[2] = surface.hit_albedo.b;
+		entry.albedo[3] = 1.0f;
+		entry.emission[0] = surface.hit_emission.r;
+		entry.emission[1] = surface.hit_emission.g;
+		entry.emission[2] = surface.hit_emission.b;
+		entry.texture_slot = _texture_average_slot(surface.hit_albedo_texture);
+
+		const int64_t key = surface.key != 0 ? surface.key : int64_t(surface.vertex_buffer.get_id());
+		const SurfaceBLAS *blas = blas_cache.getptr(key);
+		if (blas == nullptr || blas->vertex_copy.is_null()) {
+			continue; // Not in the structure: never hit.
+		}
+		const uint64_t vertex_address = rd->buffer_get_device_address(blas->vertex_copy);
+		entry.vertex_address[0] = uint32_t(vertex_address & 0xFFFFFFFFu);
+		entry.vertex_address[1] = uint32_t(vertex_address >> 32);
+		if (blas->index_copy.is_valid()) {
+			const uint64_t index_address = rd->buffer_get_device_address(blas->index_copy);
+			entry.index_address[0] = uint32_t(index_address & 0xFFFFFFFFu);
+			entry.index_address[1] = uint32_t(index_address >> 32);
+			entry.flags |= HIT_FLAG_INDEXED | (blas->vertex_count <= 65536 ? HIT_FLAG_INDEX_16 : 0);
+		}
+		entry.flags |= blas->compressed ? HIT_FLAG_COMPRESSED : 0;
+	}
+	if (!hit_scratch.is_empty()) {
+		rd->buffer_update(p_scenario.hit_table, 0, hit_scratch.size() * sizeof(HitEntry), hit_scratch.ptr());
+	}
 }
 
 // Debugging aid: GODOT_RT_SKIP=multimesh leaves MultiMesh instances out of the scene, mmbuild leaves them out of the
@@ -201,6 +305,7 @@ static bool _skip_stage(const char *p_stage) {
 }
 
 // One instance of the top level structure for a surface of the scene (everything but a MultiMesh's per-instance transforms).
+// Its custom index is its surface's entry in the hit table (p_id), or for an alpha tested one its alpha test entry.
 static RD::AccelerationStructureInstance _make_instance(const RaytracingScene::Surface &p_surface, RID p_blas, uint32_t p_id) {
 	RD::AccelerationStructureInstance instance;
 	instance.transform = p_surface.transform;
@@ -247,7 +352,7 @@ RID RaytracingScene::_update_with_multimeshes(ScenarioTLAS &p_scenario, const Lo
 		if (blas == nullptr) {
 			continue;
 		}
-		instance_scratch.push_back(_make_instance(surface, blas->blas, instance_scratch.size()));
+		instance_scratch.push_back(_make_instance(surface, blas->blas, uint32_t(&surface - p_surfaces.ptr())));
 		blas_list_scratch.push_back(blas->blas);
 	}
 	const uint32_t plain_count = instance_scratch.size();
@@ -361,7 +466,7 @@ RID RaytracingScene::_update_with_multimeshes(ScenarioTLAS &p_scenario, const Lo
 			push.address_low = uint32_t(address & 0xFFFFFFFFu);
 			push.address_high = uint32_t(address >> 32);
 			const bool alpha_tested = surface.alpha_entry != RaytracingAlpha::NO_ENTRY;
-			push.custom_mask = ((alpha_tested ? surface.alpha_entry : entry.first_instance) & 0xFFFFFFu) | (uint32_t(surface.mask) << 24);
+			push.custom_mask = ((alpha_tested ? surface.alpha_entry : entry.surface) & 0xFFFFFFu) | (uint32_t(surface.mask) << 24);
 			push.flags = uint32_t(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | (alpha_tested ? RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT : RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT)) << 24;
 
 			RD::Uniform u_multimesh(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, surface.multimesh_buffer);
@@ -422,7 +527,7 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 			if (blas == nullptr) {
 				continue;
 			}
-			instance_scratch.push_back(_make_instance(surface, blas->blas, instance_scratch.size()));
+			instance_scratch.push_back(_make_instance(surface, blas->blas, uint32_t(&surface - p_surfaces.ptr())));
 		}
 
 		stat_surface_count = instance_scratch.size();
@@ -445,6 +550,7 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 		scenario.instance_count = instance_scratch.size();
 	}
 
+	_update_hit_table(scenario, p_surfaces);
 	scenario.built_frame = frame;
 
 	if (frame - last_gc_frame >= RT_SCENE_GC_INTERVAL) {
@@ -468,6 +574,24 @@ RaytracingScene::RaytracingScene() {
 	multimesh_shader.enable_group(0);
 	multimesh_shader_version = multimesh_shader.version_create();
 	multimesh_pipeline = RD::get_singleton()->compute_pipeline_create(multimesh_shader.version_get_shader(multimesh_shader_version, 0));
+
+	{
+		PipelineCompileLog::Scope texture_log_scope("rt_texture_average_shader");
+		texture_average_shader.initialize(modes);
+		texture_average_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+		texture_average_shader.enable_group(0);
+		texture_average_shader_version = texture_average_shader.version_create();
+		texture_average_pipeline = RD::get_singleton()->compute_pipeline_create(texture_average_shader.version_get_shader(texture_average_shader_version, 0));
+	}
+	{
+		LocalVector<float> white;
+		white.resize(TEXTURE_AVERAGE_SLOTS * 4);
+		for (float &v : white) {
+			v = 1.0f;
+		}
+		texture_averages = RD::get_singleton()->storage_buffer_create(TEXTURE_AVERAGE_SLOTS * sizeof(float) * 4, Span<uint8_t>((const uint8_t *)white.ptr(), white.size() * sizeof(float)));
+	}
+	texture_average_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 }
 
 RaytracingScene::~RaytracingScene() {
@@ -481,5 +605,9 @@ RaytracingScene::~RaytracingScene() {
 		}
 	}
 	multimesh_shader.version_free(multimesh_shader_version);
+	texture_average_shader.version_free(texture_average_shader_version);
+	if (rd && texture_averages.is_valid()) {
+		rd->free_rid(texture_averages);
+	}
 	singleton = nullptr;
 }

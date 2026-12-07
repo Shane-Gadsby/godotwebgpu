@@ -109,6 +109,7 @@ private:
 	float particle_lights_energy = 4.0;
 	Color particle_lights_color = Color(1, 1, 1);
 	void _update_particle_lights();
+	bool raytracing_enabled = false;
 	Vector3 previous_velocity;
 	Vector3 previous_position;
 
@@ -148,6 +149,9 @@ public:
 
 	void set_interpolate_emission(bool p_enabled);
 	bool get_interpolate_emission() const;
+
+	void set_raytracing_enabled(bool p_enabled);
+	bool is_raytracing_enabled() const;
 
 	void set_particle_lights_enabled(bool p_enabled);
 	bool is_particle_lights_enabled() const;

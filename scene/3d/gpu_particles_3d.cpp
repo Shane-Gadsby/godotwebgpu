@@ -211,6 +211,15 @@ void GPUParticles3D::_update_particle_lights() {
 	RS::get_singleton()->particles_set_lights(particles, particle_lights_enabled ? particle_lights_count : 0, particle_lights_range, particle_lights_energy, particle_lights_color);
 }
 
+void GPUParticles3D::set_raytracing_enabled(bool p_enabled) {
+	raytracing_enabled = p_enabled;
+	RS::get_singleton()->particles_set_raytracing_enabled(particles, p_enabled);
+}
+
+bool GPUParticles3D::is_raytracing_enabled() const {
+	return raytracing_enabled;
+}
+
 void GPUParticles3D::set_particle_lights_enabled(bool p_enabled) {
 	particle_lights_enabled = p_enabled;
 	_update_particle_lights();
@@ -858,6 +867,8 @@ void GPUParticles3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_interp_to_end", "interp"), &GPUParticles3D::set_interp_to_end);
 	ClassDB::bind_method(D_METHOD("set_interpolate_emission", "enabled"), &GPUParticles3D::set_interpolate_emission);
 	ClassDB::bind_method(D_METHOD("get_interpolate_emission"), &GPUParticles3D::get_interpolate_emission);
+	ClassDB::bind_method(D_METHOD("set_raytracing_enabled", "enabled"), &GPUParticles3D::set_raytracing_enabled);
+	ClassDB::bind_method(D_METHOD("is_raytracing_enabled"), &GPUParticles3D::is_raytracing_enabled);
 	ClassDB::bind_method(D_METHOD("set_particle_lights_enabled", "enabled"), &GPUParticles3D::set_particle_lights_enabled);
 	ClassDB::bind_method(D_METHOD("is_particle_lights_enabled"), &GPUParticles3D::is_particle_lights_enabled);
 	ClassDB::bind_method(D_METHOD("set_particle_lights_count", "count"), &GPUParticles3D::set_particle_lights_count);
@@ -970,6 +981,7 @@ void GPUParticles3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::AABB, "visibility_aabb", PROPERTY_HINT_NONE, "suffix:m"), "set_visibility_aabb", "get_visibility_aabb");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "local_coords"), "set_use_local_coordinates", "get_use_local_coordinates");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "draw_order", PROPERTY_HINT_ENUM, "Index,Lifetime,Reverse Lifetime,View Depth"), "set_draw_order", "get_draw_order");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "raytracing_enabled"), "set_raytracing_enabled", "is_raytracing_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "transform_align", PROPERTY_HINT_ENUM, "Disabled,Billboard,Align to Velocity,Trails,Local Billboard"), "set_transform_align", "get_transform_align");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "transform_align_axis", PROPERTY_HINT_ENUM, "X,Y"), "set_transform_align_axis", "get_transform_align_axis");
 	ADD_SUBGROUP("Advanced", "");

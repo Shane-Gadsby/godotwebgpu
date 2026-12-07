@@ -1,0 +1,17 @@
+config_version=5
+
+[application]
+config/name="raytracing_tier"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=480
+window/size/window_height_override=270
+window/stretch/mode="viewport"
+window/vsync/vsync_mode=0
+
+[rendering]
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=0

@@ -93,6 +93,31 @@ public:
 		float firefly = 0.0; // Colour signals: how many times brighter than its brightest neighbour a sample may be (0: no limit).
 	};
 
+	// How reflection and global illumination rays shade a surface the last frame's picture does not show (rt_hit_inc.glsl).
+	struct HitShading {
+		static constexpr uint32_t MAX_LIGHTS = 4;
+		bool enabled = false;
+		RID table; // RaytracingScene::get_hit_table().
+		RID textures; // RaytracingScene::get_texture_averages().
+		RID sky; // The sky's radiance octahedral map; invalid without a sky.
+		bool sky_array = false; // The radiance map is a 2D array (rendering/reflections/sky_reflections/texture_array).
+		Color ambient; // Linear, times its energy, as the scene shader's ambient light before the sky.
+		float sky_mix = 0.0; // How much the sky's radiance replaces it (0: no sky).
+		float sky_energy = 1.0; // The background energy multiplier.
+		float ibl_exposure = 1.0;
+		float sky_border = 0.0;
+		float sky_max_lod = 0.0;
+		Basis sky_inverse_orientation;
+		float emission_scale = 1.0;
+		struct Light {
+			Vector3 direction; // Towards the light, world space.
+			Color color; // Linear, times its energy as the scene shader gets it.
+			uint32_t shadow_mask = 0; // Folded caster layers; 0 for a light without shadows.
+		};
+		Light lights[MAX_LIGHTS];
+		uint32_t light_count = 0;
+	};
+
 	struct ShadowLight {
 		bool directional = true;
 		Vector3 vector; // Directional: the direction towards the light in world space. Positional: its position.
@@ -169,6 +194,15 @@ private:
 		uint32_t pad[3];
 	};
 
+	struct HitLightingUBO {
+		float ambient_color[4];
+		float sky[4];
+		float sky_rotation[12];
+		float misc[4];
+		uint32_t counts[4];
+		float lights[HitShading::MAX_LIGHTS][8];
+	};
+
 	struct GIPushConstant {
 		float max_distance;
 		float bias;
@@ -212,12 +246,12 @@ private:
 
 	RtGiShaderRD gi_shader;
 	RID gi_shader_version;
-	RID gi_pipeline;
+	RID gi_pipelines[2]; // By whether the radiance map is an array.
 
 	RtReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
-	RID reflections_pipeline;
-	RID reflections_hit_distance_pipeline;
+	// By (write hit distance) + 2 * (radiance map is an array).
+	RID reflections_pipelines[4];
 
 	struct CopyPushConstant {
 		int32_t rect_offset[2];
@@ -236,6 +270,8 @@ private:
 	RID denoise_pipelines[DENOISE_MODE_MAX];
 
 	RID scene_ubo;
+	RID hit_lighting_ubo;
+	HitShading hit_shading;
 	RID nearest_sampler;
 	FrameParams frame_params;
 
@@ -244,6 +280,7 @@ private:
 
 	void _write_scene_ubo(const FrameParams &p_params);
 	RID _scene_set(RID p_shader, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness);
+	RID _hit_set(RID p_shader);
 
 public:
 	RaytracingEffects();
@@ -259,6 +296,8 @@ public:
 	RID get_noisy_texture(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer);
 
 	void begin_frame(const FrameParams &p_params);
+	// What the reflection and global illumination passes after it shade off screen hits with.
+	void set_hit_shading(const HitShading &p_hit_shading);
 
 	// Whether the denoiser has a usable history for this context and layer from the previous frame. Tracing is only
 	// interleaved when it does: the first frames trace every pixel.

@@ -170,6 +170,11 @@
 		<member name="randomness" type="float" setter="set_randomness_ratio" getter="get_randomness_ratio" default="0.0">
 			Emission randomness ratio.
 		</member>
+		<member name="raytracing_enabled" type="bool" setter="set_raytracing_enabled" getter="is_raytracing_enabled" default="false">
+			If [code]true[/code], the particles are part of the hardware ray traced scene (see [method Viewport.set_raytracing_quality]): they cast ray traced shadows and ambient occlusion and show in ray traced reflections and global illumination. Each living particle is one instance of its draw pass meshes, written on the GPU from the particle buffer, so this costs about as much as a [MultiMeshInstance3D] with the same count. Particles share the multimesh instance budget of the highest ray tracing quality in use (32768, 98304, 262144 or 524288 instances, within 120, 250, 500 or 1000 metres of the camera); the nearest systems get it first, and a system that does not fit whole is left out.
+			Only surfaces whose material is opaque or uses an alpha scissor or hash are traced; alpha blended surfaces, billboards (a material that turns to face the camera, such as [member BaseMaterial3D.billboard_mode]) and trails are left out, and the particles are only traced while a camera sees them. Off by default: most particles are small, alpha blended billboards that a ray tracer could not draw anyway.
+			[b]Note:[/b] Only has an effect with hardware ray tracing (Forward+ on Vulkan with ray queries).
+		</member>
 		<member name="seed" type="int" setter="set_seed" getter="get_seed" default="0">
 			Sets the random seed used by the particle system. Only effective if [member use_fixed_seed] is [code]true[/code].
 		</member>
