@@ -113,6 +113,8 @@ void AudioOcclusionTracer::set_surface_material(ObjectID p_collider_id, const Re
 	Material material;
 	material.transmission = p_material->get_transmission();
 	material.inverse_square = AudioOcclusion::inverse_square_of_cutoff(p_material->get_cutoff_frequency());
+	material.absorption[0] = p_material->get_absorption();
+	material.absorption[1] = p_material->get_high_frequency_absorption();
 	material.set = true;
 	surfaces[p_collider_id] = material;
 }
@@ -126,6 +128,8 @@ void AudioOcclusionTracer::_update_material_table() {
 		if (p_material.is_valid()) {
 			material.transmission = p_material->get_transmission();
 			material.inverse_square = AudioOcclusion::inverse_square_of_cutoff(p_material->get_cutoff_frequency());
+			material.absorption[0] = p_material->get_absorption();
+			material.absorption[1] = p_material->get_high_frequency_absorption();
 			material.set = true;
 		}
 		return material;
@@ -143,7 +147,7 @@ void AudioOcclusionTracer::_update_material_table() {
 	}
 }
 
-AudioOcclusionTracer::Material AudioOcclusionTracer::_get_material_for(ObjectID p_collider_id) const {
+AudioOcclusionTracer::Material AudioOcclusionTracer::get_material_for(ObjectID p_collider_id) const {
 	const Material *override_material = surfaces.getptr(p_collider_id);
 	if (override_material) {
 		return *override_material;
@@ -184,7 +188,7 @@ void AudioOcclusionTracer::trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::
 		r_hits++;
 		const bool leaving = result.normal.dot(direction) > 0.0f;
 		if (!(leaving && result.rid == last_counted)) {
-			const Material material = _get_material_for(result.collider_id);
+			const Material material = get_material_for(result.collider_id);
 			r_gain *= material.transmission;
 			r_inverse_square += material.inverse_square;
 			last_counted = result.rid;

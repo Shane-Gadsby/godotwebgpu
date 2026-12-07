@@ -3101,7 +3101,46 @@ design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the mate
   jitter rays); no per-frequency-band absorption (one cutoff, not a curve); no occlusion of the `AudioStreamPlayer2D`;
   Firefox and Safari not run (the filter's Q is chosen so the spec formula and Chrome's agree, but only Chrome ran).
 
-Next: step 5, path-traced reverb. Follow-ups: Box3D rays cost
+**Step 5, path-traced reverb, design decided 2026-12-07** (board task 98; the numbers and the result are added below as
+each piece lands). The design document is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.8. The decisions, with the reason for each:
+
+- **An impulse response and a convolution, not a parametric reverb.** The tracer already finds where the energy goes,
+  and an impulse response keeps the early reflections, the slap from a far wall and the different decay of the lows and
+  the highs, which a parametric model would need a dozen invented numbers to fake. The web side is then one
+  `ConvolverNode`, which does the convolution natively in the browser, so the web driver does not need a convolver in
+  wasm or in a worklet.
+- **The estimate is listener centred.** One impulse response for the room the listener is in, not one per source. Paths
+  start at the listener, bounce a few times, and every bounce asks one more ray "can you see the listener from here?".
+  A bounce that can adds its energy to a histogram at the time the sound would take to get there (the "diffuse rain"
+  estimate). That is twice the rays of a bare path trace, and it is what makes a small number of paths give a smooth
+  histogram. The energy is scaled so the histogram is the reverb a source at the listener would have relative to the same
+  source heard 1 m away direct (4 e cos / r^2 per capture, derived in the design document), which makes the level
+  physical rather than tuned, and is unit tested against Eyring's formula in a closed box.
+- **Two bands, and a tail that is extended.** Low (below 2 kHz) and high, because a carpeted room and a tiled one differ
+  mostly there, plus a small air absorption on the high band so a hall's tail darkens. A path is only traced for a few
+  bounces (3, 6 or 10), and each path that is still alive when it stops adds a decaying tail from there, at the rate the
+  later bounces measured (energy lost per metre of path, escapes through openings counted as a loss). So a long hall
+  costs as many rays as a small room and still rings for its own time.
+- **Time sliced, deterministic.** A fixed set of directions (a Fibonacci sphere) and a hash seeded per path, so a
+  still listener gets the same impulse response every time and nothing flickers. An update is spread over the physics
+  frames at a ray budget a frame (and over the pool where there are threads), and a result that is within a dB or so of
+  the last one is dropped, so a listener standing still costs nearly nothing and never makes the browser re-prepare a
+  convolver.
+- **Materials.** `AcousticMaterial` gains `absorption` (low and mid frequencies) and `high_frequency_absorption`, the
+  fractions of energy a reflection loses. They sit on the same material the occlusion work made (layer table,
+  `AcousticSurface3D`, default), so one setup covers both.
+- **Where the send comes from.** Each 3D sound sends its signal, after HRTF and occlusion and before its distance
+  filter, as a mono mix (0.5 (L + R)) to the reverb at its own volume without the distance attenuation (a diffuse field
+  does not depend on distance), faded out towards `max_distance`. The sum is convolved and mixed into the Master bus. A
+  sound behind a wall therefore sends less reverb, which is right when the wall separates two rooms.
+- **Crossfade.** A new impulse response starts a second convolver that fades in linearly over 0.5 s while the old fades
+  out, native and web the same; a result that arrives during a fade waits for it. The impulse response is generated at the
+  mix rate (a `ConvolverNode` resamples a buffer of another rate, and so would no longer match).
+- **Settings.** `AudioServer.reverb_enabled`, `reverb_quality` (Low, Medium, High), `reverb_level_db`; project settings
+  `audio/general/3d_reverb`, `3d_reverb_quality`, `3d_reverb_level_db`; `AudioStreamPlayer3D.use_reverb` (an opt-out).
+  Off by default, like the others.
+
+Follow-ups: Box3D rays cost
 1.7 to 1.8x Jolt's; profile the threaded contention once the C++ tracer exists (the first numbers above are the C++
 tracer's, and show no cliff at 8 threads on Box3D, where GDScript's calls were the contention); a SOFA import for a project's own HRIR
 set (`AudioHRTFSet::create_from_grid()` is the hook; the web side takes whatever table C++ gives it); HRTF for the

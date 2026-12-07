@@ -41,6 +41,7 @@ class AudioSample;
 class AudioStream;
 class AudioSamplePlayback;
 class AudioHRTFSet;
+class AudioReverbImpulse;
 
 class AudioDriver {
 	static AudioDriver *singleton;
@@ -154,6 +155,13 @@ public:
 	// AudioOcclusionFilter does. A cutoff of 0 takes the playback out of occlusion.
 	virtual bool is_occlusion_supported() const { return true; }
 	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {}
+
+	// Path-traced reverb of Sample playbacks (the web's): a send per playback into one convolver that the driver gives
+	// the impulse response (the same AudioServer's convolver runs for Stream playback), mixed into the Master bus.
+	virtual bool is_reverb_supported() const { return true; }
+	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse) {}
+	virtual void set_sample_reverb_level(float p_level) {}
+	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send) {}
 
 	virtual void set_sample_bus_count(int p_count) {}
 	virtual void remove_sample_bus(int p_bus) {}

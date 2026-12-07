@@ -51,12 +51,37 @@ float AcousticMaterial::get_cutoff_frequency() const {
 	return cutoff_frequency;
 }
 
+void AcousticMaterial::set_absorption(float p_absorption) {
+	absorption = CLAMP(p_absorption, 0.0f, 1.0f);
+	emit_changed();
+}
+
+float AcousticMaterial::get_absorption() const {
+	return absorption;
+}
+
+void AcousticMaterial::set_high_frequency_absorption(float p_absorption) {
+	high_frequency_absorption = CLAMP(p_absorption, 0.0f, 1.0f);
+	emit_changed();
+}
+
+float AcousticMaterial::get_high_frequency_absorption() const {
+	return high_frequency_absorption;
+}
+
 void AcousticMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_transmission", "transmission"), &AcousticMaterial::set_transmission);
 	ClassDB::bind_method(D_METHOD("get_transmission"), &AcousticMaterial::get_transmission);
 	ClassDB::bind_method(D_METHOD("set_cutoff_frequency", "cutoff_frequency"), &AcousticMaterial::set_cutoff_frequency);
 	ClassDB::bind_method(D_METHOD("get_cutoff_frequency"), &AcousticMaterial::get_cutoff_frequency);
 
+	ClassDB::bind_method(D_METHOD("set_absorption", "absorption"), &AcousticMaterial::set_absorption);
+	ClassDB::bind_method(D_METHOD("get_absorption"), &AcousticMaterial::get_absorption);
+	ClassDB::bind_method(D_METHOD("set_high_frequency_absorption", "absorption"), &AcousticMaterial::set_high_frequency_absorption);
+	ClassDB::bind_method(D_METHOD("get_high_frequency_absorption"), &AcousticMaterial::get_high_frequency_absorption);
+
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transmission", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_transmission", "get_transmission");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cutoff_frequency", PROPERTY_HINT_RANGE, "40,20000,1,exp,suffix:Hz"), "set_cutoff_frequency", "get_cutoff_frequency");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "absorption", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_absorption", "get_absorption");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "high_frequency_absorption", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_high_frequency_absorption", "get_high_frequency_absorption");
 }

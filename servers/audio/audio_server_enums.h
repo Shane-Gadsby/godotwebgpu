@@ -64,6 +64,15 @@ enum OcclusionQuality {
 	OCCLUSION_QUALITY_MAX
 };
 
+// How much work the path-traced reverb does: how many paths the tracer follows from the listener, how far, and how
+// often it looks again.
+enum ReverbQuality {
+	REVERB_QUALITY_LOW,
+	REVERB_QUALITY_MEDIUM,
+	REVERB_QUALITY_HIGH,
+	REVERB_QUALITY_MAX
+};
+
 #ifndef DISABLE_DEPRECATED
 // Graveyard.
 #endif

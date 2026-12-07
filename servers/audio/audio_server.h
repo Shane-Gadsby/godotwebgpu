@@ -39,6 +39,7 @@
 #include "servers/audio/audio_frame.h"
 #include "servers/audio/audio_hrtf.h"
 #include "servers/audio/audio_occlusion.h"
+#include "servers/audio/audio_reverb.h"
 #include "servers/audio/audio_server_constants.h"
 #include "servers/audio/audio_server_enums.h"
 #include "servers/audio/audio_server_types.h" // IWYU pragma: keep. Included to have a dedicated file to move stuff over.
@@ -158,6 +159,9 @@ private:
 		SafeNumeric<float> occlusion_gain{ 1.0f };
 		SafeNumeric<float> occlusion_cutoff_hz{ 0.0f };
 		AudioOcclusionFilter occlusion_filter;
+		// Path-traced reverb: how much of this sound goes to the reverb (0: none), and the send's gain as it settles.
+		SafeNumeric<float> reverb_send{ 0.0f };
+		AudioReverbSend reverb_send_state;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
 		Ref<AudioStreamPlayback> stream_playback;
@@ -237,6 +241,27 @@ private:
 	int occlusion_stats_sources = 0;
 	int occlusion_stats_rays = 0;
 	uint64_t occlusion_stats_usec = 0;
+
+	// Path-traced reverb (design: SPATIAL_AUDIO_DESIGN.md 3.8). The sends of the Stream playbacks are mixed into
+	// reverb_mix, convolved with the impulse response the tracer made, and added to the Master bus. Sample playback
+	// (the web's) does the same in its driver, which is given the same impulse response.
+	SafeFlag reverb_enabled;
+	SafeNumeric<int> reverb_quality;
+	SafeNumeric<float> reverb_level_db;
+	AudioReverbConvolver reverb_convolver;
+	LocalVector<float> reverb_mix;
+	bool reverb_mix_dirty = false;
+	// The newest impulse response (main thread), and the one the mixer takes up at its next block (under lock()).
+	Ref<AudioReverbImpulse> reverb_impulse;
+	Ref<AudioReverbImpulse> reverb_pending;
+	// Set when a Stream playback first sends to the reverb: only then is the convolver given impulse responses.
+	bool reverb_native_used = false;
+	int reverb_stats_paths = 0;
+	int reverb_stats_rays = 0;
+	uint64_t reverb_stats_usec = 0;
+	int reverb_stats_updates = 0;
+	float reverb_stats_length = 0.0f;
+	void _hand_reverb_impulse_to_mixer();
 	// _warn_sample_bus_effects(): buses warned about (once each, ever), and buses found to have no effects down their
 	// send chain, which any change to the bus graph or its effects forgets.
 	HashSet<StringName> sample_effects_warned_buses;
@@ -368,6 +393,25 @@ public:
 	void set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec);
 	Dictionary get_occlusion_stats() const;
 
+	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none).
+	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send);
+	void set_reverb_enabled(bool p_enabled);
+	bool is_reverb_enabled() const;
+	void set_reverb_quality(AuSE::ReverbQuality p_quality);
+	AuSE::ReverbQuality get_reverb_quality() const;
+	void set_reverb_level_db(float p_level_db);
+	float get_reverb_level_db() const;
+	bool is_reverb_supported() const;
+	// Reverb works on 3D sounds when it is enabled and supported.
+	bool is_reverb_active() const;
+	// True once a Stream playback sends to the reverb: the mixer then convolves, and wants the impulse responses prepared.
+	bool is_reverb_native_needed() const { return reverb_native_used; }
+	// The tracer's result: the impulse response of the room the listener is in. A null one takes the reverb out.
+	void set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse);
+	// What the tracer did in its last update (it calls set_reverb_stats(); see AudioReverbTracer).
+	void set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse);
+	Dictionary get_reverb_stats() const;
+
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);
 	bool is_playback_paused(Ref<AudioStreamPlayback> p_playback);
@@ -454,3 +498,4 @@ VARIANT_ENUM_CAST_EXT(AuSE::SpeakerMode, AudioServer::SpeakerMode);
 VARIANT_ENUM_CAST_EXT(AuSE::PlaybackType, AudioServer::PlaybackType);
 VARIANT_ENUM_CAST_EXT(AuSE::HRTFQuality, AudioServer::HRTFQuality);
 VARIANT_ENUM_CAST_EXT(AuSE::OcclusionQuality, AudioServer::OcclusionQuality);
+VARIANT_ENUM_CAST_EXT(AuSE::ReverbQuality, AudioServer::ReverbQuality);

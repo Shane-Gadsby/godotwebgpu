@@ -32,14 +32,17 @@
 
 #include "core/io/resource.h"
 
-// What sound does when it passes through a collider: how much of it gets through and how much of its highs. Used by
-// dynamic occlusion (servers/audio/audio_occlusion.h), through a table with one material per physics layer
-// (AudioServer) and AcousticSurface3D, which overrides it for one collider.
+// What sound does at a collider: how much of it gets through and how much of its highs (dynamic occlusion,
+// servers/audio/audio_occlusion.h), and how much of it a reflection takes (the path-traced reverb,
+// servers/audio/audio_reverb.h). Looked up through a table with one material per physics layer (AudioServer) and
+// AcousticSurface3D, which overrides it for one collider.
 class AcousticMaterial : public Resource {
 	GDCLASS(AcousticMaterial, Resource);
 
 	float transmission = 0.3f;
 	float cutoff_frequency = 1500.0f;
+	float absorption = 0.2f;
+	float high_frequency_absorption = 0.3f;
 
 protected:
 	static void _bind_methods();
@@ -48,11 +51,17 @@ public:
 	// Defaults that a sound heard through a closed wall of a building would roughly have.
 	static constexpr float DEFAULT_TRANSMISSION = 0.3f;
 	static constexpr float DEFAULT_CUTOFF_FREQUENCY = 1500.0f;
+	static constexpr float DEFAULT_ABSORPTION = 0.2f;
+	static constexpr float DEFAULT_HIGH_FREQUENCY_ABSORPTION = 0.3f;
 
 	void set_transmission(float p_transmission);
 	float get_transmission() const;
 	void set_cutoff_frequency(float p_cutoff_frequency);
 	float get_cutoff_frequency() const;
+	void set_absorption(float p_absorption);
+	float get_absorption() const;
+	void set_high_frequency_absorption(float p_absorption);
+	float get_high_frequency_absorption() const;
 
 	AcousticMaterial() {}
 };

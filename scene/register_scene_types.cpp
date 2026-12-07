@@ -231,6 +231,7 @@
 #include "scene/3d/aim_modifier_3d.h"
 #include "scene/3d/audio_listener_3d.h"
 #include "scene/3d/audio_occlusion_tracer.h"
+#include "scene/3d/audio_reverb_tracer.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/bone_attachment_3d.h"
 #include "scene/3d/bone_constraint_3d.h"
@@ -915,6 +916,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(AcousticSurface3D);
 #ifndef PHYSICS_3D_DISABLED
 	AudioOcclusionTracer::create();
+	AudioReverbTracer::create();
 #endif
 	GDREGISTER_VIRTUAL_CLASS(PrimitiveMesh);
 	GDREGISTER_CLASS(BoxMesh);
@@ -1366,6 +1368,7 @@ void unregister_scene_types() {
 	SceneDebugger::deinitialize();
 
 #if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
+	AudioReverbTracer::destroy();
 	AudioOcclusionTracer::destroy();
 #endif
 
