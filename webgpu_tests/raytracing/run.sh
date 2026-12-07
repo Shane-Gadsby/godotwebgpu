@@ -29,10 +29,21 @@
 #              cheaper than its full dispatch. Frames and gi_metrics.py's numbers in the out dir.
 #   ao         Ambient occlusion's spatial filter at half size (the default from Low to High, with the upsample following
 #              each pixel's own value) against the full size one, in an overcast courtyard of creases, thin rods and pebbles:
-#              still, in motion, in flicker, near edges and near contacts (edges where the occlusion is strong), within 1.5
-#              times the noise between two full size runs, at High and at Low. Controls: an edge-blind upsample must be 1.4
-#              times as far off near contacts, and the upsample without the signal guide no closer than with it. Cost (median
-#              of four interleaved rounds): the half size filter's AO pass under 70% of the full size one's at High and Low.
+#              still, in motion and in flicker within 1.5 times the noise between two full size runs, near edges and near
+#              contacts (edges where the occlusion is strong) within 1.6 times, at High and at Low (since the curve went
+#              after the filter, contacts are darker and High's half size filter sits at about 1.5 there; against a
+#              converged picture it adds under 5% to the full size filter's own error). Controls: an edge-blind upsample
+#              must be 1.4 times as far off near contacts, and the upsample without the signal guide no closer than with it.
+#              Cost (median of four interleaved rounds): the half size filter's AO pass under 70% of the full size one's at
+#              High and Low.
+#   aoquality  Ambient occlusion at Low and Medium against High in the same courtyard, the still averaged over 64 held
+#              frames: near contacts within 1.5 times each quality's own noise (two runs of it). Before the Environment's
+#              curve moved after the denoiser, Low and Medium were lighter there by 0.16, over ten times that noise.
+#   refl       Reflections on a floor whose roughness runs from 0 to 1 (main.gd --roughness gradient): the spatial filter
+#              passing pixels at or past the roughness cutoff through, against filtering them, within 1.5 times the noise
+#              between two full size runs in every roughness band of 0.05 (an rmap arm says which pixel has which
+#              roughness); control: the half size filter must leave that in some band. Cost (median of four interleaved
+#              rounds): the reflection pass under 90% of the one filtering every pixel.
 # Exit 0 all passed, 1 a check failed, 2 no ray tracing on this machine.
 B=${1:?usage: run.sh <godot binary> [out dir]}
 OUT=${2:-$(mktemp -d)}
@@ -180,12 +191,14 @@ python3 "$HERE/gi_metrics.py" "$OUT/ao_frames" "$W" "$H" low low2 lowhalf --nogi
 cat "$OUT/ao_metrics_high.txt" "$OUT/ao_metrics_low.txt"
 ao_ok=1
 for m in still motion flicker edge contact; do
+	limit=1.5
+	[ $m = edge ] || [ $m = contact ] && limit=1.6
 	for pair in "high full2 half" "low low2 lowhalf"; do
 		read -r q floor_arm arm <<< "$pair"
 		floor=$(gimetric "$OUT/ao_metrics_$q.txt" "$floor_arm" $m)
 		half=$(gimetric "$OUT/ao_metrics_$q.txt" "$arm" $m)
-		if ! awk -v h="$half" -v f="$floor" 'BEGIN { exit !(h != "" && h <= 1.5 * f) }'; then
-			echo "FAIL ao: $q half size filter's $m error $half over 1.5 times the full size noise $floor"
+		if ! awk -v h="$half" -v f="$floor" -v l="$limit" 'BEGIN { exit !(h != "" && h <= l * f) }'; then
+			echo "FAIL ao: $q half size filter's $m error $half over $limit times the full size noise $floor"
 			ao_ok=0
 		fi
 	done
@@ -218,6 +231,72 @@ for r in "$high_ratio" "$low_ratio"; do
 done
 if [ $ao_ok = 1 ]; then
 	echo "PASS ambient occlusion's half size filter matches the full size one within its noise, contacts included, for $high_ratio of the cost at High"
+else
+	fail=1
+fi
+
+run aoquality --case ao --mode shots --frames 8 --stills 64 --gi-arms "noao@off|high@high|medium@medium|medium2@medium|low@low|low2@low"
+read -r W H < <(grep ^GI_SIZE "$OUT/aoquality.log" | awk '{print $2, $3}')
+F=$OUT/ao_frames
+python3 "$HERE/gi_metrics.py" "$F" "$W" "$H" high low medium --nogi noao --mask high --keep > "$OUT/aoquality_vs_high.txt"
+python3 "$HERE/gi_metrics.py" "$F" "$W" "$H" low low2 --nogi noao --mask high --keep > "$OUT/aoquality_low.txt"
+python3 "$HERE/gi_metrics.py" "$F" "$W" "$H" medium medium2 --nogi noao --mask high > "$OUT/aoquality_medium.txt"
+cat "$OUT/aoquality_vs_high.txt" "$OUT/aoquality_low.txt" "$OUT/aoquality_medium.txt"
+aoq_ok=1
+for q in low medium; do
+	for m in stillcontact; do
+		apart=$(gimetric "$OUT/aoquality_vs_high.txt" $q $m)
+		noise=$(gimetric "$OUT/aoquality_$q.txt" ${q}2 $m)
+		echo "aoquality: $q against high, $m: $apart (bias $(gimetric "$OUT/aoquality_vs_high.txt" $q stillbias)), $q against itself $noise"
+		if ! awk -v a="$apart" -v n="$noise" 'BEGIN { exit !(a != "" && a <= 1.5 * n) }'; then
+			echo "FAIL aoquality: $q's $m difference from high $apart over 1.5 times its own noise $noise"
+			aoq_ok=0
+		fi
+	done
+done
+if [ $aoq_ok = 1 ]; then
+	echo "PASS ambient occlusion at Low and Medium converges to High's look within their noise"
+else
+	fail=1
+fi
+
+run refl --case refl --roughness gradient --mode shots --gi-arms "full@high@roughskip=2|full2@high@roughskip=2|skip@high|half@high@roughskip=2,half=1|rmap@rmap"
+read -r W H < <(grep ^GI_SIZE "$OUT/refl.log" | awk '{print $2, $3}')
+python3 "$HERE/gi_metrics.py" "$OUT/refl_frames" "$W" "$H" full full2 skip half --rmap rmap > "$OUT/refl_metrics.txt"
+grep GIMETRIC "$OUT/refl_metrics.txt"
+# Per roughness band: the arm's error against the full size filter, over 1.5 times the noise between two full size runs
+# (plus a floor for bands with almost no reflection). Prints the worst band.
+refl_bands() {
+	grep "^GIBIN" "$OUT/refl_metrics.txt" | awk -v a="$1" '
+		{ split($2, m, "="); split($3, bn, "="); split($4, e, "="); err[m[2], bn[2]] = e[2]; bands[bn[2]] = 1 }
+		END { worst = ""; w = 0; for (k in bands) { r = (err[a, k] + 0.00001) / (1.5 * err["full2", k] + 0.00001); if (r > w) { w = r; worst = k } }
+			printf "%s %.2f %s %s\n", worst, w, err[a, worst], err["full2", worst] }'
+}
+refl_ok=1
+read -r band worst err noise < <(refl_bands skip)
+echo "refl: skipping the filter from the roughness cutoff up, worst band $band: error $err, noise $noise"
+if ! awk -v w="$worst" 'BEGIN { exit !(w != "" && w <= 1) }'; then
+	echo "FAIL refl: skipping rough pixels moves the roughness $band band by $err, over 1.5 times the noise $noise"
+	refl_ok=0
+fi
+read -r band worst err noise < <(refl_bands half)
+if ! awk -v w="$worst" 'BEGIN { exit !(w != "" && w > 1) }'; then
+	echo "FAIL refl: the half size filter (the control) stays within 1.5 times the noise in every band (the bands would miss a bad filter)"
+	refl_ok=0
+fi
+GPU_PROFILE_SAVED=$GPU_PROFILE
+GPU_PROFILE=--gpu-profile
+run refl_cost --case refl --roughness gradient --mode bench --rounds 4 --block 40 --gi-arms "full@high@roughskip=2|skip@high"
+GPU_PROFILE=$GPU_PROFILE_SAVED
+cost_log=$OUT/refl_cost.log
+skip_ratio=$(ratio skip full)
+echo "refl cost: the reflection pass skipping rough pixels / filtering them all: $skip_ratio"
+if ! awk -v r="$skip_ratio" 'BEGIN { exit !(r != "" && r < 0.9) }'; then
+	echo "FAIL refl: skipping rough pixels leaves the reflection pass at $skip_ratio of the full one's, not under 0.9"
+	refl_ok=0
+fi
+if [ $refl_ok = 1 ]; then
+	echo "PASS reflections pass rough pixels through the filter, within the noise at every roughness, for $skip_ratio of the cost"
 else
 	fail=1
 fi

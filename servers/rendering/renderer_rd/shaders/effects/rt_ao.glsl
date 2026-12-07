@@ -15,14 +15,15 @@ layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
 layout(set = 0, binding = 2) uniform sampler2D depth_buffer;
 layout(set = 0, binding = 3) uniform sampler2D normal_roughness_buffer;
 
-// The noisy signal, for the denoiser: r is the ambient light reaching the pixel (1 open, 0 closed) with the Environment's
-// intensity, power and fade applied, g the mean distance to the occluders the rays met in metres, 0 when they met none.
+// The noisy signal, for the denoiser: r is the ambient light reaching the pixel (1 open, 0 closed) as the rays found it,
+// g the mean distance to the occluders the rays met in metres (0 when they met none), b the distance fade (1 near, 0 past
+// it). The Environment's intensity and power are applied by the denoiser's last pass (rt_ao_curve() in rt_denoise.glsl), to
+// the accumulated visibility: applied here, to one frame's mean of one or two samples, which is mostly 0 or 1, the power
+// curve did nothing at Low and Medium, and they came out much lighter than High.
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D output_noisy;
 
 layout(push_constant, std430) uniform Params {
 	float radius; // The Environment's SSAO radius: occluders farther than this do not count.
-	float intensity; // Relative to the Environment's default of 2.
-	float power; // Relative to the Environment's default of 1.5.
 	float bias;
 	float fade_mul; // Distance fade, as the SSAO passes: clamp(view_depth * fade_mul + fade_add, 0, 1).
 	float fade_add;
@@ -30,8 +31,6 @@ layout(push_constant, std430) uniform Params {
 	uint frame;
 	uint interleave;
 	uint pad0;
-	uint pad1;
-	uint pad2;
 }
 params;
 
@@ -90,9 +89,5 @@ void main() {
 		}
 	}
 
-	float visibility = open / float(params.samples);
-	visibility = pow(max(visibility, 0.0), params.power);
-	float obscurance = clamp((1.0 - visibility) * params.intensity, 0.0, 0.98) * fade;
-
-	imageStore(output_noisy, pixel, vec4(1.0 - obscurance, hits > 0.0 ? hit_distance / hits : 0.0, 0.0, 0.0));
+	imageStore(output_noisy, pixel, vec4(open / float(params.samples), hits > 0.0 ? hit_distance / hits : 0.0, fade, 0.0));
 }

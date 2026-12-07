@@ -3,7 +3,10 @@ extends Node3D
 # reflections and global illumination give a surface the last frame did not show, alpha tested leaves in reflections,
 # omni and spot lights on off screen hits, and what the off screen hits' shadow rays cost. Arguments after "--":
 #   --case particles|offscreen|foliage|night|gishadow|gi|ao|refl   which scene
-#   --roughness R                refl case: the floor's roughness (default 0.2)
+#   --roughness R|gradient       refl case: the floor's roughness (default 0.2), or a gradient from 0 at x = -4 m to 1 at
+#                                x = 4 m (repeating every 8 m), for seams where a filter switches by roughness. An arm of
+#                                quality "rmap" (put it last) then renders the floor unshaded with its roughness as grey and
+#                                everything else red against a blue background: the roughness of each pixel, for gi_metrics.py
 #   --count N                    particles (particles case), default 10000
 #   --mode shots|bench           shots: settle each arm, screenshot it and print its metric; bench: interleave the arms
 #   --out DIR                    where shots go
@@ -17,6 +20,9 @@ extends Node3D
 #                                value, GODOT_RT_TUNE_AO's or GODOT_RT_TUNE_REFLECTIONS'; skip: GODOT_RT_SKIP's; quality off turns the
 #                                feature and its screen space twin off: the picture without indirect light or occlusion)
 #   --frames N                   gi and ao cases, shots: frames of the camera path after the still (default 48)
+#   --ao-intensity X             ao case: the Environment's SSAO intensity (default 4)
+#   --stills N                   gi and ao cases, shots: N more frames of the still, held, written as <arm>_stillNN.raw;
+#                                gi_metrics.py averages them into the still, the converged look without the noise
 #                                An arm's fifth field, "name@quality@tune@skip@hold", holds the camera that many frames at
 #                                each step of the path (and 600 for the still): with a long history and many samples, a
 #                                converged picture to measure the others against (the ao case's truth arm).
@@ -42,7 +48,10 @@ var metric_rect := Rect2()
 var floor_node: MeshInstance3D
 var gi_arms := {} # gi case: arm name -> [quality, GODOT_RT_TUNE_GI value].
 var motion_frames := 48
-var floor_roughness := 0.2
+var extra_stills := 0
+var ao_intensity := 4.0
+var floor_roughness := 0.2 # Below 0: the gradient.
+var refl_floor: MeshInstance3D
 
 
 func _ready() -> void:
@@ -90,10 +99,16 @@ func _ready() -> void:
 					arms.append(parts[0])
 				i += 1
 			"--roughness":
-				floor_roughness = float(args[i + 1])
+				floor_roughness = -1.0 if args[i + 1] == "gradient" else float(args[i + 1])
 				i += 1
 			"--frames":
 				motion_frames = int(args[i + 1])
+				i += 1
+			"--ao-intensity":
+				ao_intensity = float(args[i + 1])
+				i += 1
+			"--stills":
+				extra_stills = int(args[i + 1])
 				i += 1
 		i += 1
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -391,7 +406,7 @@ func _ao_scene() -> void:
 	# these, so the ao check measures its error near them.
 	var env := world_env.environment
 	env.ssao_enabled = true
-	env.ssao_intensity = 4.0
+	env.ssao_intensity = ao_intensity
 	env.ssil_enabled = false
 	env.ssr_enabled = false
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -442,7 +457,13 @@ func _refl_scene() -> void:
 	pm.size = Vector2(40, 40)
 	floor_mesh.mesh = pm
 	floor_mesh.material_override = _mat(Color(0.3, 0.3, 0.32), floor_roughness, 0.8)
+	if floor_roughness < 0.0:
+		var m: StandardMaterial3D = floor_mesh.material_override
+		m.roughness = 1.0
+		m.roughness_texture = _roughness_gradient()
+		m.uv1_scale = Vector3(5, 1, 1)
 	add_child(floor_mesh)
+	refl_floor = floor_mesh
 	var sun := DirectionalLight3D.new()
 	sun.shadow_enabled = true
 	sun.light_energy = 1.5
@@ -462,6 +483,45 @@ func _refl_scene() -> void:
 	sphere.position = Vector3(0.3, 0.5, -3.2)
 	add_child(sphere)
 	_gi_camera(0)
+
+
+# Black to white along u: the gradient floor's roughness (read raw) and, in the rmap arm, its albedo (read as sRGB and
+# written back out as sRGB by the linear tonemapper, so the pixel's grey is the roughness).
+func _roughness_gradient() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.set_color(0, Color(0, 0, 0))
+	g.set_color(1, Color(1, 1, 1))
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.width = 1024
+	t.height = 4
+	return t
+
+
+# The rmap arm: what each pixel's roughness is, for gi_metrics.py's --rmap.
+func _show_roughness_map() -> void:
+	var env := world_env.environment
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0, 0, 1)
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.ssr_enabled = false
+	env.ssil_enabled = false
+	env.ssao_enabled = false
+	env.glow_enabled = false
+	var red := StandardMaterial3D.new()
+	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	red.albedo_color = Color(1, 0, 0)
+	for child in get_children():
+		if child is MeshInstance3D and child != refl_floor:
+			child.material_override = red
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if floor_roughness < 0.0:
+		m.albedo_texture = _roughness_gradient()
+		m.uv1_scale = Vector3(5, 1, 1)
+	else:
+		m.albedo_color = Color(floor_roughness, floor_roughness, floor_roughness)
+	refl_floor.material_override = m
 
 
 # The gi and ao cases' camera at frame p_t of its path: a sideways sway, forward and back, and a yaw, so every arm sees the
@@ -486,6 +546,9 @@ func _apply_gi_arm(arm: String) -> void:
 	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
 		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
 	var q: String = gi_arms[arm][0]
+	if q == "rmap":
+		_show_roughness_map()
+		return
 	var feature: Viewport.RaytracingFeature = {"ao": Viewport.RAYTRACING_AMBIENT_OCCLUSION, "refl": Viewport.RAYTRACING_REFLECTIONS}.get(case_name, Viewport.RAYTRACING_GLOBAL_ILLUMINATION)
 	if case_name == "ao":
 		world_env.environment.ssao_enabled = q != "off"
@@ -528,6 +591,9 @@ func _gi_shots() -> void:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(out_dir.path_join("%s_%s.png" % [case_name, arm]))
 		_save_raw(img, frames_dir.path_join("%s_still.raw" % arm))
+		for k in extra_stills:
+			await RenderingServer.frame_post_draw
+			_save_raw(get_viewport().get_texture().get_image(), frames_dir.path_join("%s_still%02d.raw" % [arm, k]))
 		for t in motion_frames:
 			_gi_camera(t + 1)
 			for h in hold:
