@@ -4981,7 +4981,7 @@ keeps the hue under the game's bright sun.
 `servers/rendering/renderer_rd/shader_rd.h` and `editor/export/shader_baker/shader_baker_export_plugin.cpp` (the bake
 bit); docs in `modules/water/doc_classes/WaterSurface3D.xml`, `RenderingServer.xml`, `ProjectSettings.xml`.
 
-### 2.80 Volumetric clouds on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 8, board task 116, tag `aaa`)*
+### 2.80 Volumetric clouds on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls, geometry in the layer, overcast rolls)` *(AAA list item 8, board task 116, tag `aaa`)*
 
 A raymarched cloud layer with a weather map, lit by the sun and the physical atmosphere (§2.77), that shadows the world,
 costs a fraction of a millisecond and does not smear at 250 m/s. Native Vulkan Forward+ only; the web build keeps
@@ -5025,12 +5025,16 @@ atmosphere on; without it nothing is drawn (the sun and the ambient have nowhere
    1.0), one ray per pixel with a sub-pixel jitter that changes every frame and a per-pixel start dither. The shell's
    segment is found analytically; the step count follows its length. Out comes premultiplied light, the transmittance and the
    opacity-weighted distance of the cloud (km) in a second texture.
+   Since 2026-12-07 each ray also stops at the nearest surface in the frame's pixels its texel covers (the trace runs after
+   the opaque pass and reads the depth), and that clip distance is stored beside the cloud's.
 2. *Resolve* (compute): reprojects last frame's result with the camera's motion and the stored distance (a cloud is a
    point at that distance, so rotation and the 200 m of travel both land right), clamps the history to the 3 x 3 neighbourhood
-   of this frame's trace (variance clipping) and blends. History that falls off screen is dropped.
+   of this frame's trace (variance clipping) and blends. History that falls off screen is dropped. The neighbourhood and the
+   four history texels only count where their rays stopped at the same surface as this texel's.
 3. *Compose* (a full-screen draw with blending into a colour-only framebuffer of the frame's colour texture, after the sky and
-   before the transparent pass, so it works with MSAA as well): bilaterally upsamples the resolved clouds to the full-resolution depth. A pixel whose scene depth is nearer than the
-   cloud's stored distance gets none of it (geometry in front of the cloud), a sky pixel gets all.
+   before the transparent pass, so it works with MSAA as well): takes the four nearest resolved texels bilinearly, weighted by
+   how well each one's clip distance matches the pixel's own depth, and when none does, the best match of the 3 x 3 around
+   it (beside a silhouette the sky's nearest texels can all be the tower's).
 
 **Shadows on the world.** A compute pass writes a 2D map of the sun's transmittance through the layer, in a frame
 perpendicular to the sun (so every point along a sun ray lands in the same texel, whatever its height), centred on the camera
@@ -5073,6 +5077,7 @@ off, the sky is exactly what it was.
   Class reference in `doc/classes/Environment.xml`, `RenderingServer.xml` and `ProjectSettings.xml`.
 - A developer aid: `GODOT_CLOUDS_BENCH_REPEAT=N` runs the trace N times a frame and `GODOT_CLOUDS_BENCH_SHADOW_REPEAT=N` the
   shadow pass, so a pass's cost is (frame time at N minus at 1) / (N - 1) however small the scene is.
+  `GODOT_CLOUDS_TRACE_SCALE=1` traces every pixel at any quality level, the reference a smaller trace is judged against.
 
 **What was measured (RTX 4080 SUPER, 1080p, Medium unless stated, 2026-12-07).** The scene is nearly empty (the frame is
 0.2 ms without clouds), the camera and the sun move every frame, the 10th percentile of 500 frames, best of three rounds run
@@ -5098,6 +5103,50 @@ because the history is reprojected by each pixel's own cloud distance, not by a 
 drifts the clouds with no shimmer. From inside the layer the view is a uniform grey fog (right for a cloud), from above it
 is a sea of cloud with the ground through the gaps. Evidence: board looks `clouds-look-stills` and `clouds-look-video`.
 
+**Geometry in the layer and the overcast, 2026-12-07 (board task 132).**
+
+- *The dotted outlines.* The cause was the compose, not the upsampling alone: the trace marched every ray through the whole
+  layer, and the compose drew a pixel's cloud all or nothing by comparing its depth with the cloud's one opacity-weighted
+  distance. On a tower inside the layer that distance is noisy from texel to texel (the dither, the jitter), so where it
+  crossed the tower's own depth the cloud switched on and off in a ragged, dotted line, and moved with the camera. Now each ray
+  stops at the nearest surface in its texel (`footprint_clip_distance()`, up to 4 x 4 depth reads, one unprojection), the clip
+  distance goes into the distance texture's spare channel, and the resolve and the compose match against it as described
+  above. The trace and the resolve moved from `dispatch()` (before the opaque pass) into `compose()`, which has the depth;
+  the shadow map stays in `dispatch()`, where the opaque pass needs it. A tower in the layer now has the cloud in front of
+  it and none behind, so it fades into the cloud instead of being cut by a line.
+- *Measured* on a scene of towers from 2 to 14 km tall enough to stand in the layer (2000 m to 4500 m) and hills that reach
+  into it, the camera on the ground, a still frame after 150 frames: the mean error (0 to 255, the mean of RGB) against the
+  same quality traced at full size (`GODOT_CLOUDS_TRACE_SCALE=1`, a new measuring aid), on the geometry above the horizon
+  more than 8 pixels from a silhouette, and in a 5 pixel band along the silhouettes. Two full-size renders differ by 0.09 on
+  the geometry and 0.05 on the band (the noise floor); the old code at full size is still 1.17 on the geometry, so the metric
+  sees the all-or-nothing test itself and not just the upsampling.
+
+  | Quality | Geometry in the layer, before / after | its 99th percentile | Silhouette band, before / after |
+  |---|---|---|---|
+  | Low | 0.57 / 0.16 | 14.0 / 2.3 | 0.44 / 0.57 |
+  | Medium | 1.07 / 0.19 | 15.7 / 3.7 | 0.46 / 0.24 |
+  | High | 1.14 / 0.27 | 16.3 / 5.7 | 0.49 / 0.24 |
+
+  In motion (a 120 m/s pan past the towers) the ragged lines that crawled up and down the towers are gone, and no halo or
+  trail shows at the silhouettes.
+- *Cost*, 1920 x 1080 drawn in a 480 x 270 window under Xvfb (trap 126), the median of 600 frames, three rounds interleaved,
+  every run at the 2595 MHz boost clock (trap 128): with the towers in view Medium went from 0.453 to 0.440 ms, Low 0.309 to
+  0.303, High 0.751 to 0.734 (rays that stop at a tower are shorter); looking up at mostly sky, where nothing is saved, Medium
+  0.403 to 0.424 ms and Low 0.228 to 0.243 (the depth reads). Clouds off is 0.188 ms.
+- *The overcast.* At 90 % coverage the density saturates into a slab of even thickness, so from below it was one flat grey
+  ceiling. Above about 80 % coverage (`smoothstep(0.78, 0.98, coverage)`, so cumulus skies are untouched) the shape volume's
+  first octave, already read, now lifts the deck's base (at most a third of the cloud's height), lowers its top and thins its
+  density in rolls a few kilometres across: thinner, lighter cells between thicker, darker ones, and the odd break, as in a
+  stratocumulus deck. No new lookup; the cost is the longer march through a deck that is no longer opaque in its first few
+  hundred metres. Same method, an overcast view (coverage 0.92, type 0.35, 1800 m thick from 1400 m): Medium 0.427 to
+  0.499 ms (+0.07), High 0.705 to 0.902 (+0.20), Ultra 1.50 to 1.99 (+0.49); the cumulus view +0.006 at Medium. Thinning
+  the density half as much (`OVERCAST_THIN` 0.3: +0.055, +0.16, +0.41) saved a fifth and looked flatter overhead, so it
+  stays at 0.6. Medium, the default, is well inside the 0.2 ms the task allowed and High at it; Ultra is over. If that
+  matters, scale the effect down with the quality.
+- Tests: `webgpu_tests/scene_variant_guards/run.sh` passes; `webgpu_tests/bake_key/run.sh` passes unchanged (no file in the
+  toolchain list changed, and the clouds' shaders are never in a web bake). Evidence: board look hand-off (below in the board's
+  task 132), the before/after crops and a side-by-side video of the pan.
+
 **Not done, and why.**
 
 - **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_volumetric_clouds_supported()` is false there.
@@ -5107,9 +5156,10 @@ is a sea of cloud with the ground through the gaps. Evidence: board looks `cloud
   overcast the ambient light is still the blue of a clear sky; only the sun is shadowed.
 - **The volumetric fog and the aerial perspective take no cloud shadow**, so a light shaft shows where a cloud shadows the
   ground. The shadow map is there to be read by the fog's light pass.
-- **Geometry inside the layer.** The compose pass decides per pixel whether the surface is in front of the cloud's
-  (opacity-weighted) distance: a tower that stands in the layer gets the clouds in front of it and none behind, and thin
-  wisps leave a faint outline on it.
+- **Geometry inside the layer: the Low quality's silhouettes.** At a quarter size a texel covers 4 x 4 pixels, and where a
+  near tower stands in front of a far one a pixel can match none of the texels around it; the edge band's error against a
+  full-size trace is a little above the old compose's there (0.57 against 0.44), though the tower's own pixels went from 0.57
+  to 0.16. Medium and above are better everywhere (below).
 - **A second, high, thin cirrus layer** and **weather** (rain, lightning, wet surfaces; the weather map's third channel is
   baked and unused for it, item 12 of section 2.73).
 - **More than one sun.** The brightest directional light that shows in the sky, as the atmosphere.

@@ -46,7 +46,7 @@ layout(set = 0, binding = 0, std140) uniform CloudData {
 	vec4 shape; // xyz: the shape volume's origin in tiles, w: its inverse tile size.
 	vec4 detail; // xyz: the detail volume's origin in tiles, w: its inverse tile size.
 	vec4 quality; // x: steps through the layer's thickness, y: the most steps, z: light steps, w: 1 for the detail erosion.
-	vec4 sizes; // xy: the trace image's size in pixels, zw: unused.
+	vec4 sizes; // xy: the trace image's size in pixels, zw: the frame's (its depth buffer's).
 	vec4 shadow_right; // xyz: the shadow map's x axis, w: the camera's offset from the map's grid in x (m).
 	vec4 shadow_up; // xyz: the shadow map's y axis, w: the offset in y.
 	vec4 tint; // rgb: the clouds' albedo, a: the sun's energy multiplier.
@@ -56,6 +56,14 @@ layout(set = 0, binding = 0, std140) uniform CloudData {
 	mat4 reproject; // A camera-relative world position to the previous frame's clip space.
 }
 cd;
+
+// What a ray's clip distance is stored as when nothing stops it (km, below half float's largest).
+#define CLIP_SKY 6.0e4
+
+// How far apart two clip distances are, relative to the nearer: 0 for the same surface (or both sky).
+float clip_mismatch(float a, float b) {
+	return abs(a - b) / max(min(a, b), 1e-3);
+}
 
 #endif // not MODE_NOISE
 
@@ -237,6 +245,10 @@ float height_profile(float hf, float h, float type) {
 // far_amount in [0, 1] is how far from the camera the sample is, on a scale where 1 is far enough to drop the fine octaves.
 // lite skips the curl noise (the light's march through the cloud does not need the edges), which costs a lookup and moves the
 // shape by a few hundred meters at most.
+#define OVERCAST_LIFT 0.35
+#define OVERCAST_DROP 0.3
+#define OVERCAST_THIN 0.6
+
 float cloud_density(vec3 pm, float hf, float detail_amount, float far_amount, bool lite) {
 	vec2 u = cd.weather.xy + pm.xz * cd.weather.z;
 	vec4 w = textureLod(weather_tex, u, 0.0);
@@ -276,6 +288,18 @@ float cloud_density(vec3 pm, float hf, float detail_amount, float far_amount, bo
 	// Far away the finer octaves would alias (a step there is longer than their cells): only the first, smooth one is used.
 	float base = mix(clamp((s.r - fbm + 1.0) / (2.0 - fbm), 0.0, 1.0), s.r, far_amount);
 	float d = clamp((base * profile - (1.0 - cov)) / max(cov, 0.002), 0.0, 1.0);
+	// An overcast is one solid deck, and on its own a flat ceiling from below. The shape's first octave lifts its base and
+	// lowers its top in rolls a few kilometres across: thinner, lighter cells between thicker, darker ones, as a stratocumulus
+	// deck has. No lookup of its own; nothing changes below about 80 % coverage.
+	float overcast = smoothstep(0.78, 0.98, cov);
+	if (overcast > 0.0) {
+		float roll = 1.0 - s.r;
+		// Never so far that the deck opens: the base rises at most a third of this cloud's height, the top drops less.
+		float lift = overcast * min(OVERCAST_LIFT * roll * roll, 0.33 * top);
+		float drop = overcast * OVERCAST_DROP * smoothstep(0.25, 0.85, roll + 0.3 * (fbm - 0.5));
+		// The thin cells are thinner in density too, so the sun gets through them: lighter patches from below.
+		d *= smoothstep(lift, lift + 0.08, hf) * (1.0 - smoothstep(0.85 - drop, 1.0 - drop, h)) * (1.0 - overcast * OVERCAST_THIN * roll);
+	}
 
 	if (detail_amount > 0.0 && d > 0.0) {
 		// The erosion, pushed along the curl as well: wisps and billows at the edges, billows more toward the top.
@@ -406,6 +430,38 @@ float interleaved_noise(vec2 p, float frame) {
 layout(set = 1, binding = 0, rgba16f) uniform restrict writeonly image2D dest_color;
 layout(set = 1, binding = 1, rgba16f) uniform restrict writeonly image2D dest_dist;
 
+// The frame's depth (reverse Z, 0 for the sky): a ray ends at the nearest surface in its texel's footprint, so a tower that
+// stands in the layer has the cloud in front of it and none of the cloud behind it.
+layout(set = 2, binding = 6) uniform sampler2D scene_depth;
+
+// The distance (km) to the nearest surface in the frame's pixels that the trace texel px covers, or CLIP_SKY.
+float footprint_clip_distance(ivec2 px) {
+	vec2 frame_size = cd.sizes.zw;
+	vec2 ratio = frame_size / cd.sizes.xy;
+	ivec2 lo = ivec2(floor(vec2(px) * ratio));
+	ivec2 hi = min(ivec2(ceil(vec2(px + 1) * ratio)) - 1, ivec2(frame_size) - 1);
+	// At most 4 x 4 pixels: the smallest trace is a quarter of the frame per axis.
+	hi = min(hi, lo + 3);
+	// Reverse Z: the largest depth is the nearest surface, 0 the sky.
+	float nearest_depth = 0.0;
+	ivec2 nearest_px = lo;
+	for (int y = lo.y; y <= hi.y; y++) {
+		for (int x = lo.x; x <= hi.x; x++) {
+			float depth = texelFetch(scene_depth, ivec2(x, y), 0).r;
+			if (depth > nearest_depth) {
+				nearest_depth = depth;
+				nearest_px = ivec2(x, y);
+			}
+		}
+	}
+	if (nearest_depth <= 0.0) {
+		return CLIP_SKY;
+	}
+	vec2 fuv = (vec2(nearest_px) + 0.5) / frame_size;
+	vec4 view = cd.view_inv_projection * vec4(fuv * 2.0 - 1.0, nearest_depth, 1.0);
+	return min(0.001 * length(view.xyz / view.w), CLIP_SKY);
+}
+
 // The sun's light reaching a sample through the cloud itself, with Wrenninge's multiple scattering: each octave is
 // dimmer, flatter in its phase and attenuated less.
 float sun_energy(vec3 pm, vec3 sun_dir, float thickness_m, float cos_theta, float noise) {
@@ -477,7 +533,8 @@ void main() {
 		}
 	}
 	float max_distance = cd.look0.w;
-	t_out = min(min(t_out, t_ground), max_distance);
+	float clip_km = footprint_clip_distance(px);
+	t_out = min(min(min(t_out, t_ground), max_distance), clip_km);
 
 	vec3 radiance = vec3(0.0); // The sun's part.
 	vec3 ambient_radiance = vec3(0.0); // The sky's, or the flat ambient's.
@@ -578,8 +635,9 @@ void main() {
 	}
 
 	imageStore(dest_color, px, vec4(light, transmittance));
-	// The distance, weighted by how much cloud it belongs to, so it filters and blends like the colour does.
-	imageStore(dest_dist, px, vec4(distance_sum, 0.0, 0.0, 0.0));
+	// The distance, weighted by how much cloud it belongs to, so it filters and blends like the colour does, and where the
+	// ray was stopped, which the resolve and the compose match against the frame's depth.
+	imageStore(dest_dist, px, vec4(distance_sum, clip_km, 0.0, 0.0));
 }
 
 #endif // MODE_TRACE
@@ -603,20 +661,30 @@ void main() {
 	vec2 size = cd.sizes.xy;
 
 	vec4 cur = texelFetch(cur_color, px, 0);
-	float cur_d = texelFetch(cur_dist, px, 0).x;
+	vec2 cur_dc = texelFetch(cur_dist, px, 0).xy;
+	float cur_d = cur_dc.x;
+	float cur_clip = cur_dc.y;
 
-	// This frame's 3x3 neighbourhood.
+	// This frame's 3x3 neighbourhood, of the texels whose rays stopped at the same surface (or none): across a silhouette the
+	// other side's cloud is another cloud, and would open the clamp to it and blur it in.
 	vec4 m1 = vec4(0.0);
 	vec4 m2 = vec4(0.0);
+	float count = 0.0;
 	for (int y = -1; y <= 1; y++) {
 		for (int x = -1; x <= 1; x++) {
-			vec4 c = texelFetch(cur_color, clamp(px + ivec2(x, y), ivec2(0), isize - 1), 0);
+			ivec2 q = clamp(px + ivec2(x, y), ivec2(0), isize - 1);
+			if (clip_mismatch(texelFetch(cur_dist, q, 0).y, cur_clip) > 0.08) {
+				continue;
+			}
+			vec4 c = texelFetch(cur_color, q, 0);
 			m1 += c;
 			m2 += c * c;
+			count += 1.0;
 		}
 	}
-	vec4 mean = m1 / 9.0;
-	vec4 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec4(0.0)));
+	// The texel itself always counts.
+	vec4 mean = m1 / count;
+	vec4 sigma = sqrt(max(m2 / count - mean * mean, vec4(0.0)));
 	vec4 lo = mean - 2.6 * sigma;
 	vec4 hi = mean + 2.6 * sigma;
 	// The trace is dithered, and a ray has few steps through a far, thin slab of cloud: half of the neighbourhood's
@@ -643,18 +711,38 @@ void main() {
 	if (cd.cam_delta.w > 0.5 && clip.w > 1e-4) {
 		vec2 prev_uv = clip.xy / clip.w * 0.5 + 0.5;
 		if (all(greaterThanEqual(prev_uv, vec2(0.0))) && all(lessThanEqual(prev_uv, vec2(1.0)))) {
-			vec4 hist = textureLod(hist_color, prev_uv, 0.0);
-			float hist_d = textureLod(hist_dist, prev_uv, 0.0).x;
-			vec4 clipped = clamp(hist, lo, hi);
-			// A history the neighbourhood rejects is trusted less.
-			float rejected = clamp(length(clipped - hist) / (length(hist) + 0.05), 0.0, 1.0);
-			alpha = mix(0.06, 0.5, rejected);
-			result = mix(clipped, cur, alpha);
-			result_d = mix(hist_d, cur_d, alpha);
+			// The history's four nearest texels, bilinearly, but only those whose rays stopped at this texel's surface:
+			// filtered across a silhouette, the other side's cloud would bleed into this one as a halo.
+			vec2 f = prev_uv * size - 0.5;
+			ivec2 base = ivec2(floor(f));
+			vec2 w = f - vec2(base);
+			vec4 hist = vec4(0.0);
+			float hist_d = 0.0;
+			float weight = 0.0;
+			for (int i = 0; i < 4; i++) {
+				ivec2 o = ivec2(i & 1, i >> 1);
+				ivec2 q = clamp(base + o, ivec2(0), isize - 1);
+				vec2 dc = texelFetch(hist_dist, q, 0).xy;
+				float bw = (o.x == 1 ? w.x : 1.0 - w.x) * (o.y == 1 ? w.y : 1.0 - w.y);
+				bw *= 1.0 - smoothstep(0.04, 0.12, clip_mismatch(dc.y, cur_clip));
+				hist += texelFetch(hist_color, q, 0) * bw;
+				hist_d += dc.x * bw;
+				weight += bw;
+			}
+			if (weight > 0.01) {
+				hist /= weight;
+				hist_d /= weight;
+				vec4 clipped = clamp(hist, lo, hi);
+				// A history the neighbourhood rejects is trusted less.
+				float rejected = clamp(length(clipped - hist) / (length(hist) + 0.05), 0.0, 1.0);
+				alpha = mix(0.06, 0.5, rejected);
+				result = mix(clipped, cur, alpha);
+				result_d = mix(hist_d, cur_d, alpha);
+			}
 		}
 	}
 	imageStore(dest_color, px, result);
-	imageStore(dest_dist, px, vec4(result_d, 0.0, 0.0, 0.0));
+	imageStore(dest_dist, px, vec4(result_d, cur_clip, 0.0, 0.0));
 }
 
 #endif // MODE_RESOLVE

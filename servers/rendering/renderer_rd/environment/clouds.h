@@ -116,7 +116,6 @@ public:
 		RID ubo;
 		int hist_index = 0; // The one holding the latest resolve.
 		bool history_valid = false;
-		bool resolved = false; // Something to compose this frame.
 		uint32_t frame = 0;
 
 		// The camera as the last resolved frame had it.
@@ -158,10 +157,11 @@ public:
 	// after Atmosphere::prepare() and before anything reads the render buffers' cloud data (the scene's uniform buffer).
 	void prepare(RenderDataRD *p_render_data, float p_time);
 
-	// The noise, the trace, the resolve and the shadow map. Needs prepare() and Atmosphere::dispatch() first.
+	// The noise and the shadow map, before the opaque pass reads it. Needs prepare() and Atmosphere::dispatch() first.
 	void dispatch(RenderDataRD *p_render_data);
 
-	// Lays the clouds over the colour texture by the depth texture (a framebuffer of the colour alone, so the depth can be read), after the sky.
+	// The trace (each ray stopped at the depth texture's nearest surface in its texel) and the resolve, then lays the clouds
+	// over the colour texture by that depth (a framebuffer of the colour alone, so the depth can be read), after the sky.
 	void compose(RenderDataRD *p_render_data, RID p_color_texture, RD::TextureSamples p_samples, RID p_depth_texture);
 
 private:
