@@ -93,8 +93,8 @@ using namespace RendererRD;
 
 namespace RendererRD {
 
-// Uniform buffers the passes' constants are copied into: 4 frames of 3 buffers for each of the SDK's 12 passes.
-static constexpr uint32_t FSR3_UBO_RING_SIZE = FFX_MAX_QUEUED_FRAMES * FFX_MAX_NUM_CONST_BUFFERS * 12;
+// The most resources one pass binds (frame interpolation's inpainting pyramids: 13 mips, a texture and a buffer).
+static constexpr uint32_t FSR3_MAX_JOB_BINDINGS = 32;
 // The SDK stages each pass's constants here until the jobs run. FSR 3's biggest block is a few hundred bytes.
 static constexpr uint32_t FSR3_STAGING_SIZE = FFX_MAX_QUEUED_FRAMES * 4096;
 
@@ -109,8 +109,55 @@ struct FSR3Binding {
 	FfxResourceBinding binding = {};
 };
 
+// What a job needs to be recorded, copied out of the SDK's description when it is scheduled. That description is about
+// 72 KB (a whole FfxPipelineState, every binding with a 64 character name, by value), and frame generation schedules about
+// 80 jobs a frame: keeping it cost 0.7 ms of CPU a frame in copies alone.
 struct FSR3Job {
-	FfxGpuJobDescription job = {};
+	enum BindingKind : uint8_t {
+		BINDING_TEXTURE,
+		BINDING_IMAGE,
+		BINDING_BUFFER,
+	};
+	struct Binding {
+		uint32_t slot = 0;
+		int32_t resource = -1;
+		uint32_t mip = 0;
+		BindingKind kind = BINDING_TEXTURE;
+	};
+
+	FfxGpuJobType type = FFX_GPU_JOB_COMPUTE;
+	// False for a job the backend could not take: executing the list then fails, as the SDK ignores what scheduling
+	// returns.
+	bool valid = true;
+	// Clear.
+	float clear_color[4] = {};
+	// Clear (target) and copy (source, destination).
+	int32_t resource_a = -1;
+	int32_t resource_b = -1;
+	// Compute.
+	const RID *shader = nullptr;
+	const RID *pipeline = nullptr;
+	uint32_t dimensions[3] = {};
+	uint32_t binding_count = 0;
+	Binding bindings[FSR3_MAX_JOB_BINDINGS];
+	uint32_t constant_count = 0;
+	uint32_t constant_slots[FFX_MAX_NUM_CONST_BUFFERS] = {};
+	FfxConstantBuffer constants[FFX_MAX_NUM_CONST_BUFFERS] = {};
+};
+
+// The uniform set and the constant buffers of the n-th dispatch of a frame. The SDK runs the same passes on the same
+// resources in the same order every frame, so the n-th dispatch's set is last frame's unless one of its resources
+// changed (a resize, a reset, an alternating history): it is reused without building or hashing the uniforms. Each
+// dispatch has its own constant buffers, so they stay the same buffers and the set stays valid; RenderingDevice orders a
+// buffer's update after the previous frame's reads, which is why no ring of frames is needed.
+struct FSR3DispatchSlot {
+	RID shader;
+	RID uniform_set;
+	uint32_t key_size = 0;
+	uint64_t key[FSR3_MAX_JOB_BINDINGS] = {};
+	RID constant_buffers[FFX_MAX_NUM_CONST_BUFFERS];
+	// What each buffer holds, so an unchanged block is not uploaded again.
+	LocalVector<uint32_t> constant_shadow[FFX_MAX_NUM_CONST_BUFFERS];
 };
 
 // Texture ids are indices into Resources; the SDK passes them back as FfxResourceInternal.
@@ -179,8 +226,11 @@ struct FSR3Device {
 struct FSR3Scratch {
 	FSR3Resources resources;
 	LocalVector<FSR3Job> gpu_jobs;
-	RID ubo_ring[FSR3_UBO_RING_SIZE];
-	uint32_t ubo_ring_index = 0;
+	uint32_t gpu_job_count = 0;
+	LocalVector<FSR3DispatchSlot> dispatch_slots;
+	// Which RenderingDevice frame dispatch_index counts in.
+	uint64_t dispatch_frame = UINT64_MAX;
+	uint32_t dispatch_index = 0;
 	uint8_t *staging = nullptr;
 	size_t staging_base = 0;
 	FSR3Device *device = nullptr;
@@ -381,11 +431,6 @@ static FfxErrorCode create_backend_context_rd(FfxInterface *p_interface, FfxEffe
 	ERR_FAIL_NULL_V(scratch.staging, FFX_ERROR_OUT_OF_MEMORY);
 	scratch.staging_base = 0;
 
-	// FIXME: One buffer with a view per range would do, if RD could make views into a uniform buffer.
-	for (uint32_t i = 0; i < FSR3_UBO_RING_SIZE; i++) {
-		scratch.ubo_ring[i] = RD::get_singleton()->uniform_buffer_create(FFX_BUFFER_SIZE);
-		ERR_FAIL_COND_V(scratch.ubo_ring[i].is_null(), FFX_ERROR_BACKEND_API_ERROR);
-	}
 	if (p_effect_context_id) {
 		*p_effect_context_id = 0;
 	}
@@ -410,12 +455,18 @@ static FfxErrorCode destroy_backend_context_rd(FfxInterface *p_interface, FfxUIn
 		memfree(scratch.staging);
 		scratch.staging = nullptr;
 	}
-	for (uint32_t i = 0; i < FSR3_UBO_RING_SIZE; i++) {
-		if (scratch.ubo_ring[i].is_valid()) {
-			RD::get_singleton()->free_rid(scratch.ubo_ring[i]);
-			scratch.ubo_ring[i] = RID();
+	// The uniform sets were made by UniformSetCacheRD, which frees them with the buffers they use.
+	for (FSR3DispatchSlot &slot : scratch.dispatch_slots) {
+		for (RID &buffer : slot.constant_buffers) {
+			if (buffer.is_valid()) {
+				RD::get_singleton()->free_rid(buffer);
+				buffer = RID();
+			}
 		}
 	}
+	scratch.dispatch_slots.clear();
+	scratch.gpu_jobs.clear();
+	scratch.gpu_job_count = 0;
 	// The mip slices and the textures of the SDK's own resources are freed one by one by destroy_resource_rd().
 	return FFX_OK;
 }
@@ -614,103 +665,210 @@ static FfxErrorCode destroy_pipeline_rd(FfxInterface *p_interface, FfxPipelineSt
 
 static FfxErrorCode schedule_gpu_job_rd(FfxInterface *p_interface, const FfxGpuJobDescription *p_job) {
 	ERR_FAIL_NULL_V(p_job, FFX_ERROR_INVALID_ARGUMENT);
-	FSR3Job job;
-	job.job = *p_job;
-	scratch_of(p_interface).gpu_jobs.push_back(job);
+	if (p_job->jobType == FFX_GPU_JOB_BARRIER || p_job->jobType == FFX_GPU_JOB_DISCARD) {
+		// RD tracks the hazards of the compute lists itself, and has no use for the SDK's aliasing hints.
+		return FFX_OK;
+	}
+
+	FSR3Scratch &scratch = scratch_of(p_interface);
+	if (scratch.gpu_job_count == scratch.gpu_jobs.size()) {
+		scratch.gpu_jobs.resize(scratch.gpu_job_count + 1);
+	}
+	FSR3Job &job = scratch.gpu_jobs[scratch.gpu_job_count++];
+	job.type = p_job->jobType;
+	job.valid = true;
+	job.binding_count = 0;
+	job.constant_count = 0;
+
+	switch (p_job->jobType) {
+		case FFX_GPU_JOB_CLEAR_FLOAT: {
+			const FfxClearFloatJobDescription &clear = p_job->clearJobDescriptor;
+			memcpy(job.clear_color, clear.color, sizeof(job.clear_color));
+			job.resource_a = clear.target.internalIndex;
+		} break;
+		case FFX_GPU_JOB_COPY: {
+			job.resource_a = p_job->copyJobDescriptor.src.internalIndex;
+			job.resource_b = p_job->copyJobDescriptor.dst.internalIndex;
+		} break;
+		case FFX_GPU_JOB_COMPUTE: {
+			const FfxComputeJobDescription &compute = p_job->computeJobDescriptor;
+			const FfxPipelineState &pipeline = compute.pipeline;
+			job.shader = reinterpret_cast<const RID *>(pipeline.rootSignature);
+			job.pipeline = reinterpret_cast<const RID *>(pipeline.pipeline);
+			memcpy(job.dimensions, compute.dimensions, sizeof(job.dimensions));
+
+			const uint32_t binding_count = pipeline.srvTextureCount + pipeline.uavTextureCount + pipeline.srvBufferCount + pipeline.uavBufferCount;
+			if (binding_count > FSR3_MAX_JOB_BINDINGS || pipeline.constCount > FFX_MAX_NUM_CONST_BUFFERS) {
+				ERR_PRINT(vformat("FSR 3: pass %s binds more resources than the backend holds.", String(pipeline.name)));
+				job.valid = false;
+				return FFX_ERROR_OUT_OF_RANGE;
+			}
+			auto add = [&](FSR3Job::BindingKind p_kind, const FfxResourceBinding &p_binding, int32_t p_resource, uint32_t p_mip) {
+				if (p_resource < 0) {
+					ERR_PRINT(vformat("FSR 3: pass %s has nothing bound at its binding %d.", String(pipeline.name), p_binding.slotIndex));
+					job.valid = false;
+				}
+				FSR3Job::Binding &b = job.bindings[job.binding_count++];
+				b.kind = p_kind;
+				b.slot = p_binding.slotIndex;
+				b.resource = p_resource;
+				b.mip = p_mip;
+			};
+			for (uint32_t i = 0; i < pipeline.srvTextureCount; i++) {
+				add(FSR3Job::BINDING_TEXTURE, pipeline.srvTextureBindings[i], compute.srvTextures[i].resource.internalIndex, 0);
+			}
+			for (uint32_t i = 0; i < pipeline.uavTextureCount; i++) {
+				add(FSR3Job::BINDING_IMAGE, pipeline.uavTextureBindings[i], compute.uavTextures[i].resource.internalIndex, compute.uavTextures[i].mip);
+			}
+			for (uint32_t i = 0; i < pipeline.srvBufferCount; i++) {
+				add(FSR3Job::BINDING_BUFFER, pipeline.srvBufferBindings[i], compute.srvBuffers[i].resource.internalIndex, 0);
+			}
+			for (uint32_t i = 0; i < pipeline.uavBufferCount; i++) {
+				add(FSR3Job::BINDING_BUFFER, pipeline.uavBufferBindings[i], compute.uavBuffers[i].resource.internalIndex, 0);
+			}
+			job.constant_count = pipeline.constCount;
+			for (uint32_t i = 0; i < pipeline.constCount; i++) {
+				job.constant_slots[i] = pipeline.constantBufferBindings[i].slotIndex;
+				job.constants[i] = compute.cbs[i];
+			}
+			if (!job.valid) {
+				return FFX_ERROR_INVALID_ARGUMENT;
+			}
+		} break;
+		default: {
+			job.valid = false;
+			return FFX_ERROR_INVALID_ARGUMENT;
+		}
+	}
 	return FFX_OK;
 }
 
-static FfxErrorCode execute_clear_rd(FSR3Scratch &p_scratch, const FfxClearFloatJobDescription &p_job) {
-	ERR_FAIL_COND_V(p_job.target.internalIndex < 0, FFX_ERROR_INVALID_ARGUMENT);
-	RID resource = p_scratch.resources.rids[p_job.target.internalIndex];
-	const FfxResourceDescription &desc = p_scratch.resources.descriptions[p_job.target.internalIndex].description;
-	RD::get_singleton()->texture_clear(resource, Color(p_job.color[0], p_job.color[1], p_job.color[2], p_job.color[3]), 0, desc.mipCount, 0, 1);
+static FfxErrorCode execute_clear_rd(FSR3Scratch &p_scratch, const FSR3Job &p_job) {
+	ERR_FAIL_COND_V(p_job.resource_a < 0, FFX_ERROR_INVALID_ARGUMENT);
+	RID resource = p_scratch.resources.rids[p_job.resource_a];
+	const FfxResourceDescription &desc = p_scratch.resources.descriptions[p_job.resource_a].description;
+	RD::get_singleton()->texture_clear(resource, Color(p_job.clear_color[0], p_job.clear_color[1], p_job.clear_color[2], p_job.clear_color[3]), 0, desc.mipCount, 0, 1);
 	return FFX_OK;
 }
 
-static FfxErrorCode execute_copy_rd(FSR3Scratch &p_scratch, const FfxCopyJobDescription &p_job) {
-	RID src = p_scratch.resources.rids[p_job.src.internalIndex];
-	RID dst = p_scratch.resources.rids[p_job.dst.internalIndex];
-	const FfxResourceDescription &src_desc = p_scratch.resources.descriptions[p_job.src.internalIndex].description;
+static FfxErrorCode execute_copy_rd(FSR3Scratch &p_scratch, const FSR3Job &p_job) {
+	ERR_FAIL_COND_V(p_job.resource_a < 0 || p_job.resource_b < 0, FFX_ERROR_INVALID_ARGUMENT);
+	RID src = p_scratch.resources.rids[p_job.resource_a];
+	RID dst = p_scratch.resources.rids[p_job.resource_b];
+	const FfxResourceDescription &src_desc = p_scratch.resources.descriptions[p_job.resource_a].description;
 	for (uint32_t mip = 0; mip < src_desc.mipCount; mip++) {
 		RD::get_singleton()->texture_copy(src, dst, Vector3(0, 0, 0), Vector3(0, 0, 0), Vector3(MAX(src_desc.width >> mip, 1u), MAX(src_desc.height >> mip, 1u), src_desc.depth), mip, mip, 0, 0);
 	}
 	return FFX_OK;
 }
 
-static FfxErrorCode execute_compute_rd(FSR3Scratch &p_scratch, const FfxComputeJobDescription &p_job) {
-	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL_V(uniform_set_cache, FFX_ERROR_BACKEND_API_ERROR);
+// The RID a binding reads: the resource, or for one mip of an image with several, a view of that mip.
+static RID binding_rid(FSR3Scratch &p_scratch, const FSR3Job::Binding &p_binding) {
+	const RID rid = p_scratch.resources.rids[p_binding.resource];
+	if (p_binding.kind != FSR3Job::BINDING_IMAGE) {
+		return rid;
+	}
+	const uint32_t mip_count = p_scratch.resources.descriptions[p_binding.resource].description.mipCount;
+	if (mip_count <= 1) {
+		return rid;
+	}
+	LocalVector<RID> &slices = p_scratch.resources.mip_slice_rids[p_binding.resource];
+	if (slices.is_empty()) {
+		slices.resize(mip_count);
+	}
+	// Frame interpolation's inpainting pyramid binds 13 mips whatever the chain's length; the downsampler writes only as
+	// many as the image has, so the ones past its end alias its last.
+	const uint32_t mip = MIN(p_binding.mip, slices.size() - 1);
+	if (slices[mip].is_null()) {
+		slices[mip] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), rid, 0, mip);
+	}
+	return slices[mip];
+}
 
-	const RID &shader_rid = *reinterpret_cast<const RID *>(p_job.pipeline.rootSignature);
-	const RID &pipeline_rid = *reinterpret_cast<const RID *>(p_job.pipeline.pipeline);
+static FfxErrorCode execute_compute_rd(FSR3Scratch &p_scratch, const FSR3Job &p_job) {
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_COND_V(p_job.shader == nullptr || p_job.pipeline == nullptr, FFX_ERROR_INVALID_ARGUMENT);
+	const RID shader_rid = *p_job.shader;
+	const RID pipeline_rid = *p_job.pipeline;
 	ERR_FAIL_COND_V(shader_rid.is_null() || pipeline_rid.is_null(), FFX_ERROR_INVALID_ARGUMENT);
 
-	thread_local LocalVector<RD::Uniform> uniforms;
-	uniforms.clear();
-
-	for (uint32_t i = 0; i < p_job.pipeline.srvTextureCount; i++) {
-		const int32_t index = p_job.srvTextures[i].resource.internalIndex;
-		ERR_FAIL_COND_V_MSG(index < 0, FFX_ERROR_INVALID_ARGUMENT, vformat("FSR 3: pass %s has no texture for its binding %d.", String(p_job.pipeline.name), p_job.pipeline.srvTextureBindings[i].slotIndex));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, p_job.pipeline.srvTextureBindings[i].slotIndex, p_scratch.resources.rids[index]));
+	// The n-th dispatch of this frame, counted per context and component.
+	const uint64_t frame = rd->get_frames_drawn();
+	if (p_scratch.dispatch_frame != frame) {
+		p_scratch.dispatch_frame = frame;
+		p_scratch.dispatch_index = 0;
 	}
+	const uint32_t index = p_scratch.dispatch_index++;
+	if (index >= p_scratch.dispatch_slots.size()) {
+		p_scratch.dispatch_slots.resize(index + 1);
+	}
+	FSR3DispatchSlot &slot = p_scratch.dispatch_slots[index];
 
-	for (uint32_t i = 0; i < p_job.pipeline.uavTextureCount; i++) {
-		const int32_t index = p_job.uavTextures[i].resource.internalIndex;
-		ERR_FAIL_COND_V_MSG(index < 0, FFX_ERROR_INVALID_ARGUMENT, vformat("FSR 3: pass %s has no image for its binding %d.", String(p_job.pipeline.name), p_job.pipeline.uavTextureBindings[i].slotIndex));
-		RID image_rid = p_scratch.resources.rids[index];
-
-		RD::Uniform storage_uniform;
-		storage_uniform.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-		storage_uniform.binding = p_job.pipeline.uavTextureBindings[i].slotIndex;
-
-		const uint32_t mip_count = p_scratch.resources.descriptions[index].description.mipCount;
-		if (mip_count > 1) {
-			LocalVector<RID> &slices = p_scratch.resources.mip_slice_rids[index];
-			if (slices.is_empty()) {
-				slices.resize(mip_count);
-			}
-			// Frame interpolation's inpainting pyramid binds 13 mips whatever the chain's length; the downsampler writes
-			// only as many as the image has, so the ones past its end alias its last.
-			const uint32_t mip = MIN(p_job.uavTextures[i].mip, slices.size() - 1);
-			if (slices[mip].is_null()) {
-				slices[mip] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), image_rid, 0, mip);
-			}
-			ERR_FAIL_COND_V(slices[mip].is_null(), FFX_ERROR_BACKEND_API_ERROR);
-			storage_uniform.append_id(slices[mip]);
-		} else {
-			storage_uniform.append_id(image_rid);
+	// The constants: each block in this dispatch's own buffer, uploaded only when it changed.
+	for (uint32_t i = 0; i < p_job.constant_count; i++) {
+		const FfxConstantBuffer &cb = p_job.constants[i];
+		const uint32_t size = cb.num32BitEntries * sizeof(uint32_t);
+		ERR_FAIL_COND_V(size > FFX_BUFFER_SIZE, FFX_ERROR_OUT_OF_RANGE);
+		if (slot.constant_buffers[i].is_null()) {
+			slot.constant_buffers[i] = rd->uniform_buffer_create(FFX_BUFFER_SIZE);
+			ERR_FAIL_COND_V(slot.constant_buffers[i].is_null(), FFX_ERROR_BACKEND_API_ERROR);
+			slot.constant_shadow[i].clear();
 		}
-		uniforms.push_back(storage_uniform);
+		LocalVector<uint32_t> &shadow = slot.constant_shadow[i];
+		if (shadow.size() != cb.num32BitEntries || memcmp(shadow.ptr(), cb.data, size) != 0) {
+			rd->buffer_update(slot.constant_buffers[i], 0, size, cb.data);
+			shadow.resize(cb.num32BitEntries);
+			memcpy(shadow.ptr(), cb.data, size);
+		}
 	}
 
-	for (uint32_t i = 0; i < p_job.pipeline.srvBufferCount; i++) {
-		const int32_t index = p_job.srvBuffers[i].resource.internalIndex;
-		ERR_FAIL_COND_V(index < 0, FFX_ERROR_INVALID_ARGUMENT);
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_job.pipeline.srvBufferBindings[i].slotIndex, p_scratch.resources.rids[index]));
+	// The set: last frame's when the same shader reads the same resources.
+	uint64_t key[FSR3_MAX_JOB_BINDINGS];
+	for (uint32_t i = 0; i < p_job.binding_count; i++) {
+		const RID rid = binding_rid(p_scratch, p_job.bindings[i]);
+		ERR_FAIL_COND_V(rid.is_null(), FFX_ERROR_BACKEND_API_ERROR);
+		key[i] = rid.get_id();
 	}
-	for (uint32_t i = 0; i < p_job.pipeline.uavBufferCount; i++) {
-		const int32_t index = p_job.uavBuffers[i].resource.internalIndex;
-		ERR_FAIL_COND_V(index < 0, FFX_ERROR_INVALID_ARGUMENT);
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_job.pipeline.uavBufferBindings[i].slotIndex, p_scratch.resources.rids[index]));
+	const bool same = slot.uniform_set.is_valid() && slot.shader == shader_rid && slot.key_size == p_job.binding_count && memcmp(slot.key, key, p_job.binding_count * sizeof(uint64_t)) == 0 && rd->uniform_set_is_valid(slot.uniform_set);
+	if (!same) {
+		UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+		ERR_FAIL_NULL_V(uniform_set_cache, FFX_ERROR_BACKEND_API_ERROR);
+		thread_local LocalVector<RD::Uniform> uniforms;
+		uniforms.clear();
+		for (uint32_t i = 0; i < p_job.binding_count; i++) {
+			const FSR3Job::Binding &b = p_job.bindings[i];
+			const RID rid = RID::from_uint64(key[i]);
+			switch (b.kind) {
+				case FSR3Job::BINDING_TEXTURE: {
+					uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, b.slot, rid));
+				} break;
+				case FSR3Job::BINDING_IMAGE: {
+					uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, b.slot, rid));
+				} break;
+				case FSR3Job::BINDING_BUFFER: {
+					uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, b.slot, rid));
+				} break;
+			}
+		}
+		for (uint32_t i = 0; i < p_job.constant_count; i++) {
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, p_job.constant_slots[i], slot.constant_buffers[i]));
+		}
+		// The samplers sit at 100 and 101 in the vendored shaders (the SDK's 1000 and 1001).
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 100, p_scratch.device->point_clamp_sampler));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 101, p_scratch.device->linear_clamp_sampler));
+
+		slot.uniform_set = uniform_set_cache->get_cache_vec(shader_rid, 0, uniforms);
+		ERR_FAIL_COND_V(slot.uniform_set.is_null(), FFX_ERROR_BACKEND_API_ERROR);
+		slot.shader = shader_rid;
+		slot.key_size = p_job.binding_count;
+		memcpy(slot.key, key, p_job.binding_count * sizeof(uint64_t));
 	}
 
-	for (uint32_t i = 0; i < p_job.pipeline.constCount; i++) {
-		RID buffer_rid = p_scratch.ubo_ring[p_scratch.ubo_ring_index];
-		p_scratch.ubo_ring_index = (p_scratch.ubo_ring_index + 1) % FSR3_UBO_RING_SIZE;
-		RD::get_singleton()->buffer_update(buffer_rid, 0, p_job.cbs[i].num32BitEntries * sizeof(uint32_t), p_job.cbs[i].data);
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, p_job.pipeline.constantBufferBindings[i].slotIndex, buffer_rid));
-	}
-
-	// The samplers sit at 100 and 101 in the vendored shaders (the SDK's 1000 and 1001).
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 100, p_scratch.device->point_clamp_sampler));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 101, p_scratch.device->linear_clamp_sampler));
-
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline_rid);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader_rid, 0, uniforms), 0);
-	RD::get_singleton()->compute_list_dispatch(compute_list, p_job.dimensions[0], p_job.dimensions[1], p_job.dimensions[2]);
-	RD::get_singleton()->compute_list_end();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, pipeline_rid);
+	rd->compute_list_bind_uniform_set(compute_list, slot.uniform_set, 0);
+	rd->compute_list_dispatch(compute_list, p_job.dimensions[0], p_job.dimensions[1], p_job.dimensions[2]);
+	rd->compute_list_end();
 
 	return FFX_OK;
 }
@@ -718,21 +876,22 @@ static FfxErrorCode execute_compute_rd(FSR3Scratch &p_scratch, const FfxComputeJ
 static FfxErrorCode execute_gpu_jobs_rd(FfxInterface *p_interface, FfxCommandList p_command_list, FfxUInt32 p_effect_context_id) {
 	FSR3Scratch &scratch = scratch_of(p_interface);
 	FfxErrorCode error_code = FFX_OK;
-	for (const FSR3Job &wrapped : scratch.gpu_jobs) {
-		const FfxGpuJobDescription &job = wrapped.job;
-		switch (job.jobType) {
+	for (uint32_t i = 0; i < scratch.gpu_job_count; i++) {
+		const FSR3Job &job = scratch.gpu_jobs[i];
+		if (!job.valid) {
+			// schedule_gpu_job_rd() said why.
+			error_code = FFX_ERROR_INVALID_ARGUMENT;
+			break;
+		}
+		switch (job.type) {
 			case FFX_GPU_JOB_CLEAR_FLOAT: {
-				error_code = execute_clear_rd(scratch, job.clearJobDescriptor);
+				error_code = execute_clear_rd(scratch, job);
 			} break;
 			case FFX_GPU_JOB_COPY: {
-				error_code = execute_copy_rd(scratch, job.copyJobDescriptor);
+				error_code = execute_copy_rd(scratch, job);
 			} break;
 			case FFX_GPU_JOB_COMPUTE: {
-				error_code = execute_compute_rd(scratch, job.computeJobDescriptor);
-			} break;
-			case FFX_GPU_JOB_DISCARD:
-			case FFX_GPU_JOB_BARRIER: {
-				// RD tracks the hazards of the compute lists itself, and has no use for the SDK's aliasing hints.
+				error_code = execute_compute_rd(scratch, job);
 			} break;
 			default: {
 				error_code = FFX_ERROR_INVALID_ARGUMENT;
@@ -742,7 +901,7 @@ static FfxErrorCode execute_gpu_jobs_rd(FfxInterface *p_interface, FfxCommandLis
 			break;
 		}
 	}
-	scratch.gpu_jobs.clear();
+	scratch.gpu_job_count = 0;
 	return error_code;
 }
 

@@ -6504,7 +6504,8 @@ pacing and the statistics are the same code.
   presenter moved out of `dlss_vulkan.*`; it takes a generated frame with no NGX context of its own.
 - **Test hooks.** `GODOT_FSR3_FG_DUMP=<dir>` with `GODOT_FSR3_FG_DUMP_RANGE=a-b` writes `real_N.png`/`gen_N.png`;
   `GODOT_FSR3_FG_TEST=repeat` presents a copy of the previous real frame as the generated one (the control);
-  `GODOT_UPSCALER_TIMING=1` puts "Frame generation begin/end" timestamps around the passes.
+  `GODOT_UPSCALER_TIMING=1` puts "Frame generation begin/end" timestamps around the passes, and prints the interpolate
+  call's CPU time every 300 frames (`FSR3 FG CPU interpolate median ... ms`).
 
 **Frame generation results (2026-12-07; RTX 4080 SUPER, the city road scene of the FSR 3 upscaler work, deterministic
 camera path, a private headless gnome-shell Wayland session because Xvfb presents nothing to pace).**
@@ -6512,9 +6513,31 @@ camera path, a private headless gnome-shell Wayland session because Xvfb present
   285-344/142-172; latency (engine frame start to the real frame on screen) 7 to 14 ms at those rates. The scene is tiny
   (0.2-0.5 ms of GPU a frame), so frame generation's own cost decides the real rate: off it runs at 330-560 fps. The
   `GODOT_DLSS_FG_PASSTHROUGH=1` arm (all the work, the generated frame not presented) holds about 150 real fps and the
-  repeat control (presenting, no interpolation) 217-235, so the cost is the interpolation call. Its CPU side is 1.36 ms a
-  frame (the SDK's host code and about 25 dispatches through `UniformSetCacheRD` and `buffer_update`); in a game at
-  60 to 120 real fps that is a small share, here it is most of the frame.
+  repeat control (presenting, no interpolation) 217-235, so the cost is the interpolation call. Its CPU side was about
+  1 ms a frame, most of this frame; it is 0.08 ms now (next item).
+- *CPU of the call (board task 132).* Timed in the backend first, not guessed: of about 1.0 ms a frame (native 1080p),
+  0.70 ms was `schedule_gpu_job_rd()` copying each of the 81 jobs the SDK schedules a frame (34 dispatches, the rest
+  barriers, discards, a clear and a copy) by value, and an `FfxGpuJobDescription` is about 72 KB here: it holds a whole
+  `FfxPipelineState`, which has room for 259 bindings with a 64 character name each, and `wchar_t` is four bytes. About
+  0.2 ms more was the SDK zeroing and copying the same struct three or four times per job before handing it over. Running
+  the jobs was only 0.10 ms (uniform set lookups 0.02 after the first frames, `buffer_update` 0.025, compute lists 0.04),
+  so the suspected uniform set and constant buffer costs were never the problem. Now: the backend keeps a compact job of
+  only what it records (resource indices, mips, slots, constants); each context keeps per dispatch ordinal of the frame
+  its uniform set (reused as long as the shader and the resource RIDs match and the set is still valid, without building
+  or hashing the uniforms) and its own constant buffers, uploaded only when the block changed (the 144 buffer ring went,
+  since RenderingDevice orders an update after the previous frame's reads); and SDK patch 0008 builds the jobs in place
+  with only what a backend reads. Profiled after: scheduling 0.003 ms, running the jobs 0.055, the SDK's own code 0.02.
+  The upscaler shares the backend and the patched `scheduleDispatch()`, so it gets cheaper the same way.
+  Interleaved rounds, base and new alternating (the machine was shared with other builds, load about 20 on 24 threads,
+  so the CPU figures spread): interpolate CPU median, native 1080p 1.13-1.14 ms before, 0.08-0.15 after; FSR 3 Quality
+  1080p 0.89-1.42 before, 0.08-0.18 after. Presented/real fps on the round where both ran at boost clock: native 1080p
+  485/242 before, 776/388 after; FSR 3 Quality 550/275 before, 770/385 after. The GPU time of the passes did not change
+  (native 1080p 0.89-0.95 ms median before, 0.89-0.90 after). Output: the real frames, the FSR 3 upscaler's output
+  included, are bit-exact before and after (61 dumped frames, native and FSR 3 Quality). The generated frames are not
+  bit-exact even between two runs of the same build (the optical flow and the vector field scatter race on atomics:
+  same build twice 45.6 dB mean PSNR, 1.3% of pixels differ), and before against after sits inside that noise (46.7 to
+  46.8 dB, 1.0-1.1%; FSR 3 Quality 41.1 same build, 41.0-41.5 across); against the 120 Hz truth all four runs score
+  24.9 dB (frames 100-160, `--fixed-fps 60`). A cycle of modes and window sizes and ten on/off toggles run with no error.
 - *GPU time per generated frame* (the timestamps above, median of 500 frames, five interleaved rounds; round 5 all at
   2595 MHz): native 1080p 0.95 ms, FSR 3 Quality at 1080p 0.67 ms, native 720p 0.52 ms. Rounds where the clock sat at
   1650-1845 MHz read up to 1.45 ms at 1080p, which is why they were interleaved (trap 128). Trap 126's quarter-size window
@@ -6541,8 +6564,8 @@ camera path, a private headless gnome-shell Wayland session because Xvfb present
 - **Frame generation:** more than 2x (the SDK's interpolation makes one frame between two), HDR and 10 bit output, a
   window whose size is not the viewport's, the SDK's own pacing and async compute (we present through §2.70's presenter on
   the graphics queue), the SDK's debug view, motion blur halved for
-  generated frames, a latency reducer, and the CPU cost of the call (fewer uniform set lookups, constant buffers in one
-  ring update). Not tried on AMD or Intel hardware, which is the point of being vendor-neutral: only on the 4080 SUPER.
+  generated frames, and a latency reducer. What is left of the call's CPU (0.08 ms) is mostly one compute list per
+  dispatch (34 a frame); one list with barriers between the passes would save some of 0.04 ms. Not tried on AMD or Intel hardware, which is the point of being vendor-neutral: only on the 4080 SUPER.
 - The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
 - Stereo (XR), HDR output, a transparency and composition mask.
 
