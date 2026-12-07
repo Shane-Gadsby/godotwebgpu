@@ -614,6 +614,7 @@ public:
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const = 0;
 	virtual void viewport_set_fsr_sharpness(RID p_viewport, float p_fsr_sharpness) = 0;
 	virtual void viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality) = 0;
+	virtual void viewport_set_fsr3_quality(RID p_viewport, RSE::ViewportFSR3Quality p_quality) = 0;
 	virtual void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled) = 0;
 	virtual void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode) = 0;
 	virtual void viewport_reset_temporal_history(RID p_viewport) = 0;
@@ -1170,6 +1171,8 @@ public:
 	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) = 0;
 	// Whether DLSS Super Resolution can run: this build has NVIDIA's SDK, its runtime library was found, and the GPU and driver offer it (Vulkan, Forward+).
 	virtual bool is_dlss_supported() const = 0;
+	// Whether FSR 3 upscaling can run: Forward+ on a device with 32 bit image atomics (Vulkan, Direct3D 12 or Metal; not WebGPU).
+	virtual bool is_fsr3_supported() const = 0;
 	// Whether DLSS Frame Generation can run: DLSS is supported and the frame generation library was found.
 	virtual bool is_dlss_frame_generation_supported() const = 0;
 	// Whether DLSS Ray Reconstruction can run: DLSS is supported, the GPU has ray queries and the Ray Reconstruction library was found.
@@ -1317,6 +1320,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ParticlesCollisionHeightfieldResolution, RenderingSer
 VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportFSR3Quality, RenderingServer::ViewportFSR3Quality);
 VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
 VARIANT_ENUM_CAST_EXT(RSE::LowLatencyMode, RenderingServer::LowLatencyMode);
 VARIANT_ENUM_CAST_EXT(RSE::LowLatencyBackend, RenderingServer::LowLatencyBackend);

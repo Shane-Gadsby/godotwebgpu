@@ -292,6 +292,16 @@ bool Utilities::has_os_feature(const String &p_feature) const {
 		return RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
 	}
 
+	if (p_feature == "fsr3") {
+		// FSR 3's passes need 32 bit image atomics (the luminance pyramid's counter, the reconstructed previous depth) and
+		// formatless storage image reads, which WebGPU lacks. Forward+ only.
+#ifdef WEB_ENABLED
+		return false;
+#else
+		return RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#endif
+	}
+
 	if (p_feature == "rgtc" && RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_BC5_UNORM_BLOCK, RD::TEXTURE_USAGE_SAMPLING_BIT)) {
 		return true;
 	}

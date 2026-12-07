@@ -409,6 +409,9 @@
 			Ray tracing traces only a few rays per pixel, so what it computes is noisy. With this on, that noise is no longer filtered: shadows, ambient occlusion, reflections and global illumination go into the lit image as they were traced, and one neural network removes the noise and upscales the result, guided by the scene's depth, motion vectors, normals, roughness and the surfaces' diffuse and specular albedo. Fast moving reflections and thin shadows hold detail better than with the engine's filter, and the noise and the speckles it leaves are much less visible. The cost is a larger pass than Super Resolution's, and every pixel is traced every frame (the quality levels that spread rays over several frames do not do so), so the ray tracing passes cost more.
 			Ray Reconstruction needs NVIDIA's [code]libnvidia-ngx-dlssd.so[/code] next to the executable (or in the folder named by [code]GODOT_DLSS_PATH[/code]), and a depth pass that also writes the albedos: it is not used with VoxelGI, stereo (XR) rendering or in the editor's 3D view. To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dlss_ray_reconstruction] project setting.
 		</member>
+		<member name="fsr3_quality" type="int" setter="set_fsr3_quality" getter="get_fsr3_quality" enum="Viewport.FSR3Quality" default="1">
+			The FSR 3 quality level, used when [member scaling_3d_mode] is [constant SCALING_3D_MODE_FSR3]. It fixes the render resolution, so [member scaling_3d_scale] does not apply to FSR 3 (dynamic 3D resolution still does). [member fsr_sharpness] sets the strength of its sharpening pass. To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/fsr3_quality] project setting.
+		</member>
 		<member name="fsr_sharpness" type="float" setter="set_fsr_sharpness" getter="get_fsr_sharpness" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
 			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/fsr_sharpness] project setting.
@@ -705,7 +708,11 @@
 			Use NVIDIA DLSS Super Resolution for the viewport's 3D buffer. The render resolution comes from [member Viewport.dlss_quality], not from [member Viewport.scaling_3d_scale] (unless dynamic 3D resolution is on, which then picks it). DLSS is a temporal upscaler like FSR 2: it needs the camera's jitter and motion vectors, so it replaces TAA and is incompatible with 3D MSAA.
 			[b]Note:[/b] Needs the Forward+ renderer on the Vulkan driver, an NVIDIA RTX GPU, a driver that offers it, and an engine built with [code]dlss=yes[/code] (the NVIDIA SDK is not part of the engine's source or its releases). Check [method RenderingServer.is_dlss_supported] before offering it. Where it is not supported, the viewport renders with [constant SCALING_3D_MODE_FSR2] instead.
 		</constant>
-		<constant name="SCALING_3D_MODE_MAX" value="7" enum="Scaling3DMode">
+		<constant name="SCALING_3D_MODE_FSR3" value="7" enum="Scaling3DMode">
+			Use AMD FidelityFX Super Resolution 3 (the FSR 3.1 upscaler) for the viewport's 3D buffer. The render resolution comes from [member Viewport.fsr3_quality], not from [member Viewport.scaling_3d_scale] (unless dynamic 3D resolution is on, which then picks it). FSR 3 is a temporal upscaler like FSR 2: it needs the camera's jitter and motion vectors, so it replaces TAA and is incompatible with 3D MSAA. Its motion vectors are built for every pixel, not only for moving objects.
+			[b]Note:[/b] Needs the Forward+ renderer on a device with 32 bit image atomics (the Vulkan, Direct3D 12 and Metal drivers, not WebGPU) and a single view (not XR). Check [method RenderingServer.is_fsr3_supported] before offering it. Where it is not supported, the viewport renders with [constant SCALING_3D_MODE_FSR2] instead.
+		</constant>
+		<constant name="SCALING_3D_MODE_MAX" value="8" enum="Scaling3DMode">
 			Represents the size of the [enum Scaling3DMode] enum.
 		</constant>
 		<constant name="GPU_DRIVEN_QUALITY_FRUSTUM" value="0" enum="GPUDrivenQuality">
@@ -737,6 +744,24 @@
 		</constant>
 		<constant name="DLSS_QUALITY_MAX" value="5" enum="DLSSQuality">
 			Represents the size of the [enum DLSSQuality] enum.
+		</constant>
+		<constant name="FSR3_QUALITY_NATIVE_AA" value="0" enum="FSR3Quality">
+			Native AA: FSR 3 at the native resolution, as an anti-aliasing pass (render scale 1.0).
+		</constant>
+		<constant name="FSR3_QUALITY_QUALITY" value="1" enum="FSR3Quality">
+			Quality: renders at about 67% of the display size in each direction (1.5 times upscaling).
+		</constant>
+		<constant name="FSR3_QUALITY_BALANCED" value="2" enum="FSR3Quality">
+			Balanced: renders at about 59% of the display size in each direction (1.7 times upscaling).
+		</constant>
+		<constant name="FSR3_QUALITY_PERFORMANCE" value="3" enum="FSR3Quality">
+			Performance: renders at 50% of the display size in each direction (2 times upscaling).
+		</constant>
+		<constant name="FSR3_QUALITY_ULTRA_PERFORMANCE" value="4" enum="FSR3Quality">
+			Ultra Performance: renders at one third of the display size in each direction (3 times upscaling).
+		</constant>
+		<constant name="FSR3_QUALITY_MAX" value="5" enum="FSR3Quality">
+			Represents the size of the [enum FSR3Quality] enum.
 		</constant>
 		<constant name="DLSS_FRAME_GENERATION_DISABLED" value="0" enum="DLSSFrameGeneration">
 			Frame generation is off: every presented frame is one the engine rendered.

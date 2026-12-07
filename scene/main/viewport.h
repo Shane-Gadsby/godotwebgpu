@@ -108,6 +108,7 @@ public:
 		SCALING_3D_MODE_METALFX_TEMPORAL,
 		SCALING_3D_MODE_NEAREST,
 		SCALING_3D_MODE_DLSS,
+		SCALING_3D_MODE_FSR3,
 		SCALING_3D_MODE_MAX
 	};
 
@@ -122,6 +123,15 @@ public:
 		GPU_DRIVEN_QUALITY_OCCLUSION,
 		GPU_DRIVEN_QUALITY_MAX_CULLING,
 		GPU_DRIVEN_QUALITY_MAX,
+	};
+
+	enum FSR3Quality {
+		FSR3_QUALITY_NATIVE_AA,
+		FSR3_QUALITY_QUALITY,
+		FSR3_QUALITY_BALANCED,
+		FSR3_QUALITY_PERFORMANCE,
+		FSR3_QUALITY_ULTRA_PERFORMANCE,
+		FSR3_QUALITY_MAX
 	};
 
 	enum DLSSQuality {
@@ -400,6 +410,7 @@ private:
 	uint32_t scaling_3d_dynamic_mode_polls = 0;
 	float fsr_sharpness = 0.2f;
 	DLSSQuality dlss_quality = DLSS_QUALITY_QUALITY;
+	FSR3Quality fsr3_quality = FSR3_QUALITY_QUALITY;
 	DLSSFrameGeneration dlss_frame_generation = DLSS_FRAME_GENERATION_DISABLED;
 	bool dlss_ray_reconstruction = false;
 	float texture_mipmap_bias = 0.0f;
@@ -723,6 +734,8 @@ public:
 
 	void set_dlss_quality(DLSSQuality p_quality);
 	DLSSQuality get_dlss_quality() const;
+	void set_fsr3_quality(FSR3Quality p_quality);
+	FSR3Quality get_fsr3_quality() const;
 	void set_dlss_ray_reconstruction(bool p_enabled);
 	bool is_dlss_ray_reconstruction_enabled() const;
 	void set_dlss_frame_generation(DLSSFrameGeneration p_mode);
@@ -1091,6 +1104,7 @@ public:
 };
 VARIANT_ENUM_CAST(Viewport::Scaling3DMode);
 VARIANT_ENUM_CAST(Viewport::DLSSQuality);
+VARIANT_ENUM_CAST(Viewport::FSR3Quality);
 VARIANT_ENUM_CAST(Viewport::GPUDrivenQuality);
 VARIANT_ENUM_CAST(Viewport::DLSSFrameGeneration);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicState);
