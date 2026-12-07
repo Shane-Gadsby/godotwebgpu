@@ -817,6 +817,7 @@ public:
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const override { return RSG::viewport->viewport_get_scaling_3d_dynamic_source(p_viewport); }
 	FUNC2(viewport_set_fsr_sharpness, RID, float)
 	FUNC2(viewport_set_dlss_quality, RID, RSE::ViewportDLSSQuality)
+	FUNC2(viewport_set_fsr3_quality, RID, RSE::ViewportFSR3Quality)
 	FUNC2(viewport_set_dlss_ray_reconstruction, RID, bool)
 	FUNC2(viewport_set_dlss_frame_generation, RID, RSE::ViewportDLSSFrameGeneration)
 	FUNC1(viewport_reset_temporal_history, RID)
@@ -957,6 +958,7 @@ public:
 
 	FUNC8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
 	FUNC7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)
+	FUNC7(environment_set_volumetric_clouds_light, RID, const Color &, RSE::EnvironmentVolumetricCloudsAmbientSource, const Color &, float, float, float)
 	FUNC1(environment_set_volumetric_clouds_quality, RSE::EnvironmentVolumetricCloudsQuality)
 	FUNC1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 
@@ -1383,6 +1385,7 @@ public:
 		}
 	}
 	virtual bool is_dlss_supported() const override;
+	virtual bool is_fsr3_supported() const override;
 	virtual bool is_dlss_frame_generation_supported() const override;
 	virtual bool is_dlss_ray_reconstruction_supported() const override;
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;

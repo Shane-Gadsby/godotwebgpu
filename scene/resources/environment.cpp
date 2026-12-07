@@ -1242,9 +1242,64 @@ float Environment::get_volumetric_clouds_max_distance() const {
 	return volumetric_clouds_max_distance;
 }
 
+void Environment::set_volumetric_clouds_albedo(const Color &p_albedo) {
+	volumetric_clouds_albedo = p_albedo;
+	_update_volumetric_clouds();
+}
+
+Color Environment::get_volumetric_clouds_albedo() const {
+	return volumetric_clouds_albedo;
+}
+
+void Environment::set_volumetric_clouds_ambient_source(CloudsAmbientSource p_source) {
+	volumetric_clouds_ambient_source = p_source;
+	_update_volumetric_clouds();
+}
+
+Environment::CloudsAmbientSource Environment::get_volumetric_clouds_ambient_source() const {
+	return volumetric_clouds_ambient_source;
+}
+
+void Environment::set_volumetric_clouds_ambient_color(const Color &p_color) {
+	volumetric_clouds_ambient_color = p_color;
+	_update_volumetric_clouds();
+}
+
+Color Environment::get_volumetric_clouds_ambient_color() const {
+	return volumetric_clouds_ambient_color;
+}
+
+void Environment::set_volumetric_clouds_ambient_energy(float p_energy) {
+	volumetric_clouds_ambient_energy = p_energy;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_ambient_energy() const {
+	return volumetric_clouds_ambient_energy;
+}
+
+void Environment::set_volumetric_clouds_aerial_perspective(float p_aerial_perspective) {
+	volumetric_clouds_aerial_perspective = p_aerial_perspective;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_aerial_perspective() const {
+	return volumetric_clouds_aerial_perspective;
+}
+
+void Environment::set_volumetric_clouds_sun_energy(float p_sun_energy) {
+	volumetric_clouds_sun_energy = p_sun_energy;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_sun_energy() const {
+	return volumetric_clouds_sun_energy;
+}
+
 void Environment::_update_volumetric_clouds() {
 	RS::get_singleton()->environment_set_volumetric_clouds(environment, volumetric_clouds_enabled, volumetric_clouds_coverage, volumetric_clouds_density, volumetric_clouds_altitude, volumetric_clouds_thickness, volumetric_clouds_scale, volumetric_clouds_type);
 	RS::get_singleton()->environment_set_volumetric_clouds_look(environment, volumetric_clouds_brightness, volumetric_clouds_wind_direction, volumetric_clouds_wind_speed, volumetric_clouds_shadow_strength, volumetric_clouds_shadow_distance, volumetric_clouds_max_distance);
+	RS::get_singleton()->environment_set_volumetric_clouds_light(environment, volumetric_clouds_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource(volumetric_clouds_ambient_source), volumetric_clouds_ambient_color, volumetric_clouds_ambient_energy, volumetric_clouds_aerial_perspective, volumetric_clouds_sun_energy);
 }
 
 void Environment::_update_glow() {
@@ -2436,6 +2491,18 @@ void Environment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_shadow_strength"), &Environment::get_volumetric_clouds_shadow_strength);
 	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_shadow_distance", "shadow_distance"), &Environment::set_volumetric_clouds_shadow_distance);
 	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_shadow_distance"), &Environment::get_volumetric_clouds_shadow_distance);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_albedo", "albedo"), &Environment::set_volumetric_clouds_albedo);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_albedo"), &Environment::get_volumetric_clouds_albedo);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_ambient_source", "source"), &Environment::set_volumetric_clouds_ambient_source);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_ambient_source"), &Environment::get_volumetric_clouds_ambient_source);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_ambient_color", "color"), &Environment::set_volumetric_clouds_ambient_color);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_ambient_color"), &Environment::get_volumetric_clouds_ambient_color);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_ambient_energy", "energy"), &Environment::set_volumetric_clouds_ambient_energy);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_ambient_energy"), &Environment::get_volumetric_clouds_ambient_energy);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_aerial_perspective", "aerial_perspective"), &Environment::set_volumetric_clouds_aerial_perspective);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_aerial_perspective"), &Environment::get_volumetric_clouds_aerial_perspective);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_sun_energy", "sun_energy"), &Environment::set_volumetric_clouds_sun_energy);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_sun_energy"), &Environment::get_volumetric_clouds_sun_energy);
 	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_max_distance", "max_distance"), &Environment::set_volumetric_clouds_max_distance);
 	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_max_distance"), &Environment::get_volumetric_clouds_max_distance);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_intensity", "intensity"), &Environment::set_atmosphere_intensity);
@@ -2528,6 +2595,12 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_shadow_strength", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_volumetric_clouds_shadow_strength", "get_volumetric_clouds_shadow_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_shadow_distance", PROPERTY_HINT_RANGE, "1000,100000,1,or_greater,suffix:m"), "set_volumetric_clouds_shadow_distance", "get_volumetric_clouds_shadow_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_max_distance", PROPERTY_HINT_RANGE, "5000,500000,1,or_greater,suffix:m"), "set_volumetric_clouds_max_distance", "get_volumetric_clouds_max_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "volumetric_clouds_albedo"), "set_volumetric_clouds_albedo", "get_volumetric_clouds_albedo");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_sun_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_volumetric_clouds_sun_energy", "get_volumetric_clouds_sun_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "volumetric_clouds_ambient_source", PROPERTY_HINT_ENUM, "Atmosphere,Color"), "set_volumetric_clouds_ambient_source", "get_volumetric_clouds_ambient_source");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "volumetric_clouds_ambient_color"), "set_volumetric_clouds_ambient_color", "get_volumetric_clouds_ambient_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_ambient_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_volumetric_clouds_ambient_energy", "get_volumetric_clouds_ambient_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_aerial_perspective", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_volumetric_clouds_aerial_perspective", "get_volumetric_clouds_aerial_perspective");
 
 	ADD_GROUP("Fog", "fog_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_fog_enabled", "is_fog_enabled");
@@ -2736,6 +2809,9 @@ void Environment::_bind_methods() {
 
 	BIND_ENUM_CONSTANT(FOG_MODE_EXPONENTIAL);
 	BIND_ENUM_CONSTANT(FOG_MODE_DEPTH);
+
+	BIND_ENUM_CONSTANT(CLOUDS_AMBIENT_SOURCE_ATMOSPHERE);
+	BIND_ENUM_CONSTANT(CLOUDS_AMBIENT_SOURCE_COLOR);
 
 	BIND_ENUM_CONSTANT(SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(SDFGI_Y_SCALE_75_PERCENT);

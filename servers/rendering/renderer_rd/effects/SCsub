@@ -66,6 +66,17 @@ env_effects.Append(CPPDEFINES=["FFX_GCC"])
 env_thirdparty = env_effects.Clone()
 env_thirdparty.disable_warnings()
 env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
+
+# FSR 3's upscaler (FidelityFX SDK 1.1.4). Its ffx_assert.cpp is the same file as FSR 2's (same symbols, same
+# signatures), so only FSR 2's is compiled.
+fsr3_dir = "#thirdparty/amd-fsr3/"
+fsr3_sources = ["ffx_fsr3upscaler.cpp", "ffx_message.cpp", "ffx_object_management.cpp"]
+fsr3_sources = [fsr3_dir + file for file in fsr3_sources]
+
+env_thirdparty_fsr3 = env_effects.Clone()
+env_thirdparty_fsr3.Prepend(CPPPATH=[fsr3_dir, fsr3_dir + "include"])
+env_thirdparty_fsr3.disable_warnings()
+env_thirdparty_fsr3.add_source_files(thirdparty_obj, fsr3_sources)
 env.servers_sources += thirdparty_obj
 
 # Godot source files
@@ -74,6 +85,14 @@ module_obj = []
 
 env_effects.add_source_files(module_obj, "*.cpp")
 env.servers_sources += module_obj
+
+# Only fsr3.cpp sees the FidelityFX SDK's headers, which clash with FSR 2's (same names, other types).
+env_fsr3 = env_effects.Clone()
+env_fsr3.Prepend(CPPPATH=[fsr3_dir, fsr3_dir + "include"])
+fsr3_obj = []
+env_fsr3.add_source_files(fsr3_obj, "fsr3/*.cpp")
+env.servers_sources += fsr3_obj
+module_obj += fsr3_obj
 
 # Needed to force rebuilding the module files when the thirdparty library is updated.
 env.Depends(module_obj, thirdparty_obj)

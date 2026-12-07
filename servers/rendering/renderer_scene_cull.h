@@ -1339,6 +1339,7 @@ public:
 
 	PASS8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
 	PASS7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)
+	PASS7(environment_set_volumetric_clouds_light, RID, const Color &, RSE::EnvironmentVolumetricCloudsAmbientSource, const Color &, float, float, float)
 	PASS1(environment_set_volumetric_clouds_quality, RSE::EnvironmentVolumetricCloudsQuality)
 	virtual bool volumetric_clouds_is_supported() const override { return scene_render != nullptr && scene_render->volumetric_clouds_is_supported(); }
 	PASS1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)

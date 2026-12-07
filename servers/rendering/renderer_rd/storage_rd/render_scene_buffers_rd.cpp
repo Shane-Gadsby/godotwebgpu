@@ -182,6 +182,7 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 
 	fsr_sharpness = p_config->get_fsr_sharpness();
 	dlss_quality = p_config->get_dlss_quality();
+	fsr3_quality = p_config->get_fsr3_quality();
 	dlss_ray_reconstruction = p_config->get_dlss_ray_reconstruction();
 	texture_mipmap_bias = p_config->get_texture_mipmap_bias();
 	anisotropic_filtering_level = p_config->get_anisotropic_filtering_level();

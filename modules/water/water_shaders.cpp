@@ -91,8 +91,11 @@ varying vec3 l_cov;
 varying float l_foam;
 varying float l_crest;
 
+// Where cascade c's tile starts, in tiles. The FFT's texel i holds the sea at i / N of a tile but a texture lookup of
+// i / N lands between texels i - 1 and i, so the half texel is added: without it the drawn sea sits half a texel
+// (0.8 m on the 400 m tile) away from where OceanSpectrum, and so the floating bodies, say it is.
 vec2 cascade_offset(int c) {
-	return vec2(0.37, 0.61) * float(c);
+	return vec2(0.37, 0.61) * float(c) + vec2(0.5 * inv_resolution);
 }
 
 // 1 where the sea's own waves keep their size, less in the shallows where the shore waves take over (water_shore.glsl).

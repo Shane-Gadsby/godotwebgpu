@@ -2124,6 +2124,19 @@
 			<description>
 			</description>
 		</method>
+		<method name="environment_set_volumetric_clouds_light">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="albedo" type="Color" />
+			<param index="2" name="ambient_source" type="int" enum="RenderingServer.EnvironmentVolumetricCloudsAmbientSource" />
+			<param index="3" name="ambient_color" type="Color" />
+			<param index="4" name="ambient_energy" type="float" />
+			<param index="5" name="aerial_perspective" type="float" />
+			<param index="6" name="sun_energy" type="float" />
+			<description>
+				Sets how the clouds of [param env] are lit: their [param albedo], where the ambient light comes from ([param ambient_source], with [param ambient_color] times [param ambient_energy] when it is the colour), how much of the atmosphere's haze they take ([param aerial_perspective], [code]0.0[/code] to [code]1.0[/code]) and a multiplier on the sun's light on them ([param sun_energy]). This is the equivalent of [member Environment.volumetric_clouds_albedo], [member Environment.volumetric_clouds_ambient_source], [member Environment.volumetric_clouds_ambient_color], [member Environment.volumetric_clouds_ambient_energy], [member Environment.volumetric_clouds_aerial_perspective] and [member Environment.volumetric_clouds_sun_energy].
+			</description>
+		</method>
 		<method name="environment_set_volumetric_clouds_look">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -2771,6 +2784,12 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2.
+			</description>
+		</method>
+		<method name="is_fsr3_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if FSR 3 upscaling can run: the Forward+ renderer is on a device with 32 bit image atomics (the Vulkan, Direct3D 12 and Metal drivers; WebGPU has none). It needs no library beside the engine: FSR 3 is part of it. A viewport that asks for [constant VIEWPORT_SCALING_3D_MODE_FSR3] where this is [code]false[/code] renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] instead.
 			</description>
 		</method>
 		<method name="is_gpu_driven_supported" qualifiers="const">
@@ -5301,6 +5320,14 @@
 				Sets the viewport's environment mode which allows enabling or disabling rendering of 3D environment over 2D canvas. When disabled, 2D will not be affected by the environment. When enabled, 2D will be affected by the environment if the environment background mode is [constant ENV_BG_CANVAS]. The default behavior is to inherit the setting from the viewport's parent. If the topmost parent is also set to [constant VIEWPORT_ENVIRONMENT_INHERIT], then the behavior will be the same as if it was set to [constant VIEWPORT_ENVIRONMENT_ENABLED].
 			</description>
 		</method>
+		<method name="viewport_set_fsr3_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="quality" type="int" enum="RenderingServer.ViewportFSR3Quality" />
+			<description>
+				Sets the quality level used when the viewport's scaling mode is [constant VIEWPORT_SCALING_3D_MODE_FSR3].
+			</description>
+		</method>
 		<method name="viewport_set_fsr_sharpness">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
@@ -6608,7 +6635,11 @@
 			Use NVIDIA DLSS Super Resolution for the viewport's 3D buffer. The render resolution comes from [member Viewport.dlss_quality], not from [member Viewport.scaling_3d_scale] (unless dynamic 3D resolution is on, which then picks it). DLSS is a temporal upscaler like FSR 2: it needs the camera's jitter and motion vectors, so it replaces TAA and is incompatible with 3D MSAA.
 			[b]Note:[/b] Needs the Forward+ renderer on the Vulkan driver, an NVIDIA RTX GPU, a driver that offers it, and an engine built with [code]dlss=yes[/code] (the NVIDIA SDK is not part of the engine's source or its releases). Check [method RenderingServer.is_dlss_supported] before offering it. Where it is not supported, the viewport renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] instead.
 		</constant>
-		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
+		<constant name="VIEWPORT_SCALING_3D_MODE_FSR3" value="7" enum="ViewportScaling3DMode">
+			Use AMD FidelityFX Super Resolution 3 (the FSR 3.1 upscaler) for the viewport's 3D buffer. The render resolution comes from the quality set with [method viewport_set_fsr3_quality], not from [method viewport_set_scaling_3d_scale] (unless dynamic 3D resolution is on, which then picks it). It needs the camera's jitter and motion vectors, so it replaces TAA and is incompatible with 3D MSAA.
+			[b]Note:[/b] Check [method is_fsr3_supported] before offering it. Where it is not supported, the viewport renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] instead.
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="8" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
 		</constant>
 		<constant name="LOW_LATENCY_DISABLED" value="0" enum="LowLatencyMode">
@@ -6700,6 +6731,24 @@
 		</constant>
 		<constant name="VIEWPORT_DLSS_QUALITY_MAX" value="5" enum="ViewportDLSSQuality">
 			Represents the size of the [enum ViewportDLSSQuality] enum.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_NATIVE_AA" value="0" enum="ViewportFSR3Quality">
+			Native AA: FSR 3 at the native resolution, as an anti-aliasing pass (render scale 1.0).
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_QUALITY" value="1" enum="ViewportFSR3Quality">
+			Quality: renders at about 67% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_BALANCED" value="2" enum="ViewportFSR3Quality">
+			Balanced: renders at about 59% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_PERFORMANCE" value="3" enum="ViewportFSR3Quality">
+			Performance: renders at 50% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE" value="4" enum="ViewportFSR3Quality">
+			Ultra Performance: renders at one third of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_MAX" value="5" enum="ViewportFSR3Quality">
+			Represents the size of the [enum ViewportFSR3Quality] enum.
 		</constant>
 		<constant name="VIEWPORT_DLSS_FRAME_GENERATION_DISABLED" value="0" enum="ViewportDLSSFrameGeneration">
 			Frame generation is off.
@@ -7288,6 +7337,12 @@
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_ULTRA" value="3" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 384 x 216 with 48 steps, aerial perspective volume of 96 x 96 x 64 with 3 steps per slice.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE" value="0" enum="EnvironmentVolumetricCloudsAmbientSource">
+			The clouds' ambient light comes from the atmosphere's sky.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR" value="1" enum="EnvironmentVolumetricCloudsAmbientSource">
+			The clouds' ambient light is a flat colour.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF" value="0" enum="EnvironmentVolumetricCloudsQuality">
 		</constant>

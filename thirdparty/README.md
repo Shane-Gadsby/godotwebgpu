@@ -58,6 +58,40 @@ Patches:
   an alpha-swizzled view, since WebGPU texture views cannot swizzle)
 
 
+## amd-fsr3
+
+- Upstream: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+- Version: 1.1.4 (tag v1.1.4, 2025)
+- License: MIT
+
+Files extracted from upstream source (the FSR 3 upscaler only):
+
+- `sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp` and `ffx_fsr3upscaler_private.h`
+- `sdk/src/shared/ffx_assert.cpp` (not compiled: it is the same file as `amd-fsr2`'s), `ffx_message.cpp`,
+  `ffx_object_management.cpp` and `ffx_object_management.h`
+- `sdk/include/FidelityFX/host/{ffx_assert,ffx_error,ffx_fsr3upscaler,ffx_interface,ffx_message,ffx_types,ffx_util}.h`
+  into `include/FidelityFX/host`
+- `sdk/include/FidelityFX/gpu/*.h` and its `fsr1`, `fsr3upscaler` and `spd` folders, flattened into `shaders`, with
+  the Vulkan GLSL passes from `sdk/src/backends/vk/shaders/fsr3upscaler`
+- `LICENSE.txt`
+
+Patches:
+
+- `0001-flat-shaders-godot-bindings.patch` (the shaders in one folder, since Godot's GLSL builder resolves an include
+  relative to the including file; the passes lose their `#version` line, which Godot's own wrappers carry; the samplers
+  move from binding 1000 and 1001 to 100 and 101)
+- `0002-linux-build-fixes.patch` (`_countof` and `wcscpy_s`, which are MSVC's; a context twice the size, since `wchar_t` is four bytes here; `FFX_UNUSED` in the message helper)
+- `0003-godot-reactive-mask-from-alpha.patch` (`FFX_FSR3UPSCALER_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA`: the reactivity is read
+  from the alpha of the colour buffer Godot binds, as in `amd-fsr2`'s 0007)
+- `0004-luma-history-format.patch` (`rw_luma_history` is declared `rgba8` and the resource is `R16G16B16A16_FLOAT`; the
+  declaration follows the resource)
+- `0005-rcas-single-include.patch` (RCAS's pass included `ffx_fsr1.h` in both branches of an `#if`; Godot's GLSL builder
+  inlines an include wherever it sits and a file only once, so the branch taken lacked the filter)
+
+The backend that runs it on `RenderingDevice` is `servers/rendering/renderer_rd/effects/fsr3/fsr3.cpp`, written after the one in
+godotengine/godot#111631 (HydrogenC, MIT), which integrates the same SDK version.
+
+
 ## angle
 
 - Upstream: https://chromium.googlesource.com/angle/angle/

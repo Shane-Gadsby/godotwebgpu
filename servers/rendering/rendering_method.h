@@ -281,6 +281,7 @@ public:
 	// Volumetric clouds (RendererEnvironmentStorage::VolumetricClouds)
 	virtual void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type) = 0;
 	virtual void environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance) = 0;
+	virtual void environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy) = 0;
 	virtual void environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) = 0;
 	virtual bool volumetric_clouds_is_supported() const { return false; }
 	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;

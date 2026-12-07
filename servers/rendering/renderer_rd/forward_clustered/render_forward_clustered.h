@@ -34,6 +34,7 @@
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
+#include "servers/rendering/renderer_rd/effects/fsr3/fsr3.h"
 #ifdef DLSS_ENABLED
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
@@ -111,6 +112,8 @@ public:
 	private:
 		RenderSceneBuffersRD *render_buffers = nullptr;
 		RendererRD::FSR2Context *fsr2_context = nullptr;
+		RendererRD::FSR3Context *fsr3_context = nullptr;
+		bool fsr3_failed = false; // The upscaler could not be set up: the viewport renders with FSR 2 from the next frame.
 #ifdef DLSS_ENABLED
 		DLSSVulkan::Context *dlss_context = nullptr;
 #endif
@@ -173,6 +176,12 @@ public:
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
+
+		// Makes (or keeps) the FSR 3 context for the buffers' sizes. True when it is new: its first frame resets the history.
+		bool ensure_fsr3(RendererRD::FSR3Effect *p_effect);
+		RendererRD::FSR3Context *get_fsr3_context() const { return fsr3_context; }
+		bool has_fsr3_failed() const { return fsr3_failed; }
+		void set_fsr3_failed() { fsr3_failed = true; }
 
 #ifdef DLSS_ENABLED
 		// Makes (or keeps) the DLSS context for the buffers' sizes and quality. True when it is new: its first frame resets the history.
@@ -934,6 +943,8 @@ private:
 
 	RendererRD::TAA *taa = nullptr;
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
+	// Made the first time a viewport asks for FSR 3, so its shaders compile only for a game that uses it.
+	RendererRD::FSR3Effect *fsr3_effect = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 
 #ifdef METAL_MFXTEMPORAL_ENABLED

@@ -1,0 +1,43 @@
+diff --git a/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp b/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp
+--- a/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp
++++ b/thirdparty/amd-fsr3/ffx_fsr3upscaler.cpp
+@@ -24,6 +24,15 @@
+ #include <cmath>        // for fabs, abs, sinf, sqrt, etc.
+ #include <string.h>     // for memset
+ #include <cfloat>       // for FLT_EPSILON
++
++#ifndef _countof
++#define _countof(array) (sizeof(array) / sizeof(array[0]))
++#endif
++
++#ifndef _MSC_VER
++#include <wchar.h>
++#define wcscpy_s wcscpy
++#endif
+ #include <FidelityFX/host/ffx_fsr3upscaler.h>
+ 
+ #define FFX_CPU
+diff --git a/thirdparty/amd-fsr3/ffx_message.cpp b/thirdparty/amd-fsr3/ffx_message.cpp
+--- a/thirdparty/amd-fsr3/ffx_message.cpp
++++ b/thirdparty/amd-fsr3/ffx_message.cpp
+@@ -21,6 +21,7 @@
+ // THE SOFTWARE.
+ 
+ #include <FidelityFX/host/ffx_message.h>
++#include <FidelityFX/host/ffx_util.h> // for FFX_UNUSED
+ 
+ #ifdef _WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+diff --git a/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_fsr3upscaler.h b/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_fsr3upscaler.h
+--- a/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_fsr3upscaler.h
++++ b/thirdparty/amd-fsr3/include/FidelityFX/host/ffx_fsr3upscaler.h
+@@ -55,7 +55,8 @@
+ /// The size of the context specified in 32bit values.
+ ///
+ /// @ingroup ffxFsr3Upscaler
+-#define FFX_FSR3UPSCALER_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE)
++// wchar_t is four bytes here, not MSVC's two: the pipeline names in the private context are twice as big.
++#define FFX_FSR3UPSCALER_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE * 2)
+ 
+ #if defined(__cplusplus)
+ extern "C" {

@@ -447,6 +447,10 @@ bool RenderingServerDefault::is_dlss_supported() const {
 	return has_os_feature("dlss");
 }
 
+bool RenderingServerDefault::is_fsr3_supported() const {
+	return has_os_feature("fsr3");
+}
+
 bool RenderingServerDefault::is_dlss_frame_generation_supported() const {
 	return has_os_feature("dlss_frame_generation");
 }

@@ -2962,12 +2962,14 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_get_scaling_3d_dynamic_source", "viewport"), &RenderingServer::viewport_get_scaling_3d_dynamic_source);
 	ClassDB::bind_method(D_METHOD("viewport_set_fsr_sharpness", "viewport", "sharpness"), &RenderingServer::viewport_set_fsr_sharpness);
 	ClassDB::bind_method(D_METHOD("viewport_set_dlss_quality", "viewport", "quality"), &RenderingServer::viewport_set_dlss_quality);
+	ClassDB::bind_method(D_METHOD("viewport_set_fsr3_quality", "viewport", "quality"), &RenderingServer::viewport_set_fsr3_quality);
 	ClassDB::bind_method(D_METHOD("viewport_set_dlss_ray_reconstruction", "viewport", "enabled"), &RenderingServer::viewport_set_dlss_ray_reconstruction);
 	ClassDB::bind_method(D_METHOD("viewport_set_dlss_frame_generation", "viewport", "mode"), &RenderingServer::viewport_set_dlss_frame_generation);
 	ClassDB::bind_method(D_METHOD("viewport_reset_temporal_history", "viewport"), &RenderingServer::viewport_reset_temporal_history);
 	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
 	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("is_fsr3_supported"), &RenderingServer::is_fsr3_supported);
 	ClassDB::bind_method(D_METHOD("terrain_set_quality", "quality"), &RenderingServer::terrain_set_quality);
 	ClassDB::bind_method(D_METHOD("terrain_get_quality"), &RenderingServer::terrain_get_quality);
 	ClassDB::bind_method(D_METHOD("is_terrain_supported"), &RenderingServer::is_terrain_supported);
@@ -3073,6 +3075,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_DLSS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_FSR3);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_DISABLED);
@@ -3110,6 +3113,13 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_PERFORMANCE);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_NATIVE_AA);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_FRAME_GENERATION_2X);
@@ -3307,6 +3317,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds", "env", "enable", "coverage", "density", "altitude", "thickness", "scale", "cloud_type"), &RenderingServer::environment_set_volumetric_clouds);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_look", "env", "brightness", "wind_direction", "wind_speed", "shadow_strength", "shadow_distance", "max_distance"), &RenderingServer::environment_set_volumetric_clouds_look);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_light", "env", "albedo", "ambient_source", "ambient_color", "ambient_energy", "aerial_perspective", "sun_energy"), &RenderingServer::environment_set_volumetric_clouds_light);
 	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_quality", "quality"), &RenderingServer::environment_set_volumetric_clouds_quality);
 	ClassDB::bind_method(D_METHOD("is_volumetric_clouds_supported"), &RenderingServer::is_volumetric_clouds_supported);
 	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
@@ -3418,6 +3429,9 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF);
 	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW);
@@ -4392,7 +4406,7 @@ void RenderingServer::init() {
 		String mode_hints;
 		String mode_hints_metal;
 		{
-			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2" };
+			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2", "FSR 3.1 (Slow):7" };
 #ifdef DLSS_ENABLED
 			mode_hints_arr.push_back("DLSS (NVIDIA - Slow):6");
 #endif
@@ -4410,6 +4424,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_quality", PROPERTY_HINT_ENUM, "DLAA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_quality", PROPERTY_HINT_ENUM, "Native AA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_FSR3_QUALITY_QUALITY);
 	GLOBAL_DEF("rendering/scaling_3d/dlss_ray_reconstruction", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED);
 	// Dynamic 3D resolution of the root viewport (SceneTree applies them; never in the editor).

@@ -131,6 +131,29 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 	}
 }
 
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr3(RendererRD::FSR3Effect *p_effect) {
+	// Like FSR 2's, made at the largest render size dynamic 3D resolution will ask for. A larger one starts the history over.
+	const Size2i internal_size = render_buffers->get_internal_size().max(render_buffers->get_max_internal_size());
+	bool created = false;
+	if (fsr3_context != nullptr) {
+		const Size2i max_render_size = RendererRD::FSR3Effect::get_max_render_size(fsr3_context);
+		if (internal_size.x > max_render_size.x || internal_size.y > max_render_size.y) {
+			RendererRD::FSR3Effect::destroy_context(fsr3_context);
+			fsr3_context = nullptr;
+			fsr3_context = p_effect->create_context(internal_size.max(max_render_size), render_buffers->get_target_size());
+			created = true;
+		}
+	}
+	if (fsr3_context == nullptr) {
+		fsr3_context = p_effect->create_context(internal_size, render_buffers->get_target_size());
+		created = true;
+	}
+	if (fsr3_context == nullptr) {
+		fsr3_failed = true;
+	}
+	return created;
+}
+
 #ifdef DLSS_ENABLED
 bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss(bool p_auto_exposure, bool p_ray_reconstruction) {
 	// Like FSR 2's, the context is made at the largest render size dynamic 3D resolution will ask for.
@@ -207,6 +230,11 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		fsr2_context = nullptr;
 	}
 
+	if (fsr3_context) {
+		RendererRD::FSR3Effect::destroy_context(fsr3_context);
+		fsr3_context = nullptr;
+	}
+
 #ifdef DLSS_ENABLED
 	if (dlss_context) {
 		DLSSVulkan::context_free(dlss_context);
@@ -229,12 +257,15 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 void RenderForwardClustered::RenderBufferDataForwardClustered::free_data_for_reconfigure() {
 	RendererRD::FSR2Context *kept_fsr2_context = fsr2_context;
 	fsr2_context = nullptr;
+	RendererRD::FSR3Context *kept_fsr3_context = fsr3_context;
+	fsr3_context = nullptr;
 #ifdef DLSS_ENABLED
 	DLSSVulkan::Context *kept_dlss_context = dlss_context;
 	dlss_context = nullptr;
 #endif
 	free_data();
 	fsr2_context = kept_fsr2_context;
+	fsr3_context = kept_fsr3_context;
 #ifdef DLSS_ENABLED
 	dlss_context = kept_dlss_context;
 #endif
@@ -255,6 +286,12 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderS
 	if (fsr2_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || RendererRD::FSR2Effect::get_display_size(fsr2_context) != render_buffers->get_target_size())) {
 		memdelete(fsr2_context);
 		fsr2_context = nullptr;
+	}
+
+	// And FSR 3's: it keeps its history over a reconfigure until the display size or the mode changes.
+	if (fsr3_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR3 || RendererRD::FSR3Effect::get_display_size(fsr3_context) != render_buffers->get_target_size())) {
+		RendererRD::FSR3Effect::destroy_context(fsr3_context);
+		fsr3_context = nullptr;
 	}
 
 #ifdef DLSS_ENABLED
@@ -2455,9 +2492,19 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		SCALE_FSR2,
 		SCALE_MFX,
 		SCALE_DLSS,
+		SCALE_FSR3,
 	} scale_type = SCALE_NONE;
 
 	switch (rb->get_scaling_3d_mode()) {
+		case RSE::VIEWPORT_SCALING_3D_MODE_FSR3:
+			// FSR 3 wants a motion vector for every pixel, like DLSS and MetalFX do: the motion vectors store pass below. Not
+			// being able to set it up hands the viewport to FSR 2 from the next frame.
+			if (rb_data.is_valid() && rb_data->has_fsr3_failed()) {
+				scale_type = SCALE_FSR2;
+			} else {
+				scale_type = SCALE_FSR3;
+			}
+			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
 #ifdef DLSS_ENABLED
 			// DLSS needs a motion vector for every pixel, like MetalFX does: the motion vectors store pass below. NGX failing at
@@ -3063,7 +3110,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX || scale_type == SCALE_DLSS) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_DLSS || scale_type == SCALE_FSR3) {
+				if (motion_vectors_store == nullptr) {
+					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+				}
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -3339,6 +3389,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {
+		// GODOT_UPSCALER_TIMING=1 puts two GPU timestamps around the FSR 2 and FSR 3 passes, for measuring them (read through
+		// RenderingDevice.get_captured_timestamp_name() while the viewport measures its render time). Never needed in use.
+		static const bool upscaler_timing = OS::get_singleton()->get_environment("GODOT_UPSCALER_TIMING") == "1";
 		if (scale_type == SCALE_FSR2) {
 			rb_data->ensure_fsr2(fsr2_effect);
 
@@ -3349,6 +3402,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			RD::get_singleton()->draw_command_begin_label("FSR2");
 			RENDER_TIMESTAMP("FSR2");
+			if (upscaler_timing) {
+				RD::get_singleton()->capture_timestamp("Upscaler begin");
+			}
 
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				real_t fov = p_render_data->scene_data->cam_projection.get_fov();
@@ -3389,7 +3445,60 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				fsr2_effect->upscale(params);
 			}
 
+			if (upscaler_timing) {
+				RD::get_singleton()->capture_timestamp("Upscaler end");
+			}
 			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_FSR3) {
+			if (fsr3_effect == nullptr) {
+				fsr3_effect = memnew(RendererRD::FSR3Effect);
+			}
+			const bool fsr3_reset = rb_data->ensure_fsr3(fsr3_effect) || rb->consume_temporal_reset() || p_render_data->scene_data->camera_cut;
+
+			if (rb_data->get_fsr3_context() != nullptr) {
+				RID exposure;
+				if (RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
+					exposure = luminance->get_current_luminance_buffer(rb);
+				}
+
+				RD::get_singleton()->draw_command_begin_label("FSR3");
+				RENDER_TIMESTAMP("FSR3");
+				if (upscaler_timing) {
+					RD::get_singleton()->capture_timestamp("Upscaler begin");
+				}
+
+				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+					real_t fov = p_render_data->scene_data->cam_projection.get_fov();
+					real_t aspect = p_render_data->scene_data->cam_projection.get_aspect();
+					real_t fovy = p_render_data->scene_data->cam_projection.get_fovy(fov, 1.0 / aspect);
+					RendererRD::FSR3Effect::Parameters params;
+					params.context = rb_data->get_fsr3_context();
+					params.internal_size = rb->get_internal_size();
+					params.target_size = rb->get_target_size();
+					params.sharpness = CLAMP(1.0f - (rb->get_fsr_sharpness() / 2.0f), 0.0f, 1.0f);
+					params.color = rb->get_internal_texture(v);
+					// The reactivity is in the colour's alpha, as for FSR 2.
+					params.reactive = rb->get_internal_texture(v);
+					params.depth = rb->get_depth_texture(v);
+					params.velocity = rb->get_velocity_buffer(false, v);
+					params.exposure = exposure;
+					params.output = rb->get_upscaled_texture(v);
+					params.z_near = p_render_data->scene_data->z_near;
+					params.z_far = p_render_data->scene_data->z_far;
+					params.fovy = fovy;
+					params.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+					params.delta_time = float(time_step);
+					params.reset_accumulation = fsr3_reset;
+					if (!fsr3_effect->upscale(params)) {
+						rb_data->set_fsr3_failed();
+					}
+				}
+
+				if (upscaler_timing) {
+					RD::get_singleton()->capture_timestamp("Upscaler end");
+				}
+				RD::get_singleton()->draw_command_end_label();
+			}
 		} else if (scale_type == SCALE_DLSS) {
 #ifdef DLSS_ENABLED
 			// The camera's own exposure goes to NGX when it is fixed; with auto exposure (metered after the upscale, from its
@@ -6592,18 +6701,22 @@ RenderForwardClustered::~RenderForwardClustered() {
 		fsr2_effect = nullptr;
 	}
 
+	if (fsr3_effect) {
+		memdelete(fsr3_effect);
+		fsr3_effect = nullptr;
+	}
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_effect) {
 		memdelete(mfx_temporal_effect);
 		mfx_temporal_effect = nullptr;
 	}
 #endif
-#if defined(METAL_MFXTEMPORAL_ENABLED) || defined(DLSS_ENABLED)
+	// Made with MetalFX or DLSS, or the first time FSR 3 needs dense motion vectors.
 	if (motion_vectors_store) {
 		memdelete(motion_vectors_store);
 		motion_vectors_store = nullptr;
 	}
-#endif
 
 	RD::get_singleton()->free_rid(shadow_sampler);
 	RSG::light_storage->directional_shadow_atlas_set_size(0);

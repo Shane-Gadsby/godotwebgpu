@@ -3194,6 +3194,9 @@ void Node3DEditorViewport::_project_settings_changed() {
 	const Viewport::DLSSQuality dlss_quality = Viewport::DLSSQuality(int(GLOBAL_GET("rendering/scaling_3d/dlss_quality")));
 	viewport->set_dlss_quality(dlss_quality);
 
+	const Viewport::FSR3Quality fsr3_quality = Viewport::FSR3Quality(int(GLOBAL_GET("rendering/scaling_3d/fsr3_quality")));
+	viewport->set_fsr3_quality(fsr3_quality);
+
 	const float texture_mipmap_bias = GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias");
 	viewport->set_texture_mipmap_bias(texture_mipmap_bias);
 

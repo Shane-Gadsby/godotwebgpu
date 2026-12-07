@@ -89,6 +89,12 @@ public:
 		float shadow_strength = 1.0;
 		float shadow_distance = 16000.0; // m
 		float max_distance = 80000.0; // m
+		Color albedo = Color(1, 1, 1); // Multiplies the clouds' light.
+		RSE::EnvironmentVolumetricCloudsAmbientSource ambient_source = RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE;
+		Color ambient_color = Color(1, 1, 1); // The flat ambient light, when the source is the color.
+		float ambient_energy = 0.5;
+		float aerial_perspective = 1.0; // How much of the atmosphere's haze the clouds take.
+		float sun_energy = 1.0; // Multiplies the sun's light on the clouds.
 		uint32_t quality = RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM; // The storage's, from the project quality.
 	};
 
@@ -424,6 +430,7 @@ public:
 	// Volumetric clouds
 	void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type);
 	void environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance);
+	void environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy);
 	void environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality);
 	RSE::EnvironmentVolumetricCloudsQuality environment_get_volumetric_clouds_quality() const;
 	VolumetricClouds environment_get_volumetric_clouds(RID p_env) const;
