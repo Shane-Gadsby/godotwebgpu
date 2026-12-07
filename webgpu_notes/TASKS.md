@@ -4488,7 +4488,7 @@ instances all three arms were 6.22 ms. The same run in a full-size window read 3
   out of its reflection, and a uniform set that still lists it could be refused; I did not test whether glslang does that,
   and each kernel references every binding in a branch that never runs, as a precaution.
 
-### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 4, board task 112, tag `aaa`)*
+### 2.77 A physically based atmosphere with aerial perspective on native Vulkan Forward+ `PHASE 2 DONE 2026-12-07 (native Forward+)` *(AAA list item 4, board task 112, tag `aaa`)*
 
 Distant terrain and towers should haze and tint with distance and sun angle, and the sky, the sun's colour and the haze
 should come from one model, so a time-of-day sweep changes all three together. Native Vulkan Forward+ only; the web
@@ -4596,57 +4596,6 @@ RS: `environment_set_atmosphere_look(env, affects_sky, aerial_color, aerial_colo
 **Evidence.** Scratch scene (`/tmp/.../atmos/scene`, a 60 km plane and 140 towers from 300 m to 24 km) and a scratch copy of the
 racing game, at noon, golden hour and sunset with and without the atmosphere, plus a sun sweep video, as hand-offs
 `atmos-look-scratch` and `atmos-look-game`.
-
-**Shape pass (2026-12-07, follow-up to the first look: "very flat and rectangular").** The first density was one slab:
-every cloud had the same top height, a plateau profile and a weather map whose Perlin lattice showed through. What changed
-in `clouds.glsl`:
-
-- *A height of its own for each cloud.* The weather map's alpha is new (a cloud's height noise); the top of a cloud is the
-  type's top (stratus 0.3 of the layer, cumulus about 0.6, cumulonimbus the whole layer) scaled by that noise and by how far
-  inside its coverage the sample is, so a cloud is a dome and its edges are low. The profile is a flat base (soft only in a
-  stratus), a quarter ellipse for the top and, for a cumulonimbus, a flat roof with the coverage spreading under it (the
-  anvil).
-- *No lattice.* The weather map is baked from a domain-warped lookup (a periodic warp, so it still tiles) and the shape
-  lookup is pushed along a curl noise. The curl is baked into the detail volume, whose G, B and A were free once the three
-  Worley octaves became one summed R (the only way they were ever read): a vector potential of three Perlin fields, curled
-  by central differences. One lookup of it at 1/12 of the weather tile moves the shape lookup by up to about 280 m
-  horizontally and the erosion lookup by up to 0.07 of its tile; it fades out beyond about 20 km, where the weather map's own
-  warp is all an edge needs.
-- *Detail kept further out.* The erosion now runs to 26 km (was 22) and the fine octaves of the shape to 32 km (was 30), and
-  the resolve's 3 x 3 blur, which took the grain out of the far slabs, is faded in from 4 km to 16 km instead of applying
-  everywhere, so a near cloud keeps its sharpness.
-- *Cost.* The first version of all this doubled the trace (+75 to +100 % at every level). What brought it back: the march
-  toward the sun takes a `lite` density (no curl), a sample that adds under 4 % to its pixel reuses the previous sample's sun
-  energy (an edge has many such samples), the curl lookup is skipped far away, vertical steps 24, 32 and 48 became 22, 30
-  and 42 (their caps 64, 96 and 128 became 56, 84 and 108) and the High and Ultra light steps 6 and 8 became 5 and 6. The
-  shadow pass uses the full density, so the shadows on the ground line up with the clouds you see.
-
-Cost (RTX 4080 SUPER, 1080p, scratch scene, GPU frame time, lowest values of three interleaved rounds against the previous
-shape, the GPU shared with builds so only minimums and low percentiles are trusted): the cloud passes cost 1.12, 1.05, 1.08
-and 1.11 times what they did at Low, Medium, High and Ultra by the minimum frame (Medium 0.27 ms against 0.26 ms; p10 at
-Medium 0.28 ms against 0.25 ms, 1.13 times). Ultra's p10 was lost to another process on the GPU; its minimum is the number.
-
-**Art direction controls (2026-12-07, from the racing game, which keeps its own sky shaders and got grey slabs and brown
-blobs).** The clouds' light came only from the atmosphere (sky-view LUT for the ambient, transmittance for the sun, the
-aerial volume read straight, ignoring `atmosphere_aerial_color` and stretched by `aerial_distance_scale`). Now, per
-Environment and through `RenderingServer.environment_set_volumetric_clouds_light()`:
-
-| Property | Default | What it does |
-|---|---|---|
-| `volumetric_clouds_albedo` | white | multiplies all the light the clouds scatter |
-| `volumetric_clouds_sun_energy` | 1.0 | multiplies the sun's light on them only (not the ambient, not the shadows) |
-| `volumetric_clouds_ambient_source` | `CLOUDS_AMBIENT_SOURCE_ATMOSPHERE` | or `_COLOR`, a flat ambient from the two below |
-| `volumetric_clouds_ambient_color`, `_ambient_energy` | white, 0.5 | the flat ambient (a little dimmer at the base), on the scale of a sun of 1.0 |
-| `volumetric_clouds_aerial_perspective` | 1.0 | how much of the atmosphere's haze the clouds take (0 to 1), whatever `atmosphere_aerial_distance_scale` is; when `atmosphere_aerial_color_mix` is above 0 the haze is tinted by `atmosphere_aerial_color` with the scene shaders' own mix |
-
-The RenderingServer enum is `EnvironmentVolumetricCloudsAmbientSource` (`ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE`,
-`_COLOR`); the Environment's is `CloudsAmbientSource`. The defaults reproduce the earlier look: six stills with the new
-build at its defaults, against the build before the controls with the same density, differ by no more than two runs of one
-build differ from each other (mean difference 0.004 to 0.17 grey levels in both comparisons; the clouds' time is wall
-clock, so no two runs are identical). The game's case (affects_sky off, a gradient sky shader, `aerial_distance_scale` 12,
-sun energy 1) at the defaults is a dark blue-grey slab; with a flat ambient of (0.82, 0.9, 1.0) at 0.55, a sun energy of 3.2,
-aerial perspective 0.12 and `atmosphere_aerial_color` set to the horizon colour at mix 1 it is bright white cumulus with grey
-bases (board look `clouds-shape-look-1`).
 
 **Not done, and why.**
 
@@ -4774,7 +4723,7 @@ Tests: `webgpu_tests/atmosphere_phase2/` (`run.sh`, 33 checks, and `bench.sh`) a
 atmosphere's shafts, moon and stars on beside weather, clipmaps and SDFGI. A second construction of the atmosphere in
 `RenderForwardClustered`'s constructor (a leak) is gone.
 
-### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+; phase 1, shape pass and art controls)` *(AAA list item 6, board task 114, tag `aaa`)*
+### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+)` *(AAA list item 6, board task 114, tag `aaa`)*
 
 Boost exhaust, sparks on scrapes, water spray and crowds of effects around a craft doing 100 to 250 m/s. Native Vulkan
 Forward+ only; the web build keeps compiling and never sees the lights (the new compute shader is a plain RD shader
@@ -5242,6 +5191,59 @@ is a sea of cloud with the ground through the gaps. Evidence: board looks `cloud
 - **More than one sun.** The brightest directional light that shows in the sky, as the atmosphere.
 - **The compose pass sits before the transparent pass but after the sky's own volumetric fog**, so the fog on a sky pixel is
   drawn under the cloud and not over it.
+
+*(Moved here from §2.77 on 2026-12-07, where it had landed by mistake.)*
+
+**Shape pass (2026-12-07, follow-up to the first look: "very flat and rectangular").** The first density was one slab:
+every cloud had the same top height, a plateau profile and a weather map whose Perlin lattice showed through. What changed
+in `clouds.glsl`:
+
+- *A height of its own for each cloud.* The weather map's alpha is new (a cloud's height noise); the top of a cloud is the
+  type's top (stratus 0.3 of the layer, cumulus about 0.6, cumulonimbus the whole layer) scaled by that noise and by how far
+  inside its coverage the sample is, so a cloud is a dome and its edges are low. The profile is a flat base (soft only in a
+  stratus), a quarter ellipse for the top and, for a cumulonimbus, a flat roof with the coverage spreading under it (the
+  anvil).
+- *No lattice.* The weather map is baked from a domain-warped lookup (a periodic warp, so it still tiles) and the shape
+  lookup is pushed along a curl noise. The curl is baked into the detail volume, whose G, B and A were free once the three
+  Worley octaves became one summed R (the only way they were ever read): a vector potential of three Perlin fields, curled
+  by central differences. One lookup of it at 1/12 of the weather tile moves the shape lookup by up to about 280 m
+  horizontally and the erosion lookup by up to 0.07 of its tile; it fades out beyond about 20 km, where the weather map's own
+  warp is all an edge needs.
+- *Detail kept further out.* The erosion now runs to 26 km (was 22) and the fine octaves of the shape to 32 km (was 30), and
+  the resolve's 3 x 3 blur, which took the grain out of the far slabs, is faded in from 4 km to 16 km instead of applying
+  everywhere, so a near cloud keeps its sharpness.
+- *Cost.* The first version of all this doubled the trace (+75 to +100 % at every level). What brought it back: the march
+  toward the sun takes a `lite` density (no curl), a sample that adds under 4 % to its pixel reuses the previous sample's sun
+  energy (an edge has many such samples), the curl lookup is skipped far away, vertical steps 24, 32 and 48 became 22, 30
+  and 42 (their caps 64, 96 and 128 became 56, 84 and 108) and the High and Ultra light steps 6 and 8 became 5 and 6. The
+  shadow pass uses the full density, so the shadows on the ground line up with the clouds you see.
+
+Cost (RTX 4080 SUPER, 1080p, scratch scene, GPU frame time, lowest values of three interleaved rounds against the previous
+shape, the GPU shared with builds so only minimums and low percentiles are trusted): the cloud passes cost 1.12, 1.05, 1.08
+and 1.11 times what they did at Low, Medium, High and Ultra by the minimum frame (Medium 0.27 ms against 0.26 ms; p10 at
+Medium 0.28 ms against 0.25 ms, 1.13 times). Ultra's p10 was lost to another process on the GPU; its minimum is the number.
+
+**Art direction controls (2026-12-07, from the racing game, which keeps its own sky shaders and got grey slabs and brown
+blobs).** The clouds' light came only from the atmosphere (sky-view LUT for the ambient, transmittance for the sun, the
+aerial volume read straight, ignoring `atmosphere_aerial_color` and stretched by `aerial_distance_scale`). Now, per
+Environment and through `RenderingServer.environment_set_volumetric_clouds_light()`:
+
+| Property | Default | What it does |
+|---|---|---|
+| `volumetric_clouds_albedo` | white | multiplies all the light the clouds scatter |
+| `volumetric_clouds_sun_energy` | 1.0 | multiplies the sun's light on them only (not the ambient, not the shadows) |
+| `volumetric_clouds_ambient_source` | `CLOUDS_AMBIENT_SOURCE_ATMOSPHERE` | or `_COLOR`, a flat ambient from the two below |
+| `volumetric_clouds_ambient_color`, `_ambient_energy` | white, 0.5 | the flat ambient (a little dimmer at the base), on the scale of a sun of 1.0 |
+| `volumetric_clouds_aerial_perspective` | 1.0 | how much of the atmosphere's haze the clouds take (0 to 1), whatever `atmosphere_aerial_distance_scale` is; when `atmosphere_aerial_color_mix` is above 0 the haze is tinted by `atmosphere_aerial_color` with the scene shaders' own mix |
+
+The RenderingServer enum is `EnvironmentVolumetricCloudsAmbientSource` (`ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE`,
+`_COLOR`); the Environment's is `CloudsAmbientSource`. The defaults reproduce the earlier look: six stills with the new
+build at its defaults, against the build before the controls with the same density, differ by no more than two runs of one
+build differ from each other (mean difference 0.004 to 0.17 grey levels in both comparisons; the clouds' time is wall
+clock, so no two runs are identical). The game's case (affects_sky off, a gradient sky shader, `aerial_distance_scale` 12,
+sun energy 1) at the defaults is a dark blue-grey slab; with a flat ambient of (0.82, 0.9, 1.0) at 0.55, a sun energy of 3.2,
+aerial perspective 0.12 and `atmosphere_aerial_color` set to the horizon colour at mix 1 it is bright white cumulus with grey
+bases (board look `clouds-shape-look-1`).
 
 ### 2.81 Low latency: NVIDIA Reflex and a vendor-neutral limiter on native Vulkan `BUILT 2026-12-07; no gain measurable on the one test setup` *(AAA list item 7, board task 115)*
 
