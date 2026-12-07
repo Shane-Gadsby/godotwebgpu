@@ -4671,10 +4671,13 @@ keeps the hue under the game's bright sun.
 - **Wakes and spray from craft.** Needs a dynamic displacement and foam texture a craft writes into; the cascades are
   read-only to the scene today. The query and the foam texture (`get_normal_texture()`, `.z`) are the seams for it.
 - **Caustics and underwater.** The surface is culled from below and there is no underwater fog or caustic projection.
+  (Caustics seen from above: done in 2.83. The view from below: 2.85.)
 - **Shoreline breakers.** The foam line at zero thickness is there; waves that rise and break on a slope are not.
+  (Done in 2.83, with a captured ground map.)
 - **Reflections from ray tracing.** The surface is drawn with the transparent objects, after the opaque pass where
   SSR and the ray traced reflections of 2.71 are resolved, so it cannot read them. It does its own short screen space
   search and falls back to the sky and reflection probes. Joining the ray traced reflection buffer is the follow-up.
+  (2.83 says why it does not fit and what was done to the search instead.)
 - **Mip maps of the cascades.** There are none: a cascade fades out of the normal by pixel footprint instead. Fast
   fly-bys over the finest cascade will sparkle a little at the fade.
 - **Several seas at once** each run their own simulation; sharing one between nodes of the same settings is easy but
@@ -4686,6 +4689,141 @@ keeps the hue under the game's bright sun.
 **Files.** `modules/water/*`; `servers/rendering/rendering_server{.h,.cpp}`, `rendering_server_enums.h` (the switch);
 `servers/rendering/renderer_rd/shader_rd.h` and `editor/export/shader_baker/shader_baker_export_plugin.cpp` (the bake
 bit); docs in `modules/water/doc_classes/WaterSurface3D.xml`, `RenderingServer.xml`, `ProjectSettings.xml`.
+
+### 2.80 Volumetric clouds on native Vulkan Forward+ `DONE 2026-12-07 (native Forward+; phase 1)` *(AAA list item 8, board task 116, tag `aaa`)*
+
+A raymarched cloud layer with a weather map, lit by the sun and the physical atmosphere (§2.77), that shadows the world,
+costs a fraction of a millisecond and does not smear at 250 m/s. Native Vulkan Forward+ only; the web build keeps
+compiling and never sees any of it.
+
+**The gap in the 4.8 tree, confirmed 2026-12-07.** The sky has no clouds that live in the world: `PhysicalSkyMaterial`
+and `ProceduralSkyMaterial` draw a gradient, a sky shader can paint a flat 2D cloud texture on the dome, and the volumetric
+fog is a froxel volume tens to hundreds of metres deep. A sky-shader cloud has no depth (mountains and towers cannot
+stand in front of or inside it), no shadow on the ground, no parallax when the camera moves 200 m, and nothing takes
+the atmosphere's sunset colour. Upstream, searched with `gh search` on 2026-12-07: godot-proposals #11781 (open, procedural
+clouds in `ProceduralSkyMaterial`), #835 (open, texture inputs for clouds on `PhysicalSkyMaterial`) and #8580 (open,
+ray marched volumetric fog). No pull request, no code.
+
+**Model.** One spherical shell above the planet the atmosphere already describes (base altitude and thickness in
+metres, curved with the planet so the layer meets the horizon and does not run off to infinity), filled with a density
+field from three tileable noise textures that a compute pass bakes once at start up:
+
+- a **weather map** (2D, 512 x 512, tile 48 km times the scale): R coverage noise, G cloud type noise, B wetness (kept for
+  the weather task, §2.73 item 12);
+- a **shape volume** (3D 128^3 RGBA8, tile 12 km times the scale): Perlin-Worley in R and three Worley octaves in GBA, the
+  usual base shape of a cumulus;
+- a **detail volume** (3D 32^3 RGBA8, tile 1.2 km times the scale): three Worley octaves that erode the edges.
+
+Density is the shape remapped by the Environment's coverage and the weather map, times a height gradient that moves
+from a flat stratus to a towering cumulus with `volumetric_clouds_type`, eroded by the detail volume where the density is
+low. Wind scrolls all three textures (the offsets are kept as fractions of each tile in double precision on the CPU, so a
+camera a thousand kilometres from the origin still samples cleanly).
+
+**Lighting, from the atmosphere.** The march reads the atmosphere's own LUTs: the sun's colour at each sample comes from the
+transmittance LUT at that sample's height and the sun's angle there (so a cloud 100 km away at sunset is redder than the one
+overhead, and the planet's shadow puts the sun out), the ambient from the sky-view LUT (the sky above, a ground bounce
+below), and the aerial perspective volume hazes the cloud by the distance of its densest part (`L = L_cloud * Tair + Lair *
+(1 - T_cloud)`: the in-scatter the cloud's own opacity would otherwise have hidden). The sun's light through a cloud is
+Beer's law over six steps toward the sun, with four octaves of multiple scattering (Wrenninge: attenuation, contribution and
+eccentricity scaled per octave) and a dual lobe Henyey-Greenstein phase for the silver lining. The clouds need the
+atmosphere on; without it nothing is drawn (the sun and the ambient have nowhere to come from).
+
+**Cost: trace small, resolve in time, composite by depth.**
+
+1. *Trace* (compute, every frame): a quarter to all of the pixels per axis, depending on the quality level (0.25, 0.5, 0.65,
+   1.0), one ray per pixel with a sub-pixel jitter that changes every frame and a per-pixel start dither. The shell's
+   segment is found analytically; the step count follows its length. Out comes premultiplied light, the transmittance and the
+   opacity-weighted distance of the cloud (km) in a second texture.
+2. *Resolve* (compute): reprojects last frame's result with the camera's motion and the stored distance (a cloud is a
+   point at that distance, so rotation and the 200 m of travel both land right), clamps the history to the 3 x 3 neighbourhood
+   of this frame's trace (variance clipping) and blends. History that falls off screen is dropped.
+3. *Compose* (a full-screen draw with blending into a colour-only framebuffer of the frame's colour texture, after the sky and
+   before the transparent pass, so it works with MSAA as well): bilaterally upsamples the resolved clouds to the full-resolution depth. A pixel whose scene depth is nearer than the
+   cloud's stored distance gets none of it (geometry in front of the cloud), a sky pixel gets all.
+
+**Shadows on the world.** A compute pass writes a 2D map of the sun's transmittance through the layer, in a frame
+perpendicular to the sun (so every point along a sun ray lands in the same texel, whatever its height), centred on the camera
+and snapped to its texel grid so it does not shimmer. The scene shader multiplies the sun's shadow term by it for the
+directional light that points at the sun, fading it out as the surface rises through the layer. 256 to 1536 texels over
+`volumetric_clouds_shadow_distance` (16 km by default). The volumetric fog does not take it yet.
+
+**The switches.** Per Environment: `volumetric_clouds_enabled`, `volumetric_clouds_coverage`, `volumetric_clouds_density`,
+`volumetric_clouds_altitude`, `volumetric_clouds_thickness`, `volumetric_clouds_scale`, `volumetric_clouds_type`,
+`volumetric_clouds_brightness`, `volumetric_clouds_wind_direction`, `volumetric_clouds_wind_speed`,
+`volumetric_clouds_shadow_strength`, `volumetric_clouds_shadow_distance`, `volumetric_clouds_max_distance`; the same through
+`RenderingServer.environment_set_volumetric_clouds()` and `environment_set_volumetric_clouds_look()`. Global quality:
+`RenderingServer.environment_set_volumetric_clouds_quality()` with `ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF/LOW/MEDIUM/HIGH/ULTRA`,
+default from the project setting `rendering/environment/volumetric_clouds/quality` (Medium). Query:
+`RenderingServer.is_volumetric_clouds_supported()`. When the query is false, the quality is Off or the Environment has them
+off, the sky is exactly what it was.
+
+**Keeping the web build alone.** Same as the atmosphere (§3 trap 2.77-a): the scene shader's extra binding and code are under
+`ATMOSPHERE_ENABLED`, which is empty on the web; the clouds' own shader groups carry a new bake requirement,
+`GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS` (`1 << 14`), unmet for any target without `SUPPORTS_TEXTURE_ARRAY_BINDINGS`.
+
+**What was built (2026-12-07).**
+
+- `servers/rendering/renderer_rd/environment/clouds.{h,cpp}` (the `Clouds` class, one per Forward+ renderer, created next to
+  the atmosphere under the same `device_supported()`), `shaders/environment/clouds.glsl` (compute: three noise bakes, trace,
+  resolve, shadow) and `clouds_compose.glsl` (the blended full-screen draw). Per render buffer, `RenderBuffersClouds` holds the
+  trace, the two halves of the history (colour and opacity-weighted distance, RGBA16F) and the shadow map; a resize or a
+  quality change reallocates and starts the history again. `RenderForwardClustered::_render_scene` calls `prepare()` and
+  `dispatch()` right after the atmosphere's, and `compose()` after the sky and the post-sky compositor effects.
+- The scene shader: `ImplementationData` gained the shadow map's frame (right, up, offsets, sun, base and top height), set 1
+  binding 41 is the map (white where there is none), and `cloud_shadow_process()` multiplies the sun's `shadow` term, for the
+  directional light that points where the map was made, just before it is packed. All of it is under `ATMOSPHERE_ENABLED`, so
+  the web shaders did not change. `GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS` (`1 << 14`) keeps the clouds' two shader groups out of
+  a web bake; `webgpu_tests/bake_key/reference.txt` was refreshed for `shader_rd.h` and the scene shader.
+- API, exact names. `Environment`: `volumetric_clouds_enabled`, `_coverage`, `_density`, `_altitude`, `_thickness`, `_scale`,
+  `_type`, `_brightness`, `_wind_direction`, `_wind_speed`, `_shadow_strength`, `_shadow_distance`, `_max_distance`.
+  `RenderingServer`: `environment_set_volumetric_clouds()`, `environment_set_volumetric_clouds_look()`,
+  `environment_set_volumetric_clouds_quality()` with `ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF/LOW/MEDIUM/HIGH/ULTRA`,
+  `is_volumetric_clouds_supported()`; project setting `rendering/environment/volumetric_clouds/quality` (default Medium).
+  Class reference in `doc/classes/Environment.xml`, `RenderingServer.xml` and `ProjectSettings.xml`.
+- A developer aid: `GODOT_CLOUDS_BENCH_REPEAT=N` runs the trace N times a frame and `GODOT_CLOUDS_BENCH_SHADOW_REPEAT=N` the
+  shadow pass, so a pass's cost is (frame time at N minus at 1) / (N - 1) however small the scene is.
+
+**What was measured (RTX 4080 SUPER, 1080p, Medium unless stated, 2026-12-07).** The scene is nearly empty (the frame is
+0.2 ms without clouds), the camera and the sun move every frame, the 10th percentile of 500 frames, best of three rounds run
+interleaved (trap 2.78-a: other trees were building and using the GPU, so medians and 90th percentiles are useless here and
+the lows are the number). Clouds on, over the same frame without:
+
+| Quality | Trace size | Frame GPU p10 | Added |
+|---|---|---|---|
+| Off | | 0.245 ms | 0 |
+| Low | 1/4 | 0.360 ms | +0.11 ms |
+| Medium | 1/2 | 0.522 ms | +0.28 ms |
+| High | 2/3 | 0.785 ms | +0.54 ms |
+| Ultra | full | 1.503 ms | +1.26 ms |
+
+By pass, the repeat method (minimum of 300 frames, taken with an earlier set of quality levels: trace sizes 0.25, 0.4, 0.5
+and 0.75, shadow maps 256, 512, 1024 and 2048): trace 0.07, 0.17, 0.27 and 0.53 ms; shadow 0.01, 0.03, 0.13 and 0.68 ms. The
+2048 map at 40 steps was the Ultra surprise, so Ultra now uses 1536 at 32 steps (about 0.3 ms) and the trace at full size.
+The resolve and the compose are the rest, under 0.05 ms each at 1080p.
+
+Temporal stability, at 250 m/s with a 95 to 100 degree field of view and the camera yawing, rolling and bobbing, and at a
+spin of 150 degrees a second: no smearing, trails or ghosts on the cloud edges or at the horizon in the frames looked at,
+because the history is reprojected by each pixel's own cloud distance, not by a depth. Wind at 160 m/s on a still camera
+drifts the clouds with no shimmer. From inside the layer the view is a uniform grey fog (right for a cloud), from above it
+is a sea of cloud with the ground through the gaps. Evidence: board looks `clouds-look-stills` and `clouds-look-video`.
+
+**Not done, and why.**
+
+- **Forward Mobile, Compatibility and the web.** Out of scope by decision; `is_volumetric_clouds_supported()` is false there.
+- **Clouds without the atmosphere.** Nothing is drawn: the sun's colour, the ambient and the haze come from its tables.
+- **XR (multiview) and orthogonal cameras.** One perspective view only, as the atmosphere.
+- **Clouds in reflections and ambient.** The sky's radiance map, reflection probes and SDFGI see the clear sky, so under an
+  overcast the ambient light is still the blue of a clear sky; only the sun is shadowed.
+- **The volumetric fog and the aerial perspective take no cloud shadow**, so a light shaft shows where a cloud shadows the
+  ground. The shadow map is there to be read by the fog's light pass.
+- **Geometry inside the layer.** The compose pass decides per pixel whether the surface is in front of the cloud's
+  (opacity-weighted) distance: a tower that stands in the layer gets the clouds in front of it and none behind, and thin
+  wisps leave a faint outline on it.
+- **A second, high, thin cirrus layer** and **weather** (rain, lightning, wet surfaces; the weather map's third channel is
+  baked and unused for it, item 12 of section 2.73).
+- **More than one sun.** The brightest directional light that shows in the sky, as the atmosphere.
+- **The compose pass sits before the transparent pass but after the sky's own volumetric fog**, so the fog on a sky pixel is
+  drawn under the cloud and not over it.
 
 ### 2.81 Low latency: NVIDIA Reflex and a vendor-neutral limiter on native Vulkan `BUILT 2026-12-07; no gain measurable on the one test setup` *(AAA list item 7, board task 115)*
 
@@ -4803,6 +4941,534 @@ with `GODOT_LOW_LATENCY_FIXED_DELAY_US` first: if the blocked time does not shri
 **Files.** `servers/rendering/rendering_low_latency.{h,cpp}`, `main/main.cpp`; `rendering_device{,_driver}.{h,cpp}`,
 `rendering_server{,_enums}.{h,cpp}`; `drivers/vulkan/rendering_device_driver_vulkan.{h,cpp}`, `dlss_vulkan.{h,cpp}`; docs
 in `RenderingServer.xml`, `ProjectSettings.xml`.
+
+### 2.82 Terrain and foliage: a heightmap terrain with a geometry clipmap on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07` *(AAA list item, board task 117, tag `aaa`)*
+
+The racing game flies over open ground at 100 to 300 m/s with a wide field of view. The engine has no terrain: a scene
+that wants hills today imports one big mesh, which has no level of detail, no layered material and no collision that
+follows it. This item adds the terrain first, then the things that sit on it. It is split into phases below; **phase 1
+(the terrain itself) is built**, the rest are written down and not started.
+
+**What exists, surveyed 2026-12-07.**
+
+- Upstream: godot-proposals #445 ("Add a built-in terrain system", open since 2019) and #6121 ("Implement Terrain", open).
+  Neither has a pull request behind it. `HeightMapShape3D` (collision only) and `GridMap` are all the engine ships.
+- [Terrain3D](https://github.com/TokisanGames/Terrain3D) (MIT, a C++ GDExtension by Tokisan Games) is the add-on people
+  use. Geometry clipmap, regions of up to 2048 texels, a control map that picks up to 32 textures per texel, height
+  blending, an instancer that scatters `MultiMesh` foliage, an editor with brushes.
+
+**Decision: build it into the fork, as a module, and do not integrate Terrain3D.** The reasons, in order of weight:
+
+1. It is a GDExtension, and the fork's web templates and its own rendering settings are the point of the fork.
+   An add-on on `godot-cpp` cannot read `RenderingServer.terrain_get_quality()`, cannot be baked by the WebGPU shader
+   baker, and breaks whenever the fork changes an engine API (the `Color` enum trap, §3 trap 112, is the same
+   kind of break).
+2. Its data model is regions of files with its own editor. The racing game wants one heightmap, a handful of layers and
+   a rule-based paint, driven from a script. Terrain3D's strength (an in-editor sculpting workflow) is a second project;
+   its cost (a control-map format, a region system) is paid even by a user who only wants to fly over a heightmap.
+3. The LOD scheme is the part the game depends on, and it needs to be understood to the vertex: no popping or cracks at
+   300 m/s. Owning it is cheaper than auditing someone else's.
+
+Ideas taken from Terrain3D, not code: the clipmap, layer texture arrays, height blending, `MultiMesh` instancing for the
+foliage phase. A game that already uses Terrain3D keeps using it; the class names do not collide (`HeightmapTerrain3D`,
+`TerrainLayer`).
+
+#### Phases
+
+| Phase | What | Status |
+|---|---|---|
+| 1 | `HeightmapTerrain3D`: clipmap LOD with geomorphing, `HeightMapShape3D` collision, layered splat material with height blending, rule-based layers, `rendering/terrain/quality` | **DONE** |
+| 2 | Sculpt and paint: runtime edits to height and splat maps (dirty-rectangle texture updates, collision patching), an editor plugin with brushes, a road/decal layer painted into the splat map | open |
+| 3 | Runtime virtual texturing for the layered material (one page table, a tile cache, roads and decals baked into pages) so that a layer count above 8 and long view distances cost a fixed number of samples | open |
+| 4 | Foliage: GPU-instanced grass and trees from the terrain's rules (a compute pass writes a visible-instance list per chunk), wind from one shared field, craft interaction (a pushed-grass texture written by nearby bodies), density from the splat layers | open |
+| 5 | Impostors for trees at distance (octahedral atlases baked from a mesh), and a hierarchical LOD for distant scenery (merged proxy meshes per terrain tile) | open |
+
+Phases 4 and 5 depend on §2.76 (GPU-driven culling) for their draw counts, and on the terrain exposing chunk bounds,
+which phase 1 does not do on purpose (see "What phase 1 does not do").
+
+#### Phase 1: how it works
+
+**Node and resources** (`modules/terrain/`, class docs in `modules/terrain/doc_classes/`):
+
+- `HeightmapTerrain3D` (`Node3D`): `heightmap` (a `Texture2D`, red channel), `height_scale` (metres per unit of the
+  channel), `texel_size` (metres per texel), `layers` (up to 8 `TerrainLayer`), `splat_map_a` / `splat_map_b` (optional
+  painted weights), `use_layer_rules`, `height_blend`, `cast_shadows`, `visual_layers`, and the collision group
+  (`collision_enabled`, `collision_downsample`, `collision_layer`, `collision_mask`). Queries: `get_height_at()`,
+  `get_normal_at()`, `is_position_inside()`, `get_terrain_size()`, `get_height_range()`, `get_clipmap_info()`.
+  Only the node's position is used; rotation and scale are ignored.
+- `TerrainLayer` (`Resource`): `albedo`, `normal`, `roughness_texture`, `height_texture`, `tint`, `tile_size`,
+  `roughness`, `normal_strength`, `height_influence`, and the placement rules `rule_enabled`, `rule_min_height`,
+  `rule_max_height`, `rule_height_falloff`, `rule_min_slope`, `rule_max_slope`, `rule_slope_falloff`, `rule_noise`,
+  `rule_noise_scale`, `rule_strength`.
+- `RenderingServer.terrain_set_quality()` / `terrain_get_quality()` / `is_terrain_supported()` and the project settings
+  `rendering/terrain/quality` and `rendering/terrain/layer_texture_size`. `is_terrain_supported()` is false only on the
+  dummy renderer; the terrain then keeps its data, queries and collision and draws nothing. The shader is an ordinary
+  spatial shader with vertex texture fetch, so it needs no bake requirement bit, no renderer code and runs on Mobile and
+  Compatibility too (not measured there).
+
+**Geometry clipmap.** The terrain is drawn as nested square rings of grid cells around the camera. Ring `L` has cells
+`2^L` texels across, is `4 * block` cells on a side with a hole `2 * block` cells on a side where ring `L - 1` sits.
+Level 0 has no hole. The block is 16, 32, 48 or 64 (quality Low to Ultra), so a ring covers `2 * block * 2^L` texels
+either side of the camera. The number of levels is the least that reaches the far end of the map.
+
+- A ring is four strips (bottom, top, left, right) of meshes made once and shared by every level and every placement;
+  the strip sizes are `4 * block` by `block - 1, block, block + 1` and `block - 1, block, block + 1` by `2 * block`.
+  Each frame, ring `L` is centred on the camera rounded to a multiple of `2 * 2^L` texels. The finer ring is then off
+  centre in its hole by -1, 0 or +1 cells, which is why the strips change size by one cell and nothing else. All of the
+  layout is `HeightmapTerrain3D::compute_layout()`, which the unit test checks for gaps and overlaps at ten camera
+  positions on two block sizes.
+- **Cracks.** Every vertex of every ring is computed by the same function of its position in texel space: the heightmap
+  is fetched with `texelFetch` and interpolated by hand, so the same position gets the same height whichever ring draws
+  it. A ring's outer edge lies on the next ring's lattice.
+- **Popping.** In the outer band of a ring (from about 70 % of the way to its outer edge) a vertex on an odd lattice line
+  slides back one cell towards the coarser lattice, by a factor that is a function of the *camera's* distance, not of the
+  snapped ring centre. At the outer edge every vertex is where the coarser ring has one, so the surfaces are identical;
+  inside the band the change is continuous in camera position, so the ring snapping each `2 * 2^L` texels moves no
+  visible surface. The band starts beyond the finer ring's furthest hole edge, so the inner edge of a ring is never
+  morphed. Shading does not depend on the ring: the normal comes from a normal texture sampled per pixel, not from the
+  vertices.
+- **Culling.** Each strip is an instance with a custom AABB from the height range, so the frustum culls strips that are
+  behind or beside the camera. Strips wholly outside the map are hidden.
+- **Motion vectors.** The strip's position is an instance shader parameter, not its transform, so the previous-frame
+  evaluation that TAA and FSR 2 use sees the same lattice and reports zero motion for the ground, instead of a
+  whole-cell jump each time a ring snaps.
+
+**Material.** One `ShaderMaterial` for the whole terrain.
+
+- The per-texel data is two textures: heights as `RF` (nearest, read with `texelFetch`) and the unit normal's x and z as
+  `RG8` (linear). Both are made on the CPU at load, in parallel, from the heightmap: a 2049 by 2049 map takes well under
+  a second. Heights are also kept on the CPU for the queries and the collision.
+- The layers are two `Texture2DArray`s built at load: albedo with roughness in alpha, and normal (x, y) with height
+  in blue. Textures are resized to the biggest layer texture, capped by `rendering/terrain/layer_texture_size`
+  (default 2048), and given mipmaps.
+- Weights come from two `RGBA8` splat textures (8 layers). With no `splat_map_a`, they are generated from the layers'
+  rules on the CPU: layer 0 is the base and takes what is left; layers 7 down to 1 take their share by height band,
+  slope band and a two-octave value noise that roughens the edges. Painted maps take over when assigned.
+- The pixel shader keeps the strongest 2, 4, 4 or 8 layers (Low to Ultra), samples each with explicit gradients so the
+  branch is safe, and blends them with height blending (a layer's weight plus its height texture's value, kept within
+  `height_blend` of the highest). Detail normals are combined with the terrain normal as a world-space offset.
+- High and Ultra map steep slopes (normal.y below 0.82) from the side as well, so cliffs do not stretch the top-down
+  projection; Ultra adds a second, rotated, lower-frequency lookup per layer blended by a low-frequency noise so a tile
+  does not repeat visibly.
+
+**Collision.** A `StaticBody3D` with a `HeightMapShape3D`, built in a game (not in the editor), as an internal child.
+`collision_downsample` samples every `n`th texel (resampled so the shape covers the same area when the map size minus
+one is not a multiple of `n`). The shape is scaled by the texel size through the `CollisionShape3D`'s transform.
+
+#### Quality table
+
+Measured 2026-12-07 on the RTX 4080 SUPER, native Vulkan Forward+, 1920 x 1080, field of view 100, the 2049 x 2049
+map at 4 m a texel (an 8 km square with 700 m of relief), a directional light with a 600 m shadow cascade, flying at
+250 m/s along `webgpu_tests/terrain/project/main.gd`'s path. Cost is `viewport_get_measured_render_time_gpu()`, the
+**10th percentile** of 800 frames, over two runs (both runs agree to 0.01 ms at Low, Medium and High, 0.03 at Ultra). The
+GPU was shared with other builds and tests while this ran, so the medians and 90th percentiles are not worth quoting;
+p10 is the figure that survives that. The scene without the terrain costs 0.07 ms, so the last column is the terrain's own.
+
+| Quality | Clipmap block | Levels | Draws | Triangles in view | Layers a pixel blends | GPU p10 | Terrain's share |
+|---|---|---|---|---|---|---|---|
+| Low | 16 | 8 | 22 | 40 k | 2 | 0.32 ms | 0.25 ms |
+| Medium (default) | 32 | 7 | 19 | 143 k | 4 | 0.37 ms | 0.30 ms |
+| High | 48 | 6 | 16 | 286 k | 4 + side mapping | 0.46 ms | 0.39 ms |
+| Ultra | 64 | 6 | 15 | 476 k | 8 + side mapping + anti-tiling | 0.53 to 0.56 ms | 0.46 to 0.49 ms |
+
+The cost is nearly all pixel work: the terrain covers most of the screen, and its vertex cost is a few hundred thousand
+triangles with four texel fetches each. That it is under half a millisecond at Ultra is the reason to leave the default at
+Medium rather than Low: Low saves 0.05 ms and shows the clipmap's rings at 32 cells instead of 64.
+
+**Checks** (`webgpu_tests/terrain/run.sh`; unit tests in `modules/terrain/tests/test_terrain.h`):
+
+- *Rings tile.* `compute_layout()` against ten camera positions on two block sizes: no gaps, no overlaps, every strip on
+  its ring's lattice. A unit test, so a regression is caught without a GPU.
+- *Cracks.* A 640 x 360 fly-over at 750 m/s equivalent (12.5 m a frame) with a pure magenta background: a magenta pixel
+  below a column's skyline is a gap in the surface. Low: 2 stray pixels in 45 frames (both single anti-aliased pixels at
+  a spire's tip, beside white snow), High and Ultra 0. **To prove the check can fail**, the morph was switched off in a
+  scratch build: 559 pixels. Nothing was left in the tree.
+- *Pops.* The same view 0.0005 texel either side of the camera position where ring `K` snaps, against a control that
+  moves as far without crossing a snap, K = 0 to 4. With the morph: across the snap 33, 25, 37, 28, 6 differing pixels
+  against 39, 29, 26, 28, 13 for the control, so the snap is not seen. Without the morph (the same scratch build): 131
+  against 31 at K = 2, so the check can see a pop. The residual 10 to 40 pixels in the control is the shadow cascades and
+  the camera moving 2 mm.
+- *Collision.* 400 vertical rays at random points against `get_height_at()`: worst error 0.3 mm at
+  `collision_downsample` 1 on Box3D (the default), Jolt and GodotPhysics3D alike (selected through the project setting;
+  the `--physics-engine` flag is not enough here, the script prints the setting), 1.2 m at 2 on this very rough map.
+- *Editor.* The editor opens a scene holding a `HeightmapTerrain3D` headless without an error.
+
+**Look**: the hand-off screenshots and the fly-over video are on the board, task 117.
+
+
+#### What phase 1 does not do
+
+- No chunks, so no per-chunk occlusion culling or streaming: the heightmap lives whole in GPU memory (about 14 bytes a
+  texel plus the splat maps) and on the CPU (4 bytes a texel). A map of 4097 by 4097 is 230 MB; the limit is 64 million
+  texels.
+- Editing at run time (phase 2): changing the heightmap rebuilds everything.
+- The terrain does not receive decals or roads except by painting the splat maps by hand (phase 2 and 3).
+- Not measured on the web: the module builds there (no native-only code), the shader uses only features WebGPU has, but
+  the task is native Vulkan Forward+ only.
+
+### 2.83 Water upgrades: what makes a sea look like a AAA one `PHASE 1 DONE 2026-12-07 (native Forward+)` *(board task 127, follows 2.79)*
+
+The user looked at the 2.79 ocean and said "right direction, but research what makes AAA water look so amazing". The
+research (two sourced reports, kept with the board task) ranked what a sea like that does that ours did not. This is
+those items in that order, each a `WaterSurface3D` property with a look, native Vulkan Forward+ only (the web keeps the
+flat plane and compiles the same code). Nothing here changes the height queries.
+
+**What I checked before building.** The reports are another model's work. The load-bearing claims:
+
+- *Slope variance from the spectrum.* A pixel that cannot resolve a cascade sees its waves as slope variance, and for a
+  Gaussian sea that is the sum over modes of `k_i k_j |h|^2` (Parseval). Checked against the slope texture the GPU wrote
+  (`get_slope_variance()` against the mean of `sx^2, sz^2, sx sz` over every cascade layer read back
+  with `texture_get_data`, at a frozen wave time): choppy sea (0.03259, 0.02706, 0.00886) from the GPU against (0.03264,
+  0.02711, 0.00890) from the spectrum, storm (0.05227, 0.04457, 0.02191) against (0.05242, 0.04466, 0.02200). Within 0.3%.
+- *Beckmann with a covariance is the right lobe.* `D(h) = exp(-q/2) / (2 pi sqrt(det S) cos^4 theta_h)` with `q` the
+  Mahalanobis distance of the half vector's slope, `S` the slope covariance: it integrates to one over the projected area,
+  and for `S = sigma^2 I` it is Beckmann with `alpha^2 = 2 sigma^2`. The report's text mixes that up; the code uses the
+  covariance directly.
+- *The report's caustic ranking assumed a Hessian from the slope texture would do.* It does not: the second derivative
+  of a texture is noise below a metre of depth (see below).
+
+**1. Wave slope variance, anisotropic glitter (`slope_filtering`, `glitter_strength`).** Each cascade that fades out with
+the pixel's footprint hands `(1 - w^2) V_c` of its slope covariance `V_c` to the pixel's roughness, in world axes, from
+`OceanSpectrum::get_wave_statistics()` (computed once per spectrum, a loop over the grid; at Ultra a millisecond or two).
+The surface shader now has a `light()` function, because the engine's GGX is isotropic: it evaluates the covariance
+Beckmann lobe, so the sun's highlight is stretched along the view as on a real sea, and does not move when the
+resolution does. It also sets the roughness the engine's sky reflection uses (`trace(S)^(1/4)`), lowers Fresnel at
+grazing angles by the roughness (Lagarde), and rolls the brightest part of the highlight off (`x / (1 + 0.4 x)`) after a
+`glitter_strength` of 0.6: physically a sea's glitter is several times brighter than anything else in view, which turns
+the path into a white slab on a tonemapped screen. **Measured** (1080p, `sun` pose, 12 frames at a fixed 30 fps, the
+high-pass of the luminance, i.e. frame minus its 7x7 blur, over the water): high-pass energy 0.0281 to 0.0154 on a choppy
+sea and 0.0410 to 0.0302 in a storm; frame to frame change of it 0.0310 to 0.0187 and 0.0599 to 0.0450. With the
+filtering alone switched off (everything else new) the choppy figure is 0.0204, so a quarter of the improvement is the
+variance and the rest is the narrower normal the reflection reads and the rolled off highlight. A storm gains less
+because its resolved waves are steep.
+
+**2. Crest scattering (`crest_scattering`, `crest_color`).** Light through a thin crest towards the eye, in `light()`:
+`pow(saturate(V . -(L + 0.6 N)), 3)` (the Barre-Brisebois form) times a thickness that is the crest's height over the sea's
+height spread plus the pinch of the Jacobian. Everything is already in the shader; no extra texture reads.
+
+**3. Caustics (`caustics`, `sun_path`).** Reconstructs the seabed from the depth buffer behind the water, lays a
+procedural filament pattern (four folded sine fields, two layers drifting opposite ways, a slightly different offset per
+colour for the fringes) along the refracted sun ray, and multiplies the colour behind the water. The pattern is not wave
+locked: I first built the physically motivated version (`1 / det(I + a H)` with the Hessian of the surface from
+differences of the slope texture) and it is a speckle, not a web of lines, because the second derivative of a texture
+two texels apart is noise at the scale caustics form (Hessian version removed; the commit history has it). The sun comes
+from `sun_path` or the first visible `DirectionalLight3D`, found by walking the tree every two seconds while none is
+cached. Faded out below 4 to 16 m of water, and not drawn at Low. **Trap 2.83-a: `mix(1.0, gain, 0.0)` is NaN when `gain`
+is infinite**, and the pattern's `1 / length(...)` is, so a sea turned white wherever the caustic ran: clamp the gain
+before the mix.
+
+**4. Reflections: ray traced reflections not used, the depth search improved.** The ray traced reflections of 2.71 are
+launched from the G-buffer the depth pre-pass writes (depth and normal/roughness of the opaque surfaces) and read back by
+the scene shader at the pixel's screen position. The water is a transparent surface drawn after the opaque pass, so it is
+not in that G-buffer, and putting it there (a proxy surface in the pre-pass) would put the water's top into the depth
+buffer that the water reads to find what is underneath it, which is how it gets its thickness, refraction and caustics.
+Doing the trace inside the water's own shader needs ray queries, which a spatial shader cannot use. So the 2.71 path does
+not fit without a second copy of its resolve, and I did not build one. Instead the existing march was fixed where it
+was visibly wrong: on the game's beach the reflection was a stipple of single pixels. It marches a smoothed normal (the
+cascades the pixel covers at least four times, so the finest ripples do not choose the ray), refines a hit by bisection,
+accepts a thicker hit (`3 stride + 1 m`, because a ray at a grazing angle passes behind a thin strip of beach and was
+counted a miss), reads the screen's mip chain at a level that grows with the cone's width (`log2(alpha * travel / pixel)`)
+and fades the hit out with roughness. A per pixel jitter of the start was tried and gave a dither pattern that only
+temporal anti-aliasing would hide; it is out. A hierarchical depth buffer would help rays that skip over thin geometry;
+the engine has none for the transparent pass (the fork's occlusion culling keeps one, of last frame's depth, in a layout
+the water cannot bind), so that stays open.
+
+**5. Shoreline (`shore_waves`, `shore_wave_height`, `shore_wave_period`, `shore_extent`, `shore_capture_mask`).** The
+water needs the ground to know where the shore is, and the depth buffer from the main camera is the wrong place to read it:
+it gives the ground along the view ray, which moves with the camera. So `WaterSurface3D` renders the ground itself.
+
+- *Capture.* An orthographic camera looking down, on a viewport of its own (`viewport_create` and friends, nothing in
+  the scene tree), made when the camera has strayed a quarter of the window (never more often than every 0.4 s) and on
+  `request_shore_capture()`. A compositor effect at the post-opaque stage hands the viewport's depth texture to the
+  `OceanGPU`, whose compute pass (`water_shore.glsl`, `MODE_GATHER`) writes the ground map: height, slope (over three
+  texel scales, so a bumpy terrain does not make the waves wobble), and a valid flag. The window is a whole number of
+  texels so the same ground is the same numbers in every capture. The water's own vertex shader draws nothing into the
+  capture (`CAMERA_VISIBLE_LAYERS` bit 30; assigning `POSITION` in a spatial `vertex()` was tried first and removes the
+  whole surface even when its `if` never runs: **trap 2.83-b**).
+- *Waves.* `MODE_SIM`, every frame over the window. The phase of a wave is `-F(k0 d) / slope - omega t` with `F(u) =
+  sqrt(u^2 + 4u)` an approximation of the integral of the wave number (Eckart's dispersion), so the crests follow the
+  isobaths however the beach bends. Height grows by Green's law until it reaches 0.78 of the depth, then follows it down;
+  close to the waterline a swash tongue (0.7 of the offshore height) keeps going up the beach with its height decaying
+  and a slower phase. The profile steepens and warps towards a sawtooth as the wave breaks, the crest leans towards the
+  land, and the foam of the crest decays behind it (0.6 a second). Crest position and height vary along the shore with
+  noise. The sea's own waves are scaled to 15% in the shallows (`sea_weight`, the same function in the vertex shader).
+- *Texture cost.* Medium 512x512, High and Ultra 1024x1024: the ground RGBA32F, waves and swash RGBA16F, plus a previous
+  copy of the two for when the window moves (the maps are read back at the shifted position, so the wet line survives
+  a recapture); 48 MB at 1024.
+- *Not done.* The shoreline crests do not refract around headlands by anything but the isobaths; there is no longshore
+  current; the surf is the same everywhere along a straight beach apart from the noise. `shore_wave_height` is one value
+  for the whole coast, not read from the spectrum.
+
+**Waterline and underwater view: 2.85, not here.** The buoyancy work (2.85) landed on `webgpu-4.8` while this
+was being finished and built the view from under the surface (fog, absorption, a waterline split, its own caustics:
+`caustics_strength` and friends). The two sets are different things: `caustics` here is the web of light on what a camera
+above the sea sees through it, `caustics_strength` there is the same light for a camera below it. The statement in 2.85
+that "nothing seen from above the surface gets caustics" was true until this section. Spray particles: not built.
+
+**The height queries follow the shore (the 2.85 constraint).** Buoyancy reads `get_height_at()`, so a shore that changes
+the drawn surface has to change the answer. The surface shader scales the sea's own waves by a weight of the water's
+depth and adds the shore wave; the CPU now does the same. After each capture the ground map is read back
+(`texture_get_data_async`, 16 MB at 1024 texels, once per capture) and `_apply_shore_height()` evaluates `sea_weight`
+and the shore wave (the same formulas as `water_shore.glsl`, ported line for line, including its hash noise) at the four
+texels round the point and interpolates, as the GPU's sampler does; only the horizontal lean of the crests is left out.
+`get_height_at()`, `get_heights_at()` and the height of `get_surface_position_at()` use it; `get_normal_at()` does not (the
+long waves' normal, un-shrunk). **Checked** with a frozen sea, `webgpu_tests/water_look/run.sh x --shorecheck`: 3433 random
+points over the beach where the shore wave is above 2 mm, GPU map (half precision, bilinear) against `get_height_at()`:
+rms 0.376 m of wave, rms difference 0.015 m, largest 0.107 m (at a steep crest, where a phase of 100 rad turns single
+precision rounding into a few millimetres). The old check (`--verify`, shore off) is unchanged: rms difference 0.053 m on
+a 1.01 m rms sea at Medium, where the CPU sums only the two long cascades. `webgpu_tests/buoyancy/run.sh` passes after the
+merge (headless, so with no shore data; the shore is untested under floating bodies).
+
+**Cost** (RTX 4080 SUPER, 1920x1080, the viewport's own GPU timer, p10 of 300 frames under a fixed 1500 layer overdraw
+so the clocks stay up, best of three; the card is shared). The simulation passes run between frames and the viewport
+timer does not see them; the shore passes are in that group.
+
+Ultra quality, a view that is half water (`horizon`) and a view down a beach (`shore`), 1920x1080, no overdraw
+load (the frames are under a millisecond, so the clocks are low and the figures are an upper bound; best of three
+runs by the 10th percentile of 600 frames, repeatable to about 0.02 ms). The overdraw load of 2.79's table was tried
+first and is useless for a cost this small: the 22 ms frame it makes buries it in a run to run noise of 0.7 ms.
+
+| GPU ms, viewport timer | horizon view | shore view |
+| --- | --- | --- |
+| 2.79 water (the previous binary) | 0.84 | 0.78 |
+| this water, crest scattering, caustics and shore waves off (the new light(), slope variance, the new reflection march) | 0.85 | 0.82 |
+| + crest scattering | 0.83 | 0.79 |
+| + caustics | 0.96 | 0.84 |
+| + shore waves (the surface's share) | 0.89 | 0.82 |
+| all on | 0.95 | 0.89 |
+
+So the whole of this section costs 0.11 ms at Ultra against 2.79 on both views. Outside the viewport timer:
+
+- *The shore simulation pass* (1024x1024 texels, High and Ultra): about 0.06 ms a run (wall time of a CPU bound frame
+  at `GODOT_WATER_SHORE_BENCH_REPEAT` 41 against 1; noise 0.01 ms). Medium (512x512) a quarter of that.
+- *A ground capture*: one orthographic render of the scene's opaque geometry at 1024x1024 plus the gather pass, made
+  when the camera has strayed a quarter of the window, at most every 0.4 s. On the small scratch scene (a dev build, CPU
+  bound) it lengthens its frame by 2 to 7 ms (the longest frame 30.5 ms against 28.9 and 23.9). In a real scene it is a
+  second view of the scene's static geometry; `shore_capture_mask` leaves out what is not needed, and
+  `shore_waves = 0` takes it away.
+- *The spectrum statistics*: a loop over every grid texel of every cascade when the spectrum changes (a few
+  milliseconds at Ultra on the main thread, once), not per frame.
+- *Memory at 1024 texels*: 16 MB for the ground map, 8 MB each for waves, swash and their two copies, 48 MB.
+
+
+**Files.** `modules/water/water_shaders.cpp` (the surface shader), `water_shore.glsl`, `ocean_gpu.{h,cpp}` (the shore
+maps), `ocean_spectrum.{h,cpp}` (`get_wave_statistics`), `water_surface_3d.{h,cpp}` (properties, capture, sun),
+`register_types.cpp` (the three global shader parameters), `doc_classes/WaterSurface3D.xml`. The new compute shader is in
+the water group's bake requirement (`GROUP_BAKE_REQUIRES_WATER`), so no new bit was taken and `shader_baker_export_plugin.cpp`
+is unchanged. `GODOT_WATER_SHADER=<file>` replaces the surface shader at run time (a developer aid, so a look can be
+tuned without relinking).
+
+### 2.84 Beach sand that the sea wets: `SandMaterial3D` and the swash map `PHASE 1 DONE 2026-12-07 (native Forward+)` *(board task 129, follows 2.83)*
+
+The user, of the racing game's beach: "look up how to make the sand even more realistic and AAA". The research report
+ranks six things (the first, wet sand driven by wave run-up, is by far the largest in looks per millisecond); this is
+that item and the three behind it, as an engine offer rather than a game-side shader: a material, and the shore data the
+sea already has. The game's own terrain shader is not replaced; a copy of it read the same data for the look hand-off
+(it already had a sine "tide", ripples, footprints and sparkle, which is why its beach looked good in a still).
+
+**The data (2.83).** `water_shore_swash`, `water_shore_rect` and `water_sea_level` are global shader parameters, added when
+the module starts (so a shader that declares them compiles whether or not a `WaterSurface3D` is running; `get_*` on a
+global parameter is editor only, so the node never queries them) and written every frame by the node that has shore data on
+(`shore_publish`). The swash map's R channel is the highest water that has been over each 1 to 2 m texel lately, relative
+to the sea's rest level, falling at `swash_dry_rate` (0.004 m/s) once the sea has gone; G is the water's height now; B is
+1 where the swash has just left. It needs no ground height: sand is wet where its own height is below the highest recent
+water, and the sand's own fragment position says so at full resolution. The map survives a window move (the previous
+copy is read at the shifted position).
+
+**The material.** `SandMaterial3D` is a `ShaderMaterial` subclass that owns its shader (not saved with the scene, so a
+better shader reaches old scenes), so its parameters are the shader's. `get_shader_source()` returns the code for a
+material of your own. In `light()` because of the glints, so it has its own diffuse, GGX and Fresnel.
+
+1. *Wet and dry.* `wet = 1 - smoothstep(-edge_softness, 0, y - peak)` with `y` the fragment's height over the sea and
+   `peak` the swash's R plus a little noise, so the edge is the sea's and not a clean line. Porosity darkening after
+   Lagarde and Jensen et al.: `albedo^(1 + 1.1 d) * (1 - 0.18 d)` (a power, not a multiply, so the saturation rises as the
+   light is lost), roughness 0.95 to 0.5. A thin film on sand the water has just left (a band 12 cm of height above the
+   water now, thinning upwards) takes roughness to 0.1 and flattens the ripples under it, so it catches sun and sky.
+2. *Ripples and grain.* Crests across the wind, phase warped by fbm and broken along their length by another, a sharpened
+   crest, from the world position (no tiling, works on any mesh), differentiated by two taps for the normal; fading out
+   with the wetness, the slope (steeper than about 25 degrees has none) and the distance. Grain: a high frequency
+   normal and albedo noise, fading at 15 to 30 m.
+3. *Foam residue.* A band 3.5 to 10 cm of height below the peak where the water now is lower than it was, times a two
+   scale threshold noise, mixed to a white.
+4. *Glints.* Hash per 4 mm cell, 18% of cells have a grain whose normal is tilted at random; it shines where the half
+   vector falls inside `pow(dot(n, h), 900)`; the weight fades to zero with the dry-sand mask and the distance. This is
+   the cheap form (random normals per cell, not the stochastic microfacet BRDF of Deliot and Belcour, which needs a
+   per-light table); it is stable because the cells are fixed in the world.
+
+**Not built, written down.** Footprints and vehicle tracks (a scrolling displacement buffer the same shape as the swash
+map, written by whatever walks or drives, the sand reading it for a normal and a darker, wetter print; the swash map's
+texture layout and the `water_shore_rect` convention are meant to be copied for it) and shell, pebble and weed scatter
+(GPU placement from the wrack line `peak - y` band, indirect draws). Neither needs anything the maps do not already
+give. Parallax occlusion on the ripples: left out, they are 5 mm high.
+
+**What the numbers say.** the sand shader, at 1920x1080 with sand filling the picture (best of three runs by the 10th
+percentile of 600 frames, GPU ms, clocks low so an upper bound): a `StandardMaterial3D` beach 0.18 ms, the sand shader
+0.24 to 0.25 ms (so it costs about 0.06 ms more with the water switched off: the ripples, the grain and the glints), and
+with the sea running (the swash lookup, the film, the lace) the sand shader is about 0.18 to 0.21 ms over the
+`StandardMaterial3D` beach (0.53 against 0.32 ms on one view, 0.75 against 0.57 on the other), mostly the second
+lighting term it adds to a sea that is also drawn. The swash map itself is the shore simulation of 2.83 (0.06 ms a
+frame at 1024x1024) and costs nothing extra for the sand.
+
+**Files.** `modules/water/sand_material_3d.{h,cpp}`, `sand_shaders.{h,cpp}`, `doc_classes/SandMaterial3D.xml`,
+`register_types.cpp`. `GODOT_SAND_SHADER=<file>` replaces the shader at run time (a developer aid).
+
+### 2.85 Buoyancy, ships and swimming on the water module `PHASE 1 DONE 2026-12-07 (native; Box3D, Jolt and GodotPhysics3D)` *(AAA list follow-up to 2.79, board task 128, tag `aaa`)*
+
+2.79 gave the sea a height query and nothing that uses it: a boat in the racing game would have to do its own sums. This
+is the general answer, not one game's: a node that floats a `RigidBody3D`, a propeller and rudder, a swimmer, and what
+the camera sees under the surface. Every force goes through the generic physics API (`apply_central_force`,
+`apply_torque`, the body's own mass, inertia and centre of mass), so the same scene behaves the same on all three
+engines; the engines' own buoyancy is not used (Jolt has one in its C++ API, the server interface does not expose it,
+and Box3D and GodotPhysics3D have none).
+
+**Where it lives.** `modules/water/`, next to `WaterSurface3D`. The physics nodes sit behind `PHYSICS_3D_DISABLED`; the
+swimmer and the underwater pass do not need physics. Nothing under `servers/rendering/` changed but one project setting,
+so no shader toolchain file changed and the bake key (`webgpu_tests/bake_key`) is untouched; no ShaderRD bit was needed
+(the underwater pass is a spatial shader of the module, not a renderer variant, so `1<<17` stays free).
+
+**The API.**
+
+- `Buoyancy3D` (Node3D, child of a `RigidBody3D`). `mode` is `MODE_HULL` or `MODE_VOLUME`; `body_path`, `water_path` (empty
+  is the first `WaterSurface3D` in the scene; a path that names nothing is the flat plane), `fallback_water_level`,
+  `fluid_density` (1025), `gravity` (0 is the project's), `buoyancy_scale`, `water_velocity` (a current), `keep_awake`,
+  `enabled`. Hull: `hull_mesh`, `viscous_drag`, `pressure_drag_linear/quadratic`, `suction_drag_linear/quadratic`,
+  `pressure_falloff`, `suction_falloff`, `reference_speed`, `reference_length`, `slam_strength`, `slam_time`. Volume:
+  `volume_size`, `volume_resolution`, `sample_points`, `sample_volume`, `sample_height`, `linear_drag`, `quadratic_drag`.
+  Queries: `is_supported()`, `get_water_height_at()`, `is_in_water()`, `get_submerged_volume()`,
+  `get_submerged_fraction()`, `get_total_volume()`, `get_buoyancy_force()`, `get_drag_force()`,
+  `get_hull_triangle_count()`, `get_update_time_usec()`, `get_average_update_time_usec()`, `rebuild()`.
+- `ShipPropulsion3D` (Node3D at the propeller, child of the same body). `throttle`, `rudder` (-1..1; positive turns to
+  starboard), `max_thrust`, `reverse_ratio`, `free_speed`, `engine_response`, `propeller_diameter`, `rudder_offset`,
+  `rudder_area`, `rudder_max_angle`, `rudder_rate`, `rudder_aspect`, `rudder_stall_angle`, `prop_wash`; queries
+  `get_speed()`, `get_forward_speed()`, `get_yaw_rate()`, `get_thrust()`, `get_engine_state()`, `get_rudder_angle()`,
+  `get_propeller_submersion()`.
+- `Swimmer3D` (Node3D at a character's feet). `get_state()` (`STATE_DRY/WADING/SWIMMING/SUBMERGED`), `is_in_water()`,
+  `is_head_underwater()`, `get_surface_height()`, `get_surface_normal()`, `get_submerged_depth()`,
+  `get_submersion_ratio()`, `get_eye_depth()`, `get_wade_speed_scale()`, `compute_swim_velocity(velocity, wish, delta)`,
+  signal `state_changed`. The class reference has a full `CharacterBody3D` movement example.
+- `WaterSurface3D` gained `underwater_effect`, `underwater_visibility`, `caustics_strength/scale/speed/light_direction`,
+  `WaterSurface3D.is_underwater_effect_supported()` (static), `is_underwater_effect_active()`, `is_camera_underwater()`,
+  `get_camera_depth()` and the signal `camera_submerged_changed`; project setting `rendering/water/underwater_effect`.
+
+**The hull model** (Kerner's boat model for Just Cause 3, in `Buoyancy3D::_tick_hull`). The simulation hull is any closed
+low polygon mesh; it is welded, and its winding is judged from the signed volume it encloses (Godot's clockwise front
+faces arrive inside out for a cross product, so a plain `BoxMesh` works either way round). Each tick the vertices are
+moved to world space, the water height is asked once per welded vertex, and every triangle is cut at the waterline (the
+depth is linear over a triangle, so an edge crossing it is cut where it is zero). On every wet piece:
+
+- **Hydrostatic pressure**: `F = -n * rho * g * mean_depth * area`, applied at the pressure centre of the piece, each
+  corner weighted by `(S + d) / 4S` with `S` the sum of the three depths (exact for a linear depth, where the centroid
+  is not). That is buoyancy, and a heeled hull's righting moment comes with it. For a closed hull in still water the
+  force is exactly `rho g V`.
+- **Skin friction**: `-0.5 rho Cf A |v_t| v_t` along the face, `Cf` the ITTC 1957 line at the Reynolds number of the
+  hull's length.
+- **Pressure and suction drag**: faces moving into the water take `q_ref (c1 s + c2 s^2) A cos^f` against their normal,
+  faces moving away from it the suction on the other side, `s` the speed over `reference_speed`, `q_ref` the dynamic
+  pressure at that speed. The coefficients are therefore dimensionless.
+- **Slamming**: a face that went from dry to wet this tick, moving into the water, loses `slam_strength` times its share
+  of the body's momentum along its normal, scaled by how fast it went under (`slam_time`); bounded by the momentum the body
+  has, so it cannot reverse a motion.
+- Before applying, drag is limited so it can take a body's linear and angular velocity to zero in one tick but never
+  past it (an explicit step with a stiff drag would otherwise ring); the engine's inverse inertia tensor does the
+  angular half.
+
+Volume mode puts the body's volume on a grid of cells (`volume_size`, `volume_resolution` or your own
+`sample_points`), floats each with `clamp(0.5 + (h - y) / cell_height, 0, 1)` of its volume, the cell height being
+the vertical extent of the cell whichever way it is turned, and damps each cell's motion by its submerged share. It
+is exact for an upright box in flat water and costs about a tenth of a hull.
+
+**The propeller and rudder** (`ShipPropulsion3D`). Thrust `T = Tmax (n^2 - n v / v_free)`, `n` the engine's setting after
+its lag, `v` the speed along the shaft: an advance-ratio curve that falls to zero at `v_free * n`, times how much of the
+propeller disc is under the water, reverse at `reverse_ratio`. The rudder is a flat foil at `rudder_offset`: lift
+`2 pi AR / (AR + 2) * alpha` to the stall angle and a stalled fall after it, drag `0.02 + CL^2 / (pi AR 0.8)`, the
+water that reaches it being the ship's own motion plus the propeller's wash from momentum theory
+(`sqrt(T / 2 rho A_disc) * prop_wash`), so a boat turns with the engine running at a standstill and a drifting boat
+with the engine off barely turns. The angle of attack wraps at half a turn because a flat plate is symmetric, so
+reversing steers backwards without a special case.
+
+**The underwater pass** (native Vulkan Forward+ only; `WaterSurface3D`). The surface is now drawn from both sides
+(`cull_disabled`): from below it is a window onto what is above, squeezed into the cone where light can leave the water
+(Snell, 1.33), a mirror of the water beyond it (total internal reflection), with a Schlick fresnel between. A screen
+filling quad follows the camera while it is at or under the surface and draws two passes with `next_pass`: a multiply
+pass that takes the absorption out of everything seen through the water and lights the sea floor with caustics, and an
+add pass that puts back the light the water scatters (tinted by the depth of the camera). Both rebuild each pixel's ray
+and the flat plane of the surface under the camera from uniforms, work out how much of the ray is under it (to the
+depth buffer or to where it leaves the water), and leave pixels whose near plane point is in air alone, which is what
+puts the waterline across the screen when the lens is half in. Caustics are a procedural ridged pattern projected along
+`caustics_light_direction`, faded with depth and by the angle of the floor to the light (the normal comes from the
+screen derivatives of the depth). Off, or where `is_underwater_effect_supported()` is false, the quad is hidden and the
+water is simply culled from below as before; `is_camera_underwater()` and `camera_submerged_changed` still work for a
+game's own fog and audio.
+
+**The switches.** `Buoyancy3D.enabled`; `WaterSurface3D.underwater_effect`; `rendering/water/underwater_effect`;
+`RenderingServer.water_set_enabled()` (the existing switch: off, no underwater pass); `WaterSurface3D.is_underwater_effect_supported()`.
+The physics nodes have no renderer dependence and nothing to fall back from: with no `WaterSurface3D` they float on a
+flat plane.
+
+**Checks** (`webgpu_tests/buoyancy/run.sh [binary]`, headless, Box3D, Jolt and GodotPhysics3D, 28 checks each; the
+dev build 15 minutes, the optimised editor 3):
+
+| Check | Result (all three engines) |
+| --- | --- |
+| A box floats at `height * density / 1025` (200, 500, 800 kg/m3), hull and volume mode, water node and flat plane | worst error 0.04% of the height on Box3D (hull mode at 800 kg/m3), 0.02% on Jolt and GodotPhysics3D |
+| A 6 m hull heeled 30 degrees on a flat sea | passes through upright, last 10 s within 0.26 deg (Box3D), 0.05 deg (Jolt, GodotPhysics3D) |
+| The same hull level on a flat sea | pitch std 0.000 deg, heave std 0.0013 m (Box3D), 0.0005 m (others) |
+| A 12 m hull on a choppy sea (12 triangles) | pitch std 3.9 deg (Box3D), 4.4 deg (others), roll std 7.9 / 8.6 deg, heave std 0.71 / 0.73 m |
+| Full throttle, 4000 N, a 4.8 tonne box hull | 2.155 m/s steady, no change over 5 s, the same on all three engines |
+| Rudder 0.6 to starboard, then to port | yaw rate -11.4 and +11.3 deg/s (Box3D), -11.4 and +11.2 (others); straight with no rudder |
+| A swimmer from 4 m down | floats with the waterline at `float_height` (feet at -1.350 m), swims at 2.975 m/s, dives to its head under, surfaces again to -1.357 m |
+| `Swimmer3D` state by depth, submersion ratio, the surface height and normal against the water node | exact |
+
+**Each check can fail** (`MUTATE=1 run.sh`, a property break per check; and three breaks of the code, below). The
+swimmer check caught a real defect during the work: the first `compute_swim_velocity()` pulled the velocity toward the
+wish with `move_toward` before adding the buoyancy, so with no input the pull to zero beat the buoyancy and the
+character never surfaced (it rose 0.5 m in 12 s); four checks failed, the fix moved the buoyancy to the no-input branch.
+Three breaks of the code, each rebuilt and run on Box3D (`webgpu_tests/buoyancy/run.sh` runs the property versions):
+taking out the hull winding flip fails the six hull Archimedes checks (the body sinks 114 to 139 m, the pressure points
+inwards); reversing the sign of the rudder's lift fails `rudder_starboard_turns_right` and `rudder_port_turns_left`
+(+12.4 and -12.8 deg/s: it turns the wrong way); reversing the surface spring of the swimmer fails the three checks
+that need it to float (feet at -1.649 m, not -1.350 m).
+
+**CPU cost.** One tick of one `Buoyancy3D` on a choppy sea (`perf.gd`, an optimised editor build, `speed_trace`, not `dev_build`;
+a dev build is 50 to 100 times slower on the water query, trap 2.85-g): a `get_height_at()` is **about 20 us**, and a tick
+is that times the points it asks about, plus 0.15 ms once a frame for the water node to move its 4000 modes to the new
+time (charged to whichever node asks first). The hull asks once per welded vertex up to 8, and on a grid beyond that
+(`height_sample_spacing` 1.5 m, at most `max_height_samples` 36 points, widened for a big hull, then interpolated):
+a 12 m hull of 12 triangles **0.17 ms**, a 2 m sphere hull of 24 to 768 triangles **0.19 to 0.23 ms** (the grid is 9
+points whatever the triangle count), a 40 m hull of 672 triangles **0.65 ms** (7.3 ms when every one of its 340 vertices
+is asked, `height_sample_spacing` 0). Volume mode: 8 to 512 cells **0.08 to 0.17 ms** (the same grid; 0.17 to 10.7 ms
+without it). The arithmetic of the clipping and the forces is the small part: a 672 triangle hull with a flat sea (no
+queries) is a few tens of microseconds. So a hero ship under a millisecond, a dozen pieces of debris about 1 ms between
+them; the cost of the waves is the query, and `get_heights_at()` would not change that. The water node's CPU
+query itself got a quarter cheaper with this work: the fixed point iterations that undo the sideways push of the crests
+no longer sum the height, which they never use (`OceanSpectrum::_evaluate()`, results identical).
+
+**Evidence.** Hand-off videos (board): a boat on choppy waves, the same boat in a turn, debris dropped into the sea, and the
+camera diving through the surface to the sea floor and up to the waterline; `webgpu_tests/buoyancy/demo.sh` renders
+them on a hidden Xvfb with the engine's own movie writer, and `FRAMES=n demo.sh` writes stills.
+
+**Not done in phase 1, and why.**
+
+- **The wave's own velocity.** The water is still, apart from `water_velocity`; the orbital velocity of the waves and
+  breaking-wave impulses are not in the drag, so a boat in a storm is pushed by the surface's slope but not carried by it.
+- **Wakes, spray and bow waves** from a hull: the cascades are read-only to the scene (see 2.79).
+- **Water inside a hull, flooding, compartments.** A hull is a closed shell with no inside.
+- **Submerged-only buoyancy for concave hulls above the surface**: a hull that curls over and dips a second part of
+  itself under a crest is cut correctly triangle by triangle, but a trapped air pocket is not modelled.
+- **The query cost** is the whole cost (about 20 us a point). A hull asks on a grid, not at every vertex, so very
+  short waves are averaged out of the forces; a batched, SIMD or GPU-readback query would cut it further.
+- **The underwater pass follows one camera**, the active camera of the node's viewport, and uses the flat plane of the
+  water under it, lifted by `0.04 + 0.04 * wave_height` metres so a lens at the waterline favours the water. Waves
+  taller than a few metres smear the waterline a little. No god rays, no underwater particulate, no depth-dependent
+  fog colour from the environment, and nothing seen from above the surface gets caustics.
+- **The wiki** has no page for the water module yet (`WaterSurface3D`, 2.79, either).
+
+**Files.** `modules/water/buoyancy_3d.{h,cpp}`, `ship_propulsion_3d.{h,cpp}`, `swimmer_3d.{h,cpp}`,
+`buoyancy_common.{h,cpp}` (finding the water, the centre of mass for any engine), `water_surface_3d.{h,cpp}`,
+`water_shaders.{h,cpp}` (the double sided surface and the underwater passes), `register_types.cpp`, `config.py`;
+`servers/rendering/rendering_server.cpp` (`rendering/water/underwater_effect`); docs in `modules/water/doc_classes/`
+(`Buoyancy3D`, `ShipPropulsion3D`, `Swimmer3D` and the new members of `WaterSurface3D`) and `ProjectSettings.xml`; tests
+and demo in `webgpu_tests/buoyancy/`.
 
 ### 2.86 Async compute: independent compute passes on their own queue on native Vulkan `BUILT 2026-12-07; gain 2 to 5 percent of GPU time on the one test setup, off by default` *(AAA list item 10, board task 118)*
 
@@ -6009,6 +6675,56 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
 - **Trap 2.79-f: bake the random numbers into the mode, not into a stream.** The first spectrum drew its noise from a
   seeded generator laid out over the grid, so changing the quality changed every wave. A hash of (seed, cascade,
   lattice index) gives the same phase at any grid size; gameplay's buoyancy no longer depends on the graphics menu.
+- **Trap 2.80-a: a compute shader's unused uniforms are still in its set.** The clouds' shadow pass reads three of the six
+  textures that the trace declares, and `uniform_set_create` still asked for the other three ("Binding (3), set (2) was not
+  provided"): the reflection keeps every declared uniform whether or not the code reads it. Bind them all in every mode that
+  declares them, or declare each mode's own.
+- **Trap 2.80-b: a framebuffer with the depth attached cannot also read it.** `color_only_framebuffer` carries the depth
+  attachment, so a pass that blends into it and samples the depth fails ("same texture in framebuffer attachment and a
+  uniform"). Build a framebuffer of the colour texture alone (`FramebufferCacheRD::get_cache(color_texture)`) and draw into
+  that; it also works for the multisampled colour, whose depth has to be resolved first.
+- **Trap 2.80-c: set 1 binding 40 of the scene shader is `SamplerLodBias`.** A second `layout(set = 1, binding = 40)` fails at
+  the vertex stage with "trying to reuse location with different uniform type" for every scene shader at once. `grep
+  "binding = 4"` the include and the C++ before taking a number; the cloud shadow map is 41.
+- **Trap 2.80-d: a ray through a far, thin slab undersamples it, and the dither that hides the bands is a grain of its own.**
+  A near-horizontal ray crosses 2.5 km of layer in 50 km, so with 64 steps they are over a kilometre apart and the cloud's
+  fine octaves (a 750 m cell, the detail noise) alias into stripes; dithering the start of the ray turns the stripes into a
+  fixed lattice that the temporal blend does not remove, because the variance clamp pulls the history back toward this frame's
+  noisy neighbours. What worked: drop the fine noise octaves and the detail erosion with distance (`far_amount`,
+  `detail_amount`), clamp the history to the mean plus or minus 2.6 sigma instead of the neighbourhood's min and max, and take
+  half of the neighbourhood's average into the colour that is blended. Trace with the dither off to see the stripes it hides.
+- **Trap 2.80-e: a thick cloud's shadow must not go to zero.** Beer's law through a 1 km cumulus gives a transmittance of
+  about 1e-6, and the ground under it was black (the ambient light is the clear sky's). A real cloud passes some light, scattered
+  many times; the shadow map holds `0.12 + 0.88 * exp(-optical depth)`.
+- **Trap 2.80-f: the bake key reference needs an editor built with `webgpu=yes`.** `webgpu_tests/bake_key/run.sh` exports to
+  the web, and an editor without `WEBGPU_SHADER_BAKER_ENABLED` has no web baker. Build `scons ... webgpu=yes` first, give
+  `TEMPLATE=` any existing web template zip, and run it with `WRITE_REFERENCE=1`.
+
+- **Trap 2.85-a: two passes of one material draw in no promised order.** The underwater pass is a multiply pass and an add
+  pass (`next_pass`), both with `depth_test_disabled` and the quad at the camera, so they sort at the same distance. With
+  the same `render_priority` the add pass ran first and its scattered light was multiplied by a transmittance near zero:
+  the horizon was black, not teal. Give the later pass the higher priority (100, 101).
+- **Trap 2.85-b: `return` is not allowed in a `fragment()`.** The shader compiler says so only at run time, and the dummy
+  renderer of a headless run prints it too (`SHADER ERROR: Using 'return' in the 'fragment' processor function`), so
+  every headless test of the water module shows it when the surface shader is wrong. Use `if/else`.
+- **Trap 2.85-c: the waterline is where the CPU and the GPU disagree.** `get_height_at()` matches the waves on screen to a
+  few percent of the wave height; a lens within that of the surface is under the mesh as often as the query says it is
+  over it, and then rays that go down through the water reached the sea floor with no water drawn and no fog. The pass
+  lifts its plane by `0.04 + 0.04 * wave_height` m, so the doubtful band counts as water.
+- **Trap 2.85-d: Box3D rings where Jolt and GodotPhysics3D settle.** A light body (200 kg/m3) bobbing in and out of the
+  water with `linear_drag` 0 grew its amplitude on Box3D (0.35 to 0.65 m in 10 s) and decayed on the other two: the same
+  explicit force, a different integrator (Box3D's substeps feed energy into the spring). The drag is the only damping in
+  volume mode, so it defaults to 3 per second; at 1 the box was still hopping after 25 s on Box3D (range 0.28 m, down
+  from 0.31 m) and the Archimedes check read 0.98% off, a mean over a bounce; Jolt had settled to 0.02 m.
+- **Trap 2.85-e: sampling the drop of a bobbing body once a second shows a slow wave that is not there.** A 1 Hz buoyancy
+  spring read at 60 ticks aliased into a 12 second "period" and a decay that looked ten times too slow. Take the range
+  over a window (`max - min` every 120 ticks), never single samples.
+- **Trap 2.85-f: `root.add_child()` in a `SceneTree` script's `_initialize()` does not put the node in the tree yet.**
+  `get_global_transform()` on it is an error and returns identity; `get_total_volume()` of a hull in a body built there
+  used it. Use the local transform when `is_inside_tree()` is false.
+- **Trap 2.85-g: a dev build is 50 to 100 times slower than a release one on the water queries.** One `get_height_at()` is
+  about 100 us at `-O0` against 2.5 us optimised, so a 100 vertex hull costs 10 ms in the editor's dev build and the
+  numbers of `webgpu_tests/buoyancy/perf.gd` mean nothing from it; time hulls in an optimised build.
 
 120. **Two engine builds running one project deleted each other's shader caches** (2026-12-07, board task 123).
   `ShaderRD::initialize()` removed every cache group directory the running build would never ask for, so two worker
@@ -6022,6 +6738,14 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   pixel off, grazing floors started ambient occlusion rays inside themselves, and DLSS's jitter sequence turned that into
   a dip every ninth frame. `RaytracingEffects::FrameParams` takes `jitter` and `prev_jitter` now; any new pass that
   reconstructs from depth must go through the RT scene UBO, not its own matrix.
+122. **A flicker that only Ray Reconstruction shows can be the content's, not the renderer's** (2026-12-07, board task
+  125). A window in the racing game popped white for single frames under DLSS RR. A long bisect blamed each RT effect
+  in turn; what it actually was: the game's `tower.gdshader` passed the instance seed through an ordinary (interpolated)
+  varying, which arrives a few ULPs off per pixel and per jittered frame, and `fract(sin(x) * 43758.5453)` turned that
+  into a different random number, so a "lit window" near its threshold speckled. It did so natively at 18 pops in 106
+  frames; DLSS Super Resolution's history clamp hid it and RR, which keeps detail, showed it. `varying flat` fixed it.
+  Before bisecting renderer settings, run the same capture natively without any upscaler and switch off the material
+  terms (emission first) one at a time: a pop that survives with every engine effect off belongs to the content.
 
 ## 4. Archive: completed work
 

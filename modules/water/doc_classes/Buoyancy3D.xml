@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Buoyancy3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Floats a [RigidBody3D] on a [WaterSurface3D]: buoyancy, water drag and slamming, through the physics API.
+	</brief_description>
+	<description>
+		Attach it as a child of a [RigidBody3D] and the body floats. Each physics tick it reads the height of the water under the body from a [WaterSurface3D] (or from a flat plane at [member fallback_water_level] when the scene has none) and pushes on the body with [method RigidBody3D.apply_central_force] and [method RigidBody3D.apply_torque]. It uses nothing the physics engines do not share, so the body behaves the same on Box3D, Jolt and GodotPhysics3D. The mass, inertia and centre of mass are the body's own: give the body a density by giving it a mass, and a shape that matches the hull.
+		There are two modes.
+		[b]Hull[/b] ([constant MODE_HULL]) takes a low polygon [member hull_mesh], a closed mesh of the part of the body that sits in the water (50 to 300 triangles; fewer is cheaper and a smooth hull needs no more). Every tick the triangles are cut at the waterline of the waves under them, and over what is wet it adds up the pressure of the water (which is buoyancy, and gives the righting moment of a heeled hull for free), the friction of the water along the hull, the pressure on the bow and the suction on the stern, and a slam when a face hits the water. This is the model of boats in [i]Just Cause 3[/i] (Kerner, Avalanche Studios). It is exact for a closed hull in still water: a box of known density floats at the draft Archimedes gives, within a fraction of a percent.
+		[b]Volume[/b] ([constant MODE_VOLUME]) spreads the body's volume over a grid of sample points ([member volume_size], [member volume_resolution], or your own [member sample_points]) and floats each by how deep it sits. It costs a few microseconds and suits debris, barrels, crates and anything without a hull.
+		[codeblock]
+		var boat = RigidBody3D.new()
+		boat.mass = 4000.0
+		# ... a CollisionShape3D, a MeshInstance3D ...
+		var buoyancy = Buoyancy3D.new()
+		buoyancy.mode = Buoyancy3D.MODE_HULL
+		buoyancy.hull_mesh = preload("res://boat_hull.tres")
+		boat.add_child(buoyancy)
+		[/codeblock]
+		The node does nothing in the editor. It finds the [WaterSurface3D] by [member water_path], or else the first one in the scene. With none, it floats on the flat plane, so a scene without a sea still works.
+		[b]Note:[/b] The forces are applied once per physics tick, so a hull that sinks faster than a few metres per tick can tunnel through its own buoyancy; very light or very heavy bodies in a rough sea are the place to look first. [member slam_strength] stays at or below 1 so that a slam never takes more momentum than the body has.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_average_update_time_usec" qualifiers="const">
+			<return type="float" />
+			<description>
+				A running average of [method get_update_time_usec].
+			</description>
+		</method>
+		<method name="get_buoyancy_force" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				The hydrostatic force applied in the last tick, in newtons.
+			</description>
+		</method>
+		<method name="get_drag_force" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				The sum of the drag and slamming forces applied in the last tick, in newtons.
+			</description>
+		</method>
+		<method name="get_hull_triangle_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				The number of triangles of the simulation hull after welding, or 0 in volume mode or without a mesh.
+			</description>
+		</method>
+		<method name="get_submerged_fraction" qualifiers="const">
+			<return type="float" />
+			<description>
+				The share of the body's volume below the water in the last tick, from 0 to 1.
+			</description>
+		</method>
+		<method name="get_submerged_volume" qualifiers="const">
+			<return type="float" />
+			<description>
+				The volume of the body below the water in the last tick, in cubic metres.
+			</description>
+		</method>
+		<method name="get_total_volume" qualifiers="const">
+			<return type="float" />
+			<description>
+				The volume of the hull or the sample volume, in cubic metres, scaled by this node's scale. Divide a body's mass by it to get its density: the body floats if that is below [member fluid_density].
+			</description>
+		</method>
+		<method name="get_update_time_usec" qualifiers="const">
+			<return type="float" />
+			<description>
+				How long the last tick of this node took, in microseconds.
+			</description>
+		</method>
+		<method name="get_water_height_at">
+			<return type="float" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				The height of the water at [param world_position]: the waves of the [WaterSurface3D] this node floats on, or [member fallback_water_level] without one.
+			</description>
+		</method>
+		<method name="is_in_water" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] when any part of the body was under water in the last tick.
+			</description>
+		</method>
+		<method name="is_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Always [code]true[/code] where the node exists. It is there for symmetry with the other water features: the nodes are only missing from builds that have physics or the water module switched off, where the class does not exist.
+			</description>
+		</method>
+		<method name="rebuild">
+			<return type="void" />
+			<description>
+				Rebuilds the hull and the sample points from the current properties. Changing [member hull_mesh] or the volume properties does this on its own; call it after editing the mesh resource in place.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="body_path" type="NodePath" setter="set_body_path" getter="get_body_path" default="NodePath(&quot;&quot;)">
+			The [RigidBody3D] to push on. Empty means the parent.
+		</member>
+		<member name="buoyancy_scale" type="float" setter="set_buoyancy_scale" getter="get_buoyancy_scale" default="1.0">
+			Scales the buoyancy: [code]1[/code] is Archimedes, less sinks the body deeper, more floats it higher.
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			Switches the forces off, for example while a ship is parked on land. The queries keep their last values.
+		</member>
+		<member name="fallback_water_level" type="float" setter="set_fallback_water_level" getter="get_fallback_water_level" default="0.0">
+			The height of the flat water plane used when there is no [WaterSurface3D].
+		</member>
+		<member name="fluid_density" type="float" setter="set_fluid_density" getter="get_fluid_density" default="1025.0">
+			The density of the water in kilograms per cubic metre. Sea water is about 1025, fresh water 1000.
+		</member>
+		<member name="gravity" type="float" setter="set_gravity" getter="get_gravity" default="0.0">
+			The gravity the buoyancy is worked out with. [code]0[/code] uses [member ProjectSettings.physics/3d/default_gravity].
+		</member>
+		<member name="height_sample_spacing" type="float" setter="set_height_sample_spacing" getter="get_height_sample_spacing" default="1.5">
+			Asking the waves for their height costs about 20 microseconds a point, so over a hull or a grid of cells that has more points than a grid of this spacing would, the waves are asked on a grid of this many metres over the footprint and interpolated. The ripples that fall between grid points are shorter than anything a hull can feel. [code]0[/code] asks for every point: exact, and slower the more vertices the hull has. It has no effect on a flat plane.
+		</member>
+		<member name="hull_mesh" type="Mesh" setter="set_hull_mesh" getter="get_hull_mesh">
+			The closed, low polygon mesh of the hull, in hull mode. It may be wound either way round; the node works out which side is out from the volume it encloses. A hull with holes gives wrong pressure: close it.
+		</member>
+		<member name="keep_awake" type="bool" setter="set_keep_awake" getter="get_keep_awake" default="true">
+			Wakes the body each tick it is in the water. A body that sleeps while it floats stops reacting to the waves.
+		</member>
+		<member name="linear_drag" type="float" setter="set_linear_drag" getter="get_linear_drag" default="3.0">
+			The water's drag on the body in volume mode, per second: a body of mass m moving at v feels [code]m * linear_drag * v[/code], scaled by how much of it is submerged. It is the only thing that settles a bobbing body in this mode, so keep it above about 1: with too little a light body keeps hopping out of the water, and an engine whose integrator adds energy to the spring (Box3D's does, a little) never calms down.
+		</member>
+		<member name="max_height_samples" type="int" setter="set_max_height_samples" getter="get_max_height_samples" default="36">
+			The most points the waves are asked about each tick, with [member height_sample_spacing]: a big hull widens the spacing until its grid has this many. Each costs about 20 microseconds, so this is also the cost of the node, 0.7 ms at the default.
+		</member>
+		<member name="mode" type="int" setter="set_mode" getter="get_mode" enum="Buoyancy3D.Mode" default="1">
+			How the body's volume is modelled: see [enum Mode].
+		</member>
+		<member name="pressure_drag_linear" type="float" setter="set_pressure_drag_linear" getter="get_pressure_drag_linear">
+			The pressure on faces that move into the water, which grows with the speed, as a multiple of the dynamic pressure at [member reference_speed]. This is the part that grows linearly.
+		</member>
+		<member name="pressure_drag_quadratic" type="float" setter="set_pressure_drag_quadratic" getter="get_pressure_drag_quadratic">
+			The same, for the part that grows with the square of the speed.
+		</member>
+		<member name="pressure_falloff" type="float" setter="set_pressure_falloff" getter="get_pressure_falloff">
+			How fast the pressure drops as a face turns away from the direction of motion: it is scaled by the cosine to this power. Higher means a sharper bow is slipperier.
+		</member>
+		<member name="quadratic_drag" type="float" setter="set_quadratic_drag" getter="get_quadratic_drag" default="0.0">
+			The same, growing with the square of the speed.
+		</member>
+		<member name="reference_length" type="float" setter="set_reference_length" getter="get_reference_length">
+			The length of the hull used for the friction. [code]0[/code] uses the hull's longest side.
+		</member>
+		<member name="reference_speed" type="float" setter="set_reference_speed" getter="get_reference_speed">
+			The speed in metres per second at which the pressure and suction coefficients are quoted.
+		</member>
+		<member name="sample_height" type="float" setter="set_sample_height" getter="get_sample_height" default="0.0">
+			How tall the cell of each of the [member sample_points] is, which sets how gradually it goes under. [code]0[/code] uses the cube root of its volume.
+		</member>
+		<member name="sample_points" type="PackedVector3Array" setter="set_sample_points" getter="get_sample_points" default="PackedVector3Array()">
+			Your own sample points, local to this node, replacing the box. Each stands for an equal share of [member sample_volume].
+		</member>
+		<member name="sample_volume" type="float" setter="set_sample_volume" getter="get_sample_volume" default="1.0">
+			The total volume the [member sample_points] stand for, in cubic metres.
+		</member>
+		<member name="slam_strength" type="float" setter="set_slam_strength" getter="get_slam_strength">
+			How much of the momentum into the water a face loses when it hits it. [code]0[/code] switches slamming off, [code]1[/code] stops a face dead; it never takes more than the body's momentum.
+		</member>
+		<member name="slam_time" type="float" setter="set_slam_time" getter="get_slam_time">
+			A face that goes under in less than this many seconds counts as slamming in full; slower entries count in proportion.
+		</member>
+		<member name="suction_drag_linear" type="float" setter="set_suction_drag_linear" getter="get_suction_drag_linear">
+			The suction on faces that move away from the water they leave behind, the linear part.
+		</member>
+		<member name="suction_drag_quadratic" type="float" setter="set_suction_drag_quadratic" getter="get_suction_drag_quadratic">
+			The suction, the quadratic part.
+		</member>
+		<member name="suction_falloff" type="float" setter="set_suction_falloff" getter="get_suction_falloff">
+			The same for suction.
+		</member>
+		<member name="viscous_drag" type="float" setter="set_viscous_drag" getter="get_viscous_drag">
+			Scales the friction of the water along the hull (the ITTC 1957 friction line, which depends on the speed and the length of the hull).
+		</member>
+		<member name="volume_resolution" type="Vector3i" setter="set_volume_resolution" getter="get_volume_resolution" default="Vector3i(3, 3, 3)">
+			How many sample points the box has along each axis. Up to 32 each.
+		</member>
+		<member name="volume_size" type="Vector3" setter="set_volume_size" getter="get_volume_size" default="Vector3(1, 1, 1)">
+			The size of the box of sample points in volume mode, centred on this node, in metres. Used when [member sample_points] is empty.
+		</member>
+		<member name="water_path" type="NodePath" setter="set_water_path" getter="get_water_path" default="NodePath(&quot;&quot;)">
+			The [WaterSurface3D] to float on. Empty means the first one in the scene; a path that names no water means the flat plane at [member fallback_water_level].
+		</member>
+		<member name="water_velocity" type="Vector3" setter="set_water_velocity" getter="get_water_velocity" default="Vector3(0, 0, 0)">
+			The velocity of the water itself (a current), which the drag works against.
+		</member>
+	</members>
+	<constants>
+		<constant name="MODE_HULL" value="0" enum="Mode">
+			A simulation hull cut against the waves: pressure, friction, pressure and suction drag, slamming.
+		</constant>
+		<constant name="MODE_VOLUME" value="1" enum="Mode">
+			Sample points through the volume, each floated by its depth: cheap, for debris.
+		</constant>
+	</constants>
+</class>

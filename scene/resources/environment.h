@@ -237,6 +237,21 @@ private:
 	float atmosphere_aerial_color_mix = 0.0;
 	void _update_atmosphere();
 
+	bool volumetric_clouds_enabled = false;
+	float volumetric_clouds_coverage = 0.5;
+	float volumetric_clouds_density = 1.0;
+	float volumetric_clouds_altitude = 2000.0;
+	float volumetric_clouds_thickness = 2500.0;
+	float volumetric_clouds_scale = 1.0;
+	float volumetric_clouds_type = 0.6;
+	float volumetric_clouds_brightness = 1.0;
+	float volumetric_clouds_wind_direction = 0.0;
+	float volumetric_clouds_wind_speed = 10.0;
+	float volumetric_clouds_shadow_strength = 1.0;
+	float volumetric_clouds_shadow_distance = 16000.0;
+	float volumetric_clouds_max_distance = 80000.0;
+	void _update_volumetric_clouds();
+
 	// Fog
 	bool fog_enabled = false;
 	FogMode fog_mode = FOG_MODE_EXPONENTIAL;
@@ -538,9 +553,9 @@ public:
 	float get_atmosphere_height() const;
 	void set_atmosphere_ground_altitude(float p_ground_altitude);
 	float get_atmosphere_ground_altitude() const;
-	void set_atmosphere_ground_albedo(const Color & p_ground_albedo);
+	void set_atmosphere_ground_albedo(const Color &p_ground_albedo);
 	Color get_atmosphere_ground_albedo() const;
-	void set_atmosphere_rayleigh_scattering(const Color & p_rayleigh_scattering);
+	void set_atmosphere_rayleigh_scattering(const Color &p_rayleigh_scattering);
 	Color get_atmosphere_rayleigh_scattering() const;
 	void set_atmosphere_rayleigh_density(float p_rayleigh_density);
 	float get_atmosphere_rayleigh_density() const;
@@ -554,6 +569,33 @@ public:
 	float get_atmosphere_aerial_perspective() const;
 	void set_atmosphere_aerial_distance_scale(float p_aerial_distance_scale);
 	float get_atmosphere_aerial_distance_scale() const;
+
+	void set_volumetric_clouds_enabled(bool p_enabled);
+	bool is_volumetric_clouds_enabled() const;
+	void set_volumetric_clouds_coverage(float p_coverage);
+	float get_volumetric_clouds_coverage() const;
+	void set_volumetric_clouds_density(float p_density);
+	float get_volumetric_clouds_density() const;
+	void set_volumetric_clouds_altitude(float p_altitude);
+	float get_volumetric_clouds_altitude() const;
+	void set_volumetric_clouds_thickness(float p_thickness);
+	float get_volumetric_clouds_thickness() const;
+	void set_volumetric_clouds_scale(float p_scale);
+	float get_volumetric_clouds_scale() const;
+	void set_volumetric_clouds_type(float p_type);
+	float get_volumetric_clouds_type() const;
+	void set_volumetric_clouds_brightness(float p_brightness);
+	float get_volumetric_clouds_brightness() const;
+	void set_volumetric_clouds_wind_direction(float p_wind_direction);
+	float get_volumetric_clouds_wind_direction() const;
+	void set_volumetric_clouds_wind_speed(float p_wind_speed);
+	float get_volumetric_clouds_wind_speed() const;
+	void set_volumetric_clouds_shadow_strength(float p_shadow_strength);
+	float get_volumetric_clouds_shadow_strength() const;
+	void set_volumetric_clouds_shadow_distance(float p_shadow_distance);
+	float get_volumetric_clouds_shadow_distance() const;
+	void set_volumetric_clouds_max_distance(float p_max_distance);
+	float get_volumetric_clouds_max_distance() const;
 	void set_atmosphere_affects_sky(bool p_affects_sky);
 	bool is_atmosphere_affecting_sky() const;
 	void set_atmosphere_aerial_color(const Color &p_aerial_color);

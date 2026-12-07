@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HeightmapTerrain3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A terrain drawn from a heightmap with level of detail, a layered material and collision.
+	</brief_description>
+	<description>
+		Draws a heightmap as a geometry clipmap: nested square rings of grid cells around the camera, each ring twice as coarse as the one inside it. The rings meet without cracks, and the outer band of each ring slides onto the coarser grid, so detail changes do not pop at speed. The material blends up to eight [TerrainLayer]s with height blending, from painted splat maps or from the layers' own height and slope rules. A [StaticBody3D] with a [HeightMapShape3D] is made for collision when the game runs.
+		The heightmap is centred on the node, a texel is [member texel_size] metres across, and only the node's [i]position[/i] is used: its rotation and scale are ignored. The terrain follows the camera of the viewport it is in.
+		The quality is a global setting: see [method RenderingServer.terrain_set_quality] and [member ProjectSettings.rendering/terrain/quality]. The whole heightmap is kept in video memory (about 14 bytes a texel plus the splat maps) and in main memory (4 bytes a texel), and the terrain rebuilds it when the heightmap changes, so this is not yet a terrain to sculpt at run time.
+		[b]Note:[/b] Use a float image ([constant Image.FORMAT_RF], for example an OpenEXR file) for a heightmap with fine steps; an 8-bit image gives 256 terraces.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_clipmap_info" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the clipmap is doing: [code]levels[/code], [code]block[/code] (cells in a quarter of a ring's side), [code]quality[/code], [code]instances[/code] and [code]triangles[/code] drawn at the last update, [code]map_width[/code], [code]map_height[/code] and the number of layers in use under the key [code skip-lint]layers[/code]. For tuning and tests.
+			</description>
+		</method>
+		<method name="get_collision_body" qualifiers="const">
+			<return type="StaticBody3D" />
+			<description>
+				Returns the static body made for collision, or [code]null[/code] in the editor, before the first frame or with [member collision_enabled] off.
+			</description>
+		</method>
+		<method name="get_height_at" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				Returns the height of the terrain, in world space, at the X and Z of [param world_position]. It follows the same triangles the mesh draws at full detail. Outside the map it returns the height of the nearest edge. Works before the terrain is drawn, and on the dummy renderer.
+			</description>
+		</method>
+		<method name="get_height_range" qualifiers="const">
+			<return type="Vector2" />
+			<description>
+				Returns the lowest and highest height of the terrain, in world space.
+			</description>
+		</method>
+		<method name="get_normal_at" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				Returns the unit surface normal of the terrain at the X and Z of [param world_position].
+			</description>
+		</method>
+		<method name="get_terrain_size" qualifiers="const">
+			<return type="Vector2" />
+			<description>
+				Returns the size of the terrain in metres: one less than the heightmap's size in texels, times [member texel_size].
+			</description>
+		</method>
+		<method name="is_position_inside" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				Returns [code]true[/code] if the X and Z of [param world_position] are inside the heightmap.
+			</description>
+		</method>
+		<method name="regenerate">
+			<return type="void" />
+			<description>
+				Rebuilds the terrain from its properties on the next frame. Call it after changing the pixels of the heightmap or of a layer's texture in place.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="cast_shadows" type="int" setter="set_cast_shadows_setting" getter="get_cast_shadows_setting" enum="RenderingServer.ShadowCastingSetting" default="1">
+			Whether the terrain casts shadows, as [member GeometryInstance3D.cast_shadow].
+		</member>
+		<member name="collision_downsample" type="int" setter="set_collision_downsample" getter="get_collision_downsample" default="1">
+			Uses every nth texel for the collision shape. 1 matches the visible terrain exactly (to a fraction of a millimetre); 2 or 4 saves memory and physics set-up time on big maps at the cost of small bumps.
+		</member>
+		<member name="collision_enabled" type="bool" setter="set_collision_enabled" getter="is_collision_enabled" default="true">
+			If [code]true[/code], a static body with a heightmap shape is made when the game runs. It is not made in the editor.
+		</member>
+		<member name="collision_layer" type="int" setter="set_collision_layer" getter="get_collision_layer" default="1">
+			The collision layer of the terrain's body.
+		</member>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="1">
+			The collision mask of the terrain's body.
+		</member>
+		<member name="height_blend" type="float" setter="set_height_blend" getter="get_height_blend" default="0.25">
+			How far apart in blend weight two layers may be and still show through each other, from 0.001 (a hard edge following the height textures) to 1 (a plain weighted mix).
+		</member>
+		<member name="height_scale" type="float" setter="set_height_scale" getter="get_height_scale" default="100.0">
+			Multiplies the heightmap's red channel to get metres. For a float image that already holds metres, use 1.
+		</member>
+		<member name="heightmap" type="Texture2D" setter="set_heightmap" getter="get_heightmap">
+			The heightmap: the red channel of the texture is the height. At least 2 by 2 texels, at most 64 million. Texel [code](0, 0)[/code] is the corner at negative X and Z.
+		</member>
+		<member name="layers" type="TerrainLayer[]" setter="set_layers" getter="get_layers" default="[]">
+			The surface layers, up to [constant MAX_LAYERS]. With none, the terrain is plain white.
+		</member>
+		<member name="process_priority" type="int" setter="set_process_priority" getter="get_process_priority" overrides="Node" default="1000" />
+		<member name="splat_map_a" type="Texture2D" setter="set_splat_map_a" getter="get_splat_map_a">
+			Painted layer weights for layers 0 to 3 (red, green, blue, alpha), covering the whole terrain at any resolution. Overrides [member use_layer_rules]. With none, weights come from the layers' rules.
+		</member>
+		<member name="splat_map_b" type="Texture2D" setter="set_splat_map_b" getter="get_splat_map_b">
+			Painted layer weights for layers 4 to 7. Only used with [member splat_map_a].
+		</member>
+		<member name="texel_size" type="float" setter="set_texel_size" getter="get_texel_size" default="1.0">
+			The width of one heightmap texel, in metres. The finest level of detail has one grid cell a texel.
+		</member>
+		<member name="use_layer_rules" type="bool" setter="set_use_layer_rules" getter="get_use_layer_rules" default="true">
+			If [code]true[/code] and no [member splat_map_a] is assigned, the terrain makes its layer weights from each layer's rules.
+		</member>
+		<member name="visual_layers" type="int" setter="set_visual_layers" getter="get_visual_layers" default="1">
+			The visual layers the terrain is drawn on, as [member VisualInstance3D.layers].
+		</member>
+	</members>
+	<constants>
+		<constant name="MAX_LAYERS" value="8">
+			The most layers a terrain blends.
+		</constant>
+	</constants>
+</class>

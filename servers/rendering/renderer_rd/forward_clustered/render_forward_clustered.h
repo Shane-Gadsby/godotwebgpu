@@ -43,6 +43,7 @@
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/environment/atmosphere.h"
+#include "servers/rendering/renderer_rd/environment/clouds.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
 #include "servers/rendering/renderer_rd/particle_lights_rd.h"
@@ -385,6 +386,21 @@ private:
 			float atmosphere_pad;
 
 			float atmosphere_aerial_color[4];
+
+			// The clouds' shadow map (environment/clouds.cpp).
+			uint32_t cloud_shadow_enabled;
+			float cloud_shadow_strength;
+			float cloud_shadow_inv_extent;
+			float cloud_shadow_base_y;
+
+			float cloud_shadow_right[3];
+			float cloud_shadow_offset_a;
+
+			float cloud_shadow_up[3];
+			float cloud_shadow_offset_b;
+
+			float cloud_shadow_sun[3];
+			float cloud_shadow_top_y;
 		};
 
 		struct PushConstantUbershader {
@@ -1014,6 +1030,7 @@ public:
 
 	virtual bool raytracing_is_supported() const override;
 	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
+	virtual bool volumetric_clouds_is_supported() const override { return clouds != nullptr && atmosphere != nullptr; }
 	virtual bool particle_lights_is_supported() const override { return particle_lights != nullptr; }
 	virtual bool raytracing_wants_scene(RID p_viewport) override;
 	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) override;
@@ -1056,6 +1073,7 @@ public:
 	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
 	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
 	RendererRD::Atmosphere *atmosphere = nullptr; // Native devices only.
+	RendererRD::Clouds *clouds = nullptr; // Native devices only, with the atmosphere.
 	RendererRD::ParticleLightsRD *particle_lights = nullptr; // Native devices only (TASKS.md 2.78).
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
 	RendererRD::VirtualGeometryRD::Result virtual_geometry_motion_result; // The motion list's.

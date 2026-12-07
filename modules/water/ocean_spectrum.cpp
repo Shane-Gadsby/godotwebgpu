@@ -210,6 +210,33 @@ Vector<uint8_t> OceanSpectrum::get_h0_bytes(int p_cascade) const {
 	return bytes;
 }
 
+Vector4 OceanSpectrum::get_wave_statistics(int p_cascade) const {
+	ERR_FAIL_INDEX_V(p_cascade, settings.cascade_count, Vector4());
+	const int n = settings.resolution;
+	const double dk = TAU_D / tile_len[p_cascade];
+	double xx = 0.0;
+	double zz = 0.0;
+	double xz = 0.0;
+	double hh = 0.0;
+	for (int y = 0; y < n; y++) {
+		const int zi = y < n / 2 ? y : y - n;
+		for (int x = 0; x < n; x++) {
+			const int xi = x < n / 2 ? x : x - n;
+			const float *a = h0[p_cascade].ptr() + ((size_t)y * n + x) * 4;
+			const float *b = h0[p_cascade].ptr() + ((size_t)((n - y) & (n - 1)) * n + ((n - x) & (n - 1))) * 4;
+			// Both travelling directions of the mode, averaged over time: the cross term turns with the wave and cancels.
+			const double e = (double)a[0] * a[0] + (double)a[1] * a[1] + (double)b[0] * b[0] + (double)b[1] * b[1];
+			const double kx = dk * xi;
+			const double kz = dk * zi;
+			xx += kx * kx * e;
+			zz += kz * kz * e;
+			xz += kx * kz * e;
+			hh += e;
+		}
+	}
+	return Vector4((real_t)xx, (real_t)zz, (real_t)xz, (real_t)hh);
+}
+
 // The strongest modes of the long cascades, as many as carry 99.9% of their wave energy (and at most MAX_QUERY_MODES).
 void OceanSpectrum::_select_query_modes() {
 	static constexpr int MAX_QUERY_MODES = 4000;
@@ -307,7 +334,7 @@ void OceanSpectrum::update_time(double p_time) {
 	}
 }
 
-void OceanSpectrum::_evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_slope) const {
+void OceanSpectrum::_evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_slope, bool p_need_height) const {
 	// e^{i (kx x + kz z)} of a lattice mode is E_x^m E_z^n: the powers of the two base phasors, built by recurrence.
 	static constexpr int MAX_POWERS = 130;
 	double ex_re[QUERY_CASCADES][MAX_POWERS];
@@ -350,7 +377,9 @@ void OceanSpectrum::_evaluate(const Vector2 &p_xz, Vector3 &r_disp, Vector2 *r_s
 		const double ei = xr * zi + xi * zr;
 		const QueryCoef &q = coefs[i];
 		// The real part of a mode's contribution; the opposite wave vector doubles it.
-		y += q.h_re * er - q.h_im * ei;
+		if (p_need_height) {
+			y += q.h_re * er - q.h_im * ei;
+		}
 		dx += q.dx_re * er - q.dx_im * ei;
 		dz += q.dz_re * er - q.dz_im * ei;
 		if (slopes) {
@@ -372,7 +401,7 @@ Vector3 OceanSpectrum::get_displaced_position(const Vector2 &p_xz) const {
 	Vector2 p = p_xz;
 	Vector3 d;
 	for (int i = 0; i < 3; i++) {
-		_evaluate(p, d, nullptr);
+		_evaluate(p, d, nullptr, false);
 		p = Vector2(p_xz.x - lambda * d.x, p_xz.y - lambda * d.z);
 	}
 	_evaluate(p, d, nullptr);
@@ -390,7 +419,7 @@ float OceanSpectrum::get_height(const Vector2 &p_xz, Vector3 *r_normal) const {
 	Vector2 p = p_xz;
 	Vector3 d;
 	for (int i = 0; i < 3; i++) {
-		_evaluate(p, d, nullptr);
+		_evaluate(p, d, nullptr, false);
 		p = Vector2(p_xz.x - lambda * d.x, p_xz.y - lambda * d.z);
 	}
 	Vector2 slope;

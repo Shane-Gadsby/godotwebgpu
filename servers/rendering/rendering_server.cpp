@@ -2968,6 +2968,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
 	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
 	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("terrain_set_quality", "quality"), &RenderingServer::terrain_set_quality);
+	ClassDB::bind_method(D_METHOD("terrain_get_quality"), &RenderingServer::terrain_get_quality);
+	ClassDB::bind_method(D_METHOD("is_terrain_supported"), &RenderingServer::is_terrain_supported);
 	ClassDB::bind_method(D_METHOD("is_low_latency_supported"), &RenderingServer::is_low_latency_supported);
 	ClassDB::bind_method(D_METHOD("is_reflex_supported"), &RenderingServer::is_reflex_supported);
 	ClassDB::bind_method(D_METHOD("set_low_latency_mode", "mode"), &RenderingServer::set_low_latency_mode);
@@ -3279,6 +3282,10 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds", "env", "enable", "coverage", "density", "altitude", "thickness", "scale", "cloud_type"), &RenderingServer::environment_set_volumetric_clouds);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_look", "env", "brightness", "wind_direction", "wind_speed", "shadow_strength", "shadow_distance", "max_distance"), &RenderingServer::environment_set_volumetric_clouds_look);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_quality", "quality"), &RenderingServer::environment_set_volumetric_clouds_quality);
+	ClassDB::bind_method(D_METHOD("is_volumetric_clouds_supported"), &RenderingServer::is_volumetric_clouds_supported);
 	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
@@ -3379,10 +3386,21 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_ULTRA);
 
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_ULTRA);
+
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_75_PERCENT);
@@ -4057,6 +4075,22 @@ RSE::WaterQuality RenderingServer::water_get_quality() const {
 	return water_quality;
 }
 
+void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
+	ERR_FAIL_INDEX(p_quality, 4);
+	terrain_quality = p_quality;
+}
+
+RSE::TerrainQuality RenderingServer::terrain_get_quality() const {
+	if (terrain_quality < 0) {
+		terrain_quality = CLAMP(int(GLOBAL_GET("rendering/terrain/quality")), 0, 3);
+	}
+	return RSE::TerrainQuality(terrain_quality);
+}
+
+bool RenderingServer::is_terrain_supported() const {
+	return OS::get_singleton()->get_current_rendering_method() != "dummy";
+}
+
 bool RenderingServer::streaming_is_supported() const {
 	return streaming_budget->is_supported();
 }
@@ -4116,6 +4150,7 @@ void RenderingServer::init() {
 
 	// Streaming budgets (RenderingStreamingBudget). Off by default, so a project opts in like it does for DLSS.
 	GLOBAL_DEF("rendering/water/enabled", true);
+	GLOBAL_DEF("rendering/water/underwater_effect", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/water/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
 	water_enabled = GLOBAL_GET("rendering/water/enabled");
 	water_quality = RSE::WaterQuality(CLAMP(int(GLOBAL_GET("rendering/water/quality")), 0, int(RSE::WATER_QUALITY_ULTRA)));
@@ -4233,6 +4268,8 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/volumetric_clouds/quality", PROPERTY_HINT_ENUM, "Off,Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/terrain/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/particle_lights/quality", PROPERTY_HINT_ENUM, "Off,Low (16 lights),Medium (48 lights),High (96 lights),Ultra (192 lights)"), 3);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.

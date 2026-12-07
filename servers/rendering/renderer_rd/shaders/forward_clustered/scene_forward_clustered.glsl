@@ -1105,6 +1105,21 @@ vec4 atmosphere_aerial_process(vec2 screen_uv, float z) {
 }
 #endif // ATMOSPHERE_ENABLED
 
+#ifdef ATMOSPHERE_ENABLED
+// How much of the sun the volumetric clouds let through to a position: p_rel is the position from the camera along the
+// world's axes, p_y its height in the world. The map is in a frame perpendicular to the sun, so a point and the same point
+// raised along the sun's rays read the same texel. 1 where there is no cloud; surfaces above the layer's base are
+// shadowed less, and those above its top not at all.
+float cloud_shadow_process(vec3 p_rel, float p_y) {
+	vec2 ab = vec2(dot(p_rel, implementation_data.cloud_shadow_right) + implementation_data.cloud_shadow_offset_a, dot(p_rel, implementation_data.cloud_shadow_up) + implementation_data.cloud_shadow_offset_b);
+	vec2 map_uv = ab * (0.5 * implementation_data.cloud_shadow_inv_extent) + 0.5;
+	float transmittance = textureLod(sampler2D(cloud_shadow_texture, SAMPLER_LINEAR_CLAMP), map_uv, 0.0).r;
+	float edge = 1.0 - smoothstep(0.85, 1.0, max(abs(map_uv.x * 2.0 - 1.0), abs(map_uv.y * 2.0 - 1.0)));
+	float inside = clamp((implementation_data.cloud_shadow_top_y - p_y) / max(implementation_data.cloud_shadow_top_y - implementation_data.cloud_shadow_base_y, 1.0), 0.0, 1.0);
+	return mix(1.0, transmittance, inside * edge * implementation_data.cloud_shadow_strength);
+}
+#endif // ATMOSPHERE_ENABLED
+
 vec4 fog_process(vec3 vertex) {
 	vec3 fog_color = scene_data_block.data.fog_light_color;
 
@@ -2711,6 +2726,17 @@ void fragment_shader(in SceneData scene_data) {
 						}
 					}
 				} // shadows
+
+#if defined(ATMOSPHERE_ENABLED) && !defined(USE_MULTIVIEW)
+				if (implementation_data.cloud_shadow_enabled) {
+					// The sun's own light only: the directional light that points where the clouds' map was made for.
+					vec3 light_world = vec3(dot(scene_data.inv_view_matrix[0].xyz, directional_lights.data[i].direction), dot(scene_data.inv_view_matrix[1].xyz, directional_lights.data[i].direction), dot(scene_data.inv_view_matrix[2].xyz, directional_lights.data[i].direction));
+					if (dot(light_world, implementation_data.cloud_shadow_sun) > 0.9995) {
+						vec3 position_rel = vec3(dot(scene_data.inv_view_matrix[0].xyz, vertex), dot(scene_data.inv_view_matrix[1].xyz, vertex), dot(scene_data.inv_view_matrix[2].xyz, vertex));
+						shadow *= cloud_shadow_process(position_rel, scene_data.inv_view_matrix[1].w + position_rel.y);
+					}
+				}
+#endif
 
 				if (i < 4) {
 					shadow0 |= uint(clamp(shadow * 255.0, 0.0, 255.0)) << (i * 8);
