@@ -3463,6 +3463,12 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
   mean brightness dipped 2 to 4 levels for three frames in every nine. Bisected per effect: raster, DLSS alone and the
   other three effects with DLSS were steady; ambient occlusion with DLSS dipped 42 times in 130 frames. The ray traced
   passes rebuilt positions from the jittered depth buffer through an unjittered projection; see trap 121.
+  The user's "flicker on some geometry (i.e. beach)" in rr-look-5 was the same bug: rechecked on the race lap after the
+  fix (board task 132, look `rr-look-6`), with the craft on the start line the sand behind the barrier went from 34
+  single-frame brightness dips in 210 frames with Ray Reconstruction to none, and its pixels popping by more than 6 levels
+  a frame from 4.6% to 1.7%, the same as DLSS without ray tracing (1.8%) and native raster (1.7%, the waves, flag and
+  umbrella). Our denoiser with Super Resolution measures the same. In motion the beach changes frame to frame no more
+  than in the native raster lap. The game's terrain shader is not involved.
 - **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
   motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
   guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default (preset D, the first transformer model,
