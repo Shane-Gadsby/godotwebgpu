@@ -17,6 +17,14 @@
 #   night      A red slab and a green box lit by an omni and a spot light, both above the picture, in a dark scene: the
 #              floor reflects the slab red with the positional lights in off screen hit shading, closer to the truth
 #              render than with GODOT_RT_SKIP=positional (unlit, black).
+#   nightspec  The night scene over a white mirror floor, measured where the floor mirrors the slab's underside: the lamps'
+#              highlights on off screen hits (how white, the least of green and blue) within a third of the way from the
+#              truth render to GODOT_RT_SKIP=specular (diffuse light only, as before).
+#   sunspec    A glossy red face above the picture, lit by a low sun behind the camera at the angle that puts its highlight
+#              where the mirror floor shows the face: the sun's highlight, the same way.
+#   hittex     The same face, matte, with a red and white checker texture: the squares reflected (how much luminance
+#              changes 8 pixels to the right) within a third of the way from truth to GODOT_RT_SKIP=hitdetail (the
+#              texture's average colour, as before).
 #   gishadow   GI on the shaded side of a wall, lit by floor behind the camera that a roof partly shades: the shadow rays
 #              of off screen hits matter (none differs from full by over 10 times full's noise floor, a second full run),
 #              and one shared ray per pixel stays within a fifth of that difference.
@@ -112,6 +120,28 @@ toward_truth foliage "reflection rays alpha test the leaf cards"
 
 run night --case night --mode shots
 toward_truth night "off screen hits are lit by omni and spot lights"
+
+# A case whose on arm must close at least two thirds of its control's (off) distance to the truth render.
+near_truth() { # case, what it shows
+	local on off truth
+	on=$(metric "$1" on)
+	off=$(metric "$1" off)
+	truth=$(metric "$1" truth)
+	echo "$1: off $off, on $on, truth $truth"
+	if [ -n "$on" ] && awk -v a="$on" -v b="$off" -v t="$truth" 'BEGIN { d1 = a - t; d2 = b - t; if (d1 < 0) d1 = -d1; if (d2 < 0) d2 = -d2; exit !(d1 < d2 / 3) }'; then
+		echo "PASS $2"
+	else
+		echo "FAIL $1: on $on not within a third of off's distance ($off) from truth $truth"
+		fail=1
+	fi
+}
+
+for c in nightspec sunspec hittex; do
+	run $c --case $c --mode shots
+done
+near_truth nightspec "off screen hits show the lamps' highlights"
+near_truth sunspec "off screen hits show the sun's highlight"
+near_truth hittex "off screen hits show their albedo texture, not its average"
 
 run gishadow --case gishadow --mode shots --features gi
 full2=$(metric gishadow full2)
@@ -314,6 +344,8 @@ if [ "$BENCH" = 1 ]; then
 	grep ^BENCH "$OUT/bench_foliage.log"
 	run bench_night --case night --mode bench --features reflections,gi
 	grep ^BENCH "$OUT/bench_night.log"
+	run bench_hittex --case hittex --mode bench --features reflections
+	grep ^BENCH "$OUT/bench_hittex.log"
 	for q in medium high; do
 		run "bench_gishadow_$q" --case gishadow --mode bench --features reflections,gi --quality $q
 		grep ^BENCH "$OUT/bench_gishadow_$q.log"

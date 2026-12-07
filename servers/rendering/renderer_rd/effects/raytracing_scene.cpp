@@ -147,6 +147,9 @@ void RaytracingScene::_free_blas(SurfaceBLAS &p_blas) {
 	if (p_blas.index_copy.is_valid()) {
 		rd->free_rid(p_blas.index_copy);
 	}
+	if (p_blas.attribute_copy.is_valid()) {
+		rd->free_rid(p_blas.attribute_copy);
+	}
 	p_blas = SurfaceBLAS();
 }
 
@@ -249,6 +252,103 @@ uint32_t RaytracingScene::_texture_average_slot(RID p_texture) {
 	return slot;
 }
 
+// The layer of the hit detail array holding p_texture's small copy, made on the GPU the first time it is asked for: each mip
+// read from the source at the mip that matches it. 0 (none: the average colour stands in) for no texture or when the
+// layers ran out.
+uint32_t RaytracingScene::_texture_detail_layer(RID p_texture) {
+	if (p_texture.is_null()) {
+		return 0;
+	}
+	HashMap<RID, uint32_t>::Iterator existing = texture_detail_layers.find(p_texture);
+	if (existing) {
+		return existing->value;
+	}
+	RD *rd = RD::get_singleton();
+	if (texture_detail_layer_count >= DETAIL_LAYERS || !rd->texture_is_valid(p_texture)) {
+		return 0;
+	}
+	const RD::TextureFormat source_format = rd->texture_get_format(p_texture);
+	if (source_format.texture_type != RD::TEXTURE_TYPE_2D || source_format.width == 0 || source_format.height == 0) {
+		texture_detail_layers[p_texture] = 0;
+		return 0;
+	}
+	if (texture_detail.is_null()) {
+		RD::TextureFormat format;
+		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+		format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+		format.width = DETAIL_SIZE;
+		format.height = DETAIL_SIZE;
+		format.array_layers = DETAIL_LAYERS;
+		format.mipmaps = DETAIL_MIPS;
+		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+		texture_detail = rd->texture_create(format, RD::TextureView());
+		ERR_FAIL_COND_V(texture_detail.is_null(), 0);
+		rd->set_resource_name(texture_detail, "RT hit detail");
+	}
+	const uint32_t layer = texture_detail_layer_count++;
+	texture_detail_layers[p_texture] = layer;
+
+	struct Push {
+		uint32_t slot;
+		float lod;
+		uint32_t size;
+		uint32_t pad;
+	} push = {};
+	RID shader = texture_average_shader.version_get_shader(texture_average_shader_version, 1);
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ texture_average_sampler, p_texture }));
+	const float source_size = float(MAX(source_format.width, source_format.height));
+	const float max_lod = float(MAX(source_format.mipmaps, 1u) - 1);
+	RID slices[DETAIL_MIPS];
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, texture_detail_pipeline);
+	for (uint32_t mip = 0; mip < DETAIL_MIPS; mip++) {
+		push.size = MAX(DETAIL_SIZE >> mip, 1u);
+		// Four samples a texel: the source mip where each covers about one source texel.
+		push.lod = CLAMP(Math::log2(MAX(source_size / float(push.size * 2), 1.0f)), 0.0f, max_lod);
+		slices[mip] = rd->texture_create_shared_from_slice(RD::TextureView(), texture_detail, layer, mip, 1, RD::TEXTURE_SLICE_2D);
+		ERR_CONTINUE(slices[mip].is_null());
+		RD::Uniform u_detail(RD::UNIFORM_TYPE_IMAGE, 1, slices[mip]);
+		Vector<RD::Uniform> uniforms = { u_source, u_detail };
+		RID uniform_set = rd->uniform_set_create(uniforms, shader, 0);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
+		rd->compute_list_set_push_constant(compute_list, &push, sizeof(push));
+		rd->compute_list_dispatch_threads(compute_list, push.size, push.size, 1);
+	}
+	rd->compute_list_end();
+	// Freed once the frame's work is done; each uniform set goes with its slice.
+	for (RID &slice : slices) {
+		if (slice.is_valid()) {
+			rd->free_rid(slice);
+		}
+	}
+	return layer;
+}
+
+// The copy of p_surface's attribute buffer the hit detail reads UVs from, made once per surface structure. False when it
+// cannot be had.
+bool RaytracingScene::_attribute_copy(SurfaceBLAS &p_blas, const Surface &p_surface) {
+	if (p_blas.attribute_copy.is_valid() && p_blas.attribute_source == p_surface.hit_attribute_buffer) {
+		return true;
+	}
+	RD *rd = RD::get_singleton();
+	if (p_blas.attribute_copy.is_valid()) {
+		rd->free_rid(p_blas.attribute_copy);
+		p_blas.attribute_copy = RID();
+	}
+	if (p_surface.hit_attribute_buffer.is_null() || p_surface.hit_attribute_size == 0 || (p_surface.hit_attribute_size & 3u) != 0) {
+		return false;
+	}
+	p_blas.attribute_copy = rd->storage_buffer_create(p_surface.hit_attribute_size, Span<uint8_t>(), 0, RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT);
+	ERR_FAIL_COND_V(p_blas.attribute_copy.is_null(), false);
+	if (rd->buffer_copy(p_surface.hit_attribute_buffer, p_blas.attribute_copy, 0, 0, p_surface.hit_attribute_size) != OK) {
+		rd->free_rid(p_blas.attribute_copy);
+		p_blas.attribute_copy = RID();
+		return false;
+	}
+	p_blas.attribute_source = p_surface.hit_attribute_buffer;
+	return true;
+}
+
 // The hit table for the scene just gathered: one entry per surface, indexed by the custom index of its instances.
 void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces) {
 	RD *rd = RD::get_singleton();
@@ -270,14 +370,16 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 		entry.albedo[0] = surface.hit_albedo.r;
 		entry.albedo[1] = surface.hit_albedo.g;
 		entry.albedo[2] = surface.hit_albedo.b;
-		entry.albedo[3] = 1.0f;
+		entry.albedo[3] = surface.hit_roughness;
 		entry.emission[0] = surface.hit_emission.r;
 		entry.emission[1] = surface.hit_emission.g;
 		entry.emission[2] = surface.hit_emission.b;
+		entry.emission[3] = surface.hit_metallic;
+		entry.specular = surface.hit_specular;
 		entry.texture_slot = _texture_average_slot(surface.hit_albedo_texture);
 
 		const int64_t key = surface.key != 0 ? surface.key : int64_t(surface.vertex_buffer.get_id());
-		const SurfaceBLAS *blas = blas_cache.getptr(key);
+		SurfaceBLAS *blas = blas_cache.getptr(key);
 		if (blas == nullptr || blas->vertex_copy.is_null()) {
 			continue; // Not in the structure: never hit.
 		}
@@ -291,6 +393,23 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 			entry.flags |= HIT_FLAG_INDEXED | (blas->vertex_count <= 65536 ? uint32_t(HIT_FLAG_INDEX_16) : 0u);
 		}
 		entry.flags |= blas->compressed ? uint32_t(HIT_FLAG_COMPRESSED) : 0u;
+
+		if (hit_detail && surface.hit_albedo_texture.is_valid() && surface.hit_attribute_buffer.is_valid()) {
+			const uint32_t layer = _texture_detail_layer(surface.hit_albedo_texture);
+			if (layer != 0 && _attribute_copy(*blas, surface)) {
+				const uint64_t attribute_address = rd->buffer_get_device_address(blas->attribute_copy);
+				entry.attribute_address[0] = uint32_t(attribute_address & 0xFFFFFFFFu);
+				entry.attribute_address[1] = uint32_t(attribute_address >> 32);
+				entry.detail_layer = layer;
+				entry.uv_stride = surface.hit_uv_stride / 4;
+				entry.uv_offset = surface.hit_uv_offset / 4;
+				entry.flags |= surface.hit_uv_compressed ? uint32_t(HIT_FLAG_UV_COMPRESSED) : 0u;
+				entry.uv_transform[0] = surface.hit_uv_transform.x;
+				entry.uv_transform[1] = surface.hit_uv_transform.y;
+				entry.uv_transform[2] = surface.hit_uv_transform.z;
+				entry.uv_transform[3] = surface.hit_uv_transform.w;
+			}
+		}
 	}
 	if (!hit_scratch.is_empty()) {
 		rd->buffer_update(p_scenario.hit_table, 0, hit_scratch.size() * sizeof(HitEntry), hit_scratch.ptr());
@@ -572,6 +691,8 @@ RaytracingScene::RaytracingScene() {
 	// WebGPU shader baker never compiles it.
 	Vector<ShaderRD::VariantDefine> modes;
 	modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+	Vector<ShaderRD::VariantDefine> texture_modes = modes;
+	texture_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DETAIL\n", false));
 	PipelineCompileLog::Scope log_scope("rt_multimesh_shader");
 	multimesh_shader.initialize(modes);
 	multimesh_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
@@ -581,11 +702,12 @@ RaytracingScene::RaytracingScene() {
 
 	{
 		PipelineCompileLog::Scope texture_log_scope("rt_texture_average_shader");
-		texture_average_shader.initialize(modes);
+		texture_average_shader.initialize(texture_modes);
 		texture_average_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 		texture_average_shader.enable_group(0);
 		texture_average_shader_version = texture_average_shader.version_create();
 		texture_average_pipeline = RD::get_singleton()->compute_pipeline_create(texture_average_shader.version_get_shader(texture_average_shader_version, 0));
+		texture_detail_pipeline = RD::get_singleton()->compute_pipeline_create(texture_average_shader.version_get_shader(texture_average_shader_version, 1));
 	}
 	{
 		LocalVector<float> white;
@@ -596,6 +718,7 @@ RaytracingScene::RaytracingScene() {
 		texture_averages = RD::get_singleton()->storage_buffer_create(TEXTURE_AVERAGE_SLOTS * sizeof(float) * 4, Span<uint8_t>((const uint8_t *)white.ptr(), white.size() * sizeof(float)));
 	}
 	texture_average_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
+	texture_detail_sampler = texture_average_sampler;
 }
 
 RaytracingScene::~RaytracingScene() {
@@ -612,6 +735,9 @@ RaytracingScene::~RaytracingScene() {
 	texture_average_shader.version_free(texture_average_shader_version);
 	if (rd && texture_averages.is_valid()) {
 		rd->free_rid(texture_averages);
+	}
+	if (rd && texture_detail.is_valid()) {
+		rd->free_rid(texture_detail);
 	}
 	singleton = nullptr;
 }
