@@ -15,6 +15,18 @@ layout(set = 0, binding = 2) uniform sampler2D normal_roughness_buffer;
 // global illumination use rgb, and a for how much of the pixel the traced result covers). A second RG32F image keeps the
 // linear depth each history texel was valid at in x and how many frames have been blended into it in y.
 
+// Ambient occlusion's signal is the visibility its rays found (r) and the distance fade (b): the Environment's power and
+// intensity turn it into what the scene shader reads here, in the pass that writes the R8 target, after the history and
+// the filter have averaged it. Curved per frame instead, a pixel's one sample is 0 or 1, which a power leaves as it is, so
+// Low and Medium never darkened the way High did. p_power 0: the signal as it is (shadows).
+float rt_ao_curve(vec4 p_signal, float p_power, float p_intensity) {
+	if (p_power <= 0.0) {
+		return p_signal.r;
+	}
+	float visibility = pow(clamp(p_signal.r, 0.0, 1.0), p_power);
+	return 1.0 - clamp((1.0 - visibility) * p_intensity, 0.0, 0.98) * p_signal.b;
+}
+
 #ifdef MODE_TEMPORAL
 
 layout(set = 1, binding = 0) uniform sampler2D noisy_signal;
@@ -166,6 +178,8 @@ layout(push_constant, std430) uniform Params {
 	float young_history; // Frames of history under which the filter widens.
 	int guide_scale; // 1: the signal is at the render's size; 2: at half of it (DenoiseSettings::half_res_filter), each texel standing for the top left pixel of its 2x2 block.
 	ivec2 rect_offset;
+	float ao_power; // MODE_ATROUS_R8: rt_ao_curve()'s.
+	float ao_intensity;
 }
 params;
 
@@ -182,6 +196,9 @@ void main() {
 	float center_count = center_depth_count.y;
 
 	if (center_depth <= 0.0) {
+#ifdef MODE_ATROUS_R8
+		center.r = rt_ao_curve(center, params.ao_power, params.ao_intensity);
+#endif
 		imageStore(output_signal, pixel, center);
 		return;
 	}
@@ -234,6 +251,9 @@ void main() {
 	}
 
 	vec4 result = weight_sum > 0.0 ? sum / weight_sum : center;
+#ifdef MODE_ATROUS_R8
+	result.r = rt_ao_curve(result, params.ao_power, params.ao_intensity);
+#endif
 	imageStore(output_signal, pixel, result);
 }
 
@@ -252,6 +272,8 @@ layout(push_constant, std430) uniform Params {
 	float normal_power;
 	uint nearest; // MODE_UPSAMPLE: 1 takes the half size texel the pixel falls in, blind to edges (the tests' control).
 	float signal_sigma; // MODE_UPSAMPLE: above 0, a texel also weighs less the further its signal is from the pixel's own accumulated one.
+	float ao_power; // MODE_UPSAMPLE_R8: rt_ao_curve()'s.
+	float ao_intensity;
 }
 params;
 
@@ -332,11 +354,19 @@ void main() {
 	vec2 depth_count = texelFetch(full_depth, pixel, 0).xy;
 	float depth = depth_count.x;
 	if (depth <= 0.0 || texelFetch(depth_buffer, pixel, 0).x <= 0.0) {
-		imageStore(output_signal, pixel, texelFetch(full_signal, pixel, 0));
+		vec4 own = texelFetch(full_signal, pixel, 0);
+#ifdef MODE_UPSAMPLE_R8
+		own.r = rt_ao_curve(own, params.ao_power, params.ao_intensity);
+#endif
+		imageStore(output_signal, pixel, own);
 		return;
 	}
 	if (params.nearest != 0u) {
-		imageStore(output_signal, pixel, texelFetch(half_signal, base, 0));
+		vec4 nearest = texelFetch(half_signal, base, 0);
+#ifdef MODE_UPSAMPLE_R8
+		nearest.r = rt_ao_curve(nearest, params.ao_power, params.ao_intensity);
+#endif
+		imageStore(output_signal, pixel, nearest);
 		return;
 	}
 	vec3 normal = rt_guide_normal(pixel);
@@ -374,7 +404,11 @@ void main() {
 	}
 	// No texel on this surface nearby (a pole thinner than two pixels): the pixel keeps its own accumulated signal.
 	vec4 result = weight_sum > 0.0 ? sum / weight_sum : own;
-	imageStore(output_signal, pixel, mix(own, result, clamp(weight_sum / 0.2, 0.0, 1.0)));
+	result = mix(own, result, clamp(weight_sum / 0.2, 0.0, 1.0));
+#ifdef MODE_UPSAMPLE_R8
+	result.r = rt_ao_curve(result, params.ao_power, params.ao_intensity);
+#endif
+	imageStore(output_signal, pixel, result);
 }
 
 #endif // MODE_UPSAMPLE
@@ -398,9 +432,9 @@ layout(push_constant, std430) uniform Params {
 	float firefly; // As the temporal pass's: a sample this many times brighter than its brightest neighbour is cut down (0: off).
 	float rough_low; // MODE_MIX_RAW: the noisy signal below this roughness...
 	float rough_high; // ...and the denoised one from this roughness up.
+	float ao_power; // MODE_COPY_R8: rt_ao_curve()'s.
+	float ao_intensity;
 	float pad0;
-	float pad1;
-	float pad2;
 }
 params;
 
@@ -433,6 +467,9 @@ void main() {
 			current.rgb *= limit / luma;
 		}
 	}
+#endif
+#ifdef MODE_COPY_R8
+	current.r = rt_ao_curve(current, params.ao_power, params.ao_intensity);
 #endif
 #ifdef MODE_MIX_RAW
 	float roughness = rt_decode_roughness(texelFetch(normal_roughness_buffer, pixel, 0).w);

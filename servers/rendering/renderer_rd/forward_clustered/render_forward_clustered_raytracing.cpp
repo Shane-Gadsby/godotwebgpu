@@ -778,7 +778,8 @@ void RenderForwardClustered::_raytracing_process_shadows(RenderDataRD *p_render_
 // feature's quality table from the environment variable p_env (GODOT_RT_TUNE_AO, GODOT_RT_TUNE_GI,
 // GODOT_RT_TUNE_REFLECTIONS), comma separated key=value pairs: samples, interleave (1, 2 or 4), history (frames), atrous
 // (iterations), half (the spatial filter at half size: 0 off, 1 on, 2 with the edge-blind upsample that is the tests'
-// control: DenoiseSettings::HalfResFilter) and upsigma (DenoiseSettings::upsample_signal_sigma, 0 off).
+// control: DenoiseSettings::HalfResFilter), upsigma (DenoiseSettings::upsample_signal_sigma, 0 off), sigma (the a trous
+// filter's DenoiseSettings::signal_sigma, 0 off) and clamp (DenoiseSettings::clamp_history, 0 or 1).
 static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r_interleave, RendererRD::RaytracingEffects::DenoiseSettings &r_denoise) {
 	const String tune = OS::get_singleton()->get_environment(p_env);
 	if (tune.is_empty()) {
@@ -799,6 +800,10 @@ static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r
 			r_denoise.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HalfResFilter(CLAMP(value.to_int(), 0, 2));
 		} else if (key == "upsigma") {
 			r_denoise.upsample_signal_sigma = MAX(value.to_float(), 0.0f);
+		} else if (key == "sigma") {
+			r_denoise.signal_sigma = MAX(value.to_float(), 0.0f);
+		} else if (key == "clamp") {
+			r_denoise.clamp_history = value.to_int() != 0;
 		}
 	}
 }
@@ -819,15 +824,20 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 	settings.fade_from = GLOBAL_GET("rendering/environment/ssao/fadeout_from");
 	settings.fade_to = GLOBAL_GET("rendering/environment/ssao/fadeout_to");
 	RendererRD::RaytracingEffects::DenoiseSettings denoise_settings;
+	// Two rays a traced pixel at every quality, not one: with one, each traced pixel is open or closed, and what the filter
+	// leaves of that noise goes through the Environment's curve, which saturates (at an intensity of 4, everything under
+	// half visibility is as dark as it gets), so contact shadows came out lighter than High's by about a third of the
+	// effect at Medium, and Low was grainy. Two bring both within their own noise of High for a few hundredths of a
+	// millisecond at 1080p (webgpu_tests/raytracing, aoquality).
 	switch (quality) {
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_LOW: {
-			settings.samples = 1;
+			settings.samples = 2;
 			settings.interleave = 4;
 			denoise_settings.atrous_iterations = 2;
 			denoise_settings.max_history = 16.0;
 		} break;
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM: {
-			settings.samples = 1;
+			settings.samples = 2;
 			settings.interleave = 2;
 			denoise_settings.atrous_iterations = 3;
 			denoise_settings.max_history = 24.0;
@@ -843,15 +853,21 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 			denoise_settings.max_history = 48.0;
 		} break;
 	}
-	denoise_settings.signal_sigma = 0.1;
+	denoise_settings.ao_power = MAX(settings.power, 0.01f) / 1.5f;
+	denoise_settings.ao_intensity = MAX(settings.intensity, 0.0f) / 2.0f;
+	// The filter sees the visibility before the curve, and the curve stretches it by about intensity times power near
+	// open ground: the signal terms below were tuned on the curved signal, so they shrink by as much to stop at the same
+	// edges in the picture.
+	const float curve_slope = CLAMP(denoise_settings.ao_intensity * denoise_settings.ao_power, 0.25f, 4.0f);
+	denoise_settings.signal_sigma = 0.1 / curve_slope;
 	// As for global illumination, the filter was most of the cost (0.48 of 0.51 ms at Low, 1080p), and at half size it costs
 	// half. Contact shadows lie within one surface, where depth and normals see no edge, so the upsample also follows the
 	// pixel's own accumulated value. webgpu_tests/raytracing's ao check: near creases and contact shadows, Low to High stay
-	// within 1.5 times the noise between two full size runs, and add under 3% to what the full size filter already differs
-	// from a converged picture there. Ultra, at over three times that noise, keeps the full size filter.
+	// within 1.6 times the noise between two full size runs, and add under 5% (High) to what the full size filter already
+	// differs from a converged picture there. Ultra, at over three times that noise, keeps the full size filter.
 	if (quality <= RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH) {
 		denoise_settings.half_res_filter = RendererRD::RaytracingEffects::DenoiseSettings::HALF_RES_BILATERAL;
-		denoise_settings.upsample_signal_sigma = 0.1;
+		denoise_settings.upsample_signal_sigma = 0.1 / curve_slope;
 	}
 	_raytracing_tune("GODOT_RT_TUNE_AO", settings.samples, settings.interleave, denoise_settings);
 
@@ -870,7 +886,7 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 	rt.effects->trace_ao(rb, depth, p_normal_roughness, settings);
 	RENDER_TIMESTAMP("Ray Traced AO Denoise");
 	if (rt.ray_reconstruction) {
-		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
+		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true, Rect2i(), 0.0, denoise_settings.ao_power, denoise_settings.ao_intensity);
 	} else {
 		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_ao(), 0, depth, p_normal_roughness, denoise_settings, rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), true);
 	}

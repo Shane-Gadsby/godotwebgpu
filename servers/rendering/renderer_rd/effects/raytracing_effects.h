@@ -104,6 +104,12 @@ public:
 		// The upsample also weighs each half size texel by how close its signal is to the pixel's own accumulated one (0:
 		// off), so detail within one surface, which depth and normals cannot see (a contact shadow), keeps its edge.
 		float upsample_signal_sigma = 0.0;
+		// Ambient occlusion: the signal is the visibility the rays found, and the Environment's curve turns it into the
+		// texture's value in the last pass, on the accumulated and filtered visibility, so every quality converges to the
+		// same picture (rt_ao_curve() in rt_denoise.glsl). Relative to the Environment's defaults (power 1.5, intensity 2);
+		// a power of 0 writes the signal as it is (shadows).
+		float ao_power = 0.0;
+		float ao_intensity = 1.0;
 	};
 
 	// How reflection and global illumination rays shade a surface the last frame's picture does not show (rt_hit_inc.glsl).
@@ -207,15 +213,13 @@ private:
 
 	struct AOPushConstant {
 		float radius;
-		float intensity;
-		float power;
 		float bias;
 		float fade_mul;
 		float fade_add;
 		uint32_t samples;
 		uint32_t frame;
 		uint32_t interleave;
-		uint32_t pad[3];
+		uint32_t pad;
 	};
 
 	struct ReflectionPushConstant {
@@ -274,6 +278,8 @@ private:
 		float young_history;
 		int32_t guide_scale; // 2: the signal is at half size (DenoiseSettings::half_res_filter).
 		int32_t rect_offset[2];
+		float ao_power; // DenoiseSettings::ao_power and ao_intensity, for the last pass into an R8 target.
+		float ao_intensity;
 	};
 
 	struct ResamplePushConstant {
@@ -281,6 +287,8 @@ private:
 		float normal_power;
 		uint32_t nearest;
 		float signal_sigma;
+		float ao_power; // The R8 upsample: DenoiseSettings::ao_power and ao_intensity.
+		float ao_intensity;
 	};
 
 	RtShadowsShaderRD shadows_shader;
@@ -305,7 +313,9 @@ private:
 		float firefly;
 		float rough_low; // Only DENOISE_MODE_MIX_RAW reads these two.
 		float rough_high;
-		float pad[3];
+		float ao_power; // DENOISE_MODE_COPY_R8: passthrough()'s p_ao_power and p_ao_intensity.
+		float ao_intensity;
+		float pad;
 	};
 
 	RtGuidesShaderRD guides_shader;
@@ -402,7 +412,7 @@ public:
 
 	// Hand-off to an external denoiser (DLSS Ray Reconstruction): copies the noisy texture of p_layer into p_target as it is,
 	// where denoise() would have filtered it, so the scene is lit with the raw signal. The tracing must not be interleaved.
-	void passthrough(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, RID p_target, bool p_target_is_r8, const Rect2i &p_rect = Rect2i(), float p_firefly = 0.0);
+	void passthrough(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, RID p_target, bool p_target_is_r8, const Rect2i &p_rect = Rect2i(), float p_firefly = 0.0, float p_ao_power = 0.0, float p_ao_intensity = 1.0);
 	// Blends the noisy signal back into a target the denoiser already wrote, by roughness: the noisy one below p_rough_low, the
 	// denoised one from p_rough_high up. For Ray Reconstruction (see the reflections' notes in TASKS.md 2.70).
 	void mix_noisy_by_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, uint32_t p_layer, RID p_depth, RID p_normal_roughness, RID p_target, float p_rough_low, float p_rough_high, float p_firefly);
