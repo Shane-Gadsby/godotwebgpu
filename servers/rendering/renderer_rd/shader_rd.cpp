@@ -1032,6 +1032,17 @@ void ShaderRD::_compile_ensure_finished(Version *p_version) {
 	}
 }
 
+// Background compiles build their source from general_defines and variant_defines while they run, by pointer, so the
+// text must not change under them: the shader baker swaps it to the export target's and back on the main thread while
+// the editor's own groups may still be compiling (a use-after-free, TASKS.md 3 trap 127). They finish with the old text.
+void ShaderRD::_compile_all_versions_ensure_finished() {
+	for (const RID &version_rid : version_owner.get_owned_list()) {
+		Version *version = version_owner.get_or_null(version_rid);
+		MutexLock lock(*version->mutex);
+		_compile_ensure_finished(version);
+	}
+}
+
 void ShaderRD::_version_set(Version *p_version, const HashMap<String, String> &p_code, const Vector<String> &p_custom_defines) {
 	p_version->code_sections.clear();
 	for (const KeyValue<String, String> &E : p_code) {
@@ -1421,6 +1432,7 @@ void ShaderRD::set_general_defines(const String &p_general_defines) {
 		return; // Nothing changed; don't churn the cache directories for nothing.
 	}
 
+	_compile_all_versions_ensure_finished();
 	general_defines = new_defines;
 
 	// group_sha256 is derived from general_defines, so it has to be rebuilt or the
@@ -1438,6 +1450,7 @@ void ShaderRD::set_variant_define_text(int p_variant, const String &p_text) {
 		return;
 	}
 
+	_compile_all_versions_ensure_finished();
 	variant_defines.write[p_variant].text = new_text;
 
 	if (!shader_cache_user_dir.is_empty() || !shader_cache_res_dir.is_empty()) {

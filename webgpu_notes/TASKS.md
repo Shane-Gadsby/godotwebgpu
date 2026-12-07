@@ -7421,6 +7421,14 @@ no first frame on another). Guard the definitions exactly like their only caller
 pattern between them). Keep the 3D at full size but show it small: root `content_scale_mode` VIEWPORT, `content_scale_size`
 1920 x 1080, the window a quarter of that, then average every frame (skip the two after any readback). That gave 75 fps,
 2805 MHz and 4.7 ms. Any GPU time measured under Xvfb at full window size before this is suspect (§2.76, §2.86, §2.89).
+127. **A shader's defines must not change while its groups compile** (2026-12-07). The rare export-bake abort
+(`free(): invalid next size` after a garbled "Error compiling", about 1 bake in 15) was a use-after-free: the shader baker
+calls `ShaderRD::refresh_all_general_defines()` on the main thread to swap every shader's defines to the export target's and
+back, and `set_general_defines()` freed the `CharString` that the editor's own background compiles
+(`_compile_variant()`, worker threads) were still appending to a `StringBuilder` by pointer. An ASan editor
+(`use_asan=yes debug_symbols=yes`) caught it on the first `bake_key` run. `set_general_defines()` and
+`set_variant_define_text()` now wait for every version's compiles first; ASan then passed 10 runs of 10. Text that a
+background compile reads by pointer is only replaced after `_compile_all_versions_ensure_finished()`.
 
 ## 4. Archive: completed work
 
