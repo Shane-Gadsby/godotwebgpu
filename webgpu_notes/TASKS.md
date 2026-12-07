@@ -4552,19 +4552,17 @@ each piece did not need its own ten files of plumbing.
   each a dependent read of the shadow atlas, on 2,304 threads, which cost 1.1 ms at the GPU's low clock (the frame went 1.8 to 2.9 ms).
   Every slice is now its own thread (`MODE_AERIAL_SEGMENTS`, one segment from fresh `L = 0, T = 1`) and a second pass lays them
   end to end (`MODE_AERIAL_COMBINE`: `L += T * L_k; T *= T_k`, exactly what the sequential march did). The picture is the same to
-  four decimals (mean 0.1694 against 0.1770 without shafts, before and after) and the extra cost went to under 0.1 ms.
+  four decimals (mean 0.1694 against 0.1770 without shafts, before and after) and the extra cost went to about 0.1 ms at the GPU's low clock (the table below).
   Both extra textures are 3D RGBA16F at the volume's size and are made the first time shafts are used.
 - **The sun.** Measured by the tier: the disc's edge is 10 percent dimmer than its centre at full limb darkening and flat at
   0, a 3 degree sun covers 32 times the pixels of the default one, the corona lifts a ring two to three radii out by 1.8 times, and
   at camera height 2 m the disc is 612, 368, 96 and 0 clipped pixels with its centre 1.0, 0.0, -0.2 and -0.6 degrees from the
   horizon (the geometric horizon is 0.09 degrees below). The light reaching the scene follows the area of the disc above the line.
 - **Moon, stars, Milky Way.** The moon's pair of volumes costs one more sky-view and one more aerial pass while it is on. The star
-  field is one hash a pixel; the Milky Way is skipped away from the galactic band, and its noise is 3 octaves (4 cost 0.3 ms of
-  the night frame at the GPU's low clock). By day the stars are hidden by the sky's own light (mean difference 0.001).
+  field is one hash a pixel; the Milky Way is skipped away from the galactic band, and its noise is 3 octaves. By day the stars are hidden by the sky's own light (mean difference 0.001).
 - **Presets** at noon, sky mean colour (r, g, b): Earth (0.17, 0.25, 0.38), Mars dust (0.44, 0.37, 0.32), Alien green (0.30,
   0.47, 0.35); at the sunset the Mars sky near the sun is bluer than Earth's by a factor of 2.7 in blue over red.
-- **Time of day.** Sun elevation 89.6 degrees at the equinox noon on the equator, 68.44 at the June solstice noon at 45 north (68.44
-  exactly), 21.56 at the December one, azimuth 180 at noon, the sun rises at 88.8 degrees at the equinox; full moon on 2026-12-24
+- **Time of day.** Sun elevation 89.6 degrees at the equinox noon on the equator, 68.44 at the June solstice noon at 45 north (90 - 45 + 23.44 = 68.44), 21.56 at the December one, azimuth 180 at noon, the sun rises at 88.8 degrees at the equinox; full moon on 2026-12-24
   is 99.9 percent lit at phase 0.499, new moon on 2026-12-09 1 percent; the star basis is a rotation (determinant 1.0000) with the
   celestial pole at the latitude's elevation due north.
 - **Frame time A/B** (`webgpu_tests/atmosphere_phase2/bench.sh`: 1920 x 1080 in a 480 x 270 window under Xvfb, SDFGI, SSAO, SSIL,
@@ -4586,7 +4584,7 @@ each piece did not need its own ten files of plumbing.
   at the low clock, which is steady, the atmosphere is 0.3 ms over a procedural sky (4 percent), shafts 0.1 ms over that, the day
   extras nothing measurable and the night sky 0.7 ms over a night with them off (8 percent). Divide those by about 6.5 for the boost
   clock (8.5 ms against 1.3 ms is the clock ratio of this card): 0.05 ms, 0.02 ms and 0.1 ms. A locked clock would turn this into
-  one table; the harness is ready for it. The earlier first look at the shafts' cost came from this harness before the split.
+  one table; the harness is ready for it.
 
 *Not done.* A shaft is as sharp as one froxel (27 pixels at Medium at 1080p); a sun with a clipmap or ray traced shadow gets no
 shafts; the moon has no shadow shafts and a third light is only dimmed by the air; the moon's disc has no real maria, only noise;
