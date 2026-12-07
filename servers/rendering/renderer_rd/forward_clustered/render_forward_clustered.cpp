@@ -1954,6 +1954,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	if (rb.is_valid() && p_use_gi && rb->has_custom_data(RB_SCOPE_SDFGI)) {
 		Ref<RendererRD::GI::SDFGI> sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);
+		RD::AsyncComputeScope async_scope;
 		sdfgi->store_probes();
 	}
 
@@ -2037,6 +2038,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 
 	if (render_gi) {
+		RD::AsyncComputeScope async_scope;
 		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances);
 	}
 
@@ -2059,12 +2061,16 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		// GTAO: replaces ASSAO and prepares its own depth, so the shared downsample only runs for ASSAO or SSIL.
 		// Ray traced ambient occlusion takes the place of ASSAO and GTAO; the Environment's SSAO switch and settings still apply.
+		// Screen space and ray traced effects are independent of the shadow passes: on a device with async compute they
+		// run on the compute queue beside them (webgpu_notes/TASKS.md section 2.86). Without it the scope does nothing.
 		const bool use_rt_ao = p_use_ssao && _raytracing_ao_active();
 		const bool use_gtao = p_use_ssao && !use_rt_ao && ss_effects->ssao_get_method() == RSE::ENV_SSAO_METHOD_GTAO;
 		if (use_rt_ao) {
+			RD::AsyncComputeScope async_scope;
 			_raytracing_process_ao(p_render_data, p_normal_roughness_slices[0]);
 		}
 		if (use_gtao) {
+			RD::AsyncComputeScope async_scope;
 			_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
 		}
 
@@ -2072,6 +2078,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		const bool use_rt_gi = p_use_ssil && _raytracing_gi_active();
 		if ((p_use_ssao && !use_gtao && !use_rt_ao) || (p_use_ssil && !use_rt_gi)) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
+			RD::AsyncComputeScope async_scope;
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
@@ -2087,10 +2094,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		}
 
 		if (use_rt_gi) {
+			RD::AsyncComputeScope async_scope;
 			_raytracing_process_gi(p_render_data, p_normal_roughness_slices[0]);
 		}
 
 		if (p_use_sscs && _raytracing_shadows_active()) {
+			RD::AsyncComputeScope async_scope;
 			_raytracing_process_shadows(p_render_data, p_render_data->contact_shadows);
 		} else if (p_use_sscs) {
 			_process_sscs(rb, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, p_render_data->contact_shadows, p_render_data->render_shadows, p_render_data->scene_data->taa_frame_count);
@@ -2098,6 +2107,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		if (p_use_ssr && _raytracing_reflections_active()) {
 			// Ray traced reflections take SSR's place and write the texture the scene shader composites it from.
+			RD::AsyncComputeScope async_scope;
 			_raytracing_process_reflections(p_render_data, p_normal_roughness_slices[0]);
 		} else if (p_use_ssr) {
 			_process_ssr(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform);
@@ -2152,6 +2162,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	if (rb_data.is_valid()) {
 		RENDER_TIMESTAMP("Update Volumetric Fog");
 		bool directional_shadows = RendererRD::LightStorage::get_singleton()->has_directional_shadows(directional_light_count);
+		RD::AsyncComputeScope async_scope;
 		_update_volumetric_fog(rb, p_render_data->environment, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->scene_data->prev_cam_transform.affine_inverse(), p_render_data->shadow_atlas, directional_light_count, directional_shadows, positional_light_count, p_render_data->voxel_gi_count, *p_render_data->fog_volumes);
 	}
 }
@@ -2409,6 +2420,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			if (sdfgi.is_valid()) {
 				sdfgi->update_cascades();
 				sdfgi->pre_process_gi(p_render_data->scene_data->cam_transform, p_render_data);
+				RD::AsyncComputeScope async_scope;
 				sdfgi->update_light();
 			}
 		}

@@ -138,6 +138,9 @@ public:
 		int32_t acceleration_structure_barrier_index = -1;
 		int32_t acceleration_structure_barrier_count = 0;
 		int32_t label_index = -1;
+		// Runs on the async compute queue (only compute lists recorded under an AsyncComputeScope, and only when the
+		// frame is split across two queues). See webgpu_notes/TASKS.md section 2.86.
+		bool async_queue = false;
 		BitField<RDD::PipelineStageBits> previous_stages = {};
 		BitField<RDD::PipelineStageBits> next_stages = {};
 		BitField<RDD::PipelineStageBits> self_stages = {};
@@ -206,6 +209,11 @@ public:
 		Size2i texture_size;
 		uint32_t texture_usage = 0;
 		int32_t texture_slice_command_index = -1;
+		// The command that last changed this resource's layout or put a barrier on it this frame, and whether it is on
+		// the async queue. A command on the other queue gets an edge from it, so a layout change one queue made is
+		// never relied on by a command that may run before it on the other.
+		int32_t state_command_index = -1;
+		bool state_command_async = false;
 		ResourceTracker *parent = nullptr;
 		ResourceTracker *dirty_shared_list = nullptr;
 		ResourceTracker *next_shared = nullptr;
@@ -228,6 +236,7 @@ public:
 				compute_list_index = -1;
 				raytracing_list_index = -1;
 				texture_slice_command_index = -1;
+				state_command_index = -1;
 				write_command_list_enabled = false;
 			}
 		}
@@ -257,6 +266,28 @@ public:
 		LocalVector<RDD::CommandBufferID> buffers;
 		LocalVector<RDD::SemaphoreID> semaphores;
 		uint32_t buffers_used = 0;
+	};
+
+	// Async compute: the frame as submissions on two queues. Segment 0 uses the command buffer end() is given, every
+	// other segment one from the pools below.
+	struct AsyncSegment {
+		RDD::CommandBufferID command_buffer;
+		bool async_queue = false;
+		// Index of the segment on the other queue this one waits for, or -1. A wait covers every earlier segment on that queue.
+		int32_t wait_segment = -1;
+	};
+
+	struct AsyncCompute {
+		// Provided by RenderingDevice: a pool of the main queue's family and one of the compute queue's family.
+		CommandBufferPool main_pool;
+		CommandBufferPool compute_pool;
+
+		// Dev builds with GODOT_ASYNC_COMPUTE_PROFILE=1: a timestamp at the start and end of every command buffer.
+		RDD::QueryPoolID profile_pool;
+		uint32_t profile_pool_size = 0;
+
+		// Written by end(). Empty when the frame has no async work and went to the single command buffer as before.
+		LocalVector<AsyncSegment> segments;
 	};
 
 	struct WorkaroundsState {
@@ -293,6 +324,7 @@ private:
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 		uint32_t breadcrumb;
 #endif
+		bool async = false;
 	};
 
 	struct RaytracingInstructionList : InstructionList {
@@ -830,6 +862,12 @@ private:
 
 	RDD *driver = nullptr;
 	RDD::DriverWorkarounds driver_workarounds;
+	bool async_compute_enabled = false;
+	bool recording_async_segments = false;
+#ifdef DEV_ENABLED
+	int debug_tagged_count = 0;
+#endif
+	uint32_t async_command_count = 0;
 	RenderPassCreationFunction render_pass_creation_function = nullptr;
 	int64_t tracking_frame = 0;
 	LocalVector<uint8_t> command_data;
@@ -898,6 +936,7 @@ private:
 	void _run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level);
 	void _run_label_command_change(RDD::CommandBufferID p_command_buffer, int32_t p_new_label_index, int32_t p_new_level, bool p_ignore_previous_value, bool p_use_label_for_empty, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, int32_t &r_current_label_index, int32_t &r_current_label_level);
 	void _boost_priority_for_render_commands(RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, uint32_t &r_boosted_priority);
+	bool _record_async_segments(const RecordedCommandSort *p_sorted_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, AsyncCompute &r_async);
 	void _group_barriers_for_render_commands(RDD::CommandBufferID p_command_buffer, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, bool p_full_memory_barrier);
 	void _print_render_commands(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count);
 	void _print_draw_list(const uint8_t *p_instruction_data, uint32_t p_instruction_data_size);
@@ -926,7 +965,7 @@ public:
 	void add_raytracing_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage);
 	void add_raytracing_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages);
 	void add_raytracing_list_end();
-	void add_compute_list_begin(RDD::BreadcrumbMarker p_phase = RDD::BreadcrumbMarker::NONE, uint32_t p_breadcrumb_data = 0);
+	void add_compute_list_begin(RDD::BreadcrumbMarker p_phase = RDD::BreadcrumbMarker::NONE, uint32_t p_breadcrumb_data = 0, bool p_async = false);
 	void add_compute_list_bind_pipeline(RDD::PipelineID p_pipeline);
 	void add_compute_list_bind_uniform_set(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
 	void add_compute_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_set, uint32_t p_first_set_index, uint32_t p_set_count);
@@ -971,7 +1010,11 @@ public:
 	void add_synchronization();
 	void begin_label(const Span<char> &p_label_name, const Color &p_color);
 	void end_label();
-	void end(bool p_reorder_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool);
+	// True from add_compute_list_begin(p_async = true) on, for frames that end() may split. The queue the work goes to is decided when the frame is recorded.
+	void set_async_compute_enabled(bool p_enabled) { async_compute_enabled = p_enabled; }
+	bool is_async_compute_enabled() const { return async_compute_enabled; }
+	uint32_t get_async_command_count() const { return async_command_count; }
+	void end(bool p_reorder_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, AsyncCompute *r_async = nullptr);
 	static ResourceTracker *resource_tracker_create();
 	static void resource_tracker_free(ResourceTracker *p_tracker);
 	static FramebufferCache *framebuffer_cache_create();

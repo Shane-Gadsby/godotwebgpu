@@ -3587,6 +3587,10 @@
 		<member name="rendering/renderer/rendering_method.web" type="String" setter="" getter="" default="&quot;forward_plus&quot;">
 			Override for [member rendering/renderer/rendering_method] on web. Defaults to the project's [member rendering/renderer/rendering_method]: [code]"forward_plus"[/code] and [code]"mobile"[/code] render through WebGPU and need WebGPU export templates, [code]"gl_compatibility"[/code] through WebGL 2.
 		</member>
+		<member name="rendering/rendering_device/async_compute/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Vulkan driver makes a queue in a compute-only queue family when the GPU has one, shares every buffer and texture with it, and lets the Forward+ renderer run independent compute passes there while the main queue draws the shadow maps (see [method RenderingServer.set_async_compute_enabled] and [method RenderingServer.is_async_compute_supported]). On a GPU without such a family it does nothing.
+			[b]Note:[/b] This property is only read when the project starts, because the queues and how buffers and textures are shared with them are chosen when the device is made. It does nothing with the Compatibility and Mobile renderers, the other rendering drivers and the web.
+		</member>
 		<member name="rendering/rendering_device/d3d12/agility_sdk_version" type="int" setter="" getter="" default="618">
 			Version code of the [url=https://devblogs.microsoft.com/directx/directx12agility/]Direct3D 12 Agility SDK[/url] to use ([code]D3D12SDKVersion[/code]). This must match the [i]minor[/i] version that is installed next to the editor binary and in the export templates directory for the current editor version. For example, if you have [code]1.618.5[/code] installed, you need to input [code]618[/code] here.
 		</member>
@@ -3928,6 +3932,9 @@
 		</member>
 		<member name="rendering/water/quality" type="int" setter="" getter="" default="1">
 			The quality of the simulated ocean of a [WaterSurface3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.WaterQuality]. Change it at run time with [method RenderingServer.water_set_quality].
+		</member>
+		<member name="rendering/water/underwater_effect" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a [WaterSurface3D] draws fog, absorption and caustics when the camera is under the surface, where [method WaterSurface3D.is_underwater_effect_supported]. Each node can also switch it off with [member WaterSurface3D.underwater_effect].
 		</member>
 		<member name="threading/worker_pool/low_priority_thread_ratio" type="float" setter="" getter="" default="0.3">
 			The ratio of [WorkerThreadPool]'s threads that will be reserved for low-priority tasks. For example, if 10 threads are available and this value is set to [code]0.3[/code], 3 of the worker threads will be reserved for low-priority tasks. The actual value won't exceed the number of CPU cores minus one, and if possible, at least one worker thread will be dedicated to low-priority tasks.
