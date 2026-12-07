@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/safe_refcount.h"
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
@@ -65,6 +67,18 @@ public:
 	};
 	ShoreCapture capture;
 	SafeNumeric<uint32_t> captures_done;
+
+	// The ground map read back to the CPU after each capture (RGBA32F bytes), so the height queries can follow the waves of
+	// the shore. Written on the render thread, taken by the node.
+	Mutex ground_mutex;
+	PackedByteArray ground_bytes;
+	Vector2 ground_origin;
+	float ground_texel = 1.0f;
+	int ground_size = 0;
+	SafeNumeric<uint32_t> ground_ready;
+	Vector2 pending_origin;
+	float pending_texel = 1.0f;
+	void shore_ground_data(const PackedByteArray &p_data);
 
 	void shore_render_callback(int p_effect_callback_type, const RenderData *p_render_data);
 };
@@ -108,7 +122,7 @@ private:
 	float foam_amount = 1.0f;
 	float foam_persistence = 1.5f;
 	float shore_foam = 1.0f;
-	float shore_foam_distance = 1.5f;
+	float shore_foam_distance = 0.9f;
 	float refraction_strength = 0.05f;
 	float normal_strength = 1.0f;
 	float reflection_strength = 1.0f;
@@ -167,6 +181,14 @@ private:
 	double shore_last_capture = -100.0;
 	uint32_t shore_captures_seen = 0;
 	bool shore_globals_added = false;
+	LocalVector<float> shore_ground_cpu; // The ground's height per texel, -1e4 where there is none.
+	int shore_ground_size = 0;
+	Vector2 shore_ground_origin;
+	float shore_ground_texel = 1.0f;
+	uint32_t shore_ground_seen = 0;
+	float _shore_ground_at(int p_x, int p_y) const;
+	float _shore_wave_at_texel(int p_x, int p_y) const;
+	float _apply_shore_height(const Vector2 &p_xz, float p_sea_height) const;
 
 	Ref<WaterGPUHandle> gpu;
 	int gpu_quality = -1;

@@ -154,6 +154,19 @@ void WaterGPUHandle::shore_render_callback(int p_effect_callback_type, const Ren
 	capture.active = false;
 	ocean->shore_gather(rb->get_depth_texture(), scene_data->get_cam_projection(), capture.camera_y, capture.near_d, capture.far_d, capture.texel, Vector2(capture.origin_x, capture.origin_z));
 	captures_done.increment();
+	// The CPU wants the ground too (the height queries follow the shore waves): ask for it back.
+	pending_origin = Vector2(capture.origin_x, capture.origin_z);
+	pending_texel = capture.texel;
+	RD::get_singleton()->texture_get_data_async(ocean->get_shore_ground_texture(), 0, callable_mp(this, &WaterGPUHandle::shore_ground_data));
+}
+
+void WaterGPUHandle::shore_ground_data(const PackedByteArray &p_data) {
+	MutexLock lock(ground_mutex);
+	ground_bytes = p_data;
+	ground_origin = pending_origin;
+	ground_texel = pending_texel;
+	ground_size = (int)Math::sqrt((double)p_data.size() / 16.0);
+	ground_ready.increment();
 }
 
 static void _water_rt_destroy(Ref<WaterGPUHandle> p_handle) {
@@ -320,6 +333,8 @@ void WaterSurface3D::_stop_gpu(bool p_update_visuals) {
 	if (shore_active) {
 		_stop_shore();
 	}
+	shore_ground_size = 0;
+	shore_ground_cpu.clear();
 	displacement_texture->set_texture_rd_rid(RID());
 	normal_texture->set_texture_rd_rid(RID());
 	RS::get_singleton()->call_on_render_thread(callable_mp_static(&_water_rt_destroy).bind(gpu));
@@ -515,6 +530,23 @@ void WaterSurface3D::_update_shore(float p_delta, double p_wrapped_time) {
 		params_dirty = true;
 	}
 
+	// The ground the CPU follows: the latest capture's, once it has been read back.
+	if (gpu->ground_ready.get() != shore_ground_seen) {
+		MutexLock lock(gpu->ground_mutex);
+		shore_ground_seen = gpu->ground_ready.get();
+		const int n = gpu->ground_size;
+		if (n > 0 && gpu->ground_bytes.size() >= n * n * 16) {
+			shore_ground_cpu.resize((uint32_t)n * n);
+			const float *src = (const float *)gpu->ground_bytes.ptr();
+			for (int i = 0; i < n * n; i++) {
+				shore_ground_cpu[i] = src[i * 4];
+			}
+			shore_ground_size = n;
+			shore_ground_origin = gpu->ground_origin;
+			shore_ground_texel = gpu->ground_texel;
+		}
+	}
+
 	// Where the camera is: the window follows it, in whole texels, once it has strayed a quarter of the window.
 	Vector3 focus = get_global_position();
 	if (Viewport *vp = get_viewport()) {
@@ -561,6 +593,152 @@ void WaterSurface3D::_update_shore(float p_delta, double p_wrapped_time) {
 	rs->call_on_render_thread(callable_mp_static(&_water_rt_shore_update).bind(gpu, params));
 	(void)p_wrapped_time;
 	_publish_shore_globals();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The shore on the CPU. The height queries have to agree with the surface that is drawn, so they apply the same two
+// things the surface shader does with the ground map: the sea's own waves shrink in the shallows (sea_weight), and the
+// shore wave is added. The shore wave is evaluated at the four texels round the point and interpolated, as the GPU's
+// map is. Everything here mirrors water_shore.glsl and the vertex shader; change them together.
+
+static float _shore_hash(float p_x, float p_y) {
+	float p3x = Math::fract(p_x * 0.1031f);
+	float p3y = Math::fract(p_y * 0.1031f);
+	float p3z = Math::fract(p_x * 0.1031f);
+	const float d = p3x * (p3y + 33.33f) + p3y * (p3z + 33.33f) + p3z * (p3x + 33.33f);
+	p3x += d;
+	p3y += d;
+	p3z += d;
+	return Math::fract((p3x + p3y) * p3z);
+}
+
+static float _shore_vnoise(float p_x, float p_y) {
+	const float ix = Math::floor(p_x);
+	const float iy = Math::floor(p_y);
+	float fx = p_x - ix;
+	float fy = p_y - iy;
+	fx = fx * fx * (3.0f - 2.0f * fx);
+	fy = fy * fy * (3.0f - 2.0f * fy);
+	const float a = Math::lerp(_shore_hash(ix, iy), _shore_hash(ix + 1.0f, iy), fx);
+	const float b = Math::lerp(_shore_hash(ix, iy + 1.0f), _shore_hash(ix + 1.0f, iy + 1.0f), fx);
+	return Math::lerp(a, b, fy);
+}
+
+static float _shore_sea_weight(float p_depth) {
+	return Math::lerp(0.15f, 1.0f, Math::smoothstep(0.2f, 2.5f, p_depth));
+}
+
+float WaterSurface3D::_shore_ground_at(int p_x, int p_y) const {
+	p_x = CLAMP(p_x, 0, shore_ground_size - 1);
+	p_y = CLAMP(p_y, 0, shore_ground_size - 1);
+	return shore_ground_cpu[(uint32_t)p_y * shore_ground_size + p_x];
+}
+
+// The shore wave's height at the centre of one texel of the window, as MODE_SIM computes it.
+float WaterSurface3D::_shore_wave_at_texel(int p_x, int p_y) const {
+	const float ground = _shore_ground_at(p_x, p_y);
+	if (ground < -9000.0f) {
+		return 0.0f;
+	}
+	const float texel = shore_ground_texel;
+	// The slope over three texel scales, as MODE_GATHER does.
+	float sx = 0.0f;
+	float sz = 0.0f;
+	float wsum = 0.0f;
+	for (int k = 1; k <= 3; k++) {
+		const float xa = _shore_ground_at(p_x + k, p_y);
+		const float xb = _shore_ground_at(p_x - k, p_y);
+		const float za = _shore_ground_at(p_x, p_y + k);
+		const float zb = _shore_ground_at(p_x, p_y - k);
+		if (xa > -9000.0f && xb > -9000.0f && za > -9000.0f && zb > -9000.0f) {
+			sx += (xa - xb) / (2.0f * k * texel);
+			sz += (za - zb) / (2.0f * k * texel);
+			wsum += 1.0f;
+		}
+	}
+	if (wsum > 0.0f) {
+		sx /= wsum;
+		sz /= wsum;
+	}
+	const float level = get_water_level();
+	const float depth = level - ground;
+	const float grad_len = Math::sqrt(sx * sx + sz * sz);
+	const float slope = CLAMP(grad_len, 0.02f, 0.35f);
+	const Vector2 shoreward = grad_len > 1.0e-4f ? Vector2(sx, sz) / grad_len : Vector2(1.0f, 0.0f);
+	const Vector2 xz = shore_ground_origin + Vector2(p_x + 0.5f, p_y + 0.5f) * texel;
+
+	const double wrap = (double)shore_wave_period * Math::round(600.0 / (double)shore_wave_period);
+	const float time = (float)Math::fmod(wave_time, wrap);
+	const float g = 9.81f;
+	const float omega = Math::TAU / shore_wave_period;
+	const float k0 = omega * omega / g;
+	const float d_eff = MAX(depth, 0.03f);
+	const float h0 = shore_wave_height * wave_height;
+	const float d_deep = Math::PI / k0;
+	const float shoal = d_eff < d_deep ? Math::pow(d_deep / d_eff, 0.25f) : 1.0f;
+	const float h_free = MIN(h0 * shoal, 1.8f * h0);
+	const float h_break = 0.78f * d_eff;
+	const float h_swash = 0.7f * h0 * (1.0f - Math::smoothstep(0.0f, 1.0f, depth));
+	const float h = MAX(MIN(h_free, h_break), h_swash);
+	const float breaking = Math::smoothstep(0.55f, 1.0f, h_free / MAX(h_break, 1.0e-3f));
+
+	const float u = k0 * d_eff;
+	float theta = -Math::sqrt(u * u + 4.0f * u) / slope - omega * time;
+	const float along_x = -shoreward.y;
+	const float along_z = shoreward.x;
+	const float a = xz.x * along_x + xz.y * along_z;
+	theta += 2.4f * (_shore_vnoise(a * 0.045f, time * 0.05f) - 0.5f) + 1.2f * (_shore_vnoise(a * 0.13f + 7.0f, time * 0.11f) - 0.5f);
+	const float amp_var = 0.75f + 0.5f * _shore_vnoise(a * 0.03f + 3.0f, time * 0.04f);
+	const float up = MAX(-depth, 0.0f);
+	theta += (up / slope) * (Math::TAU / 6.0f);
+	const float beach_fade = Math::exp(-up / MAX(0.75f * h, 0.05f));
+	const float steep = CLAMP(breaking * 0.9f + 0.1f * (shoal - 1.0f), 0.0f, 1.0f);
+	const float warp = theta + steep * 0.9f * Math::sin(theta);
+	const float crest = 0.5f + 0.5f * Math::cos(warp);
+	const float prof = 2.0f * Math::pow(crest, 1.0f + 2.5f * steep) - 1.0f;
+	const float amp = 0.5f * h * amp_var * beach_fade;
+	float eta = amp * prof * shore_waves;
+	eta *= 1.0f - Math::smoothstep(MAX(2.0f * h0, 3.0f), MAX(4.0f * h0, 7.0f), depth);
+	return eta;
+}
+
+// The height of the surface above p_xz (without the node's own height) when the shore is running: the sea's own height
+// p_sea_height scaled by how deep the water is, plus the shore wave.
+float WaterSurface3D::_apply_shore_height(const Vector2 &p_xz, float p_sea_height) const {
+	if (!shore_active || shore_ground_size <= 0 || shore_ground_cpu.size() == 0) {
+		return p_sea_height;
+	}
+	const float inv_extent = 1.0f / (shore_ground_texel * shore_ground_size);
+	const Vector2 uv = (p_xz - shore_ground_origin) * inv_extent;
+	if (uv.x <= 0.0f || uv.y <= 0.0f || uv.x >= 1.0f || uv.y >= 1.0f) {
+		return p_sea_height;
+	}
+	const float edge = Math::smoothstep(0.0f, 0.06f, MIN(MIN(uv.x, uv.y), MIN(1.0f - uv.x, 1.0f - uv.y)));
+	// Bilinear taps at texel centres, as the GPU's sampler does.
+	const float fx = uv.x * shore_ground_size - 0.5f;
+	const float fy = uv.y * shore_ground_size - 0.5f;
+	const int x0 = (int)Math::floor(fx);
+	const int y0 = (int)Math::floor(fy);
+	const float tx = fx - x0;
+	const float ty = fy - y0;
+	float ground = 0.0f;
+	float valid = 0.0f;
+	float eta = 0.0f;
+	for (int j = 0; j < 2; j++) {
+		for (int i = 0; i < 2; i++) {
+			const float wgt = (i ? tx : 1.0f - tx) * (j ? ty : 1.0f - ty);
+			const float gh = _shore_ground_at(x0 + i, y0 + j);
+			const bool ok = gh > -9000.0f;
+			ground += (ok ? gh : 0.0f) * wgt;
+			valid += (ok ? 1.0f : 0.0f) * wgt;
+			eta += _shore_wave_at_texel(x0 + i, y0 + j) * wgt;
+		}
+	}
+	float weight = 1.0f;
+	if (valid > 0.99f) {
+		weight = Math::lerp(1.0f, _shore_sea_weight(get_water_level() - ground), edge);
+	}
+	return p_sea_height * weight + eta * edge;
 }
 
 // The first visible directional light below p_node, found by walking the tree (the sun, when nobody named one).
@@ -919,7 +1097,8 @@ float WaterSurface3D::get_height_at(const Vector3 &p_world_position) {
 		_apply_spectrum();
 	}
 	spectrum.update_time(Math::fmod(wave_time, (double)OceanSpectrum::LOOP_PERIOD));
-	return get_water_level() + spectrum.get_height(Vector2(p_world_position.x, p_world_position.z));
+	const Vector2 xz(p_world_position.x, p_world_position.z);
+	return get_water_level() + _apply_shore_height(xz, spectrum.get_height(xz));
 }
 
 Vector3 WaterSurface3D::get_normal_at(const Vector3 &p_world_position) {
@@ -938,7 +1117,7 @@ Vector3 WaterSurface3D::get_surface_position_at(const Vector3 &p_world_position)
 	}
 	spectrum.update_time(Math::fmod(wave_time, (double)OceanSpectrum::LOOP_PERIOD));
 	Vector3 p = spectrum.get_displaced_position(Vector2(p_world_position.x, p_world_position.z));
-	p.y += get_water_level();
+	p.y = _apply_shore_height(Vector2(p_world_position.x, p_world_position.z), p.y) + get_water_level();
 	return p;
 }
 
@@ -953,7 +1132,7 @@ PackedFloat32Array WaterSurface3D::get_heights_at(const PackedVector3Array &p_wo
 	float *w = heights.ptrw();
 	for (int i = 0; i < p_world_positions.size(); i++) {
 		const Vector3 &p = p_world_positions[i];
-		w[i] = level + spectrum.get_height(Vector2(p.x, p.z));
+		w[i] = level + _apply_shore_height(Vector2(p.x, p.z), spectrum.get_height(Vector2(p.x, p.z)));
 	}
 	return heights;
 }

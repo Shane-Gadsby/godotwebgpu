@@ -189,7 +189,7 @@
 		<member name="shore_foam" type="float" setter="set_shore_foam" getter="get_shore_foam" default="1.0">
 			How much foam lines the edge where the water meets the ground or an object. [code]0[/code] has none.
 		</member>
-		<member name="shore_foam_distance" type="float" setter="set_shore_foam_distance" getter="get_shore_foam_distance" default="1.5">
+		<member name="shore_foam_distance" type="float" setter="set_shore_foam_distance" getter="get_shore_foam_distance" default="0.9">
 			How deep, in metres, the water can be and still foam along the shore.
 		</member>
 		<member name="shore_publish" type="bool" setter="set_shore_publish" getter="get_shore_publish" default="true">

@@ -149,7 +149,8 @@ float lin_depth(vec2 uv, float d, mat4 inv_proj) {
 // the opposite way, multiplied, give the shimmer; each colour reads the pattern at a slightly different scale, which
 // puts the fringes on its edges. The curvature of the real waves is not used: its second derivative from a texture is
 // all noise below a metre of depth.
-float caustic_layer(vec2 p, float t) {
+float caustic_layer(vec2 uv, float t) {
+	vec2 p = mod(uv * 6.28318530718, 6.28318530718) - 250.0;
 	vec2 i = p;
 	float c = 1.0;
 	for (int n = 0; n < 4; n++) {
@@ -159,7 +160,7 @@ float caustic_layer(vec2 p, float t) {
 	}
 	c /= 4.0;
 	c = 1.17 - pow(c, 1.4);
-	return pow(abs(c), 9.0);
+	return pow(abs(c), 8.0);
 }
 
 // The sun's light on the seabed at world position `seabed`, `depth` below the surface. The sun ray that lands there
@@ -168,13 +169,13 @@ float caustic_layer(vec2 p, float t) {
 vec3 caustic_gain(vec3 seabed, float depth, float t) {
 	vec3 tr = refract(-sun_dir, vec3(0.0, 1.0, 0.0), 0.7519);
 	vec2 q = seabed.xz - tr.xz * (depth / max(-tr.y, 0.2));
-	float cell = 0.6 + depth * 0.12;
+	float cell = 0.5 + depth * 0.1;
 	vec3 r = vec3(0.0);
 	for (int ch = 0; ch < 3; ch++) {
 		vec2 u = q / cell + vec2(float(ch) - 1.0, 0.0) * 0.035;
-		r[ch] = caustic_layer(u * 1.7 + vec2(0.0, t * 0.2), t * 0.9) * 0.5 + caustic_layer(u * 1.3 - vec2(t * 0.17, 0.0) + 7.3, t * 0.7 + 3.0) * 0.5;
+		r[ch] = caustic_layer(u * 0.33 + vec2(0.0, t * 0.02), t * 0.9) * 0.5 + caustic_layer(u * 0.43 - vec2(t * 0.017, 0.0) + 7.3, t * 0.7 + 3.0) * 0.5;
 	}
-	return clamp(vec3(0.82) + r * 2.4, vec3(0.0), vec3(6.0));
+	return clamp(vec3(0.8) + r * 3.4, vec3(0.0), vec3(6.0));
 }
 
 float hash21(vec2 p) {
@@ -354,7 +355,8 @@ void fragment() {
 	// Foam: wave crests where the surface folds, and a line along the shore where the water is shallow.
 	float detail = vnoise(p * 1.7 + vec2(TIME * 0.05, 0.0)) * 0.6 + vnoise(p * 6.0 - vec2(0.0, TIME * 0.1)) * 0.4;
 	float wave_foam = smoothstep(0.15, 0.9, foam) * smoothstep(0.1, 0.7, detail + foam * 0.4);
-	float shore = (1.0 - smoothstep(0.0, shore_foam_distance, thick)) * shore_foam * smoothstep(0.1, 0.8, vnoise(p * 2.5 + vec2(TIME * 0.2, TIME * 0.12)) + 0.15);
+	float shore_k = 1.0 - smoothstep(0.0, shore_foam_distance, thick);
+	float shore = shore_k * shore_k * shore_foam * smoothstep(0.1, 0.8, vnoise(p * 2.5 + vec2(TIME * 0.2, TIME * 0.12)) + 0.15);
 	float foam_mask = clamp(wave_foam + shore, 0.0, 1.0);
 
 	vec3 lit_body = body_color * (1.0 - dot(trans, vec3(0.3333)));
