@@ -81,6 +81,7 @@ public:
 		RSE::ViewportScreenSpaceAA screen_space_aa = RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED;
 		bool use_taa = false;
 		RSE::ViewportRaytracingQuality raytracing_quality[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = {};
+		RSE::ViewportShadowClipmapQuality shadow_clipmap_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF;
 		bool use_debanding = false;
 		bool force_motion_vectors = false;
 
@@ -387,6 +388,9 @@ public:
 	void viewport_set_use_taa(RID p_viewport, bool p_use_taa);
 	void viewport_set_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature, RSE::ViewportRaytracingQuality p_quality);
 	RSE::ViewportRaytracingQuality viewport_get_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature) const;
+	void viewport_set_shadow_clipmap_quality(RID p_viewport, RSE::ViewportShadowClipmapQuality p_quality);
+	RSE::ViewportShadowClipmapQuality viewport_get_shadow_clipmap_quality(RID p_viewport) const;
+	Dictionary viewport_get_shadow_clipmap_info(RID p_viewport);
 	void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding);
 	void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors);
 	void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling);

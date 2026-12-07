@@ -2008,11 +2008,16 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	p_render_data->cube_shadows.clear();
 	p_render_data->shadows.clear();
 	p_render_data->directional_shadows.clear();
+	p_render_data->clipmap_shadows.clear();
 	p_render_data->contact_shadows.clear();
 
 	float lod_distance_multiplier = p_render_data->scene_data->cam_projection.get_lod_multiplier();
 	{
 		for (int i = 0; i < p_render_data->render_shadow_count; i++) {
+			if (p_render_data->render_shadows[i].clipmap_level >= 0) {
+				p_render_data->clipmap_shadows.push_back(i);
+				continue;
+			}
 			RID li = p_render_data->render_shadows[i].light;
 			RID base = light_storage->light_instance_get_base_light(li);
 
@@ -2052,7 +2057,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	// Render GI
 
-	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size();
+	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size() || p_render_data->clipmap_shadows.size();
 	bool render_gi = rb.is_valid() && p_use_gi;
 
 	if (render_shadows && render_gi) {
@@ -2074,6 +2079,10 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		//render positional shadows
 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
 			_render_shadow_pass(p_render_data->render_shadows[p_render_data->shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->shadows[i]].pass, p_render_data->render_shadows[p_render_data->shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, i == 0, i == p_render_data->shadows.size() - 1, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform);
+		}
+		//render the rectangles of the shadow clipmap that changed
+		for (uint32_t i = 0; i < p_render_data->clipmap_shadows.size(); i++) {
+			_render_shadow_clipmap_pass(p_render_data, p_render_data->render_shadows[p_render_data->clipmap_shadows[i]], lod_distance_multiplier, viewport_size);
 		}
 
 		_render_shadow_process();
@@ -2181,6 +2190,17 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	uint32_t directional_light_count = 0;
 	uint32_t positional_light_count = 0;
 	light_storage->set_raytraced_directional_shadows(_raytracing_shadows_active());
+	{
+		// The shadow clipmap answers for its light this frame, with the data the scene cull made for it.
+		Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(p_render_data->render_buffers, false);
+		if (clipmap.is_valid() && clipmap->active) {
+			light_storage->set_shadow_clipmap_light(clipmap->light, clipmap->max_distance);
+			clipmap->upload();
+			clipmap->active = false;
+		} else {
+			light_storage->set_shadow_clipmap_light(RID(), 0.0);
+		}
+	}
 	if (!_raytracing_shadows_active()) {
 		light_storage->set_raytraced_positional_shadow_layers(HashMap<RID, uint32_t>());
 	}
@@ -3877,6 +3897,45 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 	}
 }
 
+void RenderForwardClustered::_render_shadow_clipmap_pass(const RenderDataRD *p_render_data, const RenderShadowData &p_pass, float p_lod_distance_multiplier, const Size2i &p_viewport_size) {
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(p_render_data->render_buffers, false);
+	ERR_FAIL_COND(clipmap.is_null());
+	ERR_FAIL_COND(p_pass.clipmap_level < 0 || p_pass.clipmap_layer < 0 || uint32_t(p_pass.clipmap_layer) >= clipmap->framebuffers.size());
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	const RID base = light_storage->light_instance_get_base_light(p_pass.light);
+	const bool reverse_cull_face = base.is_valid() && light_storage->light_get_reverse_cull_face_mode(base);
+	// Pancaked always: a caster above the level's near plane has to cast onto it, not be clipped away.
+	// A coarse level only has to get the silhouette right: its meshes take the lower detail levels a distance of 2^(level / 2)
+	// times as far would.
+	const float lod_multiplier = p_lod_distance_multiplier * Math::pow(2.0f, 0.5f * float(p_pass.clipmap_level));
+	_render_shadow_append(clipmap->framebuffers[p_pass.clipmap_layer], p_pass.instances, p_pass.clipmap_projection, p_pass.clipmap_transform, p_pass.clipmap_zfar, 0, 0, reverse_cull_face, false, false, true, lod_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_pass.clipmap_rect, true, true, false, false, p_render_data->render_info, p_viewport_size, p_render_data->scene_data->cam_transform);
+}
+
+bool RenderForwardClustered::shadow_clipmap_is_supported() const {
+	return RendererRD::ShadowClipmapRD::device_supported();
+}
+
+uint64_t RenderForwardClustered::shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (rb.is_null() || !RendererRD::ShadowClipmapRD::device_supported()) {
+		return 0;
+	}
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, true);
+	return clipmap->ensure(p_resolution, p_levels);
+}
+
+void RenderForwardClustered::shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+	if (clipmap.is_null() || p_gpu_data == nullptr) {
+		return;
+	}
+	memcpy(&clipmap->frame_data, p_gpu_data, sizeof(ShadowClipmap::GPUData));
+	clipmap->light = p_light;
+	clipmap->max_distance = p_max_distance;
+	clipmap->active = true;
+}
+
 void RenderForwardClustered::_render_shadow_begin() {
 	scene_state.shadow_passes.clear();
 	RD::get_singleton()->draw_command_begin_label("Shadow Setup");
@@ -4873,6 +4932,31 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		}
 		u.append_id(aerial.is_valid() ? aerial : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
 		uniforms.push_back(u);
+	}
+	if (RendererRD::ShadowClipmapRD::device_supported()) {
+		// The shadow clipmap's depth array and its per frame data, or stand-ins nothing reads while there is none.
+		Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+		const bool have_clipmap = clipmap.is_valid() && clipmap->texture.is_valid();
+		{
+			RD::Uniform u;
+			u.binding = 46;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.append_id(have_clipmap ? clipmap->texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE));
+			uniforms.push_back(u);
+		}
+		{
+			if (!have_clipmap && shadow_clipmap_dummy_ubo.is_null()) {
+				Vector<uint8_t> zeros;
+				zeros.resize(sizeof(ShadowClipmap::GPUData));
+				zeros.fill(0);
+				shadow_clipmap_dummy_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ShadowClipmap::GPUData), zeros);
+			}
+			RD::Uniform u;
+			u.binding = 47;
+			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
+			u.append_id(have_clipmap ? clipmap->ubo : shadow_clipmap_dummy_ubo);
+			uniforms.push_back(u);
+		}
 	}
 	if (RendererRD::Clouds::device_supported()) {
 		// The clouds' shadow map (the sun's transmittance through the layer), or white where there is none.
@@ -6657,6 +6741,9 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (shadow_clipmap_dummy_ubo.is_valid()) {
+		RD::get_singleton()->free_rid(shadow_clipmap_dummy_ubo);
+	}
 	if (clouds != nullptr) {
 		memdelete(clouds);
 		clouds = nullptr;

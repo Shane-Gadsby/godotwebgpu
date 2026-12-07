@@ -3415,6 +3415,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/clipmap_quality" type="int" setter="" getter="" default="0">
+			The starting value of [member Viewport.shadow_clipmap_quality] for the root viewport: [code]0[/code] off (the cascades), [code]1[/code] low, [code]2[/code] medium, [code]3[/code] high, [code]4[/code] ultra. Ignored where [method Viewport.is_shadow_clipmap_supported] is [code]false[/code].
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
 		</member>

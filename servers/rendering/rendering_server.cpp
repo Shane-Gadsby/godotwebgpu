@@ -3049,6 +3049,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_set_screen_space_aa", "viewport", "mode"), &RenderingServer::viewport_set_screen_space_aa);
 	ClassDB::bind_method(D_METHOD("viewport_set_use_taa", "viewport", "enable"), &RenderingServer::viewport_set_use_taa);
 	ClassDB::bind_method(D_METHOD("viewport_set_raytracing_quality", "viewport", "feature", "quality"), &RenderingServer::viewport_set_raytracing_quality);
+	ClassDB::bind_method(D_METHOD("viewport_set_shadow_clipmap_quality", "viewport", "quality"), &RenderingServer::viewport_set_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("viewport_get_shadow_clipmap_info", "viewport"), &RenderingServer::viewport_get_shadow_clipmap_info);
 	ClassDB::bind_method(D_METHOD("viewport_set_use_debanding", "viewport", "enable"), &RenderingServer::viewport_set_use_debanding);
 	ClassDB::bind_method(D_METHOD("viewport_set_use_occlusion_culling", "viewport", "enable"), &RenderingServer::viewport_set_use_occlusion_culling);
 	ClassDB::bind_method(D_METHOD("viewport_set_occlusion_rays_per_thread", "rays_per_thread"), &RenderingServer::viewport_set_occlusion_rays_per_thread);
@@ -3194,6 +3196,13 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_ULTRA);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION);
@@ -3882,6 +3891,7 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("has_os_feature", "feature"), &RenderingServer::has_os_feature);
 	ClassDB::bind_method(D_METHOD("is_raytracing_supported"), &RenderingServer::is_raytracing_supported);
+	ClassDB::bind_method(D_METHOD("is_shadow_clipmap_supported"), &RenderingServer::is_shadow_clipmap_supported);
 	ClassDB::bind_method(D_METHOD("set_debug_generate_wireframes", "generate"), &RenderingServer::set_debug_generate_wireframes);
 
 	ClassDB::bind_method(D_METHOD("is_render_loop_enabled"), &RenderingServer::is_render_loop_enabled);

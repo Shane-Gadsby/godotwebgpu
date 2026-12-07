@@ -677,6 +677,17 @@ enum ViewportRaytracingQuality {
 	VIEWPORT_RAYTRACING_QUALITY_MAX,
 };
 
+// How much the directional light's long-distance shadow clipmaps may spend (Forward+ on Vulkan only, see
+// RenderingServer::is_shadow_clipmap_supported()). A level's resolution and the number of levels grow with it.
+enum ViewportShadowClipmapQuality {
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX,
+};
+
 enum ViewportGPUDrivenQuality {
 	VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM,
 	VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION,

@@ -49,6 +49,9 @@ class RenderSceneBuffers;
 class RenderingMethod {
 public:
 	virtual bool raytracing_is_supported() const { return false; }
+	// Cached directional shadow clipmaps (RenderingServer::is_shadow_clipmap_supported()), and what a viewport's did.
+	virtual bool shadow_clipmap_is_supported() const { return false; }
+	virtual Dictionary shadow_clipmap_get_info(RID p_viewport) { return Dictionary(); }
 
 	// Pipeline precompilation (RenderingServer::precompile_pipelines()); renderers without it do nothing.
 	virtual bool is_pipeline_precompile_supported() const { return false; }

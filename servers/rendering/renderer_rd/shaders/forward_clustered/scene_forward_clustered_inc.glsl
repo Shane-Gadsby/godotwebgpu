@@ -558,6 +558,27 @@ layout(set = 1, binding = 41) uniform texture2D cloud_shadow_texture;
 layout(set = 1, binding = 44) uniform texture2D weather_mask_texture;
 #endif
 
+#ifdef SHADOW_CLIPMAP_ENABLED
+// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89): one layer per level, each a torus of texels.
+layout(set = 1, binding = 46) uniform texture2DArray shadow_clipmap_texture;
+
+struct ShadowClipmapLevel {
+	vec4 window; // Window centre minus camera (light x, y), 1 / window size, validity half extent.
+	vec4 camera; // Camera in the level's torus uv (x, y), near plane minus camera z, 1 / depth range.
+	vec4 params; // Texel size, physical page of the window's first page (x, y), nominal radius.
+	vec4 bias; // Depth bias, normal bias (metres), transmittance bias, texel size.
+};
+
+layout(set = 1, binding = 47, std140) uniform ShadowClipmapData {
+	vec4 view_to_light[3]; // The light's x, y and z axes in view space.
+	vec4 header; // Level count, 1 / resolution, nominal radius of level 0.
+	vec4 header2;
+	ShadowClipmapLevel levels[12];
+	uvec4 valid[96]; // 32 words (rows of pages) per level.
+}
+shadow_clipmap;
+#endif
+
 #ifdef USE_MULTIVIEW
 layout(set = 1, binding = 34) uniform texture2DArray ssil_buffer;
 layout(set = 1, binding = 35) uniform texture2DArray ssr_buffer;

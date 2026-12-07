@@ -336,6 +336,15 @@ public:
 		RID light;
 		int pass = 0;
 		PagedArray<RenderGeometryInstance *> instances;
+
+		// A shadow clipmap pass (clipmap_level >= 0, TASKS.md 2.89): one rectangle of one level, seen from the light.
+		// `pass` is unused and `light` is the light the clipmap shadows.
+		int clipmap_level = -1;
+		int clipmap_layer = 0; // Layer of the depth array it draws into (the dynamic layer of a level is another one).
+		Rect2i clipmap_rect; // In texels of the level's map.
+		Projection clipmap_projection;
+		Transform3D clipmap_transform;
+		float clipmap_zfar = 0.0;
 	};
 
 	struct RenderSDFGIData {
@@ -447,6 +456,16 @@ public:
 	virtual bool raytracing_wants_scene(RID p_viewport) { return false; }
 	// Hands over the scenario's meshes for the render_scene() call that follows. Consumed by that one call.
 	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count) {}
+
+	/* SHADOW CLIPMAPS (Forward+ on Vulkan only, see ShadowClipmap) */
+
+	virtual bool shadow_clipmap_is_supported() const { return false; }
+	// Makes sure the render buffers hold the depth array for this size; returns a number that changes whenever it was
+	// made again (the cache in it is then gone), or 0 when unsupported.
+	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) { return 0; }
+	// Hands over the frame's data for the render_scene() call that follows (the passes come in its render shadows).
+	// Consumed by that one call.
+	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) {}
 
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void set_time(double p_time, double p_step) = 0;

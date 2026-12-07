@@ -2834,6 +2834,12 @@
 				Returns [code]true[/code] if NVIDIA Reflex is available: the Vulkan driver offers [code]VK_NV_low_latency2[/code] (NVIDIA GPUs with a recent Linux or Windows driver). No NVIDIA SDK is needed, the engine calls the Vulkan extension directly. When it is [code]false[/code], [method set_low_latency_mode] uses the engine's own vendor-neutral limiter.
 			</description>
 		</method>
+		<method name="is_shadow_clipmap_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when cached shadow clipmaps can run: the renderer is Forward+ on a native desktop driver. See [member Viewport.shadow_clipmap_quality].
+			</description>
+		</method>
 		<method name="is_terrain_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -5162,6 +5168,13 @@
 				Returns the 3D resolution scale [param viewport] renders at: the scale dynamic 3D resolution picked, or the value given to [method viewport_set_scaling_3d_scale] when it is off. Safe to call every frame; it does not wait for the rendering thread.
 			</description>
 		</method>
+		<method name="viewport_get_shadow_clipmap_info">
+			<return type="Dictionary" />
+			<param index="0" name="viewport" type="RID" />
+			<description>
+				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]resolution[/code], [code]page_texels[/code], [code]max_range[/code] (metres), [code]texel_sizes[/code] and [code]radii[/code] (metres, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
+			</description>
+		</method>
 		<method name="viewport_get_texture" qualifiers="const">
 			<return type="RID" />
 			<param index="0" name="viewport" type="RID" />
@@ -5515,6 +5528,14 @@
 			<param index="2" name="scale" type="int" enum="RenderingServer.ViewportSDFScale" />
 			<description>
 				Sets the viewport's 2D signed distance field [member ProjectSettings.rendering/2d/sdf/oversize] and [member ProjectSettings.rendering/2d/sdf/scale]. This is used when sampling the signed distance field in [CanvasItem] shaders as well as [GPUParticles2D] collision. This is [i]not[/i] used by SDFGI in 3D rendering.
+			</description>
+		</method>
+		<method name="viewport_set_shadow_clipmap_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="quality" type="int" enum="RenderingServer.ViewportShadowClipmapQuality" />
+			<description>
+				Equivalent to setting [member Viewport.shadow_clipmap_quality].
 			</description>
 		</method>
 		<method name="viewport_set_size">
@@ -6932,6 +6953,24 @@
 		</constant>
 		<constant name="VIEWPORT_RAYTRACING_QUALITY_MAX" value="5" enum="ViewportRaytracingQuality">
 			Represents the size of the [enum ViewportRaytracingQuality] enum.
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF" value="0" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_OFF].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW" value="1" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_LOW].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM" value="2" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_MEDIUM].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH" value="3" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_HIGH].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA" value="4" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_ULTRA].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX" value="5" enum="ViewportShadowClipmapQuality">
+			Represents the size of the [enum ViewportShadowClipmapQuality] enum.
 		</constant>
 		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM" value="0" enum="ViewportGPUDrivenQuality">
 			Cull against the view frustum only.

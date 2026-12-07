@@ -45,6 +45,7 @@
 #include "servers/rendering/rendering_method.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/shadow_clipmap.h"
 #include "servers/rendering/storage/utilities.h"
 
 class RenderingLightCuller;
@@ -370,6 +371,19 @@ public:
 		PagedArray<InstanceData> instance_data;
 		VisibilityArray instance_visibility;
 
+		// Shadow clipmaps (TASKS.md 2.89). Where shadow casters moved or changed (world bounds, before and after), as
+		// a log that every clipmap of the scenario reads from its own position; nothing is logged while no clipmap
+		// reads it. Casters that move on the GPU (skeletons, animated materials, particles) are listed apart.
+		struct ShadowDirty {
+			AABB aabb;
+			bool dynamic = false; // A caster that moves: only the levels that draw moving casters care.
+		};
+		LocalVector<ShadowDirty> shadow_dirty_log;
+		uint64_t shadow_dirty_base = 0; // Index of the log's first entry.
+		uint64_t shadow_dirty_epoch = 1; // Changes when the log was dropped: every reader starts over.
+		uint64_t shadow_dirty_frame = 0; // Frame a clipmap last read the log; 0 when none ever did.
+		HashSet<Instance *> shadow_dynamic_casters; // Moving and animated casters.
+
 		Scenario() {
 			indexers[INDEXER_GEOMETRY].set_index(INDEXER_GEOMETRY);
 			indexers[INDEXER_VOLUMES].set_index(INDEXER_VOLUMES);
@@ -637,6 +651,11 @@ public:
 		HashSet<Instance *> lights;
 		bool can_cast_shadows;
 		bool material_is_animated;
+		bool shadow_clipmap_cast = false; // Whether the shadow clipmaps last saw this instance as a shadow caster.
+		bool shadow_clipmap_mover = false; // Moved lately: drawn in the near clipmap levels only (see ShadowClipmap).
+		bool shadow_clipmap_animated = false; // Animates through a skeleton, blend shapes or particles: the same, for good.
+		bool shadow_clipmap_swaying = false; // Only its material animates (wind in a vertex shader): near levels only, cached elsewhere.
+		uint64_t shadow_clipmap_moved_frame = 0;
 		uint32_t projector_count = 0;
 		uint32_t softshadow_count = 0;
 
@@ -1022,6 +1041,25 @@ public:
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
 
+	// One cached shadow clipmap per viewport that asks for one (TASKS.md 2.89).
+	struct ShadowClipmapState {
+		ShadowClipmap map;
+		RID scenario;
+		uint64_t log_next = 0; // The next entry of the scenario's dirty log this clipmap has not read.
+		uint64_t epoch = 0;
+		uint64_t last_frame = 0;
+		Dictionary info;
+	};
+	HashMap<RID, ShadowClipmapState> shadow_clipmaps;
+	LocalVector<AABB> shadow_clipmap_moved_scratch;
+	LocalVector<AABB> shadow_clipmap_animated_scratch;
+	LocalVector<Instance *> shadow_clipmap_static_scratch;
+	LocalVector<AABB> shadow_clipmap_swaying_scratch;
+	LocalVector<ShadowClipmap::Pass> shadow_clipmap_passes_scratch;
+	// Consumes the scenario's change log and adds this frame's clipmap passes to render_shadow_data.
+	void _shadow_clipmap_update(Scenario *p_scenario, RID p_viewport, Instance *p_light, const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RSE::ViewportShadowClipmapQuality p_quality, uint64_t p_generation, double p_max_distance, uint32_t p_visible_layers);
+	void _shadow_clipmap_free_stale();
+
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;
 
@@ -1180,6 +1218,8 @@ public:
 	}
 	virtual uint32_t get_pipeline_compilations_pending() const override { return scene_render != nullptr ? scene_render->get_pipeline_compilations_pending() : 0; }
 	virtual bool raytracing_is_supported() const override { return scene_render != nullptr && scene_render->raytracing_is_supported(); }
+	virtual bool shadow_clipmap_is_supported() const override { return scene_render != nullptr && scene_render->shadow_clipmap_is_supported(); }
+	virtual Dictionary shadow_clipmap_get_info(RID p_viewport) override;
 
 	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);

@@ -673,6 +673,11 @@ public:
 
 	virtual void viewport_set_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature, RSE::ViewportRaytracingQuality p_quality) = 0;
 
+	virtual void viewport_set_shadow_clipmap_quality(RID p_viewport, RSE::ViewportShadowClipmapQuality p_quality) = 0;
+	// What the viewport's shadow clipmaps did last frame (empty when they are off): levels, resolution, per level texel
+	// size and window size, pages rendered this frame, pages invalid, passes.
+	virtual Dictionary viewport_get_shadow_clipmap_info(RID p_viewport) = 0;
+
 	virtual void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding) = 0;
 
 	virtual void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors) = 0;
@@ -1193,6 +1198,9 @@ public:
 	// True when the device has hardware ray tracing (ray queries) and the active renderer is Forward+, i.e. when
 	// viewport_set_raytracing_quality() can have an effect.
 	virtual bool is_raytracing_supported() const = 0;
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when
+	// viewport_set_shadow_clipmap_quality() can have an effect.
+	virtual bool is_shadow_clipmap_supported() const = 0;
 	// True when the active renderer is Forward+ on a native desktop driver, i.e. when an Environment's atmosphere can
 	// draw. When it returns false the sky and fog the Environment already has are used instead.
 	virtual bool is_atmosphere_supported() const = 0;
@@ -1372,6 +1380,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ViewportAnisotropicFiltering, RenderingServer::Viewpo
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScreenSpaceAA, RenderingServer::ViewportScreenSpaceAA);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingFeature, RenderingServer::ViewportRaytracingFeature);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingQuality, RenderingServer::ViewportRaytracingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportShadowClipmapQuality, RenderingServer::ViewportShadowClipmapQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportGPUDrivenQuality, RenderingServer::ViewportGPUDrivenQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfo, RenderingServer::ViewportRenderInfo);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfoType, RenderingServer::ViewportRenderInfoType);

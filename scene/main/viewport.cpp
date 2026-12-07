@@ -3922,6 +3922,25 @@ bool Viewport::is_raytracing_supported() const {
 	return RS::get_singleton()->is_raytracing_supported();
 }
 
+void Viewport::set_shadow_clipmap_quality(ShadowClipmapQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, SHADOW_CLIPMAP_QUALITY_MAX);
+	if (shadow_clipmap_quality == p_quality) {
+		return;
+	}
+	shadow_clipmap_quality = p_quality;
+	RS::get_singleton()->viewport_set_shadow_clipmap_quality(viewport, RSE::ViewportShadowClipmapQuality(p_quality));
+}
+
+Viewport::ShadowClipmapQuality Viewport::get_shadow_clipmap_quality() const {
+	ERR_READ_THREAD_GUARD_V(SHADOW_CLIPMAP_QUALITY_OFF);
+	return shadow_clipmap_quality;
+}
+
+bool Viewport::is_shadow_clipmap_supported() const {
+	return RS::get_singleton()->is_shadow_clipmap_supported();
+}
+
 void Viewport::set_use_taa(bool p_use_taa) {
 	ERR_MAIN_THREAD_GUARD;
 	if (use_taa == p_use_taa) {
@@ -5639,6 +5658,9 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_raytracing_quality", "feature", "quality"), &Viewport::set_raytracing_quality);
 	ClassDB::bind_method(D_METHOD("get_raytracing_quality", "feature"), &Viewport::get_raytracing_quality);
 	ClassDB::bind_method(D_METHOD("is_raytracing_supported"), &Viewport::is_raytracing_supported);
+	ClassDB::bind_method(D_METHOD("set_shadow_clipmap_quality", "quality"), &Viewport::set_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("get_shadow_clipmap_quality"), &Viewport::get_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("is_shadow_clipmap_supported"), &Viewport::is_shadow_clipmap_supported);
 	ClassDB::bind_method(D_METHOD("set_use_taa", "enable"), &Viewport::set_use_taa);
 	ClassDB::bind_method(D_METHOD("is_using_taa"), &Viewport::is_using_taa);
 
@@ -5866,6 +5888,7 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_ambient_occlusion", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_AMBIENT_OCCLUSION);
 	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_reflections", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_REFLECTIONS);
 	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_global_illumination", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_GLOBAL_ILLUMINATION);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_clipmap_quality", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_shadow_clipmap_quality", "get_shadow_clipmap_quality");
 	ADD_GROUP("", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_debanding"), "set_use_debanding", "is_using_debanding");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion_culling"), "set_use_occlusion_culling", "is_using_occlusion_culling");
@@ -6027,6 +6050,13 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_HIGH);
 	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_ULTRA);
 	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RENDER_INFO_OBJECTS_IN_FRAME);
 	BIND_ENUM_CONSTANT(RENDER_INFO_PRIMITIVES_IN_FRAME);

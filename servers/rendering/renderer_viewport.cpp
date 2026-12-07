@@ -2222,6 +2222,25 @@ void RendererViewport::viewport_set_raytracing_quality(RID p_viewport, RSE::View
 	viewport->raytracing_quality[p_feature] = p_quality;
 }
 
+void RendererViewport::viewport_set_shadow_clipmap_quality(RID p_viewport, RSE::ViewportShadowClipmapQuality p_quality) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	ERR_FAIL_INDEX(p_quality, RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX);
+	// Read by the scene cull each frame; nothing to reconfigure.
+	viewport->shadow_clipmap_quality = p_quality;
+}
+
+RSE::ViewportShadowClipmapQuality RendererViewport::viewport_get_shadow_clipmap_quality(RID p_viewport) const {
+	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF);
+	return viewport->shadow_clipmap_quality;
+}
+
+Dictionary RendererViewport::viewport_get_shadow_clipmap_info(RID p_viewport) {
+	ERR_FAIL_NULL_V(RSG::scene, Dictionary());
+	return RSG::scene->shadow_clipmap_get_info(p_viewport);
+}
+
 RSE::ViewportRaytracingQuality RendererViewport::viewport_get_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature) const {
 	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL_V(viewport, RSE::VIEWPORT_RAYTRACING_QUALITY_OFF);

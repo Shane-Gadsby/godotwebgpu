@@ -213,6 +213,15 @@ public:
 		RAYTRACING_QUALITY_MAX
 	};
 
+	enum ShadowClipmapQuality {
+		SHADOW_CLIPMAP_QUALITY_OFF,
+		SHADOW_CLIPMAP_QUALITY_LOW,
+		SHADOW_CLIPMAP_QUALITY_MEDIUM,
+		SHADOW_CLIPMAP_QUALITY_HIGH,
+		SHADOW_CLIPMAP_QUALITY_ULTRA,
+		SHADOW_CLIPMAP_QUALITY_MAX
+	};
+
 	enum RenderInfo {
 		RENDER_INFO_OBJECTS_IN_FRAME,
 		RENDER_INFO_PRIMITIVES_IN_FRAME,
@@ -392,6 +401,7 @@ private:
 	ScreenSpaceAA screen_space_aa = SCREEN_SPACE_AA_DISABLED;
 	bool use_taa = false;
 	RaytracingQuality raytracing_quality[RAYTRACING_FEATURE_MAX] = {};
+	ShadowClipmapQuality shadow_clipmap_quality = SHADOW_CLIPMAP_QUALITY_OFF;
 
 	Scaling3DMode scaling_3d_mode = SCALING_3D_MODE_BILINEAR;
 	float scaling_3d_scale = 1.0;
@@ -697,6 +707,9 @@ public:
 	void set_raytracing_quality(RaytracingFeature p_feature, RaytracingQuality p_quality);
 	RaytracingQuality get_raytracing_quality(RaytracingFeature p_feature) const;
 	bool is_raytracing_supported() const;
+	void set_shadow_clipmap_quality(ShadowClipmapQuality p_quality);
+	ShadowClipmapQuality get_shadow_clipmap_quality() const;
+	bool is_shadow_clipmap_supported() const;
 	bool is_using_taa() const;
 
 	void set_use_oversampling(bool p_oversampling);
@@ -1116,6 +1129,7 @@ VARIANT_ENUM_CAST(Viewport::AnisotropicFiltering);
 VARIANT_ENUM_CAST(Viewport::ScreenSpaceAA);
 VARIANT_ENUM_CAST(Viewport::RaytracingFeature);
 VARIANT_ENUM_CAST(Viewport::RaytracingQuality);
+VARIANT_ENUM_CAST(Viewport::ShadowClipmapQuality);
 VARIANT_ENUM_CAST(Viewport::DebugDraw);
 VARIANT_ENUM_CAST(Viewport::SDFScale);
 VARIANT_ENUM_CAST(Viewport::SDFOversize);

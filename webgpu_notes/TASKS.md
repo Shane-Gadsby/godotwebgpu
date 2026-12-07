@@ -5989,6 +5989,180 @@ the scene shader (its UBO is 64 bytes larger) was not run.
 - Spray was looked at, not measured: its cost is `amount` 400 particles a wheel.
 - GPU numbers come from a dev build on a shared GPU; read them as ratios.
 
+### 2.89 Long-distance directional shadows: cached shadow clipmaps on native Vulkan Forward+ `BUILT 2026-12-07; half the cascades' shimmer under the cockpit, shadows to 16 km, 10 to 25 percent more GPU time in a scene of moving craft` *(AAA list item 13, board task 121, tag `aaa`)*
+
+Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here reaches the web: the shader code sits behind the
+same device gate as the atmosphere (`SUPPORTS_TEXTURE_ARRAY_BINDINGS`, which no WebGPU device reports), the CPU half is plain C++ in
+`servers/rendering/` and compiles everywhere, and the web template builds (see Checks).
+
+**The gap, confirmed in the 4.8 tree (2026-12-07).**
+- A directional light draws at most four cascades into one atlas (`directional_shadow/size`, 8192 in the racing game), each fitted
+  with a bounding sphere of its slice of the view frustum and snapped to 4 texels
+  (`RendererSceneCull::_light_instance_setup_directional_shadow()`). The snapping is good and a still camera never shimmers. What
+  there is not: any reach (the racing game's sun ends at 900 m, `directional_shadow_max_distance`, and a horizon is 20 km away),
+  any caching (all four are drawn again every frame, the same static track four times at 120 Hz), or a fit better than a sphere.
+- **Texel against pixel** (the formula of that function, a 90 degree wide 1080p picture, a pixel at distance d is d / 960; worked out by hand and
+  not kept as a script). The cascades are not coarse: an 8192 atlas gives each 4096 texels,
+  so the texel is 0.56 of a pixel at the far end of every cascade whatever the range, but it grows to 1.4 to 2 pixels at the near
+  end of cascades 2 to 4, because a cascade spans 3.5 times its start. At 900 m: cascade 1 (0 to 36 m) 2.2 cm, 2 (to 126 m) 7.4 cm,
+  3 (to 360 m) 21 cm, 4 (to 900 m) 52 cm. Stretched to 4 km the same fractions give 9.8 cm, 33 cm, 93 cm and 2.3 m; to 20 km,
+  49 cm, 1.6 m, 4.7 m and 11.6 m. With the default 4096 atlas every one of these doubles.
+- So the gap is reach, cost and stability, not the density of a well set up cascade: nothing past 900 m, four full scene draws a
+  frame that never change for a static world, and the shimmer numbers below.
+
+**Upstream** (research through Antigravity, Neon high; the numbers and states are its, not checked by me against the repositories).
+Nothing is merged. Closed without merging: #76291 (stepped update of directional shadow maps, could not tell static casters from
+dynamic ones) and #77683 (split rendering into a static and a dynamic pass, regressions on common scenes). Open proposals:
+godot-proposals #3073 (on-demand shadow maps from a depth analysis, the virtual shadow map idea), #4635 (static and dynamic shadows
+rendered separately), and #5464 (long-distance directional shadows, closed as not planned). Open issues about cascade stability:
+#72015, #84510, #90175. So nothing upstream collides and nothing helps. Both closed attempts died on the one thing this design is
+built around: telling static casters from moving ones.
+
+**The three candidates, and what was measured.**
+1. *Virtual shadow maps* (Unreal 5's: a page table over a 16K x 16K virtual map per clipmap level, physical pages allocated on demand
+   from a depth analysis, cached, moved casters invalidate pages). The part that gives sharpness and cheapness is the clipmap with
+   cached pages. The page table and the depth analysis only make memory sparse, which a 16K virtual texture needs and a 2K level does
+   not: **a dense torus per level has the same texels where they count and none of the machinery** (a level is 2048 x 2048, 16 MB, and
+   the 32 x 32 pages that are the unit of caching still cover only what is dirty). Built.
+2. *Improved cascades* (tighter fitting, snapping, static caster caching). Snapping is there. Tight fitting helps a narrow lens and
+   does nothing for a wide one (a sphere of a 90 degree slice is mostly empty); caching a cascade cannot work, because a cascade is fitted to the
+   view and moves a texel snap at a time, which dirties every texel in it. Only a world aligned grid can be cached, which is a
+   clipmap. Not built.
+3. *A far field from ray traced or distance field shadows.* Ray traced shadows exist (2.71) and are sharp at any distance, but they need
+   `VK_KHR_ray_query`, a TLAS of the world and the denoiser, and 2.71 already makes them replace the map where they apply (the
+   clipmap steps aside for them, below); SDFGI's distance fields are 4 cascades of a few hundred metres and cannot reach a horizon.
+   They stay what 2.71 made them: an opt-in on top. Not built here.
+
+**Chosen: cached shadow clipmaps.** `Viewport.shadow_clipmap_quality` (Off, Low, Medium, High, Ultra), `Viewport.is_shadow_clipmap_supported()`,
+`RenderingServer.viewport_set_shadow_clipmap_quality()`, `RenderingServer.is_shadow_clipmap_supported()`,
+`RenderingServer.viewport_get_shadow_clipmap_info()` (what the last frame did), the project setting
+`rendering/lights_and_shadows/directional_shadow/clipmap_quality`. Off draws exactly what 4.8 draws (a picture of the test scene is
+byte for byte the same against a binary from before the change). The sun's `directional_shadow_max_distance` is how far it reaches (0
+is the camera's far plane), so a game raises it from the default 100 m.
+
+- **Levels.** `N` orthographic maps seen from the light, centred on the camera, each twice as wide as the one before. Level 0 answers
+  for the first 32 m (16 for High and Ultra), the last one reaches the maximum distance, at most 12 levels. A level is a square of
+  `R` x `R` texels in one layer of a D32 array (R = 1024, 2048, 2048, 4096 for Low to Ultra), 32 x 32 pages of R / 32 texels. The
+  texel grows with the level as a pixel grows with distance: texel over pixel at the far edge of every level is 2.07 (Low), 1.03
+  (Medium and High) and 0.52 (Ultra) at 1080p and 90 degrees, half that at the near edge. Medium and High differ only in level 0
+  and 1 (3.4 against 1.7 cm), Ultra is a texel of 8.6 mm under the cockpit.
+- **A torus, not a window.** A texel's address is its light space position over the texel size, modulo `R`, so a map does not move
+  when the camera does. When the camera strays a page from a level's centre the window steps by whole pages and the pages that scrolled
+  in are the only ones drawn. At 250 m/s level 0 draws a strip every few frames and the farthest level nothing for minutes.
+  `ShadowClipmap` (CPU, `servers/rendering/shadow_clipmap.{h,cpp}`) decides it; `tests/servers/rendering/test_shadow_clipmap.cpp`
+  checks the torus addressing (each pass's rectangle against its light space bounds, modulo the resolution), strips, dirtying, the
+  light threshold and the shader data.
+- **Static and dynamic layers.** What first went wrong (trap 124): a page of level 4 is 35 m of world and of level 9 560 m, and every
+  racing craft (152 casters that move every frame) dirties pages in all 10 levels, so the clipmap redrew about 9M triangles a frame
+  against the cascades' 2.3M. The near levels (those within 600 m: 5 of Medium's) therefore have a second layer, the dynamic one. The
+  static layer is drawn from everything that stands still and is redrawn only when that changes; the dynamic layer from the casters that
+  moved lately, redrawn (cleared first) in the pages they cross; the scene shader takes the nearer of the two, with a gather of each.
+  The levels beyond leave moving casters out: a ship is a few texels at 600 m. A caster that has not moved for 90 frames is static
+  again (the pages it covers are drawn into the static layer and cleared from the dynamic one). Casters that animate (a skeleton, blend
+  shapes, particles) are always dynamic; one whose material only sways (`TIME` in the vertex shader) is dynamic in the nearest 2
+  levels only and a still picture beyond. Dirty pages of a dynamic layer are drawn as the box around them when they are not too
+  scattered, so a frame is a handful of passes, not dozens.
+- **Dirtying.** `RendererSceneCull::_update_instance()` logs the old and the new world bounds of every caster that changed (a log per
+  scenario that every clipmap of it reads from its own position, empty while none reads it, dropped after 300 frames unread), and
+  `_unpair_instance()` the bounds of one that went. Pages are dirtied only if they held a picture; one still waiting for its first draw
+  picks the change up when it gets there.
+- **Pages and the budget.** The pages that scrolled in or that a change dirtied are drawn the frame they are needed. A level that is
+  mostly empty (a cold start, a turned light, a moved depth range) is drawn whole, two a frame (a cold start of 8 levels is 4
+  frames); the scene shader reads a validity bitmap (1 KB, uploaded with the frame) and a page not yet drawn falls back to the
+  coarser level, lit if none has it. A level's depth range is 2 x 1536 m or more and follows the camera in steps of a quarter range.
+- **The scene shader** (`scene_forward_clustered*.glsl`, behind `SHADOW_CLIPMAP_ENABLED`, set 1 bindings 46 and 47). The level is the
+  smallest whose radius holds the point, the last fifth of its radius blends into the next one, PCF is the light's own kernel through
+  `textureGather` (so the torus needs no special sampler). Bias is in texels of the level read, normal offset the light's
+  `shadow_normal_bias` times the texel. A coarse level takes lower mesh LODs (`2^(level / 2)` times the distance) and leaves out casters
+  smaller than half a texel.
+- **Fallback.** Off, an unsupported device, an orthogonal camera, multiview, a reflection probe, ray traced shadows on (they reach the
+  horizon on their own), and Forward Mobile or Compatibility draw today's cascades. With the clipmap on and no volumetric fog the
+  light's cascades are not drawn at all (that is where the saving comes from); with volumetric fog on they are, because the fog reads them.
+- **Limits, decided.** One directional light per viewport (the first that casts shadows). Soft shadows from the light's angular size use
+  PCF with the quality's radius. Transmittance (subsurface depth) reads no shadow map when the clipmap answers. A sun that turns more
+  than 0.1 degrees draws everything again (progressively): a time of day on a fast clock should stay with the cascades. Memory is
+  R squared times 4 bytes a layer, levels plus 5 or 6 (see Cost). Moving casters shadow within 600 m only. The first use of a D32 shadow framebuffer compiles its pipelines (a one-off hitch on first
+  enable, like any new framebuffer format).
+
+**Measurements** (`webgpu_tests/shadow_clipmap/run.sh`, a flat ground, one 40 m wall along z and a sun along -x, so the shadow's far
+edge is a straight line at a known x; the camera looks along -z 3 degrees down from 2 m, so each row of the picture sees the edge at a
+different distance and the analytic projection says where it must be; the sun has the racing game's cascade fractions, 8192 atlas,
+4000 m, 1280x720; the check is shown to be able to fail below).
+
+Shimmer of the shadow edge as the camera sweeps sideways 1.23 cm a frame (a third of a Medium level 0 texel), standard deviation over
+300 frames per distance range, in pixels (a pixel is 0.2 to 10 m across the range), default bias:
+
+| distance | 3-10 m | 10-30 m | 30-100 m | 100-300 m | 300-1000 m | 1-3 km |
+|---|---|---|---|---|---|---|
+| cascades, racing settings, 4 km | 1.09 | 0.62 | 0.31 | 0.27 | 0.27 | 0.30 |
+| clipmap Medium | 0.40 | 0.30 | 0.30 | 0.32 | 0.27 | 0.47 |
+| clipmap High | 0.24 | 0.26 | 0.30 | 0.32 | 0.27 | 0.47 |
+
+With the bias off (to see the filter alone) the cascades go 0.87, 0.51, 0.20, 0.10, 0.10, 0.02 px and Medium 0.37, 0.21, 0.18, 0.16, 0.16,
+0.03 px: the clipmap is flat at about a fifth of a pixel from the cockpit out, the cascades fall from nearly a pixel to a tenth as their
+texel shrinks relative to the view, so they are steadier than a clipmap beyond about 100 m and 2 to 3 times shakier under the craft.
+Flying 250 m/s along the wall (2.08 m a frame, nothing in the picture changes but what scrolls into the map) both stay at 0.01 px or
+less: the scrolling strips do not show.
+
+**Seams** (second difference of the edge's mean position between neighbouring rows 12 percent apart in distance, so a smooth edge
+scores 0, a step scores the step): with the bias off cascades 0.86 px (at the 560 m split), the clipmap 0.50 px (at 32 m, level 0 to
+1) and 0.91 px with the blend taken away (`GODOT_SHADOW_CLIPMAP_DEBUG=no_blend`). With the default bias the cascades 2.14 px, the
+clipmap 1.39 px: the bias is two texels, and a level is twice as far from the camera as the one under it for the same texel, so the
+edge sits a pixel or so further out in the next level; blending spreads it over the last fifth of a level's radius.
+
+**Texel against pixel** (1080p, 90 degrees wide; computed from the formula of the cascade fit and the level sizes): the racing game's
+cascades are 2.2 cm, 7.4 cm, 21 cm and 52 cm to 36, 126, 360 and 900 m (texel over pixel 0.56 at the far end of each, 1.4 to 2 at the
+near end of cascades 2 to 4); stretched to 4 km 9.8 cm, 33 cm, 93 cm, 2.3 m (the same ratios), 11.6 m at the far end of 20 km. The clipmap's
+level k has a texel of 2^k times level 0's (3.4 cm Medium, 1.7 cm High, 0.86 cm Ultra, 6.9 cm Low) and answers for 32 (16) m times 2^k:
+texel over pixel is between 0.5 and 1.03 for Medium and High, 0.26 and 0.52 for Ultra, 1 and 2.07 for Low, at every distance.
+
+**Cost.** Memory: 218 MB for Medium to 4 km (8 levels and 5 dynamic layers of 16.8 MB), 252 MB to 16 km, 52 MB for Low to 4 km, 1.1 GB for Ultra to 16 km. A cold start draws every page in 3 to 4 frames (the worst frame while filling is 0.2 to 0.4 ms in the
+test scene, a few ms in a full level). Scroll strips: 64 pages and 2 passes a frame at 250 m/s. GPU time is on a card other people use, so
+the numbers below are p10 of 18 s runs that switch between cascades (the game's own 900 m, 4 splits, 8192) and a clipmap every 150
+frames in one process (so both see the same load); p50 follows. In the racing game (1080p, the craft and 151 other casters that move
+every frame, 20 km): quiet card, Medium: p10 3.18 ms (cascades) against 3.96 ms, p50 4.73 against 6.51; High: 3.40 against 4.07, p50 4.74 against 6.62. A busy card (other work on it) gave p10 3.87 against 4.23 and 3.84 against 3.84, p50 far worse and noisy for both; an earlier run at Ultra on a quiet card 4.27 against 4.44, p50 6.07 against 6.49. So about 0.4 to 0.8 ms more at p10, 10 to 25 percent, in a scene that is as hard on this design as it gets (152 casters that move every frame), to see shadows out to 16 km instead of 900 m. A scene whose casters stand still does not pay for the dynamic layers. The clipmap draws about 4 times the draw calls (1900 to 3100 against 500 to 630) but about the same
+triangles (2.3 to 4.3 million against 2.3), and `render-cpu` is 5.1 to 5.4 ms against 3.3 to 5.9 ms. The same scene without the dynamic
+layers (every page a moving craft crossed drawn again in all 10 levels) was 9 million triangles and 6 to 14 ms slower, which is why they
+exist (trap 124).
+
+**Climbing** (the camera gaining 1.5 m a frame, which moves the depth range of the levels): the edge's mean error is 3.3 to 4.8 px for the
+clipmap against 1.9 to 5.4 px for the cascades (mostly the two texel bias; the cascades' own bias is smaller far out), worst 6.5 against 8.3 px: nothing jumps.
+**A light that turns** 4 degrees draws the cache again over four frames and settles to the picture a sun that started turned has,
+pixel for pixel; the worst frame on the way is 0.2 ms in the test scene.
+
+
+**Checks, and how each is shown to be able to fail.**
+- *Off is what 4.8 did.* Pictures of the test scene at three heights from a binary of this branch with the quality off and from one built
+  before the change: byte for byte equal (0 differing pixels of 921,600 each). The racing game cannot do this check (two runs of the
+  unchanged engine differ by a mean of 0.9 of 255 and 32 percent of the pixels, the AI craft and the particles); there the same frames
+  at the same moment differ only around the craft's outline and the shadow under it. It can fail: with the clipmap on the pictures differ.
+- *The edge measurement.* Shown to see an error by `--expect-offset` (the expected edge moved a metre moves the reported bias by a
+  metre). A flat white scene has no other source of an edge. Shimmer and bias are measured against the analytic projection.
+- *No ghost, nothing missing* (`run.sh dyn`): a box that moves 30 m across pages and stops, against the same box placed where it stops
+  or at frame 40 from the start. The pictures are identical at frame 40 (0 differing pixels of 921,600), 3 frames after it stops (0)
+  and 200 frames after (0, the box has moved into the static layer). The control, the box at two different places, differs by 5,909
+  pixels, and with `GODOT_SHADOW_CLIPMAP_DEBUG=no_invalidate` (casters stop dirtying pages) the ghost check fails with 2,814.
+- *A turned sun* (`run.sh light`): 4 degrees, settled against a sun that started turned: 0 differing pixels; against one that never
+  turned, 5,951 (the control).
+- *Seams*: above; `no_blend` makes the number 1.8 times as big.
+- *Unit tests* (`--test --test-case="*ShadowClipmap*"`: 8 cases, 3132 assertions): torus addressing, strips, dirtying, dynamic layers,
+  the light threshold, the shader data. Shown to fail: raising the light threshold from 0.1 to 5 degrees fails "a light that turns
+  more than a little draws the cache again".
+- *Builds.* Native editor with `dev_mode=yes` (werror), no warnings. The web template (`platform=web target=template_release
+  webgpu=yes threads=no`) builds; a `dev_mode=yes` web build stops on warnings that are already in the tree (the
+  `-Winconsistent-missing-override` ones in `renderer_scene_cull.h`, `audio_occlusion_tracer.cpp`, the terrain enum), none from this
+  change. Bake key reference refreshed (40 keys: the scene shader's source changed), `bake_key/run.sh` passes: 122 keys, same bytes.
+- *Doctool* run; only this change's entries kept.
+
+
+**Where it fits.** Board task 130 (shadow caster culling) shortens each pass's caster list. The clipmap's passes are ordinary
+`_render_shadow_append()` calls, so it applies unchanged, and it matters more here: a far level's rectangle holds a very large part of
+the world. GPU driven culling (2.76) and virtualized geometry (2.72) already take a shadow view per pass.
+
+**Not done, and why.** Ray traced or distance field far shadows (above). A static/dynamic split of the cascades themselves (not
+needed once the clipmap exists). Moving casters beyond 600 m. A clipmap for omni and spot lights (their maps are small; the cost is the
+cube). Forward Mobile, the web, XR.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -7173,6 +7347,15 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   typing mistake, and every variant fails together. Put anything the normal-roughness pass calls above that block. To
   see what glslang saw, copy the dump after "ERROR: code:" out of the log, strip the line-number column and run
   `glslangValidator -V -S frag --target-env vulkan1.2` on it (`-E` shows the preprocessed text).
+
+124. **Moving casters must not dirty the pages of a cached shadow clipmap's far levels** (2026-12-07, §2.89). A page of a coarse level covers
+    a lot of world (35 m at level 4 of Medium, 560 m at level 9), and a shadow caster that moves dirties the pages it crosses in
+    every level, so 152 racing craft parts made the first clipmap draw 9 million triangles a frame, four times the cascades'. Level
+    count, page size and draw budget did not matter: the cost was the scene under the page, not the page. The fix is structural:
+    moving casters live in a second, small layer of the near levels and are left out of the far ones. A cheap check that this
+    stays true: `viewport_get_shadow_clipmap_info()` reports `pages_dynamic_drawn` and `passes`, and the capture's triangle count
+    in a scene with movers should be near the cascades', not a multiple. Related: do not poll a shared scratchpad name; another session
+    overwrote `build1.log` and the build looked like it had failed.
 
 ## 4. Archive: completed work
 

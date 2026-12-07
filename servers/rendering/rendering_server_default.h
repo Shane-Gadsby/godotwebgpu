@@ -861,6 +861,8 @@ public:
 	FUNC2(viewport_set_screen_space_aa, RID, RSE::ViewportScreenSpaceAA)
 	FUNC2(viewport_set_use_taa, RID, bool)
 	FUNC3(viewport_set_raytracing_quality, RID, RSE::ViewportRaytracingFeature, RSE::ViewportRaytracingQuality)
+	FUNC2(viewport_set_shadow_clipmap_quality, RID, RSE::ViewportShadowClipmapQuality)
+	FUNC1R(Dictionary, viewport_get_shadow_clipmap_info, RID)
 	FUNC2(viewport_set_use_debanding, RID, bool)
 	FUNC2(viewport_set_force_motion_vectors, RID, bool)
 	FUNC2(viewport_set_use_occlusion_culling, RID, bool)
@@ -1390,6 +1392,7 @@ public:
 	virtual bool is_dlss_ray_reconstruction_supported() const override;
 	virtual Dictionary get_dlss_frame_generation_statistics() const override;
 	virtual bool is_raytracing_supported() const override;
+	virtual bool is_shadow_clipmap_supported() const override;
 	virtual bool is_atmosphere_supported() const override;
 	virtual bool is_volumetric_clouds_supported() const override;
 	virtual bool is_particle_lights_supported() const override;
