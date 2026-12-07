@@ -5924,6 +5924,12 @@ the resolution, 1280x720, 30 frames. FSR 2 runs at the same ratios as FSR 3's le
   Performance 0.43. FSR 3 costs about 10% more than FSR 2 at Quality in the pass; most of both is the display resolution
   work (the accumulation and RCAS), which is why the lower render scales save so little. fp32 only: the 16 bit permutation
   would be the first thing to try for speed.
+- *The 16 bit permutation, tried 2026-12-07 and not kept.* Every pass built a second time with `FFX_HALF` in its own shader
+  group, enabled where the device has 16 bit floats, and `fp16Supported` set so the SDK asks for it. Interleaved 1080p runs, 3
+  of each (the clock was bimodal again, so boost-clock runs and idle-clock runs are compared separately): Quality 0.299 to 0.304
+  ms fp32 against 0.283 to 0.285 fp16 (3.21 against 3.03 at the idle clock), Performance 0.252 to 0.254 against 0.246 (2.76
+  against 2.67). So 3 to 6 percent of a 0.3 ms pass, about 0.015 ms, for a softer picture: Quality, against the 2x reference,
+  still 28.16 dB fp32 against 27.55 fp16, moving at 60 m/s 29.06 against 28.87. Not worth the second set of shaders.
 - *Runtime.* A cycle of mode, quality, window size and scale changes every 20 frames (FSR 3 at Performance, Native AA, FSR 2,
   Ultra Performance, a 1000x600 window, back) runs with no error and no new leak (FSR 2 has the same 4 compute pipelines and
   4 shaders leaked at exit, before this work).
