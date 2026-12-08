@@ -47,6 +47,9 @@ public:
 	static bool platform_lacks_virtual_geometry(const HashSet<String> &p_features);
 	// The page files an imported scene lists among its files (its .import file), empty if it has none.
 	static Vector<String> get_scene_page_files(const String &p_scene_path);
+	// Replaces every mesh reachable from the scene that is saved without its arrays by a whole copy (one per mesh, so sharing
+	// stays). Whether anything changed.
+	static bool make_meshes_whole(Node *p_root);
 
 private:
 	void _add_page_files(const Vector<String> &p_files);

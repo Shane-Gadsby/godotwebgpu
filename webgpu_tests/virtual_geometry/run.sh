@@ -83,7 +83,7 @@ awk "BEGIN{exit !(${reads%% *} + 0 > 0 && ${reads##* } + 0 == 0)}" && r=ok || r=
 fi
 # A scratch project with a glTF sphere marked for virtual geometry, its import file fixed (uid included, so two imports of it
 # can be compared byte for byte).
-vg_scene_project() { # directory
+vg_scene_project() { # directory, "multi" for a scene whose post-import script also holds the mesh in a MultiMesh
 	local d="$1"
 	rm -rf "$d"; mkdir -p "$d"
 	printf 'config_version=5\n\n[application]\nconfig/name="vgimp"\n\n[rendering]\nrenderer/rendering_method="forward_plus"\n' >"$d/project.godot"
@@ -97,6 +97,10 @@ vg_scene_project() { # directory
 	fi
 	cp "$WORK/sphere.glb" "$HERE/load_check.gd" "$d/"
 	printf '[remap]\n\nimporter="scene"\nimporter_version=1\ntype="PackedScene"\nuid="uid://b8vgimptest01"\n\n[deps]\n\nsource_file="res://sphere.glb"\n\n[params]\n\n_subresources={\n"meshes": {\n"sphere_HeavySphere": {\n"generate/virtual_geometry": true\n}\n}\n}\n' >"$d/sphere.glb.import"
+	if [[ "${2:-}" == "multi" ]]; then
+		cp "$HERE/post_multi.gd" "$HERE/load_check_multi.gd" "$d/"
+		printf 'import_script/path="res://post_multi.gd"\n' >>"$d/sphere.glb.import"
+	fi
 }
 # VGLOAD line of the project's scene: whether the mesh has the data, and hashes of its arrays. $2 is the rendering driver (headless: none).
 vg_load() { # directory, driver or "headless"
@@ -110,6 +114,9 @@ vg_load_pack() { # pack file
 	timeout 120 "$EDITOR" --headless --main-pack "$1" -s res://load_check.gd 2>&1 | sed -n 's/^VGLOAD //p' | head -1 || true
 }
 # The part of a VGLOAD line that says what the arrays are (not whether the mesh has the data).
+vg_multi_pack() { # pack file: the VGMULTI line, what the mesh of the scene's MultiMesh holds
+	timeout 120 "$EDITOR" --headless --main-pack "$1" -s res://load_check_multi.gd 2>&1 | sed -n 's/^VGMULTI //p' | head -1 || true
+}
 vg_arrays() { sed 's/^vg=[a-z]* //; s/ bhash=.*//' <<<"$1"; }
 # The hash of the virtual geometry data itself (the whole data, as the renderer gives it).
 vg_blob() { sed -n 's/.* bhash=//p' <<<"$1"; }
@@ -166,6 +173,20 @@ echo "web pack:    $l_web"
 [[ "$l_web" == vg=false\ vertices=[1-9]* ]] && r=ok || r=bad; check "the web pack's scene loads whole, with no virtual geometry data" $r
 [[ "$(vg_arrays "$l_lin")" == "$(vg_arrays "$l_web")" && -n "$l_web" ]] && r=ok || r=bad; check "its arrays are the native pack's" $r
 [[ "$web_sz" -gt 0 && "$web_sz" -lt "$lin_sz" ]] && r=ok || r=bad; check "the web pack is smaller than the native one (the whole mesh, not the mesh and the file with the data twice)" $r
+# The mesh is held a second time by a MultiMesh (a post-import script), which is not a MeshInstance3D: the web pack's scene must
+# have made that one whole too, or the MultiMesh's mesh is saved without its arrays and there is no page file to read them from.
+vg_scene_project "$WORK/ex_multi" multi
+"$EDITOR" --headless --path "$WORK/ex_multi" --import >/dev/null 2>&1 || true
+cp "$WORK/ex_proj/export_presets.cfg" "$WORK/ex_multi/"
+"$EDITOR" --headless --path "$WORK/ex_multi" --export-pack "Web" "$WORK/ex_multi_web.pck" >"$WORK/ex_multi_web.log" 2>&1 || true
+"$EDITOR" --headless --path "$WORK/ex_multi" --export-pack "Linux" "$WORK/ex_multi_linux.pck" >"$WORK/ex_multi_linux.log" 2>&1 || true
+m_lin="$(vg_multi_pack "$WORK/ex_multi_linux.pck")"
+m_web="$(vg_multi_pack "$WORK/ex_multi_web.pck")"
+echo "native pack, MultiMesh's mesh: $m_lin"
+echo "web pack, MultiMesh's mesh:    $m_web"
+[[ "$m_lin" == surfaces=1\ vertices=[1-9]* ]] && r=ok || r=bad; check "the native pack's MultiMesh mesh loads from the page file" $r
+[[ "$m_web" == surfaces=1\ vertices=[1-9]* ]] && r=ok || r=bad; check "the web pack's MultiMesh mesh loads whole too, not without its surface" $r
+! strings -a "$WORK/ex_multi_web.pck" | grep -q '\.vgpages' && r=ok || r=bad; check "and that pack holds no page file either" $r
 fi
 if want field; then
 echo "== a field of rocks"
