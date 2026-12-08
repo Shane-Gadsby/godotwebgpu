@@ -422,3 +422,148 @@ test('reverb: a tone played in a 44.1 kHz context keeps its frequency through th
 	const pass = Math.abs(dry - hz) <= 1 && Math.abs(wet - hz) <= 1;
 	return { pass, detail: `a ${hz} Hz tone has ${dry} upward zero crossings in a second dry and ${wet} through the reverb (each should be ${hz})` };
 });
+
+/**
+ * reverb_zones_reference.bin: the engine's AudioReverbZoneSend and two AudioReverbConvolvers on stereo noise (the second
+ * unit test of the reference, in tests/servers/test_audio_reverb.cpp). Two zones with an impulse response each, a sound
+ * that stays in zone 0 and one that moves from zone 0 to zone 1 at a block, and what the two convolvers make together.
+ * @return {!Object}
+ */
+function parseReverbZonesReference(bytes) {
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	const rate = view.getInt32(0, true);
+	const blocks = view.getInt32(4, true);
+	const frames = view.getInt32(8, true);
+	const irA = view.getInt32(12, true);
+	const irB = view.getInt32(16, true);
+	const moveBlock = view.getInt32(20, true);
+	let offset = 24;
+	const read = (count) => {
+		const data = new Float32Array(count);
+		for (let i = 0; i < count; i++) {
+			data[i] = view.getFloat32(offset + i * 4, true);
+		}
+		offset += count * 4;
+		return data;
+	};
+	const level = read(1)[0];
+	const send = [read(blocks), read(blocks)];
+	const a = [read(irA), read(irA)];
+	const b = [read(irB), read(irB)];
+	const total = blocks * frames;
+	const input = [read(total * 2), read(total * 2)];
+	const output = read(total * 2);
+	return { rate, blocks, frames, moveBlock, level, send, a, b, input, output };
+}
+
+/**
+ * Plays the zones reference through two playbacks that only send, with the reference's impulse responses in zones 0 and 1.
+ * @param {function(!Object): !Object=} mapRef Changes the reference: a control that must not match.
+ * @param {function(number, number): number=} zoneOf The zone a playback (0 or 1) sends to at a block; the reference's by default.
+ * @return {!Promise<!Float32Array>} The stereo output interleaved.
+ */
+async function renderReverbZones(mapRef = (r) => r, zoneOf) {
+	const ref = mapRef(REVERB_ZONES_REF);
+	const zone = zoneOf ?? ((n, blk) => (n === 1 && blk >= ref.moveBlock ? 1 : 0));
+	const frames = ref.blocks * ref.frames;
+	const { out } = await render({
+		frames,
+		async setup(d) {
+			for (let n = 0; n < 2; n++) {
+				const left = new Float32Array(frames);
+				const right = new Float32Array(frames);
+				for (let i = 0; i < frames; i++) {
+					left[i] = ref.input[n][i * 2];
+					right[i] = ref.input[n][i * 2 + 1];
+				}
+				d.createStream(n + 1, left, right, 'disabled', 0, 0);
+				play(d, n + 1, n + 1, { vol: volumes(0, 0) });
+			}
+			d.setReverbLevel(ref.level);
+			d.setReverbImpulse(ref.rate, ref.a[0], ref.a[1], 0, 0);
+			d.setReverbImpulse(ref.rate, ref.b[0], ref.b[1], 0, 1);
+			for (let n = 0; n < 2; n++) {
+				const playback = d.getPlayback(n + 1);
+				for (let blk = 0; blk < ref.blocks; blk++) {
+					playback.setReverbSend(ref.send[n][blk], (blk * ref.frames) / RATE, zone(n, blk));
+				}
+			}
+		},
+	});
+	const result = new Float32Array(frames * 2);
+	for (let i = 0; i < frames; i++) {
+		result[i * 2] = out[0][i];
+		result[i * 2 + 1] = out[1][i];
+	}
+	return result;
+}
+
+test('reverb zones: two zones and a sound that moves between them match the native reverb sample for sample', async () => {
+	const rendered = await renderReverbZones();
+	const ref = REVERB_ZONES_REF;
+	const whole = reverbDifference(rendered, ref.output);
+	// Before the move the second sound is in zone 0 with the first; after it, the two rooms ring apart.
+	const before = reverbDifference(rendered, ref.output, 0, ref.moveBlock * ref.frames);
+	const after = reverbDifference(rendered, ref.output, ref.moveBlock * ref.frames);
+	const peak = reverbPeak(ref.output);
+	return {
+		pass: whole < 5e-4 && peak > 0.1,
+		detail: `largest difference ${whole.toExponential(2)} over the run (${before.toExponential(2)} before the sound moves, ${after.toExponential(2)} after) against an output peak of ${peak.toFixed(2)}; limit 5e-4`,
+	};
+});
+
+test('reverb zones: the comparison can fail (a sound that never moves, one sent to a zone with no room, one that jumps a block late, no second room)', async () => {
+	const expected = REVERB_ZONES_REF.output;
+	const stays = await renderReverbZones((r) => r, () => 0);
+	const nowhere = await renderReverbZones((r) => r, (n, blk) => (n === 1 && blk >= REVERB_ZONES_REF.moveBlock ? 2 : 0));
+	const late = await renderReverbZones((r) => r, (n, blk) => (n === 1 && blk >= REVERB_ZONES_REF.moveBlock + 20 ? 1 : 0));
+	const lone = await renderReverbZones((r) => ({ ...r, b: [r.b[0].map(() => 0), r.b[1].map(() => 0)] }));
+	const staysDifference = reverbDifference(stays, expected);
+	const nowhereDifference = reverbDifference(nowhere, expected);
+	const lateDifference = reverbDifference(late, expected);
+	const loneDifference = reverbDifference(lone, expected);
+	const pass = staysDifference > 0.02 && nowhereDifference > 0.02 && lateDifference > 0.02 && loneDifference > 0.02;
+	return {
+		pass,
+		detail: `never moves ${staysDifference.toFixed(3)}, moves to a zone nothing made ${nowhereDifference.toFixed(3)}, moves 20 blocks late ${lateDifference.toFixed(3)}, second room silent ${loneDifference.toFixed(3)} (each must exceed 0.02; a match is under 0.0005)`,
+	};
+});
+
+test('reverb zones: a sound that moves to another zone leaves the first room\'s convolver (its tail rings, no new sound goes in)', async () => {
+	// Zone 0 holds a long delay and zone 1 a short one, so which convolver a sound feeds can be read off the output time.
+	const frames = RATE * 2;
+	const impulse = new Float32Array(1);
+	impulse[0] = 1;
+	const longDelay = new Float32Array(RATE / 4);
+	longDelay[longDelay.length - 1] = 1;
+	// A click at 0.1 s and another at 1.0 s.
+	const clicks = new Float32Array(frames);
+	clicks[Math.round(0.1 * RATE)] = 0.8;
+	clicks[Math.round(1.0 * RATE)] = 0.8;
+	const { out } = await render({
+		frames,
+		async setup(d, at) {
+			d.createStream(1, clicks, clicks, 'disabled', 0, 0);
+			play(d, 1, 1, { vol: volumes(0, 0) });
+			d.setReverbImpulse(RATE, longDelay, longDelay, 0, 0);
+			d.setReverbImpulse(RATE, impulse, impulse, 0, 1);
+			const playback = d.getPlayback(1);
+			playback.setReverbSend(1, 0, 0);
+			// Into zone 1 at 0.5 s, well before the second click.
+			playback.setReverbSend(1, 0.5, 1);
+		},
+	});
+	const peakIn = (from, to) => {
+		let peak = 0;
+		for (let i = Math.round(from * RATE); i < Math.round(to * RATE); i++) {
+			peak = Math.max(peak, Math.abs(out[0][i]));
+		}
+		return peak;
+	};
+	// The first click rings 0.25 s later (zone 0); the second comes out at once (zone 1), and not 0.25 s later.
+	const first = peakIn(0.34, 0.36);
+	const secondNow = peakIn(1.0, 1.02);
+	const secondLate = peakIn(1.24, 1.27);
+	const pass = first > 0.3 && secondNow > 0.3 && secondLate < 0.01;
+	return { pass, detail: `the first click comes back at 0.35 s from zone 0 (${first.toFixed(2)}), the second at once from zone 1 (${secondNow.toFixed(2)}) and not 0.25 s late (${secondLate.toFixed(3)})` };
+});

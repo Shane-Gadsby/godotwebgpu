@@ -89,12 +89,28 @@ constexpr float MAX_DECAY_RATE = 400.0f;
 // What the output of a reverb (and so the send's level) is held to, to keep one bad estimate from clipping the bus.
 constexpr float MAX_IMPULSE_PEAK = 4.0f;
 
+// Reverb zones: zone 0 is the room the listener is in. A sound that cannot see the listener (it is in another room)
+// sends to a zone of its own, whose impulse response was traced from where the sound is, so it rings with its own
+// room's tail. Each zone has its own send mix, convolver and impulse response (design: 3.9).
+constexpr int MAX_ZONES = 4;
+// A zone whose estimate is this close to the listener's (the level in each window, the decay rate) is the same room as far
+// as the ear can tell: its sounds use zone 0 and no impulse response is made for it.
+constexpr float ZONE_FOLD_DB = 3.0f;
+constexpr float ZONE_FOLD_RATE = 0.35f;
+// The first window (the first 20 ms, the early reflections) is not compared: it says where in the room, not which room.
+constexpr int ZONE_FOLD_FIRST_WINDOW = 1;
+// A sound that can see the listener and is nearer than this is in the listener's room without a ray to say so.
+constexpr float ZONE_NEAR_DISTANCE = 1.5f;
+// Blocked sounds this close together, and able to see each other, share a zone.
+constexpr float ZONE_JOIN_DISTANCE = 6.0f;
+
 // What one quality level asks of the tracer and the synthesis.
 struct QualitySettings {
 	int paths; // Directions from the listener.
 	int bounces; // Hits followed on each, the last ones extended into a tail.
 	float max_seconds; // The longest impulse response.
 	float update_hz; // How often a new estimate starts.
+	int extra_zones; // Rooms besides the listener's that get an impulse response of their own (at most MAX_ZONES - 1).
 };
 QualitySettings get_quality_settings(AuSE::ReverbQuality p_quality);
 
@@ -112,7 +128,9 @@ struct Summary {
 	float decay_rate[BANDS] = {};
 	bool empty = true;
 
-	bool is_similar_to(const Summary &p_other) const;
+	// p_first_window skips the earliest windows, which depend on where in a room the listener stands (the early reflections);
+	// a later one is the room's own diffuse tail.
+	bool is_similar_to(const Summary &p_other, float p_db = 0.75f, float p_rate = 0.1f, int p_first_window = 0) const;
 };
 
 // The estimate's sums. One per worker, added together when they are done.
@@ -407,5 +425,36 @@ public:
 	void reset() {
 		gain = 0.0;
 		started = false;
+	}
+};
+
+// One 3D sound's sends to every zone: its gain target is the send in the zone it is in and 0 in the others, so a sound
+// that moves to another zone fades out of the old one's mix as it fades into the new one's (each over a block).
+class AudioReverbZoneSend {
+	AudioReverbSend states[AudioReverb::MAX_ZONES];
+
+public:
+	// p_get_mix(zone) returns the zone's mono mix (made ready to add to); it is only asked for zones this sound sends to.
+	template <class GetMix>
+	void process(const AudioFrame *p_buffer, int p_frames, float p_send, int p_zone, GetMix p_get_mix) {
+		for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+			const float target = z == p_zone ? p_send : 0.0f;
+			if (target > 0.0f || states[z].is_active()) {
+				states[z].process(p_buffer, p_frames, target, p_get_mix(z));
+			}
+		}
+	}
+	bool is_active() const {
+		for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+			if (states[z].is_active()) {
+				return true;
+			}
+		}
+		return false;
+	}
+	void reset() {
+		for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+			states[z].reset();
+		}
 	}
 };

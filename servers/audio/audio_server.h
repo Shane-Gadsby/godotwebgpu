@@ -161,7 +161,9 @@ private:
 		AudioOcclusionFilter occlusion_filter;
 		// Path-traced reverb: how much of this sound goes to the reverb (0: none), and the send's gain as it settles.
 		SafeNumeric<float> reverb_send{ 0.0f };
-		AudioReverbSend reverb_send_state;
+		// The zone it sends to (0 is the listener's room); the other zones' sends settle to 0.
+		SafeNumeric<int> reverb_zone{ 0 };
+		AudioReverbZoneSend reverb_send_state;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
 		Ref<AudioStreamPlayback> stream_playback;
@@ -242,21 +244,23 @@ private:
 	int occlusion_stats_rays = 0;
 	uint64_t occlusion_stats_usec = 0;
 
-	// Path-traced reverb (design: SPATIAL_AUDIO_DESIGN.md 3.8). The sends of the Stream playbacks are mixed into
-	// reverb_mix, convolved with the impulse response the tracer made, and added to the reverb bus (Master by default). Sample playback
-	// (the web's) does the same in its driver, which is given the same impulse response.
+	// Path-traced reverb (design: SPATIAL_AUDIO_DESIGN.md 3.8, 3.9). The sends of the Stream playbacks are mixed into
+	// reverb_mix, one per zone, convolved with the impulse response the tracer made for that zone, and added to the reverb bus
+	// (Master by default). Sample playback (the web's) does the same in its driver, which is given the same impulse responses.
 	SafeFlag reverb_enabled;
+	// A sound that cannot see the listener rings with the room it is in (a zone of its own), not the listener's.
+	SafeFlag reverb_per_room;
 	SafeNumeric<int> reverb_quality;
 	SafeNumeric<float> reverb_level_db;
 	// The bus the wet signal is added to, found by name at every block (under lock()): a name that no bus has means Master.
 	StringName reverb_bus = StringName("Master");
 	void _update_sample_reverb_bus();
-	AudioReverbConvolver reverb_convolver;
-	LocalVector<float> reverb_mix;
-	bool reverb_mix_dirty = false;
-	// The newest impulse response (main thread), and the one the mixer takes up at its next block (under lock()).
-	Ref<AudioReverbImpulse> reverb_impulse;
-	Ref<AudioReverbImpulse> reverb_pending;
+	AudioReverbConvolver reverb_convolver[AudioReverb::MAX_ZONES];
+	LocalVector<float> reverb_mix[AudioReverb::MAX_ZONES];
+	bool reverb_mix_dirty[AudioReverb::MAX_ZONES] = {};
+	// The newest impulse response of each zone (main thread), and the one the mixer takes up at its next block (under lock()).
+	Ref<AudioReverbImpulse> reverb_impulse[AudioReverb::MAX_ZONES];
+	Ref<AudioReverbImpulse> reverb_pending[AudioReverb::MAX_ZONES];
 	// Set when a Stream playback first sends to the reverb: only then is the convolver given impulse responses.
 	bool reverb_native_used = false;
 	int reverb_stats_paths = 0;
@@ -264,7 +268,11 @@ private:
 	uint64_t reverb_stats_usec = 0;
 	int reverb_stats_updates = 0;
 	float reverb_stats_length = 0.0f;
-	void _hand_reverb_impulse_to_mixer();
+	int reverb_stats_zones = 1;
+	int reverb_stats_estimates = 0;
+	uint64_t reverb_stats_assign_usec = 0;
+	uint64_t reverb_stats_total_usec = 0;
+	void _hand_reverb_impulse_to_mixer(int p_zone);
 	// _warn_sample_bus_effects(): buses warned about (once each, ever), and buses found to have no effects down their
 	// send chain, which any change to the bus graph or its effects forgets.
 	HashSet<StringName> sample_effects_warned_buses;
@@ -396,10 +404,13 @@ public:
 	void set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec);
 	Dictionary get_occlusion_stats() const;
 
-	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none).
-	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send);
+	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none), and p_zone
+	// the zone it goes to (0 is the listener's room, the others are rooms the tracer found sounds in).
+	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone = 0);
 	void set_reverb_enabled(bool p_enabled);
 	bool is_reverb_enabled() const;
+	void set_reverb_per_room(bool p_enabled);
+	bool is_reverb_per_room() const;
 	void set_reverb_quality(AuSE::ReverbQuality p_quality);
 	AuSE::ReverbQuality get_reverb_quality() const;
 	void set_reverb_bus(const StringName &p_bus);
@@ -411,13 +422,13 @@ public:
 	bool is_reverb_active() const;
 	// True once a Stream playback sends to the reverb: the mixer then convolves, and wants the impulse responses prepared.
 	bool is_reverb_native_needed() const { return reverb_native_used; }
-	// The tracer's result: the impulse response of the room the listener is in. A null one takes the reverb out.
-	void set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse);
+	// The tracer's result: the impulse response of a zone (0: the room the listener is in). A null one takes nothing out.
+	void set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone = 0);
 	// What the tracer did in its last update (it calls set_reverb_stats(); see AudioReverbTracer).
-	void set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse);
+	void set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse, int p_zones = 1, uint64_t p_assign_usec = 0);
 	Dictionary get_reverb_stats() const;
-	// The impulse response in use, for looking at (rate, left, right as PackedFloat32Arrays); empty before the first.
-	Dictionary get_reverb_impulse() const;
+	// The impulse response in use in a zone, for looking at (rate, left, right as PackedFloat32Arrays); empty before the first.
+	Dictionary get_reverb_impulse(int p_zone = 0) const;
 
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);

@@ -4,3 +4,7 @@ config_version=5
 
 config/name="reverb clips"
 run/main_scene="res://clip.tscn"
+
+[audio]
+
+driver/mix_rate=48000
