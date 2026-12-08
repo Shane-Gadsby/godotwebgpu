@@ -22,7 +22,7 @@ trap 'rm -rf "$WORK"' EXIT
 export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 run() { "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 "$@"; }
 fail=0
-# ONLY=hierarchy,streaming (a comma list of: import field shadows moving hierarchy payload streaming) runs just those sections.
+# ONLY=hierarchy,streaming (a comma list of: import importscene field shadows moving hierarchy payload streaming) runs just those sections.
 want() { [[ -z "${ONLY:-}" || ",$ONLY," == *",$1,"* ]]; }
 check() { if [[ "$2" == "ok" ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=\([0-9.]*\).*/\1/p'; }
@@ -41,6 +41,26 @@ grep -q "^page file mesh arrays equal: true" <<<"$imp" && r=ok || r=bad; check "
 grep -q "^page file mesh data equal: true" <<<"$imp" && r=ok || r=bad; check "and its data whole" $r
 grep -q "^after clear: false" <<<"$imp" && r=ok || r=bad; check "clear_virtual_geometry() removes it" $r
 
+fi
+if want importscene; then
+# A real scene import: a glTF file with a mesh marked for virtual geometry is imported by the editor, which writes the page file
+# beside the imported scene (listed among the import's files, so an export packs it), and the scene's mesh then draws from it.
+echo "== importer path: the page file of a scene"
+IMP="$WORK/impproj"
+mkdir -p "$IMP"
+printf 'config_version=5\n\n[application]\nconfig/name="vgimp"\n\n[rendering]\nrenderer/rendering_method="forward_plus"\n' >"$IMP/project.godot"
+cp "$HERE/scene_gen.gd" "$HERE/scene_check.gd" "$IMP/"
+"$EDITOR" --path "$IMP" --rendering-driver vulkan -s res://scene_gen.gd >/dev/null 2>&1 || true
+printf '[remap]\n\nimporter="scene"\nimporter_version=1\ntype="PackedScene"\n\n[deps]\n\nsource_file="res://sphere.glb"\n\n[params]\n\n_subresources={\n"meshes": {\n"sphere_HeavySphere": {\n"generate/virtual_geometry": true\n}\n}\n}\n' >"$IMP/sphere.glb.import"
+"$EDITOR" --path "$IMP" --rendering-driver vulkan --import >/dev/null 2>&1 || true
+vgpages="$(ls "$IMP"/.godot/imported/*.vgpages 2>/dev/null | head -1 || true)"
+[[ -s "${vgpages:-}" ]] && r=ok || r=bad; check "importing a scene writes a page file (${vgpages##*/})" $r
+grep -q '^dest_files=.*\.vgpages' "$IMP/sphere.glb.import" && r=ok || r=bad; check "the import lists it among its files, so an export packs it" $r
+scene_out="$("$EDITOR" --path "$IMP" --rendering-driver vulkan -s res://scene_check.gd 2>&1 || true)"
+grep -E "^mesh has VG|^INFO" <<<"$scene_out" || true
+grep -q "^mesh has VG: true" <<<"$scene_out" && r=ok || r=bad; check "the imported mesh has virtual geometry data" $r
+reads="$(sed -n 's/^INFO disk_reads=\([0-9]*\) .*failures=\([0-9]*\) .*/\1 \2/p' <<<"$scene_out")"
+awk "BEGIN{exit !(${reads%% *} + 0 > 0 && ${reads##* } + 0 == 0)}" && r=ok || r=bad; check "the scene draws from the page file (reads and failures: ${reads:-?})" $r
 fi
 if want field; then
 echo "== a field of rocks"

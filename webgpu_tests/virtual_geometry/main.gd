@@ -194,7 +194,7 @@ func _process(_d: float) -> void:
 		print("RESULT mode=%s n=%s frame_ms=%.3f gpu_ms=%.3f primitives_reported=%d" % [args.get("mode", "vg"), args.get("n", "20"), cpu_ms / n, gpu_ms / n, prims / frames_target])
 		# Memory at the end: the renderer's buffers and all video memory, and what the streaming holds.
 		var info: Dictionary = RenderingServer.virtual_geometry_get_streaming_info()
-		print("VGMEM buffer_mb=%.2f video_mb=%.2f pool_mb=%.3f vertex_pool_mb=%.3f budget_mb=%.3f rate_mb=%.3f resident=%d total=%d no_buffers=%d saved_mb=%.2f static_mb=%.2f peak_mb=%.2f disk_reads=%d disk_mb=%.2f cache_mb=%.2f" % [
+		print("VGMEM buffer_mb=%.2f video_mb=%.2f pool_mb=%.3f vertex_pool_mb=%.3f budget_mb=%.3f rate_mb=%.3f resident=%d total=%d no_buffers=%d saved_mb=%.2f static_mb=%.2f peak_mb=%.2f disk_reads=%d disk_mb=%.2f cache_mb=%.2f disk_failures=%d" % [
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) / 1048576.0,
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0,
 			info.get("pool_bytes", 0) / 1048576.0, info.get("vertex_pool_bytes", 0) / 1048576.0,
@@ -202,7 +202,7 @@ func _process(_d: float) -> void:
 			info.get("resident_pages", 0), info.get("total_pages", 0),
 			info.get("surfaces_without_buffers", 0), info.get("surface_buffer_bytes_saved", 0) / 1048576.0,
 			OS.get_static_memory_usage() / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0,
-			info.get("disk_reads", 0), info.get("disk_bytes", 0) / 1048576.0, info.get("cache_bytes", 0) / 1048576.0])
+			info.get("disk_reads", 0), info.get("disk_bytes", 0) / 1048576.0, info.get("cache_bytes", 0) / 1048576.0, info.get("disk_failures", 0)])
 		get_tree().quit()
 
 func build_rock(detail: int) -> ArrayMesh:
