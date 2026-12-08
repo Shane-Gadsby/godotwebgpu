@@ -6611,8 +6611,8 @@ RenderForwardClustered::RenderForwardClustered() {
 		gpu_driven = memnew(RendererRD::GpuDrivenRD);
 	}
 
-	// The physically based atmosphere: native devices only, never a web build.
-	if (RendererRD::Atmosphere::device_supported()) {
+	// The physically based atmosphere. A web build runs its sky half only: the aerial perspective needs a scene texture slot.
+	if (RendererRD::Atmosphere::sky_supported()) {
 		atmosphere = memnew(RendererRD::Atmosphere);
 	}
 	if (RendererRD::Clouds::device_supported()) {

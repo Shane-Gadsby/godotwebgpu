@@ -765,9 +765,12 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	if (!rd->has_feature(RD::SUPPORTS_RAY_QUERY)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY;
 	}
-	// Answered as Atmosphere::device_supported() does: a target that reports no optional feature (WebGPU) has none.
+	// Answered as the native-only effects' device_supported() do: a target that reports no optional feature (WebGPU) has none.
 	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
-		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE;
+		// The atmosphere's aerial perspective passes (Atmosphere::device_supported(), the scene shader's half: a web
+		// scene has no free texture slot for the volume). Its sky passes (the LUTs the sky shader reads,
+		// Atmosphere::sky_supported()) carry no requirement, so a web target bakes them like a native one.
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL;
 		// The ocean's compute shaders (modules/water, OceanGPU::device_supported()) ask the same question.
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_WATER;
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS; // Same device test as ParticleLightsRD::device_supported().
