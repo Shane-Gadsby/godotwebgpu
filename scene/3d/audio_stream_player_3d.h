@@ -139,6 +139,8 @@ private:
 	bool use_reverb = true;
 	float reverb_send = 1.0f;
 	float reverb_send_gain = 0.0f;
+	// The reverb zone it sends to: 0 is the listener's room, another is the room of its own that the tracer found this sound in.
+	int reverb_zone = 0;
 	void _apply_reverb(const Ref<AudioStreamPlayback> &p_playback);
 	float cached_global_panning_strength = 0.5f;
 
@@ -237,6 +239,9 @@ public:
 	bool is_using_reverb() const;
 	void set_reverb_send(float p_send);
 	float get_reverb_send() const;
+	int get_reverb_zone() const;
+	// The tracer puts a sound in a zone (one that is not the listener's room when the sound cannot see the listener).
+	void set_reverb_zone_from_tracer(int p_zone);
 #ifndef PHYSICS_3D_DISABLED
 	// For AudioOcclusionTracer: where this sound and the listener that hears it are, or false when there is nothing to
 	// trace (not playing, out of range, opted out).
@@ -244,6 +249,8 @@ public:
 	// The same for AudioReverbTracer, which only needs the listener: from any sound in the tree (playing or not, heard or
 	// not), so that the room is known before a sound starts.
 	bool get_reverb_query(AudioOcclusionQuery &r_query) const;
+	// A sound that can send to the reverb (playing or not, so that its room is known before it starts): where it is. The tracer finds which room that is.
+	bool get_reverb_source_position(Vector3 &r_position) const;
 	bool _get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const;
 #endif
 	void set_occlusion_result(float p_gain, float p_cutoff_hz);

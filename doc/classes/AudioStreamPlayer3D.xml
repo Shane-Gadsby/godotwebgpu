@@ -25,6 +25,12 @@
 				Returns the gain, from [code]0.0[/code] to [code]1.0[/code], that dynamic occlusion last measured for this sound ([code]1.0[/code] when nothing blocks it, or when occlusion is not active for it). See [member AudioServer.occlusion_enabled].
 			</description>
 		</method>
+		<method name="get_reverb_zone" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the reverb zone this node sends to. [code]0[/code] is the room the listener is in, which is where a sound that can see the listener goes. A sound that is playing out of the listener's sight, with a room of its own, is given a zone from [code]1[/code] to [code]3[/code] by the reverb tracer, and rings with the tail of that room instead (heard through the walls, so as quiet as the occlusion makes it). See [member AudioServer.reverb_enabled].
+			</description>
+		</method>
 		<method name="get_playback_position">
 			<return type="float" />
 			<description>
@@ -136,7 +142,7 @@
 			If [code]true[/code], this node sends its sound to the path-traced reverb when [member AudioServer.reverb_enabled] is on. The send is the sound at its own [member volume_db] with no distance attenuation (a diffuse field is the same everywhere in a room), fading out towards [member max_distance]. Set it to [code]false[/code] for a sound that has no place in the room, such as a narrator or the interface.
 		</member>
 		<member name="reverb_send" type="float" setter="set_reverb_send" getter="get_reverb_send" default="1.0">
-			How much of this node's sound goes to the path-traced reverb, from [code]0.0[/code] (none) to [code]1.0[/code] (the sound at its own [member volume_db], the default). It scales the amplitude, so [code]0.5[/code] sends half as loud a signal and the room's tail is about 6 dB quieter. Use it for a sound that should be a little drier than the room, such as a voice close to the listener. Does nothing while [member use_reverb] is [code]false[/code] or [member AudioServer.reverb_enabled] is off, and a node that does not send at all still costs nothing.
+			How much of this node's sound goes to the path-traced reverb, from [code]0.0[/code] (none) to [code]1.0[/code] (the sound at its own [member volume_db], the default). It scales the amplitude, so [code]0.5[/code] sends half as loud a signal and the room's tail is about 6 dB quieter. Use it for a sound that should be a little drier than the room, such as a voice close to the listener. The room is the one the sound is in: with the listener when they can see each other, otherwise a zone of its own (see [method get_reverb_zone]). Does nothing while [member use_reverb] is [code]false[/code] or [member AudioServer.reverb_enabled] is off, and a node that does not send at all still costs nothing.
 		</member>
 		<member name="use_occlusion" type="bool" setter="set_use_occlusion" getter="is_using_occlusion" default="true">
 			If [code]true[/code], this node takes part in dynamic occlusion when [member AudioServer.occlusion_enabled] is on. Set it to [code]false[/code] for a sound that should always be heard whole, such as the player's own footsteps or a narrator, or to save the rays.

@@ -699,6 +699,118 @@ func _reverb() -> void:
 	camera.queue_free()
 
 
+# Per-room reverb: the listener is in a closet and a sound plays in a hall of its own that cannot be seen from it. The
+# tracer puts that sound in a zone of its own with an impulse response traced from the hall (longer than the closet's), a
+# sound in the closet stays with the listener, and AudioServer.reverb_per_room = false puts everything in the listener's
+# room as before. (The send and the convolvers of each zone are compared with the engine's convolver by run_tests.mjs.)
+func _reverb_rooms() -> void:
+	_check("reverb_per_room_default_on", AudioServer.reverb_per_room)
+	var holder := Node3D.new()
+	add_child(holder)
+	# A room of this inner size with its floor at y = 0 and its middle at the given x, in thin slabs.
+	var build_room := func(x: float, inner: Vector3) -> void:
+		for slab in [
+			[Vector3(x, -0.25, 0), Vector3(inner.x + 1, 0.5, inner.z + 1)], [Vector3(x, inner.y + 0.25, 0), Vector3(inner.x + 1, 0.5, inner.z + 1)],
+			[Vector3(x - inner.x / 2 - 0.25, inner.y / 2, 0), Vector3(0.5, inner.y, inner.z + 1)], [Vector3(x + inner.x / 2 + 0.25, inner.y / 2, 0), Vector3(0.5, inner.y, inner.z + 1)],
+			[Vector3(x, inner.y / 2, -inner.z / 2 - 0.25), Vector3(inner.x, inner.y, 0.5)], [Vector3(x, inner.y / 2, inner.z / 2 + 0.25), Vector3(inner.x, inner.y, 0.5)]]:
+			var body := StaticBody3D.new()
+			var shape := CollisionShape3D.new()
+			shape.shape = BoxShape3D.new()
+			shape.shape.size = slab[1]
+			body.add_child(shape)
+			body.position = slab[0]
+			holder.add_child(body)
+	build_room.call(0.0, Vector3(4, 2.6, 4))
+	build_room.call(30.0, Vector3(16, 8, 16))
+	var camera := Camera3D.new()
+	add_child(camera)
+	camera.make_current()
+	camera.position = Vector3(0, 1.6, 0)
+	var player := AudioStreamPlayer3D.new()
+	player.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+	player.max_distance = 0.0
+	add_child(player)
+	player.position = Vector3(30, 1.4, 0)
+	player.play()
+	AudioServer.reverb_enabled = true
+	AudioServer.reverb_quality = AudioServer.REVERB_QUALITY_HIGH
+	AudioServer.reverb_per_room = true
+	await _physics_frames(600)
+	var stats := AudioServer.get_reverb_stats()
+	_log("reverb_rooms_zone_of_the_sound_in_the_hall", player.get_reverb_zone())
+	_log("reverb_rooms_zones_in_the_last_update", stats["zones"])
+	_check("reverb_rooms_hall_sound_has_its_own_zone", player.get_reverb_zone() >= 1)
+	_check("reverb_rooms_two_zones_traced", stats["zones"] >= 2)
+	var closet := AudioServer.get_reverb_impulse(0)
+	var hall := AudioServer.get_reverb_impulse(player.get_reverb_zone())
+	_check("reverb_rooms_both_impulse_responses_exist", not closet.is_empty() and not hall.is_empty())
+	if not closet.is_empty() and not hall.is_empty():
+		var closet_seconds: float = (closet["left"] as PackedFloat32Array).size() / float(closet["rate"])
+		var hall_seconds: float = (hall["left"] as PackedFloat32Array).size() / float(hall["rate"])
+		_log("reverb_rooms_closet_seconds", snappedf(closet_seconds, 0.01))
+		_log("reverb_rooms_hall_seconds", snappedf(hall_seconds, 0.01))
+		_check("reverb_rooms_the_hall_rings_longer_than_the_closet", hall_seconds > closet_seconds * 1.5)
+	_check("reverb_rooms_still_playing", player.playing)
+
+	# Off: every sound uses the listener's room, as before.
+	AudioServer.reverb_per_room = false
+	await _physics_frames(300)
+	_check("reverb_rooms_off_means_the_listeners_room", player.get_reverb_zone() == 0)
+	_check("reverb_rooms_off_playing", player.playing)
+	AudioServer.reverb_per_room = true
+
+	# The sound walks into the listener's room: it can see the listener, so it is in zone 0.
+	player.position = Vector3(1.0, 1.4, 1.0)
+	await _physics_frames(300)
+	_check("reverb_rooms_a_sound_in_the_listeners_room_is_in_zone_0", player.get_reverb_zone() == 0)
+	player.position = Vector3(30, 1.4, 0)
+	await _physics_frames(420)
+	_check("reverb_rooms_and_back_out_again", player.get_reverb_zone() >= 1)
+
+	# What it costs with 24 sounds in three rooms (8 in each: the listener's closet, the hall and a third room): the main
+	# thread's time spent in the tracer a frame, over 6 seconds, with a room for each (per_room) and without.
+	build_room.call(70.0, Vector3(10, 4, 10))
+	player.position = Vector3(30, 1.4, 0)
+	var crowd: Array[AudioStreamPlayer3D] = []
+	for i in 24:
+		var voice := AudioStreamPlayer3D.new()
+		voice.stream = player.stream
+		voice.max_distance = 0.0
+		voice.volume_db = -12.0
+		add_child(voice)
+		var room_x: float = [0.0, 30.0, 70.0][i % 3]
+		var spread := 1.0 if i % 3 == 0 else 3.0
+		voice.position = Vector3(room_x + spread * (float(i % 7) / 3.0 - 1.0), 1.4, spread * (float(i % 5) / 2.0 - 1.0))
+		voice.play()
+		crowd.append(voice)
+	for quality in [AudioServer.REVERB_QUALITY_LOW, AudioServer.REVERB_QUALITY_MEDIUM, AudioServer.REVERB_QUALITY_HIGH]:
+		for per_room in [false, true]:
+			AudioServer.reverb_quality = quality
+			AudioServer.reverb_per_room = per_room
+			await _physics_frames(120)
+			var before := AudioServer.get_reverb_stats()
+			await _physics_frames(360)
+			var after := AudioServer.get_reverb_stats()
+			var estimates: int = after["estimates"] - before["estimates"]
+			var usec: int = after["total_usec"] - before["total_usec"]
+			var label := "reverb_rooms_cost_q%d_%s" % [quality, "per_room" if per_room else "one_room"]
+			_log(label + "_ms_a_frame", snappedf(usec / 360.0 / 1000.0, 0.001))
+			_log(label + "_estimates_a_second", snappedf(estimates / 6.0, 0.1))
+			_log(label + "_zones", after["zones"])
+			_log(label + "_assign_usec", after["assign_usec"])
+			_log(label + "_rays_in_last_update", after["rays"])
+	for voice in crowd:
+		voice.queue_free()
+	AudioServer.reverb_per_room = true
+
+	AudioServer.reverb_enabled = false
+	AudioServer.reverb_quality = AudioServer.REVERB_QUALITY_MEDIUM
+	await _physics_frames(10)
+	player.queue_free()
+	camera.queue_free()
+	holder.queue_free()
+
+
 # The wet signal, heard where it goes: a Stream playback (the engine's mixer and convolver on every platform) plays on a
 # nearly silent bus, so that AudioEffectCapture on the "Capture" bus, the reverb bus here, hears only the reverb.
 # AudioStreamPlayer3D.reverb_send scales it (amplitude: half the send is half the level), 0 sends nothing, and a reverb
@@ -863,6 +975,7 @@ func _ready() -> void:
 		await _hrtf()
 		await _occlusion()
 		await _reverb()
+		await _reverb_rooms()
 		await _stream_playback()
 		await _limitation_warnings()
 

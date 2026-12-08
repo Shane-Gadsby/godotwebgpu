@@ -3200,10 +3200,76 @@ design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.7; the user decided the mate
   handed over, and at most every half second), and the audio thread 0.8, 1.3, 2.8 and 5.2% of real time.
 - **Hand-off clips.** `webgpu_tests/web_audio/reverb_clips/make_native.sh` (native, Dummy driver capture of the Master bus),
   `reverb_clips.mjs` (web, offline render of the native impulse response and sound) and `reverb_clips/make_video.py`.
-- **Not done.** One reverb for the room the listener is in (a sound in the next room gets this room's reverb, less through
-  occlusion); no early reflections that depend on the
+- **Not done.** (Per-room reverb was done the next day, step 5b below.) No early reflections that depend on the
   source's position; two bands; surround output gets it in the front pair; Safari not run; the browser's `ConvolverNode` setup hitch above has no lever but fewer updates (a
   worklet convolver that prepares in slices would be one).
+
+**Step 5b, per-room reverb, done 2026-12-08** (board task 98; look `reverb-rooms-look-1` waits for the user's ears). The
+design is `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.9. The step-5 estimate gave every sound the reverb of the room the
+listener is in, so a sound in the next room rang with the listener's closet. Now it rings with its own room's tail, heard
+through the wall.
+
+- **API.** `AudioServer.reverb_per_room` (project setting `audio/general/3d_reverb_per_room`, default on),
+  `AudioStreamPlayer3D.get_reverb_zone()`, `AudioServer.get_reverb_impulse(zone)` and the stats `zones`, `estimates`,
+  `total_usec` and `assign_usec`. Inside: `AudioReverb::MAX_ZONES` = 4, `QualitySettings.extra_zones` (1, 2 and 3 at Low,
+  Medium and High), `AudioReverbZoneSend`, and the zone argument of `AudioServer::set_playback_reverb_send()` /
+  `set_reverb_impulse()` and of `AudioDriver::set_sample_playback_reverb_send()` / `set_sample_reverb_impulse()`.
+- **Zone 0 is the listener's room, as before; a sound that cannot see the listener is put in a zone of its own.** The
+  tracer asks every 3D sound that can send (playing or not, so its room is known before it starts) one ray to the
+  listener each estimate; sounds that cannot see it are grouped by distance (6 m) and a clear ray between them, a group
+  keeps its zone from one estimate to the next, and a group's anchor (its first sound) is where its impulse response is
+  traced from. The estimator is the one the listener's room uses, so what comes out is the tail a listener standing at
+  the sound would hear. An update is now one trace per zone, one after the other, under the same ray budget a frame.
+- **A zone that sounds like the listener's room is folded into zone 0**: within 3 dB in the windows after the first 20 ms
+  and 35% in decay rate, so a crate between a sound and the listener, or the far end of the same hall, costs one trace and
+  no impulse response, convolver or crossfade. The first window is left out because the early reflections say where in a room
+  the listener stands, not which room (the unit test: another place in the same room differs by 7 dB there and 1.6 dB at
+  most after; the bathroom and the hall are 9 dB and more apart in the later windows, and in decay).
+- **The coupling between the rooms is the occlusion the sound already has.** The send is taken after the occlusion gain and
+  low-pass, so the hall's tail arrives as quiet and dull as the wall makes the sound. No second transmission model.
+- **A sound that moves to another zone** settles to 0 in the old zone's mix as it settles into the new one's
+  (`AudioReverbZoneSend`; the web keeps a `GainNode` per zone a playback has sent to, and aims the others at 0).
+- **Web.** `GodotSampleDriver` has a zone state per zone (input gain, current, outgoing and pending convolver, the same
+  fade and wait as one zone had) feeding one output gain into the reverb bus; `setReverbImpulse(rate, left, right, when,
+  zone)` and `setReverbSend(send, when, zone)` take the zone; the C++ glue passes it (`godot_audio_sample_set_reverb_send`
+  and `_reverb_set_impulse` changed signature, so rebuild the templates with the editor).
+- **Tests.** Unit tests (14 in `[AudioReverb]`): folding (same room, bathroom, hall), a send that moves between zones, and
+  `zones reference run for the web driver` that writes `webgpu_tests/web_audio/reverb_zones_reference.bin` (the
+  `reverb_reference.sh` writes both). Web offline: `run_tests.mjs` 66 of 66 in Chrome (3 new: the zones reference run, its
+  controls, and which convolver a moved sound feeds), the zones tests pass in Firefox; with the driver made to ignore the
+  zone the comparison fails (3.26 against a limit of 5e-4). The fixture's `_reverb_rooms()` (a closet, a hall that cannot
+  be seen, the setting off, the sound walking into the closet and back) passes natively and in both exports
+  (`run_e2e.mjs`, nothreads and threads: `[AUDIO-CHECK] PASS` each; the only failure of the whole run is
+  `polyphony_all_finished` natively, which is the known timing check under load, true on the web). The hall's impulse response
+  is 1.03 s against the closet's 0.38 s, the same numbers natively and on the web.
+- **Cost** (24 sounds in three rooms, the listener in one, main thread time in the tracer a frame averaged over 6 s, one
+  room for every sound against a zone for each room): native Low 0.002 against 0.005 ms, Medium 0.008 against 0.018, High
+  0.04 against 0.12; web without threads 0.002 against 0.004, 0.024 against 0.058, 0.09 against 0.09 (updates 0.8 a second
+  against 2.5: the same capped work spread over more frames); web with threads 0.003 against 0.005, 0.010 against 0.030, 0.064
+  against 0.16. Finding the rooms is 10 to 40 µs native for 24 sounds. A frame is still capped at 320 rays a thread. Each zone
+  with an impulse response is one more convolver (native 0.09 to 0.28 ms a block, a `ConvolverNode` on the web), so
+  `extra_zones` is the knob. Inside the design's half millisecond: the reverb's 0.31 ms plus about 0.03 ms of zones at Medium.
+- **Hand-off clips.** `webgpu_tests/web_audio/reverb_clips/make_native.sh` also records `--room=next` (a small room with a
+  hall behind a wall, the sound in the hall, occlusion on): reverb off, one reverb for the listener's room (`--per_room=0`,
+  how it was) and the hall's own (`--per_room=1`); `reverb_clips.mjs` renders the same three through the web driver from the
+  impulse responses (native and web RMS agree to four places: 0.0035, 0.0094 and 0.0047); `make_video.py` takes two captions
+  now and normalises the pair to -16 LUFS together, so the difference in level stays.
+- **Not done.** A sound that sees the listener through a doorway uses the listener's room, not its own; the listener's room
+  does not ring from the sound that came through the wall; no zone for a room that holds no sound; past three other rooms the
+  nearest zone is shared; no early reflections that depend on the source's position; the clips judged by the user's ear only.
+
+**Per-room traps (2.69-r to 2.69-u; the coordinator renumbers):**
+
+- **2.69-r. The first 20 ms of the estimate says where in a room, not which room.** Folding on all four windows at 3 dB
+  never folded another place in the same room (7 dB apart in the first, 1.6 at most in the rest). Compare the windows after the first.
+- **2.69-s. A sound that is not playing yet must still be put in a zone.** Tracing only for playing sounds puts a sound
+  that starts in the hall into the listener's room for the first estimate or two (a second or more at Medium), so the
+  first clap of a performance rings in the wrong room. `get_reverb_source_position()` answers for any sound in the tree with a stream.
+- **2.69-t. `players.remove_at_unordered()` moves the last sound into the removed one's place, and the first sound of a
+  group is its anchor.** Keep the registration order so a group keeps its anchor, and so its zone.
+- **2.69-u. A send scheduled ahead of time in a test must start at that time.** A zone's `GainNode` made at setup with
+  `gain.value = send` hears the sound from time 0, so the web run started the moved sound's second zone 60 blocks early; the
+  driver starts a send given a time at that time (a live send has none and jumps, as the native one does).
 
 **Reverb traps (2.69-j to 2.69-q; the coordinator renumbers):**
 
@@ -8539,7 +8605,6 @@ and never mix the two; and compare against the same scene with only the one swit
    (`Box3DSpace3D::flush_pending_shapes()`). `webgpu_tests/box3d_concurrent_queries/run.sh` moves 200 hull shapes every
    frame and casts from 8 pool tasks: it crashed 5 runs in 5 before, and passes on all three engines after. Any new query
    entry point that changes state first must take the same lock.
-
 130. **A browser script launches itself, and forgets what the launch needs** (2026-12-08, §4.119). Playwright launches headless
    by default, and a headless Chrome gets only the swiftshader fallback adapter (16 sampled textures, so Forward Mobile, and a
    device lost at the first canvas present); `--use-vulkan` without `ignoreDefaultArgs: ['--enable-unsafe-swiftshader']`
@@ -8550,6 +8615,20 @@ and never mix the two; and compare against the same scene with only the one swit
    `assertRealAdapter(page)` refuses a software adapter. A new script imports it; the pre-commit hook
    `browser-launch-check` (`webgpu_tests/lib/check_launches.py`) rejects a `.launch(` or a hard-coded Chrome path anywhere
    else. Its baseline (`launch_baseline.txt`) holds the archived one-offs under `webgpu_notes/work/`; shrink it, never add to it.
+131. **A listening clip needs a produced source and a clean encode, or the user judges those and not the feature**
+   (2026-12-08, per-room reverb, board task 98). The first clips used raw white-noise Karplus-Strong plucks and noise claps
+   (weak fundamental, energy 12 dB down at 16 to 22 kHz, a DC offset), and `loudnorm` upsampled to 192 kHz before AAC at
+   about 80 kbps. The user heard "harsh, distorted and buzzy, little difference" and rejected the feature, while the engine's dry
+   output matched the source within 0.1 dB in every band. `reverb_clips/make_source.py` now makes the sound (plucks from a
+   triangle initial state with a fractional-delay loop, band-passed claps, zero mean, -3 dBFS peak, nothing above 12 kHz worth
+   hearing) with silence between the events so a tail is heard on its own; the clips are 48 kHz end to end; `make_video.py`
+   applies one fixed gain per video (-16 LUFS, true peak under -1.5 dBTP; never `loudnorm`, whose dynamic mode flattens the very
+   tails being compared), encodes AAC at 192 kbps and fails if the decoded mp4's spectrum is more than 1 dB from the source in
+   any third-octave band. Check a new source by numbers (fundamental the strongest partial, nothing above 12 kHz within 30 dB of
+   the total, no DC) before anyone listens. Make the layout carry the difference (here a hard hall behind a thin partition with a
+   carpeted listener's room, via `AcousticSurface3D`, about 3 s against 0.3 s) and add a short A/B, so "little difference" cannot
+   be the verdict of a layout where the tail is physically quiet. A reverb that sums with a steady pluck can peak at twice the
+   dry sound: the clips write at a fixed 0.4 gain.
 
 ## 4. Archive: completed work
 

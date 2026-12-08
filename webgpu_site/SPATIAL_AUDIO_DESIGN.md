@@ -1,6 +1,6 @@
 # Spatial Audio with Traced Rays: Design
 
-**Status (2026-12-07): HRTF panning (§3.6), dynamic occlusion (§3.7) and the path-traced reverb (§3.8) are built.** This is board task 98 (HRTF panning,
+**Status (2026-12-08): HRTF panning (§3.6), dynamic occlusion (§3.7), the path-traced reverb (§3.8) and its per-room zones (§3.9) are built.** This is board task 98 (HRTF panning,
 dynamic occlusion and path-traced reverb for 3D sound). The dated status lives in `webgpu_notes/TASKS.md` §2.69;
 this document holds the design. The measurement tool is `webgpu_tests/audio_rays/` (`run.sh`; raw results under
 `results/<date>/`).
@@ -280,8 +280,8 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   `AudioReverbConvolver` on stereo noise (a send gain that changes four times, an impulse response of 0.5 s and one of 0.75 s
   fading in at a block, the level 0.7): the web driver matches it to 3.8e-6 over a run with a peak of 2.3, and the controls
   (level x1.25, the ears swapped, the send x0.8, no send) differ by 0.46 to 3.3.
-- **Not covered.** One room for the listener (a source in the next room hears the listener's reverb, less through the
-  occlusion gain); no early reflections that depend on the source's position; no diffraction through an open door beyond what
+- **Not covered.** One room for the listener (3.9 gives a sound in another room the tail of its own room); no early
+  reflections that depend on the source's position; no diffraction through an open door beyond what
   the paths that escape cost the decay; surround output gets the reverb in
   the front pair; two bands only.
 - **The reverb bus.** `AudioServer.reverb_bus` (project setting `audio/general/3d_reverb_bus`, `Master` by default) names the
@@ -291,6 +291,66 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   one), and the convolvers' output follows it. Bus effects do not reach a Sample playback's reverb in a web export, as they
   do not reach anything else a Sample playback plays.
 
+### 3.9 Per-room reverb (built)
+
+What it is: §3.8 gives every sound the reverb of the room the listener is in. A sound in another room (a voice behind
+a wall, a machine in the hall next door) rang with the listener's closet, which is wrong twice: the hall's long tail was
+missing, and the closet's was added to something that never excited it. Now a sound that cannot see the listener rings
+with the tail of the room it is in, heard through the wall. Switchable at run time (`AudioServer.reverb_per_room`, the
+project setting `audio/general/3d_reverb_per_room`, on by default); `AudioStreamPlayer3D.get_reverb_zone()` says where a
+sound was put.
+
+- **Zones.** Zone 0 is the listener's room, as before. Up to `extra_zones` more (1, 2 and 3 at Low, Medium and High, and
+  never more than `AudioReverb::MAX_ZONES - 1`) are rooms that hold a sound the listener cannot see. Each zone has its own send
+  mix, convolver and impulse response, on both platforms. The count is a budget: every zone is one more partitioned
+  convolution natively and one more `ConvolverNode` in the browser.
+- **Which room a sound is in.** Once per estimate (every `1 / update_hz` seconds) the tracer asks, for every 3D sound that
+  can send (playing or not, so that its room is known before it starts), one ray: can it see the listener? A sound nearer than
+  1.5 m, or one that can, is in zone 0. The ones that cannot are grouped: a sound joins the first group whose anchor (the
+  first sound of the group) is within 6 m and has a clear ray to it, or starts a new group, and past the quality's number of
+  groups it joins the nearest. The colliders a sound or the listener is part of (a character's capsule) do not count as
+  walls. A group keeps its zone from one estimate to the next (the zone whose anchor is nearest to it within 6 m), so its impulse
+  response is not thrown away and the sounds in it do not move.
+- **The estimate is traced from the sound.** A zone's impulse response is the same estimator as the listener's, with the
+  anchor sound's position where the listener's would be: the tail the room would give a listener standing there, which is
+  what the sound excites. (The seed of the synthesis noise is the zone's number, so two rooms do not share noise.) An update is
+  now one trace per zone, one after the other, under the same per-frame ray budget, so a scene with two rooms takes twice
+  as many frames to settle and costs the same each frame.
+- **Rooms that sound alike are one room.** A group whose estimate is within 3 dB in every time window and 35% in decay
+  rate of the listener's is folded into zone 0 (a crate between a sound and the listener, two corners of a hall): it
+  costs the trace and no impulse response, convolver or crossfade. The ordinary test (0.75 dB, 10%) still decides whether
+  a zone's own impulse response changes.
+- **How it reaches the listener.** The send is the sound after its occlusion gain and low-pass, so the hall's tail arrives
+  as quiet and as dull as the wall makes the sound itself: the coupling between the two rooms is the occlusion path
+  that §3.7 already measures. There is no separate transmission model for the reverberant field, and none is needed to get the
+  main effect (a long hall tail, muffled and low, from behind a wall). A sound that can see the listener through a door is
+  in the listener's room by this rule, which is what it was before.
+- **A sound that moves to another zone.** Its send in the old zone settles to 0 over a block as its send in the new one
+  settles to its value (`AudioReverbZoneSend`): the old room's tail rings out of its convolver, nothing new goes in. The web
+  does the same with one `GainNode` per zone a playback has ever sent to, all but the current one aimed at 0.
+- **Parity.** `reverb_zones_reference.bin` is a run of `AudioReverbZoneSend` and two `AudioReverbConvolver`s: two zones with
+  an impulse response each, a sound that stays in zone 0 and one that moves to zone 1 mid run, all the sends changing. The web
+  driver matches it to 6e-5 in Chrome and 1.4e-6 in Firefox over a run with a peak of 3.6, and the controls (a sound that never moves,
+  one sent to a zone with no room, a move 20 blocks late, a silent second room) differ by 1.2 to 3.7. A mutation of the driver that ignores the zone fails
+  the comparison, as it should.
+- **Cost.** 24 sounds in three rooms (8 in each, the listener in the first), main thread time in the tracer a frame averaged over 6 s,
+  with one room for every sound and with a zone for each room. Native (threaded): Low 0.002 and 0.005 ms, Medium 0.008 and 0.018 ms,
+  High 0.04 and 0.12 ms. Web export without threads: Low 0.002 and 0.004, Medium 0.024 and 0.058, High 0.09 and 0.09 (the update
+  then takes a second and a quarter, 0.8 a second against 2.5, so the average does not grow). Web export with threads: Low 0.003 and
+  0.005, Medium 0.010 and 0.030, High 0.064 and 0.16. A frame is still capped at 320 rays a thread (about 0.4 ms on the web), whatever the number of zones; what
+  zones cost is the number of frames an update takes (twice as many for two rooms, three times for three) and
+  the convolvers: every extra zone with an impulse response is one more partitioned convolution natively
+  (0.09 to 0.28 ms a block, §3.8) and one more `ConvolverNode` in the browser. Finding each sound's room is 10 to 40 µs natively for 24 sounds (one
+  ray each, and a ray between sounds that cannot see the listener), under the web's 100 µs clock there. At Medium, the design's
+  half millisecond a frame (§3.5) takes the reverb's 0.31 ms and gives the zones' average of about 0.03 ms.
+- **Not covered.** A sound that can see the listener through a doorway uses the listener's room, not its own (the tail
+  of the room it is in does reach the listener through the door, which the single reverb approximates by the listener's);
+  the listener's room does not ring from the sound that came through the wall (a diffuse field excited on the far side of a
+  wall has not got there at the level the direct path gives it); no zone for a room that holds no sound; at most three
+  rooms besides the listener's, the rest of them share the nearest; no crossfade of a sound's send between the two rooms' tails
+  as it walks through the door (a block of fade, then the new room's tail swells in over the impulse response's own
+  fade of half a second).
+
 ## 4. The two halves of each feature
 
 | feature | native (`AudioServer`) | web (`GodotSampleDriver`) |
@@ -298,6 +358,7 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
 | HRTF (built) | `AudioHRTFVoice` in `AudioServer::_mix_step()` | The same voice in an `AudioWorklet`, from the same table (§3.6): `PannerNode`'s own set differs per browser. |
 | occlusion (built) | `AudioOcclusionFilter` in `AudioServer::_mix_step()`: a per-voice gain and Butterworth low-pass whose parameters settle over a mix block (§3.7) | `GainNode` and `BiquadFilterNode` per voice, the same curve and settling |
 | reverb (built) | Partitioned FFT convolution of the sends of the Stream playbacks, added to the reverb bus, Master by default (`AudioReverbConvolver`, §3.8) | `GainNode` sends into `ConvolverNode`s into the reverb bus's input; two crossfade when the impulse response changes |
+| reverb zones (built) | A convolver, send mix and impulse response per zone (`AudioReverbZoneSend`, §3.9) | A `GainNode` per zone a playback has sent to, and a `ConvolverNode` pair per zone's impulse response |
 
 The occlusion parameters cross into JS only when they change, as every other per-frame Sample update does
 (`CLAUDE.md`, web audio rules).
@@ -309,6 +370,7 @@ The occlusion parameters cross into JS only when they change, as every other per
 3. ~~HRTF panning~~ (§3.6; `TASKS.md` §2.69).
 4. ~~Dynamic occlusion~~ (§3.7; `TASKS.md` §2.69).
 5. ~~Path-traced reverb~~ (§3.8; `TASKS.md` §2.69).
+5b. ~~Per-room reverb~~ (§3.9; `TASKS.md` §2.69).
 6. Only if the CPU budget runs out: trace on the GPU with the BVH from `RAY_TRACING_DESIGN.md`.
 
 ## 6. Follow-ups found on the way

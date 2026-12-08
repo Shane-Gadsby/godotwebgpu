@@ -156,14 +156,15 @@ public:
 	virtual bool is_occlusion_supported() const { return true; }
 	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {}
 
-	// Path-traced reverb of Sample playbacks (the web's): a send per playback into one convolver that the driver gives
-	// the impulse response (the same AudioServer's convolver runs for Stream playback), mixed into the reverb bus (Master by default).
+	// Path-traced reverb of Sample playbacks (the web's): a send per playback into the convolver of its zone, which the driver
+	// gives that zone's impulse response (the same AudioServer's convolvers run for Stream playback), mixed into the reverb
+	// bus (Master by default). Zone 0 is the listener's room; the others are rooms the tracer found sounds in.
 	virtual bool is_reverb_supported() const { return true; }
-	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse) {}
+	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone) {}
 	virtual void set_sample_reverb_level(float p_level) {}
 	// The bus the convolver's output goes to (an index, 0 for Master), given again whenever the buses change.
 	virtual void set_sample_reverb_bus(int p_bus) {}
-	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send) {}
+	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone) {}
 
 	virtual void set_sample_bus_count(int p_count) {}
 	virtual void remove_sample_bus(int p_bus) {}

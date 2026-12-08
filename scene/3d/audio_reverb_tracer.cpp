@@ -94,7 +94,8 @@ void AudioReverbTracer::register_player(AudioStreamPlayer3D *p_player) {
 void AudioReverbTracer::unregister_player(AudioStreamPlayer3D *p_player) {
 	const int64_t at = players.find(p_player);
 	if (at >= 0) {
-		players.remove_at_unordered(at);
+		// In order: the first sound of a zone is its anchor, and keeps being it while it plays.
+		players.remove_at(at);
 	}
 }
 
@@ -120,7 +121,17 @@ bool AudioReverbTracer::PhysicsScene::visible(const Vector3 &p_from, const Vecto
 	return !space->intersect_ray(params, result);
 }
 
-void AudioReverbTracer::_setup_scene(PhysicsScene &r_scene, const AudioOcclusionQuery &p_query, PhysicsDirectSpaceState3D *p_space) {
+RID AudioReverbTracer::_find_body(const Node *p_node) {
+	for (const Node *node = p_node; node; node = node->get_parent()) {
+		const CollisionObject3D *body = Object::cast_to<CollisionObject3D>(node);
+		if (body) {
+			return body->get_rid();
+		}
+	}
+	return RID();
+}
+
+void AudioReverbTracer::_setup_scene(PhysicsScene &r_scene, PhysicsDirectSpaceState3D *p_space, const Target &p_target) {
 	r_scene.space = p_space;
 	r_scene.materials = AudioOcclusionTracer::get_singleton();
 	r_scene.params.collision_mask = (uint32_t)(int64_t)GLOBAL_GET("audio/acoustics/collision_mask");
@@ -128,19 +139,175 @@ void AudioReverbTracer::_setup_scene(PhysicsScene &r_scene, const AudioOcclusion
 	r_scene.params.collide_with_areas = false;
 	r_scene.params.hit_from_inside = false;
 	r_scene.params.exclude.clear();
-	// What the listener stands in does not close the room round it.
-	for (const Node *node = p_query.listener_node; node; node = node->get_parent()) {
-		const CollisionObject3D *body = Object::cast_to<CollisionObject3D>(node);
-		if (body) {
-			r_scene.params.exclude.insert(body->get_rid());
-			break;
-		}
+	// What the centre of the trace stands in or is part of (the listener's capsule, the character carrying the sound)
+	// does not close the room round it.
+	if (p_target.body.is_valid()) {
+		r_scene.params.exclude.insert(p_target.body);
 	}
 }
 
 void AudioReverbTracer::_abandon() {
 	phase = PHASE_IDLE;
 	pending_impulse.unref();
+	assignments.clear();
+	targets.clear();
+}
+
+void AudioReverbTracer::_reset_summaries() {
+	for (Zone &zone : zones) {
+		zone.has_summary = false;
+	}
+}
+
+void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, PhysicsDirectSpaceState3D *p_space) {
+	assignments.clear();
+	targets.clear();
+	Target listener_target;
+	listener_target.zone = 0;
+	listener_target.position = p_query.listener_position;
+	listener_target.body = _find_body(p_query.listener_node);
+	listener_body = listener_target.body;
+	targets.push_back(listener_target);
+	zones[0].used = true;
+	zones[0].anchor = p_query.listener_position;
+	zones[0].folded = false;
+
+	struct Blocked {
+		AudioStreamPlayer3D *player = nullptr;
+		Vector3 position;
+		RID body;
+		int cluster = 0;
+	};
+	struct Cluster {
+		Vector3 anchor;
+		RID body;
+		int slot = -1;
+	};
+	LocalVector<Blocked> blocked;
+	LocalVector<Cluster> clusters;
+
+	PhysicsScene scene;
+	_setup_scene(scene, p_space, Target());
+	const int extra_zones = AudioServer::get_singleton()->is_reverb_per_room() ? CLAMP(quality.extra_zones, 0, AudioReverb::MAX_ZONES - 1) : 0;
+	// A ray between two points that ignores the bodies the two sounds (or the listener) are part of.
+	auto clear_between = [&](const Vector3 &p_from, RID p_from_body, const Vector3 &p_to, RID p_to_body) {
+		scene.params.exclude.clear();
+		if (p_from_body.is_valid()) {
+			scene.params.exclude.insert(p_from_body);
+		}
+		if (p_to_body.is_valid()) {
+			scene.params.exclude.insert(p_to_body);
+		}
+		return scene.visible(p_from, p_to);
+	};
+
+	for (AudioStreamPlayer3D *player : players) {
+		Vector3 position;
+		if (extra_zones == 0 || !player->get_reverb_source_position(position)) {
+			// Not sending (or no extra zones): back in the listener's room, which is where a sound starts.
+			if (player->get_reverb_zone() != 0) {
+				assignments.push_back({ player, 0 });
+			}
+			continue;
+		}
+		const RID body = _find_body(player);
+		if (position.distance_to(p_query.listener_position) < AudioReverb::ZONE_NEAR_DISTANCE || clear_between(position, body, p_query.listener_position, listener_body)) {
+			assignments.push_back({ player, 0 });
+			continue;
+		}
+		Blocked entry;
+		entry.player = player;
+		entry.position = position;
+		entry.body = body;
+		blocked.push_back(entry);
+	}
+
+	// The sounds that cannot see the listener share a zone with the ones near them that they can see.
+	for (Blocked &entry : blocked) {
+		int found = -1;
+		for (uint32_t c = 0; c < clusters.size(); c++) {
+			if (clusters[c].anchor.distance_to(entry.position) < AudioReverb::ZONE_JOIN_DISTANCE && clear_between(clusters[c].anchor, clusters[c].body, entry.position, entry.body)) {
+				found = (int)c;
+				break;
+			}
+		}
+		if (found < 0) {
+			if ((int)clusters.size() < extra_zones) {
+				Cluster cluster;
+				cluster.anchor = entry.position;
+				cluster.body = entry.body;
+				clusters.push_back(cluster);
+				found = (int)clusters.size() - 1;
+			} else {
+				// More rooms than zones: the nearest one's.
+				float best = Math::INF;
+				for (uint32_t c = 0; c < clusters.size(); c++) {
+					const float distance = clusters[c].anchor.distance_to(entry.position);
+					if (distance < best) {
+						best = distance;
+						found = (int)c;
+					}
+				}
+			}
+		}
+		entry.cluster = found;
+	}
+
+	// A room keeps its zone from one update to the next (its impulse response and the sends in it), so a cluster takes the
+	// zone whose anchor is nearest to it, within the joining distance, and a new one a free zone.
+	bool taken[AudioReverb::MAX_ZONES] = {};
+	taken[0] = true;
+	for (Cluster &cluster : clusters) {
+		float best = AudioReverb::ZONE_JOIN_DISTANCE;
+		for (int z = 1; z < AudioReverb::MAX_ZONES; z++) {
+			if (!taken[z] && zones[z].used) {
+				const float distance = zones[z].anchor.distance_to(cluster.anchor);
+				if (distance < best) {
+					best = distance;
+					cluster.slot = z;
+				}
+			}
+		}
+		if (cluster.slot > 0) {
+			taken[cluster.slot] = true;
+		}
+	}
+	for (Cluster &cluster : clusters) {
+		if (cluster.slot > 0) {
+			continue;
+		}
+		// A free zone, preferring one that is not in use; its old impulse response was another room's.
+		for (int pass = 0; pass < 2 && cluster.slot < 0; pass++) {
+			for (int z = 1; z < AudioReverb::MAX_ZONES; z++) {
+				if (!taken[z] && (pass == 1 || !zones[z].used)) {
+					cluster.slot = z;
+					break;
+				}
+			}
+		}
+		ERR_CONTINUE(cluster.slot < 1);
+		taken[cluster.slot] = true;
+		zones[cluster.slot].has_summary = false;
+	}
+	for (int z = 1; z < AudioReverb::MAX_ZONES; z++) {
+		zones[z].used = false;
+		zones[z].folded = false;
+	}
+	for (const Cluster &cluster : clusters) {
+		ERR_CONTINUE(cluster.slot < 1);
+		Zone &zone = zones[cluster.slot];
+		zone.used = true;
+		zone.anchor = cluster.anchor;
+		Target target;
+		target.zone = cluster.slot;
+		target.position = cluster.anchor;
+		target.body = cluster.body;
+		targets.push_back(target);
+	}
+	for (const Blocked &entry : blocked) {
+		const int slot = clusters[entry.cluster].slot;
+		assignments.push_back({ entry.player, slot > 0 ? slot : 0 });
+	}
 }
 
 void AudioReverbTracer::_start_update() {
@@ -168,11 +335,26 @@ void AudioReverbTracer::_start_update() {
 	update_produced = false;
 	quality = AudioReverb::get_quality_settings(audio->get_reverb_quality());
 	last_quality = (int)audio->get_reverb_quality();
-	path_settings.listener = query.listener_position;
+	space = query.space;
+	const uint64_t assign_start = OS::get_singleton()->get_ticks_usec();
+	_assign_zones(query, space_state);
+	assign_usec = OS::get_singleton()->get_ticks_usec() - assign_start;
+	update_zones = (int)targets.size();
+	target_index = 0;
+	_begin_target();
+}
+
+void AudioReverbTracer::_begin_target() {
+	PhysicsDirectSpaceState3D *space_state = PhysicsServer3D::get_singleton()->space_get_direct_state(space);
+	if (!space_state) {
+		_abandon();
+		return;
+	}
+	const Target &target = targets[target_index];
+	path_settings.listener = target.position;
 	path_settings.bounces = quality.bounces;
 	path_settings.max_seconds = quality.max_seconds;
 	path_settings.late_from = quality.bounces / 2;
-	space = query.space;
 
 	int threads = 1;
 #ifdef THREADS_ENABLED
@@ -184,11 +366,34 @@ void AudioReverbTracer::_start_update() {
 #endif
 	jobs.resize(threads);
 	for (uint32_t i = 0; i < jobs.size(); i++) {
-		_setup_scene(jobs[i].scene, query, space_state);
+		_setup_scene(jobs[i].scene, space_state, target);
 		jobs[i].accumulator.init(quality.max_seconds);
 	}
 	next_path = 0;
 	phase = PHASE_TRACE;
+}
+
+void AudioReverbTracer::_next_target() {
+	target_index++;
+	if (target_index < (int)targets.size()) {
+		_begin_target();
+	} else {
+		_finish_all();
+	}
+}
+
+void AudioReverbTracer::_finish_all() {
+	// Every zone has its impulse response: the sounds move to their zones (a zone that sounds like the listener's room is
+	// the listener's room).
+	for (const Assignment &assignment : assignments) {
+		if (players.find(assignment.player) < 0) {
+			continue;
+		}
+		const int zone = zones[assignment.zone].folded ? 0 : assignment.zone;
+		assignment.player->set_reverb_zone_from_tracer(zone);
+	}
+	assignments.clear();
+	phase = PHASE_IDLE;
 }
 
 void AudioReverbTracer::_trace_job_native(void *p_self, uint32_t p_index) {
@@ -242,15 +447,25 @@ void AudioReverbTracer::_trace_step() {
 		for (Job &job : jobs) {
 			merged.add(job.accumulator);
 		}
-		update_rays = merged.rays;
-		AudioReverb::Summary summary = AudioReverb::summarize(merged);
-		if (has_last_summary && summary.is_similar_to(last_summary)) {
+		update_rays += merged.rays;
+		const int zone_index = targets[target_index].zone;
+		Zone &zone = zones[zone_index];
+		const AudioReverb::Summary summary = AudioReverb::summarize(merged);
+		if (zone_index > 0) {
+			zone.folded = zones[0].has_summary && summary.is_similar_to(zones[0].summary, AudioReverb::ZONE_FOLD_DB, AudioReverb::ZONE_FOLD_RATE, AudioReverb::ZONE_FOLD_FIRST_WINDOW);
+			if (zone.folded) {
+				// The same room as far as the ear can tell: no impulse response of its own, and a new one if it stops being so.
+				zone.has_summary = false;
+				_next_target();
+				return;
+			}
+		}
+		if (zone.has_summary && summary.is_similar_to(zone.summary)) {
 			// The room sounds as it did: nothing to hand over.
-			update_produced = false;
-			phase = PHASE_IDLE;
+			_next_target();
 			return;
 		}
-		synthesizer.begin(merged, (int)AudioServer::get_singleton()->get_mix_rate(), quality.max_seconds, 0, impulse);
+		synthesizer.begin(merged, (int)AudioServer::get_singleton()->get_mix_rate(), quality.max_seconds, (uint32_t)zone_index, impulse);
 		phase = PHASE_SYNTHESIZE;
 	}
 }
@@ -283,13 +498,14 @@ void AudioReverbTracer::_prepare_step() {
 }
 
 void AudioReverbTracer::_finish_update() {
-	last_summary = impulse.summary;
-	has_last_summary = true;
+	const int zone_index = targets[target_index].zone;
+	zones[zone_index].summary = impulse.summary;
+	zones[zone_index].has_summary = true;
 	AudioServer *audio = AudioServer::get_singleton();
-	audio->set_reverb_impulse(pending_impulse);
+	audio->set_reverb_impulse(pending_impulse, zone_index);
 	pending_impulse.unref();
 	update_produced = true;
-	phase = PHASE_IDLE;
+	_next_target();
 }
 
 void AudioReverbTracer::_update() {
@@ -301,7 +517,7 @@ void AudioReverbTracer::_update() {
 		if (phase != PHASE_IDLE) {
 			_abandon();
 		}
-		has_last_summary = false;
+		_reset_summaries();
 		return;
 	}
 	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
@@ -311,7 +527,7 @@ void AudioReverbTracer::_update() {
 	if (phase != PHASE_IDLE && last_quality != (int)audio->get_reverb_quality()) {
 		// A different quality: what was begun is no longer what is asked for, and the one in use is not either.
 		_abandon();
-		has_last_summary = false;
+		_reset_summaries();
 	}
 	if (phase == PHASE_IDLE) {
 		if (time + 1e-9 < next_update_time) {
@@ -324,7 +540,6 @@ void AudioReverbTracer::_update() {
 			return;
 		}
 	}
-	const bool was_busy = true;
 	switch (phase) {
 		case PHASE_TRACE: {
 			_trace_step();
@@ -339,8 +554,8 @@ void AudioReverbTracer::_update() {
 		} break;
 	}
 	update_usec += OS::get_singleton()->get_ticks_usec() - start_usec;
-	if (was_busy && phase == PHASE_IDLE) {
-		audio->set_reverb_stats(quality.paths, update_rays, update_usec, impulse.length_seconds, update_produced);
+	if (phase == PHASE_IDLE) {
+		audio->set_reverb_stats(quality.paths, update_rays, update_usec, impulse.length_seconds, update_produced, update_zones, assign_usec);
 	}
 }
 

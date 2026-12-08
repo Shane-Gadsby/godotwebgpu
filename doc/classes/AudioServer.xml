@@ -166,14 +166,15 @@
 		</method>
 		<method name="get_reverb_impulse" qualifiers="const">
 			<return type="Dictionary" />
+			<param index="0" name="zone" type="int" default="0" />
 			<description>
-				Returns the impulse response of the room the listener is in, as the reverb tracer last made it, as a [Dictionary] with the keys [code]"rate"[/code] (the mix rate), [code]"left"[/code] and [code]"right"[/code] (a [PackedFloat32Array] each, the two ears). It is empty until the first one. Useful for looking at what the tracer found, or for saving it.
+				Returns the impulse response of a reverb zone, as the reverb tracer last made it. Zone [code]0[/code] is the room the listener is in; zones 1 to 3 are other rooms that have a sound the listener cannot see (see [member AudioStreamPlayer3D.reverb_send]). It is a [Dictionary] with the keys [code]"rate"[/code] (the mix rate), [code]"left"[/code] and [code]"right"[/code] (a [PackedFloat32Array] each, the two ears). It is empty until the first one. Useful for looking at what the tracer found, or for saving it.
 			</description>
 		</method>
 		<method name="get_reverb_stats" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns what the reverb tracer did in its last update, as a [Dictionary] with the keys [code]"paths"[/code] (how many paths it followed), [code]"rays"[/code] (how many rays that took), [code]"usec"[/code] (the time it spent on the main thread, in microseconds, over all the frames the update was spread across), [code]"impulse_seconds"[/code] (the length of the impulse response in use) and [code]"impulses"[/code] (how many impulse responses it has handed over since the game started; an estimate that sounds like the last is not handed over).
+				Returns what the reverb tracer did in its last update, as a [Dictionary] with the keys [code]"paths"[/code] (how many paths it followed), [code]"rays"[/code] (how many rays that took), [code]"usec"[/code] (the time it spent on the main thread, in microseconds, over all the frames the update was spread across), [code]"impulse_seconds"[/code] (the length of the impulse response in use), [code]"impulses"[/code] (how many impulse responses it has handed over since the game started; an estimate that sounds like the last is not handed over), [code]"zones"[/code] (how many reverb zones the last update looked at: the listener's room and the rooms of sounds it cannot see), [code]"estimates"[/code] (how many updates have finished, handed over or not), [code]"total_usec"[/code] (the time all of them spent on the main thread) and [code]"assign_usec"[/code] (the part of the last update that found which room each sound is in).
 			</description>
 		</method>
 		<method name="get_occlusion_layer_material" qualifiers="const">
@@ -464,6 +465,9 @@
 		<member name="reverb_enabled" type="bool" setter="set_reverb_enabled" getter="is_reverb_enabled" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes get the reverb of the room the listener is in. Rays from the listener bounce off the colliders (with the absorption of their [AcousticMaterial], the same lookup occlusion uses), and what they find becomes an impulse response that the sounds are convolved with: a small tiled room rings brightly for a second, a hall for several, open ground not at all. It is recomputed a few times a second (see [member reverb_quality]) and crossfaded when it changes, and a listener who stands still costs a trace and nothing else.
 			The reverb is mixed into the bus named by [member reverb_bus] ([code]Master[/code] by default), on native platforms and in web exports (Sample and Stream playback do it the same way). It needs a physics engine that can ray cast.
+		</member>
+		<member name="reverb_per_room" type="bool" setter="set_reverb_per_room" getter="is_reverb_per_room" default="true">
+			If [code]true[/code], a 3D sound that cannot see the listener (it is in another room, behind a wall) rings with the tail of the room it is in instead of the listener's. The reverb tracer puts such sounds in a zone of their own, up to one, two or three zones at Low, Medium and High [member reverb_quality], and traces that zone's impulse response from where the sound is. What the listener hears is that tail through the same occlusion as the sound, so it is as muffled and as quiet as the wall makes it. Sounds that can see the listener, and rooms that sound like the listener's, share the listener's impulse response and cost nothing extra. Set it to [code]false[/code] for the one reverb of the listener's room for every sound. Does nothing while [member reverb_enabled] is [code]false[/code]. See [method AudioStreamPlayer3D.get_reverb_zone].
 		</member>
 		<member name="reverb_bus" type="StringName" setter="set_reverb_bus" getter="get_reverb_bus" default="&amp;&quot;Master&quot;">
 			The bus the reverb is mixed into. It is [code]Master[/code] unless you choose another, and then the effects, the volume, the mute and the send of that bus apply to the reverb alone, so a game can have a reverb volume slider or put a low-pass filter on the wet signal. The dry sound keeps going to the bus of its node. A name that no bus has means [code]Master[/code], and the reverb finds its bus again by name when buses are added, moved or renamed. Works the same for Stream and Sample playback, but a bus effect on this bus does not reach a Sample playback's reverb on the web, which has no effects (the volume, mute and send do).

@@ -250,15 +250,18 @@ void AudioServer::_mix_step() {
 		// Path-traced reverb: the mono mix of this sound, after HRTF and occlusion and before the volumes (so without
 		// the distance), times its send, goes to the reverb's input.
 		{
+			// Its zone's mix gets the send, the others' fade out of this sound (a sound that moves to another room).
 			const float send = fading_out ? 0.0f : playback->reverb_send.get();
 			if (send > 0.0f || playback->reverb_send_state.is_active()) {
-				if (!reverb_mix_dirty) {
-					for (uint32_t i = 0; i < buffer_size; i++) {
-						reverb_mix[i] = 0.0f;
+				playback->reverb_send_state.process(buf, buffer_size, send, CLAMP(playback->reverb_zone.get(), 0, AudioReverb::MAX_ZONES - 1), [&](int p_zone) {
+					if (!reverb_mix_dirty[p_zone]) {
+						for (uint32_t i = 0; i < buffer_size; i++) {
+							reverb_mix[p_zone][i] = 0.0f;
+						}
+						reverb_mix_dirty[p_zone] = true;
 					}
-					reverb_mix_dirty = true;
-				}
-				playback->reverb_send_state.process(buf, buffer_size, send, reverb_mix.ptr());
+					return reverb_mix[p_zone].ptr();
+				});
 			}
 		}
 
@@ -368,21 +371,24 @@ void AudioServer::_mix_step() {
 	// The reverb: the sum of the sends, convolved with the room's impulse response, goes to the reverb bus (Master unless
 	// the game chose another), so that bus's effects and volume apply to it. It runs for as long as the impulse response
 	// rings after the last send has stopped.
-	if (reverb_pending.is_valid()) {
-		reverb_convolver.set_impulse(reverb_pending, (int)get_mix_rate());
-		reverb_pending.unref();
-	}
-	if (reverb_mix_dirty || !reverb_convolver.is_idle()) {
-		if (!reverb_mix_dirty) {
-			for (uint32_t i = 0; i < buffer_size; i++) {
-				reverb_mix[i] = 0.0f;
+	// One convolver per zone; they all add to the same bus.
+	for (int zone = 0; zone < AudioReverb::MAX_ZONES; zone++) {
+		if (reverb_pending[zone].is_valid()) {
+			reverb_convolver[zone].set_impulse(reverb_pending[zone], (int)get_mix_rate());
+			reverb_pending[zone].unref();
+		}
+		if (reverb_mix_dirty[zone] || !reverb_convolver[zone].is_idle()) {
+			if (!reverb_mix_dirty[zone]) {
+				for (uint32_t i = 0; i < buffer_size; i++) {
+					reverb_mix[zone][i] = 0.0f;
+				}
 			}
+			AudioFrame *reverb_target = thread_get_channel_mix_buffer(thread_find_bus_index(reverb_bus), 0);
+			if (reverb_target) {
+				reverb_convolver[zone].process(reverb_mix[zone].ptr(), reverb_target, buffer_size, Math::db_to_linear(reverb_level_db.get()));
+			}
+			reverb_mix_dirty[zone] = false;
 		}
-		AudioFrame *reverb_target = thread_get_channel_mix_buffer(thread_find_bus_index(reverb_bus), 0);
-		if (reverb_target) {
-			reverb_convolver.process(reverb_mix.ptr(), reverb_target, buffer_size, Math::db_to_linear(reverb_level_db.get()));
-		}
-		reverb_mix_dirty = false;
 	}
 
 	// Now that all of the buses have their audio sources mixed into them, we can process the effects and bus sends.
@@ -1420,13 +1426,14 @@ Dictionary AudioServer::get_occlusion_stats() const {
 	return stats;
 }
 
-void AudioServer::set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send) {
+void AudioServer::set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone) {
 	ERR_FAIL_COND(p_playback.is_null());
 	const float send = MAX(p_send, 0.0f);
+	const int zone = CLAMP(p_zone, 0, AudioReverb::MAX_ZONES - 1);
 
 	// Samples.
 	if (p_playback->get_is_sample() && p_playback->get_sample_playback().is_valid()) {
-		AudioDriver::get_singleton()->set_sample_playback_reverb_send(p_playback->get_sample_playback(), send);
+		AudioDriver::get_singleton()->set_sample_playback_reverb_send(p_playback->get_sample_playback(), send, zone);
 		return;
 	}
 
@@ -1437,20 +1444,35 @@ void AudioServer::set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, 
 	if (send > 0.0f && !reverb_native_used) {
 		// The first Stream playback that sends: the convolver gets the impulse response, and the ones after it.
 		reverb_native_used = true;
-		_hand_reverb_impulse_to_mixer();
+		for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+			_hand_reverb_impulse_to_mixer(z);
+		}
 	}
+	playback_node->reverb_zone.set(zone);
 	playback_node->reverb_send.set(send);
 }
 
-void AudioServer::_hand_reverb_impulse_to_mixer() {
-	if (reverb_impulse.is_null() || !reverb_native_used) {
+void AudioServer::_hand_reverb_impulse_to_mixer(int p_zone) {
+	if (reverb_impulse[p_zone].is_null() || !reverb_native_used) {
 		return;
 	}
 	// Taking the spectra is the expensive part, and does not belong on the mixer thread.
-	reverb_impulse->prepare();
+	reverb_impulse[p_zone]->prepare();
 	lock();
-	reverb_pending = reverb_impulse;
+	reverb_pending[p_zone] = reverb_impulse[p_zone];
 	unlock();
+}
+
+void AudioServer::set_reverb_per_room(bool p_enabled) {
+	if (p_enabled) {
+		reverb_per_room.set();
+	} else {
+		reverb_per_room.clear();
+	}
+}
+
+bool AudioServer::is_reverb_per_room() const {
+	return reverb_per_room.is_set();
 }
 
 void AudioServer::set_reverb_enabled(bool p_enabled) {
@@ -1516,18 +1538,23 @@ bool AudioServer::is_reverb_active() const {
 	return reverb_enabled.is_set() && is_reverb_supported();
 }
 
-void AudioServer::set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse) {
-	reverb_impulse = p_impulse;
+void AudioServer::set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone) {
+	ERR_FAIL_INDEX(p_zone, AudioReverb::MAX_ZONES);
+	reverb_impulse[p_zone] = p_impulse;
 	if (p_impulse.is_null()) {
 		return;
 	}
 	if (AudioDriver::get_singleton()) {
-		AudioDriver::get_singleton()->set_sample_reverb_impulse(p_impulse);
+		AudioDriver::get_singleton()->set_sample_reverb_impulse(p_impulse, p_zone);
 	}
-	_hand_reverb_impulse_to_mixer();
+	_hand_reverb_impulse_to_mixer(p_zone);
 }
 
-void AudioServer::set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse) {
+void AudioServer::set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse, int p_zones, uint64_t p_assign_usec) {
+	reverb_stats_zones = p_zones;
+	reverb_stats_assign_usec = p_assign_usec;
+	reverb_stats_estimates++;
+	reverb_stats_total_usec += p_usec;
 	reverb_stats_paths = p_paths;
 	reverb_stats_rays = p_rays;
 	reverb_stats_usec = p_usec;
@@ -1544,23 +1571,29 @@ Dictionary AudioServer::get_reverb_stats() const {
 	stats["usec"] = reverb_stats_usec;
 	stats["impulse_seconds"] = reverb_stats_length;
 	stats["impulses"] = reverb_stats_updates;
+	stats["zones"] = reverb_stats_zones;
+	stats["estimates"] = reverb_stats_estimates;
+	stats["assign_usec"] = reverb_stats_assign_usec;
+	stats["total_usec"] = reverb_stats_total_usec;
 	return stats;
 }
 
-Dictionary AudioServer::get_reverb_impulse() const {
+Dictionary AudioServer::get_reverb_impulse(int p_zone) const {
 	Dictionary result;
-	if (reverb_impulse.is_null()) {
+	ERR_FAIL_INDEX_V(p_zone, AudioReverb::MAX_ZONES, result);
+	const Ref<AudioReverbImpulse> &impulse = reverb_impulse[p_zone];
+	if (impulse.is_null()) {
 		return result;
 	}
 	PackedFloat32Array left;
 	PackedFloat32Array right;
-	left.resize(reverb_impulse->get_frames());
-	right.resize(reverb_impulse->get_frames());
-	for (int i = 0; i < reverb_impulse->get_frames(); i++) {
-		left.write[i] = reverb_impulse->get_channel(0)[i];
-		right.write[i] = reverb_impulse->get_channel(1)[i];
+	left.resize(impulse->get_frames());
+	right.resize(impulse->get_frames());
+	for (int i = 0; i < impulse->get_frames(); i++) {
+		left.write[i] = impulse->get_channel(0)[i];
+		right.write[i] = impulse->get_channel(1)[i];
 	}
-	result["rate"] = reverb_impulse->get_rate();
+	result["rate"] = impulse->get_rate();
 	result["left"] = left;
 	result["right"] = right;
 	return result;
@@ -1726,7 +1759,9 @@ void AudioServer::init_channels_and_buffers() {
 	channel_count = get_channel_count();
 	temp_buffer.resize(channel_count);
 	mix_buffer.resize(buffer_size + AuSC::LOOKAHEAD_BUFFER_SIZE);
-	reverb_mix.resize(buffer_size);
+	for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+		reverb_mix[z].resize(buffer_size);
+	}
 
 	for (int i = 0; i < temp_buffer.size(); i++) {
 		temp_buffer.write[i].resize(buffer_size);
@@ -1775,6 +1810,7 @@ void AudioServer::init() {
 	reverb_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_reverb_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::REVERB_QUALITY_MEDIUM));
 	set_reverb_bus(GLOBAL_DEF(PropertyInfo(Variant::STRING_NAME, "audio/general/3d_reverb_bus"), "Master"));
 	set_reverb_level_db(GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "audio/general/3d_reverb_level_db", PROPERTY_HINT_RANGE, "-60,12,0.1,suffix:dB"), 0.0f));
+	set_reverb_per_room(GLOBAL_DEF("audio/general/3d_reverb_per_room", true));
 	set_reverb_enabled(GLOBAL_DEF("audio/general/3d_reverb", false));
 	{
 		// The acoustic material of each physics layer: a resource path, or none for the default material.
@@ -2458,6 +2494,8 @@ void AudioServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_reverb_enabled", "enabled"), &AudioServer::set_reverb_enabled);
 	ClassDB::bind_method(D_METHOD("is_reverb_enabled"), &AudioServer::is_reverb_enabled);
+	ClassDB::bind_method(D_METHOD("set_reverb_per_room", "enabled"), &AudioServer::set_reverb_per_room);
+	ClassDB::bind_method(D_METHOD("is_reverb_per_room"), &AudioServer::is_reverb_per_room);
 	ClassDB::bind_method(D_METHOD("set_reverb_quality", "quality"), &AudioServer::set_reverb_quality);
 	ClassDB::bind_method(D_METHOD("get_reverb_quality"), &AudioServer::get_reverb_quality);
 	ClassDB::bind_method(D_METHOD("set_reverb_bus", "bus"), &AudioServer::set_reverb_bus);
@@ -2467,7 +2505,7 @@ void AudioServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_reverb_supported"), &AudioServer::is_reverb_supported);
 	ClassDB::bind_method(D_METHOD("is_reverb_active"), &AudioServer::is_reverb_active);
 	ClassDB::bind_method(D_METHOD("get_reverb_stats"), &AudioServer::get_reverb_stats);
-	ClassDB::bind_method(D_METHOD("get_reverb_impulse"), &AudioServer::get_reverb_impulse);
+	ClassDB::bind_method(D_METHOD("get_reverb_impulse", "zone"), &AudioServer::get_reverb_impulse, DEFVAL(0));
 
 	ClassDB::bind_method(D_METHOD("is_stream_registered_as_sample", "stream"), &AudioServer::is_stream_registered_as_sample);
 	ClassDB::bind_method(D_METHOD("register_stream_as_sample", "stream"), &AudioServer::register_stream_as_sample);
@@ -2485,6 +2523,7 @@ void AudioServer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_occlusion_quality", "get_occlusion_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "occlusion_default_material", PROPERTY_HINT_RESOURCE_TYPE, "AcousticMaterial"), "set_occlusion_default_material", "get_occlusion_default_material");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "reverb_enabled"), "set_reverb_enabled", "is_reverb_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "reverb_per_room"), "set_reverb_per_room", "is_reverb_per_room");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "reverb_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_reverb_quality", "get_reverb_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "reverb_bus", PROPERTY_HINT_ENUM_SUGGESTION, "Master"), "set_reverb_bus", "get_reverb_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "reverb_level_db", PROPERTY_HINT_RANGE, "-60,12,0.1,suffix:dB"), "set_reverb_level_db", "get_reverb_level_db");
