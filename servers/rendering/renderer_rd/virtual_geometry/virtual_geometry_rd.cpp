@@ -1630,12 +1630,13 @@ RID VirtualGeometryRD::build_current_depth_pyramid(const Ref<RenderSceneBuffersR
 uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, float p_margin) const {
 	// The room before the GPU has said what the region needs (see RegionNeed). The most clusters a cut can hold is the number
 	// at the finest level.
-	uint32_t capacity = MIN(p_surface->leaf_cluster_count, MIN(_region_ceiling(p_context), p_context == CONTEXT_SHADOW ? INITIAL_CLUSTERS_PER_SHADOW_VIEW : INITIAL_CLUSTERS_PER_INSTANCE));
-	if (p_context == CONTEXT_SHADOW) {
-		// A shadow map sees an instance at the size it has there: clusters about a few texels across, so the cut holds
-		// about the instance's area in texels over a constant. Most instances are small in most views, and a region
-		// each at the full size would cost memory a frame's worth of shadow views cannot spare. Generous on purpose: a
-		// cut that outgrows its region loses clusters until the GPU's count comes back and the region grows.
+	uint32_t capacity = MIN(p_surface->leaf_cluster_count, MIN(_region_ceiling(p_context), INITIAL_CLUSTERS));
+	{
+		// A view sees an instance at the size it has there (pixels, or a shadow map's texels): clusters about a few
+		// across, so the cut holds about the instance's area over a constant. Most instances are small in most views, and
+		// a region each at the full size would cost memory for nothing (576 rocks at 4096 clusters each made the camera's
+		// buffer 39 MB). Generous on purpose: a cut that outgrows its region loses clusters until the GPU's count comes
+		// back and the region grows.
 		const float radius = p_surface->radius * p_max_scale;
 		const float distance = p_view.orthogonal ? 1.0f : MAX((p_instance.transform.origin - p_view.camera_position).length() - radius - p_margin, p_view.z_near);
 		const float diameter = 2.0f * radius * p_view.pixel_scale / distance / MAX(p_view.error_threshold, 0.1f);
@@ -1786,7 +1787,7 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 				coarser += kv.value.error_scale > 1.0f ? 1 : 0;
 			}
 			const Buffers &rb = singleton->buffers[p_context];
-			print_line(vformat("VG %sregions: room for %d clusters (%d KB), %d regions known, %d drawn coarser to fit the ceiling", names[p_context], (int)rb.command_buffer_capacity, (int)((uint64_t)rb.command_buffer_capacity * COMMAND_STRIDE / 1024), (int)singleton->region_needs[p_context].size(), (int)coarser));
+			print_line(vformat("VG %sregions: room for %d clusters (%d KB), %d in the latest cull, %d regions known, %d drawn coarser to fit the ceiling", names[p_context], (int)rb.command_buffer_capacity, (int)((uint64_t)rb.command_buffer_capacity * COMMAND_STRIDE / 1024), (int)rb.command_used, (int)singleton->region_needs[p_context].size(), (int)coarser));
 			print_line(vformat("VG %scull work: %d tasks and clusters tested", names[p_context], (int)st[0]));
 			print_line(vformat("VG %striangles by estimated area (px2) <0.25 %d, <0.5 %d, <1 %d, <2 %d, <4 %d, <8 %d, <16 %d, <32 %d, more %d", names[p_context], (int)st[8], (int)st[9], (int)st[10], (int)st[11], (int)st[12], (int)st[13], (int)st[14], (int)st[15], (int)st[16]));
 		}
@@ -1957,7 +1958,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		// levels it can come from hold.
 		uint32_t capacity = _region_capacity(p_context, s, ci, g.max_scale, view, margin);
 		if (need->need > 0) {
-			capacity = MAX(capacity, (uint32_t)MIN((uint64_t)need->need + need->need / 4 + 64, (uint64_t)s->leaf_cluster_count));
+			capacity = MAX(capacity / 4, (uint32_t)MIN((uint64_t)need->need + need->need / 2 + 64, (uint64_t)s->leaf_cluster_count));
 		}
 		g.region_capacity = MAX(1u, MIN(MIN(capacity, ceiling), g.cluster_count));
 		g.count_slot = k;
@@ -2034,6 +2035,20 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	RD *rd = RD::get_singleton();
 	_grow(buffer.instance_buffer, buffer.instance_buffer_capacity, items.size(), sizeof(InstanceGPU), false);
 	_grow(buffer.command_buffer, buffer.command_buffer_capacity, total_commands, COMMAND_STRIDE, true);
+	// The command buffer is the big one, and a scene's first frames (every region at its starting room) or a crowd that
+	// has gone can leave it far too big: after a few seconds at under a third, it is made again at half as much again as is
+	// used (so it does not grow straight back).
+	buffer.command_used = total_commands;
+	if (total_commands < buffer.command_buffer_capacity / 3 && buffer.command_buffer_capacity > 65536) {
+		if (++buffer.command_low_culls >= COMMAND_SHRINK_CULLS) {
+			RD::get_singleton()->free_rid(buffer.command_buffer);
+			buffer.command_buffer_capacity = MAX(total_commands + total_commands / 2, 65536u);
+			buffer.command_buffer = RD::get_singleton()->storage_buffer_create(buffer.command_buffer_capacity * COMMAND_STRIDE, Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+			buffer.command_low_culls = 0;
+		}
+	} else {
+		buffer.command_low_culls = 0;
+	}
 	_grow(buffer.count_buffer, buffer.count_buffer_capacity, items.size(), sizeof(uint32_t), true);
 	_grow(buffer.view_buffer, buffer.view_buffer_capacity, p_views.size(), sizeof(ViewGPU), false);
 	_grow(buffer.work_buffer, buffer.work_buffer_capacity, MAX(work_total, 1u), 2 * sizeof(uint32_t), false);

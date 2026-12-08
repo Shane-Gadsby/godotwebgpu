@@ -4977,10 +4977,25 @@ Results, 1 px and 1 texel at the engine's default caps (`threshold_sweep.sh` wit
   per 120 culls); after, only the very first culls do (the first 120: one cull, the start), then none.
 - Memory (the flight, "VG regions" lines): the shadow command buffer has room for 1.06 M clusters (20.8 MB; 16.0 MB with
   the 2048 start); the camera's has 2.0 M (39.2 MB), all of it from the first frames, when 576 rocks each got the 4096
-  starting room; the buffers never shrink. A region at the ceiling is 1.25 MB. Shrinking the camera's starting room to the
-  learnt counts would save most of the 39 MB: not done here.
+  starting room; the buffers never shrank. A region at the ceiling is 1.25 MB. Board task 148 cut these, below.
 - `run.sh`: 115 PASS, 0 FAIL; the VG doctests 16 of 16. Web: virtual geometry never runs on WebGPU, so the web check is
   only that the nothreads template builds with the change, which it does.
+
+*Smaller command buffers (board task 148).* Every region, the camera's too, now starts at the estimate from the
+instance's size in the view (up to 8192 clusters), not at a flat 4096; once its count is known the region is the most it
+wanted lately and half as much again, or a quarter of the estimate if that is more. And a command buffer that a whole
+240 culls in a row use under a third of is made again at half as much again as the latest cull used (at least 65,536
+clusters), so it neither stays at its first frames' size nor shrinks and grows from frame to frame. With the region's
+count alone, and a quarter of room, the camera overflowed in up to 8 of 120 culls on the flight; the half and the
+quarter-estimate floor keep it to the first cull, as before. The command buffers at the end of each run (`GODOT_VG_STATS=1`,
+"VG regions"):
+
+| run | camera before | camera after | shadows before | shadows after |
+|---|---|---|---|---|
+| rock flight, 3000 frames | 39.2 MB | 1.5 MB | 20.8 MB | 4.0 MB (10.4 for most of the flight) |
+| skinned crowd, 1500 frames | 8.0 MB | 3.7 MB | 13.2 MB | 5.1 MB |
+
+`threshold_sweep.sh` with `CAP=` still gives the same pictures twice at 1 px, and `run.sh` and the doctests pass.
 
 *Tests.* `threshold_sweep.sh` (under `xvfb-run`, holding the GPU lock; about 70 minutes with four rounds) runs every arm with
 both caps at 65536 through a copy of the project with an `override.cfg`, plus `d1`, 1 px at the engine's default caps. Its

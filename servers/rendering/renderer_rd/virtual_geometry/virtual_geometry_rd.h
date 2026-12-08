@@ -265,6 +265,8 @@ private:
 		uint32_t instance_buffer_capacity = 0; // In instances.
 		RID command_buffer;
 		uint32_t command_buffer_capacity = 0; // In commands.
+		uint32_t command_low_culls = 0; // Culls in a row that used under a third of it.
+		uint32_t command_used = 0; // What the latest cull used of it.
 		RID count_buffer;
 		uint32_t count_buffer_capacity = 0; // In counts.
 		RID view_buffer;
@@ -285,12 +287,12 @@ private:
 	// The ceilings of a region (the project settings): a region grows to what the GPU counted, up to these.
 	uint32_t max_clusters_per_instance = 65536;
 	uint32_t max_clusters_per_shadow_view = 65536;
-	// The room a region starts with, before the GPU has said what it needs. A shadow view's is the estimate from the
-	// instance's size on the map, up to this: rocks that came into a cascade overflowed every few frames at 2048.
-	static constexpr uint32_t INITIAL_CLUSTERS_PER_INSTANCE = 4096;
-	static constexpr uint32_t INITIAL_CLUSTERS_PER_SHADOW_VIEW = 8192;
+	// The room a region starts with, before the GPU has said what it needs: the estimate from the instance's size in the
+	// view, up to this. Rocks that came into a shadow cascade overflowed every few frames at 2048.
+	static constexpr uint32_t INITIAL_CLUSTERS = 8192;
 	// How long a region keeps the most it needed before it may shrink to what it needs now, in frames.
 	static constexpr uint64_t REGION_NEED_HOLD_FRAMES = 120;
+	static constexpr uint32_t COMMAND_SHRINK_CULLS = 240; // Culls in a row under a third of the command buffer before it shrinks.
 
 	// What one instance's region in one view needed, from the GPU's own count (the count buffer, read back a few frames
 	// later). Which clusters a full region leaves out depends on the order of the GPU's atomics, so they flicker: the region
