@@ -121,6 +121,117 @@ struct Hit {
 	float absorption[BANDS] = { 0.2f, 0.3f };
 };
 
+// The room probe (design 3.9, "doorways" and "sharing"): a few rays from a point, cheap next to a trace.
+//   - From the listener (LISTENER_PROBE_DIRECTIONS rays, kept while the listener stands still), its hits are the listener's
+//     room. A sound the listener can see but that can itself see less than ZONE_DOORWAY_VISIBLE of those hits is in another
+//     room, seen through a door. The share it does see is about the opening's share of the listener's view (its solid angle
+//     over 4 pi), which is the share of the other room's reverberant field that reaches the listener through it.
+//   - From a room's first sound (PROBE_DIRECTIONS rays), its mean distance to the walls and their absorption say how long and
+//     how bright the room's tail is (Eyring), to choose which zone a room shares when there are more rooms than zones.
+constexpr int PROBE_DIRECTIONS = 12;
+constexpr int LISTENER_PROBE_DIRECTIONS = 32;
+constexpr float PROBE_DISTANCE = 60.0f;
+constexpr float ZONE_DOORWAY_VISIBLE = 0.5f;
+// The least share (energy) of a room's tail that reaches the listener through a door: the listener probe's resolution.
+constexpr float ZONE_APERTURE_FLOOR = 1.0f / LISTENER_PROBE_DIRECTIONS;
+// A probe is kept while neither the sound nor the listener has moved further than this, and an update may cast this many
+// probe rays (the sounds past them keep the verdict they had, or are in the listener's room until the next update).
+constexpr float PROBE_MOVE_DISTANCE = 0.5f;
+constexpr int PROBE_RAYS_PER_UPDATE = 256;
+// More rooms than zones: the loudest get zones (a room that holds a zone keeps it until another is this much louder in
+// energy, so zones do not change hands on every note), and each of the others shares the zone, or the listener's room,
+// whose probe sounds most like its own.
+constexpr float ZONE_KEEP_BIAS = 2.0f;
+// Groups beyond this many join the nearest, without a probe (a bound on the rays an update spends finding rooms).
+constexpr int MAX_ZONE_GROUPS = 12;
+
+Vector3 get_path_direction(int p_index, int p_count);
+
+// What a probe found.
+struct RoomProbe {
+	bool valid = false;
+	// The mean distance to the walls over the probe's directions (a miss counts PROBE_DISTANCE): about the mean free path.
+	float mean_distance = 0.0f;
+	// The mean absorption of what the probe hit, a miss counting as an opening that absorbs almost everything.
+	float absorption[BANDS] = {};
+	// Where the hits were, a little back from the surfaces towards the point.
+	LocalVector<Vector3> points;
+
+	// Eyring's energy decay rate (1/s) for a room with this mean free path and absorption.
+	float decay_rate(int p_band) const;
+	// How unlike two rooms sound: the decay rates' log ratios, and half the size's, added up. 0 is alike.
+	float difference(const RoomProbe &p_other) const;
+};
+
+// Casts a probe of p_count directions (an even spread, the same every time) from p_point. The scene is trace_path()'s.
+template <class Scene>
+RoomProbe probe_room(Scene &p_scene, const Vector3 &p_point, int p_count) {
+	RoomProbe probe;
+	probe.valid = true;
+	float distance = 0.0f;
+	float absorption[BANDS] = {};
+	for (int i = 0; i < p_count; i++) {
+		const Vector3 direction = get_path_direction(i, p_count);
+		Hit hit;
+		if (!p_scene.cast(p_point, direction, PROBE_DISTANCE, hit)) {
+			distance += PROBE_DISTANCE;
+			for (int b = 0; b < BANDS; b++) {
+				absorption[b] += 0.95f;
+			}
+			continue;
+		}
+		const float to_hit = p_point.distance_to(hit.position);
+		distance += to_hit;
+		for (int b = 0; b < BANDS; b++) {
+			absorption[b] += CLAMP(hit.absorption[b], 0.0f, 0.95f);
+		}
+		// Off the surface, back towards the point, so a ray to it does not end inside what was hit.
+		probe.points.push_back(hit.position - direction * MIN(0.1f, 0.5f * to_hit));
+	}
+	probe.mean_distance = MAX(0.05f, distance / MAX(1, p_count));
+	for (int b = 0; b < BANDS; b++) {
+		probe.absorption[b] = absorption[b] / MAX(1, p_count);
+	}
+	return probe;
+}
+
+// The share of the listener probe's hits a sound at p_point can see: near 1 in the listener's room, small in a room seen
+// through a door. 1 when the probe hit nothing (open ground is one room).
+template <class Scene>
+float get_shared_view(Scene &p_scene, const RoomProbe &p_listener_probe, const Vector3 &p_point) {
+	if (p_listener_probe.points.is_empty()) {
+		return 1.0f;
+	}
+	int seen = 0;
+	for (const Vector3 &point : p_listener_probe.points) {
+		if (p_scene.visible(p_point, point)) {
+			seen++;
+		}
+	}
+	return (float)seen / (float)p_listener_probe.points.size();
+}
+
+_FORCE_INLINE_ bool is_other_room(float p_shared_view) {
+	return p_shared_view < ZONE_DOORWAY_VISIBLE;
+}
+// The share (amplitude) of its own room's tail that reaches the listener through the door.
+_FORCE_INLINE_ float get_aperture_gain(float p_shared_view) {
+	return Math::sqrt(MAX(p_shared_view, ZONE_APERTURE_FLOOR));
+}
+
+// A group of sounds the tracer found in a room that is not the listener's, as share_zones() weighs it.
+struct ZoneGroup {
+	// The sum of its playing sounds' sends, squared (energy).
+	float loudness = 0.0f;
+	// It had a zone in the last update.
+	bool held = false;
+	RoomProbe probe;
+};
+// Gives p_zones of the groups a zone of their own (the loudest, a held one counted ZONE_KEEP_BIAS times louder; the first
+// of equals) and says which zone each of the others shares: r_share[g] is g for a group with a zone of its own, the index
+// of the group whose zone it shares, or -1 for the listener's room.
+void share_zones(const ZoneGroup *p_groups, int p_count, int p_zones, const RoomProbe &p_listener, int *r_share);
+
 // A summary of an estimate, to tell whether a new one differs enough from the one in use to be worth a new impulse
 // response (and a new convolver in the browser).
 struct Summary {
@@ -429,16 +540,24 @@ public:
 };
 
 // One 3D sound's sends to every zone: its gain target is the send in the zone it is in and 0 in the others, so a sound
-// that moves to another zone fades out of the old one's mix as it fades into the new one's (each over a block).
+// that moves to another zone fades out of the old one's mix as it fades into the new one's (each over a block). A sound in
+// a zone of its own also sends p_listener_send to zone 0: what came through the wall or the door into the listener's room
+// rings there too (design 3.9).
 class AudioReverbZoneSend {
 	AudioReverbSend states[AudioReverb::MAX_ZONES];
 
 public:
+	static float get_target(int p_target_zone, float p_send, int p_zone, float p_listener_send) {
+		if (p_target_zone == p_zone) {
+			return p_send;
+		}
+		return (p_target_zone == 0 && p_zone != 0) ? p_listener_send : 0.0f;
+	}
 	// p_get_mix(zone) returns the zone's mono mix (made ready to add to); it is only asked for zones this sound sends to.
 	template <class GetMix>
-	void process(const AudioFrame *p_buffer, int p_frames, float p_send, int p_zone, GetMix p_get_mix) {
+	void process(const AudioFrame *p_buffer, int p_frames, float p_send, int p_zone, float p_listener_send, GetMix p_get_mix) {
 		for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
-			const float target = z == p_zone ? p_send : 0.0f;
+			const float target = get_target(z, p_send, p_zone, p_listener_send);
 			if (target > 0.0f || states[z].is_active()) {
 				states[z].process(p_buffer, p_frames, target, p_get_mix(z));
 			}

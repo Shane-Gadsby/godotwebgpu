@@ -306,9 +306,9 @@ sound was put.
   convolution natively and one more `ConvolverNode` in the browser.
 - **Which room a sound is in.** Once per estimate (every `1 / update_hz` seconds) the tracer asks, for every 3D sound that
   can send (playing or not, so that its room is known before it starts), one ray: can it see the listener? A sound nearer than
-  1.5 m, or one that can, is in zone 0. The ones that cannot are grouped: a sound joins the first group whose anchor (the
-  first sound of the group) is within 6 m and has a clear ray to it, or starts a new group, and past the quality's number of
-  groups it joins the nearest. The colliders a sound or the listener is part of (a character's capsule) do not count as
+  1.5 m, or one that can (unless it sees it through a door, below), is in zone 0. The ones that cannot are grouped: a sound joins the first group whose anchor (the
+  first sound of the group) is within 6 m and has a clear ray to it, or starts a new group, and past 12 groups it joins
+  the nearest; which groups get the zones is below ("More rooms than zones"). The colliders a sound or the listener is part of (a character's capsule) do not count as
   walls. A group keeps its zone from one estimate to the next (the zone whose anchor is nearest to it within 6 m), so its impulse
   response is not thrown away and the sounds in it do not move.
 - **The estimate is traced from the sound.** A zone's impulse response is the same estimator as the listener's, with the
@@ -323,8 +323,37 @@ sound was put.
 - **How it reaches the listener.** The send is the sound after its occlusion gain and low-pass, so the hall's tail arrives
   as quiet and as dull as the wall makes the sound itself: the coupling between the two rooms is the occlusion path
   that §3.7 already measures. There is no separate transmission model for the reverberant field, and none is needed to get the
-  main effect (a long hall tail, muffled and low, from behind a wall). A sound that can see the listener through a door is
-  in the listener's room by this rule, which is what it was before.
+  main effect (a long hall tail, muffled and low, from behind a wall).
+- **Doorways.** A sound the listener can see may still be in another room, seen through a door. The listener probe tells:
+  32 rays from the listener, kept while the listener stands still, whose hits (10 cm off the walls) are the listener's room. A
+  sound further than 1.5 m that can see under half of those points is in another room and joins a zone as a blocked sound
+  does. The share it sees is about the door's share of the listener's view, which is the share of the other room's diffuse
+  field that reaches the listener through it, so its send to that zone is scaled by its square root (at least `sqrt(1/32)`, the
+  probe's resolution). A false call costs a trace, and the fold test puts it back in zone 0. A sound across the listener's own
+  room sees 0.94 of it; the hall through a 1.2 m door, from 2 m back in a 4 m room, 0.22.
+- **The listener's room rings too.** What reaches the listener from a sound in another room (through the wall, or through the
+  door) excites the listener's room, so a sound in zone k also sends to zone 0: its send times its distance attenuation (as the
+  panner computes it, at most 1) times its aperture. That is an equivalent source giving the same direct level at the listener;
+  the occlusion is already in the signal, since the send is tapped after it. In the next-room clip this makes the whole clip
+  3.6 dB louder, the closet's short ring under the hall's long one. `AudioReverbZoneSend` and the web driver's
+  `setReverbSend(send, when, zone, listenerSend)` share one rule (`get_target()`): the zone gets the send, zone 0 the listener
+  send while the zone is not 0, every other zone 0.
+- **A room that holds no sound** gets no zone, on purpose. The listener's own estimate already sends its paths through an open
+  door into an empty hall and counts what returns, so the hall's tail is in zone 0's impulse response, weighted by how much of
+  it comes back through the door (the unit test: a small room with the door open decays slower and its last window is louder
+  than with it shut). Through a wall, an empty room's field is two transmissions down, below hearing. A zone would cost a trace
+  and a convolver and change nothing anyone could hear.
+- **More rooms than zones.** Groups are capped at 12 a update. With more groups than `extra_zones`, the loudest get zones: the
+  sum of their playing sounds' sends squared, a group that held a zone last time counted double so zones do not change hands on
+  every note. Each of the others shares the zone, or the listener's room, that sounds most like its own: a 12-ray probe from the
+  group's first sound gives the mean distance to the walls (about the mean free path) and their mean absorption, a miss counting
+  as an opening (0.95), and Eyring's decay rate per band follows. The difference is the sum of the bands' |ln| rate ratios plus
+  half the size's. A group sharing the listener's room goes there whole. Before, a group past the cap took the nearest zone,
+  and the first groups registered took the zones whatever they held: a quiet closet could keep the hall's sound out.
+- **Probe budget.** At most 256 probe rays an update (32 for the listener probe, 32 for each visible sound's view, 12 for each
+  group's signature when there are more groups than zones); a sound past them keeps its last verdict or stays in the listener's
+  room until the next update. A probe is kept until its sound or the listener moves 0.5 m, so a still scene casts none. The
+  update that probed starts its trace on the next frame, so probes and trace never share one.
 - **A sound that moves to another zone.** Its send in the old zone settles to 0 over a block as its send in the new one
   settles to its value (`AudioReverbZoneSend`): the old room's tail rings out of its convolver, nothing new goes in. The web
   does the same with one `GainNode` per zone a playback has ever sent to, all but the current one aimed at 0.
@@ -343,13 +372,14 @@ sound was put.
   (0.09 to 0.28 ms a block, §3.8) and one more `ConvolverNode` in the browser. Finding each sound's room is 10 to 40 µs natively for 24 sounds (one
   ray each, and a ray between sounds that cannot see the listener), under the web's 100 µs clock there. At Medium, the design's
   half millisecond a frame (§3.5) takes the reverb's 0.31 ms and gives the zones' average of about 0.03 ms.
-- **Not covered.** A sound that can see the listener through a doorway uses the listener's room, not its own (the tail
-  of the room it is in does reach the listener through the door, which the single reverb approximates by the listener's);
-  the listener's room does not ring from the sound that came through the wall (a diffuse field excited on the far side of a
-  wall has not got there at the level the direct path gives it); no zone for a room that holds no sound; at most three
-  rooms besides the listener's, the rest of them share the nearest; no crossfade of a sound's send between the two rooms' tails
-  as it walks through the door (a block of fade, then the new room's tail swells in over the impulse response's own
-  fade of half a second).
+- **Follow-up cost.** The probes are 44 to 97 µs natively on the frame that casts them (256 rays at most) and nothing while
+  the scene stands still; what the doorways add is the zones the doorway sounds now get. With 24 sounds behind a door and the
+  listener moving every second (optimised editor, a loaded machine): one room against per-room, Low 0.029 and 0.044 ms a frame,
+  Medium 0.064 and 0.110, High 0.298 and 0.622 (four zones). At Medium the half millisecond holds; High in a scene like this
+  does not.
+- **Not covered.** No crossfade of a sound's send between the two rooms' tails as it walks through the door (a block of fade,
+  then the new room's tail swells in over the impulse response's own fade of half a second); a room seen through two doors
+  gets the share of the view it has, not each door's; at most three rooms besides the listener's.
 
 ## 4. The two halves of each feature
 

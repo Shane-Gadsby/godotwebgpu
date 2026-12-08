@@ -25,10 +25,22 @@
 				Returns the gain, from [code]0.0[/code] to [code]1.0[/code], that dynamic occlusion last measured for this sound ([code]1.0[/code] when nothing blocks it, or when occlusion is not active for it). See [member AudioServer.occlusion_enabled].
 			</description>
 		</method>
+		<method name="get_reverb_listener_send" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much of this node's sound also goes to the reverb of the listener's room (zone [code]0[/code]) while it is in a zone of its own (see [method get_reverb_zone]): the sound as it arrives at the listener, so its distance attenuation, through a wall as quiet and dull as the occlusion makes it, and through a door only the share of it the door lets in. [code]0.0[/code] while the sound is in the listener's room, where all of it goes there anyway.
+			</description>
+		</method>
+		<method name="get_reverb_zone_send" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much of this node's sound goes to the reverb of its zone (see [method get_reverb_zone]): the sound at its own [member volume_db] times [member reverb_send], and for a sound in another room seen through a door, times the share of that room the listener can see (about [code]0.35[/code] to [code]0.7[/code]). [code]0.0[/code] while the sound does not send.
+			</description>
+		</method>
 		<method name="get_reverb_zone" qualifiers="const">
 			<return type="int" />
 			<description>
-				Returns the reverb zone this node sends to. [code]0[/code] is the room the listener is in, which is where a sound that can see the listener goes. A sound that is playing out of the listener's sight, with a room of its own, is given a zone from [code]1[/code] to [code]3[/code] by the reverb tracer, and rings with the tail of that room instead (heard through the walls, so as quiet as the occlusion makes it). See [member AudioServer.reverb_enabled].
+				Returns the reverb zone this node sends to. [code]0[/code] is the room the listener is in. A sound in another room, out of the listener's sight or seen through a door, is given a zone from [code]1[/code] to [code]3[/code] by the reverb tracer, and rings with the tail of that room (heard through the wall, so as quiet as the occlusion makes it, or through the door, as much of it as the listener can see); what reaches the listener's room rings there too (see [method get_reverb_listener_send]). When there are more rooms than zones, the loudest rooms get zones and the others share the zone, or the listener's room, that sounds most like their own. See [member AudioServer.reverb_enabled].
 			</description>
 		</method>
 		<method name="get_playback_position">

@@ -3254,11 +3254,73 @@ through the wall.
   how it was) and the hall's own (`--per_room=1`); `reverb_clips.mjs` renders the same three through the web driver from the
   impulse responses (native and web RMS agree to four places: 0.0035, 0.0094 and 0.0047); `make_video.py` takes two captions
   now and normalises the pair to -16 LUFS together, so the difference in level stays.
-- **Not done.** A sound that sees the listener through a doorway uses the listener's room, not its own; the listener's room
-  does not ring from the sound that came through the wall; no zone for a room that holds no sound; past three other rooms the
-  nearest zone is shared; no early reflections that depend on the source's position; the clips judged by the user's ear only.
+- **Not done.** (The doorway, the listener's room ringing from the next room, the empty room and the sharing rule were taken
+  up the same day, step 5c below.) No early reflections that depend on the source's position; the clips judged by the user's
+  ear only.
 
-**Per-room traps (2.69-r to 2.69-u; the coordinator renumbers):**
+**Step 5c, per-room follow-ups, done 2026-12-08** (board task 98; look `reverb-rooms-followups-look-1` waits for the
+user's ears). Design `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.9, "Doorways", "The listener's room rings too", "A room that
+holds no sound" and "More rooms than zones".
+
+- **(a) A sound seen through a door is in its own room.** The listener probe: 32 rays from the listener
+  (`AudioReverb::LISTENER_PROBE_DIRECTIONS`), whose hits, pulled 10 cm off the walls, are the listener's room. A sound the
+  listener can see, further than 1.5 m, asks how many of those points it can see (`get_shared_view()`). Under half
+  (`ZONE_DOORWAY_VISIBLE`) and it is in another room: it joins a zone like a blocked sound, and its send to that zone is scaled by
+  `sqrt(share)` (floor `1/32`), the door's share of the listener's view, which is the share of that room's diffuse field that
+  reaches the listener. Unit test (`TwoRoomScene`): the hall seen through the door shares 0.22 of the small room, a sound across
+  the small room 0.94, a sound across the hall from a listener in the hall 1.0, the small room seen from the hall 0.28. The fold
+  test stays the safety net for a false call. `AudioStreamPlayer3D.get_reverb_zone_send()` says what a sound sends to its zone.
+- **(b) The listener's room rings from what reaches it.** A sound in a zone of its own also sends to zone 0 at its send times
+  its distance attenuation (`_get_attenuation_db()`, at most 1) times its aperture: the sound as it arrives at the listener,
+  the occlusion already in the signal because the send is tapped after it. `AudioReverbZoneSend::process()` and the web
+  driver's `setReverbSend(send, when, zone, listenerSend)` take the second send; `get_target()` is the rule both follow;
+  `AudioServer::set_playback_reverb_send()` and `AudioDriver::set_sample_playback_reverb_send()` gained the argument, and
+  `godot_audio_sample_set_reverb_send` changed signature (rebuild the templates with the editor).
+  `AudioStreamPlayer3D.get_reverb_listener_send()` reads it.
+- **(c) A zone for a room that holds no sound: not built.** The listener's own estimate already sends its paths through an
+  open door into the empty hall and counts what comes back, so the hall's tail is in zone 0's impulse response (unit test: the
+  open door's decay is slower and its last window louder than with the door shut). Through a wall the empty room is two
+  transmissions down, below hearing, and a zone for it would cost a trace and a convolver for nothing anyone could hear.
+- **(d) More rooms than zones.** Groups are capped at 12 (`MAX_ZONE_GROUPS`). When there are more than `extra_zones`, the
+  loudest (the sum of the playing sounds' sends squared; a group that held a zone counts double, `ZONE_KEEP_BIAS`, so zones do not
+  change hands on every note) get zones, and each of the others shares the zone, or the listener's room, whose probe sounds most
+  like its own: a 12-ray probe from the group's first sound gives the mean distance to the walls and their absorption, Eyring's
+  decay rate per band follows, and `RoomProbe::difference()` adds the bands' log ratios and half the size's. A group that
+  shares the listener's room goes there whole, as a sound in that room would. Unit test: a living room next door shares the
+  listener's (0.12 apart) rather than the hall's (4.4).
+- **Probe budget.** At most 256 probe rays an update (`PROBE_RAYS_PER_UPDATE`); a sound past them keeps the verdict it had,
+  or stays in the listener's room until the next update. Probes are kept per sound until it moves 0.5 m (the shared view also
+  until the listener probe is cast again, when the listener moves 0.5 m). An update that probed traces from the next frame.
+  `AudioServer.get_reverb_stats()["assign_rays"]` counts them.
+- **Tests.** Unit tests 18 of 18 in `[AudioReverb]` (4 new: the listener send, the doorway, the sharing rule, the empty room);
+  `reverb_zones_reference.bin` rewritten with a listener send in it. Web offline: `run_tests.mjs` 67 of 67 in Chrome (1 new: the
+  listener's room rings at the listener send and stops when the sound comes back; a new control, no listener send, differs by
+  0.99). Shown to fail: C++ mutants (no listener send, no doorway verdict, the old first-found sharing) fail 3 unit tests, 9
+  checks, and 3 fixture checks; a web driver that ignores `listenerSend` fails 2 web tests. The fixture's `_reverb_rooms()` adds
+  the hall sound's listener send (a third: 30 m, unit size 10), none in the listener's room, the loud hall taking Low's one zone
+  from a quiet closet registered first, a doorway scene (zone of its own, listener send in range) and a sound across the closet in
+  zone 0. Natively the whole fixture passes (`[AUDIO-CHECK] PASS`, optimised editor); the web exports: see the next commit.
+- **Cost.** Main thread time in the tracer a frame, averaged over 6 s, one room for every sound against a zone for each
+  room, on an optimised editor (load average near 30 from another worker's build, so all four columns run high against step
+  5b's; compare within a row). The step-5b scene (24 sounds in three rooms behind walls, no probes cast): native Low 0.002
+  against 0.005 ms, Medium 0.030 against 0.066, High 0.106 against 0.202, the same per-room to one-room ratio as step 5b (2.2
+  at Medium). The doorway scene (24 sounds, 8 in the closet and 16 in the hall, most seen through the door, the listener moving
+  every second so no probe is kept): Low 0.029 against 0.044, Medium 0.064 against 0.110, High 0.298 against 0.622 (four zones).
+  The probes themselves are 44 to 97 µs on the frame that casts them (at most 256 rays), about 0.003 ms a frame averaged at
+  Medium; the rest is the zones the doorway sounds now get. At Medium the design's half millisecond holds (the reverb's 0.31 ms
+  plus 0.11); High in this scene is over it on the tracer alone (0.62). Web numbers: see the next commit.
+- **Hand-off clips.** `make_native.sh` also records `--room=door` (the next room's two rooms with a door, the listener seeing the
+  sound through it: off, `per_room=0`, `per_room=1`); `clip.gd` writes `zone_send` and `listener_send` into the stats, and
+  `reverb_clips.mjs` renders the next room's before (`next_before`: the hall's zone only) and after (`next_per`: what the native
+  run sent) and the door's before (`door_one`) and after (`door_per`), fetching the clips one at a time (all of them in one
+  `page.evaluate()` answer crashed the page). By numbers: through the door the tail falls 20 dB in 1.04 s against 0.17 s before (the
+  hall's tail at 0.66, the share of the small room the sound sees being 0.44), the whole clip 0.7 dB quieter; through the wall
+  the clip is 3.6 dB louder with the small room ringing. Native and web RMS agree within 0.6 dB.
+- **Not done.** No crossfade of a sound's send as it walks through a door (a block of fade); a sound in a room seen through two
+  doors gets the aperture of the nearer view only; no early reflections that depend on the source's position; the clips judged
+  by the user's ear only.
+
+**Per-room traps (2.69-r to 2.69-w; the coordinator renumbers):**
 
 - **2.69-r. The first 20 ms of the estimate says where in a room, not which room.** Folding on all four windows at 3 dB
   never folded another place in the same room (7 dB apart in the first, 1.6 at most in the rest). Compare the windows after the first.
@@ -3270,6 +3332,10 @@ through the wall.
 - **2.69-u. A send scheduled ahead of time in a test must start at that time.** A zone's `GainNode` made at setup with
   `gain.value = send` hears the sound from time 0, so the web run started the moved sound's second zone 60 blocks early; the
   driver starts a send given a time at that time (a live send has none and jumps, as the native one does).
+- **2.69-v. A new impulse response fades in over half a second, so a test click in the first 0.5 s of a web render reads a
+  fraction of its level** (0.16 of 0.8 at 0.1 s, 0.56 at 0.35 s). Put the clicks a test measures after 0.5 s.
+- **2.69-w. The listener send goes through the sound's distance attenuation, which counts in `unit_size` (10 m by default).**
+  A sound 30 m away in the hall sends a third to the listener's room, not a thirtieth; anything within 10 m sends all of it.
 
 **Reverb traps (2.69-j to 2.69-q; the coordinator renumbers):**
 

@@ -751,6 +751,9 @@ func _reverb_rooms() -> void:
 		_log("reverb_rooms_hall_seconds", snappedf(hall_seconds, 0.01))
 		_check("reverb_rooms_the_hall_rings_longer_than_the_closet", hall_seconds > closet_seconds * 1.5)
 	_check("reverb_rooms_still_playing", player.playing)
+	# What came through the wall rings in the closet too, at what reaches it: 30 m away, a third (inverse distance, unit size 10 m).
+	_log("reverb_rooms_listener_send_from_the_hall", snappedf(player.get_reverb_listener_send(), 0.0001))
+	_check("reverb_rooms_the_closet_hears_the_hall_sound_at_its_distance", player.get_reverb_zone() >= 1 and player.get_reverb_listener_send() > 0.25 and player.get_reverb_listener_send() < 0.4)
 
 	# Off: every sound uses the listener's room, as before.
 	AudioServer.reverb_per_room = false
@@ -763,6 +766,7 @@ func _reverb_rooms() -> void:
 	player.position = Vector3(1.0, 1.4, 1.0)
 	await _physics_frames(300)
 	_check("reverb_rooms_a_sound_in_the_listeners_room_is_in_zone_0", player.get_reverb_zone() == 0)
+	_check("reverb_rooms_no_listener_send_in_the_listeners_room", player.get_reverb_listener_send() == 0.0)
 	player.position = Vector3(30, 1.4, 0)
 	await _physics_frames(420)
 	_check("reverb_rooms_and_back_out_again", player.get_reverb_zone() >= 1)
@@ -802,6 +806,121 @@ func _reverb_rooms() -> void:
 	for voice in crowd:
 		voice.queue_free()
 	AudioServer.reverb_per_room = true
+	await _physics_frames(10)
+
+	# More rooms than zones (Low has one besides the listener's): the loud hall gets it, though a quiet sound in a room like the
+	# listener's closet was found first, and the quiet one shares the closet's (the old rule: the first room found got the zone
+	# and the hall shared it). The hall's own sound leaves the tree so that the quiet one is the first registered.
+	AudioServer.reverb_quality = AudioServer.REVERB_QUALITY_LOW
+	remove_child(player)
+	build_room.call(-20.0, Vector3(4, 2.6, 4))
+	var quiet := AudioStreamPlayer3D.new()
+	quiet.stream = player.stream
+	quiet.max_distance = 0.0
+	quiet.volume_db = -30.0
+	add_child(quiet)
+	quiet.position = Vector3(-20, 1.4, 0)
+	quiet.play()
+	var loud := AudioStreamPlayer3D.new()
+	loud.stream = player.stream
+	loud.max_distance = 0.0
+	add_child(loud)
+	loud.position = Vector3(30, 1.4, 0)
+	loud.play()
+	await _physics_frames(420)
+	_log("reverb_rooms_shared_quiet_zone", quiet.get_reverb_zone())
+	_log("reverb_rooms_shared_loud_zone", loud.get_reverb_zone())
+	_check("reverb_rooms_more_rooms_than_zones_the_loud_hall_gets_the_zone", loud.get_reverb_zone() >= 1)
+	_check("reverb_rooms_more_rooms_than_zones_the_quiet_closet_shares_the_listeners", quiet.get_reverb_zone() == 0)
+	quiet.queue_free()
+	loud.queue_free()
+	add_child(player)
+	player.play()
+	AudioServer.reverb_quality = AudioServer.REVERB_QUALITY_HIGH
+
+	# A doorway: a closet whose +x wall has a door into a hall, the listener in the closet and a sound in the hall that it can
+	# see through the door. Before, a sound the listener could see was in the listener's room; now the probe finds the hall.
+	var slab_at := func(center: Vector3, size: Vector3) -> void:
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		shape.shape = BoxShape3D.new()
+		shape.shape.size = size
+		body.add_child(shape)
+		body.position = center
+		holder.add_child(body)
+	# The closet: inner x 148..152, z -2..2, 2.6 high, open to +x. The hall: inner x 152.5..168.5, z -8..8, 8 high, open to -x.
+	slab_at.call(Vector3(150, -0.25, 0), Vector3(5, 0.5, 5))
+	slab_at.call(Vector3(150, 2.85, 0), Vector3(5, 0.5, 5))
+	slab_at.call(Vector3(147.75, 1.3, 0), Vector3(0.5, 2.6, 5))
+	slab_at.call(Vector3(150, 1.3, -2.25), Vector3(4, 2.6, 0.5))
+	slab_at.call(Vector3(150, 1.3, 2.25), Vector3(4, 2.6, 0.5))
+	slab_at.call(Vector3(160.5, -0.25, 0), Vector3(17, 0.5, 17))
+	slab_at.call(Vector3(160.5, 8.25, 0), Vector3(17, 0.5, 17))
+	slab_at.call(Vector3(168.75, 4, 0), Vector3(0.5, 8, 17))
+	slab_at.call(Vector3(160.5, 4, -8.25), Vector3(16, 8, 0.5))
+	slab_at.call(Vector3(160.5, 4, 8.25), Vector3(16, 8, 0.5))
+	# The wall between, x 152..152.5, with a door |z| < 0.6, y < 2.1.
+	slab_at.call(Vector3(152.25, 4, -4.55), Vector3(0.5, 8, 7.9))
+	slab_at.call(Vector3(152.25, 4, 4.55), Vector3(0.5, 8, 7.9))
+	slab_at.call(Vector3(152.25, 5.05, 0), Vector3(0.5, 5.9, 1.2))
+	camera.position = Vector3(149, 1.6, 0)
+	player.position = Vector3(158, 1.5, 0)
+	await _physics_frames(600)
+	var doorway_stats := AudioServer.get_reverb_stats()
+	_log("reverb_rooms_doorway_zone", player.get_reverb_zone())
+	_log("reverb_rooms_doorway_listener_send", snappedf(player.get_reverb_listener_send(), 0.0001))
+	_log("reverb_rooms_doorway_assign_rays", doorway_stats["assign_rays"])
+	_check("reverb_rooms_a_sound_seen_through_a_door_rings_in_its_own_room", player.get_reverb_zone() >= 1)
+	_check("reverb_rooms_a_sound_seen_through_a_door_reaches_the_listeners_room", player.get_reverb_listener_send() >= 0.17 and player.get_reverb_listener_send() < 0.71)
+	var doorway_hall := AudioServer.get_reverb_impulse(player.get_reverb_zone())
+	var doorway_closet := AudioServer.get_reverb_impulse(0)
+	if not doorway_hall.is_empty() and not doorway_closet.is_empty():
+		_log("reverb_rooms_doorway_hall_seconds", snappedf((doorway_hall["left"] as PackedFloat32Array).size() / float(doorway_hall["rate"]), 0.01))
+		_log("reverb_rooms_doorway_closet_seconds", snappedf((doorway_closet["left"] as PackedFloat32Array).size() / float(doorway_closet["rate"]), 0.01))
+	# The same sound across the closet is in the closet.
+	player.position = Vector3(151.3, 1.4, 1.5)
+	await _physics_frames(420)
+	_check("reverb_rooms_a_sound_across_the_closet_is_in_the_closet", player.get_reverb_zone() == 0)
+
+	# What the probes cost: 24 sounds, 8 across the closet and 16 in the hall (most of them seen through the door), the
+	# listener walking up and down the closet so that no probe is kept, as the cost above.
+	var doorway_crowd: Array[AudioStreamPlayer3D] = []
+	for i in 24:
+		var voice := AudioStreamPlayer3D.new()
+		voice.stream = player.stream
+		voice.max_distance = 0.0
+		voice.volume_db = -12.0
+		add_child(voice)
+		if i < 8:
+			voice.position = Vector3(148.4 + 0.45 * i, 1.4, -1.6 if i % 2 == 0 else 1.6)
+		else:
+			voice.position = Vector3(155.0 + float(i % 4) * 3.0, 1.4, float(i % 5) * 2.0 - 4.0)
+		voice.play()
+		doorway_crowd.append(voice)
+	for quality in [AudioServer.REVERB_QUALITY_LOW, AudioServer.REVERB_QUALITY_MEDIUM, AudioServer.REVERB_QUALITY_HIGH]:
+		for per_room in [false, true]:
+			AudioServer.reverb_quality = quality
+			AudioServer.reverb_per_room = per_room
+			await _physics_frames(120)
+			var before := AudioServer.get_reverb_stats()
+			var most_rays := 0
+			for step in 6:
+				camera.position = Vector3(148.6 + 0.6 * float(step % 4), 1.6, 0.4 * float(step % 3) - 0.4)
+				await _physics_frames(60)
+				most_rays = maxi(most_rays, AudioServer.get_reverb_stats()["assign_rays"])
+			var after := AudioServer.get_reverb_stats()
+			var estimates: int = after["estimates"] - before["estimates"]
+			var usec: int = after["total_usec"] - before["total_usec"]
+			var label := "reverb_rooms_doorway_cost_q%d_%s" % [quality, "per_room" if per_room else "one_room"]
+			_log(label + "_ms_a_frame", snappedf(usec / 360.0 / 1000.0, 0.001))
+			_log(label + "_estimates_a_second", snappedf(estimates / 6.0, 0.1))
+			_log(label + "_zones", after["zones"])
+			_log(label + "_assign_usec", after["assign_usec"])
+			_log(label + "_most_assign_rays", most_rays)
+	for voice in doorway_crowd:
+		voice.queue_free()
+	AudioServer.reverb_per_room = true
+	camera.position = Vector3(0, 1.6, 0)
 
 	AudioServer.reverb_enabled = false
 	AudioServer.reverb_quality = AudioServer.REVERB_QUALITY_MEDIUM

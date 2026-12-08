@@ -166,6 +166,66 @@ Summary summarize(const Accumulator &p_acc) {
 	return summary;
 }
 
+// ---- The room probe and the sharing of zones ----
+
+float RoomProbe::decay_rate(int p_band) const {
+	// E(t) = exp(-c t (-ln(1 - a)) / mfp): Eyring's, with the mean free path 4V/S read off the probe.
+	const float a = CLAMP(absorption[p_band], 0.001f, 0.95f);
+	return SPEED_OF_SOUND * -Math::log(1.0f - a) / MAX(mean_distance, 0.05f);
+}
+
+float RoomProbe::difference(const RoomProbe &p_other) const {
+	float sum = 0.0f;
+	for (int b = 0; b < BANDS; b++) {
+		sum += Math::abs(Math::log(decay_rate(b) / p_other.decay_rate(b)));
+	}
+	return sum + 0.5f * Math::abs(Math::log(MAX(mean_distance, 0.05f) / MAX(p_other.mean_distance, 0.05f)));
+}
+
+void share_zones(const ZoneGroup *p_groups, int p_count, int p_zones, const RoomProbe &p_listener, int *r_share) {
+	// The order of the groups by weight, heaviest first, the first of equals first.
+	LocalVector<int> order;
+	order.resize(p_count);
+	for (int g = 0; g < p_count; g++) {
+		order[g] = g;
+	}
+	auto weight = [&](int p_group) {
+		return p_groups[p_group].loudness * (p_groups[p_group].held ? ZONE_KEEP_BIAS : 1.0f);
+	};
+	for (int i = 1; i < p_count; i++) {
+		const int moving = order[i];
+		int j = i - 1;
+		while (j >= 0 && weight(order[j]) < weight(moving)) {
+			order[j + 1] = order[j];
+			j--;
+		}
+		order[j + 1] = moving;
+	}
+	const int owners = CLAMP(p_zones, 0, p_count);
+	for (int i = 0; i < p_count; i++) {
+		r_share[order[i]] = i < owners ? order[i] : -1;
+	}
+	for (int i = owners; i < p_count; i++) {
+		const int g = order[i];
+		const RoomProbe &probe = p_groups[g].probe;
+		if (!probe.valid) {
+			continue; // Nothing to judge by: the listener's room.
+		}
+		float best = p_listener.valid ? probe.difference(p_listener) : Math::INF;
+		for (int k = 0; k < owners; k++) {
+			const int owner = order[k];
+			if (!p_groups[owner].probe.valid) {
+				continue;
+			}
+			const float difference = probe.difference(p_groups[owner].probe);
+			if (difference < best) {
+				best = difference;
+				r_share[g] = owner;
+			}
+		}
+	}
+}
+
 bool Summary::is_similar_to(const Summary &p_other, float p_db, float p_rate, int p_first_window) const {
 	if (empty || p_other.empty) {
 		return empty == p_other.empty;

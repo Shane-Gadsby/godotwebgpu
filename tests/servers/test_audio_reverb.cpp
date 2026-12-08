@@ -136,6 +136,93 @@ struct FloorScene {
 	bool visible(const Vector3 &p_from, const Vector3 &p_to) const { return true; }
 };
 
+// Two rooms side by side: a small one (x -4..0, 3 m high, z -2.5..2.5, soft) and a hall (x 0..16, 6 m high, z -8..8, hard),
+// the wall between them at x = 0 with a door (|z| < 0.6, y < 2.1) that can be shut.
+struct TwoRoomScene {
+	bool door_open = true;
+
+	struct Rect {
+		int axis; // The plane is p[axis] == value.
+		float value;
+		Vector3 min; // The bounds on the other two axes (the plane's own axis is ignored).
+		Vector3 max;
+		float absorption[2];
+		bool door = false;
+	};
+	LocalVector<Rect> rects;
+
+	TwoRoomScene() {
+		const float soft[2] = { 0.3f, 0.45f };
+		const float hard[2] = { 0.06f, 0.08f };
+		auto add = [&](int p_axis, float p_value, const Vector3 &p_min, const Vector3 &p_max, const float *p_absorption, bool p_door = false) {
+			Rect rect;
+			rect.axis = p_axis;
+			rect.value = p_value;
+			rect.min = p_min;
+			rect.max = p_max;
+			rect.absorption[0] = p_absorption[0];
+			rect.absorption[1] = p_absorption[1];
+			rect.door = p_door;
+			rects.push_back(rect);
+		};
+		// The small room.
+		add(0, -4, Vector3(0, 0, -2.5f), Vector3(0, 3, 2.5f), soft);
+		add(1, 0, Vector3(-4, 0, -2.5f), Vector3(0, 0, 2.5f), soft);
+		add(1, 3, Vector3(-4, 0, -2.5f), Vector3(0, 0, 2.5f), soft);
+		add(2, -2.5f, Vector3(-4, 0, 0), Vector3(0, 3, 0), soft);
+		add(2, 2.5f, Vector3(-4, 0, 0), Vector3(0, 3, 0), soft);
+		// The hall.
+		add(0, 16, Vector3(0, 0, -8), Vector3(0, 6, 8), hard);
+		add(1, 0, Vector3(0, 0, -8), Vector3(16, 0, 8), hard);
+		add(1, 6, Vector3(0, 0, -8), Vector3(16, 0, 8), hard);
+		add(2, -8, Vector3(0, 0, 0), Vector3(16, 6, 0), hard);
+		add(2, 8, Vector3(0, 0, 0), Vector3(16, 6, 0), hard);
+		// The wall between, with its door.
+		add(0, 0, Vector3(0, 0, -8), Vector3(0, 6, 8), hard, true);
+	}
+
+	bool cast(const Vector3 &p_from, const Vector3 &p_direction, float p_max_distance, AudioReverb::Hit &r_hit) const {
+		float best = p_max_distance;
+		const Rect *found = nullptr;
+		for (const Rect &rect : rects) {
+			const float d = p_direction[rect.axis];
+			if (Math::abs(d) < 1e-9f) {
+				continue;
+			}
+			const float t = (rect.value - p_from[rect.axis]) / d;
+			if (t <= 1e-4f || t >= best) {
+				continue;
+			}
+			const Vector3 at = p_from + p_direction * t;
+			bool inside = true;
+			for (int a = 0; a < 3; a++) {
+				if (a != rect.axis && (at[a] < rect.min[a] - 1e-4f || at[a] > rect.max[a] + 1e-4f)) {
+					inside = false;
+				}
+			}
+			if (!inside || (rect.door && door_open && Math::abs(at.z) < 0.6f && at.y < 2.1f)) {
+				continue;
+			}
+			best = t;
+			found = &rect;
+		}
+		if (!found) {
+			return false;
+		}
+		r_hit.position = p_from + p_direction * best;
+		r_hit.normal = Vector3();
+		r_hit.normal[found->axis] = p_direction[found->axis] > 0 ? -1.0f : 1.0f;
+		r_hit.absorption[0] = found->absorption[0];
+		r_hit.absorption[1] = found->absorption[1];
+		return true;
+	}
+	bool visible(const Vector3 &p_from, const Vector3 &p_to) const {
+		const float distance = p_from.distance_to(p_to);
+		AudioReverb::Hit hit;
+		return distance < 1e-4f || !cast(p_from, (p_to - p_from) / distance, distance - 1e-3f, hit);
+	}
+};
+
 template <class Scene>
 static AudioReverb::Accumulator estimate(Scene &p_scene, const Vector3 &p_listener, const AudioReverb::QualitySettings &p_quality) {
 	AudioReverb::PathSettings settings;
@@ -692,7 +779,7 @@ TEST_SUITE("[AudioReverb]") {
 				}
 			}
 			const int zone = blk < 4 ? 0 : 2;
-			send.process(input.ptr(), BLOCK, 1.0f, zone, [&](int p_zone) { return mixes[p_zone]; });
+			send.process(input.ptr(), BLOCK, 1.0f, zone, 0.0f, [&](int p_zone) { return mixes[p_zone]; });
 			for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
 				level[z][blk] = mixes[z][BLOCK - 1];
 			}
@@ -709,10 +796,159 @@ TEST_SUITE("[AudioReverb]") {
 		CHECK(level[3][5] == 0.0f);
 	}
 
+	TEST_CASE("[AudioReverb] A sound in another room also rings in the listener's room, at what reaches it") {
+		constexpr int BLOCKS = 12;
+		AudioReverbZoneSend send;
+		LocalVector<AudioFrame> input;
+		input.resize(BLOCK);
+		for (int i = 0; i < BLOCK; i++) {
+			input[i] = AudioFrame(0.5f, 0.5f);
+		}
+		float mixes[AudioReverb::MAX_ZONES][BLOCK];
+		float level[AudioReverb::MAX_ZONES][BLOCKS] = {};
+		for (int blk = 0; blk < BLOCKS; blk++) {
+			for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+				for (int i = 0; i < BLOCK; i++) {
+					mixes[z][i] = 0.0f;
+				}
+			}
+			// In zone 2 (behind a wall) with 0.3 reaching the listener's room, then back in the listener's room, where the
+			// listener send means nothing.
+			const int zone = blk < 6 ? 2 : 0;
+			send.process(input.ptr(), BLOCK, 1.0f, zone, 0.3f, [&](int p_zone) { return mixes[p_zone]; });
+			for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+				level[z][blk] = mixes[z][BLOCK - 1];
+			}
+		}
+		print_line(vformat("listener send: zone 0 %f, zone 2 %f while in zone 2; zone 0 %f, zone 2 %f after", level[0][5], level[2][5], level[0][BLOCKS - 1], level[2][BLOCKS - 1]));
+		CHECK(level[2][5] == doctest::Approx(0.5f));
+		CHECK(level[0][5] == doctest::Approx(0.15f));
+		CHECK(level[1][5] == 0.0f);
+		CHECK(level[0][BLOCKS - 1] == doctest::Approx(0.5f));
+		CHECK(level[2][BLOCKS - 1] < 1e-4f);
+		CHECK(AudioReverbZoneSend::get_target(0, 1.0f, 0, 0.3f) == 1.0f);
+		CHECK(AudioReverbZoneSend::get_target(0, 1.0f, 1, 0.3f) == 0.3f);
+		CHECK(AudioReverbZoneSend::get_target(3, 1.0f, 1, 0.3f) == 0.0f);
+	}
+
+	TEST_CASE("[AudioReverb] A sound seen through a door is in the room behind it; one across the listener's own room is not") {
+		TwoRoomScene scene;
+		const Vector3 listener(-2.0f, 1.6f, 0.0f);
+		const Vector3 in_hall(8.0f, 1.5f, 0.0f);
+		const Vector3 across_the_room(-3.4f, 1.2f, 1.9f);
+		// Both can see the listener (the first through the door).
+		REQUIRE(scene.visible(listener, in_hall));
+		REQUIRE(scene.visible(listener, across_the_room));
+		const int n = AudioReverb::LISTENER_PROBE_DIRECTIONS;
+		const AudioReverb::RoomProbe room = AudioReverb::probe_room(scene, listener, n);
+		const float hall = AudioReverb::get_shared_view(scene, room, in_hall);
+		const float same = AudioReverb::get_shared_view(scene, room, across_the_room);
+		// The listener standing in the hall, and a sound far across the hall.
+		const Vector3 hall_listener(10.0f, 1.6f, 4.0f);
+		const Vector3 across_the_hall(3.0f, 1.5f, -6.0f);
+		REQUIRE(scene.visible(hall_listener, across_the_hall));
+		const float hall_same = AudioReverb::get_shared_view(scene, AudioReverb::probe_room(scene, hall_listener, n), across_the_hall);
+		// From the hall, the small room seen through the door.
+		const Vector3 hall_door_listener(4.0f, 1.6f, 0.0f);
+		const float small_from_hall = AudioReverb::get_shared_view(scene, AudioReverb::probe_room(scene, hall_door_listener, n), Vector3(-3.0f, 1.4f, 0.3f));
+		print_line(vformat("doorway probe: the listener's room seen from the hall %f (aperture %f); across the small room %f; across the hall %f; the hall seen from the small room %f", hall, AudioReverb::get_aperture_gain(hall), same, hall_same, small_from_hall));
+		CHECK(AudioReverb::is_other_room(hall));
+		CHECK(!AudioReverb::is_other_room(same));
+		CHECK(!AudioReverb::is_other_room(hall_same));
+		CHECK(AudioReverb::is_other_room(small_from_hall));
+		CHECK(AudioReverb::get_aperture_gain(hall) >= Math::sqrt(AudioReverb::ZONE_APERTURE_FLOOR) - 1e-6f);
+		CHECK(AudioReverb::get_aperture_gain(hall) < Math::sqrt(AudioReverb::ZONE_DOORWAY_VISIBLE));
+		// Open ground (the probe hits nothing) is one room.
+		BoxScene nothing;
+		nothing.min = Vector3(1000, 1000, 1000);
+		nothing.max = Vector3(1001, 1001, 1001);
+		CHECK(AudioReverb::get_shared_view(nothing, AudioReverb::probe_room(nothing, Vector3(), n), Vector3(5, 0, 0)) == 1.0f);
+	}
+
+	TEST_CASE("[AudioReverb] With more rooms than zones the loudest get zones and the others share the one that sounds most like theirs") {
+		BoxScene living;
+		living.min = Vector3(-3, 0, -2.5f);
+		living.max = Vector3(3, 3, 2.5f);
+		living.absorption[0] = 0.2f;
+		living.absorption[1] = 0.3f;
+		BoxScene living_next_door = living;
+		living_next_door.min = Vector3(7, 0, -2.4f);
+		living_next_door.max = Vector3(13, 3, 2.6f);
+		BoxScene tiled;
+		tiled.min = Vector3(10, 0, -1.25f);
+		tiled.max = Vector3(13, 2.5f, 1.25f);
+		tiled.absorption[0] = 0.05f;
+		tiled.absorption[1] = 0.04f;
+		BoxScene big;
+		big.min = Vector3(-20, 0, 20);
+		big.max = Vector3(-2, 8, 36);
+		big.absorption[0] = 0.08f;
+		big.absorption[1] = 0.12f;
+		const AudioReverb::RoomProbe here = AudioReverb::probe_room(living, Vector3(0, 1.5f, 0), AudioReverb::LISTENER_PROBE_DIRECTIONS);
+		AudioReverb::ZoneGroup groups[3];
+		groups[0].probe = AudioReverb::probe_room(living_next_door, Vector3(10.5f, 1.4f, 0.8f), AudioReverb::PROBE_DIRECTIONS);
+		groups[1].probe = AudioReverb::probe_room(big, Vector3(-10, 1.5f, 28), AudioReverb::PROBE_DIRECTIONS);
+		groups[2].probe = AudioReverb::probe_room(tiled, Vector3(11.5f, 1.2f, 0), AudioReverb::PROBE_DIRECTIONS);
+		print_line(vformat("room probes: here %f m, decay %f %f; next door %f m, decay %f %f; hall %f m, decay %f %f; bathroom %f m, decay %f %f", here.mean_distance, here.decay_rate(0), here.decay_rate(1), groups[0].probe.mean_distance, groups[0].probe.decay_rate(0), groups[0].probe.decay_rate(1), groups[1].probe.mean_distance, groups[1].probe.decay_rate(0), groups[1].probe.decay_rate(1), groups[2].probe.mean_distance, groups[2].probe.decay_rate(0), groups[2].probe.decay_rate(1)));
+		print_line(vformat("room differences: next door to here %f, hall to here %f, bathroom to here %f, bathroom to hall %f", groups[0].probe.difference(here), groups[1].probe.difference(here), groups[2].probe.difference(here), groups[2].probe.difference(groups[1].probe)));
+		// A room like the listener's is nearly the same; the hall and the bathroom are not.
+		CHECK(groups[0].probe.difference(here) < 0.3f);
+		CHECK(groups[1].probe.difference(here) > 1.0f);
+		CHECK(groups[2].probe.difference(here) > 1.0f);
+
+		// One zone. The quiet room next door was found first (the old rule gave it the zone), the hall is the loudest.
+		groups[0].loudness = 0.05f;
+		groups[1].loudness = 1.0f;
+		groups[2].loudness = 0.4f;
+		int share[3];
+		AudioReverb::share_zones(groups, 3, 1, here, share);
+		print_line(vformat("sharing one zone: next door %d, hall %d, bathroom %d", share[0], share[1], share[2]));
+		CHECK(share[1] == 1);
+		// The room like the listener's shares the listener's; the bathroom whichever is nearer in sound.
+		CHECK(share[0] == -1);
+		const bool bathroom_nearer_hall = groups[2].probe.difference(groups[1].probe) < groups[2].probe.difference(here);
+		CHECK(share[2] == (bathroom_nearer_hall ? 1 : -1));
+
+		// The bathroom held the zone: it keeps it until another room is more than ZONE_KEEP_BIAS times louder.
+		groups[2].held = true;
+		groups[2].loudness = 0.6f;
+		AudioReverb::share_zones(groups, 3, 1, here, share);
+		CHECK(share[2] == 2);
+		groups[2].loudness = 0.4f;
+		AudioReverb::share_zones(groups, 3, 1, here, share);
+		CHECK(share[1] == 1);
+
+		// Enough zones: every room its own.
+		AudioReverb::share_zones(groups, 3, 3, here, share);
+		CHECK(share[0] == 0);
+		CHECK(share[1] == 1);
+		CHECK(share[2] == 2);
+	}
+
+	TEST_CASE("[AudioReverb] A room that holds no sound: the listener's estimate already hears the hall through an open door") {
+		// Follow-up c of design 3.9, measured rather than built: the paths from the listener go through the door, bounce in the
+		// hall and count when they can see the listener, so the hall's tail is in the listener's room's impulse response.
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
+		TwoRoomScene open_scene;
+		TwoRoomScene shut_scene;
+		shut_scene.door_open = false;
+		const Vector3 listener(-1.2f, 1.6f, 0.0f);
+		AudioReverb::Impulse open_impulse, shut_impulse;
+		AudioReverb::synthesize(estimate(open_scene, listener, quality), RATE, quality.max_seconds, 0, open_impulse);
+		AudioReverb::synthesize(estimate(shut_scene, listener, quality), RATE, quality.max_seconds, 0, shut_impulse);
+		const AudioReverb::Summary &open = open_impulse.summary;
+		const AudioReverb::Summary &shut = shut_impulse.summary;
+		print_line(vformat("door open: low %f %f %f %f dB decay %f, %f s; shut: low %f %f %f %f dB decay %f, %f s", open.level_db[0][0], open.level_db[0][1], open.level_db[0][2], open.level_db[0][3], open.decay_rate[0], open_impulse.length_seconds, shut.level_db[0][0], shut.level_db[0][1], shut.level_db[0][2], shut.level_db[0][3], shut.decay_rate[0], shut_impulse.length_seconds));
+		// The open door lets the hall's long tail in: a slower decay and a louder last window than the shut room's.
+		CHECK(open.decay_rate[0] < shut.decay_rate[0]);
+		CHECK(open.level_db[0][3] > shut.level_db[0][3]);
+	}
+
 	TEST_CASE("[AudioReverb] The zones reference run for the web driver") {
 		// What webgpu_tests/web_audio/reverb_tests.js replays through the web driver's zones: two zones with an impulse
 		// response each from the start, a sound that stays in zone 0 and one that starts there and moves to zone 1 at a block,
-		// as the tracer puts a sound that goes into the next room, and the sum of the two convolvers' output.
+		// as the tracer puts a sound that goes into the next room, and the sum of the two convolvers' output. From the move on,
+		// the moved sound also sends to zone 0 what reaches the listener's room (listen_gain, changing as it goes).
 		constexpr int BLOCKS = 130;
 		constexpr int IR_A = 24000;
 		constexpr int IR_B = 36000;
@@ -721,6 +957,11 @@ TEST_SUITE("[AudioReverb]") {
 		Ref<AudioReverbImpulse> b = make_impulse(IR_B, 42, 0.7f);
 		LocalVector<AudioFrame> input[2];
 		LocalVector<float> send_gain[2];
+		LocalVector<float> listen_gain;
+		listen_gain.resize(BLOCKS);
+		for (int blk = 0; blk < BLOCKS; blk++) {
+			listen_gain[blk] = blk < 80 ? 0.25f : (blk < 110 ? 0.1f : 0.4f);
+		}
 		for (int n = 0; n < 2; n++) {
 			input[n].resize(BLOCKS * BLOCK);
 			send_gain[n].resize(BLOCKS);
@@ -756,7 +997,7 @@ TEST_SUITE("[AudioReverb]") {
 			}
 			for (int n = 0; n < 2; n++) {
 				const int zone = (n == 1 && blk >= MOVE_BLOCK) ? 1 : 0;
-				sends[n].process(input[n].ptr() + blk * BLOCK, BLOCK, send_gain[n][blk], zone, [&](int p_zone) { return mix[MIN(p_zone, 1)]; });
+				sends[n].process(input[n].ptr() + blk * BLOCK, BLOCK, send_gain[n][blk], zone, n == 1 ? listen_gain[blk] : 0.0f, [&](int p_zone) { return mix[MIN(p_zone, 1)]; });
 			}
 			for (int z = 0; z < 2; z++) {
 				convolvers[z].process(mix[z], out.ptr() + blk * BLOCK, BLOCK, level);
@@ -767,7 +1008,7 @@ TEST_SUITE("[AudioReverb]") {
 		const uint32_t total = BLOCKS * BLOCK;
 		if (!path.is_empty()) {
 			const String write = OS::get_singleton()->get_environment("GODOT_REVERB_REFERENCE_WRITE");
-			const int64_t before = sizeof(int32_t) * 6 + sizeof(float) * (1 + 2 * BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total * 2;
+			const int64_t before = sizeof(int32_t) * 6 + sizeof(float) * (1 + 3 * BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total * 2;
 			if (write == "1") {
 				FILE *f = fopen(path.utf8().get_data(), "wb");
 				REQUIRE(f != nullptr);
@@ -776,6 +1017,7 @@ TEST_SUITE("[AudioReverb]") {
 				fwrite(&level, sizeof(float), 1, f);
 				fwrite(send_gain[0].ptr(), sizeof(float), BLOCKS, f);
 				fwrite(send_gain[1].ptr(), sizeof(float), BLOCKS, f);
+				fwrite(listen_gain.ptr(), sizeof(float), BLOCKS, f);
 				fwrite(a->get_channel(0), sizeof(float), IR_A, f);
 				fwrite(a->get_channel(1), sizeof(float), IR_A, f);
 				fwrite(b->get_channel(0), sizeof(float), IR_B, f);

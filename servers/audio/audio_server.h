@@ -163,6 +163,8 @@ private:
 		SafeNumeric<float> reverb_send{ 0.0f };
 		// The zone it sends to (0 is the listener's room); the other zones' sends settle to 0.
 		SafeNumeric<int> reverb_zone{ 0 };
+		// In a zone of its own: what it also sends to zone 0, the listener's room (what came through the wall or the door).
+		SafeNumeric<float> reverb_listener_send{ 0.0f };
 		AudioReverbZoneSend reverb_send_state;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
@@ -271,6 +273,7 @@ private:
 	int reverb_stats_zones = 1;
 	int reverb_stats_estimates = 0;
 	uint64_t reverb_stats_assign_usec = 0;
+	int reverb_stats_assign_rays = 0;
 	uint64_t reverb_stats_total_usec = 0;
 	void _hand_reverb_impulse_to_mixer(int p_zone);
 	// _warn_sample_bus_effects(): buses warned about (once each, ever), and buses found to have no effects down their
@@ -406,7 +409,7 @@ public:
 
 	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none), and p_zone
 	// the zone it goes to (0 is the listener's room, the others are rooms the tracer found sounds in).
-	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone = 0);
+	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone = 0, float p_listener_send = 0.0f);
 	void set_reverb_enabled(bool p_enabled);
 	bool is_reverb_enabled() const;
 	void set_reverb_per_room(bool p_enabled);
@@ -425,7 +428,7 @@ public:
 	// The tracer's result: the impulse response of a zone (0: the room the listener is in). A null one takes nothing out.
 	void set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone = 0);
 	// What the tracer did in its last update (it calls set_reverb_stats(); see AudioReverbTracer).
-	void set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse, int p_zones = 1, uint64_t p_assign_usec = 0);
+	void set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse, int p_zones = 1, uint64_t p_assign_usec = 0, int p_assign_rays = 0);
 	Dictionary get_reverb_stats() const;
 	// The impulse response in use in a zone, for looking at (rate, left, right as PackedFloat32Arrays); empty before the first.
 	Dictionary get_reverb_impulse(int p_zone = 0) const;
