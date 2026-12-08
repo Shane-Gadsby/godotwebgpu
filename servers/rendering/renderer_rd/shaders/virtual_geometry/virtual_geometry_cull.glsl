@@ -75,7 +75,7 @@ const uint INSTANCE_FLAG_DEFORMED = 1u;
 struct View {
 	vec4 planes[6]; // outward normals: a point is outside when dot(n, p) + d > 0
 	vec4 camera_near; // xyz position, w near plane distance
-	vec4 params; // x pixels per unit at distance 1 (or per unit when orthographic), y error threshold in pixels, z 1 when orthographic
+	vec4 params; // x pixels per unit at distance 1 (or per unit when orthographic), y error threshold in pixels, z 1 when orthographic, w measurement only: drop clusters whose triangles average under this many square pixels (0: none)
 	mat4 prev_viewproj; // last frame's view and projection, to look up where things were in its depth
 	vec4 hzb; // x 1 when there is a depth pyramid from last frame, y its mip count, zw its size
 };
@@ -164,7 +164,7 @@ layout(push_constant, std430) uniform Params {
 	uint partial; // 1 when some pages of this surface are not resident
 	uint page_count;
 	uint pooled_vertices; // 1 when the vertices of each resident page are in the vertex pool, at the base its page table entry gives, so the indices point there
-	uint pad0;
+	uint histogram; // 1: count the drawn triangles by their estimated size in pixels (stats words 8 to 16)
 	uint pad1;
 	uint pad2;
 }
@@ -206,6 +206,16 @@ bool occluded(vec3 center, float radius) {
 	float mip = clamp(ceil(log2(max(extent.x, extent.y))), 0.0, view.hzb.y - 1.0);
 	float farthest = min(min(textureLod(hzb, uv_lo, mip).x, textureLod(hzb, vec2(uv_hi.x, uv_lo.y), mip).x), min(textureLod(hzb, vec2(uv_lo.x, uv_hi.y), mip).x, textureLod(hzb, uv_hi, mip).x));
 	return nearest * 1.002 < farthest;
+}
+
+// What a triangle of the cluster covers on the screen, in square pixels, estimated from the cluster's sphere (half of its
+// disc, shared among the triangles). A measurement of how small the triangles are, not a bound.
+float estimated_triangle_area(Instance inst, Cluster c) {
+	vec3 center = c.bounds.xyz;
+	vec3 world_center = vec3(dot(inst.xform_x.xyz, center) + inst.xform_x.w, dot(inst.xform_y.xyz, center) + inst.xform_y.w, dot(inst.xform_z.xyz, center) + inst.xform_z.w);
+	float radius = c.bounds.w * inst.max_scale;
+	float r_px = view.params.z > 0.5 ? radius * view.params.x : radius * view.params.x / max(length(world_center - view.camera_near.xyz), view.camera_near.w);
+	return 1.5707963 * r_px * r_px / float(max(c.info & 0xffu, 1u));
 }
 
 // Whether the cluster is drawn in the instance's view.
@@ -440,6 +450,15 @@ void main() {
 	if (lane < t.count) {
 		c = clusters.data[ci];
 		drawn = cluster_drawn(inst, c);
+		if (drawn && (params.histogram != 0u || view.params.w > 0.0)) {
+			float area = estimated_triangle_area(inst, c);
+			if (view.params.w > 0.0 && area < view.params.w) {
+				drawn = false;
+			} else if (params.histogram != 0u) {
+				uint bin = area < 0.25 ? 0u : (area < 0.5 ? 1u : (area < 1.0 ? 2u : (area < 2.0 ? 3u : (area < 4.0 ? 4u : (area < 8.0 ? 5u : (area < 16.0 ? 6u : (area < 32.0 ? 7u : 8u)))))));
+				atomicAdd(stats.data[8u + bin], c.info & 0xffu);
+			}
+		}
 		if (drawn) {
 			slot = atomicAdd(wg_survivors, 1u);
 			index_offset = atomicAdd(wg_indices, (c.info & 0xffu) * 3u);

@@ -15,6 +15,11 @@ func _ready() -> void:
 	var detail: int = int(args.get("detail", "400"))
 	var spacing: float = float(args.get("spacing", "3"))
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if args.get("small", "0") == "1":
+		# Trap 126: the 3D at 1920 x 1080 shown in a quarter-size window, so Xvfb's copy does not set the GPU's clock.
+		get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		get_tree().root.content_scale_size = Vector2i(1920, 1080)
+		get_window().size = Vector2i(480, 270)
 	print("virtual geometry supported: ", RenderingServer.is_virtual_geometry_supported())
 
 	var mesh: ArrayMesh

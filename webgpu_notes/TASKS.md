@@ -4010,7 +4010,7 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3G BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3G BUILT 2026-12-08, PHASE 4 MEASURED, NOT BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -4105,9 +4105,9 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   from a Vulkan editor does not bake them; they are not in `wgsl_precompile.py`'s list either. A mesh carrying VG data
   loaded on the web draws normally (the data just rides along in the surface; leave the import option off for web-only
   projects).
-- **Later phases.** Phase 3 (below) is the cluster tasks, the compact format and streaming. Phase 4 (written down, not
-  built): a compute software rasteriser for clusters whose triangles are under about 8 pixels, writing a visibility
-  buffer, because a hardware raster is wasteful on pixel-sized triangles.
+- **Later phases.** Phase 3 (below) is the cluster tasks, the compact format and streaming. Phase 4, a compute
+  software rasteriser for clusters whose triangles are pixel-sized, was designed and its ceiling measured (board task 139,
+  "Phase 4" below): the first slice does not clear its bar, so it is not built.
 
 **Phase 3 design (board task 108; native Vulkan Forward+ only, the WebGPU driver still reports no
 `SUPPORTS_VIRTUAL_GEOMETRY`).** Three pieces, in this order, each behind a setting or automatic, each with the older way as
@@ -4789,6 +4789,134 @@ Left (3g):
 - **Cluster bounds for a deformed instance are not used for culling at all** (above), so an instance half out of the view draws
   all its clusters. A per-instance posed AABB tested against the bind pose's clusters' bounds, grown by the pose's displacement
   from the skeleton, would give back the cluster level frustum test.
+
+**Phase 4: a software rasteriser for pixel-sized triangles (2026-12-08, board task 139): measured, not built.** The plan was
+a compute rasteriser for clusters whose triangles are about a pixel, as Nanite has, with the hardware path kept for big
+triangles. Stage one was to measure what the hardware path spends on those triangles and what the narrowest slice could win;
+stage two (building it) was to go ahead only if that came to at least 15% of the virtual geometry passes' GPU time on the
+flight. It does not, so nothing of the rasteriser is built. What is in the tree is the measuring: `GODOT_VG_STATS=1` now also
+prints a histogram of the drawn triangles by estimated size, `GODOT_VG_DROP_TINY=<px2>` (with `GODOT_VG_DROP_CTX=<mask: camera 1,
+shadow 2, motion 4>`) makes the cull leave out clusters whose triangles average under that many square pixels, and the scene
+scripts take `small=1` (3D at 1920 x 1080 in a 480 x 270 window, trap 126).
+
+*How small the triangles are.* The cull bins every drawn cluster by the area one of its triangles covers, estimated from the
+cluster's bounding sphere (half its disc shared among its triangles: good to about a factor of two, so read the bins, not the
+decimals). 1920 x 1080, error threshold 1 px, one sun with four cascades, mean of the one-second samples of a 3000 frame flight
+(`flight=4`, so the camera creeps through the field):
+
+| | Triangles a frame | Under 0.25 px2 | 0.25 to 0.5 | 0.5 to 1 | 1 to 2 | 2 to 4 | over 4 |
+|---|---|---|---|---|---|---|---|
+| flight (576 rocks of 3.2 M triangles), camera | 3.9 M (1.9 a pixel) | 69% | 15% | 8% | 4.5% | 2.2% | 0.7% |
+| the same, sun's shadow maps (texels) | 7.2 M | 72% | 16% | 8% | 3% | 0.7% | 0.2% |
+| crowd (100 skinned characters of 482 K), camera | 0.89 M | 0.7% | 1.9% | 9% | 22% | 37% | 29% |
+| the same, shadow maps | 1.06 M | 8.5% | 12% | 22% | 25% | 22% | 11% |
+
+So on the flight 92% of the triangles are under a pixel, which is what a rasteriser of this kind is for; the crowd's are
+mostly 2 to 8 pixels, where a hardware raster is nearly as efficient as it gets and there is little to win.
+
+*What the hardware path spends on them.* GPU stamps (`--gpu-profile`, mean over the whole flight, two interleaved rounds that
+agreed within 0.03 ms; RTX 4080 SUPER; the shadow draws are the stamp "Virtual Geometry Shadow Cull Done" to the next one).
+Two ways to take the tiny triangles away: the cull drops them (`DROP_TINY`: holes, so the shading and the depth they would have
+made go too, which flatters the opaque pass), or the error threshold is raised to 16 pixels (`thr=16`, `thrs=16`: the same
+coverage with a few big triangles, so what is left is the cost of the pixels themselves, the floor):
+
+| Flight, ms | Depth pre-pass | Shadow draws | Opaque pass | Cull + shadow cull | Viewport GPU |
+|---|---|---|---|---|---|
+| as it is (1 px) | 0.45 | 0.87 | 1.01 | 0.25 + 0.30 | 2.73 |
+| camera at 16 px (the floor) | 0.09 | 0.87 | 0.27 | 0.13 + 0.28 | 1.62 |
+| shadows at 16 px (the floor) | 0.44 | 0.18 | 1.00 | 0.25 + 0.09 | 1.93 |
+| camera at 4 px | 0.14 | 0.85 | 0.39 | 0.15 + 0.28 | 1.78 |
+| cull drops camera clusters under 2 px2 | 0.03 | 0.88 | 0.15 | 0.14 + 0.28 | 1.45 |
+| cull drops shadow clusters under 2 px2 | 0.45 | 0.05 | 1.04 | 0.25 + 0.06 | 1.80 |
+
+So, with the same pixels covered, tiny triangles cost the depth pre-pass 0.36 ms, the shadow maps 0.69 ms and the opaque
+pass 0.74 ms: 1.79 ms of the 2.33 ms those three take, 77%. The opaque pass is the largest and is the one nothing but a
+visibility buffer with a material resolve can touch (below): the pre-pass cannot spare it, since the opaque pass draws every
+cluster again, and its overhead is the quad shading of helper lanes and the setup of triangles that cover no pixel centre.
+Depth only (pre-pass and shadows) is 1.05 ms, 45% of the three. The crowd, same arms: pre-pass 0.126 ms, 0.087 with the
+clusters under 2 px2 dropped and 0.049 under 4; shadows 0.165, 0.084, 0.063; opaque 0.435, 0.35, 0.28. So at most 0.16 ms of
+0.73 (22%) is tiny-triangle cost there, and a rasteriser would win a fraction of it.
+
+*What a software rasteriser would cost.* A compute kernel on synthetic clusters (8 x 8 vertex patches of 98 triangles, a
+workgroup per cluster, vertices transformed into shared memory, packed byte indices decoded, a 32-bit `atomicMax` per covered
+pixel, a tile bit set per triangle for the merge; random placement, so the worst for the caches), 20 dispatches timed with the
+buffer cleared in the timing (`bench2.gd` is not kept; the shape of the kernel is the paragraph above):
+
+| Target | Triangles | Triangle size | GPU ms | Gtriangles/s |
+|---|---|---|---|---|
+| 1920 x 1080 (8 MB) | 2.9 M | 0.65 px2 | 0.20 | 14.9 |
+| 1920 x 1080 | 2.9 M | 0.16 px2 | 0.12 | 24.8 |
+| 4096 x 4096 (the atlas, 64 MB) | 7.2 M | 0.65 px2 | 0.97 | 7.4 |
+| 4096 x 4096 | 7.2 M | 0.16 px2 | 1.38 | 5.2 |
+
+Without the vertex transform, the index decode and the tile bits the same kernel ran 29 to 44 Gtriangles/s on the camera
+target and 20 to 26 on the atlas, so those three cost about half. The hardware does the flight's tiny triangles in the depth
+passes at about 9 Gtriangles/s (3.9 M in 0.45 ms, 7.2 M in 0.87). Net of that, per slice:
+
+- **Camera depth pre-pass:** 0.36 ms of hardware cost against 0.12 to 0.20 of raster plus about 0.05 for the merge pass and
+  clearing: a win of 0.1 to 0.2 ms, 4 to 9% of the 2.33. And the opaque pass still draws the same triangles, so nothing else
+  moves.
+- **Shadow maps:** 0.69 ms against 0.8 to 1.4 on the atlas sized target (64 MB, past what the L2 holds, so the atomics go to
+  memory), before the merge: no win, a loss on the random case. A shadow view's real triangles are coherent, so it could do
+  better than the synthetic one, but not by the factor of two it needs.
+- **Both:** about -0.5 to +0.5 ms, 6% in the middle. Below the 15% bar, with a risk that is not small (a 64 MB atlas buffer,
+  a merge pass in every shadow render pass writing `gl_FragDepth` for the touched tiles, the pancake clamp and the cull faces
+  reproduced by hand). So stage two does not start. The ceiling before the cost of the raster is real (45% of the three
+  passes for depth only, 77% with the opaque pass); the 4080's own raster is just already very good at depth-only tiny
+  triangles, and a general compute raster that also has to read the page pool lands in the same range.
+
+*The design, for whoever builds the part that is worth it (the opaque pass, 0.74 ms).* None of this exists; it is what the
+measuring ruled in and out.
+
+- **The visibility buffer** is a 64-bit word a pixel, depth in the high 32 bits and in the low 32 the cluster list slot (25 bits:
+  the cull's list of (instance, cluster) that went to the rasteriser) and the triangle (7 bits), written by `atomicMax` (nearest
+  wins; the projection is reverse-Z, so a larger float is nearer and the float's bits order like the integer). 64-bit atomics
+  need `shaderBufferInt64Atomics` (a storage buffer, Vulkan 1.2, `GL_EXT_shader_atomic_int64`) or `shaderImageInt64Atomics`
+  (`VK_EXT_shader_image_atomic_int64`, an `R64_UINT` image): the 4080 reports both `true`, but the Vulkan driver enables only
+  `shaderInt64` (`rendering_device_driver_vulkan.cpp`, the device feature chain), so it needs the feature struct chained in and
+  a new `RDD::Features` entry (default false in the base class, as `SUPPORTS_IMAGE_ATOMIC_32_BIT` is). A depth-only slice needs
+  only 32-bit atomics, which every driver here has. A buffer of `width x height` words is 16.6 MB at 1080p and has a linear
+  access pattern: tile the address in the shader.
+- **The cull classifies** each drawn cluster as hardware or software from its projected triangle size (the estimate above is
+  the starting rule, a cluster whose triangles average under about 1 to 2 px2) and writes software ones to a list of its own,
+  a region per surface group like the command regions and a counter that doubles as the indirect dispatch's x, so the draw
+  never sees a software cluster. Clusters that cross the near plane (w can reach 0) or are skinned stay hardware.
+- **Materials.** Forward+ is forward: a pixel's colour comes from the scene shader's fragment stage with its varyings. A
+  software pixel therefore needs a variant of every scene shader permutation whose varyings are rebuilt from the visibility
+  buffer (the three vertices' attributes from the pool, barycentrics, analytic derivatives for the texture level), run as a
+  full-screen draw or over a list of the pixels. That is the large part (weeks, and a new permutation of every material). What
+  it can never run: materials with `vertex()` (displacement, billboard, grow), `discard` or alpha scissor/hash (the cull cannot
+  know a pixel's coverage), position or world coordinate overrides, custom instance data, transparency (so only the opaque
+  list), and surfaces with their own vertex buffer in place of the vertex pool (the pool's vertex buffer would need
+  `BUFFER_CREATION_AS_STORAGE_BIT`; a static surface's own buffer is not a storage buffer today).
+- **The depth pre-pass and the opaque pass.** The merge is a full-screen draw that writes `gl_FragDepth` from the buffer
+  (depth test greater or equal, so the hardware's big triangles stay where they are in front), and the opaque pass then draws
+  the hardware clusters and the resolve; a software pixel must not be shaded twice, so the resolve is the only shader that
+  writes it. Motion vectors for FSR 2 and DLSS come out of the resolve, which has the previous transform; TAA and FSR 2 jitter
+  is in the projection the rasteriser uses, so it follows. MSAA and multiview stay on the hardware path (the cull's depth
+  pyramid already refuses them).
+- **Shadow maps** need no resolve but need the atlas merge: a buffer the atlas's size (64 MB for 4096 x 4096), and the merge
+  pass drawing only the tiles the rasteriser touched (a tile list and an indirect draw), writing zeros back so the buffer is
+  clear for the next light. Pancaking (`z >= 0.9999` clamped to 0.9999), the light's flipped y and cull faces
+  (`reverse_cull_face`) have to be reproduced by the rasteriser, since the hardware did them in the vertex shader and fixed
+  function.
+- **A cheaper lever found on the way: the error threshold.** At 4 px the camera's pre-pass and opaque pass are 0.14 and 0.39 ms
+  against 0.45 and 1.01 (viewport GPU 2.73 to 1.78 ms), which is what a game that can take a coarser cut gets without any
+  rasteriser; the default stays at 1 px for the picture. The opaque pass's 0.74 ms is mostly helper lanes and triangle setup of
+  clusters the pre-pass already showed to be hidden or at the same depth: a per-cluster visibility result of the pre-pass
+  (Nanite's second occlusion phase) would stop the opaque pass drawing hidden clusters at all, which phase 1's test against last
+  frame's depth only approximates. Not measured.
+
+*Tests.* No new tier check, because nothing new renders: the instrumentation is off unless its environment variables are set.
+`GODOT_VG_DROP_TINY` is its own control, a run with it unset being the cull's ordinary picture and triangle counts, which the
+tier already checks (sections `field`, `shadows`, `moving`, `skinned`, `hierarchy`, `payload` and `streaming` were run on the
+tree with the instrumentation in: 75 checks, none failed, `run.sh` exit 0; the 16 doctests and their 203,057 assertions pass).
+
+Status 2026-12-08 (phase 4): measured, not built. Left: the visibility buffer with a material resolve (the opaque pass's
+0.74 ms and the depth passes' 1.05 ms are the prize, 77% of the three passes on the rock flight, 22% on the skinned crowd), which
+needs 64-bit buffer atomics in the Vulkan driver's feature chain and a scene shader variant that reads the buffer; and the
+opaque pass's hidden clusters (a per-cluster visibility result from the pre-pass). Ask before starting either: both are
+weeks, and the error threshold already buys most of it for a game that can take a coarser cut.
 
 **Format, API and settings added in phase 3** (for the games using this):
 `rendering/virtual_geometry/use_hierarchy` (true), `max_visible_triangles` (16 M, the transient index buffer's cap),

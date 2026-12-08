@@ -160,7 +160,7 @@ public:
 
 	static constexpr uint32_t COMMAND_STRIDE = 20; // VkDrawIndexedIndirectCommand.
 	static constexpr float DEFORMED_MARGIN = 0.5f; // Of the surface's radius: see CullInstance::deformed.
-	static constexpr uint32_t STATS_WORDS = 8; // The cull's counters (see the shader).
+	static constexpr uint32_t STATS_WORDS = 24; // The cull's counters (see the shader).
 
 private:
 	struct InstanceGPU {
@@ -233,7 +233,8 @@ private:
 		uint32_t partial; // 1 when some pages of the surface are not resident.
 		uint32_t page_count;
 		uint32_t pooled_vertices; // 1 when the surface's vertices are in the vertex pool (see Pool).
-		uint32_t pad[3];
+		uint32_t histogram; // 1: the cull counts triangles by estimated size into the statistics (GODOT_VG_STATS).
+		uint32_t pad[2];
 	};
 	static_assert(sizeof(PushConstant) == 64, "Must match the shader.");
 
@@ -429,6 +430,10 @@ private:
 	void _update_partial(SurfaceGPU *p_surface);
 	static void _feedback_done(const PackedByteArray &p_data, int64_t p_surface_id, int64_t p_frame);
 	bool print_statistics = false;
+	// Measurement only (GODOT_VG_DROP_TINY=<square pixels>, GODOT_VG_DROP_CTX=<mask of camera 1, shadow 2, motion 4>): the cull leaves out
+	// clusters whose triangles average under this area, to read off what a software rasteriser of them could save.
+	float drop_tiny_area = 0.0f;
+	uint32_t drop_tiny_contexts = 7;
 	bool use_hierarchy = true;
 	uint64_t frame_counter = 0;
 

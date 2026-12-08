@@ -110,6 +110,12 @@ VirtualGeometryRD::VirtualGeometryRD() {
 	deformed_bind_bounds = OS::get_singleton()->has_environment("GODOT_VG_DEFORMED_BOUNDS") && OS::get_singleton()->get_environment("GODOT_VG_DEFORMED_BOUNDS") == "1";
 	max_visible_indices = (uint32_t)MIN((int64_t)MAX(1000, (int)GLOBAL_GET("rendering/virtual_geometry/max_visible_triangles")) * 3, (int64_t)UINT32_MAX / 2);
 	print_statistics = OS::get_singleton()->has_environment("GODOT_VG_STATS");
+	if (OS::get_singleton()->has_environment("GODOT_VG_DROP_TINY")) {
+		drop_tiny_area = MAX(0.0f, OS::get_singleton()->get_environment("GODOT_VG_DROP_TINY").to_float());
+	}
+	if (OS::get_singleton()->has_environment("GODOT_VG_DROP_CTX")) {
+		drop_tiny_contexts = (uint32_t)OS::get_singleton()->get_environment("GODOT_VG_DROP_CTX").to_int();
+	}
 	// GODOT_VG_FIXED_SLOTS=words,vertices: a page takes a whole slot of either (the pool as it was before phase 3f), for A/B runs.
 	if (OS::get_singleton()->has_environment("GODOT_VG_FIXED_SLOTS")) {
 		const String fixed = OS::get_singleton()->get_environment("GODOT_VG_FIXED_SLOTS");
@@ -1707,6 +1713,7 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 			static const char *const names[CONTEXT_MAX] = { "", "shadow ", "motion " };
 			print_line(vformat("VG %sstats: %d instances, %d clusters drawn, %d triangles drawn", names[p_context], (int)p_instances, (int)st[1], (int)st[2]));
 			print_line(vformat("VG %scull work: %d tasks and clusters tested", names[p_context], (int)st[0]));
+			print_line(vformat("VG %striangles by estimated area (px2) <0.25 %d, <0.5 %d, <1 %d, <2 %d, <4 %d, <8 %d, <16 %d, <32 %d, more %d", names[p_context], (int)st[8], (int)st[9], (int)st[10], (int)st[11], (int)st[12], (int)st[13], (int)st[14], (int)st[15], (int)st[16]));
 		}
 	}
 
@@ -1972,7 +1979,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		v.params[0] = view.pixel_scale;
 		v.params[1] = view.error_threshold;
 		v.params[2] = view.orthogonal ? 1.0f : 0.0f;
-		v.params[3] = 0.0f;
+		v.params[3] = (drop_tiny_contexts & (1 << p_context)) ? drop_tiny_area : 0.0f;
 	}
 	if (hzb_texture.is_null()) {
 		hzb_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
@@ -2055,7 +2062,8 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 			pc.partial = s->partial ? 1 : 0;
 			pc.page_count = s->page_count;
 			pc.pooled_vertices = (s->streamed && s->pool->vertices) ? 1 : 0;
-			pc.pad[0] = pc.pad[1] = pc.pad[2] = 0;
+			pc.histogram = print_statistics ? 1 : 0;
+			pc.pad[0] = pc.pad[1] = 0;
 			if (hierarchy) {
 				// First pass: a thread per task of every instance. Second: a workgroup per task that passed.
 				pc.mode = p_first_pass ? 0 : 1;
