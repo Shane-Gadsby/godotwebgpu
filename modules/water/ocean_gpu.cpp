@@ -40,10 +40,12 @@ bool OceanGPU::device_supported(int p_resolution) {
 	if (rd == nullptr || OS::get_singleton()->get_current_rendering_method() != "forward_plus") {
 		return false;
 	}
-	// The same test the atmosphere uses: a native driver. WebGPU (and the shader baker's web target) answers false.
-	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
-		return false;
-	}
+	// What the FFT needs, and nothing that tells WebGPU apart from a native driver (the ocean binds no array of textures):
+	// compute, one workgroup of N/2 invocations per row or column, and 4 lines of N complex numbers in workgroup memory
+	// (32 N bytes: 16 KiB at N = 512). WebGPU's guaranteed minimums (16384 bytes, 256 invocations, 256 in x) fit every
+	// quality, so the shader baker bakes the group for a web target without asking the adapter. The storage textures are
+	// rgba32float (read only in the row pass) and rgba16float (written, and the foam read back in the column pass); both are
+	// core WebGPU storage formats, and the driver binds the read-write one directly or through a shadow copy by itself.
 	const uint64_t shared_bytes = (uint64_t)p_resolution * 4 * 8;
 	return rd->limit_get(RD::LIMIT_MAX_COMPUTE_SHARED_MEMORY_SIZE) >= shared_bytes && rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_INVOCATIONS) >= (uint64_t)p_resolution / 2 && rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_X) >= (uint64_t)p_resolution / 2;
 }
@@ -75,7 +77,7 @@ bool OceanGPU::_create(int p_resolution, int p_cascades) {
 			variants.push_back(ShaderRD::VariantDefine(0, String("\n#define MODE_COLS\n#define LOG2N ") + sizes[s] + "\n", true));
 		}
 		shared->shader.initialize(variants);
-		// Only created where device_supported() holds, which no web target does: the baker leaves the group out there.
+		// Only created where device_supported() holds; the baker bakes it for the web too (its limits fit every quality).
 		shared->shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_WATER);
 		shared->version = shared->shader.version_create();
 		for (int s = 0; s < 3; s++) {

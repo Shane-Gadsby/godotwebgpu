@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		A sea that fills the horizon around the camera at the height of this node. On the Forward+ renderer with a native Vulkan driver the waves are simulated on the GPU every frame as a spectrum of wind waves and swell (an FFT ocean, in four cascades from long swells down to ripples), drawn on a mesh that follows the camera so the detail is always close to you. The water is tinted by how deep it is, bends what lies under it, reflects the sky and what is on screen, and foams on breaking crests and along any shore.
-		Wherever the simulation cannot run ([method RenderingServer.is_water_supported] is [code]false[/code]: Forward Mobile, Compatibility, the web), or [method RenderingServer.water_set_enabled] has switched it off, the node draws a flat, simply shaded plane instead of nothing, so a scene still has water.
+		Wherever the simulation cannot run ([method RenderingServer.is_water_supported] is [code]false[/code]: Forward Mobile, Compatibility), or [method RenderingServer.water_set_enabled] has switched it off, the node draws a flat, simply shaded plane instead of nothing, so a scene still has water.
 		The height queries ([method get_height_at] and the others) are always available, whichever of the two is drawn. They are worked out on the CPU from the strongest waves, with the same random numbers the GPU uses, so they match the waves on screen to within a few percent of the wave height (0.05 m on a one metre sea, 0.14 m on a four metre storm, measured) and never wait for the GPU. Use them for buoyancy:
 		[codeblock]
 		func _physics_process(delta):
@@ -134,7 +134,7 @@
 		<method name="is_underwater_effect_supported" qualifiers="static">
 			<return type="bool" />
 			<description>
-				[code]true[/code] where the underwater pass can be drawn: the same renderers as [method RenderingServer.is_water_supported] (native Vulkan with the Forward+ renderer). Where it is [code]false[/code] the surface is simply not drawn from below, and [method is_camera_underwater] and [signal camera_submerged_changed] are still there to drive a fog of your own.
+				[code]true[/code] where the underwater pass can be drawn: the same renderers as [method RenderingServer.is_water_supported] (native Vulkan with the Forward+ renderer; not in web exports yet). Where it is [code]false[/code] the surface is simply not drawn from below, and [method is_camera_underwater] and [signal camera_submerged_changed] are still there to drive a fog of your own.
 			</description>
 		</method>
 		<method name="request_shore_capture">

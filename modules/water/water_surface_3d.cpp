@@ -858,8 +858,13 @@ static bool _underwater_setting_enabled() {
 }
 
 bool WaterSurface3D::is_underwater_effect_supported() {
+#ifdef WEB_ENABLED
+	// The ocean runs on WebGPU; the underwater pass (its own board task) does not yet.
+	return false;
+#else
 	RS *rs = RS::get_singleton();
 	return rs && rs->is_water_supported();
+#endif
 }
 
 bool WaterSurface3D::is_underwater_effect_active() const {
@@ -913,7 +918,7 @@ void WaterSurface3D::_update_underwater() {
 
 	RS *rs = RS::get_singleton();
 	// Active a little before the camera is under: the near plane reaches into the water first.
-	const bool active = cam && underwater_effect && is_visible_in_tree() && rs->is_water_supported() && rs->water_is_enabled() && _underwater_setting_enabled() && depth > -0.5f;
+	const bool active = cam && underwater_effect && is_visible_in_tree() && is_underwater_effect_supported() && rs->water_is_enabled() && _underwater_setting_enabled() && depth > -0.5f;
 	if (!active) {
 		if (underwater_quad->is_visible()) {
 			underwater_quad->set_visible(false);

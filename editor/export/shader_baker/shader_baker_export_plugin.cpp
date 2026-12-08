@@ -768,11 +768,13 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	// Answered as Atmosphere::device_supported() does: a target that reports no optional feature (WebGPU) has none.
 	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE;
-		// The ocean's compute shaders (modules/water, OceanGPU::device_supported()) ask the same question.
-		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_WATER;
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS; // Same device test as ParticleLightsRD::device_supported().
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS; // Same device test as Clouds::device_supported().
 	}
+
+	// GROUP_BAKE_REQUIRES_WATER is never unmet: OceanGPU::device_supported() asks for compute and the workgroup limits,
+	// and WebGPU's guaranteed minimums (16384 bytes of workgroup memory, 256 invocations) fit the largest FFT, so a web
+	// target runs the ocean as a native one does and its group is baked.
 
 	if (!bool(p_preset->get_project_setting("xr/shaders/enabled"))) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_XR;

@@ -4116,9 +4116,12 @@ Dictionary RenderingServer::get_async_compute_statistics() const {
 }
 
 bool RenderingServer::is_water_supported() const {
-#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+#if !defined(RD_ENABLED)
 	return false;
 #else
+	// Forward+ on a device with compute: native Vulkan, D3D12 and Metal, and WebGPU (the ocean's FFT needs 16 KiB of
+	// workgroup memory and 256 invocations, both of which WebGPU guarantees). OceanGPU::device_supported() checks the
+	// adapter's actual limits when the ocean is created and the node falls back to the flat plane if they fall short.
 	return RenderingDevice::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
 #endif
 }
