@@ -2312,6 +2312,7 @@ void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render
 		// in the push constant the draw loop sets (and firstInstance stays 0).
 		ci.base_index = use_first_instance ? i : 0;
 		ci.deformed = surf->owner->mesh_instance.is_valid();
+		ci.key = (uint64_t)(uintptr_t)surf; // The instance's surface: its region's size is learnt under it.
 		instances.push_back(ci);
 	}
 	if (instances.is_empty()) {
@@ -2402,6 +2403,7 @@ void RenderForwardClustered::_virtual_geometry_add_shadow_view(const Projection 
 		ci.base_index = use_first_instance ? i : 0;
 		ci.view_index = view_index;
 		ci.deformed = surf->owner->mesh_instance.is_valid();
+		ci.key = (uint64_t)(uintptr_t)surf;
 		virtual_geometry_shadow_instances.push_back(ci);
 		virtual_geometry_shadow_cpu_primitives += _virtual_geometry_cpu_primitives(surf);
 	}

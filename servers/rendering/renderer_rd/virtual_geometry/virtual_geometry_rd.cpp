@@ -1628,13 +1628,14 @@ RID VirtualGeometryRD::build_current_depth_pyramid(const Ref<RenderSceneBuffersR
 }
 
 uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, float p_margin) const {
-	// The most clusters a cut can hold is the number at the finest level.
-	uint32_t capacity = MIN(p_surface->leaf_cluster_count, p_context == CONTEXT_SHADOW ? max_clusters_per_shadow_view : max_clusters_per_instance);
+	// The room before the GPU has said what the region needs (see RegionNeed). The most clusters a cut can hold is the number
+	// at the finest level.
+	uint32_t capacity = MIN(p_surface->leaf_cluster_count, MIN(_region_ceiling(p_context), p_context == CONTEXT_SHADOW ? INITIAL_CLUSTERS_PER_SHADOW_VIEW : INITIAL_CLUSTERS_PER_INSTANCE));
 	if (p_context == CONTEXT_SHADOW) {
 		// A shadow map sees an instance at the size it has there: clusters about a few texels across, so the cut holds
 		// about the instance's area in texels over a constant. Most instances are small in most views, and a region
 		// each at the full size would cost memory a frame's worth of shadow views cannot spare. Generous on purpose: a
-		// cut that outgrows its region loses clusters (counted by the cull and warned about).
+		// cut that outgrows its region loses clusters until the GPU's count comes back and the region grows.
 		const float radius = p_surface->radius * p_max_scale;
 		const float distance = p_view.orthogonal ? 1.0f : MAX((p_instance.transform.origin - p_view.camera_position).length() - radius - p_margin, p_view.z_near);
 		const float diameter = 2.0f * radius * p_view.pixel_scale / distance / MAX(p_view.error_threshold, 0.1f);
@@ -1684,6 +1685,63 @@ void VirtualGeometryRD::_cluster_range(const SurfaceGPU *p_surface, const CullIn
 	r_count = p_surface->levels[last_level].first + p_surface->levels[last_level].count - r_first;
 }
 
+uint64_t VirtualGeometryRD::_region_key(const CullInstance &p_instance, uint64_t p_stats_key) {
+	uint64_t h = hash_murmur3_one_64(p_instance.key ? p_instance.key : (uint64_t)(uintptr_t)p_instance.surface);
+	h = hash_murmur3_one_64(p_instance.view_index, h);
+	return hash_murmur3_one_64(p_stats_key, h);
+}
+
+void VirtualGeometryRD::_counts_readback_done(const PackedByteArray &p_data, int64_t p_serial) {
+	if (!singleton) {
+		return;
+	}
+	PendingCounts *pending = singleton->pending_counts.getptr((uint64_t)p_serial);
+	if (!pending) {
+		return;
+	}
+	const Context context = (Context)pending->context;
+	const uint32_t ceiling = singleton->_region_ceiling(context);
+	const uint32_t n = MIN(pending->keys.size(), (uint32_t)(p_data.size() / sizeof(uint32_t)));
+	const uint32_t *counts = reinterpret_cast<const uint32_t *>(p_data.ptr());
+	HashMap<uint64_t, RegionNeed> &needs = singleton->region_needs[context];
+	for (uint32_t i = 0; i < n; i++) {
+		RegionNeed *need = needs.getptr(pending->keys[i]);
+		// Counted at another error scale than the region has now: a later count says what it needs.
+		if (!need || need->error_scale != pending->error_scales[i]) {
+			continue;
+		}
+		// The count is every cluster the cut wanted, those that did not fit included.
+		const uint32_t count = counts[i];
+		if (count > ceiling) {
+			// Past the ceiling: draw this instance coarser, by about as much as takes the cut to 85% of it (a cut's clusters
+			// go about as the square of the threshold). The same clusters every frame, where a full region would drop
+			// different ones by the order of the GPU's atomics.
+			need->error_scale = MIN(need->error_scale * Math::sqrt((float)count / (0.85f * ceiling)), 64.0f);
+			need->need = ceiling;
+			need->need_frame = pending->frame;
+			WARN_PRINT_ONCE(vformat("Virtual geometry: an instance wants %d clusters in one %s, more than rendering/virtual_geometry/%s (%d), so it is drawn coarser than the error threshold asks. Raise the setting if the detail matters.", (int)count, context == CONTEXT_SHADOW ? "shadow map" : "view", context == CONTEXT_SHADOW ? "max_clusters_per_shadow_view" : "max_clusters_per_instance", (int)ceiling));
+			continue;
+		}
+		if (need->error_scale > 1.0f && count < ceiling / 2) {
+			// Far enough below the ceiling again: back towards the threshold asked for.
+			need->error_scale = MAX(need->error_scale * Math::sqrt((float)count / (0.85f * ceiling)), 1.0f);
+			need->need = ceiling;
+			need->need_frame = pending->frame;
+			continue;
+		}
+		// The most it wanted lately, so the region does not shrink and grow from frame to frame; after a while without a
+		// count as high, it shrinks a quarter at a time.
+		if (count >= need->need) {
+			need->need = count;
+			need->need_frame = pending->frame;
+		} else if (pending->frame > need->need_frame + REGION_NEED_HOLD_FRAMES) {
+			need->need = MAX(count, need->need - need->need / 4);
+			need->need_frame = pending->frame;
+		}
+	}
+	singleton->pending_counts.erase((uint64_t)p_serial);
+}
+
 void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int64_t p_key, int64_t p_context, int64_t p_frame, int64_t p_instances) {
 	if (!singleton || p_data.size() < (int64_t)(STATS_WORDS * sizeof(uint32_t)) || p_context < 0 || p_context >= CONTEXT_MAX) {
 		return;
@@ -1705,7 +1763,7 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 		}
 	}
 	if (st[3] > 0) {
-		WARN_PRINT_ONCE(vformat("Virtual geometry: %d clusters did not fit the buffer region of their instance or the transient index buffer and were not drawn (holes in the mesh for a few frames while the index buffer grows). If it persists raise rendering/virtual_geometry/%s or rendering/virtual_geometry/max_visible_triangles.", (int)st[3], p_context == CONTEXT_SHADOW ? "max_clusters_per_shadow_view" : "max_clusters_per_instance"));
+		WARN_PRINT_ONCE(vformat("Virtual geometry: %d clusters did not fit the buffer region of their instance or the transient index buffer and were not drawn (holes in the mesh for a few frames while the regions and the index buffer grow to the GPU's count). If it persists raise rendering/virtual_geometry/max_visible_triangles.", (int)st[3]));
 	}
 	if (singleton->print_statistics) {
 		static uint32_t printed[CONTEXT_MAX] = {};
@@ -1723,6 +1781,12 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 			print_line(vformat("VG %soverflow: %d of the last 120 culls left clusters out, %d clusters in all", names[p_context], (int)overflowed[p_context], (int64_t)overflowed_clusters[p_context]));
 			overflowed[p_context] = 0;
 			overflowed_clusters[p_context] = 0;
+			uint32_t coarser = 0;
+			for (const KeyValue<uint64_t, RegionNeed> &kv : singleton->region_needs[p_context]) {
+				coarser += kv.value.error_scale > 1.0f ? 1 : 0;
+			}
+			const Buffers &rb = singleton->buffers[p_context];
+			print_line(vformat("VG %sregions: room for %d clusters (%d KB), %d regions known, %d drawn coarser to fit the ceiling", names[p_context], (int)rb.command_buffer_capacity, (int)((uint64_t)rb.command_buffer_capacity * COMMAND_STRIDE / 1024), (int)singleton->region_needs[p_context].size(), (int)coarser));
 			print_line(vformat("VG %scull work: %d tasks and clusters tested", names[p_context], (int)st[0]));
 			print_line(vformat("VG %striangles by estimated area (px2) <0.25 %d, <0.5 %d, <1 %d, <2 %d, <4 %d, <8 %d, <16 %d, <32 %d, more %d", names[p_context], (int)st[8], (int)st[9], (int)st[10], (int)st[11], (int)st[12], (int)st[13], (int)st[14], (int)st[15], (int)st[16]));
 		}
@@ -1831,6 +1895,13 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 
 	LocalVector<InstanceGPU> gpu_instances;
 	gpu_instances.resize(items.size());
+	HashMap<uint64_t, RegionNeed> &needs = region_needs[p_context];
+	const uint32_t ceiling = _region_ceiling(p_context);
+	PendingCounts counts_pending;
+	counts_pending.context = p_context;
+	counts_pending.frame = frame_now;
+	counts_pending.keys.resize(items.size());
+	counts_pending.error_scales.resize(items.size());
 	uint32_t total_commands = 0;
 	uint64_t estimated_triangles = 0;
 	uint64_t tested = 0; // The clusters the instances test, against all they have.
@@ -1863,16 +1934,32 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		const float margin = ci.deformed ? DEFORMED_MARGIN * s->radius * g.max_scale : 0.0f;
 		g.margin = margin;
 		g.flags = (ci.deformed && !deformed_bind_bounds) ? (uint32_t)INSTANCE_FLAG_DEFORMED : 0u;
-		g.pad0 = 0;
 		g.pad1 = 0;
-		_cluster_range(s, ci, g.max_scale, p_views[ci.view_index], margin, g.cluster_first, g.cluster_count);
+		// What the GPU counted for this region a few frames ago, and the error scale it draws at.
+		const uint64_t key = _region_key(ci, p_stats_key);
+		RegionNeed *need = needs.getptr(key);
+		if (!need) {
+			need = &needs.insert(key, RegionNeed())->value;
+		}
+		need->seen_frame = frame_now;
+		g.error_scale = need->error_scale;
+		counts_pending.keys[k] = key;
+		counts_pending.error_scales[k] = need->error_scale;
+		View view = p_views[ci.view_index];
+		view.error_threshold *= need->error_scale;
+		_cluster_range(s, ci, g.max_scale, view, margin, g.cluster_first, g.cluster_count);
 		if (s->partial) {
 			// A coarse cluster can stand in for finer ones that are not resident, so the level run does not hold.
 			g.cluster_first = 0;
 			g.cluster_count = s->cluster_count;
 		}
-		// A cut holds no more clusters than the levels it can come from do.
-		g.region_capacity = MAX(1u, MIN(_region_capacity(p_context, s, ci, g.max_scale, p_views[ci.view_index], margin), g.cluster_count));
+		// Room for what it needed lately and a quarter more, once the GPU has said; never past the ceiling, nor more than the
+		// levels it can come from hold.
+		uint32_t capacity = _region_capacity(p_context, s, ci, g.max_scale, view, margin);
+		if (need->need > 0) {
+			capacity = MAX(capacity, (uint32_t)MIN((uint64_t)need->need + need->need / 4 + 64, (uint64_t)s->leaf_cluster_count));
+		}
+		g.region_capacity = MAX(1u, MIN(MIN(capacity, ceiling), g.cluster_count));
 		g.count_slot = k;
 		g.view_index = ci.view_index;
 		{
@@ -2107,6 +2194,37 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 				rd->buffer_get_data_async(item.surface->feedback, callable_mp_static(&VirtualGeometryRD::_feedback_done).bind((int64_t)item.surface->id, (int64_t)frame_now), 0, item.surface->page_count * 2 * sizeof(uint32_t));
 			}
 			last = item.surface;
+		}
+	}
+
+	// What each region needed comes back a few frames later and sizes the regions of the frames after (RegionNeed).
+	{
+		const uint64_t serial = ++pending_counts_serial;
+		pending_counts.insert(serial, counts_pending);
+		rd->buffer_get_data_async(buffer.count_buffer, callable_mp_static(&VirtualGeometryRD::_counts_readback_done).bind((int64_t)serial), 0, items.size() * sizeof(uint32_t));
+		if ((serial & 127) == 0) {
+			// Regions of instances that are no longer culled, and readbacks that never came (a device lost).
+			LocalVector<uint64_t> stale;
+			for (int c = 0; c < CONTEXT_MAX; c++) {
+				stale.clear();
+				for (const KeyValue<uint64_t, RegionNeed> &kv : region_needs[c]) {
+					if (kv.value.seen_frame + 600 < frame_now) {
+						stale.push_back(kv.key);
+					}
+				}
+				for (const uint64_t &key : stale) {
+					region_needs[c].erase(key);
+				}
+			}
+			stale.clear();
+			for (const KeyValue<uint64_t, PendingCounts> &kv : pending_counts) {
+				if (kv.value.frame + 600 < frame_now) {
+					stale.push_back(kv.key);
+				}
+			}
+			for (const uint64_t &key : stale) {
+				pending_counts.erase(key);
+			}
 		}
 	}
 

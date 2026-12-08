@@ -4426,8 +4426,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 4096);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_shadow_view", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 2048);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 65536);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_shadow_view", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 65536);
 	GLOBAL_DEF("rendering/virtual_geometry/use_hierarchy", true);
 	GLOBAL_DEF("rendering/virtual_geometry/streaming/enabled", true);
 	GLOBAL_DEF("rendering/virtual_geometry/streaming/vertices", true);

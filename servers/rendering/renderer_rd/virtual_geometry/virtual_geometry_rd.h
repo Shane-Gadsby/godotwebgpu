@@ -115,6 +115,9 @@ public:
 		// Skinned or blend-shaped: the surface is drawn from the vertex buffer its mesh instance deforms, so the clusters' bounds,
 		// which are the bind pose's, say nothing sure about where they are (see TASKS.md 2.72, phase 3g).
 		bool deformed = false;
+		// The same from frame to frame for the same instance and surface (0: the surface's pointer stands in). Its region's size
+		// is learnt under this key, with the view and the viewport (see RegionNeed).
+		uint64_t key = 0;
 	};
 
 	// Which set of buffers a cull works in.
@@ -175,7 +178,7 @@ private:
 		uint32_t cluster_count;
 		float margin; // Deformed: how much nearer to the camera than the bind pose a cluster may be (world units).
 		uint32_t flags; // FLAG_*
-		uint32_t pad0;
+		float error_scale; // The view's error threshold is this many times bigger for this instance (see RegionNeed).
 		uint32_t pad1;
 	};
 	static_assert(sizeof(InstanceGPU) == 96, "Must match the shader.");
@@ -279,8 +282,39 @@ private:
 	};
 	Buffers buffers[CONTEXT_MAX];
 
-	uint32_t max_clusters_per_instance = 4096;
-	uint32_t max_clusters_per_shadow_view = 2048;
+	// The ceilings of a region (the project settings): a region grows to what the GPU counted, up to these.
+	uint32_t max_clusters_per_instance = 65536;
+	uint32_t max_clusters_per_shadow_view = 65536;
+	// The room a region starts with, before the GPU has said what it needs. A shadow view's is the estimate from the
+	// instance's size on the map, up to this: rocks that came into a cascade overflowed every few frames at 2048.
+	static constexpr uint32_t INITIAL_CLUSTERS_PER_INSTANCE = 4096;
+	static constexpr uint32_t INITIAL_CLUSTERS_PER_SHADOW_VIEW = 8192;
+	// How long a region keeps the most it needed before it may shrink to what it needs now, in frames.
+	static constexpr uint64_t REGION_NEED_HOLD_FRAMES = 120;
+
+	// What one instance's region in one view needed, from the GPU's own count (the count buffer, read back a few frames
+	// later). Which clusters a full region leaves out depends on the order of the GPU's atomics, so they flicker: the region
+	// grows to the count, and past the ceiling the instance's error threshold is raised until its cut fits, so it draws a
+	// little coarser rather than with holes.
+	struct RegionNeed {
+		uint32_t need = 0; // The most clusters it wanted lately (0: no count has come back yet).
+		uint64_t need_frame = 0; // The frame of that count.
+		uint64_t seen_frame = 0; // The last frame it was culled.
+		float error_scale = 1.0f;
+	};
+	HashMap<uint64_t, RegionNeed> region_needs[CONTEXT_MAX];
+	// A cull's count readback on its way: which region each count is for, and the error scale it was counted at.
+	struct PendingCounts {
+		uint32_t context = 0;
+		uint64_t frame = 0;
+		LocalVector<uint64_t> keys;
+		LocalVector<float> error_scales;
+	};
+	HashMap<uint64_t, PendingCounts> pending_counts;
+	uint64_t pending_counts_serial = 0;
+	static void _counts_readback_done(const PackedByteArray &p_data, int64_t p_serial);
+	static uint64_t _region_key(const CullInstance &p_instance, uint64_t p_stats_key);
+	uint32_t _region_ceiling(Context p_context) const { return p_context == CONTEXT_SHADOW ? max_clusters_per_shadow_view : max_clusters_per_instance; }
 	uint32_t max_visible_indices = 48000000;
 	void _ensure_index_buffer(Buffers &r_buffers);
 

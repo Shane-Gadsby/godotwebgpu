@@ -4084,9 +4084,8 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   depth pyramid. The shadow pass draws the surface's full vertex buffers (the shadow variant's positions-only buffer has
   other indices), as the depth pass already did. The camera, shadow and motion culls keep their own buffers
   (`VirtualGeometryRD::Context`), because the shadow passes draw between the camera's cull and the camera's draws. A shadow
-  view gives an instance a region sized from its size on the map (the many small ones cost little), capped by
-  `rendering/virtual_geometry/max_clusters_per_shadow_view` (default 2048); clusters that do not fit are counted by the
-  cull and warned about once, so a hole is not silent.
+  view gives an instance a region sized from its size on the map (the many small ones cost little), and since task 147
+  every region grows to what the GPU counted (below, "the regions grow to the GPU's count").
 - **Fewer clusters tested.** The clusters of a level sit together in the array, so for an instance in a view the cull can
   tell from each level's smallest own error and largest parent error which levels could hold a drawn cluster, and tests
   only that run of levels (`_cluster_range()`); the region of commands is never bigger than the run. In the 20 x 20 field
@@ -4955,8 +4954,33 @@ the order of the GPU's atomics, so two runs of the same frames differ (RMSE 0.01
 flicker as the camera moves. The warning is printed once, so it reads like start-up growth; `GODOT_VG_STATS=1` now prints a
 "VG overflow" line (and "VG shadow overflow") with how many of the last 120 culls left clusters out. The cost of the missing
 clusters is small (shadow draws 0.86 ms at the default caps, 0.87 raised), so phase 4's numbers stand. Shadows at 2 texels
-need few enough clusters that none overflow here; the crowd never overflows. Not fixed: raising the defaults or sizing the
-regions from the GPU's own count is its own task.
+need few enough clusters that none overflow here; the crowd never overflows.
+
+*The regions grow to the GPU's count (board task 147, 2026-12-08).* The cull's count per instance already holds every
+cluster the cut wanted, the ones that did not fit included, so the count buffer is read back after each cull
+(asynchronously, 4 bytes an instance) and sizes that instance's region in the frames after: the most it wanted lately
+and a quarter more, held for 120 frames and then shrunk a quarter at a time. A region is keyed by the instance's surface,
+the view (each shadow cascade its own) and the viewport. The two settings are now ceilings, both 65536 by default; an
+instance that wants more is drawn with its error threshold raised until its cut fits (the instance's `error_scale`,
+which the cull multiplies the view's threshold by), so it is a little coarser, the same every frame, and a warning names
+the setting once. Before a count comes back a region starts at the old sizes, except that a shadow view's estimate may
+now go to 8192 clusters: at 2048 the rocks that came into a cascade overflowed in about 10 of every 120 shadow culls even
+with growth, and a new region has no count yet. In the frames before growth lands which clusters drop still depends on the
+order of the atomics; making that drop deterministic would need the cut sorted or a second pass, and the growth makes it
+rare enough not to be worth it.
+
+Results, 1 px and 1 texel at the engine's default caps (`threshold_sweep.sh` with `CAP=` and `CAP=65536`):
+- Two runs at 1 px give the same pictures: worst RMSE 0.0185 before (FAIL), 0.00000 after (PASS).
+- d1 (default caps) against caps raised to 65536: up to RMSE 0.0216 before, 0 after; over 240 video frames the
+  difference from the raised caps moved by 0.016 a frame before (the flicker), 0 after.
+- `GODOT_VG_STATS=1` over the 3000-frame flight: every shadow cull overflowed before (120 of 120, about 330,000 clusters
+  per 120 culls); after, only the very first culls do (the first 120: one cull, the start), then none.
+- Memory (the flight, "VG regions" lines): the shadow command buffer has room for 1.06 M clusters (20.8 MB; 16.0 MB with
+  the 2048 start); the camera's has 2.0 M (39.2 MB), all of it from the first frames, when 576 rocks each got the 4096
+  starting room; the buffers never shrink. A region at the ceiling is 1.25 MB. Shrinking the camera's starting room to the
+  learnt counts would save most of the 39 MB: not done here.
+- `run.sh`: 115 PASS, 0 FAIL; the VG doctests 16 of 16. Web: virtual geometry never runs on WebGPU, so the web check is
+  only that the nothreads template builds with the change, which it does.
 
 *Tests.* `threshold_sweep.sh` (under `xvfb-run`, holding the GPU lock; about 70 minutes with four rounds) runs every arm with
 both caps at 65536 through a copy of the project with an `override.cfg`, plus `d1`, 1 px at the engine's default caps. Its
@@ -4981,9 +5005,10 @@ Known limits (each a deliberate cut, listed so the next phase starts from them):
   tasks, tested before the task pass) is the next step for meshes of millions of clusters or thousands of instances.
 - Shadow detail follows the shadow map, so a shadow can sit up to the threshold in texels off the surface it shades;
   at 1 texel the usual shadow bias covers it, a coarse value can show as self-shadowing (see the property's description).
-- The draw's buffer region has a fixed ceiling: `max_clusters_per_instance` (default 4096) for the camera and the motion list,
-  `max_clusters_per_shadow_view` (default 2048) for a shadow view. A mesh close up at a tiny threshold can want more:
-  clusters past the room are not drawn and a warning says so once.
+- A draw's buffer region grows to the GPU's count a few frames late: in those frames a region that is too small leaves
+  clusters out, and which ones depends on the order of the GPU's atomics (a deterministic drop would need the cut sorted
+  or a second pass). Past the ceiling (`max_clusters_per_instance`, `max_clusters_per_shadow_view`, both 65536) the
+  instance draws coarser instead.
 - The rendering info's GPU count lags a few frames and leaves a surface at a coarser mesh LOD as the CPU counted it.
 - **The vertices stream since phase 3b** (above); the cluster records (80 bytes each, a tenth of the payload) and the tasks
   stay whole in video memory, and, without a page file, the whole blob and the mesh's vertex data stay in system memory (with one they do not, below; and an imported scene's meshes never build them, 3d).

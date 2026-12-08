@@ -66,7 +66,7 @@ struct Instance {
 	uint cluster_count;
 	float margin; // deformed (skinned or blend shaped) instances: how much nearer than its bind pose a cluster may be, in world units
 	uint flags; // 1: deformed. The clusters' bounds are the bind pose's, so no frustum or depth pyramid test of them, and the margin
-	uint pad0;
+	float error_scale; // the view's error threshold is this many times bigger for this instance: one whose cut outgrew the ceiling of its region draws coarser
 	uint pad1;
 };
 
@@ -387,6 +387,7 @@ void main() {
 		}
 		Instance inst = instances.data[params.instance_first + instance_local];
 		view = views.data[inst.view_index];
+		view.params.y *= inst.error_scale;
 		uint item = gl_GlobalInvocationID.x;
 		if (item < inst.cluster_count) {
 			uint ci = inst.cluster_first + item;
@@ -411,6 +412,7 @@ void main() {
 		if (instance_local < params.instance_count && task_index < params.task_total) {
 			Instance inst = instances.data[params.instance_first + instance_local];
 			view = views.data[inst.view_index];
+			view.params.y *= inst.error_scale;
 			passed = task_visible(inst, tasks.data[task_index]);
 			if (passed) {
 				slot = atomicAdd(wg_count, 1u);
@@ -433,6 +435,7 @@ void main() {
 	uvec2 listed = work.data[params.work_offset + gl_WorkGroupID.x];
 	Instance inst = instances.data[listed.x];
 	view = views.data[inst.view_index];
+	view.params.y *= inst.error_scale;
 	Task t = tasks.data[listed.y];
 	uint lane = gl_LocalInvocationIndex;
 	if (lane == 0u) {
