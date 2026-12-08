@@ -26,9 +26,9 @@ for b in range(nb):
         for m in re.finditer(r"^CLOUDPASSES:(.*)$", text, re.M):
             passes.setdefault(b, []).append(m.group(1))
 good = set()
-for (b, arm), v in data.items():
+for (b, arm), rows in data.items():
     if arm == "none":
-        for r, x in v:
+        for r, x in rows:
             if x < 1.6 * floor:
                 good.add((b, r))
 arms: list[str] = []
