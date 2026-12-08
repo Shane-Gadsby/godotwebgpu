@@ -10,6 +10,8 @@
 #    freezes what spec_constants_overridable() rejects), built with no constants. Both lists below are known
 #    failures; one that starts passing fails the run so it gets removed.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 out="${1:?usage: run_spec_ops.sh <scratch_dir>}"

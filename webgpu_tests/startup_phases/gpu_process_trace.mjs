@@ -30,6 +30,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync, writeFileSync, mkdtempSync } from 'fs';
 import { join, extname, dirname, resolve as resolvePath } from 'path';
 import { fileURLToPath } from 'url';
+import * as launcher from '../lib/launch.mjs';
 import { tmpdir } from 'os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -87,16 +88,14 @@ if (!pw) {
 	process.exit(1);
 }
 
-const browserArgs = SOFTWARE_ADAPTER
-	? ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu']
-	: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist', '--gpu-no-context-lost'];
-const executablePath = process.env.CHROMIUM_PATH || (SOFTWARE_ADAPTER ? undefined : '/usr/bin/google-chrome-stable');
-const context = await pw.chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'godot-gpu-trace-')), {
+const context = await launcher.launchChrome({
+	pw,
+	mode: SOFTWARE_ADAPTER ? 'software' : 'real',
 	headless: SOFTWARE_ADAPTER,
-	...(executablePath ? { executablePath } : {}),
-	...(SOFTWARE_ADAPTER ? {} : { ignoreDefaultArgs: ['--enable-unsafe-swiftshader'] }),
-	args: browserArgs,
-	viewport: { width: 1280, height: 720 },
+	executablePath: process.env.CHROMIUM_PATH || undefined,
+	args: SOFTWARE_ADAPTER ? [] : ['--gpu-no-context-lost'],
+	userDataDir: true,
+	launchOptions: { viewport: { width: 1280, height: 720 } },
 });
 const page = await context.newPage();
 await page.addInitScript({ path: join(__dirname, 'instrument.js') });

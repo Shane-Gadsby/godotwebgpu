@@ -42,6 +42,8 @@
 # first if a long capture is producing too much disk I/O or taking too long.
 
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 GODOT_BIN="${1:?Usage: capture_native_vulkan.sh <godot_binary> <project_dir> <out_dir> [duration_seconds] [fps]}"
 PROJECT_DIR="${2:?missing project_dir}"

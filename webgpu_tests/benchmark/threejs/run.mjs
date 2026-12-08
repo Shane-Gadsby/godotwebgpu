@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pw = await import(path.resolve(__dirname, '../../scene_smoketest/node_modules/playwright/index.mjs'));
+import { launchChrome } from '../../lib/launch.mjs';
 
 const scene = process.argv[2] || 'scene_a.html';
 const PORT = 8098;
@@ -38,10 +39,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, async () => {
   console.log(`Server ready on port ${PORT}, serving ${scene}`);
-  const browser = await pw.chromium.launch({
-    headless: false,
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer'],
-  });
+  const browser = await launchChrome({ pw, mode: 'real', headless: false });
   const page = await browser.newPage();
 
   page.on('console', msg => console.log(msg.text()));

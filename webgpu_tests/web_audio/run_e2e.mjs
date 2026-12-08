@@ -24,6 +24,7 @@ import { createServer } from 'http';
 import { existsSync, readFileSync, statSync } from 'fs';
 import { dirname, extname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome, launchFirefox } from '../lib/launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -34,7 +35,6 @@ const option = (name) => {
 };
 const only = option('--only');
 const echoConsole = args.includes('--console'); // Echo the page's console, for triage.
-const chromePath = option('--chrome') ?? '/usr/bin/google-chrome-stable';
 const editor = process.env.EDITOR_BIN ?? join(root, 'bin/godot.linuxbsd.editor.x86_64');
 
 function parse(lines) {
@@ -219,21 +219,15 @@ if (!native.done) {
 	process.exit(1);
 }
 
-const { chromium, firefox } = await import('playwright');
 // Headed system Chrome with the Vulkan flags, as every real-GPU tier launches it (TASKS §3 trap 43): headless Chrome
 // lost its WebGPU adapter entirely with Chrome 156.0.8078.79 ("WebGPU adapter not found", 2026-10-30). Run under
-// xvfb-run (local_ci.sh does) to keep the window off the desktop.
+// xvfb-run (local_ci.sh does) to keep the window off the desktop. CI=1 runs the software adapter instead.
 const browser = option('--browser') === 'firefox'
-	? await firefox.launch({
+	? await launchFirefox({
 		headless: !!process.env.CI,
-		firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webrender.all': true, 'dom.webgpu.workers.enabled': true, 'gfx.webgpu.ignore-blocklist': true, 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 },
+		prefs: { 'dom.webgpu.workers.enabled': true, 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 },
 	})
-	: await chromium.launch({
-		headless: !!process.env.CI,
-		executablePath: existsSync(chromePath) ? chromePath : undefined,
-		ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-		args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-	});
+	: await launchChrome({ mode: 'auto', executablePath: option('--chrome') });
 let failed = 0;
 let ran = 0;
 for (const [name, isolated] of [['nothreads', false], ['threads', true]]) {

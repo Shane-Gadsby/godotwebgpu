@@ -47,7 +47,7 @@ import pw from 'playwright';
 import { decodePng } from '../screenshot_comparison/png.mjs';
 import { FEATURES, UNCOVERED, CATEGORIES, PARITY_TOLERANCE, byId } from './features.mjs';
 import { attachAudit } from '../scene_smoketest/webgpu_audit.mjs';
-import { FIREFOX_WEBGPU_PREFS } from '../scene_smoketest/firefox_prefs.mjs';
+import { launchChrome, launchFirefox } from '../lib/launch.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // --baked runs against export_baked/ (made by `BAKE=1 ./export.sh`) and additionally asserts the
@@ -171,17 +171,10 @@ async function launchBrowser(name) {
   if (name === 'chrome') {
     // System Chrome with the user's own launcher flags (see scene_smoketest/run_scenes.mjs):
     // --use-angle=vulkan / --use-vulkan=native / --no-sandbox make it report "WebGL2 missing".
-    return pw.chromium.launch({
-      headless: !!process.env.CI,
-      ...(process.env.CI ? {} : { executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'] }),
-      args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-    });
+    return launchChrome({ pw, mode: 'auto' });
   }
   if (name === 'firefox') {
-    return pw.firefox.launch({
-      headless: !!process.env.CI,
-      firefoxUserPrefs: FIREFOX_WEBGPU_PREFS,
-    });
+    return launchFirefox({ pw, headless: !!process.env.CI });
   }
   return null;
 }

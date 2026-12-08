@@ -10,6 +10,8 @@
 # 4. compare_interface.py: bindings and override ids, bin/wgsl_convert_cli vs spirv-cross on preprocessed input
 # 5. validate_wgsl.mjs: every output through Chrome's WGSL compiler (real GPU, headed)
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"

@@ -15,6 +15,7 @@ import { createServer } from 'http';
 import { readFileSync, writeFileSync, existsSync, statSync } from 'fs';
 import { join, dirname, extname } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome } from '../lib/launch.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
@@ -67,12 +68,8 @@ server.listen(0, async () => {
 	let browser;
 	try {
 		const pw = await import('playwright');
-		const executablePath = process.platform === 'darwin'
-			? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-			: process.platform === 'win32'
-				? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-				: '/usr/bin/google-chrome';
-		browser = await pw.chromium.launch({ headless: false, executablePath });
+		// Real adapter, headed: without the WebGPU flags this launch had no adapter to convert shaders for.
+		browser = await launchChrome({ pw, mode: 'real', headless: false });
 		const context = await browser.newContext();
 		const page = await context.newPage();
 

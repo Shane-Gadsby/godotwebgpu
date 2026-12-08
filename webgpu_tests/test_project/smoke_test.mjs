@@ -20,6 +20,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome } from '../lib/launch.mjs';
 import { dirname } from 'path';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -94,10 +95,9 @@ async function main() {
     console.log(`Server: ${url}\n`);
 
     // Launch browser
-    let chromium;
+    let pw;
     try {
-        const pw = await import('playwright');
-        chromium = pw.chromium;
+        pw = await import('playwright');
     } catch {
         console.error('ERROR: Playwright not installed.');
         console.error('  npm install playwright && npx playwright install chromium');
@@ -106,22 +106,10 @@ async function main() {
     }
 
     console.log('Launching Chrome with WebGPU...');
-    // CI runners have no GPU and no working Vulkan ANGLE backend, so
-    // --use-angle=vulkan fails there with "WebGL2 missing" (ANGLE can't stand
-    // up a Vulkan context at all) -- see screenshot_comparison/screenshot_tests.mjs,
-    // which already solves this the same way for the same reason.
-    const isCI = !!process.env.CI;
-    const browser = await chromium.launch({
-        headless: false, // WebGPU requires headed mode on most systems
-        args: isCI
-            ? ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu']
-            : [
-                '--enable-unsafe-webgpu',
-                '--enable-features=Vulkan,UseSkiaRenderer',
-                '--disable-gpu-sandbox',
-                '--use-angle=vulkan',
-            ],
-    });
+    // CI runners have no GPU and no working Vulkan ANGLE backend, so --use-angle=vulkan fails there with
+    // "WebGL2 missing" (ANGLE can't stand up a Vulkan context at all); lib/launch.mjs picks swiftshader there and the
+    // system Chrome on the real adapter anywhere else.
+    const browser = await launchChrome({ pw, mode: 'auto', headless: process.env.CI ? false : undefined });
 
     const page = await browser.newPage();
 

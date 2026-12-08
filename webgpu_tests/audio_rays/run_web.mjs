@@ -4,11 +4,11 @@
 import { createServer } from 'http';
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'fs';
 import { extname, join } from 'path';
-import { chromium } from 'playwright';
+import { launchChrome } from '../lib/launch.mjs';
 
 const [exportsDir, outPath] = process.argv.slice(2);
 const ci = process.argv.indexOf('--chrome');
-const chromePath = ci > 0 ? process.argv[ci + 1] : '/usr/bin/google-chrome-stable';
+const chromePath = ci > 0 ? process.argv[ci + 1] : undefined;
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 
 // A threaded export needs cross-origin isolation (SharedArrayBuffer).
@@ -34,12 +34,7 @@ function serve(dir, isolated) {
 }
 
 writeFileSync(outPath, '');
-const browser = await chromium.launch({
-	headless: !!process.env.CI,
-	executablePath: existsSync(chromePath) ? chromePath : undefined,
-	ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-});
+const browser = await launchChrome({ mode: 'auto', executablePath: ci > 0 ? chromePath : undefined });
 let failed = 0;
 for (const name of readdirSync(exportsDir).sort()) {
 	const server = await serve(join(exportsDir, name), name.endsWith('-Web-Threads'));

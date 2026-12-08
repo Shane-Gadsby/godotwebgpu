@@ -14,6 +14,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync, writeFileSync } from 'fs';
 import { join, extname, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome } from './lib/launch.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -297,17 +298,10 @@ async function main() {
     console.log(`Server at ${url}`);
 
     console.log('Launching Chrome via Playwright...');
-    const { chromium } = await import(join(__dirname, 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
-
-    const browser = await chromium.launch({
-        headless: false,  // WebGPU often needs headed mode
-        args: [
-            '--enable-unsafe-webgpu',
-            '--enable-features=Vulkan',
-            '--disable-gpu-shader-disk-cache',
-            '--disable-gpu-program-cache',
-            '--gpu-no-context-lost',
-        ],
+    const browser = await launchChrome({
+        mode: 'real',
+        headless: false,
+        args: ['--disable-gpu-shader-disk-cache', '--disable-gpu-program-cache', '--gpu-no-context-lost'],
     });
 
     const context = await browser.newContext({

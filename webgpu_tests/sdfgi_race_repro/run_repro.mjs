@@ -17,6 +17,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync } from 'fs';
 import { join, extname } from 'path';
 import { fileURLToPath } from 'url';
+import * as launcher from '../lib/launch.mjs';
 import { dirname } from 'path';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,35 +47,8 @@ function startServer(port = 0) {
 }
 
 async function launchChrome(pw) {
-    const isCI = !!process.env.CI;
-    const useRealGpu = !!process.env.WEBGPU_REAL_GPU;
-
-    if (useRealGpu) {
-        return pw.chromium.launch({
-            headless: true,
-            args: [
-                '--enable-unsafe-webgpu',
-                '--enable-features=Vulkan',
-                '--use-vulkan',
-                '--use-angle=vulkan',
-                '--use-vulkan=native',
-                '--ignore-gpu-blocklist',
-                '--no-sandbox',
-            ],
-        });
-    }
-    if (isCI) {
-        return pw.chromium.launch({
-            headless: true,
-            args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu'],
-        });
-    }
-    const executablePath = process.platform === 'darwin'
-        ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-        : process.platform === 'win32'
-            ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-            : '/usr/bin/google-chrome-stable';
-    return pw.chromium.launch({ headless: false, executablePath, args: ['--use-vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'] });
+    // WEBGPU_REAL_GPU=1 or a local run: system Chrome, headed, the real adapter; CI: swiftshader, headless.
+    return launcher.launchChrome({ pw, mode: 'auto' });
 }
 
 async function main() {

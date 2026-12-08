@@ -12,6 +12,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync, writeFileSync, mkdtempSync } from 'fs';
 import { join, extname, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import * as launcher from '../lib/launch.mjs';
 import { tmpdir } from 'os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -29,13 +30,7 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
-const { chromium } = await import(join(__dirname, '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
-const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'trace-')), {
-		executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-	headless: false,
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist', '--gpu-no-context-lost', '--disable-gpu-shader-disk-cache', '--disable-gpu-program-cache'],
-	viewport: { width: 1280, height: 720 },
-});
+const ctx = await launcher.launchChrome({ mode: 'real', headless: false, userDataDir: true, args: ['--gpu-no-context-lost', '--disable-gpu-shader-disk-cache', '--disable-gpu-program-cache'], launchOptions: { viewport: { width: 1280, height: 720 } } });
 const page = await ctx.newPage();
 await page.addInitScript({ path: join(__dirname, 'instrument.js') });
 

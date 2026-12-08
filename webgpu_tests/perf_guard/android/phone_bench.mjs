@@ -29,6 +29,7 @@
 import { createServer } from 'http';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync } from 'fs';
 import { execFileSync, spawn } from 'child_process';
+import { REAL_GPU_ARGS } from '../../lib/launch.mjs';
 import { join, extname, resolve } from 'path';
 
 const argv = process.argv.slice(2);
@@ -279,7 +280,7 @@ async function launch(browser, url) {
 		// PB_LOCAL_ARGS replaces the flags, e.g. a software adapter so a harness check does not touch the real GPU.
 		const extra = process.env.PB_LOCAL_ARGS ? process.env.PB_LOCAL_ARGS.split(' ') : null;
 		const a = /firefox/.test(LOCAL) ? ['-no-remote', '-profile', prof, ...(extra || []), url]
-			: ['--user-data-dir=' + prof, '--no-first-run', ...(extra || ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist']), url];
+			: ['--user-data-dir=' + prof, '--no-first-run', ...(extra || REAL_GPU_ARGS), url];
 		localProc = spawn(LOCAL, a, { stdio: 'ignore' });
 		return;
 	}

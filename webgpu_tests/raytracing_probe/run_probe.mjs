@@ -21,8 +21,7 @@ import { createServer } from 'http';
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'fs';
 import { dirname, join, extname } from 'path';
 import { fileURLToPath } from 'url';
-import { mkdtempSync } from 'fs';
-import { tmpdir } from 'os';
+import { launchChrome } from '../lib/launch.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -63,23 +62,13 @@ if (flag('url-only')) {
 	await new Promise(() => {});
 }
 
-const pw = await import(join(__dirname, '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
 let browser;
 let context;
 if (software) {
-	browser = await pw.chromium.launch({
-		headless: true,
-		args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu', '--ignore-gpu-blocklist', '--no-sandbox'],
-	});
+	browser = await launchChrome({ mode: 'software', headless: true, noSandbox: true, args: ['--ignore-gpu-blocklist'] });
 	context = await browser.newContext();
 } else {
-	context = await pw.chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'rtprobe-')), {
-		executablePath: '/usr/bin/google-chrome-stable',
-		ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-		headless: false,
-		viewport: { width: 1280, height: 900 },
-		args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-	});
+	context = await launchChrome({ mode: 'real', headless: false, userDataDir: true, launchOptions: { viewport: { width: 1280, height: 900 } } });
 }
 const page = await context.newPage();
 page.on('console', (m) => {

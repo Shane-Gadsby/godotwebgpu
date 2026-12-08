@@ -4,6 +4,8 @@
 # Under xvfb-run with Vulkan, not --headless, so the export-time shader baker runs as it does for a user.
 # EDITOR_BIN overrides the editor.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TIER="$ROOT/webgpu_tests/async_readback"
 PROJ="$TIER/project"

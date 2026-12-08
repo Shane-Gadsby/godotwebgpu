@@ -15,7 +15,7 @@
 // print_line() debug instrumentation reaches you), live as it happens, and a
 // final "[error] N" summary line when the duration elapses.
 
-import { chromium } from 'playwright';
+import { launchChrome } from '../lib/launch.mjs';
 import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname } from 'path';
@@ -58,11 +58,7 @@ const { server, port } = await startServer(DIR);
 // them you will get a build that "runs" but tells you nothing about real GPU
 // behavior. Always sanity-check the adapter is real (e.g. the engine's own
 // startup log line naming the GPU) before trusting a capture.
-const browser = await chromium.launch({
-    headless: false,
-    executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-});
+const browser = await launchChrome({ mode: 'real', headless: false });
 const page = await browser.newPage({ viewport: { width: VIEWPORT_W, height: VIEWPORT_H } });
 
 let errorCount = 0;

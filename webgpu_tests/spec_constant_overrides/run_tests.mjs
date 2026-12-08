@@ -34,7 +34,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, extname, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
-import { createRequire } from 'module';
+import { launchChrome } from '../lib/launch.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -117,43 +117,17 @@ function startServer() {
 }
 
 async function runOnGpu(wgsl) {
-    let chromium;
-    try {
-        ({ chromium } = await import('playwright'));
-    } catch {
-        // Worktrees and fresh checkouts have no node_modules of their own; the scene smoketest's install is the one
-        // every other tier shares.
-        try {
-            ({ chromium } = createRequire(join(REPO_ROOT, 'webgpu_tests', 'scene_smoketest', 'package.json'))('playwright'));
-        } catch {
-            return { skipped: 'playwright is not installed (npm install)' };
-        }
-    }
-
-    // Explicit args rather than Playwright's defaults, which inject
-    // --enable-unsafe-swiftshader and fight a real Vulkan driver — the same
-    // reasoning as scene_smoketest/run_scenes.mjs's launchChrome().
-    const launchOpts = process.env.CI && !process.env.WEBGPU_REAL_GPU
-        ? {
-            headless: true,
-            args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu'],
-        }
-        : {
-            headless: false,
-            executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-            args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-        };
-    // WEBGPU_TEST_BROWSER points at a Chromium/Chrome executable to use instead
-    // of Playwright's bundled one — needed wherever the installed playwright
-    // package and the available browser build don't match.
-    if (process.env.WEBGPU_TEST_BROWSER) {
-        launchOpts.executablePath = process.env.WEBGPU_TEST_BROWSER;
-    }
-
+    // WEBGPU_TEST_BROWSER points at a Chromium/Chrome executable to use instead of the usual one (the system Chrome,
+    // or Playwright's bundled one in CI): needed wherever the installed playwright package and the available
+    // browser build don't match. A worktree or fresh checkout has no node_modules of its own; the launch helper
+    // finds the scene smoketest's install, the one every other tier shares.
     let browser;
     try {
-        browser = await chromium.launch(launchOpts);
+        browser = await launchChrome({ mode: 'auto', executablePath: process.env.WEBGPU_TEST_BROWSER || undefined });
     } catch (e) {
+        if (/playwright is not installed/.test(e.message)) {
+            return { skipped: 'playwright is not installed (npm install)' };
+        }
         return { skipped: `could not launch a browser: ${e.message.split('\n')[0]}` };
     }
 

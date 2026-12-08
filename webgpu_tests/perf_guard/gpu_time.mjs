@@ -14,7 +14,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { FIREFOX_WEBGPU_PREFS } from '../scene_smoketest/firefox_prefs.mjs';
+import { launchBrowser } from '../lib/launch.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
 const DIR = resolve(arg('dir'));
@@ -29,16 +29,9 @@ const server = createServer((q, r) => {
 	r.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }); r.end(readFileSync(f));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const { chromium, firefox } = await import(join(HERE, '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
 // --browser firefox: Firefox exposes 'timestamp-query' too (work task 11); uncapped there is layout.frame_rate=0 (ASAP mode).
 const BROWSER = arg('browser', 'chrome');
-const browser = BROWSER === 'firefox' ? await firefox.launch({
-	headless: false, firefoxUserPrefs: { ...FIREFOX_WEBGPU_PREFS, ...(UNCAPPED ? { 'layout.frame_rate': 0 } : {}) },
-}) : await chromium.launch({
-	headless: false, executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist', '--enable-webgpu-developer-features',
-		...(UNCAPPED ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])],
-});
+const browser = await launchBrowser(BROWSER, { mode: 'real', headless: false, uncapped: UNCAPPED, devFeatures: true });
 const page = await browser.newPage(SIZE ? { viewport: { width: +SIZE.split('x')[0], height: +SIZE.split('x')[1] } } : {});
 page.on('console', (m) => { if (m.text().startsWith('[gpu_time]')) console.log(m.text()); });
 const PASSES = process.argv.includes('--passes');

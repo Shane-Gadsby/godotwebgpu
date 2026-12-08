@@ -14,6 +14,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome } from '../lib/launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
@@ -56,17 +57,6 @@ function serve(dir) {
 	});
 }
 
-const { chromium } = await import(join(HERE, '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
-const CI = !!process.env.CI;
-const launchOpts = CI
-	? { headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu'] }
-	: {
-		headless: false,
-		executablePath: '/usr/bin/google-chrome-stable',
-		ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-		args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-	};
-
 const INSTRUMENT = () => {
 	window.__stat = { calls: {}, writeBytes: 0, frames: 0, on: false };
 	const wrap = (cls) => {
@@ -96,7 +86,7 @@ const INSTRUMENT = () => {
 };
 
 let failures = 0;
-const browser = await chromium.launch(launchOpts);
+const browser = await launchChrome({ mode: 'auto' });
 for (const scene of scenes) {
 	if (missing.includes(scene)) { console.log(`  SKIP  ${scene} (no export)`); continue; }
 	const server = await serve(join(EXPORTS, scene));

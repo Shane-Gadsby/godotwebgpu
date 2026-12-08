@@ -3,6 +3,7 @@
 import { createServer } from 'http';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import * as launcher from '../lib/launch.mjs';
 import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -12,12 +13,7 @@ const server = createServer((req, res) => { res.writeHead(200, { 'Content-Type':
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 for (const name of ['chromium', 'firefox']) {
-	const ctx = await pw[name].launchPersistentContext(mkdtempSync(join(tmpdir(), `feat-${name}-`)), {
-		...((typeof name!=='undefined' && name!=='chromium') ? {} : { executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'] }),
-		headless: false,
-		args: name === 'chromium' ? ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'] : [],
-		firefoxUserPrefs: name === 'firefox' ? { 'dom.webgpu.enabled': true, 'gfx.webrender.all': true, 'gfx.webgpu.ignore-blocklist': true } : undefined,
-	});
+	const ctx = await launcher.launchBrowser(name, { pw, mode: 'real', headless: false, userDataDir: true });
 	const page = await ctx.newPage();
 	await page.goto(url);
 	const out = await page.evaluate(async () => {

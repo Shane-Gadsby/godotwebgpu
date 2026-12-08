@@ -53,6 +53,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync } from 'fs';
 import { join, extname, dirname } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import * as browsers from '../lib/launch.mjs';
 import pw from 'playwright';
 import { decodePng } from '../screenshot_comparison/png.mjs';
 
@@ -194,26 +195,11 @@ function startServer() {
 
 /** Mirrors test_font_visual.mjs / run_scenes.mjs so this runs wherever they do. */
 async function launchBrowser(browserName) {
-  const isCI = !!process.env.CI;
   if (browserName === 'chrome') {
-    if (process.env.WEBGPU_REAL_GPU) {
-      return pw.chromium.launch({
-        headless: false,
-        executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-        args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-      });
-    }
-    return pw.chromium.launch({
-      headless: true,
-      args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer',
-        '--use-angle=swiftshader', '--enable-gpu'],
-    });
+    return browsers.launchChrome({ pw, mode: process.env.WEBGPU_REAL_GPU ? 'real' : 'software' });
   }
   if (browserName === 'firefox') {
-    return pw.firefox.launch({
-      headless: isCI,
-      firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webgpu.force-enabled': true },
-    });
+    return browsers.launchFirefox({ pw, headless: !!process.env.CI });
   }
   return null;
 }

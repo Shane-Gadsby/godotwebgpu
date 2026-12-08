@@ -2,6 +2,8 @@
 # Runs the async readback project natively (Vulkan, Forward+) under xvfb-run and prints its W66RESULT line.
 # EDITOR_BIN overrides the editor. Exit status: the project's (0 = every check passed).
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJ="$ROOT/webgpu_tests/async_readback/project"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"

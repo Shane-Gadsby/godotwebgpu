@@ -14,6 +14,7 @@ import { readFileSync, existsSync, statSync, mkdtempSync } from 'fs';
 import { join, extname, resolve } from 'path';
 import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
+import * as launcher from '../lib/launch.mjs';
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
 const DIR = resolve(arg('dir')), WAIT = +arg('wait', 7000), TOP = +arg('top', 50);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png' };
@@ -23,8 +24,7 @@ const server = createServer((req, res) => {
 	res.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'application/octet-stream', 'Content-Length': statSync(f).size }); res.end(readFileSync(f));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const { chromium } = await import(join(fileURLToPath(new URL('.', import.meta.url)), '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
-const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'cp-')), { headless: false, executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'], args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist', '--gpu-no-context-lost', '--disable-gpu-shader-disk-cache'], viewport: { width: 1280, height: 720 } });
+const ctx = await launcher.launchChrome({ mode: 'real', headless: false, userDataDir: true, args: ['--gpu-no-context-lost', '--disable-gpu-shader-disk-cache'], launchOptions: { viewport: { width: 1280, height: 720 } } });
 const page = await ctx.newPage(); const cdp = await ctx.newCDPSession(page);
 await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 250 }); await cdp.send('Profiler.start');
 await page.addInitScript(() => { window.__ff = false; window.addEventListener('godot-webgpu-first-frame', () => { window.__ff = true; }); });

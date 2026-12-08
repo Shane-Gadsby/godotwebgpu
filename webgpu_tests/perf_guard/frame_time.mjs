@@ -17,7 +17,7 @@ import { join, extname, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
 import { attachAudit } from '../scene_smoketest/webgpu_audit.mjs';
-import { FIREFOX_WEBGPU_PREFS } from '../scene_smoketest/firefox_prefs.mjs';
+import { launchBrowser } from '../lib/launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
@@ -36,18 +36,8 @@ const server = createServer((q, r) => {
 	r.end(readFileSync(f));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const pw = await import(join(HERE, '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
 // Headed always: headless gets no real adapter (CLAUDE.md, TASKS.md §3 trap 43).
-const browser = BROWSER === 'firefox'
-	? await pw.firefox.launch({
-		headless: false,
-		firefoxUserPrefs: { ...FIREFOX_WEBGPU_PREFS, ...(UNCAPPED ? { 'layout.frame_rate': 0 } : {}) },
-	})
-	: await pw.chromium.launch({
-		headless: false, executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-		args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist',
-			...(UNCAPPED ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])],
-	});
+const browser = await launchBrowser(BROWSER, { mode: 'real', headless: false, uncapped: UNCAPPED });
 const page = await browser.newPage({ viewport: { width: W, height: H } });
 await attachAudit(page, 'frame_time');
 let banner = '';

@@ -24,6 +24,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as launcher from '../lib/launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -150,12 +151,14 @@ async function startWeb(role) {
 	const pw = await loadPlaywright();
 	// --no-sandbox is required, not optional: shape.sh already put us in a user
 	// namespace, and Chrome's own sandbox cannot nest inside one.
-	const browser = await pw.chromium.launch({
-		args: [
-			'--no-sandbox', '--disable-dev-shm-usage',
-			'--enable-unsafe-webgpu', '--enable-features=Vulkan',
-			'--use-gl=angle', '--use-angle=vulkan',
-		],
+	// Headless on purpose (an unprivileged user namespace has no display); the congestion numbers do not depend on
+	// the adapter. 'plain' keeps the flags this tier has always run with.
+	const browser = await launcher.launchChrome({
+		pw,
+		mode: 'plain',
+		headless: true,
+		noSandbox: true,
+		args: ['--disable-dev-shm-usage', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-gl=angle', '--use-angle=vulkan'],
 	});
 	const page = await browser.newPage();
 	page.on('console', (m) => emit(role, m.text()));

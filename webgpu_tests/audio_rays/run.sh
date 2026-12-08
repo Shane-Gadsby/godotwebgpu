@@ -6,6 +6,8 @@
 # Usage: run.sh [--native-only]   EDITOR_BIN overrides the editor; the web templates come from bin/.
 # Needs `npm install` once in this folder (Playwright). Measures, never fails on a number: hits must match per set.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"

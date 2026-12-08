@@ -17,7 +17,7 @@
 // need every console line (including non-error / debug print_line output),
 // not just screenshots.
 
-import { chromium } from 'playwright';
+import { launchChrome } from '../lib/launch.mjs';
 import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname } from 'path';
@@ -58,11 +58,7 @@ const { server, port } = await startServer(DIR);
 
 // See capture_console.mjs for why these specific flags matter -- forces real
 // Vulkan-backed WebGPU (Dawn) instead of a silent SwiftShader/software fallback.
-const browser = await chromium.launch({
-    headless: false,
-    executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-});
+const browser = await launchChrome({ mode: 'real', headless: false });
 const page = await browser.newPage({ viewport: { width: VIEWPORT_W, height: VIEWPORT_H } });
 
 const logs = [];
