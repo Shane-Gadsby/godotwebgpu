@@ -374,7 +374,17 @@ VirtualGeometryRD::StreamingStats VirtualGeometryRD::get_streaming_stats() const
 		st.pool_bytes_used += used * pool->slot_bytes;
 		if (pool->vertices) {
 			st.vertex_pool_bytes += pool->get_bytes();
+			st.vertex_capacity += (uint64_t)pool->slot_count * VirtualGeometry::PAGE_VERTICES;
+			for (uint32_t i = 0; i < pool->slots.size(); i++) {
+				if (pool->slots[i].surface) {
+					st.vertices_used += pool->slots[i].surface->view.pages[pool->slots[i].page].vertex_count;
+				}
+			}
 		}
+	}
+	if (stat_samples) {
+		st.utilisation_mean = stat_utilisation_sum / stat_samples;
+		st.resident_mean = stat_resident_sum / stat_samples;
 	}
 	st.pools = pools.size();
 	st.budget_bytes = budget_bytes;
@@ -386,6 +396,32 @@ VirtualGeometryRD::StreamingStats VirtualGeometryRD::get_streaming_stats() const
 	st.disk_failures = stat_disk_failures;
 	st.cache_bytes = gather_scratch.size();
 	return st;
+}
+
+// The vertex pools' use of their vertex space after a streaming step (the statistics keep the mean, from the first frames
+// on, so a run that churns reads as it does at length, not as at the one frame it is printed).
+void VirtualGeometryRD::_sample_utilisation() {
+	uint64_t capacity = 0;
+	uint64_t used = 0;
+	uint64_t resident = 0;
+	for (const KeyValue<uint64_t, Pool *> &kv : pools) {
+		const Pool *pool = kv.value;
+		if (!pool->vertices) {
+			continue;
+		}
+		capacity += (uint64_t)pool->slot_count * VirtualGeometry::PAGE_VERTICES;
+		for (uint32_t i = 0; i < pool->slots.size(); i++) {
+			if (pool->slots[i].surface) {
+				used += pool->slots[i].surface->view.pages[pool->slots[i].page].vertex_count;
+				resident++;
+			}
+		}
+	}
+	if (capacity) {
+		stat_utilisation_sum += (double)used / (double)capacity;
+		stat_resident_sum += (double)resident;
+		stat_samples++;
+	}
 }
 
 void VirtualGeometryRD::set_streaming_budget(uint64_t p_bytes) {
@@ -1407,6 +1443,9 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 			_stream_surface(kv.value, frame_now);
 		}
 		_start_gathers();
+		if (print_statistics) {
+			_sample_utilisation();
+		}
 	}
 
 	struct Item {
@@ -1710,6 +1749,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 	if (print_statistics && frame_counter % 120 == 0) {
 		const StreamingStats ss = get_streaming_stats();
 		print_line(vformat("VG streaming: %d of %d pages resident, %d of %d pool slots used (%d of %d KB, %d KB of vertices, budget %d KB, %d pools), %d loads, %d evictions", (int)ss.resident_pages, (int)ss.total_pages, (int)ss.pool_slots_used, (int)ss.pool_slots, (int)(ss.pool_bytes_used / 1024), (int)(ss.pool_bytes / 1024), (int)(ss.vertex_pool_bytes / 1024), (int)(ss.budget_bytes / 1024), (int)ss.pools, (int)ss.loads, (int)ss.evictions));
+		print_line(vformat("VG vertices: %d of %d in use (%.1f%%), mean use %.1f%%, mean %.1f pages resident", (int)ss.vertices_used, (int)ss.vertex_capacity, ss.vertex_capacity ? 100.0 * ss.vertices_used / ss.vertex_capacity : 0.0, 100.0 * ss.utilisation_mean, ss.resident_mean));
 		print_line(vformat("VG cull %d: %d instances in %d views test %d of %d clusters, %d command slots", (int)p_context, (int)items.size(), (int)p_views.size(), (int)tested, (int)possible, (int)total_commands));
 	}
 }

@@ -332,6 +332,10 @@ private:
 	uint64_t stat_loads = 0;
 	uint64_t stat_evictions = 0;
 	uint64_t stat_loads_frame = 0;
+	double stat_utilisation_sum = 0.0; // Over the streaming steps with a vertex pool, for the statistics.
+	double stat_resident_sum = 0.0;
+	uint64_t stat_samples = 0;
+	void _sample_utilisation();
 	uint64_t stat_disk_reads = 0;
 	uint64_t stat_disk_bytes = 0;
 	uint64_t stat_disk_failures = 0;
@@ -423,6 +427,10 @@ public:
 		uint64_t disk_bytes = 0;
 		uint64_t disk_failures = 0; // Reads that failed (the page stays unloaded).
 		uint64_t cache_bytes = 0; // System memory the reads and vertex copies stage through.
+		uint64_t vertex_capacity = 0; // Vertices the vertex pools' buffers hold, and how many belong to resident pages.
+		uint64_t vertices_used = 0;
+		double utilisation_mean = 0.0; // The mean of vertices_used / vertex_capacity over the streaming steps so far.
+		double resident_mean = 0.0; // The mean number of resident pages over the same steps.
 	};
 	StreamingStats get_streaming_stats() const;
 
