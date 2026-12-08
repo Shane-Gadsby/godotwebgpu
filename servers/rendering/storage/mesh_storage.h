@@ -62,6 +62,9 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) {}
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const { return Vector<uint8_t>(); }
 	virtual bool is_virtual_geometry_supported() const { return false; }
+	// Whether a surface whose virtual geometry data names a page file is kept without its arrays and read from the file (so a
+	// mesh may be loaded without them, see ArrayMesh.save_virtual_geometry_pages()).
+	virtual bool virtual_geometry_uses_page_files() const { return false; }
 	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) {}
 	virtual double virtual_geometry_get_streaming_budget() const { return 0.0; }
 	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) {}

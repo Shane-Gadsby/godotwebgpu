@@ -20,15 +20,19 @@ func _ready() -> void:
 	var mesh: ArrayMesh
 	if ResourceLoader.exists(MESH_PATH) and args.get("rebuild", "0") == "0":
 		mesh = load(MESH_PATH)
-		print("loaded mesh from disk, has VG: ", mesh.surface_has_virtual_geometry(0))
+		# The load peak: the most system memory the process held up to here, and what it holds once the mesh is loaded.
+		print("LOADMEM static_mb=%.2f peak_mb=%.2f" % [OS.get_static_memory_usage() / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0])
+		if args.get("info", "1") == "1":
+			print("loaded mesh from disk, has VG: ", mesh.surface_has_virtual_geometry(0))
 	else:
 		mesh = build_rock(detail)
 		var t0 := Time.get_ticks_msec()
 		var err := mesh.generate_virtual_geometry()
 		print("generate_virtual_geometry: ", err, " in ", Time.get_ticks_msec() - t0, " ms")
-		if args.get("pages", "0") == "1":
+		if args.get("pages", "0") != "0":
 			# The pages, their vertices and the arrays go to a file the saved mesh names (rendering/virtual_geometry/page_files).
-			print("save_virtual_geometry_pages: ", mesh.save_virtual_geometry_pages("user://%s.vgpages" % args.get("mesh", "rock")))
+			# pages=ext also saves the mesh without them: it then needs its file.
+			print("save_virtual_geometry_pages: ", mesh.save_virtual_geometry_pages("user://%s.vgpages" % args.get("mesh", "rock"), args.get("pages", "0") == "ext"))
 		ResourceSaver.save(mesh, MESH_PATH)
 	if args.get("info", "1") == "1":
 		# Reads the data whole (out of the page file when there is one), which a memory measurement does not want.
@@ -37,7 +41,9 @@ func _ready() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.75, 0.62, 0.5)
 	mat.roughness = 0.6
-	mesh.surface_set_material(0, mat)
+	print("mesh surfaces: ", mesh.get_surface_count()) # 0 when a mesh saved without its arrays cannot find its page file.
+	if mesh.get_surface_count() > 0:
+		mesh.surface_set_material(0, mat)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7

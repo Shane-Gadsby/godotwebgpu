@@ -177,8 +177,11 @@ private:
 			struct Deferred {
 				Vector<uint8_t> vertex_data;
 				Vector<uint8_t> attribute_data;
-				Vector<uint8_t> index_data;
+				Vector<uint8_t> index_data; // Empty while index_in_blob.
 				Vector<Vector<uint8_t>> lod_index_data;
+				// The index data is not kept: the leaf clusters of the surface's virtual geometry data (which stays in memory
+				// whole) hold every triangle, and the buffers' indices are made from them when something needs them.
+				bool index_in_blob = false;
 				SafeFlag buffers_made;
 			};
 			Deferred *deferred = nullptr;
@@ -252,6 +255,10 @@ private:
 	void _mesh_surface_update_deferred(Mesh::Surface *s, Vector<uint8_t> Mesh::Surface::Deferred::*p_data, int p_offset, const Vector<uint8_t> &p_update);
 	// Page files (see Mesh::Surface::virtual_geometry_page_file).
 	VirtualGeometry::PageFile *_virtual_geometry_open_page_file(const RenderingServerTypes::SurfaceData &p_surface, const Vector<uint8_t> &p_virtual_geometry) const;
+	VirtualGeometry::PageFile *_virtual_geometry_open_external(const RenderingServerTypes::SurfaceData &p_surface) const;
+	bool _virtual_geometry_materialise(RenderingServerTypes::SurfaceData &r_surface) const; // A surface saved without its arrays gets them back from its file.
+	Vector<uint8_t> _mesh_surface_index_data(const Mesh::Surface &s) const; // The index data the surface's deferred buffers are made from.
+	void _mesh_surface_keep_index_data(Mesh::Surface *s); // The index data of a surface that does not keep it, made and kept.
 	Vector<uint8_t> _virtual_geometry_whole(const Mesh::Surface &s) const; // The data with its payload, as it is saved.
 	static bool _virtual_geometry_pad_vertex_data(uint64_t p_format);
 	void _virtual_geometry_detach_page_file(Mesh::Surface *s); // Back to the data and arrays in memory.
@@ -473,6 +480,7 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) override;
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const override;
 	virtual bool is_virtual_geometry_supported() const override;
+	virtual bool virtual_geometry_uses_page_files() const override;
 	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) override;
 	virtual double virtual_geometry_get_streaming_budget() const override;
 	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) override;

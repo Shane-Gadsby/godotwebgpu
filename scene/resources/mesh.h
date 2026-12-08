@@ -321,6 +321,9 @@ private:
 		AABB aabb;
 		Ref<Material> material;
 		bool is_2d = false;
+		// The surface is saved without its arrays and its virtual geometry data's payload: they are in the page file the
+		// data names (see save_virtual_geometry_pages()).
+		bool virtual_geometry_external = false;
 	};
 	Vector<Surface> surfaces;
 	mutable RID mesh;
@@ -387,8 +390,10 @@ public:
 	// a page file, and makes the data name it (see servers/rendering/virtual_geometry_data.h). The file is read by the
 	// renderer when a mesh saved with this data loads. The overload takes an open file and appends the sections (an
 	// importer writes the meshes of a scene into one file); p_path is what the data names. r_surfaces counts the sections.
-	Error write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces = nullptr);
-	Error save_virtual_geometry_pages(const String &p_path);
+	// With p_external the mesh is then saved without the arrays and the payload that are in the file (a mesh that needs its
+	// file, and loads without them in memory); only a surface with nothing the file lacks (no skin, no blend shapes) is.
+	Error write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces = nullptr, bool p_external = false);
+	Error save_virtual_geometry_pages(const String &p_path, bool p_external = false);
 
 	int surface_get_array_len(int p_idx) const override;
 	int surface_get_array_index_len(int p_idx) const override;
