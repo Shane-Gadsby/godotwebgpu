@@ -1,0 +1,15 @@
+config_version=5
+
+[application]
+config/name="fsr3-frame-generation-test"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="viewport"
+window/vsync/vsync_mode=0
+
+[rendering]
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/use_taa=false

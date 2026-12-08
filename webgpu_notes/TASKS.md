@@ -3623,7 +3623,7 @@ FIFO only (`--disable-vsync` falls back to V-Sync enabled), is not locked to a r
 behind it, so frame pacing against a vblank is NOT verified; what is measured is real vs presented frame counts, the GPU
 completing each copy, and the engine frame start to the real frame's present call (`GODOT_DLSS_FG_LOG`, below).
 Debug switches (all environment variables, none of them needed in use): `GODOT_DLSS_FG_LOG=<file>` writes one line per
-frame (`fg|plain frame_start_us gpu_done_us presented_us`), frame generation off included; `GODOT_DLSS_FG_PASSTHROUGH=1`
+frame (`fg|plain frame_start_us gpu_done_us presented_us`, and for `fg` also the real present call's start, the time a thread that only waits on fences saw the GPU finish, and when the generated present was called: board task 142), frame generation off included; `GODOT_DLSS_FG_PASSTHROUGH=1`
 runs everything but the extra present (the cost of the NGX work alone); `GODOT_DLSS_FG_DUMP=<dir>` with
 `GODOT_DLSS_FG_DUMP_RANGE=a-b,c-d` writes the real and the generated frames as PNGs; `GODOT_VULKAN_HEADLESS_SURFACE=1`
 presents to `VK_EXT_headless_surface` (X11 build only; it crashed inside the NVIDIA driver at
@@ -7084,11 +7084,98 @@ camera path, a private headless gnome-shell Wayland session because Xvfb present
   disocclusion, interpolation and inpainting run once per generated frame, and the presenter pacing three frames in a real
   frame's time. Not done; AMD's later SDKs are where multi frame generation lives.
 
+**Beyond 2x, the SDK's pacing and async compute (board task 142, 2026-12-08).** Measured with
+`webgpu_tests/fsr3_frame_generation/run.sh` (below), RTX 4080 SUPER, native Forward+, the scene of that tier (a road, fences,
+power lines, a HUD), a private headless GNOME Shell. Every number here is from a run that held the GPU alone; an earlier
+batch was thrown away because another project's tier ran beside it for a quarter of an hour.
+- **More than 2x: no, and it is not faked.** Read again in the vendored SDK: `FfxFrameInterpolationDispatchDescription` has no
+  time or frame count (the one call makes the frame half way), and the shaders hard code the half in the game vector field
+  (`fMotionVectorHalf`), the optical flow vector field, the previous depth reconstruction, the disocclusion blend (`t = 0.5`)
+  and the optical flow blend (`ofT`). Nothing in the vendored headers or shaders asks for a third or fourth
+  frame; multi frame generation is a later SDK's. Patching a per dispatch time into those five passes and running the
+  field, disocclusion, interpolation and inpainting passes once per generated frame would be our own algorithm on top of the
+  SDK's, with no reference to judge it against, so there is no `FSR3_FRAME_GENERATION_3X`. If AMD's later SDK is vendored,
+  the presenter needs the other half of it: it presents one generated frame and then the real one, and would have to pace
+  N - 1 generated frames in a real frame's time.
+- **The SDK's pacing is its swap chain, which this engine cannot use.** The interpolation component has no pacing: the
+  SDK's `FfxFrameInterpolationSwapChain` (`FfxSwapchainFramePacingTuning`: a safety margin, a variance factor, a hybrid spin,
+  an optional wait on the fence) replaces the application's swap chain with its own, owns the present queue and a pacing
+  thread, and takes the interpolation as a callback. It is part of the SDK's platform backends, which are not vendored (the
+  headers carry its configuration only), and Godot's `RenderingContextDriver` owns the swap chain, the HUD composition and
+  the window resize. It was not adopted. Its idea is the one our presenter already has (show the real frame half a frame
+  interval after the generated one, from a smoothed interval) and what the evaluation found is that the presenter was not
+  doing it as written: the next item.
+- **Pacing, found and fixed.** The presenter thread waited for the generated copy's fence, noted the time, and slept half
+  an interval from that. But it sleeps through each job and presents under the queue mutex, and a present that blocks (a
+  compositor holding the swap chain) made it late, and then it noted every later fence late too: the real frames after a block
+  were each presented late (up to 17 ms after the generated frame they follow, on an interval of 8.3) until it caught up.
+  Another thread now only waits on the fences in order and notes the time the GPU finished (it is also what
+  `GODOT_DLSS_FG_LOG` logs now), and the real frame is presented half an interval after that time. `GODOT_FSR3_FG_PACING=legacy`
+  is the old timing. The measure: the generated frame counts from the GPU finishing its copy, the real frame from its present
+  call, the two merged in time order, the standard deviation of the gaps and how evenly the real frame sits between two
+  generated ones (0.5 is even; its spread in the table). On this compositor (FIFO only, no display behind it) these are
+  times the frames are queued, which are the times a variable refresh or immediate display would show them; on a fixed
+  refresh FIFO display the vblank quantises them. Interleaved legacy then new, three rounds each (the first legacy run of the uncapped 3840x2160
+  set stalled after 359 frames and timed out, so that row has two legacy rounds):
+
+  | Regime (native, Forward+) | Real interval, legacy / new | Presented gap std, legacy / new | Real frame position spread | p99 gap |
+  |---|---|---|---|---|
+  | 60 real fps (frame limit), 3840x2160 viewport in a 960x540 window | 16.67 / 16.67 ms | **2.82 / 1.06 ms** | 0.189 / 0.049 | 16.9 / 10.7 ms |
+  | 90 real fps (limit), 1920x1080 | 11.13 / 11.13 ms | 0.88 / 0.85 ms | 0.119 / 0.059 | 6.5 / 6.4 ms |
+  | uncapped, 3840x2160 (GPU bound) | 6.62 / 6.60 ms | 0.90 / 0.83 ms | 0.147 / 0.033 | 4.0 / 4.3 ms |
+  | uncapped, 1280x720 (CPU bound) | 2.353 / 2.351 ms | 0.80 / 0.65 ms | 0.507 / 0.139 | 2.4 / 2.4 ms |
+
+  Real frame rate and latency are not worse (60 fps limit: engine frame start to the real present 17.3 ms legacy, 13.2 new).
+  The gain is where the frame rate is held down (a frame limit, V-Sync) and the compositor sometimes blocks the present: the
+  gap spread more than halves. In the GPU bound regimes it is smaller but the position of the real frame is steadier.
+  Not measured: a real display, VRR or a hardware flip queue.
+- **Holding the generated frame back too: not shipped.** An experiment (`cb8c74012da`, `GODOT_FSR3_FG_PACING=hold`) had the
+  presenter thread present the generated frame as well, never closer than 95 % of an interval after the one before, so an
+  early frame after a late one is held rather than bunched. At the 60 fps limit it gave the evenest result (gap std 0.71 ms,
+  position spread 0.020, latency 11.8 ms, two completed rounds) but the presented frame is held while the render thread acquires
+  the next image, so uncapped it fell to a fraction of the frame rate in the (contaminated, so not quoted) first look, and one
+  run in three of the 60 fps limit set deadlocked at start-up with 200 frames in (the swap chain has too few images
+  to hold one more). It would need one more swap chain image while frame generation is on and an image-count aware
+  deadline; the gain over the shipped timing (1.06 to 0.62 ms std) does not pay for it yet. Left in the commit history.
+- **Async compute for the interpolation: slower, off.** The frame's interpolation passes are 34 compute lists; with
+  `RD::AsyncComputeScope` round them (`GODOT_FSR3_FG_ASYNC=1`, with
+  `rendering/rendering_device/async_compute/enabled` on, §2.86), uncapped 3840x2160, three interleaved rounds:
+
+  | Arm | Real interval | Presented fps | The passes (GPU timestamps) |
+  |---|---|---|---|
+  | async off | 6.63 ms | 310 | 3.47 ms |
+  | async compute on, interpolation not tagged | 6.78 ms | 301 | 3.48 ms |
+  | async compute on, interpolation tagged | **7.74 ms** | 265 | 3.74 ms |
+
+  Tagging them costs 15 % of the frame rate. Why: the interpolation needs the finished frame (HUD included), so inside
+  the frame only the window blit is independent of it and there is nothing for the second queue to overlap, but the passes
+  and their results still have to cross queues (the generated frame's blit waits on them). What would help is overlapping
+  frame N's interpolation with frame N+1's shadows and prepass, which is what the SDK's `FFX_FRAMEINTERPOLATION_ENABLE_ASYNC_SUPPORT` (resources
+  double buffered by `frameID`) is for; `RenderingDevice` closes every frame's async work inside the frame (§2.86), so it
+  cannot. The hook stays (`GODOT_FSR3_FG_ASYNC=1`), the default is the main queue.
+- **AMD and Intel GPUs: untested.** Only the 4080 SUPER is here. Everything above, the 2x interpolation included, is unmeasured on
+  other vendors, and the pacing change is the presenter's own (it is shared with DLSS frame generation, which could not be exercised: the tier's `--fg=dlss`
+  arm reports it unsupported from this tree's run, so the pacing change is unmeasured there).
+- **The tier.** `webgpu_tests/fsr3_frame_generation/` (`run.sh <godot> check|bench|selftest`, `project/`, `wl_run.sh`, `analyse.py`).
+  `check` renders the road at 60 Hz with frame generation and again at 120 Hz without it, from the same camera path (the
+  camera's time is the sum of the frame deltas and the HUD depends on it alone), dumps both and fails unless the real frames line
+  up with the truth (above 60 dB), the generated frames score above 18 dB against theirs and 1.5 dB above the repeat control,
+  presented fps is 2x real and the presented gaps are even (std under 1.8 ms and position spread under 0.1 at a 60 fps limit).
+  `selftest` feeds it the repeat control as the interpolation and the legacy pacing, and passes only when exactly those
+  checks fail. `bench` interleaves arms (`ARMS="label|ENV=val|--scene args|[project lines];..."`; an arm can run another
+  build with `GODOT_BIN=`). Run on the final build: the real frames match the 120 Hz truth at 99 dB, the generated frames score 28.65 dB against
+  22.75 for the repeat control (frames 100 to 160, 1280x720 native, 60 m/s, minimum 26.7 against 21.6), presented 121 / real 61 fps
+  at the 60 fps limit, gap std 1.02 ms, position spread 0.052; the selftest fails exactly the interpolation check (22.75 against
+  22.75 dB, the same frames) and the two pacing checks (std 2.26 ms, spread 0.153) and passes the rest. The scene of the old
+  quality table is gone; these dB are of this scene and not comparable with it.
+- **No look hand-off.** The images are the ones before (the pacing and the async hook change when a frame is shown, not what
+  it is), so there is no video to judge; what motion feels like on a real display is untested (above).
+
 **Not done.**
-- **Frame generation:** more than 2x (see above: the SDK cannot), an HDR swap chain looked at on an HDR display, the
-  SDK's own pacing and async compute (we present through §2.70's presenter on
-  the graphics queue), the SDK's debug view, motion blur halved for
-  generated frames, and a latency reducer. What is left of the call's CPU (0.08 ms) is mostly one compute list per
+- **Frame generation:** more than 2x (the SDK cannot, board task 142), an HDR swap chain looked at on an HDR display, the
+  SDK's own swap chain (not adoptable, and its pacing is matched), the SDK's debug view, motion blur halved for
+  generated frames, a latency reducer, holding the generated frame back (needs one more swap chain image) and interpolation overlapped
+  with the next frame on the async queue (needs cross frame async in `RenderingDevice`). What is left of the call's CPU (0.08 ms) is mostly one compute list per
   dispatch (34 a frame); one list with barriers between the passes would save some of 0.04 ms. Not tried on AMD or Intel hardware, which is the point of being vendor-neutral: only on the 4080 SUPER.
 - The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
 - Stereo (XR), a transparency and composition mask.

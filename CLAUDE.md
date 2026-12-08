@@ -95,6 +95,12 @@ tests/default_folders/run.sh
 # bench.sh is the frame time A/B (quarter size window, trap 126):
 webgpu_tests/atmosphere_phase2/run.sh bin/godot.linuxbsd.editor.x86_64
 
+# FSR 3 frame generation (webgpu_notes/TASKS.md 2.87, board task 142), native Vulkan Forward+ on the real GPU, inside a private headless
+# GNOME Shell (Xvfb cannot present a swap chain): the generated frames against a 120 Hz truth run and the repeat control, 2x
+# presenting, the evenness of the presented intervals; `selftest` proves the checks can fail, `bench` is the interleaved A/B
+# (GODOT_FSR3_FG_PACING=legacy, GODOT_FSR3_FG_ASYNC=1). Hold the GPU lock; about 5 minutes:
+webgpu_tests/fsr3_frame_generation/run.sh bin/godot.linuxbsd.editor.x86_64 check
+
 # Shader-bake isolation: an interactive Web export from a windowed editor (Xvfb, Vulkan) with FSR 2 + TAA in its 3D
 # viewport; fails on a "Mismatch uniform type" in the editor's log or an FSR 2 pass baked in the editor's flavor (~1 min):
 webgpu_tests/bake_isolation/run.sh
