@@ -5747,6 +5747,7 @@
 				- [code]pool_slots[/code], [code]pool_slots_used[/code], [code]pools[/code]: the same in slots (a page each), and how many pools there are (one per vertex format of the meshes whose vertices stream, and one for the rest).
 				- [code]budget_bytes[/code], [code]upload_bytes_per_frame[/code]: the budget and the upload rate in force.
 				- [code]loads[/code], [code]evictions[/code]: the pages loaded and dropped since the start.
+				- [code]disk_reads[/code], [code]disk_bytes[/code], [code]disk_failures[/code]: the pages read from page files (see [member ProjectSettings.rendering/virtual_geometry/page_files]) since the start, the bytes of their records, and the reads that failed. [code]cache_bytes[/code] is the system memory those reads (and the copies of vertices of meshes that have no page file) are staged through.
 				- [code]surfaces_without_buffers[/code], [code]surface_buffer_bytes_saved[/code]: the mesh surfaces whose own vertex and index buffers have not been made because only virtual geometry draws them, and the video memory that saves.
 				Returns an empty dictionary when virtual geometry is not supported (see [method is_virtual_geometry_supported]).
 			</description>

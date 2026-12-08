@@ -26,8 +26,13 @@ func _ready() -> void:
 		var t0 := Time.get_ticks_msec()
 		var err := mesh.generate_virtual_geometry()
 		print("generate_virtual_geometry: ", err, " in ", Time.get_ticks_msec() - t0, " ms")
+		if args.get("pages", "0") == "1":
+			# The pages, their vertices and the arrays go to a file the saved mesh names (rendering/virtual_geometry/page_files).
+			print("save_virtual_geometry_pages: ", mesh.save_virtual_geometry_pages("user://%s.vgpages" % args.get("mesh", "rock")))
 		ResourceSaver.save(mesh, MESH_PATH)
-	print("VG info: ", mesh.surface_get_virtual_geometry_info(0))
+	if args.get("info", "1") == "1":
+		# Reads the data whole (out of the page file when there is one), which a memory measurement does not want.
+		print("VG info: ", mesh.surface_get_virtual_geometry_info(0))
 
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.75, 0.62, 0.5)
@@ -189,14 +194,15 @@ func _process(_d: float) -> void:
 		print("RESULT mode=%s n=%s frame_ms=%.3f gpu_ms=%.3f primitives_reported=%d" % [args.get("mode", "vg"), args.get("n", "20"), cpu_ms / n, gpu_ms / n, prims / frames_target])
 		# Memory at the end: the renderer's buffers and all video memory, and what the streaming holds.
 		var info: Dictionary = RenderingServer.virtual_geometry_get_streaming_info()
-		print("VGMEM buffer_mb=%.2f video_mb=%.2f pool_mb=%.3f vertex_pool_mb=%.3f budget_mb=%.3f rate_mb=%.3f resident=%d total=%d no_buffers=%d saved_mb=%.2f static_mb=%.2f" % [
+		print("VGMEM buffer_mb=%.2f video_mb=%.2f pool_mb=%.3f vertex_pool_mb=%.3f budget_mb=%.3f rate_mb=%.3f resident=%d total=%d no_buffers=%d saved_mb=%.2f static_mb=%.2f peak_mb=%.2f disk_reads=%d disk_mb=%.2f cache_mb=%.2f disk_failures=%d" % [
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) / 1048576.0,
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0,
 			info.get("pool_bytes", 0) / 1048576.0, info.get("vertex_pool_bytes", 0) / 1048576.0,
 			info.get("budget_bytes", 0) / 1048576.0, info.get("upload_bytes_per_frame", 0) / 1048576.0,
 			info.get("resident_pages", 0), info.get("total_pages", 0),
 			info.get("surfaces_without_buffers", 0), info.get("surface_buffer_bytes_saved", 0) / 1048576.0,
-			OS.get_static_memory_usage() / 1048576.0])
+			OS.get_static_memory_usage() / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0,
+			info.get("disk_reads", 0), info.get("disk_bytes", 0) / 1048576.0, info.get("cache_bytes", 0) / 1048576.0, info.get("disk_failures", 0)])
 		get_tree().quit()
 
 func build_rock(detail: int) -> ArrayMesh:

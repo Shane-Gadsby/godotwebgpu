@@ -41,6 +41,10 @@
 #include "servers/rendering/storage/mesh_storage.h"
 #include "servers/rendering/storage/utilities.h"
 
+namespace VirtualGeometry {
+struct PageFile;
+} // namespace VirtualGeometry
+
 namespace RendererRD {
 
 class MeshStorage : public RendererMeshStorage {
@@ -161,6 +165,10 @@ private:
 			// owned by RendererRD::VirtualGeometry, freed with the surface).
 			Vector<uint8_t> virtual_geometry;
 			void *virtual_geometry_gpu = nullptr;
+			// When the data names a page file that matches the surface (see VirtualGeometry::PageFile), the pages are read from
+			// it and `virtual_geometry` is kept without its payload; a deferred surface then keeps none of its arrays either,
+			// and reads them from the file when its buffers are made or the surface is read back.
+			VirtualGeometry::PageFile *virtual_geometry_page_file = nullptr;
 
 			// When virtual geometry streams the vertices of a surface, the surface's own vertex and index buffers are
 			// made only when something draws or reads it the ordinary way (a viewport with virtual geometry off, a
@@ -242,6 +250,11 @@ private:
 	bool _mesh_surface_can_defer(const RenderingServerTypes::SurfaceData &p_surface, const Vector<uint8_t> &p_virtual_geometry, bool p_use_as_storage) const;
 	void _mesh_surface_make_buffers(Mesh::Surface *s);
 	void _mesh_surface_update_deferred(Mesh::Surface *s, Vector<uint8_t> Mesh::Surface::Deferred::*p_data, int p_offset, const Vector<uint8_t> &p_update);
+	// Page files (see Mesh::Surface::virtual_geometry_page_file).
+	VirtualGeometry::PageFile *_virtual_geometry_open_page_file(const RenderingServerTypes::SurfaceData &p_surface, const Vector<uint8_t> &p_virtual_geometry) const;
+	Vector<uint8_t> _virtual_geometry_whole(const Mesh::Surface &s) const; // The data with its payload, as it is saved.
+	static bool _virtual_geometry_pad_vertex_data(uint64_t p_format);
+	void _virtual_geometry_detach_page_file(Mesh::Surface *s); // Back to the data and arrays in memory.
 	_FORCE_INLINE_ void _mesh_surface_ensure_buffers(Mesh::Surface *s) const {
 		if (unlikely(s->deferred != nullptr && !s->deferred->buffers_made.is_set())) {
 			const_cast<MeshStorage *>(this)->_mesh_surface_make_buffers(s);
@@ -599,15 +612,27 @@ public:
 	}
 
 	// Whether virtual geometry may stream this surface's vertices: its vertex data, kept in system memory, for copying the
-	// vertices of each page into the vertex pool. False when the surface has its own vertex buffers only.
+	// vertices of each page into the vertex pool. False when the surface has its own vertex buffers only, or when its pages
+	// (and their vertices) are read from a page file.
 	_FORCE_INLINE_ bool mesh_surface_get_virtual_geometry_vertex_source(void *p_surface, const uint8_t *&r_vertex_data, const uint8_t *&r_attribute_data) const {
 		const Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
-		if (s->deferred == nullptr) {
+		if (s->deferred == nullptr || s->virtual_geometry_page_file != nullptr) {
 			return false;
 		}
 		r_vertex_data = s->deferred->vertex_data.ptr();
 		r_attribute_data = s->deferred->attribute_data.ptr();
 		return true;
+	}
+
+	// The page file a surface's pages are read from, or null when they are in memory. When the surface streams its vertices
+	// (mesh_surface_streams_virtual_geometry_vertices()), the file's records carry them too.
+	_FORCE_INLINE_ const VirtualGeometry::PageFile *mesh_surface_get_virtual_geometry_page_file(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->virtual_geometry_page_file;
+	}
+
+	// Whether virtual geometry streams the surface's vertices (it made no buffers of its own for it when it was added).
+	_FORCE_INLINE_ bool mesh_surface_streams_virtual_geometry_vertices(void *p_surface) const {
+		return reinterpret_cast<Mesh::Surface *>(p_surface)->deferred != nullptr;
 	}
 
 	// Whether the surface's own vertex and index buffers exist (false while virtual geometry streams its vertices and

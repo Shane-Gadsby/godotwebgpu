@@ -558,26 +558,53 @@ bool is_upgradable(const Vector<uint8_t> &p_data) {
 	}
 	uint32_t head[2];
 	memcpy(head, p_data.ptr(), sizeof(head));
-	return head[0] == MAGIC && (head[1] == 1 || head[1] == 4);
+	return head[0] == MAGIC && (head[1] == 1 || head[1] == 4 || head[1] == 5);
 }
 
-// Version 4: today's header, clusters and tasks, 32 byte pages without a vertex list, and per cluster a table of 32-bit
+// Version 5: today's layout with the 48 byte header (no flags, no page file reference).
+static Vector<uint8_t> upgrade_v5(const Vector<uint8_t> &p_data) {
+	if ((size_t)p_data.size() < sizeof(HeaderV5)) {
+		return Vector<uint8_t>();
+	}
+	HeaderV5 old;
+	memcpy((void *)&old, p_data.ptr(), sizeof(HeaderV5));
+	const uint64_t expected = sizeof(HeaderV5) + (uint64_t)old.cluster_count * sizeof(Cluster) + (uint64_t)old.task_count * sizeof(Task) + (uint64_t)old.page_count * sizeof(PageInfo) + (uint64_t)old.dep_count * sizeof(uint32_t) + (uint64_t)old.payload_words * sizeof(uint32_t);
+	if (old.version != 5 || expected != (uint64_t)p_data.size() || old.cluster_count == 0) {
+		return Vector<uint8_t>();
+	}
+	Header h;
+	memcpy((void *)&h, &old, sizeof(HeaderV5)); // The first twelve words are the same.
+	h.version = VERSION;
+	h.flags = 0;
+	h.source_size = 0;
+	Vector<uint8_t> out;
+	out.resize(p_data.size() - sizeof(HeaderV5) + sizeof(Header));
+	memcpy(out.ptrw(), &h, sizeof(Header));
+	memcpy(out.ptrw() + sizeof(Header), p_data.ptr() + sizeof(HeaderV5), p_data.size() - sizeof(HeaderV5));
+	View view;
+	if (!parse(out, view)) {
+		return Vector<uint8_t>();
+	}
+	return out;
+}
+
+// Version 4: the version 5 header, clusters and tasks, 32 byte pages without a vertex list, and per cluster a table of 32-bit
 // global vertex indices in place of the 16-bit positions.
 static Vector<uint8_t> upgrade_v4(const Vector<uint8_t> &p_data) {
 	struct PageInfoV4 {
 		uint32_t offset_words, size_words, dep_first, dep_count, min_level, max_level, flags, cluster_count;
 	};
 	static_assert(sizeof(PageInfoV4) == 32, "Version 4 page layout.");
-	if ((size_t)p_data.size() < sizeof(Header)) {
+	if ((size_t)p_data.size() < sizeof(HeaderV5)) {
 		return Vector<uint8_t>();
 	}
-	Header h;
-	memcpy(&h, p_data.ptr(), sizeof(Header));
-	const uint64_t expected = sizeof(Header) + (uint64_t)h.cluster_count * sizeof(Cluster) + (uint64_t)h.task_count * sizeof(Task) + (uint64_t)h.page_count * sizeof(PageInfoV4) + (uint64_t)h.dep_count * sizeof(uint32_t) + (uint64_t)h.payload_words * sizeof(uint32_t);
+	HeaderV5 h;
+	memcpy((void *)&h, p_data.ptr(), sizeof(HeaderV5));
+	const uint64_t expected = sizeof(HeaderV5) + (uint64_t)h.cluster_count * sizeof(Cluster) + (uint64_t)h.task_count * sizeof(Task) + (uint64_t)h.page_count * sizeof(PageInfoV4) + (uint64_t)h.dep_count * sizeof(uint32_t) + (uint64_t)h.payload_words * sizeof(uint32_t);
 	if (h.version != 4 || expected != (uint64_t)p_data.size() || h.cluster_count == 0) {
 		return Vector<uint8_t>();
 	}
-	const uint8_t *at = p_data.ptr() + sizeof(Header);
+	const uint8_t *at = p_data.ptr() + sizeof(HeaderV5);
 	const uint8_t *cluster_bytes = at;
 	at += (size_t)h.cluster_count * sizeof(Cluster) + (size_t)h.task_count * sizeof(Task);
 	const uint8_t *page_bytes = at;
@@ -626,6 +653,9 @@ Vector<uint8_t> upgrade(const Vector<uint8_t> &p_data) {
 	}
 	uint32_t head[2];
 	memcpy(head, p_data.ptr(), sizeof(head));
+	if (head[1] == 5) {
+		return upgrade_v5(p_data);
+	}
 	if (head[1] == 4) {
 		return upgrade_v4(p_data);
 	}
@@ -688,6 +718,347 @@ Vector<uint8_t> upgrade(const Vector<uint8_t> &p_data) {
 	info.source_triangle_count = h.source_triangle_count;
 	info.source_vertex_count = h.source_vertex_count;
 	return pack(in, info);
+}
+
+// Page files.
+
+static uint64_t hash64(const uint8_t *p_data, uint64_t p_size, uint64_t p_prev) {
+	uint32_t a = (uint32_t)p_prev;
+	uint32_t b = (uint32_t)(p_prev >> 32);
+	const uint64_t chunk = 1 << 30;
+	for (uint64_t at = 0; at < p_size; at += chunk) {
+		const int n = (int)MIN(chunk, p_size - at);
+		a = hash_murmur3_buffer(p_data + at, n, a);
+		b = hash_murmur3_buffer(p_data + at, n, b ^ 0x9e3779b9u);
+	}
+	return ((uint64_t)b << 32) | a;
+}
+
+// The bytes of a blob before its SourceRef: the header, the tables and, when it has it, the payload.
+static uint64_t content_size(const View &p_view) {
+	const Header &h = p_view.header;
+	return sizeof(Header) + (uint64_t)h.cluster_count * sizeof(Cluster) + (uint64_t)h.task_count * sizeof(Task) + (uint64_t)h.page_count * sizeof(PageInfo) + (uint64_t)h.dep_count * sizeof(uint32_t) + (p_view.has_payload() ? (uint64_t)h.payload_words * sizeof(uint32_t) : 0);
+}
+
+uint64_t blob_hash(const Vector<uint8_t> &p_blob) {
+	View view;
+	if (!parse(p_blob, view) || !view.has_payload()) {
+		return 0;
+	}
+	Header h = view.header;
+	h.flags = 0;
+	h.source_size = 0;
+	const uint64_t hash = hash64(reinterpret_cast<const uint8_t *>(&h), sizeof(Header), 0x5647454f);
+	return hash64(p_blob.ptr() + sizeof(Header), content_size(view) - sizeof(Header), hash);
+}
+
+uint64_t vertex_data_hash(const uint8_t *p_vertex_data, uint64_t p_vertex_size, const uint8_t *p_attribute_data, uint64_t p_attribute_size) {
+	const uint64_t sample = 64 * 1024;
+	uint64_t hash = 0x5647504655ull;
+	const uint8_t *arrays[2] = { p_vertex_data, p_attribute_data };
+	const uint64_t sizes[2] = { p_vertex_size, p_attribute_size };
+	for (int i = 0; i < 2; i++) {
+		const uint64_t size = sizes[i];
+		hash = hash64(reinterpret_cast<const uint8_t *>(&size), sizeof(size), hash);
+		const uint64_t head = MIN(size, sample);
+		hash = hash64(arrays[i], head, hash);
+		if (size > head) {
+			const uint64_t tail = MIN(size - head, sample);
+			hash = hash64(arrays[i] + size - tail, tail, hash);
+		}
+	}
+	return hash;
+}
+
+Vector<uint8_t> without_source(const Vector<uint8_t> &p_blob) {
+	View view;
+	if (!parse(p_blob, view) || !view.has_payload()) {
+		return Vector<uint8_t>();
+	}
+	if (!view.source) {
+		return p_blob;
+	}
+	Vector<uint8_t> out;
+	out.resize(content_size(view));
+	memcpy(out.ptrw(), p_blob.ptr(), out.size());
+	Header h = view.header;
+	h.flags = 0;
+	h.source_size = 0;
+	memcpy(out.ptrw(), &h, sizeof(Header));
+	return out;
+}
+
+Vector<uint8_t> with_source(const Vector<uint8_t> &p_blob, const String &p_path, uint64_t p_section_offset, uint64_t p_section_size, uint64_t p_hash) {
+	const Vector<uint8_t> base = without_source(p_blob);
+	if (base.is_empty()) {
+		return Vector<uint8_t>();
+	}
+	const CharString path = p_path.utf8();
+	SourceRef source = {};
+	source.hash = p_hash;
+	source.section_offset = p_section_offset;
+	source.section_size = p_section_size;
+	source.path_bytes = path.length();
+	const uint32_t source_size = (sizeof(SourceRef) + source.path_bytes + 3) & ~3u;
+	Vector<uint8_t> out;
+	out.resize_initialized(base.size() + source_size);
+	uint8_t *w = out.ptrw();
+	memcpy(w, base.ptr(), base.size());
+	Header h;
+	memcpy(&h, w, sizeof(Header));
+	h.source_size = source_size;
+	memcpy(w, &h, sizeof(Header));
+	memcpy(w + base.size(), &source, sizeof(SourceRef));
+	memcpy(w + base.size() + sizeof(SourceRef), path.get_data(), source.path_bytes);
+	return out;
+}
+
+Vector<uint8_t> without_payload(const Vector<uint8_t> &p_blob) {
+	View view;
+	if (!parse(p_blob, view) || !view.source) {
+		return Vector<uint8_t>();
+	}
+	if (!view.has_payload()) {
+		return p_blob;
+	}
+	const uint64_t meta = content_size(view) - (uint64_t)view.header.payload_words * sizeof(uint32_t);
+	Vector<uint8_t> out;
+	out.resize(meta + view.header.source_size);
+	memcpy(out.ptrw(), p_blob.ptr(), meta);
+	memcpy(out.ptrw() + meta, view.source, view.header.source_size);
+	Header h = view.header;
+	h.flags |= HEADER_FLAG_PAYLOAD_EXTERNAL;
+	memcpy(out.ptrw(), &h, sizeof(Header));
+	return out;
+}
+
+Vector<uint8_t> with_payload(const Vector<uint8_t> &p_blob, const uint32_t *p_payload) {
+	View view;
+	if (!parse(p_blob, view) || view.has_payload()) {
+		return Vector<uint8_t>();
+	}
+	const uint64_t meta = content_size(view);
+	const uint64_t payload_bytes = (uint64_t)view.header.payload_words * sizeof(uint32_t);
+	Vector<uint8_t> out;
+	out.resize(meta + payload_bytes + view.header.source_size);
+	uint8_t *w = out.ptrw();
+	memcpy(w, p_blob.ptr(), meta);
+	memcpy(w + meta, p_payload, payload_bytes);
+	memcpy(w + meta + payload_bytes, view.source, view.header.source_size);
+	Header h = view.header;
+	h.flags &= ~HEADER_FLAG_PAYLOAD_EXTERNAL;
+	memcpy(w, &h, sizeof(Header));
+	return out;
+}
+
+static uint64_t padded(uint64_t p_size) {
+	return (p_size + 3) & ~(uint64_t)3;
+}
+
+static bool store_padded(const Ref<FileAccess> &p_file, const uint8_t *p_data, uint64_t p_size) {
+	static const uint8_t zeros[4] = {};
+	if (p_size && !p_file->store_buffer(p_data, p_size)) {
+		return false;
+	}
+	const uint64_t pad = padded(p_size) - p_size;
+	return pad == 0 || p_file->store_buffer(zeros, pad);
+}
+
+// Copies the vertices a list names out of a block of p_stride bytes a vertex.
+static void gather_block(uint8_t *r_out, const uint8_t *p_block, uint64_t p_stride, const uint32_t *p_list, uint32_t p_count) {
+	for (uint32_t k = 0; k < p_count; k++) {
+		memcpy(r_out + (size_t)k * p_stride, p_block + (size_t)p_list[k] * p_stride, p_stride);
+	}
+}
+
+Vector<uint8_t> write_page_file_section(const Ref<FileAccess> &p_file, const String &p_path, const PageFileSurface &p_surface) {
+	ERR_FAIL_COND_V(p_file.is_null(), Vector<uint8_t>());
+	const Vector<uint8_t> blob = without_source(p_surface.blob);
+	View view;
+	ERR_FAIL_COND_V_MSG(blob.is_empty() || !parse(blob, view) || !view.is_valid(), Vector<uint8_t>(), "Virtual geometry page file: the surface's data is not valid (or has no payload).");
+	const uint64_t vertex_count = p_surface.vertex_count;
+	const uint64_t ps = p_surface.position_stride;
+	const uint64_t ns = p_surface.normal_stride;
+	const uint64_t as = p_surface.attribute_stride;
+	ERR_FAIL_COND_V_MSG(vertex_count != view.header.source_vertex_count, Vector<uint8_t>(), "Virtual geometry page file: the data was built for another vertex count.");
+	ERR_FAIL_COND_V_MSG((uint64_t)p_surface.vertex_data.size() < vertex_count * (ps + ns) || (uint64_t)p_surface.attribute_data.size() < vertex_count * as, Vector<uint8_t>(), "Virtual geometry page file: the surface's arrays are smaller than its format says.");
+	ERR_FAIL_COND_V((ps | ns | as) & 3, Vector<uint8_t>());
+	for (uint32_t i = 0; i < view.header.page_count; i++) {
+		const uint32_t *list = view.payload + view.pages[i].offset_words;
+		for (uint32_t k = 0; k < view.pages[i].vertex_count; k++) {
+			ERR_FAIL_COND_V_MSG(list[k] >= vertex_count, Vector<uint8_t>(), "Virtual geometry page file: a page names a vertex the surface does not have.");
+		}
+	}
+	const uint64_t start = p_file->get_position();
+	ERR_FAIL_COND_V(start & 3, Vector<uint8_t>());
+
+	PageFileHeader header;
+	header.hash = blob_hash(blob);
+	header.format = p_surface.format;
+	header.vertex_hash = vertex_data_hash(p_surface.vertex_data.ptr(), p_surface.vertex_data.size(), p_surface.attribute_data.ptr(), p_surface.attribute_data.size());
+	header.vertex_count = vertex_count;
+	header.page_count = view.header.page_count;
+	header.position_stride = ps;
+	header.normal_stride = ns;
+	header.attribute_stride = as;
+	header.index_count = p_surface.index_count;
+	header.lod_count = p_surface.lods.size();
+	LocalVector<PageFileEntry> entries;
+	entries.resize(view.header.page_count);
+	uint64_t at = sizeof(PageFileHeader) + (uint64_t)entries.size() * sizeof(PageFileEntry);
+	uint64_t largest = 0;
+	for (uint32_t i = 0; i < entries.size(); i++) {
+		entries[i].offset = at;
+		entries[i].payload_words = view.pages[i].size_words;
+		entries[i].vertex_count = view.pages[i].vertex_count;
+		const uint64_t size = (uint64_t)entries[i].payload_words * 4 + (uint64_t)entries[i].vertex_count * (ps + ns + as);
+		largest = MAX(largest, size);
+		at += size; // Strides are multiples of four, so every record starts on one.
+	}
+	header.arrays_offset = at;
+
+	bool ok = p_file->store_buffer(reinterpret_cast<const uint8_t *>(&header), sizeof(header));
+	ok = ok && p_file->store_buffer(reinterpret_cast<const uint8_t *>(entries.ptr()), (uint64_t)entries.size() * sizeof(PageFileEntry));
+	LocalVector<uint8_t> record;
+	record.resize(largest);
+	const uint8_t *positions = p_surface.vertex_data.ptr();
+	const uint8_t *normals = positions + vertex_count * ps;
+	const uint8_t *attributes = p_surface.attribute_data.ptr();
+	for (uint32_t i = 0; i < entries.size() && ok; i++) {
+		const PageInfo &page = view.pages[i];
+		const uint32_t *list = view.payload + page.offset_words;
+		uint8_t *w = record.ptr();
+		memcpy(w, list, (size_t)page.size_words * 4);
+		w += (size_t)page.size_words * 4;
+		gather_block(w, positions, ps, list, page.vertex_count);
+		w += (size_t)page.vertex_count * ps;
+		gather_block(w, normals, ns, list, page.vertex_count);
+		w += (size_t)page.vertex_count * ns;
+		gather_block(w, attributes, as, list, page.vertex_count);
+		w += (size_t)page.vertex_count * as;
+		ok = p_file->store_buffer(record.ptr(), w - record.ptr());
+	}
+
+	const uint64_t sizes[3] = { (uint64_t)p_surface.vertex_data.size(), (uint64_t)p_surface.attribute_data.size(), (uint64_t)p_surface.index_data.size() };
+	ok = ok && p_file->store_buffer(reinterpret_cast<const uint8_t *>(sizes), sizeof(sizes));
+	ok = ok && store_padded(p_file, p_surface.vertex_data.ptr(), sizes[0]);
+	ok = ok && store_padded(p_file, p_surface.attribute_data.ptr(), sizes[1]);
+	ok = ok && store_padded(p_file, p_surface.index_data.ptr(), sizes[2]);
+	for (const PageFileSurface::LOD &lod : p_surface.lods) {
+		const uint32_t size = lod.index_data.size();
+		ok = ok && p_file->store_buffer(reinterpret_cast<const uint8_t *>(&lod.edge_length), sizeof(float));
+		ok = ok && p_file->store_buffer(reinterpret_cast<const uint8_t *>(&size), sizeof(uint32_t));
+		ok = ok && store_padded(p_file, lod.index_data.ptr(), size);
+	}
+	ERR_FAIL_COND_V_MSG(!ok || p_file->get_error() != OK, Vector<uint8_t>(), "Virtual geometry page file: writing failed.");
+	return with_source(blob, p_path, start, p_file->get_position() - start, header.hash);
+}
+
+bool PageFile::open(const View &p_view, uint64_t p_format, uint64_t p_vertex_hash) {
+	if (!p_view.source || !p_view.is_valid()) {
+		return false;
+	}
+	path = p_view.get_source_path();
+	section_offset = p_view.source->section_offset;
+	section_size = p_view.source->section_size;
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+	if (f.is_null() || f->get_length() < section_offset + section_size || section_size < sizeof(PageFileHeader)) {
+		return false;
+	}
+	f->seek(section_offset);
+	if (f->get_buffer(reinterpret_cast<uint8_t *>(&header), sizeof(header)) != sizeof(header)) {
+		return false;
+	}
+	if (header.magic != PAGE_FILE_MAGIC || header.version != PAGE_FILE_VERSION || header.hash != p_view.source->hash || header.format != p_format || header.vertex_hash != p_vertex_hash || header.vertex_count != p_view.header.source_vertex_count || header.page_count != p_view.header.page_count) {
+		return false;
+	}
+	if ((header.position_stride | header.normal_stride | header.attribute_stride) & 3) {
+		return false;
+	}
+	entries.resize(header.page_count);
+	const uint64_t table_bytes = (uint64_t)entries.size() * sizeof(PageFileEntry);
+	if (sizeof(PageFileHeader) + table_bytes > section_size || f->get_buffer(reinterpret_cast<uint8_t *>(entries.ptr()), table_bytes) != table_bytes) {
+		return false;
+	}
+	for (uint32_t i = 0; i < entries.size(); i++) {
+		const PageInfo &page = p_view.pages[i];
+		if (entries[i].payload_words != page.size_words || entries[i].vertex_count != page.vertex_count || entries[i].offset + get_record_size(i) > header.arrays_offset || (entries[i].offset & 3)) {
+			return false;
+		}
+	}
+	return header.arrays_offset <= section_size;
+}
+
+Ref<FileAccess> PageFile::open_for_read() const {
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+	if (f.is_null()) {
+		return Ref<FileAccess>();
+	}
+	f->seek(section_offset);
+	PageFileHeader check;
+	if (f->get_buffer(reinterpret_cast<uint8_t *>(&check), sizeof(check)) != sizeof(check) || check.magic != header.magic || check.hash != header.hash) {
+		return Ref<FileAccess>();
+	}
+	return f;
+}
+
+bool PageFile::read_record(const Ref<FileAccess> &p_file, uint32_t p_page, uint64_t p_bytes, uint8_t *r_out) const {
+	ERR_FAIL_UNSIGNED_INDEX_V(p_page, entries.size(), false);
+	ERR_FAIL_COND_V(p_bytes > get_record_size(p_page), false);
+	p_file->seek(section_offset + entries[p_page].offset);
+	return p_file->get_buffer(r_out, p_bytes) == p_bytes;
+}
+
+static bool read_padded(const Ref<FileAccess> &p_file, uint64_t p_size, Vector<uint8_t> &r_data) {
+	r_data.resize(p_size);
+	if (p_size && p_file->get_buffer(r_data.ptrw(), p_size) != p_size) {
+		return false;
+	}
+	p_file->seek(p_file->get_position() + (padded(p_size) - p_size));
+	return true;
+}
+
+bool PageFile::read_arrays(PageFileArrays &r_arrays) const {
+	Ref<FileAccess> f = open_for_read();
+	if (f.is_null()) {
+		return false;
+	}
+	f->seek(section_offset + header.arrays_offset);
+	uint64_t sizes[3];
+	if (f->get_buffer(reinterpret_cast<uint8_t *>(sizes), sizeof(sizes)) != sizeof(sizes) || padded(sizes[0]) + padded(sizes[1]) + padded(sizes[2]) > section_size) {
+		return false;
+	}
+	if (!read_padded(f, sizes[0], r_arrays.vertex_data) || !read_padded(f, sizes[1], r_arrays.attribute_data) || !read_padded(f, sizes[2], r_arrays.index_data)) {
+		return false;
+	}
+	r_arrays.lods.clear();
+	for (uint32_t i = 0; i < header.lod_count; i++) {
+		PageFileSurface::LOD lod;
+		uint32_t size = 0;
+		if (f->get_buffer(reinterpret_cast<uint8_t *>(&lod.edge_length), sizeof(float)) != sizeof(float) || f->get_buffer(reinterpret_cast<uint8_t *>(&size), sizeof(uint32_t)) != sizeof(uint32_t) || size > section_size) {
+			return false;
+		}
+		if (!read_padded(f, size, lod.index_data)) {
+			return false;
+		}
+		r_arrays.lods.push_back(lod);
+	}
+	return f->get_position() <= section_offset + section_size;
+}
+
+bool PageFile::read_payload(const View &p_view, LocalVector<uint32_t> &r_payload) const {
+	Ref<FileAccess> f = open_for_read();
+	if (f.is_null()) {
+		return false;
+	}
+	r_payload.resize(p_view.header.payload_words);
+	for (uint32_t i = 0; i < entries.size(); i++) {
+		const PageInfo &page = p_view.pages[i];
+		if ((uint64_t)page.offset_words + page.size_words > r_payload.size() || !read_record(f, i, (uint64_t)page.size_words * 4, reinterpret_cast<uint8_t *>(r_payload.ptr() + page.offset_words))) {
+			return false;
+		}
+	}
+	return true;
 }
 
 } // namespace VirtualGeometry

@@ -3914,7 +3914,7 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3B BUILT 2026-12-07` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3C BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -4262,10 +4262,80 @@ upgradable fails the upgrade case; `_mesh_surface_can_defer()` returning false f
 cull (`position ^ 1`) fails all three hole checks (worst block 0.13 and 0.11); the copies made serially in the frame fail both
 main thread checks (CPU p99 4.82 against 1.59, wall 4.36 against 1.17).
 
+**Pages from a page file (phase 3c, 2026-12-08).** A mesh's pages, the vertices they use and its own arrays can live in a file
+instead of in system memory. Format and code: `servers/rendering/virtual_geometry_data.{h,cpp}` (`PageFile`,
+`write_page_file_section()`), data layer unit-tested; renderer side in `mesh_storage.cpp` and `virtual_geometry_rd.cpp`.
+
+- **The file.** One section per surface: a header, a table of pages, then a record per page (the page's words, then the
+  vertices its list names, gathered out of the surface's own arrays in the layout of a vertex pool slot: positions, normals
+  and tangents, attributes), then the surface's arrays (vertex, attribute, index and LOD index data). A record is what one
+  read brings in, and what goes into a slot with no copying on the CPU.
+- **The blob still names it and still holds everything.** Version 6 of the data (header grown to 64 bytes, the 48 byte
+  versions 4 and 5 are upgraded as before) adds a `SourceRef` after the payload: the file's `res://` path, the section's
+  offset and size and a hash of the blob. The saved mesh resource therefore works without the file (a project that turns the
+  setting off, a missing or stale file, a renderer that does not stream), at the price of the data twice on disk.
+- **When a surface loads** (`MeshStorage::mesh_add_surface`) it opens the section (header and page table only) and checks the
+  hash of the blob, the vertex format and a hash of the vertex data (sizes plus the first and last 64 KB of each array, so a
+  file written for other vertices is noticed cheaply). If all match, the renderer keeps the blob without its payload
+  (`without_payload()`) and the surface without its vertex, attribute and index arrays; if not, it warns once and carries
+  on in memory. Needs `rendering/virtual_geometry/page_files` (true), streaming on, and `GODOT_VG_PAGE_FILES=0` turns it off
+  for A/B runs.
+- **Reading.** A page that loads takes its slot as before, and its record is read by a task on the worker thread pool (each
+  reader opens the file itself and checks the section header again, so a file rewritten under a running game fails the read
+  and does not hand out the wrong bytes). The reads of a frame's loads are started at the end of the streaming step and
+  uploaded at the start of the next one, exactly as the vertex copies were (`_start_gathers()` / `_finish_gathers()`); until
+  then the page is in the CPU's table and not the GPU's, so the cull draws its stand-in. A failed read evicts the page and
+  every resident page that depends on it, counts in `disk_failures` and warns once. The pinned pages are read when the mesh
+  is first drawn, in the frame, as the vertex copies were. When the vertices do not stream (a skinned surface, `vertices`
+  off) only the page's words are read.
+- **The arrays come back out of the file** when something needs them the ordinary way: `mesh_get_surface()`, the buffers of a
+  surface that is drawn without virtual geometry (`_mesh_surface_make_buffers()`), a region update (the surface then goes
+  back to keeping its data: `_virtual_geometry_detach_page_file()`), `mesh_surface_get_virtual_geometry()` (the whole blob,
+  its payload read out of the records).
+- **How a file is produced (decision).** Two ways, both writing the same section:
+  1. *Import.* `ResourceImporterScene` writes `<imported scene>.vgpages` (`res://.godot/imported/`) for every mesh in the
+     scene that has virtual geometry data and is saved inside the scene, one file per scene, and returns it among the
+     import's generated files, so it is a `dest_file` and an export packs it with the scene. Meshes saved to files of their
+     own (`save_to_file`) keep their data in the resource, as before. A scene with no such mesh gets no file (a stale one is
+     removed). A headless import has no renderer to read the arrays back from, so it writes no file and the data stays in
+     memory; import with a window (or xvfb) and Vulkan.
+  2. *Script.* `ArrayMesh.save_virtual_geometry_pages(path)` writes the file for one mesh and makes its data name `path`;
+     save the mesh afterwards. Used by the test tier.
+  The file is not made at runtime on first load: that would need a place to write (the export is read only) and a pass over
+  the whole mesh at the moment the memory is short. The web export packs the `.vgpages` too (it is listed in the import) and
+  never reads it; a web only export wastes the disk space, which is the one cost left to a later per platform filter.
+- **Numbers** (576 instances of the 3.2 M triangle rock, 1280x720, 16 MB budget, the same flight, `VGMEM` line of the tier):
+
+| | Process static memory | Video memory | Pages read |
+|---|---|---|---|
+| pages in memory (`GODOT_VG_PAGE_FILES=0`) | 215.3 MB | 248.5 MB | 0 |
+| pages from the page file | 95.4 MB | 248.5 MB | 3503 pages, 264.8 MB (the flight churns the pool: every frame loads about 4 MB) |
+
+  So 120 MB less system memory for this rock (the blob's payload, and the rock's vertex and index arrays, 80.5 MB of them,
+  that the earlier phase kept for the pages' vertex copies), video memory unchanged, and what stays resident is the cluster
+  records, the tasks, and the staging for the reads (3.3 MB). With the vertices not streaming, only the pages' words are read
+  (239 pages, 5.4 MB, same flight). **The peak does not drop**: loading the resource still builds the whole blob and the
+  arrays once (208 MB peak either way), before the surface lets them go; a loader that skips them needs the page file to be
+  the only place they are stored, which is what a later format of the mesh resource can do (left, below). The main thread
+  cost of reading from the file is not measurable against reading from memory: p99 of the CPU outside the present call over
+  three rounds on a loaded machine, every page resident 0.68, 0.42, 0.57 ms, from memory 0.90, 1.18, 0.94, from the file
+  1.21, 1.15, 0.88; the viewports' draw wall p99 0.45 to 0.69 ms either way.
+- **Tests.** Unit test: 8 cases, 202,854 assertions (the written file's records, arrays, hashes and the refusal to write for
+  arrays that do not fit). Tier: a page file round trip through `ArrayMesh` (arrays and data equal after a save and load),
+  a real scene import writing the file and listing it, the scene drawing from it, the fast flight's parity (no holes) now
+  running on pages read from the file against every page resident in memory, reads only with the file, over 50 MB less
+  system memory, and a mesh whose file is gone still drawing. Shown to be able to fail: a normal block written 4 bytes late
+  in the file fails the unit test (6 assertions); the vertices of a record uploaded 12 bytes late fail the flight check
+  (worst block 0.37 against 0.05); `GODOT_VG_PAGE_FILES=0` is the control for the reads and the memory checks.
+- **Left.** The mesh resource still stores the data whole (so the peak above stays): a resource format that keeps only the
+  `SourceRef` and the arrays in the file would cut the load peak and the `.scn` size, at the price of a mesh that needs its
+  file. A per platform filter for the web export. The cluster records (80 bytes each) still stay in memory.
+  `surface_get_virtual_geometry_info()` reads the payload out of the file (it sees the whole blob); do not call it every frame
+  in a running game.
+
 Left (goal 2 and what this one showed):
-- **Pages from disk.** The blob and the mesh's vertex data stay in system memory; a page is never read from a file. The next
-  step is a `FileAccess` reader on a worker thread that fills a page's triangles and vertices into a staging copy, with the
-  pinned pages loaded with the mesh, so system memory holds what video memory holds plus a cache. Not started.
+- **Pages from disk: done, see "Pages from a page file" below.** What it leaves in memory: the cluster records and tasks (a
+  tenth of the blob), and the file's page table.
 - The CPU copy keeps the index data for the fallback buffers (39 MB for the rock's finest level alone, and its LOD levels
   besides); building the fallback's indices from the leaf clusters instead would drop it.
 - Slots have room for 2048 vertices whether a page uses them or not (coarse pages use a few hundred), so the pinned pages
@@ -4293,7 +4363,7 @@ Known limits (each a deliberate cut, listed so the next phase starts from them):
   clusters past the room are not drawn and a warning says so once.
 - The rendering info's GPU count lags a few frames and leaves a surface at a coarser mesh LOD as the CPU counted it.
 - **The vertices stream since phase 3b** (above); the cluster records (80 bytes each, a tenth of the payload) and the tasks
-  stay whole in video memory, and the whole blob and the mesh's vertex data stay in system memory (no pages from disk yet).
+  stay whole in video memory, and, without a page file, the whole blob and the mesh's vertex data stay in system memory (with one they do not, below).
 - **Pop-in after a load, not a hitch.** A mesh drawn for the first time shows its pinned (coarsest) pages and gains detail over
   the next frames (one report takes about three frames, and then 4 MB of pages a frame); a camera cut to a place the
   streaming has not seen shows stand-ins for a moment. Raise `streaming/upload_mb_per_frame` for a loading screen.

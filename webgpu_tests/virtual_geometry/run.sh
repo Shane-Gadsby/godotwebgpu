@@ -24,7 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 run() { "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 "$@"; }
 fail=0
-# ONLY=hierarchy,streaming (a comma list of: import field shadows moving hierarchy payload streaming) runs just those sections.
+# ONLY=hierarchy,streaming (a comma list of: import importscene field shadows moving hierarchy payload streaming) runs just those sections.
 want() { [[ -z "${ONLY:-}" || ",$ONLY," == *",$1,"* ]]; }
 check() { if [[ "$2" == "ok" ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=\([0-9.]*\).*/\1/p'; }
@@ -33,13 +33,36 @@ cmp_block() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE .
 if want import; then
 echo "== importer path"
 imp="$(run -s res://import_test.gd 2>&1 || true)"
-echo "$imp" | grep -E "importer mesh|skinned|after" || true
+echo "$imp" | grep -E "importer mesh|skinned|after|page file" || true
 grep -q "^importer mesh has VG: true" <<<"$imp" && r=ok || r=bad; check "the import option builds data" $r
 grep -q "^importer mesh without the option has VG: false" <<<"$imp" && r=ok || r=bad; check "no option, no data" $r
 grep -q "^skinned mesh has VG: false" <<<"$imp" && r=ok || r=bad; check "a skinned surface is left alone" $r
 grep -q "^after save and load: true" <<<"$imp" && r=ok || r=bad; check "the data survives a save and load" $r
+grep -q "^page file saved: 0" <<<"$imp" && r=ok || r=bad; check "a mesh's pages can be written to a page file" $r
+grep -q "^page file mesh arrays equal: true" <<<"$imp" && r=ok || r=bad; check "a mesh saved with a page file gives its arrays back out of it" $r
+grep -q "^page file mesh data equal: true" <<<"$imp" && r=ok || r=bad; check "and its data whole" $r
 grep -q "^after clear: false" <<<"$imp" && r=ok || r=bad; check "clear_virtual_geometry() removes it" $r
 
+fi
+if want importscene; then
+# A real scene import: a glTF file with a mesh marked for virtual geometry is imported by the editor, which writes the page file
+# beside the imported scene (listed among the import's files, so an export packs it), and the scene's mesh then draws from it.
+echo "== importer path: the page file of a scene"
+IMP="$WORK/impproj"
+mkdir -p "$IMP"
+printf 'config_version=5\n\n[application]\nconfig/name="vgimp"\n\n[rendering]\nrenderer/rendering_method="forward_plus"\n' >"$IMP/project.godot"
+cp "$HERE/scene_gen.gd" "$HERE/scene_check.gd" "$IMP/"
+"$EDITOR" --path "$IMP" --rendering-driver vulkan -s res://scene_gen.gd >/dev/null 2>&1 || true
+printf '[remap]\n\nimporter="scene"\nimporter_version=1\ntype="PackedScene"\n\n[deps]\n\nsource_file="res://sphere.glb"\n\n[params]\n\n_subresources={\n"meshes": {\n"sphere_HeavySphere": {\n"generate/virtual_geometry": true\n}\n}\n}\n' >"$IMP/sphere.glb.import"
+"$EDITOR" --path "$IMP" --rendering-driver vulkan --import >/dev/null 2>&1 || true
+vgpages="$(ls "$IMP"/.godot/imported/*.vgpages 2>/dev/null | head -1 || true)"
+[[ -s "${vgpages:-}" ]] && r=ok || r=bad; check "importing a scene writes a page file (${vgpages##*/})" $r
+grep -q '^dest_files=.*\.vgpages' "$IMP/sphere.glb.import" && r=ok || r=bad; check "the import lists it among its files, so an export packs it" $r
+scene_out="$("$EDITOR" --path "$IMP" --rendering-driver vulkan -s res://scene_check.gd 2>&1 || true)"
+grep -E "^mesh has VG|^INFO" <<<"$scene_out" || true
+grep -q "^mesh has VG: true" <<<"$scene_out" && r=ok || r=bad; check "the imported mesh has virtual geometry data" $r
+reads="$(sed -n 's/^INFO disk_reads=\([0-9]*\) .*failures=\([0-9]*\) .*/\1 \2/p' <<<"$scene_out")"
+awk "BEGIN{exit !(${reads%% *} + 0 > 0 && ${reads##* } + 0 == 0)}" && r=ok || r=bad; check "the scene draws from the page file (reads and failures: ${reads:-?})" $r
 fi
 if want field; then
 echo "== a field of rocks"
@@ -154,7 +177,7 @@ if want streaming; then
 # triangles and room for 2048 vertices (88 KB in all for these rocks), and the 120 coarsest pages of the mesh stay resident,
 # so the budget is 16 MB (at 4 MB the coarsest pages do not fit and the rocks are drawn as ordinary meshes).
 echo "== streaming: a fast flight"
-run -- mode=vg mesh=big n=2 frames=20 rebuild=1 detail=900 >"$WORK/big.log" 2>&1 || true
+run -- mode=vg mesh=big n=2 frames=20 rebuild=1 pages=1 detail=900 >"$WORK/big.log" 2>&1 || true
 mkdir -p "$WORK/f_ref" "$WORK/f_str" "$WORK/f_api"
 flight="mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 seqn=130 every=6"
 GODOT_VG_STREAMING=0 run -- $flight seq="$WORK/f_ref" >"$WORK/flight_ref.log" 2>&1 || true
@@ -233,6 +256,36 @@ blk="$(cmp_block "$WORK/coarse.png" "$WORK/full.png")"
 echo "one page a frame against every page: RMSE ${rmse:-?}, worst block ${blk:-?}"
 awk "BEGIN{exit !(${rmse:-1} < 0.01 && ${blk:-1} < 0.04)}" && r=ok || r=bad; check "with most pages missing the meshes are whole (no holes)" $r
 awk "BEGIN{exit !(${rmse:-0} > 0.0005)}" && r=ok || r=bad; check "the throttled run really did draw stand-ins (it differs from the full one)" $r
+# Pages from disk: the mesh above was saved with a page file (the pages, the vertices they use and the arrays), so the flights
+# above read their pages from it on worker threads (and matched the picture of every page resident, in memory). Here the
+# file against the same mesh read in memory (GODOT_VG_PAGE_FILES=0): memory the process holds, that the pages are read from
+# the file at all, and that a mesh whose file is gone still loads and draws.
+echo "== streaming: pages from a file"
+page_file="$(ls "$WORK"/data/godot/app_userdata/*/big.vgpages 2>/dev/null | head -1 || true)"
+check "the mesh was saved with a page file ($(du -m "${page_file:-/dev/null}" 2>/dev/null | cut -f1) MB)" "$([[ -s "${page_file:-}" ]] && grep -q '^save_virtual_geometry_pages: 0' "$WORK/big.log" && echo ok || echo bad)"
+mem_flight="mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 info=0"
+GODOT_VG_STREAM_BUDGET_MB=16 run -- $mem_flight >"$WORK/pf_on.log" 2>&1 || true
+GODOT_VG_PAGE_FILES=0 GODOT_VG_STREAM_BUDGET_MB=16 run -- $mem_flight >"$WORK/pf_off.log" 2>&1 || true
+pf_on="$(grep '^VGMEM' "$WORK/pf_on.log" | tail -1 || true)"
+pf_off="$(grep '^VGMEM' "$WORK/pf_off.log" | tail -1 || true)"
+echo "pages from the file: $pf_on"
+echo "pages in memory:     $pf_off"
+static_on="$(sed -n 's/.* static_mb=\([0-9.]*\).*/\1/p' <<<"$pf_on")"
+static_off="$(sed -n 's/.* static_mb=\([0-9.]*\).*/\1/p' <<<"$pf_off")"
+reads_on="$(sed -n 's/.* disk_reads=\([0-9]*\).*/\1/p' <<<"$pf_on")"
+reads_off="$(sed -n 's/.* disk_reads=\([0-9]*\).*/\1/p' <<<"$pf_off")"
+fails_on="$(sed -n 's/.* disk_failures=\([0-9]*\).*/\1/p' <<<"$pf_on")"
+awk "BEGIN{exit !(${reads_on:-0} > 100 && ${reads_off:-1} == 0 && ${fails_on:-1} == 0)}" && r=ok || r=bad; check "the pages are read from the file, and only then (${reads_on:-?} reads, ${fails_on:-?} failed; ${reads_off:-?} without it)" $r
+awk "BEGIN{exit !(${static_on:-999999} + 50 < ${static_off:-0})}" && r=ok || r=bad; check "reading them from the file saves over 50 MB of system memory (${static_off:-?} MB down to ${static_on:-?} MB)" $r
+if [[ -n "$page_file" ]]; then
+  mv "$page_file" "$page_file.away"
+  GODOT_VG_STREAM_BUDGET_MB=16 run -- mode=vg mesh=big n=12 spacing=8 frames=40 info=0 >"$WORK/pf_gone.log" 2>&1 || true
+  mv "$page_file.away" "$page_file"
+  gone="$(grep '^VGMEM' "$WORK/pf_gone.log" | tail -1 || true)"
+  gone_reads="$(sed -n 's/.* disk_reads=\([0-9]*\).*/\1/p' <<<"$gone")"
+  gone_nobuf="$(sed -n 's/.* no_buffers=\([0-9]*\).*/\1/p' <<<"$gone")"
+  awk "BEGIN{exit !(\"${gone_reads:-x}\" == \"0\" && ${gone_nobuf:-0} >= 1)}" && r=ok || r=bad; check "a mesh whose page file is gone still draws, from memory (${gone_reads:-?} reads, ${gone_nobuf:-?} surfaces without buffers)" $r
+fi
 unset GODOT_VG_STATS
 fi
 exit $fail

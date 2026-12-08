@@ -30,6 +30,8 @@
 
 #include "mesh.h"
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
 #include "core/math/convex_hull.h"
 #include "core/object/class_db.h"
 #include "core/templates/pair.h"
@@ -2095,6 +2097,78 @@ Error ArrayMesh::generate_virtual_geometry() {
 	return OK;
 }
 
+Error ArrayMesh::write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces) {
+	ERR_FAIL_COND_V(p_file.is_null(), ERR_INVALID_PARAMETER);
+	if (r_surfaces) {
+		*r_surfaces = 0;
+	}
+	if (mesh.is_null()) {
+		return ERR_UNCONFIGURED;
+	}
+	RS *rs = RS::get_singleton();
+	for (int i = 0; i < surfaces.size(); i++) {
+		if (!surface_has_virtual_geometry(i)) {
+			continue;
+		}
+		const RenderingServerTypes::SurfaceData sd = rs->mesh_get_surface(mesh, i);
+		if (sd.virtual_geometry.is_empty() || sd.vertex_data.is_empty() || sd.index_data.is_empty()) {
+			continue;
+		}
+		VirtualGeometry::PageFileSurface surface;
+		surface.blob = sd.virtual_geometry;
+		surface.format = sd.format;
+		surface.vertex_count = sd.vertex_count;
+		surface.position_stride = rs->mesh_surface_get_format_vertex_stride(sd.format, 1);
+		surface.normal_stride = rs->mesh_surface_get_format_normal_tangent_stride(sd.format, 1);
+		surface.attribute_stride = rs->mesh_surface_get_format_attribute_stride(sd.format, 1);
+		surface.vertex_data = sd.vertex_data;
+		surface.attribute_data = sd.attribute_data;
+		surface.index_data = sd.index_data;
+		surface.index_count = sd.index_count;
+		for (const RenderingServerTypes::SurfaceData::LOD &lod : sd.lods) {
+			VirtualGeometry::PageFileSurface::LOD out;
+			out.edge_length = lod.edge_length;
+			out.index_data = lod.index_data;
+			surface.lods.push_back(out);
+		}
+		Vector<uint8_t> named = VirtualGeometry::write_page_file_section(p_file, p_path, surface);
+		if (named.is_empty()) {
+			return ERR_FILE_CANT_WRITE;
+		}
+		rs->mesh_surface_set_virtual_geometry(mesh, i, named);
+		if (r_surfaces) {
+			(*r_surfaces)++;
+		}
+	}
+	if (r_surfaces && *r_surfaces) {
+		emit_changed();
+	}
+	return OK;
+}
+
+Error ArrayMesh::save_virtual_geometry_pages(const String &p_path) {
+	ERR_FAIL_COND_V_MSG(p_path.is_empty(), ERR_INVALID_PARAMETER, "The page file's path is empty.");
+	int count = 0;
+	for (int i = 0; i < surfaces.size(); i++) {
+		count += surface_has_virtual_geometry(i) ? 1 : 0;
+	}
+	ERR_FAIL_COND_V_MSG(count == 0, ERR_UNAVAILABLE, "The mesh has no virtual geometry data (see generate_virtual_geometry()).");
+	Error err = OK;
+	{
+		Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE, &err);
+		ERR_FAIL_COND_V_MSG(file.is_null(), err, vformat("Cannot open the page file '%s' for writing.", p_path));
+		int written = 0;
+		err = write_virtual_geometry_pages(file, p_path, &written);
+		if (err == OK && written != count) {
+			err = ERR_INVALID_DATA;
+		}
+	}
+	if (err != OK) {
+		DirAccess::remove_absolute(p_path);
+	}
+	return err;
+}
+
 void ArrayMesh::clear_virtual_geometry() {
 	if (mesh.is_null()) {
 		return;
@@ -2425,6 +2499,7 @@ void ArrayMesh::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_surface_from_arrays", "primitive", "arrays", "blend_shapes", "lods", "flags"), &ArrayMesh::add_surface_from_arrays, DEFVAL(Array()), DEFVAL(Dictionary()), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("clear_surfaces"), &ArrayMesh::clear_surfaces);
 	ClassDB::bind_method(D_METHOD("generate_virtual_geometry"), &ArrayMesh::generate_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("save_virtual_geometry_pages", "path"), &ArrayMesh::save_virtual_geometry_pages);
 	ClassDB::bind_method(D_METHOD("clear_virtual_geometry"), &ArrayMesh::clear_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("surface_has_virtual_geometry", "surf_idx"), &ArrayMesh::surface_has_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("surface_get_virtual_geometry_info", "surf_idx"), &ArrayMesh::surface_get_virtual_geometry_info);

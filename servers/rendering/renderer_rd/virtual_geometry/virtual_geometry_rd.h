@@ -72,6 +72,9 @@ public:
 		bool streamed = false; // Its pages live in a shared pool and come and go.
 		Pool *pool = nullptr; // The pool its pages live in when streamed.
 		void *mesh_surface = nullptr; // RendererRD::MeshStorage::Mesh::Surface *, for the vertex data of its pages.
+		// The page file its pages are read from (owned by the mesh surface), or null when the blob holds them. `view.payload`
+		// is then null: a page's words, and the vertices it lists, come out of its record in the file (see _start_gathers()).
+		const VirtualGeometry::PageFile *page_file = nullptr;
 		uint64_t culled_frame = UINT64_MAX; // The last frame a cull drew from its pages: none of them may go before the frame ends.
 		bool partial = false; // Some pages are not resident: coarser clusters may stand in for finer ones.
 		uint64_t id = 0;
@@ -329,6 +332,10 @@ private:
 	uint64_t stat_loads = 0;
 	uint64_t stat_evictions = 0;
 	uint64_t stat_loads_frame = 0;
+	uint64_t stat_disk_reads = 0;
+	uint64_t stat_disk_bytes = 0;
+	uint64_t stat_disk_failures = 0;
+	void _evict_closure(SurfaceGPU *p_surface, uint32_t p_page);
 	bool warned_pool_full = false;
 	bool budget_changed = false; // A smaller budget waits for the next frame's streaming step to shrink the pools.
 	void _shrink_pools();
@@ -343,6 +350,11 @@ private:
 		size_t scratch_offset = 0;
 		const uint8_t *vertex_data = nullptr;
 		const uint8_t *attribute_data = nullptr;
+		// A page of a page file: the worker reads its whole record into the scratch memory (the page's words, then its
+		// vertices in the pool's layout), and _finish_gathers() uploads both.
+		bool from_file = false;
+		uint64_t read_bytes = 0;
+		bool read_ok = false;
 	};
 	LocalVector<PendingGather> pending_gathers; // Queued by this frame's loads.
 	LocalVector<PendingGather> inflight_gathers; // Being copied by the worker threads (read by them: never resized meanwhile).
@@ -407,6 +419,10 @@ public:
 		uint64_t pools = 0;
 		uint64_t loads = 0;
 		uint64_t evictions = 0;
+		uint64_t disk_reads = 0; // Pages read from a page file so far, and the bytes of their records.
+		uint64_t disk_bytes = 0;
+		uint64_t disk_failures = 0; // Reads that failed (the page stays unloaded).
+		uint64_t cache_bytes = 0; // System memory the reads and vertex copies stage through.
 	};
 	StreamingStats get_streaming_stats() const;
 

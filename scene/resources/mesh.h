@@ -42,6 +42,7 @@
 #include "scene/resources/3d/shape_3d.h"
 
 class ConcavePolygonShape3D;
+class FileAccess;
 class ConvexPolygonShape3D;
 class Shape3D;
 #endif // PHYSICS_3D_DISABLED
@@ -382,6 +383,12 @@ public:
 	void clear_virtual_geometry();
 	bool surface_has_virtual_geometry(int p_surface) const;
 	Dictionary surface_get_virtual_geometry_info(int p_surface) const;
+	// Writes the pages of every surface that has virtual geometry data, with the vertices they use and the surface's arrays, to
+	// a page file, and makes the data name it (see servers/rendering/virtual_geometry_data.h). The file is read by the
+	// renderer when a mesh saved with this data loads. The overload takes an open file and appends the sections (an
+	// importer writes the meshes of a scene into one file); p_path is what the data names. r_surfaces counts the sections.
+	Error write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces = nullptr);
+	Error save_virtual_geometry_pages(const String &p_path);
 
 	int surface_get_array_len(int p_idx) const override;
 	int surface_get_array_index_len(int p_idx) const override;
