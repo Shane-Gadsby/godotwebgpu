@@ -607,6 +607,9 @@ static const ShaderBakerAdvancedMarker shader_baker_advanced_markers[] = {
 	{ "use_taa", "TAA (use_taa)" },
 	{ "FSR2", "FSR 2 upscaling" },
 	{ "METALFX_TEMPORAL", "MetalFX temporal upscaling" },
+	// DLSS and FSR 3 fall back to FSR 2 where they are unsupported (the web among them).
+	{ "SCALING_3D_MODE_DLSS", "DLSS upscaling (falls back to FSR 2)" },
+	{ "SCALING_3D_MODE_FSR3", "FSR 3 upscaling (falls back to FSR 2)" },
 	{ "needs_motion_vectors", "a CompositorEffect needing motion vectors" },
 	{ "needs_separate_specular", "a CompositorEffect needing separate specular" },
 	{ "DEBUG_DRAW_MOTION_VECTORS", "the motion vector debug draw" },
@@ -713,11 +716,12 @@ static String _shader_baker_scan_dir_for_advanced(const String &p_dir) {
 			}
 		}
 		// scaling_3d_mode is set to a spatial scaler as often as to a temporal one.
-		// Text resources say which (2 is FSR 2, 4 MetalFX temporal; see
-		// RSE::ViewportScaling3DMode); anything else that sets it keeps the group.
+		// Text resources say which (2 is FSR 2, 4 MetalFX temporal, 6 DLSS, 7 FSR 3;
+		// see RSE::ViewportScaling3DMode and RSE::scaling_3d_mode_type()); anything
+		// else that sets it keeps the group.
 		if (_shader_baker_bytes_contain(bytes, "scaling_3d_mode")) {
 			const bool text_resource = ext == "tscn" || ext == "tres";
-			if (!text_resource || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 2") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 4")) {
+			if (!text_resource || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 2") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 4") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 6") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 7")) {
 				return vformat("a temporal 3D scaling mode (scaling_3d_mode), in %s", path);
 			}
 		}
