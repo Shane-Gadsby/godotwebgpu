@@ -72,6 +72,7 @@ private:
 		float occlusion_cutoff_hz = 0.0;
 		float reverb_send = 0.0;
 		int reverb_zone = 0;
+		float reverb_listener_send = 0.0;
 		LocalVector<int32_t> buses;
 		LocalVector<float> volumes; // AuSC::MAX_CHANNELS_PER_BUS * 2 per bus.
 	};
@@ -145,7 +146,7 @@ public:
 	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone) override;
 	virtual void set_sample_reverb_level(float p_level) override;
 	virtual void set_sample_reverb_bus(int p_bus) override;
-	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone) override;
+	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) override;
 
 	virtual void set_sample_bus_count(int p_count) override;
 	virtual void remove_sample_bus(int p_index) override;

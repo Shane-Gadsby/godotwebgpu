@@ -426,7 +426,8 @@ test('reverb: a tone played in a 44.1 kHz context keeps its frequency through th
 /**
  * reverb_zones_reference.bin: the engine's AudioReverbZoneSend and two AudioReverbConvolvers on stereo noise (the second
  * unit test of the reference, in tests/servers/test_audio_reverb.cpp). Two zones with an impulse response each, a sound
- * that stays in zone 0 and one that moves from zone 0 to zone 1 at a block, and what the two convolvers make together.
+ * that stays in zone 0 and one that moves from zone 0 to zone 1 at a block (and from then on also sends `listen` to zone 0,
+ * what reaches the listener's room), and what the two convolvers make together.
  * @return {!Object}
  */
 function parseReverbZonesReference(bytes) {
@@ -448,23 +449,26 @@ function parseReverbZonesReference(bytes) {
 	};
 	const level = read(1)[0];
 	const send = [read(blocks), read(blocks)];
+	const listen = read(blocks);
 	const a = [read(irA), read(irA)];
 	const b = [read(irB), read(irB)];
 	const total = blocks * frames;
 	const input = [read(total * 2), read(total * 2)];
 	const output = read(total * 2);
-	return { rate, blocks, frames, moveBlock, level, send, a, b, input, output };
+	return { rate, blocks, frames, moveBlock, level, send, listen, a, b, input, output };
 }
 
 /**
  * Plays the zones reference through two playbacks that only send, with the reference's impulse responses in zones 0 and 1.
  * @param {function(!Object): !Object=} mapRef Changes the reference: a control that must not match.
  * @param {function(number, number): number=} zoneOf The zone a playback (0 or 1) sends to at a block; the reference's by default.
+ * @param {function(number, number): number=} listenOf What a playback sends to zone 0 from another zone at a block; the reference's by default.
  * @return {!Promise<!Float32Array>} The stereo output interleaved.
  */
-async function renderReverbZones(mapRef = (r) => r, zoneOf) {
+async function renderReverbZones(mapRef = (r) => r, zoneOf, listenOf) {
 	const ref = mapRef(REVERB_ZONES_REF);
 	const zone = zoneOf ?? ((n, blk) => (n === 1 && blk >= ref.moveBlock ? 1 : 0));
+	const listen = listenOf ?? ((n, blk) => (n === 1 ? ref.listen[blk] : 0));
 	const frames = ref.blocks * ref.frames;
 	const { out } = await render({
 		frames,
@@ -485,7 +489,7 @@ async function renderReverbZones(mapRef = (r) => r, zoneOf) {
 			for (let n = 0; n < 2; n++) {
 				const playback = d.getPlayback(n + 1);
 				for (let blk = 0; blk < ref.blocks; blk++) {
-					playback.setReverbSend(ref.send[n][blk], (blk * ref.frames) / RATE, zone(n, blk));
+					playback.setReverbSend(ref.send[n][blk], (blk * ref.frames) / RATE, zone(n, blk), listen(n, blk));
 				}
 			}
 		},
@@ -512,8 +516,10 @@ test('reverb zones: two zones and a sound that moves between them match the nati
 	};
 });
 
-test('reverb zones: the comparison can fail (a sound that never moves, one sent to a zone with no room, one that jumps a block late, no second room)', async () => {
+test('reverb zones: the comparison can fail (a sound that never moves, one sent to a zone with no room, one that jumps a block late, no second room, nothing reaching the listener\'s room)', async () => {
 	const expected = REVERB_ZONES_REF.output;
+	const deaf = await renderReverbZones((r) => r, undefined, () => 0);
+	const deafDifference = reverbDifference(deaf, expected);
 	const stays = await renderReverbZones((r) => r, () => 0);
 	const nowhere = await renderReverbZones((r) => r, (n, blk) => (n === 1 && blk >= REVERB_ZONES_REF.moveBlock ? 2 : 0));
 	const late = await renderReverbZones((r) => r, (n, blk) => (n === 1 && blk >= REVERB_ZONES_REF.moveBlock + 20 ? 1 : 0));
@@ -522,11 +528,52 @@ test('reverb zones: the comparison can fail (a sound that never moves, one sent 
 	const nowhereDifference = reverbDifference(nowhere, expected);
 	const lateDifference = reverbDifference(late, expected);
 	const loneDifference = reverbDifference(lone, expected);
-	const pass = staysDifference > 0.02 && nowhereDifference > 0.02 && lateDifference > 0.02 && loneDifference > 0.02;
+	const pass = staysDifference > 0.02 && nowhereDifference > 0.02 && lateDifference > 0.02 && loneDifference > 0.02 && deafDifference > 0.02;
 	return {
 		pass,
-		detail: `never moves ${staysDifference.toFixed(3)}, moves to a zone nothing made ${nowhereDifference.toFixed(3)}, moves 20 blocks late ${lateDifference.toFixed(3)}, second room silent ${loneDifference.toFixed(3)} (each must exceed 0.02; a match is under 0.0005)`,
+		detail: `never moves ${staysDifference.toFixed(3)}, moves to a zone nothing made ${nowhereDifference.toFixed(3)}, moves 20 blocks late ${lateDifference.toFixed(3)}, second room silent ${loneDifference.toFixed(3)}, no listener send ${deafDifference.toFixed(3)} (each must exceed 0.02; a match is under 0.0005)`,
 	};
+});
+
+test('reverb zones: a sound in another room also rings in the listener\'s room, at its listener send, and not once it is back', async () => {
+	// Zone 0 holds a long delay and zone 1 a short one, so which convolver a sound feeds can be read off the output time.
+	const frames = RATE * 2;
+	const impulse = new Float32Array(1);
+	impulse[0] = 1;
+	const longDelay = new Float32Array(RATE / 4);
+	longDelay[longDelay.length - 1] = 1;
+	const clicks = new Float32Array(frames);
+	// After the impulse responses' half second fade in.
+	clicks[Math.round(0.6 * RATE)] = 0.8;
+	clicks[Math.round(1.4 * RATE)] = 0.8;
+	const { out } = await render({
+		frames,
+		async setup(d) {
+			d.createStream(1, clicks, clicks, 'disabled', 0, 0);
+			play(d, 1, 1, { vol: volumes(0, 0) });
+			d.setReverbImpulse(RATE, longDelay, longDelay, 0, 0);
+			d.setReverbImpulse(RATE, impulse, impulse, 0, 1);
+			const playback = d.getPlayback(1);
+			// In zone 1 (behind a wall), with a quarter reaching the listener's room; back in zone 0 at 1.0 s.
+			playback.setReverbSend(1, 0, 1, 0.25);
+			playback.setReverbSend(1, 1.0, 0, 0.25);
+		},
+	});
+	const peakIn = (from, to) => {
+		let peak = 0;
+		for (let i = Math.round(from * RATE); i < Math.round(to * RATE); i++) {
+			peak = Math.max(peak, Math.abs(out[0][i]));
+		}
+		return peak;
+	};
+	// The first click: at once from zone 1 (0.8) and 0.25 s later from zone 0 at a quarter (0.2). The second, in zone 0
+	// only: nothing at once, 0.8 a quarter second later.
+	const ownRoom = peakIn(0.6, 0.62);
+	const listenerRoom = peakIn(0.84, 0.86);
+	const secondNow = peakIn(1.4, 1.42);
+	const secondLate = peakIn(1.64, 1.67);
+	const pass = Math.abs(ownRoom - 0.8) < 0.05 && Math.abs(listenerRoom - 0.2) < 0.02 && secondNow < 0.01 && Math.abs(secondLate - 0.8) < 0.05;
+	return { pass, detail: `in zone 1: its own room ${ownRoom.toFixed(3)} (0.8), the listener's room ${listenerRoom.toFixed(3)} (0.2); back in zone 0: zone 1 ${secondNow.toFixed(3)} (0), zone 0 ${secondLate.toFixed(3)} (0.8)` };
 });
 
 test('reverb zones: a sound that moves to another zone leaves the first room\'s convolver (its tail rings, no new sound goes in)', async () => {

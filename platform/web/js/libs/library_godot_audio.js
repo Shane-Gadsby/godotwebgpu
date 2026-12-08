@@ -518,7 +518,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 *   setHighshelf: function(number, number): void,
 	 *   setHrtf: function(boolean, number, number, number, number=): void,
 	 *   setOcclusion: function(number, number, number=): void,
- *   setReverbSend: function(number, number=, number=): void,
+	 *   setReverbSend: function(number, number=, number=, number=): void,
 	 *   refreshHrtf: function(number=): void,
 	 *   retryHrtf: function(): void,
 	 *   getPlaybackPosition: function(): number,
@@ -1469,44 +1469,52 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		 * The reverb send: how much of this sound goes to the reverb of a zone. It follows the value over about a mix
 		 * block, as AudioReverbSend does for Stream playback; the zones it is not in settle to 0 (a sound that moves to
 		 * another room fades out of the old one's convolver as it fades into the new one's, as AudioReverbZoneSend does).
+		 * A sound in a zone of its own also sends listenerSend to zone 0, the listener's room: what came through the wall
+		 * or the door rings there too (AudioReverbZoneSend::get_target()).
 		 * @param {number} send Linear; 0 for none.
 		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
 		 * @param {number=} zone The reverb zone, 0 (the listener's room) by default.
+		 * @param {number=} listenerSend Linear, what goes to zone 0 when the zone is another; 0 by default.
 		 */
-		function setReverbSend(send, when, zone = 0) {
+		function setReverbSend(send, when, zone = 0, listenerSend = 0) {
 			if (retired) {
 				return;
 			}
 			const at = when ?? ctx.currentTime;
-			reverbSends.forEach((node, z) => {
-				if (node && z !== zone) {
-					node.gain.setTargetAtTime(0, at, RAMP_TIME_CONSTANT);
+			const targetOf = (z) => {
+				if (z === zone) {
+					return send;
 				}
-			});
-			const existing = reverbSends[zone];
-			if (!existing) {
-				if (!(send > 0)) {
-					return;
+				return z === 0 && zone !== 0 ? listenerSend : 0;
+			};
+			const zones = Math.max(reverbSends.length, zone + 1);
+			for (let z = 0; z < zones; z++) {
+				const target = targetOf(z);
+				const existing = reverbSends[z];
+				if (existing) {
+					existing.gain.setTargetAtTime(target, at, RAMP_TIME_CONSTANT);
+					continue;
 				}
-				const zoneState = ensureReverbZone(zone);
+				if (!(target > 0)) {
+					continue;
+				}
+				const zoneState = ensureReverbZone(z);
 				// One channel, whatever comes in: the mono mix is half of left plus right.
 				const node = ctx.createGain();
 				node.channelCount = 1;
 				node.channelCountMode = 'explicit';
 				node.channelInterpretation = 'speakers';
 				if (when === undefined) {
-					node.gain.value = send;
+					node.gain.value = target;
 				} else {
 					// Tests schedule a send ahead of time: it starts at that time.
 					node.gain.value = 0;
-					node.gain.setValueAtTime(send, when);
+					node.gain.setValueAtTime(target, when);
 				}
 				head.connect(node);
 				node.connect(zoneState.input);
-				reverbSends[zone] = node;
-				return;
+				reverbSends[z] = node;
 			}
-			existing.gain.setTargetAtTime(send, at, RAMP_TIME_CONSTANT);
 		}
 		/** @param {number=} when Context time the change counts from, now by default (tests schedule ahead). */
 		function refreshHrtf(when) {
@@ -2040,14 +2048,14 @@ const _GodotAudioSampleDriver = {
 	},
 
 	godot_audio_sample_set_reverb_send__proxy: 'sync',
-	godot_audio_sample_set_reverb_send__sig: 'vifi',
-	godot_audio_sample_set_reverb_send: function (p_id, p_send, p_zone) {
+	godot_audio_sample_set_reverb_send__sig: 'vifif',
+	godot_audio_sample_set_reverb_send: function (p_id, p_send, p_zone, p_listener_send) {
 		if (!GodotAudio.sample_driver) {
 			return;
 		}
 		const playback = GodotAudio.sample_driver.getPlayback(p_id);
 		if (playback) {
-			playback.setReverbSend(p_send, undefined, p_zone);
+			playback.setReverbSend(p_send, undefined, p_zone, p_listener_send);
 		}
 	},
 

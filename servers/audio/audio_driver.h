@@ -164,7 +164,7 @@ public:
 	virtual void set_sample_reverb_level(float p_level) {}
 	// The bus the convolver's output goes to (an index, 0 for Master), given again whenever the buses change.
 	virtual void set_sample_reverb_bus(int p_bus) {}
-	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone) {}
+	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) {}
 
 	virtual void set_sample_bus_count(int p_count) {}
 	virtual void remove_sample_bus(int p_bus) {}

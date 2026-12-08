@@ -141,6 +141,13 @@ private:
 	float reverb_send_gain = 0.0f;
 	// The reverb zone it sends to: 0 is the listener's room, another is the room of its own that the tracer found this sound in.
 	int reverb_zone = 0;
+	// In a zone of its own: the share of that room's tail that reaches the listener (1 behind a wall, where the occlusion
+	// already says how much comes through; less through a door, design 3.9), and what the listener's room gets, the
+	// sound as it arrives there (its distance attenuation, the nearest listener's).
+	float reverb_aperture = 1.0f;
+	float reverb_coupling = 0.0f;
+	float _get_reverb_own_send() const;
+	float _get_reverb_listener_send() const;
 	void _apply_reverb(const Ref<AudioStreamPlayback> &p_playback);
 	float cached_global_panning_strength = 0.5f;
 
@@ -240,8 +247,12 @@ public:
 	void set_reverb_send(float p_send);
 	float get_reverb_send() const;
 	int get_reverb_zone() const;
+	float get_reverb_zone_send() const;
+	float get_reverb_listener_send() const;
 	// The tracer puts a sound in a zone (one that is not the listener's room when the sound cannot see the listener).
-	void set_reverb_zone_from_tracer(int p_zone);
+	void set_reverb_zone_from_tracer(int p_zone, float p_aperture = 1.0f);
+	// What a sound sends to the reverb when it plays (0 when it does not): the tracer weighs rooms by it.
+	float get_reverb_loudness() const;
 #ifndef PHYSICS_3D_DISABLED
 	// For AudioOcclusionTracer: where this sound and the listener that hears it are, or false when there is nothing to
 	// trace (not playing, out of range, opted out).

@@ -96,6 +96,7 @@ void AudioReverbTracer::unregister_player(AudioStreamPlayer3D *p_player) {
 	if (at >= 0) {
 		// In order: the first sound of a zone is its anchor, and keeps being it while it plays.
 		players.remove_at(at);
+		probes.erase(p_player);
 	}
 }
 
@@ -159,9 +160,91 @@ void AudioReverbTracer::_reset_summaries() {
 	}
 }
 
+void AudioReverbTracer::_exclude(PhysicsScene &p_scene, RID p_body) {
+	p_scene.params.exclude.clear();
+	if (p_body.is_valid()) {
+		p_scene.params.exclude.insert(p_body);
+	}
+	if (listener_body.is_valid()) {
+		p_scene.params.exclude.insert(listener_body);
+	}
+}
+
+bool AudioReverbTracer::_ensure_listener_probe(PhysicsScene &p_scene, const Vector3 &p_listener) {
+	if (listener_probe.valid && listener_probe_position.distance_to(p_listener) < AudioReverb::PROBE_MOVE_DISTANCE) {
+		return true;
+	}
+	if (assign_rays + AudioReverb::LISTENER_PROBE_DIRECTIONS > AudioReverb::PROBE_RAYS_PER_UPDATE) {
+		return listener_probe.valid;
+	}
+	_exclude(p_scene, RID());
+	listener_probe = AudioReverb::probe_room(p_scene, p_listener, AudioReverb::LISTENER_PROBE_DIRECTIONS);
+	listener_probe_position = p_listener;
+	assign_rays += AudioReverb::LISTENER_PROBE_DIRECTIONS;
+	// The sounds' views were of the listener's room as it was.
+	for (KeyValue<AudioStreamPlayer3D *, ProbeEntry> &entry : probes) {
+		entry.value.has_view = false;
+	}
+	return true;
+}
+
+bool AudioReverbTracer::_get_shared_view(PhysicsScene &p_scene, AudioStreamPlayer3D *p_player, const Vector3 &p_position, RID p_body, const Vector3 &p_listener, float &r_view) {
+	ProbeEntry *entry = probes.getptr(p_player);
+	const bool kept = entry && entry->has_view;
+	if (kept && entry->view_position.distance_to(p_position) < AudioReverb::PROBE_MOVE_DISTANCE) {
+		r_view = entry->view;
+		return true;
+	}
+	if (!_ensure_listener_probe(p_scene, p_listener) || assign_rays + (int)listener_probe.points.size() > AudioReverb::PROBE_RAYS_PER_UPDATE) {
+		// Over this update's rays: the verdict it had, or none (the listener's room). The next update gets to it.
+		if (kept) {
+			r_view = entry->view;
+			return true;
+		}
+		return false;
+	}
+	_exclude(p_scene, p_body);
+	r_view = AudioReverb::get_shared_view(p_scene, listener_probe, p_position);
+	assign_rays += (int)listener_probe.points.size();
+	if (!entry) {
+		entry = &probes.insert(p_player, ProbeEntry())->value;
+	}
+	entry->has_view = true;
+	entry->view = r_view;
+	entry->view_position = p_position;
+	return true;
+}
+
+bool AudioReverbTracer::_get_signature(PhysicsScene &p_scene, AudioStreamPlayer3D *p_player, const Vector3 &p_position, RID p_body, AudioReverb::RoomProbe &r_probe) {
+	ProbeEntry *entry = probes.getptr(p_player);
+	const bool kept = entry && entry->signature.valid;
+	if (kept && entry->signature_position.distance_to(p_position) < AudioReverb::PROBE_MOVE_DISTANCE) {
+		r_probe = entry->signature;
+		return true;
+	}
+	if (assign_rays + AudioReverb::PROBE_DIRECTIONS > AudioReverb::PROBE_RAYS_PER_UPDATE) {
+		if (kept) {
+			r_probe = entry->signature;
+			return true;
+		}
+		return false;
+	}
+	_exclude(p_scene, p_body);
+	r_probe = AudioReverb::probe_room(p_scene, p_position, AudioReverb::PROBE_DIRECTIONS);
+	r_probe.points.clear(); // Only the size and the absorption are wanted.
+	assign_rays += AudioReverb::PROBE_DIRECTIONS;
+	if (!entry) {
+		entry = &probes.insert(p_player, ProbeEntry())->value;
+	}
+	entry->signature = r_probe;
+	entry->signature_position = p_position;
+	return true;
+}
+
 void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, PhysicsDirectSpaceState3D *p_space) {
 	assignments.clear();
 	targets.clear();
+	assign_rays = 0;
 	Target listener_target;
 	listener_target.zone = 0;
 	listener_target.position = p_query.listener_position;
@@ -177,11 +260,18 @@ void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, Physic
 		Vector3 position;
 		RID body;
 		int cluster = 0;
+		// Seen through a door: the share of its room's tail that reaches the listener; 1 behind a wall.
+		float aperture = 1.0f;
 	};
 	struct Cluster {
+		AudioStreamPlayer3D *anchor_player = nullptr;
 		Vector3 anchor;
 		RID body;
 		int slot = -1;
+		float loudness = 0.0f;
+		// The cluster whose zone this one uses: itself when it has one, another's when there are more rooms than zones, -1
+		// for the listener's room.
+		int share = 0;
 	};
 	LocalVector<Blocked> blocked;
 	LocalVector<Cluster> clusters;
@@ -206,23 +296,32 @@ void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, Physic
 		if (extra_zones == 0 || !player->get_reverb_source_position(position)) {
 			// Not sending (or no extra zones): back in the listener's room, which is where a sound starts.
 			if (player->get_reverb_zone() != 0) {
-				assignments.push_back({ player, 0 });
+				assignments.push_back({ player, 0, 1.0f });
 			}
 			continue;
 		}
-		const RID body = _find_body(player);
-		if (position.distance_to(p_query.listener_position) < AudioReverb::ZONE_NEAR_DISTANCE || clear_between(position, body, p_query.listener_position, listener_body)) {
-			assignments.push_back({ player, 0 });
+		if (position.distance_to(p_query.listener_position) < AudioReverb::ZONE_NEAR_DISTANCE) {
+			assignments.push_back({ player, 0, 1.0f });
 			continue;
 		}
 		Blocked entry;
 		entry.player = player;
 		entry.position = position;
-		entry.body = body;
+		entry.body = _find_body(player);
+		if (clear_between(position, entry.body, p_query.listener_position, listener_body)) {
+			// It can see the listener: in the listener's room, unless the listener can barely see the room round it (a
+			// sound in the hall seen through the door).
+			float view = 1.0f;
+			if (!_get_shared_view(scene, player, position, entry.body, p_query.listener_position, view) || !AudioReverb::is_other_room(view)) {
+				assignments.push_back({ player, 0, 1.0f });
+				continue;
+			}
+			entry.aperture = AudioReverb::get_aperture_gain(view);
+		}
 		blocked.push_back(entry);
 	}
 
-	// The sounds that cannot see the listener share a zone with the ones near them that they can see.
+	// The sounds in other rooms share a group with the ones near them that they can see.
 	for (Blocked &entry : blocked) {
 		int found = -1;
 		for (uint32_t c = 0; c < clusters.size(); c++) {
@@ -232,14 +331,15 @@ void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, Physic
 			}
 		}
 		if (found < 0) {
-			if ((int)clusters.size() < extra_zones) {
+			if ((int)clusters.size() < AudioReverb::MAX_ZONE_GROUPS) {
 				Cluster cluster;
+				cluster.anchor_player = entry.player;
 				cluster.anchor = entry.position;
 				cluster.body = entry.body;
 				clusters.push_back(cluster);
 				found = (int)clusters.size() - 1;
 			} else {
-				// More rooms than zones: the nearest one's.
+				// Past the groups an update weighs: the nearest one's.
 				float best = Math::INF;
 				for (uint32_t c = 0; c < clusters.size(); c++) {
 					const float distance = clusters[c].anchor.distance_to(entry.position);
@@ -251,13 +351,52 @@ void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, Physic
 			}
 		}
 		entry.cluster = found;
+		const float loudness = entry.player->get_reverb_loudness();
+		clusters[found].loudness += loudness * loudness;
+	}
+
+	// More rooms than zones (design 3.9): the loudest get zones, and each of the others shares the zone, or the listener's
+	// room, whose probe sounds most like its own room.
+	for (uint32_t c = 0; c < clusters.size(); c++) {
+		clusters[c].share = (int)c;
+	}
+	if ((int)clusters.size() > extra_zones) {
+		LocalVector<AudioReverb::ZoneGroup> groups;
+		groups.resize(clusters.size());
+		for (uint32_t c = 0; c < clusters.size(); c++) {
+			groups[c].loudness = clusters[c].loudness;
+			for (int z = 1; z < AudioReverb::MAX_ZONES; z++) {
+				if (zones[z].used && zones[z].anchor.distance_to(clusters[c].anchor) < AudioReverb::ZONE_JOIN_DISTANCE) {
+					groups[c].held = true;
+				}
+			}
+			AudioReverb::RoomProbe probe;
+			if (_get_signature(scene, clusters[c].anchor_player, clusters[c].anchor, clusters[c].body, probe)) {
+				groups[c].probe = probe;
+			}
+		}
+		// The listener's own room, from the listener probe (kept while the listener stays put).
+		AudioReverb::RoomProbe listener_room;
+		if (_ensure_listener_probe(scene, p_query.listener_position)) {
+			listener_room = listener_probe;
+		}
+		LocalVector<int> share;
+		share.resize(clusters.size());
+		AudioReverb::share_zones(groups.ptr(), (int)groups.size(), extra_zones, listener_room, share.ptr());
+		for (uint32_t c = 0; c < clusters.size(); c++) {
+			clusters[c].share = share[c];
+		}
 	}
 
 	// A room keeps its zone from one update to the next (its impulse response and the sends in it), so a cluster takes the
 	// zone whose anchor is nearest to it, within the joining distance, and a new one a free zone.
 	bool taken[AudioReverb::MAX_ZONES] = {};
 	taken[0] = true;
-	for (Cluster &cluster : clusters) {
+	for (uint32_t c = 0; c < clusters.size(); c++) {
+		Cluster &cluster = clusters[c];
+		if (cluster.share != (int)c) {
+			continue;
+		}
 		float best = AudioReverb::ZONE_JOIN_DISTANCE;
 		for (int z = 1; z < AudioReverb::MAX_ZONES; z++) {
 			if (!taken[z] && zones[z].used) {
@@ -272,8 +411,9 @@ void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, Physic
 			taken[cluster.slot] = true;
 		}
 	}
-	for (Cluster &cluster : clusters) {
-		if (cluster.slot > 0) {
+	for (uint32_t c = 0; c < clusters.size(); c++) {
+		Cluster &cluster = clusters[c];
+		if (cluster.share != (int)c || cluster.slot > 0) {
 			continue;
 		}
 		// A free zone, preferring one that is not in use; its old impulse response was another room's.
@@ -294,7 +434,9 @@ void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, Physic
 		zones[z].folded = false;
 	}
 	for (const Cluster &cluster : clusters) {
-		ERR_CONTINUE(cluster.slot < 1);
+		if (cluster.slot < 1) {
+			continue;
+		}
 		Zone &zone = zones[cluster.slot];
 		zone.used = true;
 		zone.anchor = cluster.anchor;
@@ -305,8 +447,10 @@ void AudioReverbTracer::_assign_zones(const AudioOcclusionQuery &p_query, Physic
 		targets.push_back(target);
 	}
 	for (const Blocked &entry : blocked) {
-		const int slot = clusters[entry.cluster].slot;
-		assignments.push_back({ entry.player, slot > 0 ? slot : 0 });
+		const int owner = clusters[entry.cluster].share;
+		const int slot = owner >= 0 ? clusters[owner].slot : 0;
+		// A sound that shares the listener's room goes there whole, as a sound in that room would.
+		assignments.push_back({ entry.player, slot > 0 ? slot : 0, slot > 0 ? entry.aperture : 1.0f });
 	}
 }
 
@@ -390,7 +534,7 @@ void AudioReverbTracer::_finish_all() {
 			continue;
 		}
 		const int zone = zones[assignment.zone].folded ? 0 : assignment.zone;
-		assignment.player->set_reverb_zone_from_tracer(zone);
+		assignment.player->set_reverb_zone_from_tracer(zone, assignment.aperture);
 	}
 	assignments.clear();
 	phase = PHASE_IDLE;
@@ -539,6 +683,11 @@ void AudioReverbTracer::_update() {
 		if (phase == PHASE_IDLE) {
 			return;
 		}
+		if (assign_rays > 0) {
+			// The probes were this frame's rays: the trace starts in the next.
+			update_usec += OS::get_singleton()->get_ticks_usec() - start_usec;
+			return;
+		}
 	}
 	switch (phase) {
 		case PHASE_TRACE: {
@@ -555,7 +704,7 @@ void AudioReverbTracer::_update() {
 	}
 	update_usec += OS::get_singleton()->get_ticks_usec() - start_usec;
 	if (phase == PHASE_IDLE) {
-		audio->set_reverb_stats(quality.paths, update_rays, update_usec, impulse.length_seconds, update_produced, update_zones, assign_usec);
+		audio->set_reverb_stats(quality.paths, update_rays, update_usec, impulse.length_seconds, update_produced, update_zones, assign_usec, assign_rays);
 	}
 }
 

@@ -570,16 +570,17 @@ void AudioDriverWeb::set_sample_reverb_bus(int p_bus) {
 	godot_audio_sample_reverb_set_bus(p_bus);
 }
 
-void AudioDriverWeb::set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone) {
+void AudioDriverWeb::set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) {
 	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
 	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
 	// A send that has settled is the same as the last one and does not cross into JS.
-	if (!playback || (playback->reverb_send == p_send && playback->reverb_zone == p_zone)) {
+	if (!playback || (playback->reverb_send == p_send && playback->reverb_zone == p_zone && playback->reverb_listener_send == p_listener_send)) {
 		return;
 	}
 	playback->reverb_send = p_send;
 	playback->reverb_zone = p_zone;
-	godot_audio_sample_set_reverb_send(playback->id, p_send, p_zone);
+	playback->reverb_listener_send = p_listener_send;
+	godot_audio_sample_set_reverb_send(playback->id, p_send, p_zone, p_listener_send);
 }
 
 void AudioDriverWeb::set_sample_bus_count(int p_count) {

@@ -33,6 +33,7 @@
 #ifndef PHYSICS_3D_DISABLED
 
 #include "core/object/object.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "servers/audio/audio_reverb.h"
@@ -53,6 +54,10 @@ struct AudioOcclusionQuery;
 // sound that cannot (it is in another room, behind a wall) is put in a zone of its own with the sounds near it that can
 // see it, up to the quality's extra_zones of them, and gets an impulse response traced from where that sound is, so it
 // rings with its own room's tail. What reaches the listener is that tail through the occlusion the sound already has.
+// A sound the listener can see through a door is found by a probe (32 rays from the listener make its room; can the sound
+// see half of it?) and goes to its own room's zone too, at the share of the listener's view the door takes. A sound in a
+// zone of its own also sends to zone 0 what reaches the listener's room. With more rooms than zones, the loudest get
+// them and the others share the one whose probe sounds most like their room (AudioReverb::share_zones()).
 // A zone whose estimate sounds like the listener's room is folded into zone 0 and costs nothing more.
 //
 // An update is a small state machine that does a bounded amount of work each physics frame, between the step and the
@@ -91,6 +96,16 @@ class AudioReverbTracer : public Object {
 	struct Assignment {
 		AudioStreamPlayer3D *player = nullptr;
 		int zone = 0;
+		float aperture = 1.0f;
+	};
+	// What the probes found for a sound, kept while it does not move (AudioReverb::PROBE_MOVE_DISTANCE): its view of the
+	// listener's room (until the listener probe is cast again), and its own room's size and absorption.
+	struct ProbeEntry {
+		bool has_view = false;
+		float view = 1.0f;
+		Vector3 view_position;
+		AudioReverb::RoomProbe signature;
+		Vector3 signature_position;
 	};
 
 	struct Job {
@@ -140,6 +155,12 @@ class AudioReverbTracer : public Object {
 	// Which zone each sound goes to, applied when the whole update is done (a zone's impulse response is there by then).
 	LocalVector<Assignment> assignments;
 	RID listener_body;
+	HashMap<AudioStreamPlayer3D *, ProbeEntry> probes;
+	// The listener's room, kept while the listener stands still.
+	AudioReverb::RoomProbe listener_probe;
+	Vector3 listener_probe_position;
+	// The probe rays the zone assignment of this update cast (at most AudioReverb::PROBE_RAYS_PER_UPDATE).
+	int assign_rays = 0;
 	// What the settings were for the impulse response in use, to start afresh when one changes.
 	int last_quality = -1;
 
@@ -152,6 +173,11 @@ class AudioReverbTracer : public Object {
 	void _abandon();
 	void _setup_scene(PhysicsScene &r_scene, PhysicsDirectSpaceState3D *p_space, const Target &p_target);
 	void _assign_zones(const AudioOcclusionQuery &p_query, PhysicsDirectSpaceState3D *p_space);
+	// The probes (design 3.9), from the cache or cast now; false when this update has no rays left and nothing is kept.
+	void _exclude(PhysicsScene &p_scene, RID p_body);
+	bool _ensure_listener_probe(PhysicsScene &p_scene, const Vector3 &p_listener);
+	bool _get_shared_view(PhysicsScene &p_scene, AudioStreamPlayer3D *p_player, const Vector3 &p_position, RID p_body, const Vector3 &p_listener, float &r_view);
+	bool _get_signature(PhysicsScene &p_scene, AudioStreamPlayer3D *p_player, const Vector3 &p_position, RID p_body, AudioReverb::RoomProbe &r_probe);
 	void _begin_target();
 	void _next_target();
 	void _finish_all();

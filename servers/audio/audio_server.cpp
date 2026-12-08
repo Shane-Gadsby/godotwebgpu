@@ -252,8 +252,9 @@ void AudioServer::_mix_step() {
 		{
 			// Its zone's mix gets the send, the others' fade out of this sound (a sound that moves to another room).
 			const float send = fading_out ? 0.0f : playback->reverb_send.get();
-			if (send > 0.0f || playback->reverb_send_state.is_active()) {
-				playback->reverb_send_state.process(buf, buffer_size, send, CLAMP(playback->reverb_zone.get(), 0, AudioReverb::MAX_ZONES - 1), [&](int p_zone) {
+			const float listener_send = fading_out ? 0.0f : playback->reverb_listener_send.get();
+			if (send > 0.0f || listener_send > 0.0f || playback->reverb_send_state.is_active()) {
+				playback->reverb_send_state.process(buf, buffer_size, send, CLAMP(playback->reverb_zone.get(), 0, AudioReverb::MAX_ZONES - 1), listener_send, [&](int p_zone) {
 					if (!reverb_mix_dirty[p_zone]) {
 						for (uint32_t i = 0; i < buffer_size; i++) {
 							reverb_mix[p_zone][i] = 0.0f;
@@ -1426,14 +1427,15 @@ Dictionary AudioServer::get_occlusion_stats() const {
 	return stats;
 }
 
-void AudioServer::set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone) {
+void AudioServer::set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone, float p_listener_send) {
 	ERR_FAIL_COND(p_playback.is_null());
 	const float send = MAX(p_send, 0.0f);
 	const int zone = CLAMP(p_zone, 0, AudioReverb::MAX_ZONES - 1);
+	const float listener_send = zone > 0 ? MAX(p_listener_send, 0.0f) : 0.0f;
 
 	// Samples.
 	if (p_playback->get_is_sample() && p_playback->get_sample_playback().is_valid()) {
-		AudioDriver::get_singleton()->set_sample_playback_reverb_send(p_playback->get_sample_playback(), send, zone);
+		AudioDriver::get_singleton()->set_sample_playback_reverb_send(p_playback->get_sample_playback(), send, zone, listener_send);
 		return;
 	}
 
@@ -1441,7 +1443,7 @@ void AudioServer::set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, 
 	if (!playback_node) {
 		return;
 	}
-	if (send > 0.0f && !reverb_native_used) {
+	if ((send > 0.0f || listener_send > 0.0f) && !reverb_native_used) {
 		// The first Stream playback that sends: the convolver gets the impulse response, and the ones after it.
 		reverb_native_used = true;
 		for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
@@ -1449,6 +1451,7 @@ void AudioServer::set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, 
 		}
 	}
 	playback_node->reverb_zone.set(zone);
+	playback_node->reverb_listener_send.set(listener_send);
 	playback_node->reverb_send.set(send);
 }
 
@@ -1550,9 +1553,10 @@ void AudioServer::set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, i
 	_hand_reverb_impulse_to_mixer(p_zone);
 }
 
-void AudioServer::set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse, int p_zones, uint64_t p_assign_usec) {
+void AudioServer::set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse, int p_zones, uint64_t p_assign_usec, int p_assign_rays) {
 	reverb_stats_zones = p_zones;
 	reverb_stats_assign_usec = p_assign_usec;
+	reverb_stats_assign_rays = p_assign_rays;
 	reverb_stats_estimates++;
 	reverb_stats_total_usec += p_usec;
 	reverb_stats_paths = p_paths;
@@ -1574,6 +1578,7 @@ Dictionary AudioServer::get_reverb_stats() const {
 	stats["zones"] = reverb_stats_zones;
 	stats["estimates"] = reverb_stats_estimates;
 	stats["assign_usec"] = reverb_stats_assign_usec;
+	stats["assign_rays"] = reverb_stats_assign_rays;
 	stats["total_usec"] = reverb_stats_total_usec;
 	return stats;
 }
