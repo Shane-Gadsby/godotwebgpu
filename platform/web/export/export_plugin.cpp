@@ -41,6 +41,7 @@
 #include "core/os/os.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
+#include "editor/export/scene_feature_texture_scan.h"
 #include "editor/export/shader_baker/shader_baker_export_plugin.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/import/resource_importer_texture_settings.h"
@@ -49,6 +50,7 @@
 #include "scene/resources/image_texture.h"
 #include "servers/audio/audio_server.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -805,6 +807,13 @@ HashMap<String, Variant> EditorExportPlatformWeb::get_custom_project_settings(co
 	}
 	if (!bool(p_preset->get("rendering/occlusion_culling"))) {
 		settings["rendering/occlusion_culling/use_occlusion_culling"] = false;
+	}
+	// Which native-only features the scene shader compiles in on the web: what the project uses, so a project that uses
+	// none keeps every texture slot for its materials (RendererRD::SceneFeatureTextures, TASKS.md 4.122). The shader
+	// baker bakes with the same answer.
+	const int64_t scene_feature_textures = scene_feature_textures_for_export(p_preset);
+	if (scene_feature_textures != int64_t(p_preset->get_project_setting(RendererRD::SceneFeatureTextures::SETTING))) {
+		settings[RendererRD::SceneFeatureTextures::SETTING] = scene_feature_textures;
 	}
 	return settings;
 }

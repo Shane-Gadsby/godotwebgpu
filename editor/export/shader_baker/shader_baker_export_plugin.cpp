@@ -46,6 +46,7 @@
 #include "scene/resources/material.h"
 #include "scene/resources/particle_process_material.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_container.h"
 #include "servers/rendering/shader_toolchain.h"
@@ -175,6 +176,10 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 			active_platform->get_target_feature_overrides(target_feature_overrides);
 		}
 		if (!target_feature_overrides.is_empty()) {
+			// Which native-only scene features the exported project compiles into its scene shader (TASKS.md 4.122).
+			const int64_t scene_feature_textures = active_platform->get_target_scene_feature_textures(get_export_preset());
+			RendererRD::SceneFeatureTextures::set_bake_mask(scene_feature_textures);
+			customization_configuration_hash = hash_murmur3_one_64(uint64_t(scene_feature_textures), customization_configuration_hash);
 			RD::get_singleton()->shader_bake_feature_override_set(target_feature_overrides);
 			// Subsystems whose defines were computed from the editor's answers at
 			// startup recompute them now against the target's.
@@ -289,6 +294,7 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 	// _begin_customize_resources().
 	if (RD::get_singleton()->shader_bake_feature_override_is_active()) {
 		RD::get_singleton()->shader_bake_feature_override_clear();
+		RendererRD::SceneFeatureTextures::set_bake_mask(-1);
 		ShaderRD::refresh_all_general_defines();
 	}
 

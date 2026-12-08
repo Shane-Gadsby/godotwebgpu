@@ -4508,6 +4508,10 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/cluster_builder/max_clustered_elements", PROPERTY_HINT_RANGE, "32,8192,1"), 512);
 
+	// Native-only scene features a WebGPU export compiles into its scene shader (RendererRD::SceneFeatureTextures; the
+	// names match its SETTING and SETTING_HINT). The web export adds every one it finds the project using.
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/webgpu/scene_feature_textures", PROPERTY_HINT_FLAGS, "Aerial Perspective,Cloud Shadow,Weather,Shadow Clipmaps"), 0);
+
 	// OpenGL limits
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_renderable_elements", PROPERTY_HINT_RANGE, "1024,65536,1"), 65536);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_decals", PROPERTY_HINT_RANGE, "2,512,1"), 64);

@@ -3984,6 +3984,10 @@
 		<member name="rendering/water/underwater_effect" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a [WaterSurface3D] draws fog, absorption and caustics when the camera is under the surface, where [method WaterSurface3D.is_underwater_effect_supported]. Each node can also switch it off with [member WaterSurface3D.underwater_effect].
 		</member>
+		<member name="rendering/webgpu/scene_feature_textures" type="int" setter="" getter="" default="0">
+			Native-only features whose textures are compiled into the Forward+ scene shader of a WebGPU (web) export: the atmosphere's aerial perspective, the volumetric clouds' shadow, the weather's wetness mask and shadow clipmaps. The scene shader's fragment stage has 48 sampled textures on the web, shared by the renderer, the material and the [VoxelGI] or lightmap texture arrays, so on the web each of these is only compiled in when the project uses it. The web export adds every feature it finds in the project's settings, scenes, resources and scripts, so this setting only needs to be set for a feature turned on in a way the export cannot see, such as from a GDExtension.
+			[b]Note:[/b] Has no effect on native platforms, where these features are always available.
+		</member>
 		<member name="threading/worker_pool/low_priority_thread_ratio" type="float" setter="" getter="" default="0.3">
 			The ratio of [WorkerThreadPool]'s threads that will be reserved for low-priority tasks. For example, if 10 threads are available and this value is set to [code]0.3[/code], 3 of the worker threads will be reserved for low-priority tasks. The actual value won't exceed the number of CPU cores minus one, and if possible, at least one worker thread will be dedicated to low-priority tasks.
 		</member>
