@@ -374,12 +374,12 @@ sound was put.
   half millisecond a frame (§3.5) takes the reverb's 0.31 ms and gives the zones' average of about 0.03 ms.
 - **Follow-up cost.** The probes are 44 to 97 µs natively on the frame that casts them (256 rays at most) and nothing while
   the scene stands still; what the doorways add is the zones the doorway sounds now get. With 24 sounds behind a door and the
-  listener moving every second (optimised editor, a loaded machine): one room against per-room, Low 0.029 and 0.044 ms a frame,
-  Medium 0.064 and 0.110, High 0.298 and 0.622 (four zones). Web without threads: Low 0.064 and 0.065, Medium 0.096 and 0.143,
-  High 0.168 and 0.364; with threads 0.155 and 0.205, 0.271 and 0.440, 0.596 and 0.455. Natively and on the web without threads
-  the half millisecond holds at Medium; with threads it does not in this scene (0.44 plus the reverb's 0.31), where one room
-  is 0.27 already, so the moving listener (every second) is most of it, not the doorways; with a still listener (the three-room
-  scene) per-room costs 0.032 ms with threads at Medium.
+  listener moving every second (optimised editor, an idle machine, median of three rounds; `webgpu_tests/web_audio/reverb_rooms_cost.mjs`):
+  one room against per-room, natively Low 0.018 and 0.027 ms a frame, Medium 0.025 and 0.040, High 0.060 and 0.187 (four zones).
+  Web without threads: Low 0.060 and 0.057, Medium 0.085 and 0.131, High 0.166 and 0.215; with threads 0.054 and 0.062, 0.076
+  and 0.106, 0.137 and 0.238. The half millisecond holds at Medium everywhere, even counting the reverb's 0.31 on top. High
+  in this scene is over it read that way on the web (0.24 plus 0.31). A first measurement on a machine with a load average of
+  30 had threads at Medium at 0.44, three or four times these; that was the load, not the tracer.
 - **Not covered.** No crossfade of a sound's send between the two rooms' tails as it walks through the door (a block of fade,
   then the new room's tail swells in over the impulse response's own fade of half a second); a room seen through two doors
   gets the share of the view it has, not each door's; at most three rooms besides the listener's.

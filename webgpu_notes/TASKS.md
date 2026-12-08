@@ -3316,6 +3316,32 @@ holds no sound" and "More rooms than zones".
   0.596 against 0.455. The probes are about 100 µs on the web's 100 µs clock on the frame that casts them. The doorway scene
   with threads at Medium (0.44, the listener moving every second) is over the half
   millisecond with the reverb's 0.31; one room in the same scene is 0.27 already, so the moving listener is most of it.
+- **Cost on an idle machine (board task 149, 2026-12-09): Medium is inside the budget everywhere; the numbers above were
+  the load.** The same two loops, `webgpu_tests/web_audio/reverb_rooms_cost.mjs` (the fixture cut down to `_reverb_rooms()`,
+  exported from an optimised editor and release templates of the same tree), three interleaved rounds of native, web without
+  threads and web with threads, load average 1 to 2.5, median of the three (the rounds agree within 10%, most within 3%). Main
+  thread ms a frame, one room against per-room:
+
+  | scene | quality | native | web, no threads | web, threads |
+  |---|---|---|---|---|
+  | three rooms | Low | 0.003 / 0.005 | 0.002 / 0.006 | 0.003 / 0.006 |
+  | three rooms | Medium | 0.007 / 0.020 | 0.021 / 0.061 | 0.013 / 0.035 |
+  | three rooms | High | 0.038 / 0.112 | 0.094 / 0.089 | 0.077 / 0.171 |
+  | doorway | Low | 0.018 / 0.027 | 0.060 / 0.057 | 0.054 / 0.062 |
+  | doorway | Medium | 0.025 / 0.040 | 0.085 / 0.131 | 0.076 / 0.106 |
+  | doorway | High | 0.060 / 0.187 | 0.166 / 0.215 | 0.137 / 0.238 |
+
+  The doorway with threads at Medium is 0.106, not 0.44: a quarter, as the rest of the table above is three or four times
+  these. With the reverb's 0.31 that is 0.42 of the half millisecond, and 0.131 without threads (0.44), so nothing was
+  changed. (Strictly the 0.31 in §3.5's table is the reverb tracer's own share, which is what these numbers measure, so
+  every Medium figure is far inside it.) High is the one over the half millisecond read that way, the doorway on the web
+  (0.215 and 0.238 plus 0.31), 0.497 natively; High is the desktop opt-in, and without threads it gets there by updating less
+  often (0.7 estimates a second against High's 4), which is why its per-room average is no higher than one room's.
+  Two things in the table are not load and are left as they are: threads buy little at Medium on the web (an update with
+  three zones is 3.2 ms of main thread against 3.9 without; the frame waits for the pool on batches of 320 rays a thread,
+  and the doorway's moving listener makes every update synthesise and hand over new impulse responses on the main thread),
+  and the export without threads is served without cross-origin isolation, so its clock is the 100 µs one and its small
+  figures are rough. Native and both web exports passed `[AUDIO-CHECK]` in every round.
 - **Hand-off clips.** `make_native.sh` also records `--room=door` (the next room's two rooms with a door, the listener seeing the
   sound through it: off, `per_room=0`, `per_room=1`); `clip.gd` writes `zone_send` and `listener_send` into the stats, and
   `reverb_clips.mjs` renders the next room's before (`next_before`: the hall's zone only) and after (`next_per`: what the native

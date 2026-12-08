@@ -52,6 +52,11 @@ audio driver and only logs the numbers; to check them against real native playba
 (there `mp3_loop_position` reads 40-60 ms ahead of the model and fails, as it did before the model; the web
 exports match the model).
 
+`reverb_rooms_cost.mjs` reports what the per-room reverb tracer costs the main thread (the two cost loops of
+`_reverb_rooms()`) natively and in both exports, over interleaved rounds: it exports a copy of the project cut down to
+that part itself, from the templates in `bin/`, so `export.sh` is not needed. Run it under `xvfb-run -a` on an idle
+machine; a loaded one triples the numbers (`webgpu_notes/TASKS.md` 2.69 step 5c).
+
 ## What Sample playback still cannot do
 
 Bus **effects** (reverb, EQ, compressor...) do not apply to Sample playbacks, and a long stream played as a
