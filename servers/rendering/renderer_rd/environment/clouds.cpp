@@ -79,7 +79,10 @@ Clouds::QualityLevel Clouds::get_quality_level(uint32_t p_quality) {
 		case RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH:
 			return { 0.65f, 30, 84, 5, true, 1024, 28 };
 		case RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA:
-			return { 1.0f, 42, 108, 6, true, 1536, 32 };
+			// The deepest rays are the cost (an overcast's rolls, TASKS 2.80): fewer steps, a march toward the sun at every third
+			// one (the light through a deck changes slowly, and the 8 x 8 group takes the same ones, so a skipped march is
+			// skipped by the whole group), and a ray that stops a little sooner.
+			return { 1.0f, 36, 92, 6, true, 1536, 32, 3, 0.04f };
 		default:
 			return { 0.5f, 22, 56, 5, true, 512, 20 };
 	}
@@ -417,6 +420,8 @@ void Clouds::prepare(RenderDataRD *p_render_data, float p_time) {
 	ubo.quality[1] = float(level.max_steps);
 	ubo.quality[2] = float(level.light_steps);
 	ubo.quality[3] = level.detail ? 1.0f : 0.0f;
+	ubo.trace2[0] = float(level.light_every);
+	ubo.trace2[1] = level.stop_transmittance;
 	// The art direction: a tint on the clouds' light, a flat ambient in place of the atmosphere's, the haze's hue.
 	ubo.tint[0] = settings.albedo.r;
 	ubo.tint[1] = settings.albedo.g;

@@ -5766,8 +5766,33 @@ is a sea of cloud with the ground through the gaps. Evidence: board looks `cloud
   hundred metres. Same method, an overcast view (coverage 0.92, type 0.35, 1800 m thick from 1400 m): Medium 0.427 to
   0.499 ms (+0.07), High 0.705 to 0.902 (+0.20), Ultra 1.50 to 1.99 (+0.49); the cumulus view +0.006 at Medium. Thinning
   the density half as much (`OVERCAST_THIN` 0.3: +0.055, +0.16, +0.41) saved a fifth and looked flatter overhead, so it
-  stays at 0.6. Medium, the default, is well inside the 0.2 ms the task allowed and High at it; Ultra is over. If that
-  matters, scale the effect down with the quality.
+  stays at 0.6. Medium, the default, is well inside the 0.2 ms the task allowed and High at it; Ultra was over (fixed next).
+- *Ultra's overcast brought back under the budget, 2026-12-08 (board task 140).* The 0.2 ms is the budget stated above. Where
+  the Ultra cost goes: the trace, at full size, with 42 steps through the layer (a ray at 26 degrees takes about 95 of them) and a
+  march toward the sun at the samples that add anything. The rolls make the deck thinner for its first few hundred metres, so
+  rays go deeper before they stop; the cost follows the step count (Ultra overcast 2.17, 2.35 and 2.57 ms at 24, 32 and 42
+  steps, a Medium or High ray count costing the rolls only +0.07 and +0.20). What did not matter: the curl and erosion
+  lookups of the deep samples (dropping them under 25 % transmittance saved 0.04 ms), and the march's own length. What did:
+  the march's *frequency*, but only once every pixel of an 8 x 8 group skipped the same samples. A per-pixel choice (the first
+  try, by the dither) saved 0.03 ms because some lane of every group still marched at every step. Now a march is done at every
+  third sample (`(i + frame) % 3`, the offset moving with the frame so the resolve averages the holds), the ray stops at 4 %
+  transmittance and not 2 %, and Ultra takes 36 steps (at most 92). The other levels are unchanged.
+  Measured the quarter-size window way (trap 126), 1920 x 1080 in a 480 x 270 window, 150 frames per arm after 30, one process
+  per build per round and the builds interleaved over 6 rounds, all at the 2790 MHz boost clock; the medians, the spread under
+  0.03 ms: Ultra overcast 2.590 to 2.215 ms, Ultra cumulus 2.425 to 2.159 ms, Low, Medium and High within 0.005 ms of before
+  (the scene has SDFGI, SSR, SSAO, SSIL and glow on, 0.727 ms without clouds, so the numbers are higher than the ones above).
+  The rolls themselves, a build with them switched off against one with them on at the same settings: before 2.105 to 2.579
+  (+0.47 ms), after 1.861 to 2.217 (+0.36 ms); against the old overcast without rolls an Ultra overcast now costs +0.11 ms,
+  inside the 0.2. The march's skips make every cloud cheaper, so the cost of the rolls alone, on top of the cheaper rest, is
+  still above 0.2 ms at Ultra; being cheaper than the old Ultra by 0.37 ms is what was asked for.
+  The look: stills at Ultra, an overcast and a cumulus sky from 35 and 12 degrees (`webgpu_tests/clouds/run.sh`'s
+  `--shots=4`), the old build against the new: mean difference 0.73, 0.73, 0.54 and 0.35 (of 255), 99th percentile 4 to 9,
+  and the crops are the same sky by eye. A 240 frame pan at 60 m/s: the frame to frame change in the sky is 0.217 before and
+  0.192 after, so the held light does not shimmer. Evidence: board look `clouds-ultra-overcast-cheaper-same-look` (task 140).
+- Test tier: `webgpu_tests/clouds/run.sh <editor>` (new, 12 checks: an overcast and a cumulus sky draw at every quality, and Ultra
+  and Medium agree on the sky's brightness within 15 %) and `webgpu_tests/clouds/bench.sh <rounds> <editor> [more]` (the
+  frame time above, interleaving builds; an argument may begin with `VAR=value` words, and `BENCH_ARGS=--bench-quality=4`
+  narrows it). Both need a real GPU on Xvfb.
 - Tests: `webgpu_tests/scene_variant_guards/run.sh` passes; `webgpu_tests/bake_key/run.sh` passes unchanged (no file in the
   toolchain list changed, and the clouds' shaders are never in a web bake). Evidence: board look
   `clouds-no-dotted-outlines-on-geometry-in-the-lay` (task 132): before/after crops and a side-by-side video of the pan.

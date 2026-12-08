@@ -52,6 +52,7 @@ layout(set = 0, binding = 0, std140) uniform CloudData {
 	vec4 tint; // rgb: the clouds' albedo, a: the sun's energy multiplier.
 	vec4 ambient; // rgb: the flat ambient light (color times energy), a: 1 if that is used and not the atmosphere's sky.
 	vec4 aerial_hue; // rgb: Environment.atmosphere_aerial_color, a: how far the haze is mixed towards it.
+	vec4 trace2; // x: a march toward the sun at every n-th sample, y: the transmittance below which a ray stops.
 	mat4 view_inv_projection;
 	mat4 reproject; // A camera-relative world position to the previous frame's clip space.
 }
@@ -595,7 +596,9 @@ void main() {
 			float absorbed = transmittance * (1.0 - step_transmittance);
 			// A sample that adds little to the pixel (a thin edge) takes the light of the last one that added more: the march
 			// toward the sun is the costly part, and an edge has many samples.
-			if (absorbed > 0.04 || !have_sun) {
+			// Which samples march is the same for every pixel of the frame (offset by the frame, so the resolve averages the
+			// holds): a per-pixel choice leaves some lane of the 8 x 8 group marching at every step, and saves nothing.
+			if (!have_sun || (absorbed > 0.04 && (i + int(frame)) % int(cd.trace2.x) == 0)) {
 				last_sun = sun_energy(pm, sun_dir_m, thickness_m, cos_theta, noise);
 				have_sun = true;
 			}
@@ -607,7 +610,7 @@ void main() {
 			weight_sum += absorbed;
 			distance_sum += absorbed * t;
 			transmittance *= step_transmittance;
-			if (transmittance < 0.02) {
+			if (transmittance < cd.trace2.y) {
 				transmittance = 0.0;
 				break;
 			}

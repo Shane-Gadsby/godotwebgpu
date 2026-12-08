@@ -5,6 +5,7 @@
 # every quality level). One process per binary per round, the binaries interleaved round after round because the GPU is
 # shared and its clock moves (trap 128); the table gives the median and the spread (min..max) over the rounds that ran at
 # the boost clock (within 1.6 times the fastest "none" arm of any binary). Keep this run's sound off the speakers.
+# BENCH_ARGS="--bench-quality=4" narrows the arms to one quality; an argument may start with VAR=value words (env).
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 ROUNDS=$1
 shift
@@ -17,7 +18,7 @@ SAMPLER=$!
 for r in $(seq 1 "$ROUNDS"); do
 	n=0
 	for B in "$@"; do
-		timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" env $B --path "$HERE" --rendering-driver vulkan --rendering-method forward_plus -- --bench > "$OUT/r${r}_b${n}.log" 2>&1
+		timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" env $B --path "$HERE" --rendering-driver vulkan --rendering-method forward_plus -- --bench $BENCH_ARGS > "$OUT/r${r}_b${n}.log" 2>&1
 		n=$((n + 1))
 	done
 done

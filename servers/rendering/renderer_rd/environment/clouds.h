@@ -65,6 +65,8 @@ public:
 		bool detail; // The detail erosion.
 		int shadow_size;
 		int shadow_steps;
+		int light_every = 1; // A march toward the sun at every n-th sample of a ray; the samples between take the last one's light.
+		float stop_transmittance = 0.02f; // A ray ends when what is left of the sky is under this.
 	};
 	static QualityLevel get_quality_level(uint32_t p_quality);
 
@@ -91,6 +93,7 @@ public:
 		float tint[4];
 		float ambient[4];
 		float aerial_hue[4];
+		float trace2[4];
 		float view_inv_projection[16];
 		float reproject[16];
 	};
