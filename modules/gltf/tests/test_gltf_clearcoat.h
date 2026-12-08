@@ -34,6 +34,8 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/file_access.h"
+#include "core/io/json.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -203,6 +205,84 @@ TEST_CASE("[SceneTree][Node] GLTF KHR_materials_transmission modes") {
 		memdelete(loaded);
 	}
 
+	SUBCASE("Alpha is premultiplied") {
+		init("gltf_clearcoat", "res://");
+		// The materials without the transmission, read first: both imports share the resources the first one made.
+		struct Reference {
+			float specular, roughness, metallic, clearcoat;
+			bool has_clearcoat;
+		};
+		HashMap<String, Reference> reference;
+		const Vector<String> glass_names = { "Glass", "GlassTinted", "GlassFull", "GlassAlpha" };
+		{
+			Node *ignored = gltf_import("res://material_extensions.gltf", transmission_option(GLTFDocument::TRANSMISSION_MODE_IGNORE));
+			REQUIRE(ignored != nullptr);
+			for (const String &name : glass_names) {
+				Ref<StandardMaterial3D> m = material_of(ignored, name);
+				reference[name] = { m->get_specular(), m->get_roughness(), m->get_metallic(), m->get_clearcoat(), m->get_feature(BaseMaterial3D::FEATURE_CLEARCOAT) };
+			}
+			memdelete(ignored);
+		}
+		Node *loaded = gltf_import("res://material_extensions.gltf");
+		REQUIRE(loaded != nullptr);
+
+		// The blend keeps the background at (1 - alpha) and the reflections at full strength.
+		Ref<StandardMaterial3D> glass = material_of(loaded, "Glass");
+		CHECK(glass->get_blend_mode() == BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA);
+		CHECK(glass->get_transparency() == BaseMaterial3D::TRANSPARENCY_ALPHA);
+
+		// t = 0.5, base color (0.8, 0.4, 0.2): alpha 0.5, linear color scaled by it.
+		Ref<StandardMaterial3D> tinted = material_of(loaded, "GlassTinted");
+		CHECK(tinted->get_blend_mode() == BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA);
+		CHECK(tinted->get_albedo().a == doctest::Approx(0.5f));
+		Color linear = tinted->get_albedo().srgb_to_linear();
+		CHECK(linear.r == doctest::Approx(0.4f).epsilon(0.001));
+		CHECK(linear.g == doctest::Approx(0.2f).epsilon(0.001));
+		CHECK(linear.b == doctest::Approx(0.1f).epsilon(0.001));
+
+		// t = 1: only the reflections stay, so no diffuse and nothing of the background is hidden.
+		Ref<StandardMaterial3D> full = material_of(loaded, "GlassFull");
+		CHECK(full->get_blend_mode() == BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA);
+		CHECK(full->get_albedo().a == doctest::Approx(0.0f));
+		linear = full->get_albedo().srgb_to_linear();
+		CHECK(linear.r == doctest::Approx(0.0f));
+		CHECK(linear.g == doctest::Approx(0.0f));
+		CHECK(linear.b == doctest::Approx(0.0f));
+
+		// A base alpha counts too: 0.5 * (1 - 0.5) = 0.25.
+		Ref<StandardMaterial3D> glass_alpha = material_of(loaded, "GlassAlpha");
+		CHECK(glass_alpha->get_blend_mode() == BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA);
+		CHECK(glass_alpha->get_albedo().a == doctest::Approx(0.25f));
+		CHECK(glass_alpha->get_albedo().srgb_to_linear().r == doctest::Approx(0.25f).epsilon(0.001));
+
+		// Specular, roughness, metallic and clear coat are the ones the material has without the transmission.
+		for (const String &name : glass_names) {
+			Ref<StandardMaterial3D> with = material_of(loaded, name);
+			const Reference &without = reference[name];
+			CHECK_MESSAGE(with->get_specular() == doctest::Approx(without.specular), name);
+			CHECK_MESSAGE(with->get_roughness() == doctest::Approx(without.roughness), name);
+			CHECK_MESSAGE(with->get_metallic() == doctest::Approx(without.metallic), name);
+			CHECK_MESSAGE(with->get_feature(BaseMaterial3D::FEATURE_CLEARCOAT) == without.has_clearcoat, name);
+			CHECK_MESSAGE(with->get_clearcoat() == doctest::Approx(without.clearcoat), name);
+		}
+		CHECK(material_of(loaded, "GlassTinted")->get_roughness() == doctest::Approx(0.1f));
+
+		// A base color texture without any alpha is scaled along with the color.
+		Ref<StandardMaterial3D> opaque_texture = material_of(loaded, "GlassOpaqueTexture");
+		CHECK(opaque_texture->get_blend_mode() == BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA);
+		CHECK(opaque_texture->get_albedo().a == doctest::Approx(0.5f));
+
+		// One with alpha can't be: its alpha reaches the shader as ALPHA only, so the color would stay full
+		// where the texture is clear. It keeps the alpha blend.
+		Ref<StandardMaterial3D> alpha_texture = material_of(loaded, "GlassTextured");
+		CHECK(alpha_texture->get_blend_mode() == BaseMaterial3D::BLEND_MODE_MIX);
+		CHECK(alpha_texture->get_albedo().a == doctest::Approx(0.5f));
+		CHECK(alpha_texture->get_albedo().srgb_to_linear().r == doctest::Approx(1.0f));
+		CHECK(alpha_texture->get_transparency() != BaseMaterial3D::TRANSPARENCY_DISABLED);
+
+		memdelete(loaded);
+	}
+
 	SUBCASE("Ignore") {
 		init("gltf_clearcoat", "res://");
 		Node *loaded = gltf_import("res://material_extensions.gltf", transmission_option(GLTFDocument::TRANSMISSION_MODE_IGNORE));
@@ -210,6 +290,7 @@ TEST_CASE("[SceneTree][Node] GLTF KHR_materials_transmission modes") {
 		Ref<StandardMaterial3D> glass = material_of(loaded, "Glass");
 		CHECK(glass->get_albedo().a == doctest::Approx(1.0f));
 		CHECK(glass->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED);
+		CHECK(glass->get_blend_mode() == BaseMaterial3D::BLEND_MODE_MIX);
 		CHECK_FALSE(glass->get_feature(BaseMaterial3D::FEATURE_REFRACTION));
 		memdelete(loaded);
 	}
@@ -221,8 +302,92 @@ TEST_CASE("[SceneTree][Node] GLTF KHR_materials_transmission modes") {
 		Ref<StandardMaterial3D> glass = material_of(loaded, "Glass");
 		CHECK(glass->get_feature(BaseMaterial3D::FEATURE_REFRACTION));
 		CHECK(glass->get_albedo().a == doctest::Approx(0.2f));
+		// Refraction takes its amount from the alpha, so it keeps the plain blend.
+		CHECK(glass->get_blend_mode() == BaseMaterial3D::BLEND_MODE_MIX);
 		memdelete(loaded);
 	}
+}
+
+TEST_CASE("[SceneTree][Node] GLTF premultiplied transmission goes back to its factor on export") {
+	init("gltf_clearcoat", "res://");
+	Node *loaded = gltf_import("res://material_extensions.gltf");
+	REQUIRE(loaded != nullptr);
+
+	// Edit one imported material, as a user would.
+	Ref<StandardMaterial3D> edited = material_of(loaded, "GlassTinted");
+	edited->set_albedo(Color(0.5f, 0.5f, 0.5f, 0.7f));
+
+	Node *back = gltf_export_then_import(loaded, "gltf_transmission_roundtrip");
+	REQUIRE(back != nullptr);
+
+	// The file holds the glTF values: the base color as it was and the factor, not the premultiplied color.
+	Ref<FileAccess> file = FileAccess::open(TestUtils::get_temp_path("gltf_transmission_roundtrip") + ".gltf", FileAccess::READ);
+	REQUIRE(file.is_valid());
+	Ref<JSON> json;
+	json.instantiate();
+	REQUIRE(json->parse(file->get_as_text()) == OK);
+	const Dictionary root = json->get_data();
+	const Array materials = root["materials"];
+	auto find_material = [&](const String &p_name) {
+		for (int i = 0; i < materials.size(); i++) {
+			const Dictionary m = materials[i];
+			// The names are made unique against the nodes', so "Glass" is written as "Glass2".
+			if (String(m.get("name", "")).rstrip("0123456789") == p_name) {
+				return m;
+			}
+		}
+		CHECK_MESSAGE(false, vformat("Material '%s' not written.", p_name));
+		return Dictionary();
+	};
+	auto transmission_of = [](const Dictionary &p_material) {
+		const Dictionary extensions = p_material.get("extensions", Dictionary());
+		const Dictionary transmission = extensions.get("KHR_materials_transmission", Dictionary());
+		return float(transmission.get("transmissionFactor", -1.0f));
+	};
+	auto base_color_of = [](const Dictionary &p_material) {
+		const Dictionary pbr = p_material["pbrMetallicRoughness"];
+		const Array factor = pbr["baseColorFactor"];
+		return Color(factor[0], factor[1], factor[2], factor[3]);
+	};
+
+	Dictionary glass = find_material("Glass");
+	CHECK(transmission_of(glass) == doctest::Approx(0.8f));
+	CHECK(base_color_of(glass).is_equal_approx(Color(1, 1, 1, 1)));
+
+	Dictionary full = find_material("GlassFull");
+	CHECK(transmission_of(full) == doctest::Approx(1.0f));
+	// A transmission of 1 leaves nothing of the color in the premultiplied material, but the glTF still has it.
+	const Color full_color = base_color_of(full);
+	CHECK(full_color.r == doctest::Approx(0.8f).epsilon(0.001));
+	CHECK(full_color.g == doctest::Approx(0.4f).epsilon(0.001));
+	CHECK(full_color.b == doctest::Approx(0.2f).epsilon(0.001));
+	CHECK(full_color.a == doctest::Approx(1.0f));
+
+	Dictionary glass_alpha = find_material("GlassAlpha");
+	CHECK(transmission_of(glass_alpha) == doctest::Approx(0.5f));
+	CHECK(base_color_of(glass_alpha).a == doctest::Approx(0.5f));
+
+	// An edited material no longer matches what the import made, so it is written as the plain color it is now:
+	// straight alpha, no transmission.
+	Dictionary tinted = find_material("GlassTinted");
+	CHECK(transmission_of(tinted) == doctest::Approx(-1.0f));
+	const Color tinted_color = base_color_of(tinted);
+	CHECK(tinted_color.a == doctest::Approx(0.7f));
+	// (The file holds linear colors, and the color is divided by the alpha in linear light.)
+	CHECK(tinted_color.r == doctest::Approx(Color(0.5f, 0.5f, 0.5f).srgb_to_linear().r / 0.7f).epsilon(0.001));
+
+	// Reading it back gives the same materials.
+	Ref<StandardMaterial3D> full_back = material_of(back, "GlassFull");
+	CHECK(full_back->get_blend_mode() == BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA);
+	CHECK(full_back->get_albedo().a == doctest::Approx(0.0f));
+	Ref<StandardMaterial3D> glass_back = material_of(back, "Glass");
+	CHECK(glass_back->get_albedo().a == doctest::Approx(0.2f));
+	CHECK(glass_back->get_albedo().srgb_to_linear().r == doctest::Approx(0.2f).epsilon(0.001));
+	Ref<StandardMaterial3D> alpha_back = material_of(back, "GlassAlpha");
+	CHECK(alpha_back->get_albedo().a == doctest::Approx(0.25f));
+
+	memdelete(loaded);
+	memdelete(back);
 }
 
 TEST_CASE("[SceneTree][Node] GLTF clear coat, specular, anisotropy and transmission survive an export and import") {

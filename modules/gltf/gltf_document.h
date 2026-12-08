@@ -178,6 +178,8 @@ private:
 	Error _parse_materials(Ref<GLTFState> p_state);
 	// Material extensions beyond the core PBR set (gltf_material_extensions.cpp).
 	void _parse_material_extensions(Ref<GLTFState> p_state, const Dictionary &p_material_dict, Ref<StandardMaterial3D> p_material, int p_primary_texture_coord, HashMap<String, Ref<Texture2D>> &r_packed_textures, HashMap<String, int> &r_unsupported_counts);
+	// The base color to write as baseColorFactor (sRGB, alpha included) and the transmission that goes with it.
+	static void _get_exported_base_color(Ref<BaseMaterial3D> p_material, Color &r_base_color, float &r_transmission);
 	void _serialize_material_extensions(Ref<GLTFState> p_state, Ref<BaseMaterial3D> p_material, const String &p_mat_name, Dictionary &r_extensions);
 	Ref<Image> _get_texture_source_image(Ref<GLTFState> p_state, GLTFTextureIndex p_texture);
 	Ref<Texture2D> _pack_clearcoat_texture(Ref<GLTFState> p_state, GLTFTextureIndex p_coat_texture, GLTFTextureIndex p_roughness_texture, const String &p_name);

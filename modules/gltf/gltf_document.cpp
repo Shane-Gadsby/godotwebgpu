@@ -2703,10 +2703,12 @@ Error GLTFDocument::_serialize_materials(Ref<GLTFState> p_state) {
 
 		Dictionary metal_rough_dict;
 		{
-			const Color c = base_material->get_albedo().srgb_to_linear();
-			// Refraction takes its amount from the alpha, which KHR_materials_transmission carries instead.
-			const float alpha = base_material->get_feature(BaseMaterial3D::FEATURE_REFRACTION) ? 1.0f : c.a;
-			Array arr = { c.r, c.g, c.b, alpha };
+			// Refraction and the premultiplied glass of an import take their amount from the alpha, which KHR_materials_transmission carries instead.
+			Color base_color;
+			float transmission = 0.0f;
+			_get_exported_base_color(base_material, base_color, transmission);
+			const Color c = base_color.srgb_to_linear();
+			Array arr = { c.r, c.g, c.b, base_color.a };
 			metal_rough_dict["baseColorFactor"] = arr;
 		}
 		if (_image_format != "None") {

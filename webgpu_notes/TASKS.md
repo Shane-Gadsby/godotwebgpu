@@ -11295,18 +11295,50 @@ no material override. The importer used to drop `KHR_materials_clearcoat` and th
 | `clearcoatNormalTexture` | no Godot equivalent: one verbose warning, the coat uses the base normal | n/a |
 | `KHR_materials_ior` + `KHR_materials_specular` | `specular` (the `metallic_specular` property) = `((ior-1)/(ior+1))^2 * specularFactor / 0.08`, clamped (ior 1.5 gives 0.5, ior 1.0 gives 0); a grey `specularColorFactor` is folded in, a coloured one or the textures dropped with a verbose warning | below 0.5, `specularFactor = 2 * specular`; above, `specularFactor` 1 and an IOR that gives the F0 (so the factor stays within 0 to 1 for other viewers); nothing at 0.5 |
 | `KHR_materials_anisotropy` | `anisotropy`, `FEATURE_ANISOTROPY`; the texture becomes `anisotropy_flowmap`, **strength moved from B to A** (Godot's shader reads `texture_flowmap.rga`, direction in RG, strength in A), and `anisotropyRotation` is baked into it (a one pixel flowmap when there is no texture) | strength, and the flowmap converted back; a negative `anisotropy` is written as its magnitude and a quarter turn |
-| `KHR_materials_transmission` | per the `gltf/transmission_mode` option, below | `transmissionFactor = 1 - albedo.a` only for a material with `refraction_enabled` (the base colour's alpha is then written as 1, so it is not counted twice) |
+| `KHR_materials_transmission` | per the `gltf/transmission_mode` option, below | `transmissionFactor` and the base colour as imported, for a premultiplied material the import made (it keeps both in the `gltf_transmission` meta, and export checks the albedo still matches them); `transmissionFactor = 1 - albedo.a` for a material with `refraction_enabled` (its alpha is then written as 1); any other premultiplied material is un-premultiplied into a straight base colour and alpha |
 | `iridescence`, `sheen`, `volume`, every other `KHR_materials_*`, and root `KHR_materials_variants` | one verbose line per extension per file, with the material count | n/a |
 
 `gltf/transmission_mode` (an import option beside `gltf/texture_map_mode`, and `GLTFDocument.transmission_mode` for
-scripts; `TRANSMISSION_MODE_IGNORE`, `_ALPHA`, `_REFRACTION`; default Alpha): Alpha turns on alpha blending with
-`alpha = base alpha * (1 - transmissionFactor)`; Refraction sets `refraction_enabled` with the same alpha (Godot's refraction takes
-its amount from it); Ignore leaves the material as it was. **Deviation from the task text**: it gave
-`alpha = 1 - transmissionFactor * (1 - base alpha)`, which is the base alpha whenever that is 1, i.e. no change for a
-plain glass; the opacity that is left when a fraction `t` of the light goes through is `base alpha * (1 - t)`
-(Wedgie's canopy, alpha 0.85 and transmission 0.85, is 0.13). `transmissionTexture` is ignored with a verbose line.
-`KHR_materials_volume` is skipped. Known limit: alpha blending also fades the specular, so a transmission of 1 (the
-Khronos AnisotropyBarnLamp's glass) is invisible; Refraction mode keeps its reflections, at the price of a screen read.
+scripts; `TRANSMISSION_MODE_IGNORE`, `_ALPHA`, `_REFRACTION`; default Alpha): Alpha makes the glass **premultiplied**
+(below); Refraction sets `refraction_enabled` with `alpha = base alpha * (1 - transmissionFactor)` and the plain blend
+(Godot's refraction takes its amount from the alpha); Ignore leaves the material as it was. **Deviation from the task
+text**: it gave `alpha = 1 - transmissionFactor * (1 - base alpha)`, which is the base alpha whenever that is 1, i.e. no
+change for a plain glass; the opacity that is left when a fraction `t` of the light goes through is
+`base alpha * (1 - t)` (Wedgie's canopy, alpha 0.85 and transmission 0.85, is 0.13). `transmissionTexture` is ignored with
+a verbose line. `KHR_materials_volume` is skipped.
+
+**Alpha mode is premultiplied (the user's decision, 2026-12-08).** The first version used plain alpha blending, which
+scales the reflections down with the diffuse, so a transmission of 1 (the Khronos AnisotropyBarnLamp's glass, CarConcept's
+windows) vanished. Now: `alpha = base alpha * (1 - t)` as before, `blend_mode = BLEND_MODE_PREMULT_ALPHA`, transparency
+alpha, and `albedo_color.rgb` multiplied by that alpha **in linear light** (the colour is stored sRGB, the blend is linear;
+multiplying the stored values would darken it wrongly). Specular, roughness, metallic and clear coat stay as imported.
+Checked in code for all three renderers before relying on it:
+
+| | Forward+ | Mobile | Compatibility |
+|---|---|---|---|
+| blend | `MaterialStorage::blend_mode_to_blend_attachment`: colour (ONE, ONE_MINUS_SRC_ALPHA) | the same function | `glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)` |
+| `PREMUL_ALPHA_FACTOR` | `frag_color.rgb *= premul_alpha` only under `PREMUL_ALPHA_USED`, which only a spatial shader that writes `PREMUL_ALPHA_FACTOR` defines; `material.cpp` never does | same (`premul_alpha_highp`) | same (`premul_alpha`) |
+| specular and reflections | added to `frag_color.rgb` unscaled; alpha reaches the colour only through the blend | same | same |
+
+`scene/resources/material.cpp` has no `PREMUL_ALPHA_FACTOR`, so `premul_alpha` stays 1.0, and `alpha` only changes the
+colour through `USE_SHADOW_TO_OPACITY`, which glTF never sets. So the blend keeps the background at `1 - alpha`, the
+diffuse at `albedo * alpha` and the reflections at full strength on all three: **no renderer needed the alpha floor**
+(`min 0.1`), and none was added. (`material_storage.cpp` for GLES3 spells the usage define `PREMULT_ALPHA_FACTOR`, a
+typo that is harmless here and would only matter for a spatial shader that writes the factor.) Rendered on the real
+RTX 4080 Super (Compatibility needs `__GLX_VENDOR_LIBRARY_NAME=nvidia` under Xvfb, or it is llvmpipe): the BarnLamp bulb is
+a flat background before and shows its edge reflections after, on Forward+, Mobile and Compatibility alike; mean absolute
+grey difference over the bulb 2.2 / 4.1 / 6.8 and over the Wedgie canopy 3.3 / 5.9 / 12.9 (Forward+ / Mobile /
+Compatibility, out of 255). Mobile and Compatibility draw the canopy's rim a little brighter than Forward+, which is
+their sky reflection and not the blend. Look hand-off `gltf-transmission-premultiplied-glass-before-and`.
+
+Two limits. **A base colour texture with alpha** cannot be premultiplied by the factor alone: its alpha reaches the shader
+as `ALPHA` only, and the blend leaves `ALPHA` out of the colour, so the colour would stay at full strength where the texture
+is clear. Such a material (`Image::detect_alpha()` finds alpha in the albedo texture) keeps the plain alpha blend, with a
+verbose line; one whose texture is opaque is premultiplied. **Export**: a premultiplied material from the import goes back
+to its own `transmissionFactor` and base colour, which matters at t = 1, where the premultiplied albedo is black and nothing
+of the tint is left to recover; a premultiplied material that was edited since (or never came from the import) is
+un-premultiplied in linear light and written as an ordinary straight base colour and alpha, with no transmission. A glTF
+with a base alpha and a transmission comes back with the same two numbers.
 An existing `.import` file picks up the Alpha default on its next reimport.
 
 Checked on `wedgie.glb` (body: coat on, 1.0 / 0.05, its coat texture packed from two images; canopy and decals alpha
@@ -11315,7 +11347,7 @@ material override, before and after, in a look hand-off (`gltf-clear-coat-and-tr
 the Khronos `ClearCoatTest`, `ClearcoatWicker`, `SpecularTest` (its `M1.x` rows step 0, 0.026, 0.106, 0.26, 0.5) and
 `AnisotropyBarnLamp` cleanly. `modules/gltf/tests/test_gltf_clearcoat.h` (data in `tests/data/gltf_clearcoat/`) covers
 factors only, a shared texture, packed textures, a lone coat texture, IOR/specular, anisotropy with and without a texture,
-the three transmission modes and a full export then import. `test_gltf.h`'s `gltf_import()` and
+the three transmission modes, the premultiplied values at t = 0.5 and t = 1 (blend mode, alpha, linear colour scaled by it, and specular, roughness, metallic and clear coat the same as in Ignore mode; the proof the test can fail is that it fails with the premultiplication left out), a textured material with and without alpha, and a full export then import, plus an import then export that checks the `transmissionFactor` and base colour written. `test_gltf.h`'s `gltf_import()` and
 `gltf_export_then_import()` take extra import options for it.
 
 Not offered upstream, as asked. It would suit godot-proposals #1934 (still open) on its own

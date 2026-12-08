@@ -32,7 +32,11 @@
         12,
         13,
         14,
-        15
+        15,
+        16,
+        17,
+        18,
+        19
       ]
     }
   ],
@@ -100,6 +104,22 @@
     {
       "name": "Unsupported",
       "mesh": 15
+    },
+    {
+      "name": "GlassTinted",
+      "mesh": 16
+    },
+    {
+      "name": "GlassFull",
+      "mesh": 17
+    },
+    {
+      "name": "GlassTextured",
+      "mesh": 18
+    },
+    {
+      "name": "GlassOpaqueTexture",
+      "mesh": 19
     }
   ],
   "meshes": [
@@ -276,6 +296,50 @@
             "POSITION": 0
           },
           "material": 15
+        }
+      ]
+    },
+    {
+      "name": "GlassTinted",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 16
+        }
+      ]
+    },
+    {
+      "name": "GlassFull",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 17
+        }
+      ]
+    },
+    {
+      "name": "GlassTextured",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 18
+        }
+      ]
+    },
+    {
+      "name": "GlassOpaqueTexture",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 19
         }
       ]
     }
@@ -458,6 +522,69 @@
           "sheenRoughnessFactor": 0.5
         }
       }
+    },
+    {
+      "name": "GlassTinted",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8,
+          0.4,
+          0.2,
+          1.0
+        ],
+        "roughnessFactor": 0.1
+      },
+      "extensions": {
+        "KHR_materials_transmission": {
+          "transmissionFactor": 0.5
+        }
+      },
+      "alphaMode": "BLEND"
+    },
+    {
+      "name": "GlassFull",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8,
+          0.4,
+          0.2,
+          1.0
+        ]
+      },
+      "extensions": {
+        "KHR_materials_transmission": {
+          "transmissionFactor": 1.0
+        }
+      },
+      "alphaMode": "BLEND"
+    },
+    {
+      "name": "GlassTextured",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 3
+        }
+      },
+      "extensions": {
+        "KHR_materials_transmission": {
+          "transmissionFactor": 0.5
+        }
+      },
+      "alphaMode": "BLEND"
+    },
+    {
+      "name": "GlassOpaqueTexture",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        }
+      },
+      "extensions": {
+        "KHR_materials_transmission": {
+          "transmissionFactor": 0.5
+        }
+      },
+      "alphaMode": "BLEND"
     }
   ],
   "textures": [
@@ -469,6 +596,9 @@
     },
     {
       "source": 2
+    },
+    {
+      "source": 3
     }
   ],
   "images": [
@@ -480,6 +610,9 @@
     },
     {
       "uri": "aniso.png"
+    },
+    {
+      "uri": "glass_alpha.png"
     }
   ],
   "accessors": [

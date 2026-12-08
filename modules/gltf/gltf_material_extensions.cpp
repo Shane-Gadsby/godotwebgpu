@@ -58,6 +58,48 @@ float _f0_to_ior(float p_f0) {
 	return (1.0f + s) / (1.0f - s);
 }
 
+// StandardMaterial3D's albedo color is sRGB and the blend happens on linear
+// light, so the premultiplication has to as well.
+Color _premultiply_albedo(const Color &p_albedo) {
+	Color linear = p_albedo.srgb_to_linear();
+	linear.r *= linear.a;
+	linear.g *= linear.a;
+	linear.b *= linear.a;
+	Color result = linear.linear_to_srgb();
+	result.a = p_albedo.a;
+	return result;
+}
+
+Color _unpremultiply_albedo(const Color &p_albedo) {
+	Color linear = p_albedo.srgb_to_linear();
+	if (linear.a > CMP_EPSILON) {
+		linear.r = MIN(linear.r / linear.a, 1.0f);
+		linear.g = MIN(linear.g / linear.a, 1.0f);
+		linear.b = MIN(linear.b / linear.a, 1.0f);
+	} else {
+		// Nothing of the color survives a fully clear pixel.
+		linear = Color(1, 1, 1, linear.a);
+	}
+	Color result = linear.linear_to_srgb();
+	result.a = p_albedo.a;
+	return result;
+}
+
+// The premultiplied blend scales the color with the material's alpha, but a
+// base color texture's alpha reaches the shader only as ALPHA, which the blend
+// leaves out of the color. A texture that varies in alpha therefore can't be
+// premultiplied by the factor alone.
+bool _albedo_texture_has_alpha(const Ref<BaseMaterial3D> &p_material) {
+	Ref<Texture2D> texture = p_material->get_texture(BaseMaterial3D::TEXTURE_ALBEDO);
+	if (texture.is_null()) {
+		return false;
+	}
+	Ref<Image> image = texture->get_image();
+	return image.is_valid() && image->detect_alpha() != Image::ALPHA_NONE;
+}
+
+constexpr const char *PREMULTIPLIED_TRANSMISSION_META = "gltf_transmission";
+
 GLTFTextureIndex _texture_info_index(const Dictionary &p_dict, const String &p_key) {
 	if (!p_dict.has(p_key)) {
 		return -1;
@@ -337,12 +379,33 @@ void GLTFDocument::_parse_material_extensions(Ref<GLTFState> p_state, const Dict
 			// setting shows as less opacity. (Godot's refraction takes its
 			// amount from the same alpha.)
 			Color albedo = p_material->get_albedo();
+			const Color base_color = albedo;
 			albedo.a *= 1.0f - factor;
 			p_material->set_albedo(albedo);
 			if (_transmission_mode == TRANSMISSION_MODE_REFRACTION) {
 				p_material->set_feature(BaseMaterial3D::FEATURE_REFRACTION, true);
-			} else if (p_material->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED) {
-				p_material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+			} else {
+				if (p_material->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED) {
+					p_material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+				}
+				// Plain alpha blending scales the reflections down with the
+				// diffuse, so glass at full transmission vanishes. The
+				// premultiplied blend (ONE, ONE_MINUS_SRC_ALPHA) scales only the
+				// background and, with the albedo multiplied by the alpha, the
+				// diffuse, and adds the reflections at full strength. Forward+,
+				// Mobile and Compatibility all blend it that way and nothing in
+				// StandardMaterial3D writes PREMUL_ALPHA_FACTOR.
+				if (_albedo_texture_has_alpha(p_material)) {
+					WARN_VERBOSE(vformat("glTF: Material '%s' has a base color texture with alpha, which a premultiplied blend can't scale into the color. It uses alpha blending, so its reflections fade with the transmission.", material_name));
+				} else {
+					p_material->set_blend_mode(BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA);
+					p_material->set_albedo(_premultiply_albedo(albedo));
+					// What export needs to write the glTF values back.
+					Dictionary origin;
+					origin["factor"] = factor;
+					origin["base_color"] = base_color;
+					p_material->set_meta(PREMULTIPLIED_TRANSMISSION_META, origin);
+				}
 			}
 		}
 	}
@@ -360,6 +423,44 @@ void GLTFDocument::_parse_material_extensions(Ref<GLTFState> p_state, const Dict
 	if (extensions.has("KHR_materials_transmission") && _transmission_mode == TRANSMISSION_MODE_IGNORE) {
 		r_unsupported_counts["KHR_materials_transmission (the transmission mode is Ignore)"] += 1;
 	}
+}
+
+void GLTFDocument::_get_exported_base_color(Ref<BaseMaterial3D> p_material, Color &r_base_color, float &r_transmission) {
+	const Color albedo = p_material->get_albedo();
+	r_base_color = albedo;
+	r_transmission = 0.0f;
+
+	// Godot's refraction takes the opacity as its transmission.
+	if (p_material->get_feature(BaseMaterial3D::FEATURE_REFRACTION)) {
+		r_base_color.a = 1.0f;
+		r_transmission = 1.0f - albedo.a;
+		return;
+	}
+	if (p_material->get_blend_mode() != BaseMaterial3D::BLEND_MODE_PREMULT_ALPHA || p_material->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED) {
+		return;
+	}
+
+	// A premultiplied material made by the import of a transmission goes back
+	// to the factor and base color it came from, unless it was edited since.
+	if (p_material->has_meta(PREMULTIPLIED_TRANSMISSION_META)) {
+		const Dictionary origin = p_material->get_meta(PREMULTIPLIED_TRANSMISSION_META);
+		const float factor = origin.get("factor", 0.0f);
+		const Color base_color = origin.get("base_color", Color(1, 1, 1, 1));
+		Color expected = base_color;
+		expected.a *= 1.0f - factor;
+		expected = _premultiply_albedo(expected);
+		const float epsilon = 0.002f;
+		if (Math::abs(expected.r - albedo.r) < epsilon && Math::abs(expected.g - albedo.g) < epsilon &&
+				Math::abs(expected.b - albedo.b) < epsilon && Math::abs(expected.a - albedo.a) < epsilon) {
+			r_base_color = base_color;
+			r_transmission = factor;
+			return;
+		}
+	}
+
+	// Any other premultiplied material is a color that carries its alpha, which
+	// glTF writes straight.
+	r_base_color = _unpremultiply_albedo(albedo);
 }
 
 void GLTFDocument::_serialize_material_extensions(Ref<GLTFState> p_state, Ref<BaseMaterial3D> p_material, const String &p_mat_name, Dictionary &r_extensions) {
@@ -444,14 +545,13 @@ void GLTFDocument::_serialize_material_extensions(Ref<GLTFState> p_state, Ref<Ba
 		p_state->add_used_extension("KHR_materials_anisotropy");
 	}
 
-	// Godot's refraction takes the opacity as its transmission.
-	if (p_material->get_feature(BaseMaterial3D::FEATURE_REFRACTION)) {
-		const float transmission = 1.0f - p_material->get_albedo().a;
-		if (transmission > 0.0f) {
-			Dictionary transmission_dict;
-			transmission_dict["transmissionFactor"] = transmission;
-			r_extensions["KHR_materials_transmission"] = transmission_dict;
-			p_state->add_used_extension("KHR_materials_transmission");
-		}
+	Color base_color;
+	float transmission = 0.0f;
+	_get_exported_base_color(p_material, base_color, transmission);
+	if (transmission > 0.0f) {
+		Dictionary transmission_dict;
+		transmission_dict["transmissionFactor"] = transmission;
+		r_extensions["KHR_materials_transmission"] = transmission_dict;
+		p_state->add_used_extension("KHR_materials_transmission");
 	}
 }
