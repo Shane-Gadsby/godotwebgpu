@@ -35,7 +35,13 @@
 #              within the same noise. Then the cost, from the renderer's pass timestamps (median of four interleaved
 #              rounds): the half size filter's GI pass under 85% of the full size one's at High, and Low's compact trace
 #              cheaper than its full dispatch. Frames and gi_metrics.py's numbers in the out dir.
-#   ao         Ambient occlusion's spatial filter at half size (the default from Low to High, with the upsample following
+#   girr       DLSS Ray Reconstruction on the same room (needs dlss=yes and libnvidia-ngx-dlssd.so, GODOT_DLSS_PATH; SKIP
+#              without): the GI it is handed raw (1 sample a pixel, Medium) against a converged DLSS picture (Ultra, the camera
+#              held 20 frames a step), still and along the path: the error under a fifth of the GI's own size (the control, no
+#              GI at all, scores all of it), no worse than 1.1 times that of the GI filtered by our denoiser first
+#              (GODOT_RT_TUNE_GI=rrfilter=1), flicker within 1.5 times its, and two runs of it closer to each other than half
+#              its lead on the filtered one.
+#   ao       Ambient occlusion's spatial filter at half size (the default from Low to High, with the upsample following
 #              each pixel's own value) against the full size one, in an overcast courtyard of creases, thin rods and pebbles:
 #              still, in motion and in flicker within 1.5 times the noise between two full size runs, near edges and near
 #              contacts (edges where the occlusion is strong) within 1.6 times, at High and at Low (since the curve went
@@ -214,6 +220,56 @@ if [ $gi_ok = 1 ]; then
 	echo "PASS GI's half size filter matches the full size one within its noise, for $half_ratio of the cost"
 else
 	fail=1
+fi
+
+# DLSS Ray Reconstruction takes the ray traced GI as raw 1 sample a pixel (TASKS.md 2.70) and denoises it itself. Every arm
+# upscales with DLSS (Quality), so edges and anti-aliasing are the same in all of them; the reference is DLSS with Ultra GI
+# and the camera held 20 frames at each step of the path. rr: Ray Reconstruction with the GI passed through; rr2: again,
+# the noise floor; rrfilter: Ray Reconstruction with the GI through our own filter first (GODOT_RT_TUNE_GI=rrfilter=1, how it
+# was before the pass through); dlssnogi: no GI, the size of what is being reconstructed.
+run girr --case gi --mode shots --frames 48 --gi-arms "dlssnogi@off@@@1@dlss|truth@ultra@@@20@dlss|rr@medium@@@1@rr|rr2@medium@@@1@rr|rrfilter@medium@rrfilter=1@@1@rr"
+if grep -q "RR_SUPPORTED false" "$OUT/girr.log"; then
+	echo "SKIP girr: no DLSS Ray Reconstruction here (the library or the card)"
+else
+	read -r W H < <(grep ^GI_SIZE "$OUT/girr.log" | awk '{print $2, $3}')
+	python3 "$HERE/gi_metrics.py" "$OUT/gi_frames" "$W" "$H" truth rr rr2 rrfilter --nogi dlssnogi --keep > "$OUT/girr_metrics.txt"
+	cat "$OUT/girr_metrics.txt"
+	indirect=$(grep "^GIMETRIC indirect=" "$OUT/girr_metrics.txt" | cut -d= -f2)
+	girr_ok=1
+	for m in still motion; do
+		rr=$(gimetric "$OUT/girr_metrics.txt" rr $m)
+		rrf=$(gimetric "$OUT/girr_metrics.txt" rrfilter $m)
+		# GI is in the reconstructed picture: its error against the reference is a small part of the GI's own size (no GI at
+		# all would score the whole of it, 1.0), and Ray Reconstruction on the raw samples is not worse than on filtered ones.
+		if ! awk -v e="$rr" -v i="$indirect" 'BEGIN { exit !(e != "" && i > 0.02 && e < 0.2 * i) }'; then
+			echo "FAIL girr: Ray Reconstruction's $m error $rr is not under a fifth of the GI's size $indirect"
+			girr_ok=0
+		fi
+		if ! awk -v e="$rr" -v f="$rrf" 'BEGIN { exit !(e != "" && f != "" && e <= 1.1 * f) }'; then
+			echo "FAIL girr: passing the GI through Ray Reconstruction ($m error $rr) is worse than filtering it first ($rrf)"
+			girr_ok=0
+		fi
+	done
+	rr=$(gimetric "$OUT/girr_metrics.txt" rr flicker)
+	rrf=$(gimetric "$OUT/girr_metrics.txt" rrfilter flicker)
+	if ! awk -v e="$rr" -v f="$rrf" 'BEGIN { exit !(e != "" && f != "" && e <= 1.5 * f) }'; then
+		echo "FAIL girr: Ray Reconstruction's flicker $rr is over 1.5 times the filtered GI's $rrf"
+		girr_ok=0
+	fi
+	# Two runs of the same arm agree, so the comparison above is above the noise: the passthrough's lead over the filter
+	# (still 0.0049 against 0.0078 when this was written) is more than the difference between two runs of it (0.0003).
+	rr=$(gimetric "$OUT/girr_metrics.txt" rr still)
+	rr2=$(gimetric "$OUT/girr_metrics.txt" rr2 still)
+	rrf=$(gimetric "$OUT/girr_metrics.txt" rrfilter still)
+	if ! awk -v a="$rr" -v b="$rr2" -v f="$rrf" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(a != "" && b != "" && f != "" && d < 0.5 * (f - a)) }'; then
+		echo "FAIL girr: two runs of Ray Reconstruction differ ($rr, $rr2) by over half of its lead on the filtered GI ($rrf)"
+		girr_ok=0
+	fi
+	if [ $girr_ok = 1 ]; then
+		echo "PASS Ray Reconstruction reconstructs the ray traced GI from raw samples, near the converged picture and no worse than our filter"
+	else
+		fail=1
+	fi
 fi
 
 run ao --case ao --mode shots --gi-arms "noao@off|full@high@half=0|full2@high@half=0|half@high|plain@high@half=1,upsigma=0|nearest@high@half=2|low@low@half=0|low2@low@half=0|lowhalf@low"

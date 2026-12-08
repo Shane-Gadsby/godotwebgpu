@@ -26,6 +26,9 @@ extends Node3D
 #                                An arm's fifth field, "name@quality@tune@skip@hold", holds the camera that many frames at
 #                                each step of the path (and 600 for the still): with a long history and many samples, a
 #                                converged picture to measure the others against (the ao case's truth arm).
+#                                A sixth field, "name@quality@tune@skip@hold@upscaler", renders the arm with DLSS Super
+#                                Resolution ("dlss") or DLSS Ray Reconstruction ("rr", GODOT_RT_TUNE_GI=rrfilter=1 filters
+#                                the GI with our denoiser first, as before it was passed through); empty is native.
 # The 3D renders at 1920 x 1080 in a quarter-size window (project.godot), so Xvfb's copy does not idle the GPU (trap 126).
 
 var case_name := "particles"
@@ -95,7 +98,7 @@ func _ready() -> void:
 			"--gi-arms":
 				for spec in args[i + 1].split("|"):
 					var parts := spec.split("@")
-					gi_arms[parts[0]] = [parts[1], parts[2] if parts.size() > 2 else "", parts[3] if parts.size() > 3 else "", int(parts[4]) if parts.size() > 4 else 1]
+					gi_arms[parts[0]] = [parts[1], parts[2] if parts.size() > 2 else "", parts[3] if parts.size() > 3 else "", int(parts[4]) if parts.size() > 4 else 1, parts[5] if parts.size() > 5 else ""]
 					arms.append(parts[0])
 				i += 1
 			"--roughness":
@@ -113,6 +116,7 @@ func _ready() -> void:
 		i += 1
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	print("RT supported: ", get_viewport().is_raytracing_supported(), " adapter: ", RenderingServer.get_video_adapter_name())
+	print("RR_SUPPORTED ", RenderingServer.is_dlss_ray_reconstruction_supported())
 	if not get_viewport().is_raytracing_supported():
 		print("RT_UNSUPPORTED")
 		get_tree().quit(2)
@@ -591,6 +595,7 @@ func _apply_gi_arm(arm: String) -> void:
 	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
 		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
 	var q: String = gi_arms[arm][0]
+	_set_upscaler(gi_arms[arm][4])
 	if q == "rmap":
 		_show_roughness_map()
 		return
@@ -614,6 +619,14 @@ func _save_raw(img: Image, path: String) -> void:
 	f.close()
 
 
+# An arm's sixth field: "" native resolution, "dlss" DLSS Super Resolution (Quality), "rr" DLSS with Ray Reconstruction.
+func _set_upscaler(p_mode: String) -> void:
+	var vp := get_viewport()
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if p_mode == "" else Viewport.SCALING_3D_MODE_DLSS
+	vp.dlss_quality = Viewport.DLSS_QUALITY_QUALITY
+	vp.dlss_ray_reconstruction = p_mode == "rr"
+
+
 # Each arm from no history: the still picture at the path's start after 120 frames, then the camera path frame by frame.
 # Frames go out raw (RGB8, the viewport's size) for gi_metrics.py; the still also as a PNG.
 func _gi_shots() -> void:
@@ -626,6 +639,7 @@ func _gi_shots() -> void:
 		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, Viewport.RAYTRACING_QUALITY_OFF)
 		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_QUALITY_OFF)
 		get_viewport().set_raytracing_quality(Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_QUALITY_OFF)
+		_set_upscaler("")
 		_gi_camera(0)
 		for f in 3:
 			await RenderingServer.frame_post_draw
