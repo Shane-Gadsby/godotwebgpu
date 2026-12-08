@@ -35,6 +35,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
+#include "core/io/file_access_compressed.h"
 #include "core/io/pck_packer.h"
 #include "core/io/zip_io.h"
 #include "core/os/os.h"
@@ -49,6 +50,7 @@
 #include "servers/audio/audio_server.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
 #include "modules/svg/image_loader_svg.h"
@@ -1107,6 +1109,266 @@ Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r
 	return OK;
 }
 
+// Renderer features this fork built for native drivers that a WebGPU export cannot run, or does not run yet. Each one
+// falls back quietly at run time (an is_*_supported() that answers false), so without a word at export a project that
+// uses one sees the fallback and reports it as a bug. Detection is conservative, like the shader baker's variant scan:
+// a project setting that turns the feature on, or its property, method or class name anywhere in a scene, resource,
+// script or import file. Godot stores only properties that differ from their defaults, and every property here
+// defaults to off, so a name in a scene means it is set. See webgpu_notes/TASKS.md §4.121; remove a feature's entry
+// when its web port lands (board tasks 150-152 and the ones after them).
+enum WebNativeOnlyFeature {
+	WEB_NATIVE_ONLY_RAYTRACING,
+	WEB_NATIVE_ONLY_DLSS,
+	WEB_NATIVE_ONLY_FSR3,
+	WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION,
+	WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY,
+	WEB_NATIVE_ONLY_GPU_DRIVEN,
+	WEB_NATIVE_ONLY_LOW_LATENCY,
+	WEB_NATIVE_ONLY_ASYNC_COMPUTE,
+	WEB_NATIVE_ONLY_STREAMING_PACING,
+	WEB_NATIVE_ONLY_ATMOSPHERE,
+	WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS,
+	WEB_NATIVE_ONLY_PARTICLE_LIGHTS,
+	WEB_NATIVE_ONLY_SHADOW_CLIPMAPS,
+	WEB_NATIVE_ONLY_WEATHER,
+	WEB_NATIVE_ONLY_WATER,
+	WEB_NATIVE_ONLY_MAX,
+};
+
+struct WebNativeOnlyMarker {
+	const char *text;
+	WebNativeOnlyFeature feature;
+};
+
+static const WebNativeOnlyMarker web_native_only_markers[] = {
+	{ "raytracing_shadows", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "raytracing_ambient_occlusion", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "raytracing_reflections", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "raytracing_global_illumination", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "set_raytracing_quality", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "SCALING_3D_MODE_DLSS", WEB_NATIVE_ONLY_DLSS },
+	{ "scaling_3d_mode = 6", WEB_NATIVE_ONLY_DLSS },
+	{ "dlss_frame_generation", WEB_NATIVE_ONLY_DLSS },
+	{ "dlss_ray_reconstruction", WEB_NATIVE_ONLY_DLSS },
+	{ "SCALING_3D_MODE_FSR3", WEB_NATIVE_ONLY_FSR3 },
+	{ "scaling_3d_mode = 7", WEB_NATIVE_ONLY_FSR3 },
+	{ "fsr3_frame_generation", WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION },
+	{ "\"generate/virtual_geometry\": true", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "generate_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "set_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },
+	{ "set_low_latency_mode", WEB_NATIVE_ONLY_LOW_LATENCY },
+	{ "set_async_compute_enabled", WEB_NATIVE_ONLY_ASYNC_COMPUTE },
+	{ "atmosphere_enabled", WEB_NATIVE_ONLY_ATMOSPHERE },
+	{ "environment_set_atmosphere", WEB_NATIVE_ONLY_ATMOSPHERE },
+	{ "volumetric_clouds_enabled", WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS },
+	{ "particle_lights_enabled", WEB_NATIVE_ONLY_PARTICLE_LIGHTS },
+	{ "shadow_clipmap_quality", WEB_NATIVE_ONLY_SHADOW_CLIPMAPS },
+	{ "Weather3D", WEB_NATIVE_ONLY_WEATHER },
+	{ "WeatherPreset", WEB_NATIVE_ONLY_WEATHER },
+	{ "VehicleSpray3D", WEB_NATIVE_ONLY_WEATHER },
+	{ "WaterSurface3D", WEB_NATIVE_ONLY_WATER },
+};
+
+static bool _web_bytes_contain(const Vector<uint8_t> &p_bytes, const char *p_needle) {
+	const int64_t needle_len = strlen(p_needle);
+	const int64_t size = p_bytes.size();
+	const uint8_t *data = p_bytes.ptr();
+	for (int64_t i = 0; i + needle_len <= size; i++) {
+		const void *found = memchr(data + i, p_needle[0], size - needle_len - i + 1);
+		if (found == nullptr) {
+			return false;
+		}
+		i = (const uint8_t *)found - data;
+		if (memcmp(data + i, p_needle, needle_len) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static Vector<uint8_t> _web_read_for_scan(const String &p_path) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	if (f.is_null()) {
+		return Vector<uint8_t>();
+	}
+	// Big binary files are meshes and textures, not scenes; their bytes would only cost time.
+	constexpr uint64_t MAX_SCAN_BYTES = 64 * 1024 * 1024;
+	if (f->get_length() > MAX_SCAN_BYTES) {
+		return Vector<uint8_t>();
+	}
+	uint8_t header[4] = {};
+	f->get_buffer(header, 4);
+	if (header[0] == 'R' && header[1] == 'S' && header[2] == 'C' && header[3] == 'C') {
+		// A compressed binary resource; the same unwrapping ResourceLoaderBinary does.
+		Ref<FileAccessCompressed> fac;
+		fac.instantiate();
+		if (fac->open_after_magic(f) != OK || fac->get_length() > MAX_SCAN_BYTES) {
+			return Vector<uint8_t>();
+		}
+		Vector<uint8_t> bytes;
+		bytes.resize(fac->get_length());
+		fac->get_buffer(bytes.ptrw(), bytes.size());
+		return bytes;
+	}
+	f->seek(0);
+	Vector<uint8_t> bytes;
+	bytes.resize(f->get_length());
+	f->get_buffer(bytes.ptrw(), bytes.size());
+	return bytes;
+}
+
+static void _web_scan_dir_for_native_only(const String &p_dir, Vector<String> *r_found) {
+	static const char *scanned_extensions[] = { "tscn", "tres", "scn", "res", "gd", "gdb", "cs", "import" };
+	constexpr int MAX_FILES_NAMED = 3;
+
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	if (da.is_null()) {
+		return;
+	}
+	if (p_dir != "res://" && da->file_exists(".gdignore")) {
+		return;
+	}
+
+	LocalVector<String> subdirs;
+	da->list_dir_begin();
+	for (String name = da->get_next(); !name.is_empty(); name = da->get_next()) {
+		if (name.begins_with(".")) {
+			continue; // ".", "..", ".godot", hidden folders.
+		}
+		const String path = p_dir.path_join(name);
+		if (da->current_is_dir()) {
+			subdirs.push_back(path);
+			continue;
+		}
+		const String ext = name.get_extension().to_lower();
+		bool scanned = false;
+		for (const char *e : scanned_extensions) {
+			if (ext == e) {
+				scanned = true;
+				break;
+			}
+		}
+		if (!scanned) {
+			continue;
+		}
+		const Vector<uint8_t> bytes = _web_read_for_scan(path);
+		if (bytes.is_empty()) {
+			continue;
+		}
+		bool feature_seen[WEB_NATIVE_ONLY_MAX] = {};
+		for (const WebNativeOnlyMarker &marker : web_native_only_markers) {
+			if (feature_seen[marker.feature] || r_found[marker.feature].size() >= MAX_FILES_NAMED) {
+				continue;
+			}
+			if (_web_bytes_contain(bytes, marker.text)) {
+				feature_seen[marker.feature] = true;
+				// An import file names the asset it configures.
+				r_found[marker.feature].push_back(ext == "import" ? path.get_basename() : path);
+			}
+		}
+	}
+	da->list_dir_end();
+
+	for (const String &subdir : subdirs) {
+		_web_scan_dir_for_native_only(subdir, r_found);
+	}
+}
+
+void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportPreset> &p_preset) {
+	Vector<String> found[WEB_NATIVE_ONLY_MAX];
+
+	// Project settings first: they say where, without a file.
+	auto setting_on = [&](const char *p_setting) -> bool {
+		const Variant value = get_project_setting(p_preset, p_setting);
+		return value.get_type() == Variant::BOOL ? bool(value) : int(value) > 0;
+	};
+	auto check_setting = [&](WebNativeOnlyFeature p_feature, const char *p_setting) {
+		if (setting_on(p_setting)) {
+			found[p_feature].push_back(vformat("project setting \"%s\"", p_setting));
+		}
+	};
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/shadows/quality");
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/ambient_occlusion/quality");
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/reflections/quality");
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/global_illumination/quality");
+	const int scaling_mode = int(get_project_setting(p_preset, "rendering/scaling_3d/mode"));
+	if (scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+		found[WEB_NATIVE_ONLY_DLSS].push_back("project setting \"rendering/scaling_3d/mode\"");
+	} else if (scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
+		found[WEB_NATIVE_ONLY_FSR3].push_back("project setting \"rendering/scaling_3d/mode\"");
+	}
+	check_setting(WEB_NATIVE_ONLY_DLSS, "rendering/scaling_3d/dlss_frame_generation");
+	check_setting(WEB_NATIVE_ONLY_DLSS, "rendering/scaling_3d/dlss_ray_reconstruction");
+	check_setting(WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION, "rendering/scaling_3d/fsr3_frame_generation");
+	check_setting(WEB_NATIVE_ONLY_GPU_DRIVEN, "rendering/gpu_driven/enabled");
+	check_setting(WEB_NATIVE_ONLY_LOW_LATENCY, "rendering/low_latency/mode");
+	check_setting(WEB_NATIVE_ONLY_ASYNC_COMPUTE, "rendering/rendering_device/async_compute/enabled");
+	check_setting(WEB_NATIVE_ONLY_STREAMING_PACING, "rendering/streaming/quality");
+	check_setting(WEB_NATIVE_ONLY_SHADOW_CLIPMAPS, "rendering/lights_and_shadows/directional_shadow/clipmap_quality");
+
+	_web_scan_dir_for_native_only("res://", found);
+
+	const String category = TTR("WebGPU");
+	for (int i = 0; i < WEB_NATIVE_ONLY_MAX; i++) {
+		if (found[i].is_empty()) {
+			continue;
+		}
+		const String where = String(", ").join(found[i]);
+		String message;
+		switch (WebNativeOnlyFeature(i)) {
+			case WEB_NATIVE_ONLY_RAYTRACING:
+				message = TTR("Hardware ray tracing (used in %s) needs ray queries, which WebGPU does not have. On the web the viewport renders without it: the Environment's SSAO, SSIL and SSR and the normal shadow maps are used where they are enabled.");
+				break;
+			case WEB_NATIVE_ONLY_DLSS:
+				message = TTR("NVIDIA DLSS (used in %s) runs only on native Vulkan with NVIDIA's library, which cannot run in a browser. On the web the viewport upscales with FSR 2 at the same quality's resolution, and DLSS Frame Generation and Ray Reconstruction do nothing.");
+				break;
+			case WEB_NATIVE_ONLY_FSR3:
+				message = TTR("FSR 3 upscaling (used in %s) needs 32-bit image atomics, which WebGPU does not have. On the web the viewport upscales with FSR 2 at the same quality's resolution.");
+				break;
+			case WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION:
+				message = TTR("FSR 3 frame generation (used in %s) needs control of when frames are presented, which a browser keeps to itself. On the web it does nothing.");
+				break;
+			case WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY:
+				message = TTR("Virtual geometry (used in %s) needs multi-draw indirect with a GPU draw count, which WebGPU does not have yet. On the web these meshes draw as ordinary meshes at full detail, and their virtual geometry data is still exported, making the download bigger. For a web-only project, turn off the \"generate/virtual_geometry\" import option.");
+				break;
+			case WEB_NATIVE_ONLY_GPU_DRIVEN:
+				message = TTR("GPU-driven culling (used in %s) needs multi-draw indirect with a GPU draw count, which WebGPU does not have yet. On the web the usual CPU culling is used (with occlusion culling where it is enabled).");
+				break;
+			case WEB_NATIVE_ONLY_LOW_LATENCY:
+				message = TTR("Low latency mode (used in %s) paces frames against the display, which a browser does for the page itself. On the web it does nothing.");
+				break;
+			case WEB_NATIVE_ONLY_ASYNC_COMPUTE:
+				message = TTR("Async compute (used in %s) needs a second GPU queue, and WebGPU has one. On the web it does nothing.");
+				break;
+			case WEB_NATIVE_ONLY_STREAMING_PACING:
+				message = TTR("Streaming upload pacing (used in %s) spreads uploads through mapped GPU memory, and WebGPU copies every upload instead. On the web the upload budget is not applied.");
+				break;
+			case WEB_NATIVE_ONLY_ATMOSPHERE:
+				message = TTR("The physically based atmosphere (used in %s) is not available on WebGPU yet. On the web the Environment's own sky and fog are used.");
+				break;
+			case WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS:
+				message = TTR("Volumetric clouds (used in %s) are not available on WebGPU yet. On the web no clouds are drawn.");
+				break;
+			case WEB_NATIVE_ONLY_PARTICLE_LIGHTS:
+				message = TTR("Particle lights (used in %s) are not available on WebGPU yet. On the web the particles draw but give no light.");
+				break;
+			case WEB_NATIVE_ONLY_SHADOW_CLIPMAPS:
+				message = TTR("Directional shadow clipmaps (used in %s) are not available on WebGPU yet. On the web the directional shadow uses its cascades.");
+				break;
+			case WEB_NATIVE_ONLY_WEATHER:
+				message = TTR("Weather (used in %s) is not available on WebGPU yet, and its module is not in web builds: Weather3D, WeatherPreset and VehicleSpray3D load as placeholders, scripts that call them fail, no rain falls and surfaces stay dry.");
+				break;
+			case WEB_NATIVE_ONLY_WATER:
+				message = TTR("The simulated sea of WaterSurface3D (used in %s) is not available on WebGPU yet. On the web the surface is a flat plane with a simple ripple, with no underwater view; height queries still work.");
+				break;
+			case WEB_NATIVE_ONLY_MAX:
+				break;
+		}
+		add_message(EXPORT_MESSAGE_WARNING, category, vformat(message, where));
+	}
+}
+
 Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
 	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
 
@@ -1230,6 +1492,8 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 			add_message(EXPORT_MESSAGE_WARNING, TTR("Export"), TTR("The export template predates separate shader packs, so the baked shaders in \"index.shaders.pck\" will not be loaded at runtime and every shader will be compiled from source on first launch. Rebuild the web export templates from this editor's commit, or disable \"shader_baker/separate_pack\".").replace("index.shaders.pck", shader_pack_path.get_file()));
 		}
 	}
+
+	_warn_native_only_features(p_preset);
 
 	// Sounds on the web default to Sample playback, which the browser plays outside AudioServer's mixer, so bus
 	// effects never process them. Say so at export rather than leave a missing reverb to be reported as a bug.

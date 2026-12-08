@@ -12209,6 +12209,48 @@ Not offered upstream, as asked. It would suit godot-proposals #1934 (still open)
 merits, as one PR of the importer, the exporter, the option and the tests; the one thing to settle first is the
 transmission approximation, which is a judgement call about what the maintainers want to ship as a default.
 
+### 4.121 Native-only renderer features: which can come to the web, and export warnings for the rest (December 2026) *(user request 2026-12-09; board tasks 150-158)*
+
+Most of the AAA round (§2.70 to §2.89) is native Vulkan only, and on the web each one falls back quietly through an
+`is_*_supported()` that answers false. A project that uses one sees the fallback in its web export and has no way to
+know why. Each feature was checked for whether it *can* run on WebGPU, and whether that is worth the work:
+
+| Feature | Can it? | Worth it? | Now |
+|---|---|---|---|
+| Hardware ray tracing (§2.71) | No: no ray queries in WebGPU. Software tracing is §2.34, a separate design | n/a | warning |
+| DLSS, Frame Generation, Ray Reconstruction (§2.70) | No: NVIDIA's native library | n/a | warning |
+| FSR 3 upscaling (§2.87) | Only by rewriting AMD's image atomics as buffer atomics | No: FSR 2 is already there | warning |
+| FSR 3 frame generation (§2.87) | No: the browser owns presentation | n/a | warning |
+| Virtual geometry (§2.72), GPU-driven culling (§2.76) | Not until WebGPU ships multi-draw indirect with a count (Chrome's is experimental) | Revisit then | warning |
+| Low latency (§2.81) | No: the browser paces the page | n/a | warning |
+| Async compute (§2.86) | No: WebGPU has one queue | n/a | warning |
+| Streaming upload pacing (§2.74) | Probably: budget `writeBuffer` bytes per frame instead of mapped memory | Worth a look (task 158) | warning until then |
+| Atmosphere (§2.77) | Yes | Yes (task 154) | warning until then |
+| Volumetric clouds (§2.80) | Yes, after the atmosphere | Yes, at Low (task 155) | warning until then |
+| Particle lights (§2.78) | Yes: compute into the cluster lights, no new scene texture | Yes, cheap (task 156) | warning until then |
+| Shadow clipmaps (§2.89) | Yes | Lower: memory heavy (task 157) | warning until then |
+| Water, underwater view, weather (§2.79, §2.83, §2.85, §2.88) | Yes | Yes (tasks 150-152) | warning until then |
+
+Every "yes" was gated on `SUPPORTS_TEXTURE_ARRAY_BINDINGS`, the stand-in for "not WebGPU" (§3 trap 2.77-a); none of them
+needs texture array bindings. The real shared obstacle is the Forward+ scene fragment stage's 48 sampled textures, all
+already used on Chrome: the aerial perspective (and the moon's volume, binding 45), the cloud shadow (41), the weather mask
+(44) and the shadow clipmap (46) each add one. Task 153 frees slots on the web for them first.
+
+**The warnings.** `EditorExportPlatformWeb::_warn_native_only_features()` (`platform/web/export/export_plugin.cpp`) adds
+one export warning per feature found, in the WebGPU category, saying where it was found, why the web cannot run it and what
+the web does instead. It looks at the project settings that turn each feature on, then scans `res://` (scenes, resources,
+scripts, import files; hidden and `.gdignore` folders skipped, files over 64 MB skipped) for its property, method or class
+name; Godot saves only non-default properties, and every one here defaults to off, so a name in a scene means it is set.
+Remove a feature's marker and message when its web port lands. The file is not in `servers/rendering/shader_toolchain.py`,
+so the change does not split the editor's bake from the templates. Checked with a scratch project using FSR 3, GPU-driven
+culling, ray tracing from a script, the atmosphere, clouds and a `WaterSurface3D` (six warnings, each naming its setting or
+file) against a plain one (none).
+
+**Found on the way.** The shader baker's variant scan (`_shader_baker_scan_dir_for_advanced()`) treats only
+`scaling_3d_mode = 2` and `= 4` in a text scene as temporal; DLSS (6) and FSR 3 (7) are temporal too and fall back to
+FSR 2 on the web, so such a scene gets its advanced group from `shaders_extra.bin` at run time rather than the main pack.
+Not fixed here, because the baker is a toolchain file and the fix rebuilds every template: board task 159.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

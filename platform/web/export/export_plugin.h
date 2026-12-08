@@ -122,6 +122,8 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	DisplayServerEnums::ScreenOrientation _get_orientation(const Ref<EditorExportPreset> &p_preset, bool *r_overrides_project = nullptr) const;
 
 	Error _export_project(const Ref<EditorExportPreset> &p_preset, int p_debug_flags);
+	// WebGPU fork: warns about each native-only renderer feature the project uses (webgpu_notes/TASKS.md §4.121).
+	void _warn_native_only_features(const Ref<EditorExportPreset> &p_preset);
 	Error _launch_browser(const String &p_bind_host, uint16_t p_bind_port, bool p_use_tls);
 	Error _start_server(const String &p_bind_host, uint16_t p_bind_port, bool p_use_tls);
 	Error _stop_server();
