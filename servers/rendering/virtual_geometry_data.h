@@ -276,6 +276,14 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 // Reads the triangles of a cluster of a parsed blob back as indices into the surface's vertex buffer.
 void unpack_indices(const View &p_view, uint32_t p_cluster, LocalVector<uint32_t> &r_indices);
 
+// The surface's index data made again out of the leaf clusters (level 0), which hold every triangle of the source mesh: the
+// same triangles, in the clusters' order, as 16-bit indices when the surface has up to 65536 vertices and 32-bit ones
+// otherwise (the buffers' layout). A surface that streams does not need to keep its own copy of them this way. False, and
+// nothing written, when the blob's leaf clusters do not add up to p_index_count indices (the blob is not for this mesh).
+// Whether rebuild_index_data() would work: the cheap half of it, without making the indices.
+bool can_rebuild_index_data(const View &p_view, uint32_t p_index_count, uint32_t p_vertex_count);
+bool rebuild_index_data(const View &p_view, uint32_t p_index_count, uint32_t p_vertex_count, Vector<uint8_t> &r_index_data);
+
 // Whether the blob is one of the earlier formats that upgrade() reads.
 bool is_upgradable(const Vector<uint8_t> &p_data);
 
@@ -366,6 +374,16 @@ Vector<uint8_t> without_payload(const Vector<uint8_t> &p_blob);
 // The whole blob again, from one without its payload and the payload (payload_words words).
 Vector<uint8_t> with_payload(const Vector<uint8_t> &p_blob, const uint32_t *p_payload);
 
+// A blob saved without its payload and the arrays (a surface that needs its page file, see ArrayMesh.save_virtual_geometry_pages()):
+// it names a page file and holds no payload.
+bool is_external(const Vector<uint8_t> &p_blob);
+// Whether the page file an external blob names is there, was written for it and for a surface of this format, vertex and
+// index count: what a loader checks before it takes the surface without its arrays.
+bool check_external(const Vector<uint8_t> &p_blob, uint64_t p_format, uint32_t p_vertex_count, uint32_t p_index_count);
+// An external surface's data whole again (r_blob with its payload and its SourceRef) and its arrays, read from the file. False
+// when it cannot be read.
+bool read_external(const Vector<uint8_t> &p_blob, uint64_t p_format, uint32_t p_vertex_count, uint32_t p_index_count, Vector<uint8_t> &r_blob, PageFileArrays &r_arrays);
+
 // Writes a surface's section at the file's current position (which must be a multiple of four) and returns the blob naming
 // it (with_source()); empty on failure. p_path is what the blob names (a res:// path, so it is found in an export too).
 Vector<uint8_t> write_page_file_section(const Ref<FileAccess> &p_file, const String &p_path, const PageFileSurface &p_surface);
@@ -379,16 +397,31 @@ struct PageFile {
 	uint64_t section_size = 0;
 	PageFileHeader header;
 	LocalVector<PageFileEntry> entries;
+	// The sizes of the section's arrays, read with the table (open()), so a surface that keeps none of them knows how big
+	// its buffers are.
+	uint64_t vertex_bytes = 0;
+	uint64_t attribute_bytes = 0;
+	uint64_t index_bytes = 0;
+	struct LODSize {
+		float edge_length = 0.0f;
+		uint32_t bytes = 0;
+	};
+	LocalVector<LODSize> lod_sizes;
 
 	uint64_t get_vertex_stride() const { return (uint64_t)header.position_stride + header.normal_stride + header.attribute_stride; }
 	uint64_t get_record_size(uint32_t p_page) const { return (uint64_t)entries[p_page].payload_words * 4 + (uint64_t)entries[p_page].vertex_count * get_vertex_stride(); }
 	// Reads the section's header and page table and checks them against the blob (which must name this section), the surface's
-	// format and its vertex_data_hash(). False when the file is missing or was written for something else.
-	bool open(const View &p_view, uint64_t p_format, uint64_t p_vertex_hash);
+	// format and its vertex_data_hash(). False when the file is missing or was written for something else. A surface whose
+	// arrays are not in memory (saved without them, see ArrayMesh.save_virtual_geometry_pages()) has no vertex data to hash:
+	// p_check_vertex_hash false trusts the section's own, which the blob's hash and the section's size and format vouch for.
+	bool open(const View &p_view, uint64_t p_format, uint64_t p_vertex_hash, bool p_check_vertex_hash = true);
 	// The file, open, its section checked to be the one open() read. Null when it is not (any more).
 	Ref<FileAccess> open_for_read() const;
 	// Reads the first p_bytes of a page's record (at most get_record_size()) from a file open_for_read() gave.
 	bool read_record(const Ref<FileAccess> &p_file, uint32_t p_page, uint64_t p_bytes, uint8_t *r_out) const;
+	// Whether the arrays' sizes are those of a surface of p_vertex_count vertices and p_index_count indices (and the LODs the
+	// size a LOD can have).
+	bool arrays_match(uint32_t p_vertex_count, uint32_t p_index_count) const;
 	bool read_arrays(PageFileArrays &r_arrays) const;
 	// The blob's payload (payload_words words), read out of the records.
 	bool read_payload(const View &p_view, LocalVector<uint32_t> &r_payload) const;

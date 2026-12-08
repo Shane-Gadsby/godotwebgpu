@@ -251,6 +251,7 @@ public:
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) = 0;
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const = 0;
 	virtual bool is_virtual_geometry_supported() const = 0; // Native Vulkan Forward+ only.
+	virtual bool virtual_geometry_uses_page_files() const = 0; // Whether surfaces can be loaded without their arrays (they are read from a page file).
 	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) = 0;
 	virtual double virtual_geometry_get_streaming_budget() const = 0;
 	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) = 0;

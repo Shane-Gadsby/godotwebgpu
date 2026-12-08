@@ -552,6 +552,48 @@ void unpack_indices(const View &p_view, uint32_t p_cluster, LocalVector<uint32_t
 	}
 }
 
+bool can_rebuild_index_data(const View &p_view, uint32_t p_index_count, uint32_t p_vertex_count) {
+	if (!p_view.is_valid() || !p_view.has_payload() || p_index_count == 0 || p_index_count % 3 != 0 || p_vertex_count == 0 || p_view.header.leaf_cluster_count > p_view.header.cluster_count) {
+		return false;
+	}
+	uint64_t indices = 0;
+	for (uint32_t i = 0; i < p_view.header.leaf_cluster_count; i++) {
+		if (p_view.clusters[i].get_level() != 0) {
+			return false; // The leaves come first; a blob that says otherwise is not read.
+		}
+		indices += (uint64_t)p_view.clusters[i].get_triangle_count() * 3;
+	}
+	return indices == p_index_count;
+}
+
+bool rebuild_index_data(const View &p_view, uint32_t p_index_count, uint32_t p_vertex_count, Vector<uint8_t> &r_index_data) {
+	if (!can_rebuild_index_data(p_view, p_index_count, p_vertex_count)) {
+		return false;
+	}
+	const bool is_index_16 = p_vertex_count <= 65536;
+	r_index_data.resize((uint64_t)p_index_count * (is_index_16 ? 2 : 4));
+	uint8_t *out = r_index_data.ptrw();
+	LocalVector<uint32_t> cluster;
+	uint64_t at = 0;
+	for (uint32_t i = 0; i < p_view.header.leaf_cluster_count; i++) {
+		unpack_indices(p_view, i, cluster);
+		for (uint32_t index : cluster) {
+			if (index >= p_vertex_count) {
+				r_index_data.clear();
+				return false;
+			}
+			if (is_index_16) {
+				const uint16_t value = (uint16_t)index;
+				memcpy(out + at * 2, &value, 2);
+			} else {
+				memcpy(out + at * 4, &index, 4);
+			}
+			at++;
+		}
+	}
+	return at == p_index_count;
+}
+
 bool is_upgradable(const Vector<uint8_t> &p_data) {
 	if ((size_t)p_data.size() < 2 * sizeof(uint32_t)) {
 		return false;
@@ -954,7 +996,7 @@ Vector<uint8_t> write_page_file_section(const Ref<FileAccess> &p_file, const Str
 	return with_source(blob, p_path, start, p_file->get_position() - start, header.hash);
 }
 
-bool PageFile::open(const View &p_view, uint64_t p_format, uint64_t p_vertex_hash) {
+bool PageFile::open(const View &p_view, uint64_t p_format, uint64_t p_vertex_hash, bool p_check_vertex_hash) {
 	if (!p_view.source || !p_view.is_valid()) {
 		return false;
 	}
@@ -969,7 +1011,7 @@ bool PageFile::open(const View &p_view, uint64_t p_format, uint64_t p_vertex_has
 	if (f->get_buffer(reinterpret_cast<uint8_t *>(&header), sizeof(header)) != sizeof(header)) {
 		return false;
 	}
-	if (header.magic != PAGE_FILE_MAGIC || header.version != PAGE_FILE_VERSION || header.hash != p_view.source->hash || header.format != p_format || header.vertex_hash != p_vertex_hash || header.vertex_count != p_view.header.source_vertex_count || header.page_count != p_view.header.page_count) {
+	if (header.magic != PAGE_FILE_MAGIC || header.version != PAGE_FILE_VERSION || header.hash != p_view.source->hash || header.format != p_format || (p_check_vertex_hash && header.vertex_hash != p_vertex_hash) || header.vertex_count != p_view.header.source_vertex_count || header.page_count != p_view.header.page_count) {
 		return false;
 	}
 	if ((header.position_stride | header.normal_stride | header.attribute_stride) & 3) {
@@ -986,7 +1028,30 @@ bool PageFile::open(const View &p_view, uint64_t p_format, uint64_t p_vertex_has
 			return false;
 		}
 	}
-	return header.arrays_offset <= section_size;
+	if (header.arrays_offset + 3 * sizeof(uint64_t) > section_size) {
+		return false;
+	}
+	// The sizes of the arrays (and of the LODs, by hopping over their data), for a surface that holds none of them.
+	f->seek(section_offset + header.arrays_offset);
+	uint64_t sizes[3];
+	if (f->get_buffer(reinterpret_cast<uint8_t *>(sizes), sizeof(sizes)) != sizeof(sizes) || padded(sizes[0]) + padded(sizes[1]) + padded(sizes[2]) > section_size) {
+		return false;
+	}
+	vertex_bytes = sizes[0];
+	attribute_bytes = sizes[1];
+	index_bytes = sizes[2];
+	uint64_t at = section_offset + header.arrays_offset + sizeof(sizes) + padded(sizes[0]) + padded(sizes[1]) + padded(sizes[2]);
+	lod_sizes.clear();
+	for (uint32_t i = 0; i < header.lod_count; i++) {
+		LODSize lod;
+		f->seek(at);
+		if (f->get_buffer(reinterpret_cast<uint8_t *>(&lod.edge_length), sizeof(float)) != sizeof(float) || f->get_buffer(reinterpret_cast<uint8_t *>(&lod.bytes), sizeof(uint32_t)) != sizeof(uint32_t) || lod.bytes > section_size) {
+			return false;
+		}
+		lod_sizes.push_back(lod);
+		at += sizeof(float) + sizeof(uint32_t) + padded(lod.bytes);
+	}
+	return at <= section_offset + section_size;
 }
 
 Ref<FileAccess> PageFile::open_for_read() const {
@@ -1015,6 +1080,19 @@ static bool read_padded(const Ref<FileAccess> &p_file, uint64_t p_size, Vector<u
 		return false;
 	}
 	p_file->seek(p_file->get_position() + (padded(p_size) - p_size));
+	return true;
+}
+
+bool PageFile::arrays_match(uint32_t p_vertex_count, uint32_t p_index_count) const {
+	const uint64_t index_size = p_vertex_count <= 65536 ? 2 : 4;
+	if (vertex_bytes != (uint64_t)(header.position_stride + header.normal_stride) * p_vertex_count || attribute_bytes != (uint64_t)header.attribute_stride * p_vertex_count || index_bytes != (uint64_t)p_index_count * index_size) {
+		return false;
+	}
+	for (const LODSize &lod : lod_sizes) {
+		if (lod.bytes > index_bytes || lod.bytes % index_size != 0) {
+			return false;
+		}
+	}
 	return true;
 }
 
@@ -1059,6 +1137,34 @@ bool PageFile::read_payload(const View &p_view, LocalVector<uint32_t> &r_payload
 		}
 	}
 	return true;
+}
+
+bool is_external(const Vector<uint8_t> &p_blob) {
+	View view;
+	return !p_blob.is_empty() && parse(p_blob, view) && view.source && !view.has_payload();
+}
+
+bool check_external(const Vector<uint8_t> &p_blob, uint64_t p_format, uint32_t p_vertex_count, uint32_t p_index_count) {
+	View view;
+	if (p_blob.is_empty() || !parse(p_blob, view) || !view.source || view.has_payload() || !view.is_valid() || view.header.source_vertex_count != p_vertex_count) {
+		return false;
+	}
+	PageFile file;
+	return file.open(view, p_format, 0, false) && file.arrays_match(p_vertex_count, p_index_count);
+}
+
+bool read_external(const Vector<uint8_t> &p_blob, uint64_t p_format, uint32_t p_vertex_count, uint32_t p_index_count, Vector<uint8_t> &r_blob, PageFileArrays &r_arrays) {
+	View view;
+	if (p_blob.is_empty() || !parse(p_blob, view) || !view.source || view.has_payload() || !view.is_valid() || view.header.source_vertex_count != p_vertex_count) {
+		return false;
+	}
+	PageFile file;
+	LocalVector<uint32_t> payload;
+	if (!file.open(view, p_format, 0, false) || !file.arrays_match(p_vertex_count, p_index_count) || !file.read_arrays(r_arrays) || !file.read_payload(view, payload)) {
+		return false;
+	}
+	r_blob = with_payload(p_blob, payload.ptr());
+	return !r_blob.is_empty();
 }
 
 } // namespace VirtualGeometry

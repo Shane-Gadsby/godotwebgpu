@@ -59,7 +59,21 @@ vgpages="$(ls "$IMP"/.godot/imported/*.vgpages 2>/dev/null | head -1 || true)"
 [[ -s "${vgpages:-}" ]] && r=ok || r=bad; check "importing a scene writes a page file (${vgpages##*/})" $r
 grep -q '^dest_files=.*\.vgpages' "$IMP/sphere.glb.import" && r=ok || r=bad; check "the import lists it among its files, so an export packs it" $r
 scene_out="$("$EDITOR" --path "$IMP" --rendering-driver vulkan -s res://scene_check.gd 2>&1 || true)"
-grep -E "^mesh has VG|^INFO" <<<"$scene_out" || true
+grep -E "^mesh has VG|^mesh arrays|^INFO" <<<"$scene_out" || true
+# The imported scene is saved without the arrays and the payload the page file holds, so it loads without building them.
+imported_scn="$(ls "$IMP"/.godot/imported/*.scn 2>/dev/null | head -1 || true)"
+scn_bytes="$(stat -c %s "${imported_scn:-/dev/null}" 2>/dev/null || echo 0)"
+vgp_bytes="$(stat -c %s "${vgpages:-/dev/null}" 2>/dev/null || echo 0)"
+echo "imported scene ${scn_bytes} bytes, its page file ${vgp_bytes} bytes"
+awk "BEGIN{exit !(${scn_bytes:-0} > 0 && ${scn_bytes:-0} * 3 < ${vgp_bytes:-0})}" && r=ok || r=bad; check "the imported scene is saved without the arrays and the payload (under a third of the page file)" $r
+arrays_on="$(sed -n 's/^mesh arrays: //p' <<<"$scene_out")"
+# Where the pages are not read from the file (the setting off), the arrays come out of it when the scene loads, and the mesh is whole.
+scene_off="$(GODOT_VG_PAGE_FILES=0 "$EDITOR" --path "$IMP" --rendering-driver vulkan -s res://scene_check.gd 2>&1 || true)"
+arrays_off="$(sed -n 's/^mesh arrays: //p' <<<"$scene_off")"
+scene_reads_off="$(sed -n 's/^INFO disk_reads=\([0-9]*\) .*/\1/p' <<<"$scene_off")"
+echo "mesh arrays with the file ($arrays_on), without it ($arrays_off); reads without: ${scene_reads_off:-?}"
+[[ -n "$arrays_on" && "$arrays_on" == "$arrays_off" && "$arrays_on" != "vertices=0"* ]] && r=ok || r=bad; check "the arrays are the same whether the pages stream from the file or the mesh was loaded whole" $r
+[[ "${scene_reads_off:-x}" == "0" ]] && r=ok || r=bad; check "with the setting off the scene reads nothing from the file after loading" $r
 grep -q "^mesh has VG: true" <<<"$scene_out" && r=ok || r=bad; check "the imported mesh has virtual geometry data" $r
 reads="$(sed -n 's/^INFO disk_reads=\([0-9]*\) .*failures=\([0-9]*\) .*/\1 \2/p' <<<"$scene_out")"
 awk "BEGIN{exit !(${reads%% *} + 0 > 0 && ${reads##* } + 0 == 0)}" && r=ok || r=bad; check "the scene draws from the page file (reads and failures: ${reads:-?})" $r
@@ -286,6 +300,74 @@ if [[ -n "$page_file" ]]; then
   gone_nobuf="$(sed -n 's/.* no_buffers=\([0-9]*\).*/\1/p' <<<"$gone")"
   awk "BEGIN{exit !(\"${gone_reads:-x}\" == \"0\" && ${gone_nobuf:-0} >= 1)}" && r=ok || r=bad; check "a mesh whose page file is gone still draws, from memory (${gone_reads:-?} reads, ${gone_nobuf:-?} surfaces without buffers)" $r
 fi
+# Saved without the arrays (pages=ext, ArrayMesh.save_virtual_geometry_pages(path, true): what an imported scene does): the
+# resource holds only the clusters, so loading never builds the payload and the arrays, and the process's peak follows the
+# steady memory. The arms below run together, one after the other, so a load on the machine hits all of them alike.
+echo "== streaming: a mesh saved without its arrays"
+run -- mode=vg mesh=bigx n=2 frames=20 rebuild=1 pages=ext detail=900 >"$WORK/bigx.log" 2>&1 || true
+udir="$(dirname "${page_file:-$WORK/data/godot/app_userdata/x/big.vgpages}")"
+res_big="$(stat -c %s "$udir/big.res" 2>/dev/null || echo 0)"
+res_ext="$(stat -c %s "$udir/bigx.res" 2>/dev/null || echo 0)"
+echo "saved mesh: $((res_big / 1048576)) MB with its data whole, $((res_ext / 1048576)) MB without the arrays"
+awk "BEGIN{exit !(${res_ext:-0} > 0 && ${res_ext:-0} * 5 < ${res_big:-0})}" && r=ok || r=bad; check "the mesh saved without its arrays is under a fifth of the size" $r
+ext_flight="mode=vg mesh=bigx n=24 spacing=8 flight=100 frames=130 info=0"
+GODOT_VG_STREAM_BUDGET_MB=16 run -- $ext_flight >"$WORK/ext_on.log" 2>&1 || true
+GODOT_VG_STREAM_BUDGET_MB=16 run -- $mem_flight >"$WORK/pf_on2.log" 2>&1 || true
+GODOT_VG_PAGE_FILES=0 GODOT_VG_STREAM_BUDGET_MB=16 run -- $ext_flight >"$WORK/ext_off.log" 2>&1 || true
+GODOT_VG_PAGE_FILES=0 GODOT_VG_STREAM_BUDGET_MB=16 run -- $mem_flight >"$WORK/mem_whole.log" 2>&1 || true
+field() { sed -n "s/.* $2=\([0-9.]*\).*/\1/p" <<<"$1"; }
+last() { grep "^$1" "$2" | tail -1 || true; }
+ext_on_load="$(last LOADMEM "$WORK/ext_on.log")"; ext_on_mem="$(last VGMEM "$WORK/ext_on.log")"
+pf_on2_load="$(last LOADMEM "$WORK/pf_on2.log")"; pf_on2_mem="$(last VGMEM "$WORK/pf_on2.log")"
+ext_off_mem="$(last VGMEM "$WORK/ext_off.log")"
+mem_whole_load="$(last LOADMEM "$WORK/mem_whole.log")"; mem_whole_mem="$(last VGMEM "$WORK/mem_whole.log")"
+echo "saved without its arrays, from the file: $ext_on_load / $ext_on_mem"
+echo "saved whole, from the file:              $pf_on2_load / $pf_on2_mem"
+echo "saved without its arrays, setting off:   $(last LOADMEM "$WORK/ext_off.log") / $ext_off_mem"
+echo "saved whole, setting off:                $mem_whole_load / $mem_whole_mem"
+peak_ext="$(field "$ext_on_load" peak_mb)"; peak_pf="$(field "$pf_on2_load" peak_mb)"
+awk "BEGIN{exit !(${peak_ext:-999999} + 100 < ${peak_pf:-0})}" && r=ok || r=bad; check "loading it peaks 100 MB lower (${peak_pf:-?} MB down to ${peak_ext:-?} MB)" $r
+static_ext="$(field "$ext_on_mem" static_mb)"; static_pf="$(field "$pf_on2_mem" static_mb)"
+awk "BEGIN{exit !(${static_ext:-999999} < ${static_pf:-0} + 5)}" && r=ok || r=bad; check "and holds no more once it draws (${static_ext:-?} MB against ${static_pf:-?} MB)" $r
+ext_reads="$(field "$ext_on_mem" disk_reads)"; ext_fails="$(field "$ext_on_mem" disk_failures)"
+awk "BEGIN{exit !(${ext_reads:-0} > 100 && ${ext_fails:-1} == 0)}" && r=ok || r=bad; check "its pages are read from the file (${ext_reads:-?} reads, ${ext_fails:-?} failed)" $r
+# With the setting off the arrays come out of the file when the mesh loads: the same memory as the mesh saved whole.
+static_ext_off="$(field "$ext_off_mem" static_mb)"; static_whole="$(field "$mem_whole_mem" static_mb)"
+off_reads="$(field "$ext_off_mem" disk_reads)"; off_nobuf="$(field "$ext_off_mem" no_buffers)"
+awk "BEGIN{exit !(${static_ext_off:-0} > ${static_ext:-999999} + 50 && ${off_reads:-1} == 0 && ${off_nobuf:-0} >= 1)}" && r=ok || r=bad; check "with the setting off it is read in whole, and draws from memory (${static_ext_off:-?} MB, ${off_reads:-?} reads)" $r
+awk "BEGIN{d = ${static_ext_off:-0} - ${static_whole:-0}; exit !(d < 12 && d > -12)}" && r=ok || r=bad; check "and holds what the mesh saved whole holds (${static_ext_off:-?} MB against ${static_whole:-?} MB)" $r
+# The same flight as every page resident, from the file of a mesh that has nothing else.
+mkdir -p "$WORK/f_ext"
+GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=16 GODOT_VG_STREAM_UPLOAD_MB=0.04 run -- mode=vg mesh=bigx n=24 spacing=8 flight=100 frames=130 seqn=130 every=6 seq="$WORK/f_ext" >"$WORK/flight_ext.log" 2>&1 || true
+seq_out="$(run -s res://compare_seq.gd -- "$WORK/f_ref" "$WORK/f_ext" 2>&1 | grep '^VGSEQ frames' || true)"
+echo "$seq_out"
+rmse_max="$(sed -n 's/.*rmse_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+block_max="$(sed -n 's/.*block_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+awk "BEGIN{exit !(${rmse_max:-1} < 0.008 && ${block_max:-1} < 0.05)}" && r=ok || r=bad; check "the flight from a mesh saved without its arrays has no holes (worst block ${block_max:-?})" $r
+# A mesh that needs its file does not load without it, and says so; the rest of the scene runs.
+udata="$udir/bigx.vgpages"
+mv "$udata" "$udata.away"
+run -- mode=vg mesh=bigx n=4 spacing=8 frames=40 info=0 >"$WORK/ext_gone.log" 2>&1 || true
+mv "$udata.away" "$udata"
+grep -q "saved without its arrays, and its virtual geometry page file is missing" "$WORK/ext_gone.log" && r=ok || r=bad; check "a mesh saved without its arrays whose file is gone says to reimport" $r
+grep -q '^RESULT' "$WORK/ext_gone.log" && r=ok || r=bad; check "and the scene keeps running without it" $r
+# The index data of a mesh kept in memory is made from its leaf clusters when something needs it, not kept: the same picture on
+# the ordinary draw path (virtual geometry off: the surface's own buffers), less system memory when it streams.
+echo "== streaming: the index data is not kept"
+keep_flight="mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 info=0"
+GODOT_VG_PAGE_FILES=0 GODOT_VG_KEEP_INDEX=1 GODOT_VG_STREAM_BUDGET_MB=16 run -- $keep_flight >"$WORK/keep_on.log" 2>&1 || true
+keep_mem="$(grep '^VGMEM' "$WORK/keep_on.log" | tail -1 || true)"
+static_kept="$(field "$keep_mem" static_mb)"
+static_dropped="$(field "$mem_whole_mem" static_mb)"
+echo "in memory, index data kept ${static_kept:-?} MB, made from the clusters ${static_dropped:-?} MB"
+awk "BEGIN{exit !(${static_dropped:-999999} + 30 < ${static_kept:-0})}" && r=ok || r=bad; check "not keeping the index data saves over 30 MB of system memory" $r
+GODOT_VG_PAGE_FILES=0 GODOT_VG_KEEP_INDEX=1 run -- mode=normal mesh=big n=8 spacing=4 frames=90 info=0 shot="$WORK/idx_kept.png" >"$WORK/idx_kept.log" 2>&1 || true
+GODOT_VG_PAGE_FILES=0 run -- mode=normal mesh=big n=8 spacing=4 frames=90 info=0 shot="$WORK/idx_made.png" >"$WORK/idx_made.log" 2>&1 || true
+rmse="$(cmp_rmse "$WORK/idx_kept.png" "$WORK/idx_made.png")"
+t_kept="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/idx_kept.log" | tail -1)"
+t_made="$(sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$WORK/idx_made.log" | tail -1)"
+echo "ordinary draw path: RMSE ${rmse:-?}; triangles ${t_kept:-?} (index data kept) against ${t_made:-?} (made from the clusters)"
+awk "BEGIN{exit !(${rmse:-1} < 0.0005 && ${t_kept:-0} > 0 && ${t_kept:-0} == ${t_made:--1})}" && r=ok || r=bad; check "the indices made from the clusters draw the same picture and triangles" $r
 unset GODOT_VG_STATS
 fi
 exit $fail

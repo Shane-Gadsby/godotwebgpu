@@ -628,4 +628,126 @@ TEST_CASE("[VirtualGeometry] A page file is not written for arrays that do not f
 	DirAccess::remove_absolute(path);
 }
 
+TEST_CASE("[VirtualGeometry] A surface saved without its arrays opens from the page file's own sizes") {
+	Dag dag = make_dag(256);
+	const Vector<uint8_t> blob = pack(dag.clusters, info_for(dag));
+	View view;
+	REQUIRE(parse(blob, view));
+	const PageFileSurface s = surface_for(blob, view.header.source_vertex_count);
+	const String path = TestUtils::get_temp_path("vg_page_file_external.vgpages");
+	Vector<uint8_t> named;
+	{
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		named = write_page_file_section(f, path, s);
+	}
+	REQUIRE(!named.is_empty());
+	const Vector<uint8_t> stripped = without_payload(named);
+	REQUIRE(!stripped.is_empty());
+	CHECK(is_external(stripped));
+	CHECK(!is_external(named));
+	CHECK(!is_external(blob));
+	CHECK(!is_external(Vector<uint8_t>()));
+
+	View sview;
+	REQUIRE(parse(stripped, sview));
+	// Without the vertex data to hash, the section's own hash stands in; with it, a wrong one is refused as before.
+	PageFile file;
+	CHECK(file.open(sview, s.format, 0, false));
+	CHECK(file.vertex_bytes == s.vertex_data.size());
+	CHECK(file.attribute_bytes == s.attribute_data.size());
+	CHECK(file.index_bytes == s.index_data.size());
+	REQUIRE(file.lod_sizes.size() == 1);
+	CHECK(file.lod_sizes[0].edge_length == 0.5f);
+	CHECK(file.lod_sizes[0].bytes == s.lods[0].index_data.size());
+	CHECK(file.arrays_match(s.vertex_count, s.index_count));
+	CHECK(!file.arrays_match(s.vertex_count - 1, s.index_count));
+	CHECK(!file.arrays_match(s.vertex_count, s.index_count + 3));
+	PageFile hashed;
+	CHECK(!hashed.open(sview, s.format, 12345, true));
+	CHECK(hashed.open(sview, s.format, vhash(s.vertex_data, s.attribute_data), true));
+	PageFile wrong_format;
+	CHECK(!wrong_format.open(sview, s.format + 1, 0, false));
+
+	// What a loader checks, and what it reads back: the blob whole again, and the arrays.
+	CHECK(check_external(stripped, s.format, s.vertex_count, s.index_count));
+	CHECK(!check_external(stripped, s.format + 1, s.vertex_count, s.index_count));
+	CHECK(!check_external(stripped, s.format, s.vertex_count - 1, s.index_count));
+	CHECK(!check_external(stripped, s.format, s.vertex_count, s.index_count + 3));
+	CHECK(!check_external(named, s.format, s.vertex_count, s.index_count)); // Whole: nothing to take from the file.
+	Vector<uint8_t> whole;
+	PageFileArrays arrays;
+	REQUIRE(read_external(stripped, s.format, s.vertex_count, s.index_count, whole, arrays));
+	CHECK(whole == named);
+	CHECK(arrays.vertex_data == s.vertex_data);
+	CHECK(arrays.attribute_data == s.attribute_data);
+	CHECK(arrays.index_data == s.index_data);
+	REQUIRE(arrays.lods.size() == 1);
+	CHECK(arrays.lods[0].index_data == s.lods[0].index_data);
+
+	// A file that is gone, or shorter than its section, is no surface.
+	DirAccess::remove_absolute(path);
+	CHECK(!check_external(stripped, s.format, s.vertex_count, s.index_count));
+	CHECK(!read_external(stripped, s.format, s.vertex_count, s.index_count, whole, arrays));
+}
+
+TEST_CASE("[VirtualGeometry] The leaf clusters make the index data again") {
+	Dag dag = make_dag(64);
+	const Vector<uint8_t> blob = pack(dag.clusters, info_for(dag));
+	View view;
+	REQUIRE(parse(blob, view));
+	const uint32_t leaves = view.header.leaf_cluster_count;
+	const uint32_t index_count = leaves * 90; // Thirty triangles each.
+	const uint32_t vertex_count = view.header.source_vertex_count;
+
+	for (const uint32_t vertices : { vertex_count, 70000u }) {
+		CHECK(can_rebuild_index_data(view, index_count, vertices));
+		Vector<uint8_t> out;
+		REQUIRE(rebuild_index_data(view, index_count, vertices, out));
+		const bool is_16 = vertices <= 65536;
+		REQUIRE((uint64_t)out.size() == (uint64_t)index_count * (is_16 ? 2 : 4));
+		// Every leaf's triangles, in the clusters' order, exactly as unpack_indices() reads them.
+		uint64_t at = 0;
+		bool same = true;
+		LocalVector<uint32_t> indices;
+		for (uint32_t c = 0; c < leaves; c++) {
+			unpack_indices(view, c, indices);
+			for (uint32_t index : indices) {
+				uint32_t got = 0;
+				if (is_16) {
+					uint16_t v;
+					memcpy(&v, out.ptr() + at * 2, 2);
+					got = v;
+				} else {
+					memcpy(&got, out.ptr() + at * 4, 4);
+				}
+				same = same && got == index;
+				at++;
+			}
+		}
+		CHECK(same);
+		CHECK(at == index_count);
+	}
+
+	// Anything that is not this mesh's triangles is refused, and nothing is written.
+	Vector<uint8_t> out;
+	CHECK(!can_rebuild_index_data(view, index_count + 3, vertex_count));
+	CHECK(!can_rebuild_index_data(view, index_count - 3, vertex_count));
+	CHECK(!can_rebuild_index_data(view, index_count, 0));
+	CHECK(!rebuild_index_data(view, index_count + 3, vertex_count, out));
+	CHECK(!rebuild_index_data(view, index_count, 20, out)); // The indices reach past 20 vertices.
+	CHECK(out.is_empty());
+	const Vector<uint8_t> external = [&]() {
+		const String path = TestUtils::get_temp_path("vg_page_file_rebuild.vgpages");
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+		const Vector<uint8_t> named = write_page_file_section(f, path, surface_for(blob, vertex_count));
+		f.unref();
+		DirAccess::remove_absolute(path);
+		return without_payload(named);
+	}();
+	View eview;
+	REQUIRE(parse(external, eview));
+	CHECK(!can_rebuild_index_data(eview, index_count, vertex_count)); // No payload to read them from.
+}
+
 } // namespace TestVirtualGeometryData

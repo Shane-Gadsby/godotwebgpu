@@ -11,6 +11,9 @@ func _init() -> void:
 		if c is MeshInstance3D:
 			mi = c
 	print("mesh has VG: ", mi.mesh.surface_has_virtual_geometry(0))
+	# The arrays come out of the page file (or the resource) whichever way the mesh was loaded.
+	var arrays := mi.mesh.surface_get_arrays(0)
+	print("mesh arrays: vertices=%d indices=%d" % [arrays[Mesh.ARRAY_VERTEX].size(), arrays[Mesh.ARRAY_INDEX].size()])
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	cam.position = Vector3(0, 0, 3)

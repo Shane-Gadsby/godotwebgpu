@@ -1549,26 +1549,39 @@ Array ArrayMesh::_get_surfaces() const {
 	Array ret;
 	for (int i = 0; i < surfaces.size(); i++) {
 		RenderingServerTypes::SurfaceData surface = RS::get_singleton()->mesh_get_surface(mesh, i);
+		// A surface that needs its page file is saved without what the file has: the arrays, and the data's payload.
+		Vector<uint8_t> external_blob;
+		if (surfaces[i].virtual_geometry_external) {
+			external_blob = VirtualGeometry::without_payload(surface.virtual_geometry);
+			if (external_blob.is_empty()) {
+				WARN_PRINT_ONCE("A mesh's virtual geometry data cannot be saved without its payload; its arrays are saved in the resource.");
+			}
+		}
+		const bool external = !external_blob.is_empty();
 		Dictionary data;
 		data["format"] = surface.format;
 		data["primitive"] = surface.primitive;
-		data["vertex_data"] = surface.vertex_data;
+		if (!external) {
+			data["vertex_data"] = surface.vertex_data;
+		}
 		data["vertex_count"] = surface.vertex_count;
 		if (surface.skin_data.size()) {
 			data["skin_data"] = surface.skin_data;
 		}
-		if (surface.attribute_data.size()) {
+		if (surface.attribute_data.size() && !external) {
 			data["attribute_data"] = surface.attribute_data;
 		}
 		data["aabb"] = surface.aabb;
 		data["uv_scale"] = surface.uv_scale;
 		if (surface.index_count) {
-			data["index_data"] = surface.index_data;
+			if (!external) {
+				data["index_data"] = surface.index_data;
+			}
 			data["index_count"] = surface.index_count;
 		};
 
 		Array lods;
-		for (int j = 0; j < surface.lods.size(); j++) {
+		for (int j = 0; j < surface.lods.size() && !external; j++) {
 			lods.push_back(surface.lods[j].edge_length);
 			lods.push_back(surface.lods[j].index_data);
 		}
@@ -1589,7 +1602,9 @@ Array ArrayMesh::_get_surfaces() const {
 			data["blend_shapes"] = surface.blend_shape_data;
 		}
 
-		if (surface.virtual_geometry.size()) {
+		if (external) {
+			data["virtual_geometry"] = external_blob;
+		} else if (surface.virtual_geometry.size()) {
 			data["virtual_geometry"] = surface.virtual_geometry;
 		}
 
@@ -1625,18 +1640,23 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 	Vector<Ref<Material>> surface_materials;
 	Vector<String> surface_names;
 	Vector<bool> surface_2d;
+	Vector<bool> surface_external;
 
 	for (int i = 0; i < p_surfaces.size(); i++) {
 		RenderingServerTypes::SurfaceData surface;
 		Dictionary d = p_surfaces[i];
+		// A surface saved without its arrays has only the virtual geometry data that names the page file they are in.
+		const bool external = d.has("virtual_geometry") && VirtualGeometry::is_external(d["virtual_geometry"]);
 		ERR_FAIL_COND(!d.has("format"));
 		ERR_FAIL_COND(!d.has("primitive"));
-		ERR_FAIL_COND(!d.has("vertex_data"));
+		ERR_FAIL_COND(!d.has("vertex_data") && !external);
 		ERR_FAIL_COND(!d.has("vertex_count"));
 		ERR_FAIL_COND(!d.has("aabb"));
 		surface.format = d["format"];
 		surface.primitive = RSE::PrimitiveType(int(d["primitive"]));
-		surface.vertex_data = d["vertex_data"];
+		if (d.has("vertex_data")) {
+			surface.vertex_data = d["vertex_data"];
+		}
 		surface.vertex_count = d["vertex_count"];
 		if (d.has("attribute_data")) {
 			surface.attribute_data = d["attribute_data"];
@@ -1650,9 +1670,11 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 			surface.uv_scale = d["uv_scale"];
 		}
 
-		if (d.has("index_data")) {
+		if (d.has("index_data") || (external && d.has("index_count"))) {
 			ERR_FAIL_COND(!d.has("index_count"));
-			surface.index_data = d["index_data"];
+			if (d.has("index_data")) {
+				surface.index_data = d["index_data"];
+			}
 			surface.index_count = d["index_count"];
 		}
 
@@ -1700,6 +1722,35 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 			_2d = d["2d"];
 		}
 
+		if (external) {
+			// Its arrays are in the page file. The renderer that streams pages from it takes the surface as it is; any other
+			// gets them here, with the data's payload, and the surface is an ordinary one (it is saved without them again).
+			const uint64_t external_version = surface.format & (ARRAY_FLAG_FORMAT_VERSION_MASK << ARRAY_FLAG_FORMAT_VERSION_SHIFT);
+			const bool usable = external_version == ARRAY_FLAG_FORMAT_CURRENT_VERSION && VirtualGeometry::check_external(surface.virtual_geometry, surface.format, surface.vertex_count, surface.index_count);
+			if (!usable) {
+				ERR_PRINT(vformat("The mesh '%s' was saved without its arrays, and its virtual geometry page file is missing or was written for other data. Reimport the scene that has the mesh.", get_path()));
+				continue;
+			}
+			if (!RS::get_singleton()->virtual_geometry_uses_page_files()) {
+				VirtualGeometry::PageFileArrays arrays;
+				Vector<uint8_t> whole;
+				if (!VirtualGeometry::read_external(surface.virtual_geometry, surface.format, surface.vertex_count, surface.index_count, whole, arrays)) {
+					ERR_PRINT(vformat("The mesh '%s' was saved without its arrays, and its virtual geometry page file could not be read. Reimport the scene that has the mesh.", get_path()));
+					continue;
+				}
+				surface.virtual_geometry = whole;
+				surface.vertex_data = arrays.vertex_data;
+				surface.attribute_data = arrays.attribute_data;
+				surface.index_data = arrays.index_data;
+				for (int j = 0; j < arrays.lods.size(); j++) {
+					RenderingServerTypes::SurfaceData::LOD lod;
+					lod.edge_length = arrays.lods[j].edge_length;
+					lod.index_data = arrays.lods[j].index_data;
+					surface.lods.push_back(lod);
+				}
+			}
+		}
+
 #ifndef DISABLE_DEPRECATED
 		uint64_t surface_version = surface.format & (ARRAY_FLAG_FORMAT_VERSION_MASK << ARRAY_FLAG_FORMAT_VERSION_SHIFT);
 		if (surface_version != ARRAY_FLAG_FORMAT_CURRENT_VERSION) {
@@ -1716,6 +1767,7 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 		surface_materials.push_back(material);
 		surface_names.push_back(surf_name);
 		surface_2d.push_back(_2d);
+		surface_external.push_back(external);
 	}
 
 	if (mesh.is_valid()) {
@@ -1747,6 +1799,7 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 
 		s.material = surface_materials[i];
 		s.is_2d = surface_2d[i];
+		s.virtual_geometry_external = surface_external[i];
 		s.name = surface_names[i];
 
 		s.format = surface_data[i].format;
@@ -2019,12 +2072,14 @@ String ArrayMesh::surface_get_name(int p_idx) const {
 void ArrayMesh::surface_update_vertex_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
 	RS::get_singleton()->mesh_surface_update_vertex_region(mesh, p_surface, p_offset, p_data);
+	surfaces.write[p_surface].virtual_geometry_external = false; // The arrays are no longer the file's.
 	emit_changed();
 }
 
 void ArrayMesh::surface_update_attribute_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
 	RS::get_singleton()->mesh_surface_update_attribute_region(mesh, p_surface, p_offset, p_data);
+	surfaces.write[p_surface].virtual_geometry_external = false;
 	emit_changed();
 }
 
@@ -2092,12 +2147,13 @@ Error ArrayMesh::generate_virtual_geometry() {
 		}
 		Vector<uint8_t> data = build_virtual_geometry_from_arrays(surface_get_arrays(i));
 		RS::get_singleton()->mesh_surface_set_virtual_geometry(mesh, i, data);
+		surfaces.write[i].virtual_geometry_external = false;
 	}
 	emit_changed();
 	return OK;
 }
 
-Error ArrayMesh::write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces) {
+Error ArrayMesh::write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces, bool p_external) {
 	ERR_FAIL_COND_V(p_file.is_null(), ERR_INVALID_PARAMETER);
 	if (r_surfaces) {
 		*r_surfaces = 0;
@@ -2136,6 +2192,8 @@ Error ArrayMesh::write_virtual_geometry_pages(const Ref<FileAccess> &p_file, con
 			return ERR_FILE_CANT_WRITE;
 		}
 		rs->mesh_surface_set_virtual_geometry(mesh, i, named);
+		// Saved without what the file has: only a surface that is all the file holds (no skin or blend shapes in the resource).
+		surfaces.write[i].virtual_geometry_external = p_external && sd.skin_data.is_empty() && sd.blend_shape_data.is_empty() && surfaces[i].primitive == PRIMITIVE_TRIANGLES && !surfaces[i].is_2d && !(sd.format & (ARRAY_FORMAT_BONES | ARRAY_FORMAT_WEIGHTS));
 		if (r_surfaces) {
 			(*r_surfaces)++;
 		}
@@ -2146,7 +2204,7 @@ Error ArrayMesh::write_virtual_geometry_pages(const Ref<FileAccess> &p_file, con
 	return OK;
 }
 
-Error ArrayMesh::save_virtual_geometry_pages(const String &p_path) {
+Error ArrayMesh::save_virtual_geometry_pages(const String &p_path, bool p_external) {
 	ERR_FAIL_COND_V_MSG(p_path.is_empty(), ERR_INVALID_PARAMETER, "The page file's path is empty.");
 	int count = 0;
 	for (int i = 0; i < surfaces.size(); i++) {
@@ -2158,7 +2216,7 @@ Error ArrayMesh::save_virtual_geometry_pages(const String &p_path) {
 		Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE, &err);
 		ERR_FAIL_COND_V_MSG(file.is_null(), err, vformat("Cannot open the page file '%s' for writing.", p_path));
 		int written = 0;
-		err = write_virtual_geometry_pages(file, p_path, &written);
+		err = write_virtual_geometry_pages(file, p_path, &written, p_external);
 		if (err == OK && written != count) {
 			err = ERR_INVALID_DATA;
 		}
@@ -2175,6 +2233,7 @@ void ArrayMesh::clear_virtual_geometry() {
 	}
 	for (int i = 0; i < surfaces.size(); i++) {
 		RS::get_singleton()->mesh_surface_set_virtual_geometry(mesh, i, Vector<uint8_t>());
+		surfaces.write[i].virtual_geometry_external = false;
 	}
 	emit_changed();
 }
@@ -2499,7 +2558,7 @@ void ArrayMesh::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_surface_from_arrays", "primitive", "arrays", "blend_shapes", "lods", "flags"), &ArrayMesh::add_surface_from_arrays, DEFVAL(Array()), DEFVAL(Dictionary()), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("clear_surfaces"), &ArrayMesh::clear_surfaces);
 	ClassDB::bind_method(D_METHOD("generate_virtual_geometry"), &ArrayMesh::generate_virtual_geometry);
-	ClassDB::bind_method(D_METHOD("save_virtual_geometry_pages", "path"), &ArrayMesh::save_virtual_geometry_pages);
+	ClassDB::bind_method(D_METHOD("save_virtual_geometry_pages", "path", "external"), &ArrayMesh::save_virtual_geometry_pages, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("clear_virtual_geometry"), &ArrayMesh::clear_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("surface_has_virtual_geometry", "surf_idx"), &ArrayMesh::surface_has_virtual_geometry);
 	ClassDB::bind_method(D_METHOD("surface_get_virtual_geometry_info", "surf_idx"), &ArrayMesh::surface_get_virtual_geometry_info);

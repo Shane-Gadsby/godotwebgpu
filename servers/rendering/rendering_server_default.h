@@ -424,6 +424,7 @@ public:
 	FUNC3(mesh_surface_set_virtual_geometry, RID, int, const Vector<uint8_t> &)
 	FUNC2RC(Vector<uint8_t>, mesh_surface_get_virtual_geometry, RID, int)
 	FUNC0RC(bool, is_virtual_geometry_supported)
+	FUNC0RC(bool, virtual_geometry_uses_page_files)
 	FUNC1(virtual_geometry_set_streaming_budget, double)
 	FUNC0RC(double, virtual_geometry_get_streaming_budget)
 	FUNC1(virtual_geometry_set_streaming_upload_rate, double)

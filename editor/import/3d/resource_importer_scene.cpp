@@ -3320,7 +3320,7 @@ static void _write_virtual_geometry_page_file(Node *p_scene, const String &p_sav
 		}
 		for (const Ref<ArrayMesh> &mesh : meshes) {
 			int count = 0;
-			if (mesh->write_virtual_geometry_pages(file, path, &count) != OK) {
+			if (mesh->write_virtual_geometry_pages(file, path, &count, true) != OK) {
 				WARN_PRINT(vformat("Writing the virtual geometry pages of a mesh to '%s' failed; its pages stay in the scene.", path));
 				break;
 			}
