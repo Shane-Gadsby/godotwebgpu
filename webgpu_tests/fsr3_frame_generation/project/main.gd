@@ -9,6 +9,7 @@ extends Node3D
 var args := {}
 var camera: Camera3D
 var label: Label
+var bar: ColorRect
 var t := 0.0
 var frame := 0
 var warm := 120
@@ -72,6 +73,11 @@ func _build_world(load_level: int) -> void:
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
 	label.add_theme_constant_override("outline_size", 6)
 	layer.add_child(label)
+	bar = ColorRect.new()
+	bar.color = Color(1, 0.2, 0.1)
+	bar.size = Vector2(24, 24)
+	bar.position = Vector2(16, 60)
+	layer.add_child(bar)
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -219,7 +225,10 @@ func _process(delta: float) -> void:
 	var z := 90.0 - speed * t
 	camera.position = Vector3(sin(t * 0.3) * 1.5, 1.8 + 0.1 * sin(t * 0.7), z)
 	camera.rotation = Vector3(0.02 * sin(t * 0.5), 0.05 * sin(t * 0.4), 0.0)
-	label.text = "FRAME %05d" % frame
+	# What the HUD shows depends on the camera's time only, so a 60 Hz run and a 120 Hz run of the same path draw the same
+	# pixels at the same moment (the quality check compares them).
+	label.text = "HUD %.1f s" % t
+	bar.position.x = 16 + fmod(t * 300.0, 400.0)
 	var now := Time.get_ticks_usec()
 	if frame >= warm:
 		stamps.append(now)
