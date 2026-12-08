@@ -36,15 +36,16 @@
 namespace RendererRD {
 
 bool ParticleLightsRD::device_supported() {
-	// Not WebGPU: that driver reports no optional feature, and neither does the shader baker's answer for a web target.
-	return RD::get_singleton() != nullptr && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+	// Every driver, WebGPU included: the pass is one compute shader over three storage buffers, and it binds no texture.
+	// (It used to ask for SUPPORTS_TEXTURE_ARRAY_BINDINGS, which only stood in for "not WebGPU".)
+	return RD::get_singleton() != nullptr;
 }
 
 ParticleLightsRD::ParticleLightsRD() {
 	Vector<ShaderRD::VariantDefine> modes;
 	modes.push_back(ShaderRD::VariantDefine(0, "", true));
 	shader.initialize(modes);
-	// Only ever created where device_supported() is true; keep the group out of a web bake the same way.
+	// A bake for a target with no compute shaders would leave the group out; none exists today.
 	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS);
 	shader.enable_group(0);
 	shader_version = shader.version_create();

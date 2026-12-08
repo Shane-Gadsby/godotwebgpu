@@ -1077,6 +1077,8 @@ M servers_rendering_renderer_rd_shaders_forward_mobile_scene_forward_mobile.glsl
 M servers_rendering_renderer_rd_shaders_forward_mobile_scene_forward_mobile.glsl_uber_shadow_frag.wgsl --keep-rw 0,27,445
 M servers_rendering_renderer_rd_shaders_forward_mobile_scene_forward_mobile.glsl_uber_shadow_vert.wgsl 0,27,277,305,406,445
 M servers_rendering_renderer_rd_shaders_forward_mobile_scene_forward_mobile.glsl_uber_shadow_vert.wgsl --keep-rw 0,27,277,305,406,445
+M servers_rendering_renderer_rd_shaders_particle_lights.glsl_default_comp.wgsl 0,145,175,236,445
+M servers_rendering_renderer_rd_shaders_particle_lights.glsl_default_comp.wgsl --keep-rw 0,145,175,236,445
 M servers_rendering_renderer_rd_shaders_particles.glsl_default_comp.wgsl 0,106,109,110,111,112,113,114,256,264,306,342,412,425,426,427,428,429,430,445
 M servers_rendering_renderer_rd_shaders_particles.glsl_default_comp.wgsl --keep-rw 0,106,109,110,111,112,113,114,256,264,306,342,412,425,426,427,428,429,430,445
 M servers_rendering_renderer_rd_shaders_particles_copy.glsl_default_comp.wgsl 0

@@ -2860,7 +2860,7 @@
 		<method name="is_particle_lights_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if [GPUParticles3D] can make lights ([member GPUParticles3D.particle_lights_enabled]): the Forward+ renderer on a native desktop driver. Use it to hide the option from a graphics menu where it would do nothing. [code]false[/code] on Mobile, Compatibility and the web.
+				Returns [code]true[/code] if [GPUParticles3D] can make lights ([member GPUParticles3D.particle_lights_enabled]): the Forward+ renderer, on a native driver or on the web's WebGPU. Use it to hide the option from a graphics menu where it would do nothing. [code]false[/code] on Mobile and Compatibility.
 			</description>
 		</method>
 		<method name="is_pipeline_precompile_supported" qualifiers="const">

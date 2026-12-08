@@ -302,7 +302,7 @@ public:
 		GROUP_BAKE_REQUIRES_RAY_QUERY = 1 << 10, // Hardware ray queries (VK_KHR_ray_query): the native Vulkan ray tracing effects.
 		GROUP_BAKE_REQUIRES_ATMOSPHERE = 1 << 11, // The physically based atmosphere (native drivers only, never a web target).
 		GROUP_BAKE_REQUIRES_WATER = 1 << 12, // The FFT ocean of modules/water (every driver whose compute limits fit the FFT, web targets included).
-		GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS = 1 << 13, // GPUParticles3D lights (native Vulkan Forward+ only, never a web target).
+		GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS = 1 << 13, // GPUParticles3D lights: compute only, so no target leaves it unmet today (web included).
 		GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS = 1 << 14, // Volumetric clouds (native Vulkan Forward+ only, never a web target).
 	};
 	void set_group_bake_requirements(int p_group, uint32_t p_requirements);
