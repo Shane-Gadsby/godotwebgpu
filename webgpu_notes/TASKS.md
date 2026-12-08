@@ -12251,6 +12251,32 @@ file) against a plain one (none).
 FSR 2 on the web, so such a scene gets its advanced group from `shaders_extra.bin` at run time rather than the main pack.
 Not fixed here, because the baker is a toolchain file and the fix rebuilds every template: board task 159.
 
+### 4.122 The Forward+ scene fragment stage's texture budget on the web, counted (December 2026) *(board task 153)*
+
+The premise of §4.121, that the scene fragment stage already uses all 48 sampled textures Chrome gives, was wrong.
+Counted from the converter's output (`webgpu_tests/converter_smoke/texture_budget.py`, now a step of
+`converter_smoke/run.sh`): the colour variants have **21 fixed textures** (16 in the lightmap variants: no SDFGI, no
+normal-roughness/ambient/reflection buffers), and the rest of the 48 goes to whatever fits, in this order:
+
+1. the material's own textures (set 2, compiled into the same module);
+2. `expand_binding_arrays`: VoxelGI's 8 textures, or the lightmaps' 16 (8 lightmaps and their shadowmasks), each array
+   expanded only if all of it fits, otherwise flattened to element 0 (warned once): a second VoxelGI or lightmap
+   texture is then lost, which is the real cost of a fuller stage, not a failed pipeline.
+
+So a material may use 19 textures (16 with lightmaps) before an array falls back. The native-only features add five
+(aerial perspective 39 and the moon's volume 45, cloud shadow 41, weather mask 44, shadow clipmap 46): with all of them
+the headroom is 14 (11 with lightmaps), which still covers any ordinary material (albedo, normal, ORM, emission, a
+detail layer). The check fails below 8.
+
+**Decision.** No slot is freed and nothing is packed: each feature keeps its own binding. They differ in dimension
+(two 3D, two 2D, one depth array), and packing the cloud shadow and weather mask into one texture would tie two
+features' resolution, extent and update cadence together for one slot. Instead the scene part of each feature
+compiles into the web scene shader **only when the project uses it**, decided by the same scan as the export warnings
+(§4.121), so a project without them keeps today's shader byte for byte, and a Mali GPU does not pay for code it never
+runs (§3 trap 115). That gate is built with its first user, the atmosphere's aerial perspective (task 154, phase B).
+If a real project ever runs out, the cheapest slot to free is packing `ltc_lut1`/`ltc_lut2` into one array, at the
+price of touching upstream's area light code.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

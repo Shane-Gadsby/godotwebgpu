@@ -55,6 +55,10 @@ echo "== WGSL text-scan facts: stored reference vs this tree"
 bash "$repo/webgpu_tests/wgsl_text_scan/run_tests.sh" "$work" >"$work/scan.txt" 2>&1 || fail "WGSL text-scan facts differ from the stored reference (see $work/scan.txt)"
 grep -E 'against the stored reference' "$work/scan.txt" || fail "no text-scan result (see $work/scan.txt)"
 
+echo "== Forward+ scene fragment texture budget (texture_budget.py)"
+python3 "$here/texture_budget.py" "$work/wgsl" >"$work/budget.txt" 2>&1 || fail "the scene fragment stage leaves too few textures for materials (see $work/budget.txt)"
+grep -E '^tightest' "$work/budget.txt" || fail "no texture budget result (see $work/budget.txt)"
+
 echo "== Chrome validation"
 validate_status=0
 OUT="$work/validation.json" node "$repo/webgpu_tests/spirv_cross_eval/validate_wgsl.mjs" "$work/wgsl" >"$work/validate.log" 2>&1 || validate_status=$?
