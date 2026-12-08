@@ -39,12 +39,12 @@ namespace AudioReverb {
 QualitySettings get_quality_settings(AuSE::ReverbQuality p_quality) {
 	switch (p_quality) {
 		case AuSE::REVERB_QUALITY_LOW:
-			return { 64, 3, 1.0f, 1.0f };
+			return { 64, 3, 1.0f, 1.0f, 1 };
 		case AuSE::REVERB_QUALITY_HIGH:
-			return { 384, 10, 3.5f, 4.0f };
+			return { 384, 10, 3.5f, 4.0f, 3 };
 		case AuSE::REVERB_QUALITY_MEDIUM:
 		default:
-			return { 160, 6, 2.0f, 2.0f };
+			return { 160, 6, 2.0f, 2.0f, 2 };
 	}
 }
 
@@ -166,24 +166,24 @@ Summary summarize(const Accumulator &p_acc) {
 	return summary;
 }
 
-bool Summary::is_similar_to(const Summary &p_other) const {
+bool Summary::is_similar_to(const Summary &p_other, float p_db, float p_rate, int p_first_window) const {
 	if (empty || p_other.empty) {
 		return empty == p_other.empty;
 	}
 	for (int b = 0; b < BANDS; b++) {
-		for (int w = 0; w < 4; w++) {
+		for (int w = p_first_window; w < 4; w++) {
 			const float a = level_db[b][w];
 			const float c = p_other.level_db[b][w];
 			if (a < -80.0f && c < -80.0f) {
 				continue;
 			}
-			if (Math::abs(a - c) > 0.75f) {
+			if (Math::abs(a - c) > p_db) {
 				return false;
 			}
 		}
 		const float ra = decay_rate[b];
 		const float rc = p_other.decay_rate[b];
-		if (Math::abs(ra - rc) > 0.1f * MAX(MAX(ra, rc), 1.0f)) {
+		if (Math::abs(ra - rc) > p_rate * MAX(MAX(ra, rc), 1.0f)) {
 			return false;
 		}
 	}

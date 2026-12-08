@@ -1,6 +1,8 @@
 extends Node3D
-# usage: godot --path reverb_clips --audio-driver Dummy -- --room=small|hall|outdoor --mode=on|off [--quality=0..2]
-#        --out=<file.wav> [--ir=<file.f32>] [--source=<file.f32>] [--stats=<file.json>]
+# usage: godot --path reverb_clips --audio-driver Dummy -- --room=small|hall|outdoor|next --mode=on|off [--quality=0..2]
+#        [--per_room=1|0] --out=<file.wav> [--ir=<file.f32>] [--ir_zone=<file.f32>] [--source=<file.f32>] [--stats=<file.json>]
+# room=next: the listener is in a small room and the sound plays in a hall on the other side of a wall (occlusion on), heard with
+# the reverb off, with the listener's room's reverb for every sound (per_room=0) or with the hall's own (per_room=1).
 # A clap and three plucked notes, four metres (fifteen in the hall) in front of the listener, in a small room, a hall or open ground, recorded
 # from the Master bus with the path-traced reverb off or on. With --ir the impulse response the engine's tracer made (left
 # then right, 32 bit floats) goes to a file, and with --source the dry sound (mono), which reverb_clips.mjs replays
@@ -10,6 +12,8 @@ var mode := "off"
 var quality := 1
 var out_path := ""
 var ir_path := ""
+var ir_zone_path := ""
+var per_room := true
 var source_path := ""
 var stats_path := ""
 var player: AudioStreamPlayer3D
@@ -17,6 +21,8 @@ var cap: AudioEffectCapture
 var frames := PackedVector2Array()
 var t := 0.0
 var recording := false
+var occlusion_gain := 1.0
+var occlusion_cutoff := 20000.0
 var record_start := 0.0
 var preroll_done_at := -1.0
 const PERFORMANCE := 8.0
@@ -31,6 +37,8 @@ func _ready():
 		if a.begins_with("--out="): out_path = a.substr(6)
 		if a.begins_with("--ir="): ir_path = a.substr(5)
 		if a.begins_with("--source="): source_path = a.substr(9)
+		if a.begins_with("--ir_zone="): ir_zone_path = a.substr(10)
+		if a.begins_with("--per_room="): per_room = a.substr(11) == "1"
 		if a.begins_with("--stats="): stats_path = a.substr(8)
 	var rate := int(AudioServer.get_mix_rate())
 	var wav := _make_performance(rate)
@@ -58,6 +66,13 @@ func _ready():
 			# so the farther the sound the more of it is the room.
 			listener_pos.z = 17.5
 			source_pos.z = 2.5
+		"next":
+			# A bare small room, and next to it through one wall a concert hall with the sound in it.
+			material.absorption = 0.12
+			material.high_frequency_absorption = 0.22
+			_build_next_rooms()
+			listener_pos = Vector3(0.3, 1.6, 0.0)
+			source_pos = Vector3(8.5, 1.4, 0.0)
 		"outdoor":
 			# Open ground: a floor and nothing else.
 			material.absorption = 0.15
@@ -66,6 +81,8 @@ func _ready():
 	material.transmission = 0.2
 	AudioServer.occlusion_default_material = material
 	AudioServer.reverb_quality = quality
+	AudioServer.reverb_per_room = per_room
+	AudioServer.occlusion_enabled = (room == "next")
 	AudioServer.reverb_enabled = (mode == "on")
 
 	var cam := Camera3D.new()
@@ -99,6 +116,23 @@ func _build_room(inner: Vector3):
 	_build_box(Vector3(w / 2 + WALL / 2, h / 2, 0), Vector3(WALL, h, d + 2 * WALL))
 	_build_box(Vector3(0, h / 2, -d / 2 - WALL / 2), Vector3(w, h, WALL))
 	_build_box(Vector3(0, h / 2, d / 2 + WALL / 2), Vector3(w, h, WALL))
+
+# The small room (4 x 2.6 x 5 m, inner) with a hall (12 x 6 x 16 m) against its +x side: one wall between them, the hall's.
+func _build_next_rooms():
+	var hall := Vector3(12, 6, 16)
+	_build_box(Vector3(0, -WALL / 2, 0), Vector3(4 + 2 * WALL, WALL, 5 + 2 * WALL))
+	_build_box(Vector3(0, 2.6 + WALL / 2, 0), Vector3(4 + 2 * WALL, WALL, 5 + 2 * WALL))
+	_build_box(Vector3(-2 - WALL / 2, 1.3, 0), Vector3(WALL, 2.6, 5 + 2 * WALL))
+	_build_box(Vector3(0, 1.3, -2.5 - WALL / 2), Vector3(4, 2.6, WALL))
+	_build_box(Vector3(0, 1.3, 2.5 + WALL / 2), Vector3(4, 2.6, WALL))
+	# The hall begins where the small room ends: its near wall is the wall between the two.
+	var x0 := 2.0 + WALL
+	_build_box(Vector3(x0 - WALL / 2, hall.y / 2, 0), Vector3(WALL, hall.y, hall.z + 2 * WALL))
+	_build_box(Vector3(x0 + hall.x / 2, -WALL / 2, 0), Vector3(hall.x + WALL, WALL, hall.z + 2 * WALL))
+	_build_box(Vector3(x0 + hall.x / 2, hall.y + WALL / 2, 0), Vector3(hall.x + WALL, WALL, hall.z + 2 * WALL))
+	_build_box(Vector3(x0 + hall.x + WALL / 2, hall.y / 2, 0), Vector3(WALL, hall.y, hall.z + 2 * WALL))
+	_build_box(Vector3(x0 + hall.x / 2, hall.y / 2, -hall.z / 2 - WALL / 2), Vector3(hall.x, hall.y, WALL))
+	_build_box(Vector3(x0 + hall.x / 2, hall.y / 2, hall.z / 2 + WALL / 2), Vector3(hall.x, hall.y, WALL))
 
 # A clap, then three plucked notes, then another clap: PERFORMANCE seconds, mono.
 func _make_performance(rate: int) -> AudioStreamWAV:
@@ -165,9 +199,16 @@ func _physics_process(delta):
 		var got := cap.get_buffer(avail)
 		if recording:
 			frames.append_array(got)
+			if player.playing and t > record_start + 1.0:
+				# What occlusion made of the sound behind the wall (it goes back to open when the sound ends).
+				occlusion_gain = player.get_occlusion_gain()
+				occlusion_cutoff = player.get_occlusion_cutoff_frequency()
 	if not recording:
 		# Wait for the first impulse response and the half second it takes to fade in, or the same time when off.
 		var ready := t > 2.6 and (mode == "off" or int(AudioServer.get_reverb_stats().get("impulses", 0)) >= 1)
+		if room == "next" and mode == "on":
+			# The sound is in its zone, and that zone has its impulse response.
+			ready = ready and t > 8.0 and player.get_reverb_zone() == (1 if per_room else 0)
 		if ready:
 			if preroll_done_at < 0.0:
 				preroll_done_at = t
@@ -196,6 +237,13 @@ func _save():
 	wav.save_to_wav(out_path)
 	print("saved ", out_path, " frames ", frames.size())
 	var ir := AudioServer.get_reverb_impulse()
+	var zone := player.get_reverb_zone()
+	if ir_zone_path != "" and zone > 0:
+		var zir := AudioServer.get_reverb_impulse(zone)
+		var zf := FileAccess.open(ir_zone_path, FileAccess.WRITE)
+		zf.store_buffer((zir["left"] as PackedFloat32Array).to_byte_array())
+		zf.store_buffer((zir["right"] as PackedFloat32Array).to_byte_array())
+		zf.close()
 	if ir_path != "" and not ir.is_empty():
 		var f := FileAccess.open(ir_path, FileAccess.WRITE)
 		f.store_buffer((ir["left"] as PackedFloat32Array).to_byte_array())
@@ -203,5 +251,5 @@ func _save():
 		f.close()
 	if stats_path != "":
 		var f := FileAccess.open(stats_path, FileAccess.WRITE)
-		f.store_string(JSON.stringify({"room": room, "mode": mode, "quality": quality, "rate": rate, "ir_frames": (ir["left"] as PackedFloat32Array).size() if not ir.is_empty() else 0, "stats": AudioServer.get_reverb_stats()}))
+		f.store_string(JSON.stringify({"room": room, "mode": mode, "quality": quality, "per_room": per_room, "zone": zone, "occlusion_gain": occlusion_gain, "occlusion_cutoff_hz": occlusion_cutoff, "rate": rate, "ir_frames": (ir["left"] as PackedFloat32Array).size() if not ir.is_empty() else 0, "stats": AudioServer.get_reverb_stats()}))
 		f.close()

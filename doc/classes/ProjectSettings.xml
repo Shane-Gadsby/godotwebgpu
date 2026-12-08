@@ -606,6 +606,9 @@
 		<member name="audio/general/3d_reverb_level_db" type="float" setter="" getter="" default="0.0">
 			The starting value of [member AudioServer.reverb_level_db].
 		</member>
+		<member name="audio/general/3d_reverb_per_room" type="bool" setter="" getter="" default="true">
+			The starting value of [member AudioServer.reverb_per_room]: whether a sound that cannot see the listener rings with the tail of its own room.
+		</member>
 		<member name="audio/general/3d_reverb_quality" type="int" setter="" getter="" default="1">
 			The starting value of [member AudioServer.reverb_quality]: [code]0[/code] is Low, [code]1[/code] Medium, [code]2[/code] High.
 		</member>

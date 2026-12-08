@@ -628,6 +628,187 @@ TEST_SUITE("[AudioReverb]") {
 		}
 		CHECK(tail_power > 1e-3f);
 	}
+
+	TEST_CASE("[AudioReverb] A room that sounds like the listener's folds into it, and one that does not keeps its own zone") {
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
+		BoxScene living;
+		living.min = Vector3(-3, 0, -2.5f);
+		living.max = Vector3(3, 3, 2.5f);
+		living.absorption[0] = 0.2f;
+		living.absorption[1] = 0.3f;
+		AudioReverb::Impulse here, elsewhere_same, bathroom, hall;
+		AudioReverb::synthesize(estimate(living, Vector3(0, 1.5f, 0), quality), RATE, quality.max_seconds, 0, here);
+		// Another place in the same room.
+		AudioReverb::synthesize(estimate(living, Vector3(2.2f, 1.2f, 1.6f), quality), RATE, quality.max_seconds, 1, elsewhere_same);
+		// A tiled bathroom (hard walls, small).
+		BoxScene tiled;
+		tiled.min = Vector3(10, 0, -1.25f);
+		tiled.max = Vector3(13, 2.5f, 1.25f);
+		tiled.absorption[0] = 0.05f;
+		tiled.absorption[1] = 0.04f;
+		AudioReverb::synthesize(estimate(tiled, Vector3(11.5f, 1.2f, 0), quality), RATE, quality.max_seconds, 1, bathroom);
+		// A hall.
+		BoxScene big;
+		big.min = Vector3(-20, 0, 20);
+		big.max = Vector3(-2, 8, 36);
+		big.absorption[0] = 0.15f;
+		big.absorption[1] = 0.25f;
+		AudioReverb::synthesize(estimate(big, Vector3(-10, 1.5f, 28), quality), RATE, quality.max_seconds, 1, hall);
+		auto describe = [](const char *p_name, const AudioReverb::Summary &p_summary) {
+			print_line(vformat("  %s: low %f %f %f %f dB decay %f; high %f %f %f %f dB decay %f", p_name, p_summary.level_db[0][0], p_summary.level_db[0][1], p_summary.level_db[0][2], p_summary.level_db[0][3], p_summary.decay_rate[0], p_summary.level_db[1][0], p_summary.level_db[1][1], p_summary.level_db[1][2], p_summary.level_db[1][3], p_summary.decay_rate[1]));
+		};
+		describe("here", here.summary);
+		describe("same room elsewhere", elsewhere_same.summary);
+		describe("bathroom", bathroom.summary);
+		describe("hall", hall.summary);
+		const bool strict_same = here.summary.is_similar_to(elsewhere_same.summary);
+		const bool fold_same = here.summary.is_similar_to(elsewhere_same.summary, AudioReverb::ZONE_FOLD_DB, AudioReverb::ZONE_FOLD_RATE, AudioReverb::ZONE_FOLD_FIRST_WINDOW);
+		const bool fold_bathroom = here.summary.is_similar_to(bathroom.summary, AudioReverb::ZONE_FOLD_DB, AudioReverb::ZONE_FOLD_RATE, AudioReverb::ZONE_FOLD_FIRST_WINDOW);
+		const bool fold_hall = here.summary.is_similar_to(hall.summary, AudioReverb::ZONE_FOLD_DB, AudioReverb::ZONE_FOLD_RATE, AudioReverb::ZONE_FOLD_FIRST_WINDOW);
+		print_line(vformat("zones: same room another place: strict %s, folded %s; bathroom folded %s (%f s against %f s); hall folded %s (%f s)", strict_same, fold_same, fold_bathroom, bathroom.length_seconds, here.length_seconds, fold_hall, hall.length_seconds));
+		// Another place in the same room is the same zone as far as the ear can tell, and does not need an impulse response.
+		CHECK(fold_same);
+		CHECK(!fold_bathroom);
+		CHECK(!fold_hall);
+		// The tails are their own rooms': the bathroom rings longer than the soft room, the hall longer still.
+		CHECK(bathroom.length_seconds > here.length_seconds);
+		CHECK(hall.length_seconds > here.length_seconds);
+	}
+
+	TEST_CASE("[AudioReverb] A sound that moves to another zone fades out of the old one's mix as it fades into the new one's") {
+		constexpr int BLOCKS = 12;
+		AudioReverbZoneSend send;
+		LocalVector<AudioFrame> input;
+		input.resize(BLOCK);
+		for (int i = 0; i < BLOCK; i++) {
+			input[i] = AudioFrame(0.5f, 0.5f);
+		}
+		float mixes[AudioReverb::MAX_ZONES][BLOCK];
+		float level[AudioReverb::MAX_ZONES][BLOCKS] = {};
+		for (int blk = 0; blk < BLOCKS; blk++) {
+			for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+				for (int i = 0; i < BLOCK; i++) {
+					mixes[z][i] = 0.0f;
+				}
+			}
+			const int zone = blk < 4 ? 0 : 2;
+			send.process(input.ptr(), BLOCK, 1.0f, zone, [&](int p_zone) { return mixes[p_zone]; });
+			for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
+				level[z][blk] = mixes[z][BLOCK - 1];
+			}
+		}
+		// Zone 0 has it at 0.5 until the move, then settles to 0; zone 2 is silent until the move, then settles to 0.5;
+		// the others never hear it.
+		CHECK(level[0][3] == doctest::Approx(0.5f));
+		CHECK(level[2][3] == 0.0f);
+		CHECK(level[0][5] < 0.1f);
+		CHECK(level[2][5] > 0.4f);
+		CHECK(level[0][BLOCKS - 1] < 1e-4f);
+		CHECK(level[2][BLOCKS - 1] == doctest::Approx(0.5f));
+		CHECK(level[1][5] == 0.0f);
+		CHECK(level[3][5] == 0.0f);
+	}
+
+	TEST_CASE("[AudioReverb] The zones reference run for the web driver") {
+		// What webgpu_tests/web_audio/reverb_tests.js replays through the web driver's zones: two zones with an impulse
+		// response each from the start, a sound that stays in zone 0 and one that starts there and moves to zone 1 at a block,
+		// as the tracer puts a sound that goes into the next room, and the sum of the two convolvers' output.
+		constexpr int BLOCKS = 130;
+		constexpr int IR_A = 24000;
+		constexpr int IR_B = 36000;
+		constexpr int MOVE_BLOCK = 60;
+		Ref<AudioReverbImpulse> a = make_impulse(IR_A, 41, 0.4f);
+		Ref<AudioReverbImpulse> b = make_impulse(IR_B, 42, 0.7f);
+		LocalVector<AudioFrame> input[2];
+		LocalVector<float> send_gain[2];
+		for (int n = 0; n < 2; n++) {
+			input[n].resize(BLOCKS * BLOCK);
+			send_gain[n].resize(BLOCKS);
+			for (int i = 0; i < BLOCKS * BLOCK; i++) {
+				float pair[2];
+				fill_noise(pair, 2, 1000u * (n + 1) + i, 0.5f);
+				const int blk = i / BLOCK;
+				// Sound that comes and goes, at a different time for each, so the tails ring out.
+				const bool sounding = ((blk + 25 * n) % 60) < 40;
+				input[n][i] = sounding ? AudioFrame(pair[0], pair[1]) : AudioFrame(0, 0);
+			}
+			for (int blk = 0; blk < BLOCKS; blk++) {
+				send_gain[n][blk] = n == 0 ? (blk < 40 ? 1.0f : 0.5f) : (blk < 50 ? 0.8f : (blk < 100 ? 0.3f : 0.9f));
+			}
+		}
+		const float level = 0.7f;
+
+		AudioReverbZoneSend sends[2];
+		AudioReverbConvolver convolvers[2];
+		convolvers[0].set_impulse(a, RATE);
+		convolvers[1].set_impulse(b, RATE);
+		LocalVector<AudioFrame> out;
+		out.resize(BLOCKS * BLOCK);
+		for (int i = 0; i < BLOCKS * BLOCK; i++) {
+			out[i] = AudioFrame(0, 0);
+		}
+		float mix[2][BLOCK];
+		for (int blk = 0; blk < BLOCKS; blk++) {
+			for (int z = 0; z < 2; z++) {
+				for (int i = 0; i < BLOCK; i++) {
+					mix[z][i] = 0.0f;
+				}
+			}
+			for (int n = 0; n < 2; n++) {
+				const int zone = (n == 1 && blk >= MOVE_BLOCK) ? 1 : 0;
+				sends[n].process(input[n].ptr() + blk * BLOCK, BLOCK, send_gain[n][blk], zone, [&](int p_zone) { return mix[MIN(p_zone, 1)]; });
+			}
+			for (int z = 0; z < 2; z++) {
+				convolvers[z].process(mix[z], out.ptr() + blk * BLOCK, BLOCK, level);
+			}
+		}
+
+		const String path = OS::get_singleton()->get_environment("GODOT_REVERB_ZONES_REFERENCE");
+		const uint32_t total = BLOCKS * BLOCK;
+		if (!path.is_empty()) {
+			const String write = OS::get_singleton()->get_environment("GODOT_REVERB_REFERENCE_WRITE");
+			const int64_t before = sizeof(int32_t) * 6 + sizeof(float) * (1 + 2 * BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total * 2;
+			if (write == "1") {
+				FILE *f = fopen(path.utf8().get_data(), "wb");
+				REQUIRE(f != nullptr);
+				const int32_t header[6] = { RATE, BLOCKS, BLOCK, IR_A, IR_B, MOVE_BLOCK };
+				fwrite(header, sizeof(int32_t), 6, f);
+				fwrite(&level, sizeof(float), 1, f);
+				fwrite(send_gain[0].ptr(), sizeof(float), BLOCKS, f);
+				fwrite(send_gain[1].ptr(), sizeof(float), BLOCKS, f);
+				fwrite(a->get_channel(0), sizeof(float), IR_A, f);
+				fwrite(a->get_channel(1), sizeof(float), IR_A, f);
+				fwrite(b->get_channel(0), sizeof(float), IR_B, f);
+				fwrite(b->get_channel(1), sizeof(float), IR_B, f);
+				fwrite(input[0].ptr(), sizeof(AudioFrame), total, f);
+				fwrite(input[1].ptr(), sizeof(AudioFrame), total, f);
+				fwrite(out.ptr(), sizeof(AudioFrame), total, f);
+				fclose(f);
+			} else {
+				FILE *f = fopen(path.utf8().get_data(), "rb");
+				REQUIRE(f != nullptr);
+				int32_t header[6];
+				REQUIRE(fread(header, sizeof(int32_t), 6, f) == 6);
+				REQUIRE(header[1] == BLOCKS);
+				fseek(f, before, SEEK_SET);
+				LocalVector<AudioFrame> stored;
+				stored.resize(total);
+				REQUIRE(fread(stored.ptr(), sizeof(AudioFrame), total, f) == (size_t)total);
+				float worst = 0;
+				for (uint32_t i = 0; i < total; i++) {
+					worst = MAX(worst, MAX(Math::abs(out[i].left - stored[i].left), Math::abs(out[i].right - stored[i].right)));
+				}
+				CHECK(worst < 1e-4f);
+				fclose(f);
+			}
+		}
+		// The run does something: the moved sound's tail rings in zone 1 after it stops sending there.
+		float tail_power = 0;
+		for (int i = 100 * BLOCK; i < 110 * BLOCK; i++) {
+			tail_power += out[i].left * out[i].left;
+		}
+		CHECK(tail_power > 1e-3f);
+	}
 }
 
 } // namespace TestAudioReverb

@@ -42,10 +42,18 @@ class AudioStreamPlayer3D;
 class Node3D;
 class PhysicsDirectSpaceState3D;
 class AudioOcclusionTracer;
+class Node;
+struct AudioOcclusionQuery;
 
 // Path-traced reverb: paths from the listener through the physics colliders (with the acoustic materials the occlusion
 // tracer looks up) become an impulse response that AudioServer convolves, and the web's Sample driver convolves too.
 // The estimate and the synthesis are in servers/audio/audio_reverb.h; this is what feeds them rays.
+//
+// Zones (design 3.9): zone 0 is the room the listener is in, and every sound that can see the listener sends to it. A
+// sound that cannot (it is in another room, behind a wall) is put in a zone of its own with the sounds near it that can
+// see it, up to the quality's extra_zones of them, and gets an impulse response traced from where that sound is, so it
+// rings with its own room's tail. What reaches the listener is that tail through the occlusion the sound already has.
+// A zone whose estimate sounds like the listener's room is folded into zone 0 and costs nothing more.
 //
 // An update is a small state machine that does a bounded amount of work each physics frame, between the step and the
 // nodes' physics processing, where Box3D and Jolt accept queries: trace the paths (spread over the worker pool when
@@ -63,6 +71,26 @@ class AudioReverbTracer : public Object {
 
 		bool cast(const Vector3 &p_from, const Vector3 &p_direction, float p_max_distance, AudioReverb::Hit &r_hit);
 		bool visible(const Vector3 &p_from, const Vector3 &p_to);
+	};
+
+	// What one trace of an update is centred on: the listener (zone 0), or a sound that cannot see the listener.
+	struct Target {
+		int zone = 0;
+		Vector3 position;
+		// The body the sound is part of (a character carrying it), which does not close the room round the sound.
+		RID body;
+	};
+	struct Zone {
+		bool used = false;
+		Vector3 anchor;
+		// The estimate in use, to leave an impulse response alone when a new one sounds the same.
+		AudioReverb::Summary summary;
+		bool has_summary = false;
+		bool folded = false;
+	};
+	struct Assignment {
+		AudioStreamPlayer3D *player = nullptr;
+		int zone = 0;
 	};
 
 	struct Job {
@@ -95,6 +123,8 @@ class AudioReverbTracer : public Object {
 	int next_path = 0;
 	uint64_t update_usec = 0;
 	int update_rays = 0;
+	int update_zones = 1;
+	uint64_t assign_usec = 0;
 	AudioReverb::Accumulator merged;
 	AudioReverb::Impulse impulse;
 	AudioReverb::Synthesizer synthesizer;
@@ -104,8 +134,12 @@ class AudioReverbTracer : public Object {
 	Ref<AudioReverbImpulse> pending_impulse;
 	int prepare_partition = 0;
 
-	AudioReverb::Summary last_summary;
-	bool has_last_summary = false;
+	Zone zones[AudioReverb::MAX_ZONES];
+	LocalVector<Target> targets;
+	int target_index = 0;
+	// Which zone each sound goes to, applied when the whole update is done (a zone's impulse response is there by then).
+	LocalVector<Assignment> assignments;
+	RID listener_body;
 	// What the settings were for the impulse response in use, to start afresh when one changes.
 	int last_quality = -1;
 
@@ -116,7 +150,13 @@ class AudioReverbTracer : public Object {
 	void _prepare_step();
 	void _finish_update();
 	void _abandon();
-	void _setup_scene(PhysicsScene &r_scene, const struct AudioOcclusionQuery &p_query, PhysicsDirectSpaceState3D *p_space);
+	void _setup_scene(PhysicsScene &r_scene, PhysicsDirectSpaceState3D *p_space, const Target &p_target);
+	void _assign_zones(const AudioOcclusionQuery &p_query, PhysicsDirectSpaceState3D *p_space);
+	void _begin_target();
+	void _next_target();
+	void _finish_all();
+	void _reset_summaries();
+	static RID _find_body(const Node *p_node);
 	static void _trace_job_native(void *p_self, uint32_t p_index);
 	void _trace_job(uint32_t p_index);
 

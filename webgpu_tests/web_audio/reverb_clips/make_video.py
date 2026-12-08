@@ -2,9 +2,10 @@
 """Turns a room's two clips (reverb off, then on) into one captioned video for the board: a scrolling spectrogram of the
 sound, the caption saying what is playing, and the sound itself.
 
-    make_video.py <off.wav> <on.wav> <title> <out.mp4>
+    make_video.py <off.wav> <on.wav> <title> <out.mp4> [<first caption> <second caption>]
 
-title is the first line ("Small room, native"); the second line says reverb off or on. Needs ffmpeg.
+title is the first line ("Small room, native"); the second line says reverb off or on, or the two captions when given
+("ONE REVERB FOR EVERY SOUND", "THE HALL'S OWN REVERB"). Needs ffmpeg.
 """
 
 import subprocess
@@ -23,6 +24,7 @@ def length(path):
 
 def main():
     off, on, title, out = sys.argv[1:5]
+    first_caption, second_caption = (sys.argv[5], sys.argv[6]) if len(sys.argv) >= 7 else ("REVERB OFF", "REVERB ON")
     a = length(off)
     b = length(on)
     total = a + GAP + b
@@ -46,7 +48,7 @@ def main():
                 "-i",
                 on,
                 "-filter_complex",
-                "[0:a]aresample=44100[a];[1:a]aformat=sample_rates=44100:channel_layouts=stereo[g];[2:a]aresample=44100[c];[a][g][c]concat=n=3:v=0:a=1[o]",
+                "[0:a]aresample=44100[a];[1:a]aformat=sample_rates=44100:channel_layouts=stereo[g];[2:a]aresample=44100[c];[a][g][c]concat=n=3:v=0:a=1,loudnorm=I=-16:TP=-1.5:LRA=11[o]",
                 "-map",
                 "[o]",
                 "-c:a",
@@ -56,9 +58,9 @@ def main():
             check=True,
         )
         caption_off = (
-            f"drawtext=fontfile={FONT}:text='REVERB OFF':fontsize=44:fontcolor=white:x=40:y=70:enable='lt(t,{a})'"
+            f"drawtext=fontfile={FONT}:text='{first_caption}':fontsize=44:fontcolor=white:x=40:y=70:enable='lt(t,{a})'"
         )
-        caption_on = f"drawtext=fontfile={FONT}:text='REVERB ON':fontsize=44:fontcolor=0x7fd4ff:x=40:y=70:enable='gte(t,{a + GAP})'"
+        caption_on = f"drawtext=fontfile={FONT}:text='{second_caption}':fontsize=44:fontcolor=0x7fd4ff:x=40:y=70:enable='gte(t,{a + GAP})'"
         head = f"drawtext=fontfile={FONT}:text='{title}':fontsize=28:fontcolor=0xcccccc:x=40:y=24"
         graph = (
             f"[0:a]showspectrum=s=960x300:mode=combined:slide=scroll:scale=log:color=intensity:legend=0:fscale=log:win_func=hann[s];"

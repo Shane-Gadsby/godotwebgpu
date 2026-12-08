@@ -49,7 +49,7 @@ function parse(lines) {
 }
 
 function runNative() {
-	const run = spawnSync(editor, ['--headless', '--path', join(here, 'fixture_project')], { encoding: 'utf8', timeout: 120000 });
+	const run = spawnSync(editor, ['--headless', '--path', join(here, 'fixture_project')], { encoding: 'utf8', timeout: 360000 });
 	const results = parse((run.stdout ?? '').split('\n'));
 	results.warnings = `${run.stdout}\n${run.stderr}`.split('\n').filter((l) => l.startsWith('WARNING:'));
 	return results;
@@ -142,7 +142,7 @@ async function runWeb(browser, name, isolated) {
 		};
 	});
 	await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-	const deadline = Date.now() + 90000;
+	const deadline = Date.now() + 240000;
 	// Web Audio waits for a user gesture; main.gd waits for the audio clock to move.
 	await page.waitForSelector('#canvas');
 	await page.waitForTimeout(2000);

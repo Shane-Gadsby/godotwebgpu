@@ -19,3 +19,12 @@ for room in small hall outdoor; do
 			--stats="$out/native_${room}_$mode.json"
 	done
 done
+# The next room (per-room reverb): the listener is in a small room, the sound plays in a hall behind a wall. Reverb off; on with
+# the listener's room's reverb for every sound (per_room=0, how it was before zones); on with the hall's own (per_room=1).
+"$editor" --headless --audio-driver Dummy --path "$here" -- --room=next --mode=off --quality=2 \
+	--out="$out/native_next_off.wav" --source="$out/source.f32" --stats="$out/native_next_off.json"
+"$editor" --headless --audio-driver Dummy --path "$here" -- --room=next --mode=on --per_room=0 --quality=2 \
+	--out="$out/native_next_one.wav" --ir="$out/native_next_one.ir.f32" --source="$out/source.f32" --stats="$out/native_next_one.json"
+"$editor" --headless --audio-driver Dummy --path "$here" -- --room=next --mode=on --per_room=1 --quality=2 \
+	--out="$out/native_next_per.wav" --ir="$out/native_next_per.ir.f32" --ir_zone="$out/native_next_per.zone.ir.f32" \
+	--source="$out/source.f32" --stats="$out/native_next_per.json"

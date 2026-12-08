@@ -111,6 +111,15 @@ export async function openPage(chromePath, browserName = 'chrome') {
 		}
 		window.REVERB_BYTES = bytes;
 	}, readFileSync(join(here, 'reverb_reference.bin')).toString('base64'));
-	await page.addScriptTag({ content: readFileSync(join(here, 'reverb_tests.js'), 'utf8') + '\nvar REVERB_REF = parseReverbReference(REVERB_BYTES);\n' });
+	// Reverb zones: two zones and a sound that moves from one to the other (reverb_zones_reference.bin).
+	await page.evaluate((b64) => {
+		const bin = atob(b64);
+		const bytes = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) {
+			bytes[i] = bin.charCodeAt(i);
+		}
+		window.REVERB_ZONES_BYTES = bytes;
+	}, readFileSync(join(here, 'reverb_zones_reference.bin')).toString('base64'));
+	await page.addScriptTag({ content: readFileSync(join(here, 'reverb_tests.js'), 'utf8') + '\nvar REVERB_REF = parseReverbReference(REVERB_BYTES);\nvar REVERB_ZONES_REF = parseReverbZonesReference(REVERB_ZONES_BYTES);\n' });
 	return { browser, page };
 }

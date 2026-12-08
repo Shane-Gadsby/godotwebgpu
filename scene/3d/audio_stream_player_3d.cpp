@@ -290,6 +290,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 			}
 #endif
 			reverb_send_gain = 0.0f;
+			reverb_zone = 0;
 			occlusion_gain = 1.0f;
 			occlusion_cutoff_hz = 0.0f;
 			AudioServer::get_singleton()->remove_listener_changed_callback(_listener_changed_cb, this);
@@ -887,7 +888,7 @@ void AudioStreamPlayer3D::_apply_occlusion(const Ref<AudioStreamPlayback> &p_pla
 }
 
 void AudioStreamPlayer3D::_apply_reverb(const Ref<AudioStreamPlayback> &p_playback) {
-	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(reverb_send_gain));
+	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(reverb_send_gain), reverb_zone);
 }
 
 void AudioStreamPlayer3D::set_use_reverb(bool p_enable) {
@@ -907,6 +908,18 @@ void AudioStreamPlayer3D::set_reverb_send(float p_send) {
 
 float AudioStreamPlayer3D::get_reverb_send() const {
 	return reverb_send;
+}
+
+int AudioStreamPlayer3D::get_reverb_zone() const {
+	return reverb_zone;
+}
+
+void AudioStreamPlayer3D::set_reverb_zone_from_tracer(int p_zone) {
+	const int zone = CLAMP(p_zone, 0, AudioReverb::MAX_ZONES - 1);
+	if (zone != reverb_zone) {
+		reverb_zone = zone;
+		force_update_panning = true;
+	}
 }
 
 void AudioStreamPlayer3D::set_use_occlusion(bool p_enable) {
@@ -942,6 +955,14 @@ bool AudioStreamPlayer3D::get_occlusion_query(AudioOcclusionQuery &r_query) cons
 
 bool AudioStreamPlayer3D::get_reverb_query(AudioOcclusionQuery &r_query) const {
 	return use_reverb && _get_trace_query(r_query, false);
+}
+
+bool AudioStreamPlayer3D::get_reverb_source_position(Vector3 &r_position) const {
+	if (!use_reverb || reverb_send <= 0.0f || !is_inside_tree() || internal->stream.is_null()) {
+		return false;
+	}
+	r_position = get_global_transform().origin;
+	return true;
 }
 
 bool AudioStreamPlayer3D::_get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const {
@@ -1105,6 +1126,7 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_using_reverb"), &AudioStreamPlayer3D::is_using_reverb);
 	ClassDB::bind_method(D_METHOD("set_reverb_send", "send"), &AudioStreamPlayer3D::set_reverb_send);
 	ClassDB::bind_method(D_METHOD("get_reverb_send"), &AudioStreamPlayer3D::get_reverb_send);
+	ClassDB::bind_method(D_METHOD("get_reverb_zone"), &AudioStreamPlayer3D::get_reverb_zone);
 	ClassDB::bind_method(D_METHOD("set_use_occlusion", "enable"), &AudioStreamPlayer3D::set_use_occlusion);
 	ClassDB::bind_method(D_METHOD("is_using_occlusion"), &AudioStreamPlayer3D::is_using_occlusion);
 	ClassDB::bind_method(D_METHOD("get_occlusion_gain"), &AudioStreamPlayer3D::get_occlusion_gain);
