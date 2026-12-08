@@ -8605,7 +8605,17 @@ and never mix the two; and compare against the same scene with only the one swit
    (`Box3DSpace3D::flush_pending_shapes()`). `webgpu_tests/box3d_concurrent_queries/run.sh` moves 200 hull shapes every
    frame and casts from 8 pool tasks: it crashed 5 runs in 5 before, and passes on all three engines after. Any new query
    entry point that changes state first must take the same lock.
-130. **A listening clip needs a produced source and a clean encode, or the user judges those and not the feature**
+130. **A browser script launches itself, and forgets what the launch needs** (2026-12-08, §4.119). Playwright launches headless
+   by default, and a headless Chrome gets only the swiftshader fallback adapter (16 sampled textures, so Forward Mobile, and a
+   device lost at the first canvas present); `--use-vulkan` without `ignoreDefaultArgs: ['--enable-unsafe-swiftshader']`
+   and without `--enable-unsafe-webgpu` is no better. 48 scripts each had their own launch call, two had no WebGPU flags at
+   all (`wgsl_cache/capture_runtime_wgsl.mjs`, `verify_precompiled_hits.mjs`), and the same mistake came back after every
+   fix. Every launch now goes through `webgpu_tests/lib/launch.mjs` (`launchChrome` / `launchFirefox` / `launchBrowser`,
+   modes `real`, `software`, `plain`, `auto`), which sets `headless` explicitly and refuses a headless real-GPU Chrome, and
+   `assertRealAdapter(page)` refuses a software adapter. A new script imports it; the pre-commit hook
+   `browser-launch-check` (`webgpu_tests/lib/check_launches.py`) rejects a `.launch(` or a hard-coded Chrome path anywhere
+   else. Its baseline (`launch_baseline.txt`) holds the archived one-offs under `webgpu_notes/work/`; shrink it, never add to it.
+131. **A listening clip needs a produced source and a clean encode, or the user judges those and not the feature**
    (2026-12-08, per-room reverb, board task 98). The first clips used raw white-noise Karplus-Strong plucks and noise claps
    (weak fundamental, energy 12 dB down at 16 to 22 kHz, a DC offset), and `loudnorm` upsampled to 192 kHz before AAC at
    about 80 kbps. The user heard "harsh, distorted and buzzy, little difference" and rejected the feature, while the engine's dry
@@ -8619,17 +8629,6 @@ and never mix the two; and compare against the same scene with only the one swit
    carpeted listener's room, via `AcousticSurface3D`, about 3 s against 0.3 s) and add a short A/B, so "little difference" cannot
    be the verdict of a layout where the tail is physically quiet. A reverb that sums with a steady pluck can peak at twice the
    dry sound: the clips write at a fixed 0.4 gain.
-
-130. **A browser script launches itself, and forgets what the launch needs** (2026-12-08, §4.119). Playwright launches headless
-   by default, and a headless Chrome gets only the swiftshader fallback adapter (16 sampled textures, so Forward Mobile, and a
-   device lost at the first canvas present); `--use-vulkan` without `ignoreDefaultArgs: ['--enable-unsafe-swiftshader']`
-   and without `--enable-unsafe-webgpu` is no better. 48 scripts each had their own launch call, two had no WebGPU flags at
-   all (`wgsl_cache/capture_runtime_wgsl.mjs`, `verify_precompiled_hits.mjs`), and the same mistake came back after every
-   fix. Every launch now goes through `webgpu_tests/lib/launch.mjs` (`launchChrome` / `launchFirefox` / `launchBrowser`,
-   modes `real`, `software`, `plain`, `auto`), which sets `headless` explicitly and refuses a headless real-GPU Chrome, and
-   `assertRealAdapter(page)` refuses a software adapter. A new script imports it; the pre-commit hook
-   `browser-launch-check` (`webgpu_tests/lib/check_launches.py`) rejects a `.launch(` or a hard-coded Chrome path anywhere
-   else. Its baseline (`launch_baseline.txt`) holds the archived one-offs under `webgpu_notes/work/`; shrink it, never add to it.
 
 ## 4. Archive: completed work
 
