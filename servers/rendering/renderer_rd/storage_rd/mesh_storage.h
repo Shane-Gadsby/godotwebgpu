@@ -479,6 +479,7 @@ public:
 	static Vector<uint8_t> _virtual_geometry_current(const Vector<uint8_t> &p_data);
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) override;
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const override;
+	virtual bool mesh_surface_has_virtual_geometry(RID p_mesh, int p_surface) const override;
 	virtual bool is_virtual_geometry_supported() const override;
 	virtual bool virtual_geometry_uses_page_files() const override;
 	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) override;

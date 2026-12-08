@@ -307,6 +307,7 @@ class ArrayMesh : public Mesh {
 	void _set_blend_shape_names(const PackedStringArray &p_names);
 
 	Array _get_surfaces() const;
+	Array _build_surfaces(bool p_allow_external, bool p_virtual_geometry) const;
 	void _set_surfaces(const Array &p_data);
 	Ref<ArrayMesh> shadow_mesh;
 
@@ -394,6 +395,11 @@ public:
 	// file, and loads without them in memory); only a surface with nothing the file lacks (no skin, no blend shapes) is.
 	Error write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces = nullptr, bool p_external = false);
 	Error save_virtual_geometry_pages(const String &p_path, bool p_external = false);
+	// Whether the mesh is saved without arrays that a page file holds (see p_external above).
+	bool has_virtual_geometry_page_file() const;
+	// A copy with every array in the resource and no virtual geometry data, for a platform that cannot draw it and so has no
+	// use for the page file either (the web export).
+	Ref<ArrayMesh> duplicate_without_virtual_geometry() const;
 
 	int surface_get_array_len(int p_idx) const override;
 	int surface_get_array_index_len(int p_idx) const override;

@@ -1086,6 +1086,14 @@ Vector<uint8_t> MeshStorage::mesh_surface_get_virtual_geometry(RID p_mesh, int p
 	return _virtual_geometry_whole(*mesh->surfaces[p_surface]);
 }
 
+bool MeshStorage::mesh_surface_has_virtual_geometry(RID p_mesh, int p_surface) const {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL_V(mesh, false);
+	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, false);
+	// The blob a file-backed surface keeps names its file and is not empty; only reading its payload out is costly.
+	return !mesh->surfaces[p_surface]->virtual_geometry.is_empty();
+}
+
 bool MeshStorage::is_virtual_geometry_supported() const {
 	return VirtualGeometryRD::is_supported();
 }

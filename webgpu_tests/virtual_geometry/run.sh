@@ -24,7 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 run() { "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 "$@"; }
 fail=0
-# ONLY=hierarchy,streaming (a comma list of: import importscene field shadows moving hierarchy payload streaming) runs just those sections.
+# ONLY=hierarchy,streaming (a comma list of: import importscene headless export field shadows moving hierarchy payload streaming) runs just those sections.
 want() { [[ -z "${ONLY:-}" || ",$ONLY," == *",$1,"* ]]; }
 check() { if [[ "$2" == "ok" ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=\([0-9.]*\).*/\1/p'; }
@@ -75,8 +75,97 @@ echo "mesh arrays with the file ($arrays_on), without it ($arrays_off); reads wi
 [[ -n "$arrays_on" && "$arrays_on" == "$arrays_off" && "$arrays_on" != "vertices=0"* ]] && r=ok || r=bad; check "the arrays are the same whether the pages stream from the file or the mesh was loaded whole" $r
 [[ "${scene_reads_off:-x}" == "0" ]] && r=ok || r=bad; check "with the setting off the scene reads nothing from the file after loading" $r
 grep -q "^mesh has VG: true" <<<"$scene_out" && r=ok || r=bad; check "the imported mesh has virtual geometry data" $r
+has_us="$(sed -n 's/^HASVG usec_per_call=\([0-9.]*\)/\1/p' <<<"$scene_out")"
+echo "surface_has_virtual_geometry() of a mesh in a page file: ${has_us:-?} microseconds a call"
+awk "BEGIN{exit !(${has_us:-1000000} < 100)}" && r=ok || r=bad; check "asking whether a file backed surface has the data does not read it out of the file" $r
 reads="$(sed -n 's/^INFO disk_reads=\([0-9]*\) .*failures=\([0-9]*\) .*/\1 \2/p' <<<"$scene_out")"
 awk "BEGIN{exit !(${reads%% *} + 0 > 0 && ${reads##* } + 0 == 0)}" && r=ok || r=bad; check "the scene draws from the page file (reads and failures: ${reads:-?})" $r
+fi
+# A scratch project with a glTF sphere marked for virtual geometry, its import file fixed (uid included, so two imports of it
+# can be compared byte for byte).
+vg_scene_project() { # directory
+	local d="$1"
+	rm -rf "$d"; mkdir -p "$d"
+	printf 'config_version=5\n\n[application]\nconfig/name="vgimp"\n\n[rendering]\nrenderer/rendering_method="forward_plus"\n' >"$d/project.godot"
+	if [[ ! -s "$WORK/sphere.glb" ]]; then
+		local gen="$WORK/vggen"
+		mkdir -p "$gen"
+		printf 'config_version=5\n\n[application]\nconfig/name="vggen"\n' >"$gen/project.godot"
+		cp "$HERE/scene_gen.gd" "$gen/"
+		"$EDITOR" --headless --path "$gen" -s res://scene_gen.gd >/dev/null 2>&1 || true
+		cp "$gen/sphere.glb" "$WORK/sphere.glb"
+	fi
+	cp "$WORK/sphere.glb" "$HERE/load_check.gd" "$d/"
+	printf '[remap]\n\nimporter="scene"\nimporter_version=1\ntype="PackedScene"\nuid="uid://b8vgimptest01"\n\n[deps]\n\nsource_file="res://sphere.glb"\n\n[params]\n\n_subresources={\n"meshes": {\n"sphere_HeavySphere": {\n"generate/virtual_geometry": true\n}\n}\n}\n' >"$d/sphere.glb.import"
+}
+# VGLOAD line of the project's scene: whether the mesh has the data, and hashes of its arrays. $2 is the rendering driver (headless: none).
+vg_load() { # directory, driver or "headless"
+	if [[ "$2" == "headless" ]]; then
+		timeout 120 "$EDITOR" --headless --path "$1" -s res://load_check.gd 2>&1 | sed -n 's/^VGLOAD //p' | head -1 || true
+	else
+		timeout 120 "$EDITOR" --path "$1" --rendering-driver "$2" --resolution 640x360 -s res://load_check.gd 2>&1 | sed -n 's/^VGLOAD //p' | head -1 || true
+	fi
+}
+vg_load_pack() { # pack file
+	timeout 120 "$EDITOR" --headless --main-pack "$1" -s res://load_check.gd 2>&1 | sed -n 's/^VGLOAD //p' | head -1 || true
+}
+# The part of a VGLOAD line that says what the arrays are (not whether the mesh has the data).
+vg_arrays() { sed 's/^vg=[a-z]* //; s/ bhash=.*//' <<<"$1"; }
+# The hash of the virtual geometry data itself (the whole data, as the renderer gives it).
+vg_blob() { sed -n 's/.* bhash=//p' <<<"$1"; }
+
+if want headless; then
+# CI imports with --headless, which has no renderer to read a mesh's arrays back from. The page file is made from the import's own data,
+# so it is the file a windowed import writes: the same bytes, and a scene that loads either way.
+echo "== headless import: the page file of a windowed one"
+vg_scene_project "$WORK/hl_proj"
+vg_scene_project "$WORK/hl_win"
+"$EDITOR" --headless --path "$WORK/hl_proj" --import >/dev/null 2>&1 || true
+"$EDITOR" --path "$WORK/hl_win" --rendering-driver vulkan --resolution 640x360 --import >/dev/null 2>&1 || true
+hl_file="$(ls "$WORK"/hl_proj/.godot/imported/*.vgpages 2>/dev/null | head -1 || true)"
+win_file="$(ls "$WORK"/hl_win/.godot/imported/*.vgpages 2>/dev/null | head -1 || true)"
+[[ -s "${hl_file:-}" ]] && r=ok || r=bad; check "a headless import writes a page file" $r
+[[ -s "${win_file:-}" ]] && r=ok || r=bad; check "a windowed import writes one" $r
+echo "page files: headless $(stat -c %s "${hl_file:-/dev/null}" 2>/dev/null || echo 0) bytes, windowed $(stat -c %s "${win_file:-/dev/null}" 2>/dev/null || echo 0) bytes"
+[[ -s "${hl_file:-}" && -s "${win_file:-}" ]] && cmp -s "$hl_file" "$win_file" && r=ok || r=bad; check "the headless page file is byte for byte the windowed one" $r
+a_hl="$(vg_load "$WORK/hl_proj" headless)"
+a_win="$(vg_load "$WORK/hl_win" vulkan)"
+b_hl="$(vg_load "$WORK/hl_win" headless)"
+b_win="$(vg_load "$WORK/hl_proj" vulkan)"
+echo "headless import, loaded headless: $a_hl"
+echo "windowed import, loaded windowed: $a_win"
+[[ "$a_hl" == vg=true\ vertices=[1-9]* && -n "$(vg_arrays "$a_hl")" ]] && r=ok || r=bad; check "the scene of a headless import loads headless, with the data and its arrays" $r
+[[ "$a_win" == vg=true\ vertices=[1-9]* ]] && r=ok || r=bad; check "the scene of a windowed import loads windowed, streaming from its file" $r
+[[ "$(vg_arrays "$a_hl")" == "$(vg_arrays "$a_win")" && "$(vg_arrays "$b_hl")" == "$(vg_arrays "$a_hl")" && "$(vg_arrays "$b_win")" == "$(vg_arrays "$a_hl")" ]] && r=ok || r=bad; check "the arrays are the same whichever way it was imported and loaded" $r
+# The imported scene is not compared byte for byte: every save of a scene gives its meshes new random resource ids (two headless
+# imports of one file differ by them too), so what is compared is what it holds.
+[[ -n "$(vg_blob "$a_hl")" && "$(vg_blob "$a_hl")" == "$(vg_blob "$a_win")" && "$(vg_blob "$b_hl")" == "$(vg_blob "$a_hl")" && "$(vg_blob "$b_win")" == "$(vg_blob "$a_hl")" ]] && r=ok || r=bad; check "and so is the virtual geometry data (its hash)" $r
+fi
+if want export; then
+# No export packs the page file by itself (an import lists it among its files, which an export does not read), and a scene saved
+# with external meshes loads nothing without it. Platforms that may stream get it; the web has no virtual geometry and gets the
+# scene with whole meshes and no file. No window or GPU needed.
+echo "== export: the page file where it is needed, and not on the web"
+vg_scene_project "$WORK/ex_proj"
+"$EDITOR" --headless --path "$WORK/ex_proj" --import >/dev/null 2>&1 || true
+printf '[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\n[preset.1]\n\nname="Linux"\nplatform="Linux"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.1.options]\n' >"$WORK/ex_proj/export_presets.cfg"
+"$EDITOR" --headless --path "$WORK/ex_proj" --export-pack "Web" "$WORK/ex_web.pck" >"$WORK/ex_web.log" 2>&1 || true
+"$EDITOR" --headless --path "$WORK/ex_proj" --export-pack "Linux" "$WORK/ex_linux.pck" >"$WORK/ex_linux.log" 2>&1 || true
+web_sz="$(stat -c %s "$WORK/ex_web.pck" 2>/dev/null || echo 0)"
+lin_sz="$(stat -c %s "$WORK/ex_linux.pck" 2>/dev/null || echo 0)"
+echo "packs: web ${web_sz} bytes, linux ${lin_sz} bytes"
+[[ "$web_sz" -gt 0 && "$lin_sz" -gt 0 ]] && r=ok || r=bad; check "both packs were exported" $r
+strings -a "$WORK/ex_linux.pck" | grep -q '\.vgpages' && r=ok || r=bad; check "a native pack holds the page file" $r
+! strings -a "$WORK/ex_web.pck" | grep -q '\.vgpages' && [[ "$web_sz" -gt 0 ]] && r=ok || r=bad; check "a web pack holds no page file" $r
+strings -a "$WORK/ex_web.pck" | grep -q 'exported/virtual_geometry/.*\.scn' && r=ok || r=bad; check "and the scene with whole meshes instead" $r
+l_lin="$(vg_load_pack "$WORK/ex_linux.pck")"
+l_web="$(vg_load_pack "$WORK/ex_web.pck")"
+echo "native pack: $l_lin"
+echo "web pack:    $l_web"
+[[ "$l_lin" == vg=true\ vertices=[1-9]* ]] && r=ok || r=bad; check "the native pack's scene loads, with its data, from the packed file" $r
+[[ "$l_web" == vg=false\ vertices=[1-9]* ]] && r=ok || r=bad; check "the web pack's scene loads whole, with no virtual geometry data" $r
+[[ "$(vg_arrays "$l_lin")" == "$(vg_arrays "$l_web")" && -n "$l_web" ]] && r=ok || r=bad; check "its arrays are the native pack's" $r
+[[ "$web_sz" -gt 0 && "$web_sz" -lt "$lin_sz" ]] && r=ok || r=bad; check "the web pack is smaller than the native one (the whole mesh, not the mesh and the file with the data twice)" $r
 fi
 if want field; then
 echo "== a field of rocks"

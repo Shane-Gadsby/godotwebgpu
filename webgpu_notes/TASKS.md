@@ -4394,13 +4394,13 @@ instead of in system memory. Format and code: `servers/rendering/virtual_geometr
      import's generated files, so it is a `dest_file` and an export packs it with the scene. The meshes are then saved without the
      arrays and the payload (3d, below). Meshes saved to files of their own (`save_to_file`) keep their data in the resource
      (why not: 3d). A scene with no such mesh gets no file (a stale one is
-     removed). A headless import has no renderer to read the arrays back from, so it writes no file and the data stays in
-     memory; import with a window (or xvfb) and Vulkan.
+     removed). A headless import writes the same file as a windowed one (3e: the dummy renderer
+     keeps the editor's mesh data, so the file is written from the import's own arrays).
   2. *Script.* `ArrayMesh.save_virtual_geometry_pages(path)` writes the file for one mesh and makes its data name `path`;
      save the mesh afterwards. Used by the test tier.
   The file is not made at runtime on first load: that would need a place to write (the export is read only) and a pass over
-  the whole mesh at the moment the memory is short. The web export packs the `.vgpages` too (it is listed in the import) and
-  never reads it; a web only export wastes the disk space, which is the one cost left to a later per platform filter.
+  the whole mesh at the moment the memory is short. No export packed the `.vgpages` by itself (it is listed in the import, which an export does not read) until 3e: the
+  export plugin there adds it for the platforms that stream, and leaves it out for the web.
 - **Numbers** (576 instances of the 3.2 M triangle rock, 1280x720, 16 MB budget, the same flight, `VGMEM` line of the tier):
 
 | | Process static memory | Video memory | Pages read |
@@ -4423,7 +4423,7 @@ instead of in system memory. Format and code: `servers/rendering/virtual_geometr
   system memory, and a mesh whose file is gone still drawing. Shown to be able to fail: a normal block written 4 bytes late
   in the file fails the unit test (6 assertions); the vertices of a record uploaded 12 bytes late fail the flight check
   (worst block 0.37 against 0.05); `GODOT_VG_PAGE_FILES=0` is the control for the reads and the memory checks.
-- **Left.** A per platform filter for the web export. The cluster records (80 bytes each) still stay in memory.
+- **Left.** The cluster records (80 bytes each) still stay in memory.
   `surface_get_virtual_geometry_info()` reads the payload out of the file (it sees the whole blob); do not call it every frame
   in a running game.
 
@@ -4485,6 +4485,62 @@ Three leftovers of 3c, each closed or answered.
   whole fails the scene size check, the mesh size check, the peak check and the missing file check; a flipped index in the
   rebuild fails the unit test and the tier's picture check (and `GODOT_VG_KEEP_INDEX=1` is the control that makes the memory
   check fail); the vertex hash check taken out of `PageFile::open()` fails the unit test.
+
+**Page files in headless imports and in exports (phase 3e, 2026-12-08, work task 136).** Three leftovers of 3d, and one bug
+that testing them found.
+- **A headless import writes the page file.** The cause was wider than the file: the dummy renderer's mesh storage kept a
+  surface's arrays but never its virtual geometry data (it did not copy the blob, and set/get were the base class's no-ops), so
+  a `--headless --import` (CI) saved a scene with no data at all. The editor build's dummy storage now keeps it
+  (`TOOLS_ENABLED` only: a game on the dummy renderer drops it as before), and the importer's own
+  `write_virtual_geometry_pages()` reads the arrays out of `mesh_get_surface()` as it does with a renderer. Nothing is built
+  from the import data a second time. A headless import and a windowed one (Vulkan, Xvfb) of the same glTF give a page
+  file of 4,646,956 bytes that is the same byte for byte. The imported `.scn` is not compared that way: every save gives its
+  meshes new random resource ids (`ArrayMesh_4tkwt`), so two headless imports of one file differ by a few hundred bytes too.
+  The tier compares what the scenes hold instead: the arrays' hashes and the hash of the data as the renderer returns it are
+  the same whichever way it was imported and loaded (headless import loaded headless, windowed import streaming).
+- **No export packed the page file (found by exporting, not by the task).** An import lists its generated files as
+  `dest_files`, and an export reads only the `path` and `path.<feature>` remaps, so since 3d (meshes saved without their
+  arrays) every exported pack held scenes whose meshes could not load ("Reimport the scene that has the mesh", no surface).
+  3c did not show it: the blob then held everything. `VirtualGeometryExportPlugin` (`editor/export/`) fixes it per platform.
+- **What each platform needs.**
+
+| platform | virtual geometry | what the pack gets |
+|---|---|---|
+| native, Vulkan Forward+ (Linux, Windows, macOS) | streams pages from the file | the scene as imported (external meshes) and the `.vgpages`, added by the plugin |
+| native, any other renderer or `page_files` off | none, but the arrays and the payload are read out of the file when the mesh loads | the same: the file is the only place the arrays are |
+| web | none (native only) | **the scene with whole meshes: every array in the resource, no virtual geometry data, no file** |
+
+  The web is the only platform filtered, because it is the one that can never use the data: for it the file would be packed
+  to be read once at load for the arrays, and the scene would carry data (and, for a whole blob, a `SourceRef` to a file that
+  is not there) that nothing draws. The plugin loads the imported scene (`CACHE_MODE_IGNORE`, so the editor's cached meshes
+  are untouched), swaps each `MeshInstance3D` mesh that needs a file for `ArrayMesh::duplicate_without_virtual_geometry()`
+  (one copy per mesh, as the scene shares them), packs it and adds it as a remapped file
+  (`res://.godot/exported/virtual_geometry/<hash>-<name>.scn`, the scene's own path remaps to it, as `.gdc` does for
+  scripts), so the scene's `.import` file and the page file are not exported. The web pack of the test sphere is 2.9 MB against
+  5.6 MB for the native one (which holds the scene and the file with the data in both). The check is `features.has("web")` in
+  `platform_lacks_virtual_geometry()`. A native pack whose project picks the Compatibility renderer still needs the file (the
+  arrays are in it), and an export cannot know which renderer a player will pick, so only the web is treated as having none.
+  Why an export plugin and not a file filter: the other platforms need the file, and what the web needs is a different scene,
+  not a missing file.
+  The plugin does not use the engine's scene customisation (`_begin_customize_scenes`): that loads every imported file of
+  the project on the first export. It acts only on scenes whose `.import` lists a `.vgpages`.
+- **`surface_has_virtual_geometry()` is cheap.** It asked for the whole data, which for a mesh in a page file reads the payload out
+  of the file for the copy. `RenderingServer::mesh_surface_has_virtual_geometry()` (C++ only) answers from the blob the
+  surface keeps (`MeshStorage` base: `!get().is_empty()`, RD: the kept blob). Measured 0.08 microseconds a call on a
+  mesh in a page file; reading the payload for it (the control) 129.8 microseconds.
+- **Tests.** Unit: `tests/editor/import/test_virtual_geometry_export.cpp` (3 cases, 29 assertions: the web platform test, the
+  import file's page file list, the dummy renderer keeping the data, the whole copy against the external mesh); the VG unit
+  tests are 13 cases, 202,938 assertions. Tier (`run.sh`): `headless` (headless against windowed import: file bytes, scene
+  bytes, loads both ways, same arrays), `export` (native pack holds the file and loads with the data; web pack holds none,
+  holds the whole scene, loads with no data and the same array hashes; a scene reached through a `uid://` reference loads
+  from both) and a call cost check in `importscene` (`HASVG`, under 100 microseconds). The whole tier: 80 checks, 0 failed. Shown to be able to fail: the dummy storage change disabled
+  fails the unit test (5 assertions) and leaves a headless import with no `.vgpages`; the plugin doing nothing fails the
+  native pack checks (no file, the scene loads no surface); the web test forced false puts the `.vgpages` in the web pack and
+  fails four web checks; the call check fails (129.8 microseconds) when the RD answer reads the payload.
+- **Left.** A mesh saved to its own file still keeps its data (3d). The plugin converts `MeshInstance3D` meshes, as the
+  importer collects them; if the scene had no such mesh to convert it adds the file instead, but a scene that converts one
+  and also holds another imported mesh somewhere else (a `MultiMesh` made by a post-import script) would keep that one
+  external in a web pack that has no file for it.
 
 Left (goal 2 and what this one showed):
 - **Pages from disk: done, see "Pages from a page file" below.** What it leaves in memory: the cluster records and tasks (a
