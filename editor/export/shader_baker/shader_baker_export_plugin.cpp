@@ -770,7 +770,6 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE;
 		// The ocean's compute shaders (modules/water, OceanGPU::device_supported()) ask the same question.
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_WATER;
-		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS; // Same device test as ParticleLightsRD::device_supported().
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS; // Same device test as Clouds::device_supported().
 	}
 

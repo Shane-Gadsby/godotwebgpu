@@ -43,8 +43,8 @@ namespace RendererRD {
 // The lights have no shadows and no volumetric fog contribution. webgpu_notes/TASKS.md section 2.78 has the design.
 class ParticleLightsRD {
 public:
-	// A native Vulkan-class device: the compute shader reads the particle buffer as a float array and writes the light
-	// buffers as structures, which the WebGPU driver (and the shader baker's web target) never gets to see.
+	// Any device that has compute: the shader reads the particle buffer as a float array and writes the light and the
+	// cluster element buffers as storage buffers, on WebGPU too (webgpu_notes/TASKS.md section 2.78).
 	static bool device_supported();
 
 	ParticleLightsRD();

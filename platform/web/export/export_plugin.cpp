@@ -1128,7 +1128,6 @@ enum WebNativeOnlyFeature {
 	WEB_NATIVE_ONLY_STREAMING_PACING,
 	WEB_NATIVE_ONLY_ATMOSPHERE,
 	WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS,
-	WEB_NATIVE_ONLY_PARTICLE_LIGHTS,
 	WEB_NATIVE_ONLY_SHADOW_CLIPMAPS,
 	WEB_NATIVE_ONLY_WEATHER,
 	WEB_NATIVE_ONLY_WATER,
@@ -1162,7 +1161,6 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "atmosphere_enabled", WEB_NATIVE_ONLY_ATMOSPHERE },
 	{ "environment_set_atmosphere", WEB_NATIVE_ONLY_ATMOSPHERE },
 	{ "volumetric_clouds_enabled", WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS },
-	{ "particle_lights_enabled", WEB_NATIVE_ONLY_PARTICLE_LIGHTS },
 	{ "shadow_clipmap_quality", WEB_NATIVE_ONLY_SHADOW_CLIPMAPS },
 	{ "Weather3D", WEB_NATIVE_ONLY_WEATHER },
 	{ "WeatherPreset", WEB_NATIVE_ONLY_WEATHER },
@@ -1349,9 +1347,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				break;
 			case WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS:
 				message = TTR("Volumetric clouds (used in %s) are not available on WebGPU yet. On the web no clouds are drawn.");
-				break;
-			case WEB_NATIVE_ONLY_PARTICLE_LIGHTS:
-				message = TTR("Particle lights (used in %s) are not available on WebGPU yet. On the web the particles draw but give no light.");
 				break;
 			case WEB_NATIVE_ONLY_SHADOW_CLIPMAPS:
 				message = TTR("Directional shadow clipmaps (used in %s) are not available on WebGPU yet. On the web the directional shadow uses its cascades.");
