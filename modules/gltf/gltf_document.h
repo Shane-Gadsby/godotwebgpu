@@ -65,6 +65,11 @@ public:
 		VISIBILITY_MODE_INCLUDE_OPTIONAL,
 		VISIBILITY_MODE_EXCLUDE,
 	};
+	enum TransmissionMode {
+		TRANSMISSION_MODE_IGNORE,
+		TRANSMISSION_MODE_ALPHA,
+		TRANSMISSION_MODE_REFRACTION,
+	};
 	enum ImportFlags {
 		IMPORT_FLAG_GENERATE_TANGENT_ARRAYS = 8,
 		IMPORT_FLAG_USE_NAMED_SKIN_BINDS = 16,
@@ -82,6 +87,7 @@ private:
 	RootNodeMode _root_node_mode = RootNodeMode::ROOT_NODE_MODE_SINGLE_ROOT;
 	TextureMapMode _texture_map_mode = TextureMapMode::TEXTURE_MAP_MODE_REMAP_TO_STANDARD_MATERIAL;
 	VisibilityMode _visibility_mode = VisibilityMode::VISIBILITY_MODE_INCLUDE_REQUIRED;
+	TransmissionMode _transmission_mode = TransmissionMode::TRANSMISSION_MODE_ALPHA;
 
 protected:
 	static void _bind_methods();
@@ -118,6 +124,8 @@ public:
 	TextureMapMode get_texture_map_mode() const { return _texture_map_mode; }
 	void set_visibility_mode(VisibilityMode p_visibility_mode);
 	VisibilityMode get_visibility_mode() const;
+	void set_transmission_mode(TransmissionMode p_transmission_mode);
+	TransmissionMode get_transmission_mode() const { return _transmission_mode; }
 	static String _gen_unique_name_static(HashSet<String> &r_unique_names, const String &p_name);
 
 private:
@@ -168,6 +176,12 @@ private:
 	Error _parse_textures(Ref<GLTFState> p_state);
 	Error _parse_texture_samplers(Ref<GLTFState> p_state);
 	Error _parse_materials(Ref<GLTFState> p_state);
+	// Material extensions beyond the core PBR set (gltf_material_extensions.cpp).
+	void _parse_material_extensions(Ref<GLTFState> p_state, const Dictionary &p_material_dict, Ref<StandardMaterial3D> p_material, int p_primary_texture_coord, HashMap<String, Ref<Texture2D>> &r_packed_textures, HashMap<String, int> &r_unsupported_counts);
+	void _serialize_material_extensions(Ref<GLTFState> p_state, Ref<BaseMaterial3D> p_material, const String &p_mat_name, Dictionary &r_extensions);
+	Ref<Image> _get_texture_source_image(Ref<GLTFState> p_state, GLTFTextureIndex p_texture);
+	Ref<Texture2D> _pack_clearcoat_texture(Ref<GLTFState> p_state, GLTFTextureIndex p_coat_texture, GLTFTextureIndex p_roughness_texture, const String &p_name);
+	Ref<Texture2D> _build_anisotropy_flowmap(Ref<GLTFState> p_state, GLTFTextureIndex p_texture, float p_rotation, const String &p_name);
 	void _set_texture_transform_uv1(const Dictionary &d, Ref<BaseMaterial3D> p_material);
 	void spec_gloss_to_rough_metal(Ref<GLTFSpecGloss> r_spec_gloss,
 			Ref<BaseMaterial3D> p_material);
@@ -308,4 +322,5 @@ public:
 VARIANT_ENUM_CAST(GLTFDocument::RootNodeMode);
 VARIANT_ENUM_CAST(GLTFDocument::TextureMapMode);
 VARIANT_ENUM_CAST(GLTFDocument::VisibilityMode);
+VARIANT_ENUM_CAST(GLTFDocument::TransmissionMode);
 VARIANT_BITFIELD_CAST(GLTFDocument::ImportFlags);

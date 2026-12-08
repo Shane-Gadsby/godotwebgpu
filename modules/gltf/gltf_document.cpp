@@ -2704,7 +2704,9 @@ Error GLTFDocument::_serialize_materials(Ref<GLTFState> p_state) {
 		Dictionary metal_rough_dict;
 		{
 			const Color c = base_material->get_albedo().srgb_to_linear();
-			Array arr = { c.r, c.g, c.b, c.a };
+			// Refraction takes its amount from the alpha, which KHR_materials_transmission carries instead.
+			const float alpha = base_material->get_feature(BaseMaterial3D::FEATURE_REFRACTION) ? 1.0f : c.a;
+			Array arr = { c.r, c.g, c.b, alpha };
 			metal_rough_dict["baseColorFactor"] = arr;
 		}
 		if (_image_format != "None") {
@@ -2954,6 +2956,7 @@ Error GLTFDocument::_serialize_materials(Ref<GLTFState> p_state) {
 			extensions["KHR_materials_emissive_strength"] = mat_emissive_strength;
 			p_state->add_used_extension("KHR_materials_emissive_strength");
 		}
+		_serialize_material_extensions(p_state, base_material, mat_name, extensions);
 		if (!extensions.is_empty()) {
 			mat_dict["extensions"] = extensions;
 		}
@@ -2976,6 +2979,8 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 	}
 
 	const Array &materials = p_state->json["materials"];
+	HashMap<String, Ref<Texture2D>> packed_textures;
+	HashMap<String, int> unsupported_extension_counts;
 	for (GLTFMaterialIndex i = 0; i < materials.size(); i++) {
 		const Dictionary &material_dict = materials[i];
 
@@ -3227,6 +3232,8 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 			material->set_alpha_scissor_threshold(0.5f);
 		}
 
+		_parse_material_extensions(p_state, material_dict, material, primary_texture_coord, packed_textures, unsupported_extension_counts);
+
 		if (material_dict.has("extras")) {
 			_attach_extras_to_meta(material_dict["extras"], material);
 		}
@@ -3241,6 +3248,15 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 		p_state->materials.push_back(material);
 	}
 
+	for (const KeyValue<String, int> &kv : unsupported_extension_counts) {
+		print_verbose(vformat("glTF: Ignoring %s on %d material(s).", kv.key, kv.value));
+	}
+	if (p_state->json.has("extensions")) {
+		const Dictionary &root_extensions = p_state->json["extensions"];
+		if (root_extensions.has("KHR_materials_variants")) {
+			print_verbose("glTF: KHR_materials_variants is not supported by Godot and was ignored; the default material of each primitive is used.");
+		}
+	}
 	print_verbose("Total materials: " + itos(p_state->materials.size()));
 
 	return OK;
@@ -6900,6 +6916,10 @@ void GLTFDocument::_bind_methods() {
 	BIND_ENUM_CONSTANT(VISIBILITY_MODE_INCLUDE_OPTIONAL);
 	BIND_ENUM_CONSTANT(VISIBILITY_MODE_EXCLUDE);
 
+	BIND_ENUM_CONSTANT(TRANSMISSION_MODE_IGNORE);
+	BIND_ENUM_CONSTANT(TRANSMISSION_MODE_ALPHA);
+	BIND_ENUM_CONSTANT(TRANSMISSION_MODE_REFRACTION);
+
 	BIND_BITFIELD_FLAG(IMPORT_FLAG_GENERATE_TANGENT_ARRAYS);
 	BIND_BITFIELD_FLAG(IMPORT_FLAG_USE_NAMED_SKIN_BINDS);
 	BIND_BITFIELD_FLAG(IMPORT_FLAG_DISCARD_MESHES_AND_MATERIALS);
@@ -6919,6 +6939,8 @@ void GLTFDocument::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_texture_map_mode"), &GLTFDocument::get_texture_map_mode);
 	ClassDB::bind_method(D_METHOD("set_visibility_mode", "visibility_mode"), &GLTFDocument::set_visibility_mode);
 	ClassDB::bind_method(D_METHOD("get_visibility_mode"), &GLTFDocument::get_visibility_mode);
+	ClassDB::bind_method(D_METHOD("set_transmission_mode", "transmission_mode"), &GLTFDocument::set_transmission_mode);
+	ClassDB::bind_method(D_METHOD("get_transmission_mode"), &GLTFDocument::get_transmission_mode);
 	ClassDB::bind_method(D_METHOD("append_from_file", "path", "state", "flags", "base_path"),
 			&GLTFDocument::append_from_file, DEFVAL(0), DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("append_from_buffer", "bytes", "base_path", "state", "flags"),
@@ -6939,6 +6961,7 @@ void GLTFDocument::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "root_node_mode"), "set_root_node_mode", "get_root_node_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "texture_map_mode"), "set_texture_map_mode", "get_texture_map_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "visibility_mode"), "set_visibility_mode", "get_visibility_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "transmission_mode"), "set_transmission_mode", "get_transmission_mode");
 
 	ClassDB::bind_static_method("GLTFDocument", D_METHOD("import_object_model_property", "state", "json_pointer"), &GLTFDocument::import_object_model_property);
 	ClassDB::bind_static_method("GLTFDocument", D_METHOD("export_object_model_property", "state", "node_path", "godot_node", "gltf_node_index"), &GLTFDocument::export_object_model_property);
@@ -7011,8 +7034,13 @@ HashSet<String> GLTFDocument::get_supported_gltf_extensions_hashset() {
 	supported_extensions.insert("GODOT_single_root");
 	supported_extensions.insert("KHR_animation_pointer");
 	supported_extensions.insert("KHR_lights_punctual");
+	supported_extensions.insert("KHR_materials_anisotropy");
+	supported_extensions.insert("KHR_materials_clearcoat");
 	supported_extensions.insert("KHR_materials_emissive_strength");
+	supported_extensions.insert("KHR_materials_ior");
 	supported_extensions.insert("KHR_materials_pbrSpecularGlossiness");
+	supported_extensions.insert("KHR_materials_specular");
+	supported_extensions.insert("KHR_materials_transmission");
 	supported_extensions.insert("KHR_materials_unlit");
 	supported_extensions.insert("KHR_node_visibility");
 	supported_extensions.insert("KHR_texture_transform");
@@ -7436,6 +7464,10 @@ void GLTFDocument::set_visibility_mode(VisibilityMode p_visibility_mode) {
 
 GLTFDocument::VisibilityMode GLTFDocument::get_visibility_mode() const {
 	return _visibility_mode;
+}
+
+void GLTFDocument::set_transmission_mode(TransmissionMode p_transmission_mode) {
+	_transmission_mode = p_transmission_mode;
 }
 
 String GLTFDocument::_gen_unique_name_static(HashSet<String> &r_unique_names, const String &p_name) {

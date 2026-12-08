@@ -1,0 +1,515 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Test for the clear coat, specular, anisotropy and transmission extensions"
+  },
+  "extensionsUsed": [
+    "KHR_materials_clearcoat",
+    "KHR_materials_ior",
+    "KHR_materials_specular",
+    "KHR_materials_anisotropy",
+    "KHR_materials_transmission",
+    "KHR_materials_iridescence",
+    "KHR_materials_sheen"
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "Scene",
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "Factors",
+      "mesh": 0
+    },
+    {
+      "name": "CoatOff",
+      "mesh": 1
+    },
+    {
+      "name": "Shared",
+      "mesh": 2
+    },
+    {
+      "name": "Separate",
+      "mesh": 3
+    },
+    {
+      "name": "CoatTextureOnly",
+      "mesh": 4
+    },
+    {
+      "name": "Ior15",
+      "mesh": 5
+    },
+    {
+      "name": "Ior10",
+      "mesh": 6
+    },
+    {
+      "name": "Ior20",
+      "mesh": 7
+    },
+    {
+      "name": "SpecularHalf",
+      "mesh": 8
+    },
+    {
+      "name": "SpecularGrey",
+      "mesh": 9
+    },
+    {
+      "name": "SpecularNone",
+      "mesh": 10
+    },
+    {
+      "name": "Aniso",
+      "mesh": 11
+    },
+    {
+      "name": "AnisoRotated",
+      "mesh": 12
+    },
+    {
+      "name": "Glass",
+      "mesh": 13
+    },
+    {
+      "name": "GlassAlpha",
+      "mesh": 14
+    },
+    {
+      "name": "Unsupported",
+      "mesh": 15
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Factors",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "CoatOff",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "Shared",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "Separate",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 3
+        }
+      ]
+    },
+    {
+      "name": "CoatTextureOnly",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 4
+        }
+      ]
+    },
+    {
+      "name": "Ior15",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 5
+        }
+      ]
+    },
+    {
+      "name": "Ior10",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 6
+        }
+      ]
+    },
+    {
+      "name": "Ior20",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 7
+        }
+      ]
+    },
+    {
+      "name": "SpecularHalf",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 8
+        }
+      ]
+    },
+    {
+      "name": "SpecularGrey",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 9
+        }
+      ]
+    },
+    {
+      "name": "SpecularNone",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 10
+        }
+      ]
+    },
+    {
+      "name": "Aniso",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 11
+        }
+      ]
+    },
+    {
+      "name": "AnisoRotated",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 12
+        }
+      ]
+    },
+    {
+      "name": "Glass",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 13
+        }
+      ]
+    },
+    {
+      "name": "GlassAlpha",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 14
+        }
+      ]
+    },
+    {
+      "name": "Unsupported",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 15
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Factors",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 0.8,
+          "clearcoatRoughnessFactor": 0.3
+        }
+      }
+    },
+    {
+      "name": "CoatOff",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 0.0,
+          "clearcoatRoughnessFactor": 0.3
+        }
+      }
+    },
+    {
+      "name": "Shared",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 1.0,
+          "clearcoatRoughnessFactor": 1.0,
+          "clearcoatTexture": {
+            "index": 0
+          },
+          "clearcoatRoughnessTexture": {
+            "index": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "Separate",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 1.0,
+          "clearcoatRoughnessFactor": 1.0,
+          "clearcoatTexture": {
+            "index": 0
+          },
+          "clearcoatRoughnessTexture": {
+            "index": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "CoatTextureOnly",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_clearcoat": {
+          "clearcoatFactor": 1.0,
+          "clearcoatRoughnessFactor": 0.5,
+          "clearcoatTexture": {
+            "index": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "Ior15",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_ior": {
+          "ior": 1.5
+        }
+      }
+    },
+    {
+      "name": "Ior10",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_ior": {
+          "ior": 1.0
+        }
+      }
+    },
+    {
+      "name": "Ior20",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_ior": {
+          "ior": 2.0
+        }
+      }
+    },
+    {
+      "name": "SpecularHalf",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularFactor": 0.5
+        }
+      }
+    },
+    {
+      "name": "SpecularGrey",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularColorFactor": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    },
+    {
+      "name": "SpecularNone",
+      "pbrMetallicRoughness": {}
+    },
+    {
+      "name": "Aniso",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_anisotropy": {
+          "anisotropyStrength": 0.6,
+          "anisotropyTexture": {
+            "index": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "AnisoRotated",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_anisotropy": {
+          "anisotropyStrength": 0.5,
+          "anisotropyRotation": 1.5707963267948966
+        }
+      }
+    },
+    {
+      "name": "Glass",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_transmission": {
+          "transmissionFactor": 0.8
+        }
+      }
+    },
+    {
+      "name": "GlassAlpha",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          0.5
+        ]
+      },
+      "extensions": {
+        "KHR_materials_transmission": {
+          "transmissionFactor": 0.5
+        }
+      },
+      "alphaMode": "BLEND"
+    },
+    {
+      "name": "Unsupported",
+      "pbrMetallicRoughness": {},
+      "extensions": {
+        "KHR_materials_iridescence": {
+          "iridescenceFactor": 1.0
+        },
+        "KHR_materials_sheen": {
+          "sheenRoughnessFactor": 0.5
+        }
+      }
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ],
+  "images": [
+    {
+      "uri": "coat.png"
+    },
+    {
+      "uri": "rough.png"
+    },
+    {
+      "uri": "aniso.png"
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "max": [
+        1,
+        1,
+        0
+      ],
+      "min": [
+        -1,
+        -1,
+        0
+      ]
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 36
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "data:application/octet-stream;base64,AAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AACAvwAAgD8AAAAA",
+      "byteLength": 36
+    }
+  ]
+}

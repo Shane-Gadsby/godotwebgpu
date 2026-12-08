@@ -11201,6 +11201,48 @@ browser (52 `run.sh` / `export.sh` / `bench.sh` files) `source webgpu_tests/lib/
 when the user starts it too; `WEBGPU_TESTS_AUDIBLE=1` opts out. `webgpu_tests/lib/test_launch.mjs` checks the option
 building and the lint without a browser; `local_ci.sh` runs it (also with `--quick`). See §3 trap 130.
 
+### 4.120 glTF importer and exporter: clear coat, specular and IOR, anisotropy, transmission (December 2026) *(board task 134, from the R&D Lab's AAA 3D assets)*
+
+A glTF exported from Blender arrives in Godot with its clear coat, its see-through glass and its dielectric specular, with
+no material override. The importer used to drop `KHR_materials_clearcoat` and the rest without a word; only
+`emissive_strength`, `unlit`, `pbrSpecularGlossiness` and `texture_transform` were read. `modules/gltf/gltf_material_extensions.cpp`
+(new, so the diff in `gltf_document.cpp` stays small) holds both directions, called from `_parse_materials()` and
+`_serialize_materials()`; the five extensions are in `get_supported_gltf_extensions()`.
+
+| Extension | Import | Export |
+|---|---|---|
+| `KHR_materials_clearcoat` | `clearcoat`, `clearcoat_roughness`, `FEATURE_CLEARCOAT`; a factor of 0 leaves the coat off | factors, and `clearcoat_texture` as both `clearcoatTexture` and `clearcoatRoughnessTexture` |
+| coat textures | one image for both is used as it is (Godot reads R as the amount and G as the roughness, the glTF layout); otherwise, or with only one of the two, the textures are packed into an `ImageTexture` (missing channel white, so a lone coat texture's own G cannot scale the roughness) | as above |
+| `clearcoatNormalTexture` | no Godot equivalent: one verbose warning, the coat uses the base normal | n/a |
+| `KHR_materials_ior` + `KHR_materials_specular` | `specular` (the `metallic_specular` property) = `((ior-1)/(ior+1))^2 * specularFactor / 0.08`, clamped (ior 1.5 gives 0.5, ior 1.0 gives 0); a grey `specularColorFactor` is folded in, a coloured one or the textures dropped with a verbose warning | below 0.5, `specularFactor = 2 * specular`; above, `specularFactor` 1 and an IOR that gives the F0 (so the factor stays within 0 to 1 for other viewers); nothing at 0.5 |
+| `KHR_materials_anisotropy` | `anisotropy`, `FEATURE_ANISOTROPY`; the texture becomes `anisotropy_flowmap`, **strength moved from B to A** (Godot's shader reads `texture_flowmap.rga`, direction in RG, strength in A), and `anisotropyRotation` is baked into it (a one pixel flowmap when there is no texture) | strength, and the flowmap converted back; a negative `anisotropy` is written as its magnitude and a quarter turn |
+| `KHR_materials_transmission` | per the `gltf/transmission_mode` option, below | `transmissionFactor = 1 - albedo.a` only for a material with `refraction_enabled` (the base colour's alpha is then written as 1, so it is not counted twice) |
+| `iridescence`, `sheen`, `volume`, every other `KHR_materials_*`, and root `KHR_materials_variants` | one verbose line per extension per file, with the material count | n/a |
+
+`gltf/transmission_mode` (an import option beside `gltf/texture_map_mode`, and `GLTFDocument.transmission_mode` for
+scripts; `TRANSMISSION_MODE_IGNORE`, `_ALPHA`, `_REFRACTION`; default Alpha): Alpha turns on alpha blending with
+`alpha = base alpha * (1 - transmissionFactor)`; Refraction sets `refraction_enabled` with the same alpha (Godot's refraction takes
+its amount from it); Ignore leaves the material as it was. **Deviation from the task text**: it gave
+`alpha = 1 - transmissionFactor * (1 - base alpha)`, which is the base alpha whenever that is 1, i.e. no change for a
+plain glass; the opacity that is left when a fraction `t` of the light goes through is `base alpha * (1 - t)`
+(Wedgie's canopy, alpha 0.85 and transmission 0.85, is 0.13). `transmissionTexture` is ignored with a verbose line.
+`KHR_materials_volume` is skipped. Known limit: alpha blending also fades the specular, so a transmission of 1 (the
+Khronos AnisotropyBarnLamp's glass) is invisible; Refraction mode keeps its reflections, at the price of a screen read.
+An existing `.import` file picks up the Alpha default on its next reimport.
+
+Checked on `wedgie.glb` (body: coat on, 1.0 / 0.05, its coat texture packed from two images; canopy and decals alpha
+blended) and `CarConcept.glb` (windscreen, rear window and side glass now see-through), rendered in the R&D viewer with no
+material override, before and after, in a look hand-off (`gltf-clear-coat-and-transmission-import-wedgie-a`); and importing
+the Khronos `ClearCoatTest`, `ClearcoatWicker`, `SpecularTest` (its `M1.x` rows step 0, 0.026, 0.106, 0.26, 0.5) and
+`AnisotropyBarnLamp` cleanly. `modules/gltf/tests/test_gltf_clearcoat.h` (data in `tests/data/gltf_clearcoat/`) covers
+factors only, a shared texture, packed textures, a lone coat texture, IOR/specular, anisotropy with and without a texture,
+the three transmission modes and a full export then import. `test_gltf.h`'s `gltf_import()` and
+`gltf_export_then_import()` take extra import options for it.
+
+Not offered upstream, as asked. It would suit godot-proposals #1934 (still open) on its own
+merits, as one PR of the importer, the exporter, the option and the tests; the one thing to settle first is the
+transmission approximation, which is a judgement call about what the maintainers want to ship as a default.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
