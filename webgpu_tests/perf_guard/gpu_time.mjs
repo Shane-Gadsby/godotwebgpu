@@ -1,6 +1,6 @@
 // How long does a WebGPU export's work take *on the GPU*? (TASKS.md 2.30)
 //
-//   node gpu_time.mjs --dir <export dir> [--browser chrome|firefox] [--uncapped] [--passes [--top 30] [--dims]] [--rounds N] [--settle 12000] [--size 1280x720]
+//   node gpu_time.mjs --dir <export dir> [--query "?name=value"] [--browser chrome|firefox] [--uncapped] [--passes [--top 30] [--dims]] [--rounds N] [--settle 12000] [--size 1280x720]
 //
 // api_profile.mjs says where the main thread's time goes, but uncapped, a main thread that is "100% busy" can be
 // blocked in getCurrentTexture()/submit() waiting for the GPU or the compositor, which reads exactly like CPU cost.
@@ -146,7 +146,7 @@ await page.addInitScript((PASSES) => {
 	const raf = window.requestAnimationFrame.bind(window);
 	window.requestAnimationFrame = (cb) => raf((t) => { if (G.on && !full()) G.frames++; cb(t); });
 }, PASSES);
-await page.goto(`http://127.0.0.1:${server.address().port}/`);
+await page.goto(`http://127.0.0.1:${server.address().port}/${arg('query', '')}`);
 await new Promise((r) => setTimeout(r, SETTLE));
 // --rounds N: repeat the measurement window N times and pool the results (one window of --passes is ~18 frames, and
 // passes whose work varies by frame -- SDFGI, probe updates -- need more than that to compare two builds).
