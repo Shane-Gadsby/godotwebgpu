@@ -6048,6 +6048,15 @@ Tests: `webgpu_tests/atmosphere_phase2/` (`run.sh`, 33 checks, and `bench.sh`) a
 atmosphere's shafts, moon and stars on beside weather, clipmaps and SDFGI. A second construction of the atmosphere in
 `RenderForwardClustered`'s constructor (a leak) is gone.
 
+**On the web, phase A: the sky** (2026-12-09, board task 154, merge `efe543b4b91`). `Atmosphere::sky_supported()`
+(compute, rgba16f storage and sampling: true on WebGPU) gates the sky shader's define, its bindings 16 to 18 and the
+transmittance, multi-scattering and sky-view passes, now their own compute group with no bake requirement;
+`device_supported()` is the scene half (the aerial volume, scene bindings 39 and 45, the aerial group, whose
+requirement is now `GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL`). Native vs web on the sky alone: 0 differing pixels at noon,
+golden hour, sunset, dusk and with stars; native unchanged against the old editor. Sky-view LUT 0.015 (Low) to 0.076 ms
+(Ultra) on the frames the sun moves, sky draw about 0.05 ms. `RenderingServer.is_atmosphere_supported()` is now true on
+web Forward+. Tier `webgpu_tests/atmosphere_web`. Phase B, the aerial perspective, goes through §4.122's gate.
+
 ### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+)` *(AAA list item 6, board task 114, tag `aaa`)*
 
 Boost exhaust, sparks on scrapes, water spray and crowds of effects around a craft doing 100 to 250 m/s. Native Vulkan
@@ -6196,6 +6205,9 @@ A game wanting thousands of sub-sparks should draw them as quads or tiny billboa
   artefact first. Next if a ribbon still looks polygonal on a real corner.
 - *Swept collision* (rank 5) and a second sub-emitter per parent (rank 6): not started.
 - Particle lights have no shadows and no fog scatter; a spark light inside volumetric fog will not scatter.
+- *On the web* since 2026-12-09 (board task 156, merge `1e84b671e3e`): the gate is just a RenderingDevice, the
+  shader is precompiled and baked, and the export warning is gone. Mean absolute difference against native 0.0014;
+  the Forward+ `--parity` matrix has not been run on it yet.
 - The shader bake key reference (`webgpu_tests/bake_key/reference.txt`) needs a refresh on the merged tree: this branch
   changes `shader_rd.h`, which is a toolchain input, and the check needs a release editor plus a web template.
 
@@ -6327,6 +6339,11 @@ keeps the hue under the game's bright sun.
 - **Pipeline warm-up.** The surface shader and the compute pipelines compile on first use (a few hundred ms on the
   render thread when a `WaterSurface3D` first appears); `precompile_pipelines()` of 2.75 does not know about them.
 - **Rotation and scale of the node** are ignored; only its height matters.
+- *On the web* since 2026-12-09 (board task 150, merge `e7faeedaf2a`): `OceanGPU::device_supported()` asks for compute
+  and the workgroup limits (WebGPU's minimums fit the largest FFT), so `GROUP_BAKE_REQUIRES_WATER` is never unmet. Heights
+  match native to about 7 digits, image RMSE 0.2 to 1.1 percent; GPU cost on the 4080 in Chrome Low +0.23, Medium +0.38,
+  High +0.50, Ultra +0.7 to 1.0 ms. Tier `webgpu_tests/water_web`. Still to do there: the ocean's shaders are created at
+  run time, not baked (about 0.26 s at start); Firefox and Safari untested; the underwater view is task 151.
 
 **Files.** `modules/water/*`; `servers/rendering/rendering_server{.h,.cpp}`, `rendering_server_enums.h` (the switch);
 `servers/rendering/renderer_rd/shader_rd.h` and `editor/export/shader_baker/shader_baker_export_plugin.cpp` (the bake
@@ -12225,16 +12242,17 @@ know why. Each feature was checked for whether it *can* run on WebGPU, and wheth
 | Low latency (§2.81) | No: the browser paces the page | n/a | warning |
 | Async compute (§2.86) | No: WebGPU has one queue | n/a | warning |
 | Streaming upload pacing (§2.74) | Probably: budget `writeBuffer` bytes per frame instead of mapped memory | Worth a look (task 158) | warning until then |
-| Atmosphere (§2.77) | Yes | Yes (task 154) | warning until then |
+| Atmosphere (§2.77) | Yes | Yes (task 154) | sky on the web since 2026-12-09 (phase A); aerial perspective still warned (phase B) |
 | Volumetric clouds (§2.80) | Yes, after the atmosphere | Yes, at Low (task 155) | warning until then |
-| Particle lights (§2.78) | Yes: compute into the cluster lights, no new scene texture | Yes, cheap (task 156) | warning until then |
+| Particle lights (§2.78) | Yes: compute into the cluster lights, no new scene texture | Yes, cheap (task 156) | on the web since 2026-12-09, no warning |
 | Shadow clipmaps (§2.89) | Yes | Lower: memory heavy (task 157) | warning until then |
-| Water, underwater view, weather (§2.79, §2.83, §2.85, §2.88) | Yes | Yes (tasks 150-152) | warning until then |
+| Water, underwater view, weather (§2.79, §2.83, §2.85, §2.88) | Yes | Yes (tasks 150-152) | the ocean on the web since 2026-12-09; underwater and weather still warned |
 
 Every "yes" was gated on `SUPPORTS_TEXTURE_ARRAY_BINDINGS`, the stand-in for "not WebGPU" (§3 trap 2.77-a); none of them
-needs texture array bindings. The real shared obstacle is the Forward+ scene fragment stage's 48 sampled textures, all
-already used on Chrome: the aerial perspective (and the moon's volume, binding 45), the cloud shadow (41), the weather mask
-(44) and the shadow clipmap (46) each add one. Task 153 frees slots on the web for them first.
+needs texture array bindings. The shared question is the Forward+ scene fragment stage's 48 sampled textures on Chrome: the
+aerial perspective (and the moon's volume, binding 45), the cloud shadow (41), the weather mask (44) and the shadow
+clipmap (46) each add one. This said they were all already used; they are not, see §4.122, which also has the gate each
+of these features' scene part now goes through.
 
 **The warnings.** `EditorExportPlatformWeb::_warn_native_only_features()` (`platform/web/export/export_plugin.cpp`) adds
 one export warning per feature found, in the WebGPU category, saying where it was found, why the web cannot run it and what
@@ -12273,7 +12291,20 @@ detail layer). The check fails below 8.
 features' resolution, extent and update cadence together for one slot. Instead the scene part of each feature
 compiles into the web scene shader **only when the project uses it**, decided by the same scan as the export warnings
 (§4.121), so a project without them keeps today's shader byte for byte, and a Mali GPU does not pay for code it never
-runs (§3 trap 115). That gate is built with its first user, the atmosphere's aerial perspective (task 154, phase B).
+runs (§3 trap 115).
+**The gate, as built** (2026-12-09, `07b96ed9731`). `RendererRD::SceneFeatureTextures::allows(feature)`
+(`servers/rendering/renderer_rd/scene_feature_textures.{h,cpp}`) answers yes on a native driver (a device with
+`SUPPORTS_TEXTURE_ARRAY_BINDINGS`) and, on WebGPU, reads the bit mask in the project setting
+`rendering/webgpu/scene_feature_textures` (Aerial Perspective, Cloud Shadow, Weather, Shadow Clipmaps; default none).
+Nobody is expected to set it by hand: the web export works it out (`scene_feature_textures_for_export()`,
+`editor/export/scene_feature_texture_scan.cpp`, the same kind of scan as the warnings: `atmosphere_enabled`,
+`volumetric_clouds_enabled`, `Weather3D`, `shadow_clipmap_quality` and their RenderingServer calls; the cloud shadow
+implies the aerial perspective) and writes it into the exported project through `get_custom_project_settings()`. The
+shader baker's WebGPU target (`get_target_scene_feature_textures()`) sets the same mask with
+`SceneFeatureTextures::set_bake_mask()` before it refreshes the general defines and folds it into the customisation
+hash, so the baked scene shader is the one the exported project asks for. Each feature's scene part (its define, its
+binding and the texture behind it) must ask `allows()`, all from the same answer, or `uniform_set_create` fails on the
+web. Users: weather (task 152) and the aerial perspective (task 154, phase B), then clouds (155) and clipmaps (157).
 If a real project ever runs out, the cheapest slot to free is packing `ltc_lut1`/`ltc_lut2` into one array, at the
 price of touching upstream's area light code.
 
