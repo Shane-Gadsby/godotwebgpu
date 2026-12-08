@@ -561,7 +561,10 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 			external_file = nullptr;
 		}
 		if (external_file == nullptr) {
-			ERR_FAIL_COND_MSG(!_virtual_geometry_materialise(new_surface), "Virtual geometry: the mesh was saved without its arrays and its page file is missing or changed. Reimport the scene.");
+			if (!_virtual_geometry_materialise(new_surface)) {
+				memdelete(s);
+				ERR_FAIL_MSG("Virtual geometry: the mesh was saved without its arrays and its page file is missing or changed. Reimport the scene.");
+			}
 		}
 	}
 

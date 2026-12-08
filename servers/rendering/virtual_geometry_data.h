@@ -296,10 +296,11 @@ Vector<uint8_t> upgrade(const Vector<uint8_t> &p_data);
 // payload words, then the vertices its list names, gathered out of the surface's vertex data in the surface's own layout
 // (the position block, then the normal and tangent block, then the attribute block, `vertex_count` vertices each), which is
 // what a slot of the GPU's vertex pool holds. After the records come the surface's own arrays (vertex, attribute, index and
-// LOD index data), from which the renderer makes the ordinary buffers when something needs them. The blob, still saved
-// whole in the resource (so the mesh works without the file, and wherever virtual geometry does not run), names the file
+// LOD index data), from which the renderer makes the ordinary buffers when something needs them. The blob names the file
 // and its section in a SourceRef; the renderer then keeps the blob without its payload and the surface without its arrays,
-// and reads pages from the file on worker threads.
+// and reads pages from the file on worker threads. A resource saves the blob whole (so the mesh works without the file, and
+// wherever virtual geometry does not run) or, when saved external (see is_external()), without its payload and without the
+// surface's arrays: such a mesh needs its file, and a loader that does not stream reads the arrays out of it.
 //
 // A section: PageFileHeader, `page_count` PageFileEntries, the records, then the arrays at `arrays_offset`: three uint64
 // sizes (vertex, attribute, index data), the three arrays (each padded to four bytes), then per LOD a float edge length, a
