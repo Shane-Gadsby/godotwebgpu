@@ -104,6 +104,10 @@ VirtualGeometryRD::VirtualGeometryRD() {
 	if (OS::get_singleton()->has_environment("GODOT_VG_STREAM_UPLOAD_MB")) {
 		upload_bytes_per_frame = (uint64_t)(MAX(0.0, (double)OS::get_singleton()->get_environment("GODOT_VG_STREAM_UPLOAD_MB").to_float()) * 1024.0 * 1024.0);
 	}
+	if (OS::get_singleton()->has_environment("GODOT_VG_DEFORMED")) {
+		deformed_enabled = OS::get_singleton()->get_environment("GODOT_VG_DEFORMED") != "0";
+	}
+	deformed_bind_bounds = OS::get_singleton()->has_environment("GODOT_VG_DEFORMED_BOUNDS") && OS::get_singleton()->get_environment("GODOT_VG_DEFORMED_BOUNDS") == "1";
 	max_visible_indices = (uint32_t)MIN((int64_t)MAX(1000, (int)GLOBAL_GET("rendering/virtual_geometry/max_visible_triangles")) * 3, (int64_t)UINT32_MAX / 2);
 	print_statistics = OS::get_singleton()->has_environment("GODOT_VG_STATS");
 	// GODOT_VG_FIXED_SLOTS=words,vertices: a page takes a whole slot of either (the pool as it was before phase 3f), for A/B runs.
@@ -1617,7 +1621,7 @@ RID VirtualGeometryRD::build_current_depth_pyramid(const Ref<RenderSceneBuffersR
 	return rb->get_texture(context, hzb_name);
 }
 
-uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view) const {
+uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, float p_margin) const {
 	// The most clusters a cut can hold is the number at the finest level.
 	uint32_t capacity = MIN(p_surface->leaf_cluster_count, p_context == CONTEXT_SHADOW ? max_clusters_per_shadow_view : max_clusters_per_instance);
 	if (p_context == CONTEXT_SHADOW) {
@@ -1626,7 +1630,7 @@ uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU
 		// each at the full size would cost memory a frame's worth of shadow views cannot spare. Generous on purpose: a
 		// cut that outgrows its region loses clusters (counted by the cull and warned about).
 		const float radius = p_surface->radius * p_max_scale;
-		const float distance = p_view.orthogonal ? 1.0f : MAX((p_instance.transform.origin - p_view.camera_position).length() - radius, p_view.z_near);
+		const float distance = p_view.orthogonal ? 1.0f : MAX((p_instance.transform.origin - p_view.camera_position).length() - radius - p_margin, p_view.z_near);
 		const float diameter = 2.0f * radius * p_view.pixel_scale / distance / MAX(p_view.error_threshold, 0.1f);
 		const float estimate = 256.0f + diameter * diameter * 0.25f;
 		capacity = MIN(capacity, (uint32_t)MIN(estimate, 1.0e9f));
@@ -1634,7 +1638,7 @@ uint32_t VirtualGeometryRD::_region_capacity(Context p_context, const SurfaceGPU
 	return MAX(capacity, 1u);
 }
 
-void VirtualGeometryRD::_cluster_range(const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, uint32_t &r_first, uint32_t &r_count) {
+void VirtualGeometryRD::_cluster_range(const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, float p_margin, uint32_t &r_first, uint32_t &r_count) {
 	r_first = 0;
 	r_count = p_surface->cluster_count;
 	if (p_surface->levels.is_empty()) {
@@ -1643,8 +1647,8 @@ void VirtualGeometryRD::_cluster_range(const SurfaceGPU *p_surface, const CullIn
 	// How far the instance's clusters can be from the camera, and how much one unit of error is in pixels there.
 	const float radius = p_surface->radius * p_max_scale;
 	const float distance = (p_instance.transform.origin - p_view.camera_position).length();
-	const float far_distance = distance + radius;
-	const float near_distance = MAX(distance - radius, p_view.z_near);
+	const float far_distance = distance + radius + p_margin;
+	const float near_distance = MAX(distance - radius - p_margin, p_view.z_near);
 	const float pixels = p_max_scale * p_view.pixel_scale;
 	// A hair of room each way for the float differences between here and the shader.
 	const float threshold = p_view.error_threshold;
@@ -1836,14 +1840,21 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		g.base_index = ci.base_index;
 		g.region_offset = total_commands;
 		// A draw's offset must be known on the CPU, so each instance owns a fixed-size region.
-		_cluster_range(s, ci, g.max_scale, p_views[ci.view_index], g.cluster_first, g.cluster_count);
+		// A deformed instance's clusters can be nearer the camera than their bind pose says, by about as much as the mesh is
+		// big at most; the cull shortens their distances by this much (and tests no frustum or depth pyramid for them).
+		const float margin = ci.deformed ? DEFORMED_MARGIN * s->radius * g.max_scale : 0.0f;
+		g.margin = margin;
+		g.flags = (ci.deformed && !deformed_bind_bounds) ? (uint32_t)INSTANCE_FLAG_DEFORMED : 0u;
+		g.pad0 = 0;
+		g.pad1 = 0;
+		_cluster_range(s, ci, g.max_scale, p_views[ci.view_index], margin, g.cluster_first, g.cluster_count);
 		if (s->partial) {
 			// A coarse cluster can stand in for finer ones that are not resident, so the level run does not hold.
 			g.cluster_first = 0;
 			g.cluster_count = s->cluster_count;
 		}
 		// A cut holds no more clusters than the levels it can come from do.
-		g.region_capacity = MAX(1u, MIN(_region_capacity(p_context, s, ci, g.max_scale, p_views[ci.view_index]), g.cluster_count));
+		g.region_capacity = MAX(1u, MIN(_region_capacity(p_context, s, ci, g.max_scale, p_views[ci.view_index], margin), g.cluster_count));
 		g.count_slot = k;
 		g.view_index = ci.view_index;
 		{
@@ -1851,7 +1862,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 			// most all of the mesh), so the first frame, before the GPU's own count is known, has room.
 			const View &v = p_views[ci.view_index];
 			const float radius = s->radius * g.max_scale;
-			const float distance = v.orthogonal ? 1.0f : MAX((ci.transform.origin - v.camera_position).length() - radius, v.z_near);
+			const float distance = v.orthogonal ? 1.0f : MAX((ci.transform.origin - v.camera_position).length() - radius - margin, v.z_near);
 			const float pixels = radius * v.pixel_scale / distance;
 			const float area = 3.1416f * pixels * pixels / MAX(v.error_threshold * v.error_threshold, 0.01f);
 			estimated_triangles += (uint64_t)MIN(2.0f * area, (float)s->source_triangle_count);

@@ -2140,15 +2140,21 @@ Vector<uint8_t> ArrayMesh::build_virtual_geometry_from_arrays(const Array &p_arr
 	return build_virtual_geometry_func(positions.ptr(), positions.size(), normals.size() == positions.size() ? normals.ptr() : nullptr, uvs.size() == positions.size() ? uvs.ptr() : nullptr, (const uint32_t *)indices.ptr(), indices.size());
 }
 
+// Skinned and blend-shaped surfaces are deformed by the renderer into a vertex buffer of each instance: their virtual geometry
+// data stays whole in the mesh (no page file, no external arrays), and their pages index the surface's own vertices.
+bool ArrayMesh::_surface_is_deformed(int p_surface) const {
+	return (surfaces[p_surface].format & (ARRAY_FORMAT_BONES | ARRAY_FORMAT_WEIGHTS)) || blend_shapes.size() > 0;
+}
+
 Error ArrayMesh::generate_virtual_geometry() {
 	ERR_FAIL_NULL_V_MSG(build_virtual_geometry_func, ERR_UNAVAILABLE, "Virtual geometry cannot be built: the meshoptimizer module is not available.");
 	if (mesh.is_null()) {
 		return ERR_UNCONFIGURED;
 	}
 	for (int i = 0; i < surfaces.size(); i++) {
-		// Static triangle surfaces only: skinned and blend-shaped meshes change shape, and the cluster DAG cannot follow.
-		const uint64_t format = surfaces[i].format;
-		if (surfaces[i].primitive != PRIMITIVE_TRIANGLES || (format & (ARRAY_FORMAT_BONES | ARRAY_FORMAT_WEIGHTS)) || blend_shapes.size() > 0 || surfaces[i].is_2d) {
+		// Triangle surfaces. Skinned and blend-shaped ones are built from their bind pose: the cluster DAG is a set of indices
+		// into the surface's own vertices, which the renderer deforms as before (TASKS.md 2.72, phase 3g).
+		if (surfaces[i].primitive != PRIMITIVE_TRIANGLES || surfaces[i].is_2d) {
 			continue;
 		}
 		Vector<uint8_t> data = build_virtual_geometry_from_arrays(surface_get_arrays(i));
@@ -2169,7 +2175,7 @@ Error ArrayMesh::write_virtual_geometry_pages(const Ref<FileAccess> &p_file, con
 	}
 	RS *rs = RS::get_singleton();
 	for (int i = 0; i < surfaces.size(); i++) {
-		if (!surface_has_virtual_geometry(i)) {
+		if (!surface_has_virtual_geometry(i) || _surface_is_deformed(i)) {
 			continue;
 		}
 		const RenderingServerTypes::SurfaceData sd = rs->mesh_get_surface(mesh, i);
@@ -2231,9 +2237,9 @@ Error ArrayMesh::save_virtual_geometry_pages(const String &p_path, bool p_extern
 	ERR_FAIL_COND_V_MSG(p_path.is_empty(), ERR_INVALID_PARAMETER, "The page file's path is empty.");
 	int count = 0;
 	for (int i = 0; i < surfaces.size(); i++) {
-		count += surface_has_virtual_geometry(i) ? 1 : 0;
+		count += (surface_has_virtual_geometry(i) && !_surface_is_deformed(i)) ? 1 : 0;
 	}
-	ERR_FAIL_COND_V_MSG(count == 0, ERR_UNAVAILABLE, "The mesh has no virtual geometry data (see generate_virtual_geometry()).");
+	ERR_FAIL_COND_V_MSG(count == 0, ERR_UNAVAILABLE, "The mesh has no virtual geometry data for a page file (see generate_virtual_geometry(); skinned and blend-shaped surfaces keep theirs in the mesh).");
 	Error err = OK;
 	{
 		Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE, &err);

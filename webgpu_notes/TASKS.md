@@ -4010,7 +4010,7 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3F BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3G BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -4034,8 +4034,8 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
 - **Where it is built.** `modules/meshoptimizer/virtual_geometry_builder.cpp` (the module that already links the
   library; the vendored meshoptimizer is 1.3 and has everything needed, so no update). Entry points: the scene
   import option **Generate > Virtual Geometry** on a mesh (per mesh, default off, in Advanced Import), and
-  `ArrayMesh.generate_virtual_geometry()` for scripts and procedural meshes. Only static triangle surfaces are
-  eligible (no skin, no blend shapes, no custom primitive types).
+  `ArrayMesh.generate_virtual_geometry()` for scripts and procedural meshes. Triangle surfaces are eligible (no custom
+  primitive types); skinned and blend-shaped ones too since phase 3g, built from the bind pose.
 - **Where it draws.** A separate path in new files (`servers/rendering/renderer_rd/virtual_geometry/`,
   `shaders/virtual_geometry/`). The surface stays in the scene as an ordinary element of the opaque render list, so its
   material, shader variants, lighting and the depth prepass all work unchanged. `RenderForwardClustered` makes three
@@ -4071,8 +4071,8 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
 - **What draws through the cull, and what does not.** The camera's opaque list, the **motion list** (the moving surfaces
   FSR 2 and DLSS draw in a pass of their own, with motion vectors from the element's previous transform as for any
   element), **reflection probes**, and since phase 2 the **shadow maps** of directional lights (every cascade), omni
-  lights in cube mode (every face) and spot lights. Transparent and alpha-blended surfaces, skinned or blend-shaped
-  meshes (not built), multimesh, particles, XR (multiview) and shadow maps made with dual paraboloid projection (omni
+  lights in cube mode (every face) and spot lights, and since phase 3g skinned and blend-shaped meshes. Transparent and
+  alpha-blended surfaces, multimesh, particles, XR (multiview) and shadow maps made with dual paraboloid projection (omni
   lights in that mode, area lights) draw the normal full mesh.
 - **Shadows (phase 2).** Each shadow view is one more entry in the array of views the cull reads (`views[]`, a storage
   buffer; each cull instance names its view), so every shadow view of a batch (`_render_shadow_begin()` to
@@ -4646,7 +4646,149 @@ Left (goal 2 and what this one showed):
 - ~~The CPU copy keeps the index data for the fallback buffers~~: done in 3d (above); the LOD index data is still kept.
 - ~~Slots have room for 2048 vertices whether a page uses them or not~~: done in 3f (above): a page takes runs of words
   and vertices of the size it needs.
-- Skinned and blend-shaped surfaces keep the previous path (their buffers stay, only the triangles stream).
+- Skinned and blend-shaped surfaces: done in 3g (above), triangles only: their buffers stay.
+
+**Skinned and blend-shaped surfaces (phase 3g, 2026-12-08, work task 138).** Until now a surface with bones, weights or
+blend shapes got no cluster data at all (the builder skipped it, the renderer never drew a mesh instance through the cull).
+*Design, written before the code; the measurements that decided between the options are in "Numbers" below.*
+
+*How Forward+ deforms a mesh today.* A `MeshInstance3D` with a skeleton or blend shapes owns a `MeshStorage::MeshInstance`.
+When it is visible and its skeleton's version or its blend weights changed, `update_mesh_instances()` runs the skeleton
+compute shader once for every vertex of the surface (one thread per vertex: it reads the base position and normal and
+tangent (20 bytes), the bones and weights (16 bytes) and the blend shape deltas, and writes 20 bytes) into a vertex buffer
+the instance owns (two of them with motion vectors). Every pass then draws from that buffer with the base mesh's attribute
+buffer and index buffer, through a vertex array of the instance's. So the cost has three parts, all independent of how much
+of the mesh is on screen: the output buffer, the compute pass over every vertex, and the raster of every triangle.
+
+*The options.*
+- **A. Leave it out** (what shipped). The crowd costs V vertices of skinning and T triangles of raster per character.
+- **B. Cluster indices over the instance's skinned buffer.** The cull picks clusters as it does for a static mesh and writes
+  global indices (the page's vertex list, as with `streaming/vertices` off); the draw binds the mesh instance's vertex array
+  instead of the pool's. Skinning is unchanged and runs on the whole base mesh, so blend shapes and skinning are free of any
+  new code and the vertices the draw reads are exactly the normal path's. Costs: nothing new in VRAM except the page pool and
+  the cluster records; saves the raster of what is not selected (triangles, and the vertex shader runs over them), not the
+  skinning.
+- **C. Skin the pool per instance.** Every instance would need its own copy of the resident vertices, which is more video
+  memory per character than the whole skinned buffer when the mesh is resident. Rejected without building.
+- **D. Skin after the cull, per drawn cluster.** One compute pass over the clusters the cull chose (indirect, a workgroup a
+  cluster, up to 64 vertices) writes their skinned vertices into a per-frame buffer, and the draw reads that. VRAM and
+  skinning cost follow what is drawn (about 1.3 to 2 times the drawn triangles' vertices) instead of V per character. What
+  it needs: the bone indices and weights in the vertex pool (16 bytes a vertex more, and a page file format change), the
+  blend shape deltas streamed as well (a shape is 20 bytes a vertex, many shapes), the previous frame's bone palette for
+  motion vectors (the instance's second buffer is the previous frame's skin of *every* vertex, which a chosen-cluster buffer
+  cannot be: the clusters differ from frame to frame), attributes copied beside the positions (a draw has one index space), and
+  a second cull-to-draw dependency in every pass that draws. Its ceiling is the skinning pass's share of the frame plus the
+  skinned buffers' memory, so it is only worth building if the numbers say that share is large.
+
+*Culling bounds for a deforming mesh.* The clusters' spheres are in the bind pose. A posed arm can be outside every bind
+pose sphere, so for an instance with a mesh instance the cull does not test a cluster's or a task's sphere against the frustum
+or the depth pyramid (the scene's own visibility test already used the posed AABB, and an instance that fails it never reaches
+the cull); the level of detail test is unchanged and still decides every cluster of a group the same way (all of a group use
+the group's one sphere and error, so the drawn set is a consistent cut whatever the pose; the error is a bind pose error, and a
+joint that stretches the mesh stretches the error with it, which at crowd distances is under the threshold's own slack). That
+costs the cluster level frustum and occlusion culling of these instances only, which for a character is small against what
+the level of detail test removes.
+
+*Choice: B, built; D measured and not built.* The numbers below decided it: B takes a crowd of 100 characters of 482 K
+triangles from 5.5 ms of GPU to 1.4 ms (4 times), and it is the part every later step needs (the candidate rule, the bounds
+rule, the data, the tier). D's ceiling on top of that is the skinning pass, 0.71 ms of B's 1.39 ms in the biggest crowd (51%)
+and 0.18 of 0.55 ms (32%) at 121 K triangles, plus the instances' deformed copies (484 MB for the 100 characters, twice with
+motion vectors); at 11 K triangles skinning is 0.03 of 0.23 ms, and virtual geometry itself is the loss. That is worth
+doing for crowds of characters of 100 K vertices and more and for nothing smaller, and its open problems (below, "Left")
+are each a design of their own, so it is recorded with its numbers rather than built into this change.
+
+*As built.*
+- **Data.** `generate_virtual_geometry()`, the importer option and `ImporterMesh` build the DAG for surfaces with bones,
+  weights or blend shapes, from the bind pose (the simplifier is blind to the skin: see "Left"). Such a surface is **not**
+  written to a page file and never saved without its arrays (`ArrayMesh::_surface_is_deformed()`), and `MeshStorage` never
+  defers its buffers (as before: `_mesh_surface_can_defer()` refuses bones, weights and blend shapes), so its pages stream
+  **words only** into a pool that holds no vertices (the existing `streaming/vertices` off path: a page keeps its vertex
+  list, and the cull writes the surface's own vertex indices). Its blob stays whole in the mesh.
+- **Drawing.** `_virtual_geometry_candidate()` no longer refuses an element with a mesh instance. The draw loop already
+  binds `mesh_instance_surface_get_vertex_arrays_and_format()` when the element has one and no vertex pool is named, and
+  that vertex array is in the surface's own index space (the instance's deformed positions and normals, the base
+  attributes, the previous frame's buffer for motion vectors), so the cull's indices work unchanged in the colour,
+  depth, shadow and motion passes. The skeleton compute shader still runs once per instance per change, before the
+  passes, on every vertex: B does not reduce it. `RENDER_TIMESTAMP("Skin Mesh Instances")` now brackets that pass, so
+  `--gpu-profile` shows it.
+- **Bounds.** The clusters' spheres are the bind pose's, and a pose can carry a body anywhere (root motion in the
+  skeleton, a raised arm). `CullInstance::deformed` (from the element's mesh instance) sets `InstanceGPU::flags`; for a
+  flagged instance the shader tests **no frustum plane and no depth pyramid** for a task or a cluster (the scene's own
+  visibility test already used the posed AABB, so an instance outside the view never reaches the cull), and takes
+  `margin = 0.5 * radius` off every distance it projects an error with (and the CPU's level range and region
+  capacities the same way), so a limb nearer the camera than its bind pose says is never drawn at a coarser level than
+  the normal path would. The task test stays an exact bound of the cluster test, so the drawn set is still a cut every
+  group agrees on, whatever the pose. `InstanceGPU` grew from 80 to 96 bytes (margin, flags, two spare words).
+  `GODOT_VG_DEFORMED=0` leaves deformed surfaces out (A/B runs and the tier's control), `GODOT_VG_DEFORMED_BOUNDS=1`
+  tests them against the bind pose's bounds as a static mesh (the control for the bounds rule).
+- **Debug views** draw a surface's bind pose vertices, so deformed instances are not candidates while one is on (they draw
+  normally).
+
+*Numbers* (`skinned.gd`: capsule bodies with 5 bones, blended along the body, each character with its own skeleton posed
+every frame, a 1280x720 window, error threshold 1 px, RTX 4080 SUPER with other workers on the machine; GPU time is the
+viewport's, which includes the skinning pass; `--gpu-profile` for the passes). 100 characters unless said:
+
+| triangles a character (vertices) | normal path GPU | virtual geometry GPU | skinning pass | triangles drawn | video memory |
+|---|---|---|---|---|---|
+| 11 K (5.7 K) | 0.205 ms | 0.226 ms (the cull 0.075) | 0.031 ms | 1.12 M to 0.15 M | 49.5 to 87.6 MB |
+| 121 K (61 K) | 1.404 ms | 0.554 ms (cull 0.112) | 0.18 ms | 12.1 M to 0.53 M | 158 to 226 MB |
+| 482 K (242 K) | 5.525 ms | 1.389 ms (cull 0.124) | 0.71 ms | 48.2 M to 1.17 M | 522 to 603 MB |
+| 482 K, 16 characters | 0.939 ms | 0.382 ms (cull 0.095) | 0.11 ms | 7.7 M to 0.27 M | 134 to 174 MB |
+
+With deformed surfaces left out (`GODOT_VG_DEFORMED=0`) the big crowd is 5.494 ms and 48.2 M triangles, the normal path's
+figures; with no data on the mesh 5.545 ms. So a small body is not worth the cull (the importer option is per mesh and
+off), and a heavy crowd is 4 times cheaper. **Video memory is not what this buys:** the surfaces keep their buffers and each
+instance its deformed copy (100 x 242,205 vertices x 20 bytes = 484 MB of the 491 MB of buffers), and the cull adds its
+pool and its buffers, the transient index buffer being sized from the first frame's estimate (about 2 triangles a pixel
+up to the whole mesh) and never shrunk (+148 MB in the tier's closer crowd, which is the whole of the difference there).
+The tier's own run of the big crowd: 5.58 to 1.50 ms, 48.1 M to 1.45 M triangles, 522 to 670 MB.
+
+Parity against the normal path (the crowd of 64, `SK_LIMIT` 0.03, which is the tier's 0.06 halved: a crowd fills less of the
+picture than the field of rocks): pose 0.0184, blend shape 0.0183, sun's shadows 0.0173, FSR 2 and moving surfaces 0.0176,
+TAA 0.0119, a pose that has left its bind pose bounds (the camera follows the body 40 m along x) 0.0103; 20 frames of the
+animating crowd worst RMSE 0.0185 and worst 80 x 45 block 0.050. Main thread (CPU outside the present call, p99 of frames 65
+to 130): normal path 0.88 ms, virtual geometry 1.03 ms (worst frame 0.89 and 1.26). The same flight of rocks as the
+streaming section's, against an editor of the merge base built the same way (`dev_mode=yes`), three alternating pairs: the
+streaming p99 minus the resident one was 0.53, 0.34, 0.02 ms here and 0.42, 0.82, -0.01 ms there, so the change adds
+nothing; the one tier run where that check failed (reference 1.65 ms, streaming 4.31) had a load average of 5 from other
+workers, and it passed when run again (see the status line).
+
+Tests. Doctests: unchanged (16 cases, 203,057 assertions, the data layer is untouched). Tier (`run.sh`): section `skinned`
+(parity for five arms and the bounds arm, an animating sequence, three controls, the crowd's GPU time under half, memory
+within 40%, the hitch), section `importskin` (a skinned glTF imported with the option: data, no page file, drawn through the
+cull), and the import checks now say a skinned and a blend-shaped surface get data and no page file. Each new check shown
+able to fail:
+- every picture and triangle check: with `GODOT_VG_DEFORMED=0` the triangle checks fail (the control run draws the normal
+  path's 7,756,802 triangles) and, in the skinned scene import, the "drawn through the cull" check fails (220 against 220);
+- the parity limit: a picture of the bind pose (the same crowd with no skeleton) reads RMSE 0.088 against the posed one, over
+  the 0.03 limit (the tier's own 0.06 limit would not have seen it: 0.053), which is the control that the comparison sees a
+  missing deformation;
+- the bounds rule: with `GODOT_VG_DEFORMED_BOUNDS=1` the crowd that left its bind pose bounds draws 2 triangles where
+  the rule draws 28,944 (RMSE 0.037 against the normal path's picture).
+
+Status 2026-12-08 (3g): the whole tier is green, 115 checks: the full run read 114 passes and one failure, the streaming
+section's main thread hitch check (reference 1.65 ms, streaming 4.31, with a load average of 5 from other workers; against
+an editor of the merge base built the same way the three alternating pairs showed no difference, above), and the streaming
+section run again passed all 35 of its checks (reference 0.58 ms, streaming 1.08). A look with a clip of each path (the animated
+crowd, normal against virtual geometry) is on the board.
+
+Left (3g):
+- **D, skinning after the cull** (above: 0.71 of 1.39 ms and 484 MB in the 100 character crowd). What it must solve, each of
+  which B gets for free from the instance's buffer: blend shapes (the weights are a buffer per instance, with no bindless
+  indexing, so one dispatch an instance); motion vectors (the previous frame's deformed copy of every vertex the cut did not
+  draw then, so D would fall back to B while a viewport wants them); a vertex format per transient buffer (a draw has one index
+  space, so the attributes are copied too); a skin pass for the camera's cut, the motion cut and each shadow view's own cut;
+  growth of the transient buffers like the index buffer. Start from the cull, which already writes each drawn cluster's vertex
+  table position (`local`) before the page's vertex list is read: indices of `transient base + local` and a work list of
+  (instance, cluster, base) are one more write there.
+- **The cull's buffers are sized from the first frame's estimate and never shrink** (+148 MB in the closer crowd). It is every
+  virtual geometry mesh's cost, not the skinned ones'; the GPU's own count could size it after a few frames.
+- **The simplifier does not see the skin.** A coarse level collapses edges across a joint by their bind pose error alone, so a
+  heavily bent joint can show a coarse level's shape more than the normal path would. Not seen in the crowd's pictures (worst
+  block 0.05); the weights would go in as attributes of `meshopt_simplifyWithAttributes` if a character shows it.
+- **Cluster bounds for a deformed instance are not used for culling at all** (above), so an instance half out of the view draws
+  all its clusters. A per-instance posed AABB tested against the bind pose's clusters' bounds, grown by the pose's displacement
+  from the skeleton, would give back the cluster level frustum test.
 
 **Format, API and settings added in phase 3** (for the games using this):
 `rendering/virtual_geometry/use_hierarchy` (true), `max_visible_triangles` (16 M, the transient index buffer's cap),
@@ -4771,6 +4913,19 @@ has nothing to add: the cull and debug shaders are compute and a dedicated draw 
   Looking at every evictable page for one that makes the run (giving up a younger page), and packing at most once a frame,
   brought it to 74 and under 1 ms over. The tier's picture check at 12 MB is what proves the packing moves data correctly:
   three broken packings read a worst block of 0.44 against the real 0.0375.
+- **Trap 2.72-s: a deforming mesh's bounds are not where its clusters are.** The clusters' spheres are the bind pose's. A
+  crowd that stands inside the view in its bind pose and is carried out of it by the pose (or the other way round) loses
+  or keeps clusters by the wrong test, and a picture of a crowd near its bind pose never shows it. The bounds arm of the
+  tier moves every body 40 m by the skeleton and puts the camera there: with the flag off (`GODOT_VG_DEFORMED_BOUNDS=1`) it
+  draws 2 triangles where it should draw 28,944, and its picture alone (RMSE 0.037) would have passed the tier's own 0.06.
+- **Trap 2.72-t: an error in a `-s` script's `_init` is not a failed run.** `root.get_viewport()` is null there (`root` is the
+  window, a viewport itself: `root.virtual_geometry_enabled`), and the assignment error left the whole check running with
+  the viewport's default (virtual geometry off): both "drawn" counts came out as the normal path's, and the first version
+  of the skinned scene check passed or failed for no reason it was about. Look for `SCRIPT ERROR` in a check's output before
+  trusting a number from it.
+- **Trap 2.72-u: a mesh with LODs from an import hides the cull in a triangle count.** The glTF import makes mesh LODs, so the
+  normal path already draws 220 triangles of 28,224 at 30 m; "the cull draws fewer" cannot be the check there. Compare with
+  the count the same scene gives with `GODOT_VG_DEFORMED=0`.
 
 
 ### 2.73 AAA gap list for native Vulkan Forward+ `OPEN` *(agreed with the user 2026-12-06; board tasks 109-122, tag `aaa`)*

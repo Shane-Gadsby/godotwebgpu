@@ -905,8 +905,9 @@ Ref<ArrayMesh> ImporterMesh::get_mesh(const Ref<ArrayMesh> &p_base) {
 				mesh->surface_set_name(mesh->get_surface_count() - 1, surfaces[i].name);
 			}
 			// Virtualized geometry is built from the very arrays the surface was made from, so the clusters index its vertices.
-			// Only static triangle surfaces: skinned and blend-shaped ones change shape, which the cluster DAG cannot follow.
-			if (virtual_geometry && ArrayMesh::build_virtual_geometry_func && surfaces[i].primitive == Mesh::PRIMITIVE_TRIANGLES && bs_data.is_empty() && surfaces[i].arrays.size() == Mesh::ARRAY_MAX && surfaces[i].arrays[Mesh::ARRAY_BONES].get_type() == Variant::NIL) {
+			// Skinned and blend-shaped surfaces too: their clusters index the bind pose's vertices, which the renderer deforms as it
+			// does without them (TASKS.md 2.72, phase 3g).
+			if (virtual_geometry && ArrayMesh::build_virtual_geometry_func && surfaces[i].primitive == Mesh::PRIMITIVE_TRIANGLES && surfaces[i].arrays.size() == Mesh::ARRAY_MAX) {
 				Vector<uint8_t> data = ArrayMesh::build_virtual_geometry_from_arrays(surfaces[i].arrays);
 				if (!data.is_empty()) {
 					RS::get_singleton()->mesh_surface_set_virtual_geometry(mesh->get_rid(), mesh->get_surface_count() - 1, data);
