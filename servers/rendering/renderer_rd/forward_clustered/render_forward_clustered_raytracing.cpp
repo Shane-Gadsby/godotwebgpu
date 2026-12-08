@@ -149,15 +149,39 @@ static void _raytracing_texture_indices(const SceneShaderForwardClustered::Shade
 	}
 }
 
+// A float material parameter (or the shader's default), or p_default when there is none.
+static float _raytracing_material_float(const SceneShaderForwardClustered::ShaderData *p_shader, RID p_material, const StringName &p_name, float p_default) {
+	const Variant value = _raytracing_material_param(p_shader, p_material, p_name);
+	return (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT) ? float(value) : p_default;
+}
+
 // What a ray that hits this surface off screen sees (RaytracingScene's hit table, rt_hit_inc.glsl): the material's albedo
-// colour, its albedo texture (averaged on the GPU once) and its emission, read from the parameters StandardMaterial3D sets
-// (albedo, texture_albedo, emission, emission_energy) or a custom shader's uniforms of the same names. A shader that has
-// none of them is a mid grey that emits nothing.
-static void _raytracing_hit_material(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material, RendererRD::RaytracingScene::Surface &r_surface) {
+// colour, its albedo texture (averaged on the GPU once, and copied small for hit detail), its emission, roughness,
+// metallic and specular, and the UV scale and offset of the albedo texture, read from the parameters StandardMaterial3D
+// sets (albedo, texture_albedo, emission, emission_energy, roughness, metallic, specular, uv1_scale, uv1_offset) or a custom
+// shader's uniforms of the same names. A shader that has none of them is a mid grey that emits nothing and has no
+// highlight. Roughness and metallic textures are not read: their parameters stand for the whole surface.
+static void _raytracing_hit_material(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material, RendererRD::RaytracingScene::Surface &r_surface, Vector4 &r_uv_material) {
+	r_uv_material = Vector4(1, 1, 0, 0);
 	if (p_material == nullptr) {
 		return;
 	}
 	const RID material = p_material->get_material_rid();
+	r_surface.hit_roughness = CLAMP(_raytracing_material_float(p_shader, material, "roughness", 1.0f), 0.0f, 1.0f);
+	r_surface.hit_metallic = CLAMP(_raytracing_material_float(p_shader, material, "metallic", 0.0f), 0.0f, 1.0f);
+	r_surface.hit_specular = CLAMP(_raytracing_material_float(p_shader, material, "specular", 0.5f), 0.0f, 1.0f);
+	const Variant uv_scale = _raytracing_material_param(p_shader, material, "uv1_scale");
+	const Variant uv_offset = _raytracing_material_param(p_shader, material, "uv1_offset");
+	if (uv_scale.get_type() == Variant::VECTOR3) {
+		const Vector3 v = uv_scale;
+		r_uv_material.x = v.x;
+		r_uv_material.y = v.y;
+	}
+	if (uv_offset.get_type() == Variant::VECTOR3) {
+		const Vector3 v = uv_offset;
+		r_uv_material.z = v.x;
+		r_uv_material.w = v.y;
+	}
 	const Variant albedo = _raytracing_material_param(p_shader, material, "albedo");
 	if (albedo.get_type() == Variant::COLOR) {
 		r_surface.hit_albedo = Color(albedo).srgb_to_linear();
@@ -406,7 +430,31 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 			}
 		}
 		surface.aabb = mesh_storage->mesh_surface_get_aabb(sd->surface);
-		_raytracing_hit_material(shader, sd->material, surface);
+		Vector4 uv_material;
+		_raytracing_hit_material(shader, sd->material, surface, uv_material);
+		if (surface.hit_albedo_texture.is_valid()) {
+			// Where the hit detail reads the texture's UV from: the first UV set, decoded and scaled as the material does.
+			uint32_t uv_stride = 0;
+			uint32_t uv_offset = 0;
+			bool uv_compressed = false;
+			if (mesh_storage->mesh_surface_get_uv_layout(sd->surface, uv_stride, uv_offset, uv_compressed)) {
+				surface.hit_attribute_buffer = mesh_storage->mesh_surface_get_attribute_buffer_rd_rid(mesh, surface_index);
+				surface.hit_attribute_size = mesh_storage->mesh_surface_get_attribute_buffer_size(sd->surface);
+				surface.hit_uv_stride = uv_stride;
+				surface.hit_uv_offset = uv_offset;
+				surface.hit_uv_compressed = uv_compressed;
+				const Vector4 decode = mesh_storage->mesh_surface_get_uv_scale(sd->surface);
+				if (uv_compressed && (decode.x != 0.0f || decode.y != 0.0f)) {
+					// (value - 0.5) * decode, then the material's scale and offset. A zero decode is UVs stored as they are
+					// (all of them were inside [0, 1]), as the scene shader reads it.
+					const float sx = decode.x * uv_material.x;
+					const float sy = decode.y * uv_material.y;
+					surface.hit_uv_transform = Vector4(sx, sy, uv_material.z - 0.5f * sx, uv_material.w - 0.5f * sy);
+				} else {
+					surface.hit_uv_transform = uv_material;
+				}
+			}
+		}
 
 		if (masked) {
 			// Debugging aid, like GODOT_RT_SKIP=multimesh: GODOT_RT_SKIP=alpha leaves alpha tested surfaces out.
@@ -463,6 +511,8 @@ void RenderForwardClustered::_raytracing_ensure_created() {
 		rt.effects = memnew(RendererRD::RaytracingEffects);
 	}
 }
+
+static bool _raytracing_hit_detail(RSE::ViewportRaytracingQuality p_quality);
 
 void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe) {
 	rt.active = false;
@@ -530,6 +580,7 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 		} break;
 	}
 	multimesh_limits.camera_position = p_render_data->scene_data->cam_transform.origin;
+	rt.scene->set_hit_detail(_raytracing_hit_detail(rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS]));
 	rt.tlas = rt.scene->update(rt.pending_scenario, rt.surfaces, frame, multimesh_limits);
 	if (OS::get_singleton()->get_environment("GODOT_RT_DEBUG") == "1" && frame % 120 == 0) {
 		uint64_t tris = 0;
@@ -901,13 +952,18 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 // (RenderSceneDataRD::update_ubo()), and the directional, omni and spot lights as LightStorage::update_light_buffers() gives
 // them to it, without flicker. The light buffers themselves are only filled after the ray traced passes, so this is worked out
 // here. Omni and spot lights come from the whole scenario (the scene cull's list only has the ones the camera sees), the
-// nearest and brightest HitShading::MAX_POSITIONAL of them. p_shadows: which shadow rays a hit casts (HitShading::SHADOWS_*).
-void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows) {
+// nearest and brightest HitShading::MAX_POSITIONAL of them. p_shadows: which shadow rays a hit casts (HitShading::SHADOWS_*);
+// p_detail: whether hits read their albedo texture at their UV rather than its average. The environment's reflection (sky
+// or colour) is worked out as the scene shader's indirect specular light, for the hits' highlights.
+void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows, bool p_detail) {
 	RendererRD::RaytracingEffects::HitShading hit;
 	hit.enabled = true;
 	hit.shadows = p_shadows;
 	hit.table = rt.scene->get_hit_table(rt.pending_scenario);
 	hit.textures = rt.scene->get_texture_averages();
+	hit.detail = p_detail;
+	hit.detail_texture = rt.scene->get_texture_detail();
+	hit.detail_sampler = rt.scene->get_texture_detail_sampler();
 	hit.sky_array = is_using_radiance_octmap_array();
 	hit.sky_max_lod = float(MAX(get_roughness_layers() - 1, 0));
 
@@ -926,16 +982,27 @@ void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data
 			hit.ambient = color.srgb_to_linear() * hit.sky_energy;
 		} else if (ambient_src != RSE::ENV_AMBIENT_SOURCE_DISABLED) {
 			hit.ambient = environment_get_ambient_light(env).srgb_to_linear() * environment_get_ambient_light_energy(env);
-			const bool use_sky = (ambient_src == RSE::ENV_AMBIENT_SOURCE_BG && env_bg == RSE::ENV_BG_SKY) || ambient_src == RSE::ENV_AMBIENT_SOURCE_SKY;
-			const RID sky_rid = environment_get_sky(env);
-			if (use_sky && sky_rid.is_valid()) {
-				hit.sky = sky.sky_get_radiance_texture_rd(sky_rid);
-				hit.sky_mix = environment_get_ambient_sky_contribution(env);
-				hit.sky_border = sky.sky_get_uv_border_size(sky_rid);
-				hit.sky_inverse_orientation = environment_get_sky_orientation(env).inverse();
-				if (p_render_data->camera_attributes.is_valid()) {
-					hit.ibl_exposure = exposure * environment_get_bg_intensity(env) / MAX(0.001f, sky.sky_get_baked_exposure(sky_rid));
-				}
+		}
+		const bool ambient_sky = ambient_src != RSE::ENV_AMBIENT_SOURCE_DISABLED && ((ambient_src == RSE::ENV_AMBIENT_SOURCE_BG && env_bg == RSE::ENV_BG_SKY) || ambient_src == RSE::ENV_AMBIENT_SOURCE_SKY);
+		// The reflection, as RenderSceneDataRD::update_ubo() picks it.
+		const RSE::EnvironmentReflectionSource reflection_src = environment_get_reflection_source(env);
+		const bool reflection_sky = (reflection_src == RSE::ENV_REFLECTION_SOURCE_BG && env_bg == RSE::ENV_BG_SKY) || reflection_src == RSE::ENV_REFLECTION_SOURCE_SKY;
+		if (reflection_src == RSE::ENV_REFLECTION_SOURCE_BG && (env_bg == RSE::ENV_BG_COLOR || env_bg == RSE::ENV_BG_CLEAR_COLOR)) {
+			const Color color = env_bg == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color() : environment_get_bg_color(env);
+			hit.reflection = RendererRD::RaytracingEffects::HitShading::REFLECTION_COLOR;
+			hit.reflection_color = color.srgb_to_linear() * hit.sky_energy;
+		}
+		const RID sky_rid = environment_get_sky(env);
+		if ((ambient_sky || reflection_sky) && sky_rid.is_valid()) {
+			hit.sky = sky.sky_get_radiance_texture_rd(sky_rid);
+			hit.sky_mix = ambient_sky ? environment_get_ambient_sky_contribution(env) : 0.0f;
+			hit.sky_border = sky.sky_get_uv_border_size(sky_rid);
+			hit.sky_inverse_orientation = environment_get_sky_orientation(env).inverse();
+			if (p_render_data->camera_attributes.is_valid()) {
+				hit.ibl_exposure = exposure * environment_get_bg_intensity(env) / MAX(0.001f, sky.sky_get_baked_exposure(sky_rid));
+			}
+			if (reflection_sky) {
+				hit.reflection = RendererRD::RaytracingEffects::HitShading::REFLECTION_SKY;
 			}
 		}
 		hit.ambient.a = 1.0;
@@ -964,6 +1031,8 @@ void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data
 			color.b *= transmittance.z;
 		}
 		light.color = color * energy;
+		// LightStorage gives the scene shader the directional light's specular as it is, and omni and spot lights' doubled.
+		light.specular = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SPECULAR);
 		if (light_storage->light_has_shadow(base)) {
 			light.shadow_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
 		}
@@ -1033,6 +1102,7 @@ void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data
 		}
 		energy *= exposure;
 		light.color = light_storage->light_get_color(base).srgb_to_linear() * energy;
+		light.specular = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SPECULAR) * 2.0f;
 		if (type == RSE::LIGHT_SPOT) {
 			light.spot_direction = transform.basis.xform(Vector3(0, 0, -1)).normalized();
 			light.spot_cos_angle = Math::cos(Math::deg_to_rad(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SPOT_ANGLE)));
@@ -1071,6 +1141,17 @@ static uint32_t _raytracing_hit_shadows(RSE::ViewportRaytracingQuality p_quality
 		}
 	}
 	return shadows;
+}
+
+// Whether reflections' off screen hits read their albedo texture at their UV (a small copy at a mip the ray's footprint
+// picks) rather than its average, at p_quality. Debugging aid and the cost arms of webgpu_tests/raytracing: GODOT_RT_HIT_DETAIL=1
+// or 0 overrides the quality (read every frame).
+static bool _raytracing_hit_detail(RSE::ViewportRaytracingQuality p_quality) {
+	const String debug = OS::get_singleton()->get_environment("GODOT_RT_HIT_DETAIL");
+	if (!debug.is_empty()) {
+		return debug == "1";
+	}
+	return p_quality >= RSE::VIEWPORT_RAYTRACING_QUALITY_LOW;
 }
 
 void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness) {
@@ -1140,7 +1221,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	}
 
 	RID depth = rb->get_depth_texture(0);
-	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality));
+	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality), _raytracing_hit_detail(quality));
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
 	RENDER_TIMESTAMP("Ray Traced Reflections Denoise");
 	const RID final_texture = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections());
@@ -1220,7 +1301,8 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	}
 
 	RID depth = rb->get_depth_texture(0);
-	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality));
+	// Bounce light is the hits' colour averaged over a wide cone and then filtered: a texture's average is all of it that shows.
+	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality), false);
 	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
 	RENDER_TIMESTAMP("Ray Traced GI Denoise");
 	if (rt.ray_reconstruction) {

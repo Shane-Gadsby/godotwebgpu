@@ -36,10 +36,14 @@
 //   1. The 3D renderer hands over its depth, motion vectors and camera (set_scene_inputs) and, once the post stack is
 //      done, a copy of the image before any 2D is drawn (capture_hudless).
 //   2. When the viewport has drawn its 2D too (finish_viewport) the finished image is the real frame: the frame
-//      half way between it and the one before is interpolated (fsr3/fsr3.cpp) and handed to the window's swap chain
-//      (RenderingDevice::screen_set_generated_frame).
-//   3. The Vulkan driver presents the interpolated frame at once and the real frame half a frame time later, through
-//      the presenter DLSS Frame Generation uses too (drivers/vulkan/frame_presenter_vulkan.h).
+//      half way between it and the one before is interpolated (fsr3/fsr3.cpp) at the viewport's size, in its format
+//      (8 bit sRGB, or linear half float with HDR 2D).
+//   3. When the window's blits are drawn (RendererCompositorRD::blit_render_targets_to_screen), they are drawn a second
+//      time with the interpolated image in place of the render target, into an image of the window's size
+//      (begin_window_frame, end_window_frame): scaled, letterboxed and converted to the window's colour space (SDR or
+//      HDR) exactly as the real frame is. That image goes to the swap chain (RenderingDevice::screen_set_generated_frame).
+//   4. The Vulkan driver presents it at once and the real frame half a frame time later, through the presenter DLSS
+//      Frame Generation uses too (drivers/vulkan/frame_presenter_vulkan.h).
 // See webgpu_notes/TASKS.md 2.87.
 
 #include "core/math/vector2.h"
@@ -79,8 +83,21 @@ void set_scene_inputs(RID p_render_target, const SceneInputs &p_inputs);
 // Call once the 3D image is final and before the 2D canvas draws over it.
 void capture_hudless(RID p_render_target);
 
-// The viewport has drawn 3D and 2D. Returns whether a generated frame was handed to the window.
-bool finish_viewport(RID p_render_target, DisplayServerEnums::WindowID p_window, uint64_t p_frame_start_usec);
+// The viewport has drawn 3D and 2D. Returns whether a frame was generated for the window. `p_output_max_value` is the
+// largest value an HDR 2D render target holds (the window's peak, 1.0 when it is SDR).
+bool finish_viewport(RID p_render_target, DisplayServerEnums::WindowID p_window, uint64_t p_frame_start_usec, float p_output_max_value);
+
+// The compositor's part, when it has drawn the window's blits.
+struct WindowFrame {
+	RID render_target; // The viewport whose frame was generated.
+	RID generated; // Its generated frame: the render target's size and format.
+	RID framebuffer; // The window's size: draw the window's blits here, `generated` in place of the render target.
+	RID real_framebuffer; // Only with GODOT_FSR3_FG_DUMP: the same blits with the real frame, to compare with.
+};
+// False when no frame was generated for the window this frame. `p_linear`: the window's colour space is linear (HDR).
+bool begin_window_frame(DisplayServerEnums::WindowID p_window, Size2i p_window_size, bool p_linear, WindowFrame &r_frame);
+// The blits are drawn: hands the result to the window's swap chain.
+void end_window_frame(DisplayServerEnums::WindowID p_window);
 
 // The viewport stopped asking for frame generation, was resized or freed.
 void release(RID p_render_target, DisplayServerEnums::WindowID p_window);

@@ -3849,6 +3849,50 @@ ultra the nearest.
     and 0.90 on a floor of 0.25, where only the scene's matte walls and props are past it. Within the noise in every band.
     `run.sh`'s new `refl` check: both, with the half size filter as the control that must fail a band (it is 5.4 times the
     noise on the smoothest), and the cost under 0.9; on the old build the cost is 1.00 and fails. Tune key `roughskip=`.
+- **Specular highlights and texture detail on off screen hits (follow-up 8, board task 132).** Off screen hits were lit
+  diffuse only and took their albedo texture as its average colour, so a mirror floor under a glossy slab showed the slab
+  without its highlight and a checker texture as a flat pink. Now:
+  - **Specular.** The hit table entry (96 bytes now) also holds the material's `roughness`, `metallic` and `specular`, and
+    `rt_hit_shade()` adds the scene shader's own highlight (`F0 = mix(0.16 specular², albedo, metallic)`, its `f90`, GGX
+    with `V_GGX`, the light's specular amount: a directional light's as it is, an omni or spot light's doubled, as
+    `LightStorage` gives them) for every directional and positional light it already lights the hit with, diffuse times
+    `1 - metallic`. The environment's reflection is the ambient specular, picked as `RenderSceneDataRD::update_ubo()`
+    picks it: the sky's radiance at the roughness's mip (`sqrt(roughness)` of the way down, IBL exposure included), or the
+    background colour times its energy, times Karis's analytic environment BRDF. The sky is now bound whenever the ambient
+    light or the reflection uses it (with `sky_mix` 0 when only the reflection does).
+  - **Texture detail.** Each albedo texture now also gets a small copy: a layer of a 128 x 128 RGBA8 array with 8 mips
+    and 256 layers (22 MB, made the first time a textured surface needs it), filled on the GPU by `rt_texture_average.glsl`'s
+    `MODE_DETAIL` (each texel four alpha weighted samples of the source at the mip that matches; rgb stored as the square
+    root of the linear colour so 8 bits keep the darks). The entry holds the device address of a copy of the surface's
+    attribute buffer (`SurfaceBLAS::attribute_copy`, made only for textured surfaces), the UV's offset and stride in it,
+    whether it is compressed, and the UV transform (the mesh's decode times the material's `uv1_scale`, plus
+    `uv1_offset`). The hit interpolates its UV with the ray query's barycentrics and samples the copy at the mip its
+    footprint picks: `log2(128 * sqrt(uv area / world area) * cone width)`, the cone for reflections being the pixel's
+    angle times the camera distance plus the hit distance times (pixel angle + half the GGX alpha). Reflections read it at
+    every quality from Low (`GODOT_RT_HIT_DETAIL=0|1` overrides, read every frame); GI keeps the average, since bounce light
+    is averaged over a wide cone and then filtered anyway. Past 256 textures, the rest fall back to their average.
+  - **Fixed on the way:** a mesh whose UVs all lie inside [0, 1] stores them compressed with a zero decode (meaning: the
+    value as it is), and `rt_alpha_inc.glsl` decoded every one of them to 0, so such a surface's alpha test read the
+    texture's corner texel. It now takes the value itself when the decode is 0, as the scene shader does.
+  - **Results**, `webgpu_tests/raytracing` (`run.sh`'s new `near_truth` checks: on must close two thirds of its control's
+    distance to the mirrored raster render; all three fail on the old build, on equal to off):
+    - nightspec (the night scene over a white mirror floor, how white the slab's mirrored underside is): before 0.034,
+      now 0.115, truth 0.116 (control `GODOT_RT_SKIP=specular`: 0.034). The night case's redness (red minus the mean of green
+      and blue, which a white highlight lowers) went from 0.080 to 0.070 against a truth of 0.079. Taken apart: red
+      alone 0.110 before, 0.113 now, truth 0.133, and white (the least of green and blue) 0.010, 0.024, truth 0.033. The
+      highlight closed most of the white, while the reflection as a whole stays dimmer than the reference, which the
+      redness measure used to hide: the old match was the dimness and the missing highlight cancelling.
+    - sunspec (a glossy red face lit by a low sun behind the camera): before 0.115, now 0.632, truth 0.632.
+    - hittex (the face matte with a red and white checker, luminance change 8 pixels across): before 0.006 (flat), now
+      0.030, truth 0.037 (control `GODOT_RT_SKIP=hitdetail`: 0.006). Its squares are a little softer than the
+      reference's: the copy is 128 texels across, and the reflection's own filter blurs them.
+  - **Cost**, from the pass timestamps in rounds where both arms ran at the boost clock (trap 128), reflections at Medium
+    and High with the face filling about 7% of the picture as off screen hits: detail +0.001 ms, specular +0.001 ms, of a
+    0.66 to 0.72 ms ray traced pass. So detail stays on at every quality. Memory: the 22 MB array, plus a copy of each
+    textured surface's attribute buffer.
+  - Still not there: normal maps, a material's other textures (roughness, metallic and emission textures are their
+    parameters), vertex colour, triplanar mapping, custom shaders' own albedo code. Like the averages, a texture's copy is
+    made once per texture RID and never refreshed or freed, so a texture whose content changes keeps its first copy.
 
 **Known limits, in the order they should be closed:**
 1. GPU particles are in the scene only when they opt in (follow-up 3, above), and only opaque or alpha tested, non
@@ -3860,9 +3904,11 @@ ultra the nearest.
    after the first frame keeps its first mask, and `discard`, depth prepass alpha and translucent surfaces are left out.
    Every pass sees these surfaces since follow-up 4; an off screen hit on one is shaded as its alpha weighted average colour.
 3. ~~Off screen hits get the probe or nothing~~ **closed in follow-up 3** (above): they are shaded from the hit table, and
-   since follow-up 4 lit by omni and spot lights too (eight a frame, the ones that matter most at the camera). What is left
-   is the stand in's limits: no specular, no projector or light cookie, the texture as its average colour. The next step, if
-   a game needs it, is a world space radiance cache fed by the last frame.
+   since follow-up 4 lit by omni and spot lights too (eight a frame, the ones that matter most at the camera), and since
+   follow-up 8 with their specular highlights and the environment's reflection, and in reflections with their albedo texture
+   at a mip the ray's footprint picks. What is left is the stand in's limits: no normal maps or other textures, no projector
+   or light cookie, GI's hits as the texture's average colour, and texture copies never refreshed. The next step, if a game
+   needs it, is a world space radiance cache fed by the last frame.
 4. Shadow maps still render for ray traced lights (volumetric fog, light shafts and transparent surfaces read them).
 5. A mesh surface edited in place (`surface_update_vertex_region`) bumps a counter (`Mesh::Surface::geometry_version`) and its
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
@@ -6598,11 +6644,14 @@ pacing and the statistics are the same code.
   (`presented_fps`, `real_fps`, `latency_ms`; empty when it is off). Unlike DLSS's it works with any 3D scaling mode:
   Forward+ is made to write dense motion vectors whenever it is on (the same `motion_vectors_store` path FSR 2, FSR 3 and
   DLSS use), so native, FSR 3, FSR 2 and bilinear all feed it. It needs Forward+ on Vulkan with 32 bit image atomics (what
-  the FSR 3 upscaler needs); unsupported, or a window whose size is not the viewport's, or a viewport that is not 8 bit SDR:
-  one warning, nothing happens. If a viewport asks for both, DLSS frame generation wins. For a racing game: set
+  the FSR 3 upscaler needs); unsupported, or a viewport format other than 8 bit or HDR 2D half float: one warning,
+  nothing happens. HDR 2D (`use_hdr_2d`), HDR output and a viewport the window shows stretched or letterboxed
+  (`content_scale_mode` viewport) work since board task 132's second round (below). XR (stereo) does not. If a viewport
+  asks for both, DLSS frame generation wins. For a racing game: set
   `get_viewport().fsr3_frame_generation = Viewport.FSR3_FRAME_GENERATION_2X` (offer it when
-  `RenderingServer.is_fsr3_frame_generation_supported()`), keep the viewport the window's size, and read the statistics
-  for an fps readout; `Engine.get_frames_per_second()` and `_process` keep counting real frames.
+  `RenderingServer.is_fsr3_frame_generation_supported()`) and read the statistics for an fps readout;
+  `Engine.get_frames_per_second()` and `_process` keep counting real frames. No API changed for HDR or the stretched
+  viewport: the same property, with any stretch mode and HDR setting.
 - **SDK.** `thirdparty/amd-fsr3` gains `ffx_frameinterpolation.cpp`, `ffx_opticalflow.cpp`, their private and host
   headers and 18 GLSL passes, as released (one commit), then patches 0006 (flat shader includes, `//#version`, the linear
   sampler at binding 101 like the upscaler's) and 0007 (`_countof`, `wcscpy_s`, `<cstring>`, a larger context size for
@@ -6617,10 +6666,17 @@ pacing and the statistics are the same code.
   reset flag (camera cut, frame gap, new context) after the upscale, and copies hudless after the post stack.
   `RendererViewport::_draw_viewport` calls `finish_viewport()` when 3D and 2D are done; the render target, HUD
   included, is the present colour, and the SDK's inpainting keeps pixels where it differs from hudless, so the HUD is the
-  real frame's and is not smeared. There is no second canvas pass (DLSS's `pUI`). `FramePresenterVulkan`
+  real frame's and is not smeared. There is no second canvas pass (DLSS's `pUI`). The generated frame is not handed to
+  the swap chain as it is: `RendererCompositorRD::blit_render_targets_to_screen()` draws the window's blits a second time
+  with it in place of the render target (`begin_window_frame()`/`end_window_frame()`), into an image the window's size,
+  so it is scaled, letterboxed and converted to the window's colour space by the same shader and push constants as the
+  real frame. That image is 8 bit for an SDR window and half float for an HDR one, and a compute copy puts it in a storage
+  image, which leaves it in the general layout the presenter's `vkCmdBlitImage` expects. `FramePresenterVulkan`
   (`drivers/vulkan/frame_presenter_vulkan.*`, with `frame_presenter_stats.h` free of Vulkan headers) is §2.70's
   presenter moved out of `dlss_vulkan.*`; it takes a generated frame with no NGX context of its own.
-- **Test hooks.** `GODOT_FSR3_FG_DUMP=<dir>` with `GODOT_FSR3_FG_DUMP_RANGE=a-b` writes `real_N.png`/`gen_N.png`;
+- **Test hooks.** `GODOT_FSR3_FG_DUMP=<dir>` with `GODOT_FSR3_FG_DUMP_RANGE=a-b` writes `real_N`/`gen_N` at the viewport's
+  size and `win_real_N`/`win_gen_N` as the window shows them (PNG for 8 bit; `.f16` for half float: width and height as
+  two uint32, then RGBA halves);
   `GODOT_FSR3_FG_TEST=repeat` presents a copy of the previous real frame as the generated one (the control);
   `GODOT_UPSCALER_TIMING=1` puts "Frame generation begin/end" timestamps around the passes, and prints the interpolate
   call's CPU time every 300 frames (`FSR3 FG CPU interpolate median ... ms`).
@@ -6659,7 +6715,7 @@ camera path, a private headless gnome-shell Wayland session because Xvfb present
 - *GPU time per generated frame* (the timestamps above, median of 500 frames, five interleaved rounds; round 5 all at
   2595 MHz): native 1080p 0.95 ms, FSR 3 Quality at 1080p 0.67 ms, native 720p 0.52 ms. Rounds where the clock sat at
   1650-1845 MHz read up to 1.45 ms at 1080p, which is why they were interleaved (trap 128). Trap 126's quarter-size window
-  cannot apply: frame generation needs the window to be the viewport's size, and the Wayland session is not Xvfb.
+  cannot apply: the Wayland session is not Xvfb (and frame generation needed the window to be the viewport's size then).
 - *Quality.* Rendered at 60 Hz with frame generation and dumped, and again at 120 Hz without it on the same camera path,
   so every generated frame has a truth rendered at its moment. Mean PSNR over generated frames 100-220 (dB):
 
@@ -6678,14 +6734,61 @@ camera path, a private headless gnome-shell Wayland session because Xvfb present
   native, FSR 2, a 1000x600 window), and frame generation switched off and on ten times, run with no error.
 - *Builds.* The editor builds with `dev_mode=yes` (werror, gcc) and with `dlss=yes`.
 
+**HDR and the stretched viewport (board task 132, second round, 2026-12-07).**
+- *HDR.* An HDR 2D viewport is half float, linear, 1.0 SDR white. The interpolation now takes it as it is: the hudless
+  copy, the interpolated image and the SDK context are half float, and the optical flow and interpolation are told the
+  transfer function is scRGB with the luminance range 0 to 80 times the viewport's peak (`window_output_max_value`, the
+  tonemapper's), which maps the peak to 1.0 as the SDK's perceptual weights and 8 bit optical flow luma expect
+  (`FSR3FrameInterpolationEffect::Parameters::hdr_max_value`). SDK patch 0010 clamps that luma to 0..1 before it is stored
+  in an `r8ui` image (above the range it could wrap; SDR luma never leaves it, so SDR is unchanged). The SDK 1.1.4 has an
+  HDR context flag that nothing reads; it is set anyway. Then the window's blit (above) converts the generated frame like
+  the real one: linear to sRGB for an SDR window, reference multiplier and the peak clamp for an HDR (scRGB, half float)
+  swap chain. The engine has no 10 bit swap chain format (8 bit sRGB or half float scRGB only), so there is no separate
+  10 bit case; one would get the half float path.
+- *Stretched or letterboxed viewport.* Interpolation runs at the viewport's size and the window's blit scales it, which
+  needed nothing more once the blit draws the generated frame. The HUD still comes from the real frame (the inpainting,
+  at the viewport's size, before any scaling); the letterbox bars are black in both.
+- *Quality* (same scene, camera path and method as above: 60 Hz with frame generation against 120 Hz truth, native
+  1280x720 window, 150 m/s, a HUD label; frames 100-220 mean PSNR, dB). HDR dumps are half float: divided by the peak,
+  clipped and sRGB encoded before the PSNR, so the dB mean the same as SDR's. "Viewport" is the render target, "window"
+  the image the window shows.
+
+  | Run | Viewport: interpolated / repeat | Window: interpolated / repeat |
+  |---|---|---|
+  | SDR (8 bit), unchanged code path | 22.7 / 19.3 | 22.7 / 19.3 |
+  | HDR 2D, SDR window (peak 1) | 24.0 / 20.9 | 24.0 / 20.9 |
+  | HDR 2D, peak 4 (`GODOT_FORCE_OUTPUT_MAX_VALUE=4`, AgX) | 28.0 / 24.6 | 23.0 / 19.6 |
+  | 960x540 viewport stretched to 1280x720 | 22.9 / 19.6 | 22.9 / 19.6 |
+  | 1280x600 viewport letterboxed in 1280x720 | 22.1 / 19.2 | 22.9 / 20.0 |
+
+  The interpolation beats the repeat control by 3 to 3.4 dB everywhere, as it did in SDR. SDR is the first round's
+  22.7 / 19.3 exactly, and its window images are bit identical to the viewport's (three frames compared, 0 pixels
+  differ). The window measure can fail: the HDR generated frame copied into the 8 bit window without the blit (what the
+  presenter did with the render target before) scores 12.4 dB against the window's truth, through the blit 23.0. The
+  peak 4 window column is lower than its viewport column because the SDR window clamps at 1.0 and the run tonemaps for 4.
+- *What failed before:* the previous build on the same two runs warns "supports 8 bit SDR viewports only" and "needs the
+  viewport to be as large as its window" and presents real frames only (empty statistics); this one presents 2.0x
+  (718 presented / 358 real fps for both). Cycling scaling modes, quality and window size every 20 frames with HDR on and
+  with the stretched viewport, and ten on/off toggles with HDR and letterbox together, ran without an error.
+- *Not tried:* an HDR swap chain. GNOME Shell 46 here has no Wayland colour management, so the headless session cannot
+  give one (as in §2.90). The generated frame takes the same blit and push constants as the real frame there too, so it
+  should match it, but nobody has looked at it on an HDR display.
+- *Cost:* one more full window blit and a compute copy of the window's size each frame (both trivial next to the
+  interpolation, not timed separately).
+- *More than 2x:* the SDK 1.1.4 cannot. The half way point is fixed in its shaders (`* 0.5f` for the game and optical
+  flow vector fields, the previous depth reconstruction, the interpolation's blend), and one dispatch makes one frame.
+  3x/4x would need those made a per dispatch constant (an SDK patch across about five passes), the field passes,
+  disocclusion, interpolation and inpainting run once per generated frame, and the presenter pacing three frames in a real
+  frame's time. Not done; AMD's later SDKs are where multi frame generation lives.
+
 **Not done.**
-- **Frame generation:** more than 2x (the SDK's interpolation makes one frame between two), HDR and 10 bit output, a
-  window whose size is not the viewport's, the SDK's own pacing and async compute (we present through §2.70's presenter on
+- **Frame generation:** more than 2x (see above: the SDK cannot), an HDR swap chain looked at on an HDR display, the
+  SDK's own pacing and async compute (we present through §2.70's presenter on
   the graphics queue), the SDK's debug view, motion blur halved for
   generated frames, and a latency reducer. What is left of the call's CPU (0.08 ms) is mostly one compute list per
   dispatch (34 a frame); one list with barriers between the passes would save some of 0.04 ms. Not tried on AMD or Intel hardware, which is the point of being vendor-neutral: only on the 4080 SUPER.
 - The 16 bit permutation, the automatic reactive mask pass (its shader is compiled, no input of ours feeds it), the debug view.
-- Stereo (XR), HDR output, a transparency and composition mask.
+- Stereo (XR), a transparency and composition mask.
 
 ### 2.88 Dynamic weather and wet surfaces on native Vulkan Forward+ `PHASE 1 DONE 2026-12-07 (native Forward+)` *(AAA list item, board task 120, tag `aaa`)*
 

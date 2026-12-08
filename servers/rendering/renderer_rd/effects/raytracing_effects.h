@@ -135,6 +135,7 @@ public:
 			Vector3 direction; // Towards the light, world space.
 			Color color; // Linear, times its energy as the scene shader gets it.
 			uint32_t shadow_mask = 0; // Folded caster layers; 0 for a light without shadows.
+			float specular = 0.5; // How much highlight it gives, as the scene shader gets it.
 		};
 		Light lights[MAX_LIGHTS];
 		uint32_t light_count = 0;
@@ -149,6 +150,7 @@ public:
 			float spot_cos_angle = -2.0; // -2: an omni light.
 			float spot_exponent = 1.0; // 1 / spot_attenuation.
 			uint32_t shadow_mask = 0; // Folded caster layers; 0 for a light without shadows.
+			float specular = 1.0; // How much highlight it gives, as the scene shader gets it.
 		};
 		Positional positional[MAX_POSITIONAL];
 		uint32_t positional_count = 0;
@@ -159,6 +161,21 @@ public:
 			SHADOWS_SHARED = 4, // The directional lights' rays once per pixel, not once per hit.
 		};
 		uint32_t shadows = SHADOWS_DIRECTIONAL;
+		// The lights' GGX highlights and the environment's reflection on the hit (from the material's roughness, metallic
+		// and specular), and the albedo texture at the hit's UV instead of its average (RaytracingScene::set_hit_detail()).
+		bool specular = true;
+		bool detail = false;
+		RID detail_texture; // RaytracingScene::get_texture_detail(); invalid until a texture needed it.
+		RID detail_sampler;
+		// The environment's reflection, as the scene shader's indirect specular light: none, the sky's radiance map (sky,
+		// above) or a colour (linear, times the background energy).
+		enum Reflection : uint32_t {
+			REFLECTION_NONE,
+			REFLECTION_SKY,
+			REFLECTION_COLOR,
+		};
+		Reflection reflection = REFLECTION_NONE;
+		Color reflection_color;
 	};
 
 	struct ShadowLight {
@@ -244,6 +261,7 @@ private:
 		float sky[4];
 		float sky_rotation[12];
 		float misc[4];
+		float reflection[4];
 		uint32_t counts[4];
 		float lights[HitShading::MAX_LIGHTS][8];
 		float positional[HitShading::MAX_POSITIONAL][16];

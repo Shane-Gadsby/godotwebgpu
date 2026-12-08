@@ -268,8 +268,22 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 		ubo.sky_rotation[i * 4 + 2] = hit_shading.sky_inverse_orientation.rows[i].z;
 	}
 	ubo.misc[0] = hit_shading.emission_scale;
+	// GODOT_RT_SKIP=specular and hitdetail leave off screen hits without highlights and reflections, or with their
+	// textures' average colour, as before: the controls for the tests, read every frame like offscreen.
+	const Vector<String> skips = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",");
+	if (skips.has("specular")) {
+		hit_shading.specular = false;
+	}
+	if (skips.has("hitdetail") || hit_shading.detail_texture.is_null()) {
+		hit_shading.detail = false;
+	}
+	ubo.reflection[0] = hit_shading.reflection_color.r;
+	ubo.reflection[1] = hit_shading.reflection_color.g;
+	ubo.reflection[2] = hit_shading.reflection_color.b;
+	ubo.reflection[3] = float(hit_shading.reflection == HitShading::REFLECTION_SKY && hit_shading.sky.is_null() ? HitShading::REFLECTION_NONE : hit_shading.reflection);
 	ubo.counts[0] = MIN(hit_shading.light_count, HitShading::MAX_LIGHTS);
-	ubo.counts[1] = hit_shading.enabled ? 1 : 0;
+	// RT_HIT_ENABLED, RT_HIT_SPECULAR and RT_HIT_DETAIL in rt_hit_inc.glsl.
+	ubo.counts[1] = hit_shading.enabled ? (1u | (hit_shading.specular ? 2u : 0u) | (hit_shading.detail ? 4u : 0u)) : 0u;
 	ubo.counts[2] = MIN(hit_shading.positional_count, HitShading::MAX_POSITIONAL);
 	ubo.counts[3] = hit_shading.shadows;
 	for (uint32_t i = 0; i < ubo.counts[0]; i++) {
@@ -281,6 +295,7 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 		ubo.lights[i][4] = light.color.r;
 		ubo.lights[i][5] = light.color.g;
 		ubo.lights[i][6] = light.color.b;
+		ubo.lights[i][7] = light.specular;
 	}
 	for (uint32_t i = 0; i < ubo.counts[2]; i++) {
 		const HitShading::Positional &light = hit_shading.positional[i];
@@ -299,6 +314,7 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 		out[11] = light.spot_cos_angle;
 		out[12] = light.spot_exponent;
 		out[13] = float(light.shadow_mask);
+		out[14] = light.specular;
 	}
 	RD::get_singleton()->buffer_update(hit_lighting_ubo, 0, sizeof(HitLightingUBO), &ubo);
 }
@@ -321,7 +337,14 @@ RID RaytracingEffects::_hit_set(RID p_shader) {
 	RD::Uniform u_textures(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, textures);
 	RD::Uniform u_lighting(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, hit_lighting_ubo);
 	RD::Uniform u_sky(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ sampler, sky }));
-	return uniform_set_cache->get_cache(p_shader, 1, u_table, u_textures, u_lighting, u_sky);
+	RID detail = hit_shading.detail_texture;
+	RID detail_sampler = hit_shading.detail_sampler;
+	if (detail.is_null() || detail_sampler.is_null()) {
+		detail = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+		detail_sampler = sampler;
+	}
+	RD::Uniform u_detail(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ detail_sampler, detail }));
+	return uniform_set_cache->get_cache(p_shader, 1, u_table, u_textures, u_lighting, u_sky, u_detail);
 }
 
 bool RaytracingEffects::has_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) const {

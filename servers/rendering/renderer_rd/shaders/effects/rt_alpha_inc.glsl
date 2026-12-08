@@ -22,7 +22,7 @@ struct RTAlphaEntry {
 	uint uv_flags; // 1: two unorm16 values decoded with uv_decode, 0: two floats. 2: clamp the mask UV to [0, 1].
 	uint layer; // The layer of the mask texture holding the albedo texture's alpha.
 	float threshold; // The alpha scissor threshold.
-	vec4 uv_decode; // Compressed UVs: (value - 0.5) * xy.
+	vec4 uv_decode; // Compressed UVs: (value - 0.5) * xy, or the value itself when xy is 0.
 	vec4 uv_material; // The material's UV scale (xy) and offset (zw).
 	float albedo_alpha; // The material's albedo colour's alpha.
 	float pad0;
@@ -59,7 +59,8 @@ vec2 rt_alpha_uv(RTAlphaEntry p_entry, uint p_vertex) {
 	uint a = rt_alpha_pool.data[at];
 	if ((p_entry.uv_flags & 1u) != 0u) {
 		vec2 unorm = vec2(float(a & 0xFFFFu), float(a >> 16u)) * (1.0 / 65535.0);
-		return (unorm - 0.5) * p_entry.uv_decode.xy;
+		// A zero decode: the mesh kept UVs inside [0, 1] as they are, as the scene shader reads them.
+		return p_entry.uv_decode.xy != vec2(0.0) ? (unorm - 0.5) * p_entry.uv_decode.xy : unorm;
 	}
 	return vec2(uintBitsToFloat(a), uintBitsToFloat(rt_alpha_pool.data[at + 1u]));
 }

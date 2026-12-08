@@ -88,6 +88,12 @@ void main() {
 	float weight_sum = 0.0;
 	vec4 shared_visibility = vec4(-1.0); // RT_HIT_SHADOWS_SHARED: the directional lights' visibility, once per pixel.
 	float nearest_hit = 65504.0;
+	// The angle one pixel spans, and the reflected ray's footprint where it leaves the surface: a cone that widens by the
+	// pixel's angle (a mirror shows the hit as a camera at the mirrored position would) plus a share of the GGX lobe's,
+	// whose spread the samples and the filter average anyway. Picks the mip of an off screen hit's texture.
+	float pixel_angle = 2.0 / (rt_scene.projection[1][1] * rt_scene.size.y);
+	float cone_start = length(view_pos) * pixel_angle;
+	float cone_spread = pixel_angle + alpha * 0.5;
 
 	for (uint s = 0u; s < params.samples; s++) {
 		vec3 reflected;
@@ -129,7 +135,7 @@ void main() {
 		float weight;
 		if (edge_fade < 1.0 && rt_hit_shading_enabled()) {
 			// Off screen, behind something nearer, or no last frame yet: the surface's own colour, lit as rt_hit_inc.glsl does.
-			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, reflected, scaled_bias + t * 0.001, shared_visibility);
+			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionBarycentricsEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, reflected, scaled_bias + t * 0.001, cone_start + t * cone_spread, shared_visibility);
 			hit_color = mix(shaded, screen_color, edge_fade);
 			weight = 1.0;
 		} else {

@@ -2,7 +2,7 @@ extends Node3D
 # Hardware ray tracing tier (native Vulkan Forward+, TASKS.md 2.71): GPU particles in the ray traced scene, the colour
 # reflections and global illumination give a surface the last frame did not show, alpha tested leaves in reflections,
 # omni and spot lights on off screen hits, and what the off screen hits' shadow rays cost. Arguments after "--":
-#   --case particles|offscreen|foliage|night|gishadow|gi|ao|refl   which scene
+#   --case particles|offscreen|foliage|night|nightspec|sunspec|hittex|gishadow|gi|ao|refl   which scene
 #   --roughness R|gradient       refl case: the floor's roughness (default 0.2), or a gradient from 0 at x = -4 m to 1 at
 #                                x = 4 m (repeating every 8 m), for seams where a filter switches by roughness. An arm of
 #                                quality "rmap" (put it last) then renders the floor unshaded with its roughness as grey and
@@ -145,8 +145,10 @@ func _ready() -> void:
 	else:
 		if case_name == "foliage":
 			_foliage_scene()
-		elif case_name == "night":
+		elif case_name == "night" or case_name == "nightspec":
 			_night_scene()
+		elif case_name == "sunspec" or case_name == "hittex":
+			_sunspec_scene()
 		else:
 			_offscreen_scene()
 		arms = ["off", "on"] if mode == "bench" else ["off", "on", "truth"]
@@ -347,6 +349,49 @@ func _night_scene() -> void:
 	spot.light_energy = 6.0
 	add_child(spot)
 	metric_rect = Rect2(Vector2(0, 540), Vector2(1920, 540))
+	if case_name == "nightspec":
+		# The slab's underside where the floor mirrors it, on a floor that reflects all of it, so the truth render (which sees
+		# the slab directly) is what a perfect reflection would be.
+		_white_mirror()
+		metric_rect = _screen_rect([Vector3(-5, -5.5, -10), Vector3(5, -5.5, -10), Vector3(-5, -5.5, -6), Vector3(5, -5.5, -6)])
+
+
+func _sunspec_scene() -> void:
+	# A sunlit face above the picture, facing the camera, with the sun low behind the camera at the angle that puts its
+	# highlight where the mirror floor shows the face (sunspec: a glossy red face; hittex: a matte face with a checker
+	# texture, whose squares a texture's average colour cannot show).
+	_offscreen_floor()
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.5
+	sun.rotation_degrees = Vector3(-43, 0, 0)
+	add_child(sun)
+	camera.position = Vector3(0, 1.5, 0)
+	camera.rotation_degrees = Vector3(-25, 0, 0)
+	var mat: StandardMaterial3D
+	if case_name == "hittex":
+		mat = _mat(Color(1, 1, 1), 1.0)
+		mat.albedo_texture = _checker_texture()
+	else:
+		mat = _mat(Color(0.85, 0.08, 0.05), 0.3)
+	_box(Vector3(0, 6.0, -8.5), Vector3(10, 3.0, 1.0), mat)
+	# The face where the floor mirrors it, on a floor that reflects all of it (see nightspec).
+	_white_mirror()
+	metric_rect = _screen_rect([Vector3(-5, -4.5, -8), Vector3(5, -4.5, -8), Vector3(-5, -7.5, -8), Vector3(5, -7.5, -8)])
+
+
+func _white_mirror() -> void:
+	floor_node.material_override = _mat(Color(1, 1, 1), 0.03, 1.0)
+
+
+# Red and white squares, 16 by 16 of them.
+func _checker_texture() -> ImageTexture:
+	var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+	for y in 256:
+		for x in 256:
+			img.set_pixel(x, y, Color(0.9, 0.9, 0.9) if ((x / 16) + (y / 16)) % 2 == 0 else Color(0.8, 0.1, 0.05))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 func _gishadow_scene() -> void:
@@ -650,13 +695,15 @@ func _apply_arm(arm: String) -> void:
 		if features.has("gi"):
 			vp.set_raytracing_quality(Viewport.RAYTRACING_GLOBAL_ILLUMINATION, quality)
 		# The control of each case: what it changes, switched off.
-		var control: String = {"offscreen": "offscreen", "foliage": "alpharays", "night": "positional"}[case_name] if control_override.is_empty() else control_override
+		var control: String = {"offscreen": "offscreen", "foliage": "alpharays", "night": "positional", "nightspec": "specular", "sunspec": "specular", "hittex": "hitdetail"}[case_name] if control_override.is_empty() else control_override
 		OS.set_environment("GODOT_RT_SKIP", control if arm == "off" else "")
 
 
 # Mean luminance of the patch (particles), how red the lower half is (offscreen and night: red minus the mean of green and
-# blue), how green the plant's reflection is (foliage: green minus the mean of red and blue), or the mean absolute
-# difference from the "full" arm's picture (gishadow).
+# blue), how green the plant's reflection is (foliage: green minus the mean of red and blue), how white (nightspec and
+# sunspec: the least of green and blue, which a red surface only has in its highlight), how much the picture changes from
+# one pixel to the one 8 to the right (hittex: luminance, the checker's squares), or the mean absolute difference from the
+# "full" arm's picture (gishadow).
 func _metric(img: Image) -> float:
 	var r := Rect2i(metric_rect).intersection(Rect2i(0, 0, img.get_width(), img.get_height()))
 	var sum := 0.0
@@ -669,6 +716,10 @@ func _metric(img: Image) -> float:
 					sum += c.get_luminance()
 				"foliage":
 					sum += c.g - 0.5 * (c.r + c.b)
+				"nightspec", "sunspec":
+					sum += min(c.g, c.b)
+				"hittex":
+					sum += abs(c.get_luminance() - img.get_pixel(min(x + 8, img.get_width() - 1), y).get_luminance())
 				"gishadow":
 					var f := full_image.get_pixel(x, y)
 					sum += (abs(c.r - f.r) + abs(c.g - f.g) + abs(c.b - f.b)) / 3.0
