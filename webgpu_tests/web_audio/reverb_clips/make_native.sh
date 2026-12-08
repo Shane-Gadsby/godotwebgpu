@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Records the native clips (reverb_clips.mjs makes the web ones from the impulse responses and the dry sound this writes):
 #   ./make_native.sh <editor binary> <output dir>
-# Each of a small room, a hall (at High quality, its reverb is 3 s) and open ground, with the reverb off and on, each
-# about 12 s long in real time. Everything it plays goes to the Dummy driver: nothing is audible.
+# make_source.py makes the sound first (48 kHz, the mix rate project.godot asks for). Then each of a small room, a hall (at High
+# quality, its reverb is 3 s) and open ground, with the reverb off and on, each about 11 s long in real time. Everything it plays
+# goes to the Dummy driver: nothing is audible.
 set -euo pipefail
 editor="$1"
 out="$(readlink -f "$2")"
 here="$(dirname "$(readlink -f "$0")")"
 mkdir -p "$out"
+python3 "$here/make_source.py" 48000 "$out/source.f32" --report > "$out/source_report.txt"
 for room in small hall outdoor; do
 	quality=1
 	if [ "$room" = "hall" ]; then

@@ -1,6 +1,6 @@
 /**
  * Renders the listening clips of the path-traced reverb through the web driver (a send into a ConvolverNode), for a
- * person to judge by ear: a clap and three plucked notes four metres (fifteen in the hall) in front of the listener, in a small room, a hall
+ * person to judge by ear: a clap, a plucked phrase and a chord four metres (fifteen in the hall) in front of the listener, in a small room, a hall
  * and on open ground, with the reverb off and on, and (if the native run made them) the "next room" clips: the sound in a hall behind
  * a wall, heard with the reverb off, with the listener's room's reverb for every sound, and with the hall's own. The impulse response it plays is the one the engine's tracer made
  * natively (reverb_clips/make_native.sh writes native_<room>.ir.f32 and source.f32): the same C++ runs on both
@@ -43,6 +43,7 @@ try {
 	next = {
 		closet: { left: one.slice(0, one.length / 2), right: one.slice(one.length / 2) },
 		hall: { left: hall.slice(0, hall.length / 2), right: hall.slice(hall.length / 2) },
+		offset: stats.offset, // the sound's x and z from the listener, as the native clip had it
 		gain: stats.occlusion_gain,
 		cutoff: stats.occlusion_cutoff_hz,
 	};
@@ -55,7 +56,7 @@ const { browser, page } = await openPage(chromeIndex >= 0 ? process.argv[chromeI
 const rendered = await page.evaluate(async ({ source, rooms, nativeRate, next }) => {
 	// The native clips wait 0.8 s after the first impulse response, so that it has faded in; the same here.
 	const lead = Math.round(1.3 * nativeRate);
-	const tail = Math.round(2.5 * nativeRate);
+	const tail = Math.round(3.5 * nativeRate); // clip.gd's RING_OUT
 	const frames = lead + source.length + tail;
 	const dry = new Float32Array(frames);
 	dry.set(source, lead);
@@ -89,14 +90,14 @@ const rendered = await page.evaluate(async ({ source, rooms, nativeRate, next })
 		}
 	}
 	if (next) {
-		// The sound is 8.2 m to the right of the listener, through a wall: the gain and cutoff occlusion measured natively.
+		// The sound is in the hall next door, through a wall: the position, gain and cutoff occlusion the native clip had.
 		for (const mode of ['off', 'one', 'per']) {
 			const { out } = await render({
 				frames,
 				rate: nativeRate,
 				async setup(d) {
 					d.createStream(1, dry, dry, 'disabled', 0, 0);
-					play(d, 1, 1, { vol: volumes(...pan(8.2, 0)) });
+					play(d, 1, 1, { vol: volumes(...pan(...next.offset)) });
 					const playback = d.getPlayback(1);
 					playback.setOcclusion(next.gain, next.cutoff);
 					if (mode !== 'off') {
@@ -119,7 +120,7 @@ const rendered = await page.evaluate(async ({ source, rooms, nativeRate, next })
 await browser.close();
 
 for (const [name, [left, right]] of Object.entries(rendered.clips)) {
-	const gain = 1;
+	const gain = 0.4; // clip.gd's OUTPUT_GAIN: the small room's reverb peaks at twice the dry sound
 	let peak = 0;
 	const data = Buffer.alloc(left.length * 4);
 	for (let i = 0; i < left.length; i++) {

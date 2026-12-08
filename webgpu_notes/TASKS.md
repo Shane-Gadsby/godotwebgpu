@@ -8535,6 +8535,20 @@ and never mix the two; and compare against the same scene with only the one swit
    (`Box3DSpace3D::flush_pending_shapes()`). `webgpu_tests/box3d_concurrent_queries/run.sh` moves 200 hull shapes every
    frame and casts from 8 pool tasks: it crashed 5 runs in 5 before, and passes on all three engines after. Any new query
    entry point that changes state first must take the same lock.
+130. **A listening clip needs a produced source and a clean encode, or the user judges those and not the feature**
+   (2026-12-08, per-room reverb, board task 98). The first clips used raw white-noise Karplus-Strong plucks and noise claps
+   (weak fundamental, energy 12 dB down at 16 to 22 kHz, a DC offset), and `loudnorm` upsampled to 192 kHz before AAC at
+   about 80 kbps. The user heard "harsh, distorted and buzzy, little difference" and rejected the feature, while the engine's dry
+   output matched the source within 0.1 dB in every band. `reverb_clips/make_source.py` now makes the sound (plucks from a
+   triangle initial state with a fractional-delay loop, band-passed claps, zero mean, -3 dBFS peak, nothing above 12 kHz worth
+   hearing) with silence between the events so a tail is heard on its own; the clips are 48 kHz end to end; `make_video.py`
+   applies one fixed gain per video (-16 LUFS, true peak under -1.5 dBTP; never `loudnorm`, whose dynamic mode flattens the very
+   tails being compared), encodes AAC at 192 kbps and fails if the decoded mp4's spectrum is more than 1 dB from the source in
+   any third-octave band. Check a new source by numbers (fundamental the strongest partial, nothing above 12 kHz within 30 dB of
+   the total, no DC) before anyone listens. Make the layout carry the difference (here a hard hall behind a thin partition with a
+   carpeted listener's room, via `AcousticSurface3D`, about 3 s against 0.3 s) and add a short A/B, so "little difference" cannot
+   be the verdict of a layout where the tail is physically quiet. A reverb that sums with a steady pluck can peak at twice the
+   dry sound: the clips write at a fixed 0.4 gain.
 
 ## 4. Archive: completed work
 
