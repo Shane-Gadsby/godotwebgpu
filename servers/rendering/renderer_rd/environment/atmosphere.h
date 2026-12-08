@@ -49,11 +49,23 @@ namespace RendererRD {
 // scene and aerial perspective on everything the scene shaders draw. webgpu_notes/TASKS.md §2.77 has the design.
 class Atmosphere {
 public:
-	// The same pass the shaders were written for: the device must be a native one. WebGPU never compiles any of this
-	// (every atmosphere shader group carries a bake requirement the web target cannot meet, and the scene and sky
-	// shaders only declare the extra binding when this is true).
+	// The atmosphere has two halves, and a device can have one without the other.
+	//
+	// The sky half (sky_supported()): the transmittance, multiple scattering and sky-view look-up textures, computed in
+	// compute passes, and the sky shader that reads them (sun and moon discs, stars, the sky colour, the radiance map
+	// the sun drives). It needs compute and rgba16f storage textures, which every RenderingDevice has, WebGPU included.
+	//
+	// The scene half (device_supported()): the aerial perspective volume and the scene shader's extra bindings (39 and
+	// 45) that read it. Forward+'s scene fragment stage already uses all 48 sampled textures Chrome allows, so a web
+	// build has no slot for them yet (webgpu_notes/TASKS.md section 2.77, phase B); the capability is the one no web
+	// target reports (TEXTURE_ARRAY_BINDINGS, a stand-in for "not WebGPU"), which the shader baker answers for a
+	// web target through its capability override. Every aerial shader group carries a bake requirement the web target
+	// cannot meet, and the scene shader only declares its extra binding when this is true.
+	static bool sky_supported();
 	static bool device_supported();
-	// The define the scene and sky shaders read, or an empty string where device_supported() is false.
+	// The define the sky shader reads, or an empty string where sky_supported() is false.
+	static String sky_shader_define();
+	// The define the scene shader reads, or an empty string where device_supported() is false.
 	static String shader_define();
 
 	// Sizes and step counts per RSE::EnvironmentAtmosphereQuality.
@@ -176,13 +188,20 @@ public:
 
 private:
 	enum Mode {
+		// Sky half (shader group GROUP_SKY).
 		MODE_TRANSMITTANCE,
 		MODE_MULTISCATTER,
 		MODE_SKY_VIEW,
+		// Scene half (shader group GROUP_AERIAL, only with device_supported()).
 		MODE_AERIAL,
 		MODE_AERIAL_SEGMENTS, // The shafts' volume, first half: every slice on its own thread, reading the sun's shadow map.
 		MODE_AERIAL_COMBINE, // Its second half: the slices laid end to end.
 		MODE_MAX,
+	};
+
+	enum ShaderGroup {
+		GROUP_SKY,
+		GROUP_AERIAL,
 	};
 
 	static Atmosphere *singleton;
@@ -190,6 +209,7 @@ private:
 	AtmosphereShaderRD shader;
 	RID shader_version;
 	RID pipelines[MODE_MAX];
+	bool aerial_supported = false; // device_supported() when the passes were made: no aerial pipeline exists otherwise.
 
 	RID linear_sampler;
 	RID point_sampler;

@@ -55,11 +55,23 @@ static const float AERIAL_DEPTH_EXPONENT = 0.5f;
 
 Atmosphere *Atmosphere::singleton = nullptr;
 
+bool Atmosphere::sky_supported() {
+	// What the sky half needs: compute passes writing rgba16f storage textures that the sky shader then samples. Every
+	// RenderingDevice has them (WebGPU's core storage formats include rgba16float, in 2D and 3D), so a web build runs it.
+	// No capability override is needed for a web target either: the baker's answer is the editor's own device's, true.
+	return RD::get_singleton() != nullptr && RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R16G16B16A16_SFLOAT, BitField<RD::TextureUsageBits>(RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT));
+}
+
 bool Atmosphere::device_supported() {
 	// Not WebGPU: that driver reports no optional feature, and so does the shader baker's answer for a web target,
-	// which is what keeps the passes and the extra shader bindings out of an exported web build. Of the features every
-	// native driver reports and WebGPU cannot, this one has nothing to do with what the atmosphere does.
-	return RD::get_singleton() != nullptr && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+	// which is what keeps the aerial passes and the scene shader's extra bindings out of an exported web build until a
+	// scene texture slot is free for them. Of the features every native driver reports and WebGPU cannot, this one has
+	// nothing to do with what the aerial perspective does.
+	return sky_supported() && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+}
+
+String Atmosphere::sky_shader_define() {
+	return sky_supported() ? "\n#define ATMOSPHERE_ENABLED\n" : "";
 }
 
 String Atmosphere::shader_define() {
@@ -195,12 +207,14 @@ void Atmosphere::RenderBuffersAtmosphere::ensure(uint32_t p_quality) {
 	sky_view = rd->texture_create(tf, RD::TextureView());
 	rd->set_resource_name(sky_view, "Atmosphere sky-view LUT");
 
-	tf.texture_type = RD::TEXTURE_TYPE_3D;
-	tf.width = aerial_size.x;
-	tf.height = aerial_size.y;
-	tf.depth = aerial_size.z;
-	aerial = rd->texture_create(tf, RD::TextureView());
-	rd->set_resource_name(aerial, "Atmosphere aerial perspective volume");
+	if (device_supported()) {
+		tf.texture_type = RD::TEXTURE_TYPE_3D;
+		tf.width = aerial_size.x;
+		tf.height = aerial_size.y;
+		tf.depth = aerial_size.z;
+		aerial = rd->texture_create(tf, RD::TextureView());
+		rd->set_resource_name(aerial, "Atmosphere aerial perspective volume");
+	}
 
 	ubo = rd->uniform_buffer_create(sizeof(UBO));
 	rd->set_resource_name(ubo, "Atmosphere parameters");
@@ -244,12 +258,14 @@ void Atmosphere::RenderBuffersAtmosphere::ensure_moon() {
 	sky_view_moon = rd->texture_create(tf, RD::TextureView());
 	rd->set_resource_name(sky_view_moon, "Atmosphere moon sky-view LUT");
 
-	tf.texture_type = RD::TEXTURE_TYPE_3D;
-	tf.width = aerial_size.x;
-	tf.height = aerial_size.y;
-	tf.depth = aerial_size.z;
-	aerial_moon = rd->texture_create(tf, RD::TextureView());
-	rd->set_resource_name(aerial_moon, "Atmosphere moon aerial perspective volume");
+	if (device_supported()) {
+		tf.texture_type = RD::TEXTURE_TYPE_3D;
+		tf.width = aerial_size.x;
+		tf.height = aerial_size.y;
+		tf.depth = aerial_size.z;
+		aerial_moon = rd->texture_create(tf, RD::TextureView());
+		rd->set_resource_name(aerial_moon, "Atmosphere moon aerial perspective volume");
+	}
 
 	ubo_moon = rd->uniform_buffer_create(sizeof(UBO));
 	rd->set_resource_name(ubo_moon, "Atmosphere moon parameters");
@@ -263,20 +279,28 @@ void Atmosphere::RenderBuffersAtmosphere::ensure_moon() {
 Atmosphere::Atmosphere() {
 	singleton = this;
 
+	// Two groups: the sky's passes (every device that can run the atmosphere) and the aerial perspective's, which only
+	// a device with a free scene texture slot ever creates. The second is off by default, so a web build neither
+	// compiles nor bakes it: the baker marks its requirement unmet for that target.
 	Vector<ShaderRD::VariantDefine> modes;
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_TRANSMITTANCE\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MULTISCATTER\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_SKYVIEW\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n#define SHAFTS\n#define SEGMENTS\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_AERIAL\n#define COMBINE\n", true));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_TRANSMITTANCE\n", true));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_MULTISCATTER\n", true));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_SKYVIEW\n", true));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_AERIAL, "\n#define MODE_AERIAL\n", false));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_AERIAL, "\n#define MODE_AERIAL\n#define SHAFTS\n#define SEGMENTS\n", false));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_AERIAL, "\n#define MODE_AERIAL\n#define COMBINE\n", false));
 	shader.initialize(modes, "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n");
-	// Only ever created on a device where device_supported() is true, and the WebGPU shader baker has none: leave the
-	// group out of a web bake the same way a missing ray query does.
-	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE);
-	shader.enable_group(0);
+	shader.set_group_bake_requirements(GROUP_AERIAL, ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL);
+	shader.enable_group(GROUP_SKY);
+	aerial_supported = device_supported();
+	if (aerial_supported) {
+		shader.enable_group(GROUP_AERIAL);
+	}
 	shader_version = shader.version_create();
 	for (int i = 0; i < MODE_MAX; i++) {
+		if (i >= MODE_AERIAL && !aerial_supported) {
+			break;
+		}
 		pipelines[i] = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, i));
 	}
 
@@ -457,7 +481,8 @@ void Atmosphere::prepare(RenderDataRD *p_render_data) {
 	const Vector3 right = basis.get_column(0);
 	const Vector3 up = basis.get_column(1);
 	const Vector3 back = basis.get_column(2);
-	const bool aerial = !is_probe && settings.aerial_perspective > 0.0f && settings.aerial_distance_scale > 0.0f;
+	// Where the scene shaders cannot read the volume (a web build), there is none to make: the sky still draws.
+	const bool aerial = aerial_supported && !is_probe && settings.aerial_perspective > 0.0f && settings.aerial_distance_scale > 0.0f;
 	const float aerial_length = AERIAL_LENGTH_KM * 1000.0f / MAX(settings.aerial_distance_scale, 0.001f);
 	for (int c = 0; c < 3; c++) {
 		ubo.cam_right[c] = right[c];

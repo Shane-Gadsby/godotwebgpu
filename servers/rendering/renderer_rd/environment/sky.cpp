@@ -726,7 +726,7 @@ void SkyRD::_refresh_general_defines() {
 	if (singleton_for_refresh == nullptr) {
 		return;
 	}
-	singleton_for_refresh->sky_shader.shader.set_general_defines(singleton_for_refresh->base_general_defines + Atmosphere::shader_define());
+	singleton_for_refresh->sky_shader.shader.set_general_defines(singleton_for_refresh->base_general_defines + Atmosphere::sky_shader_define());
 }
 
 void SkyRD::init() {
@@ -745,7 +745,7 @@ void SkyRD::init() {
 		String defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(sky_scene_state.max_directional_lights) + "\n";
 		defines += "\n#define SAMPLERS_BINDING_FIRST_INDEX " + itos(SAMPLERS_BINDING_FIRST_INDEX) + "\n";
 		base_general_defines = defines;
-		defines += Atmosphere::shader_define();
+		defines += Atmosphere::sky_shader_define();
 
 		// Initialize sky
 		Vector<String> sky_modes;
@@ -887,7 +887,7 @@ void sky() {
 
 		material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
 
-		if (Atmosphere::device_supported()) {
+		if (Atmosphere::sky_supported()) {
 			RD::Uniform u;
 			u.binding = ATMOSPHERE_BINDING;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
@@ -1033,7 +1033,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 
 	// The physically based atmosphere, when the Environment has one and the frame prepared it.
 	Ref<Atmosphere::RenderBuffersAtmosphere> atmosphere_data;
-	if (Atmosphere::device_supported() && p_render_data->render_buffers->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+	if (Atmosphere::sky_supported() && p_render_data->render_buffers->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
 		atmosphere_data = p_render_data->render_buffers->get_custom_data(RB_SCOPE_ATMOSPHERE);
 		// affects_sky off: a custom sky shader's output (background and radiance) is left as it drew it.
 		if (atmosphere_data.is_valid() && (!atmosphere_data->active || !atmosphere_data->affects_sky)) {

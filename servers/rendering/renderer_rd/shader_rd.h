@@ -300,7 +300,7 @@ public:
 		GROUP_BAKE_REQUIRES_NO_VULKAN_MEMORY_MODEL = 1 << 8,
 		GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT = 1 << 9, // Virtual geometry (native Vulkan only).
 		GROUP_BAKE_REQUIRES_RAY_QUERY = 1 << 10, // Hardware ray queries (VK_KHR_ray_query): the native Vulkan ray tracing effects.
-		GROUP_BAKE_REQUIRES_ATMOSPHERE = 1 << 11, // The physically based atmosphere (native drivers only, never a web target).
+		GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL = 1 << 11, // The atmosphere's aerial perspective passes (native drivers only, never a web target; its sky passes carry no requirement).
 		GROUP_BAKE_REQUIRES_WATER = 1 << 12, // The FFT ocean of modules/water (every driver whose compute limits fit the FFT, web targets included).
 		GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS = 1 << 13, // GPUParticles3D lights: compute only, so no target leaves it unmet today (web included).
 		GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS = 1 << 14, // Volumetric clouds (native Vulkan Forward+ only, never a web target).

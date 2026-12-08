@@ -1352,7 +1352,7 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				message = TTR("Streaming upload pacing (used in %s) spreads uploads through mapped GPU memory, and WebGPU copies every upload instead. On the web the upload budget is not applied.");
 				break;
 			case WEB_NATIVE_ONLY_ATMOSPHERE:
-				message = TTR("The physically based atmosphere (used in %s) is not available on WebGPU yet. On the web the Environment's own sky and fog are used.");
+				message = TTR("The physically based atmosphere (used in %s) draws its sky on WebGPU (sky colour, sun, moon, stars, and the sun lighting the radiance map), but not yet its aerial perspective or the moon's volume. On the web distant objects get no atmospheric haze; the Environment's own fog applies.");
 				break;
 			case WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS:
 				message = TTR("Volumetric clouds (used in %s) are not available on WebGPU yet. On the web no clouds are drawn.");
