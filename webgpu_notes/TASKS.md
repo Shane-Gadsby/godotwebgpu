@@ -8706,7 +8706,14 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   the other tiers use; `VK_EXT_headless_surface` crashes inside the NVIDIA driver. A private headless GNOME Shell does
   work: `dbus-run-session -- gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --wayland-display
   wayland-fg` with its own `XDG_RUNTIME_DIR`, then Godot with `--display-driver wayland` and the same environment. It
-  offers FIFO only.
+  offers FIFO only. Use `wl_run.sh`; don't hand-roll it (trap 2.70-p).
+- **Trap 2.70-p: the private GNOME Shell broke typing on the user's desktop.** Its own ibus-daemon inherited
+  `DISPLAY=:0` and `~/.config`, overwrote the desktop's `~/.config/ibus/bus/*-unix-0`, and died when the test ended:
+  the user's terminals and Chrome stopped taking keys on every run (2026-12-08). `wl_run.sh` now does
+  `unset DISPLAY XAUTHORITY` and runs gnome-shell alone with `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` under its runtime
+  folder (Godot keeps the real ones, so its shader cache stays warm). Any new nested compositor must do the same. After
+  a run, `grep IBUS_DAEMON_PID ~/.config/ibus/bus/*-unix-0` must still match
+  `systemctl --user show -p MainPID org.freedesktop.IBus.session.GNOME.service`.
 - **Trap 2.70-h: the `dev` dlssg library stamps "DLSSG SDK - DO NOT DISTRIBUTE" on every generated frame, and the `dev`
   dlss one draws its indicator into the upscaled frame.** Both wrecked a quality comparison (a 23.8 dB "difference" that
   was one white banner; DLSS 3 to 8 dB below FSR 2 that was the overlay). Measure with `GODOT_DLSS_PATH` on the `rel` folder.
@@ -8989,6 +8996,16 @@ and never mix the two; and compare against the same scene with only the one swit
    carpeted listener's room, via `AcousticSurface3D`, about 3 s against 0.3 s) and add a short A/B, so "little difference" cannot
    be the verdict of a layout where the tail is physically quiet. A reverb that sums with a steady pluck can peak at twice the
    dry sound: the clips write at a fixed 0.4 gain.
+
+132. **A nested compositor that sees the desktop takes the user's keyboard with it** (2026-12-08, board task 142). The FSR 3
+   frame generation tier runs a private `gnome-shell --headless` (`wl_run.sh`), which starts its own `ibus-daemon --xim`. With
+   the desktop's `DISPLAY` and `~/.config` inherited, that daemon rewrote the desktop's IBus bus file
+   (`~/.config/ibus/bus/*-unix-0`) and ran an XIM server on `:0`; when the test ended it died, and typing stopped in the user's
+   terminals and browser until IBus was restarted. `wl_run.sh` now unsets `DISPLAY` and `XAUTHORITY` and gives the shell its own
+   `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` under its runtime directory. Checked by running it with `sleep 3`: the desktop
+   daemon's pid and bus file were unchanged (the old script was not rerun as a control, as that would cut the user's typing
+   again). Anything that starts a session (a compositor, `dbus-run-session`, a desktop shell) for a test must not inherit the
+   user's display or config.
 
 ## 4. Archive: completed work
 

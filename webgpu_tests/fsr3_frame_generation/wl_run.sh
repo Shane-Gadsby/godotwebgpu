@@ -9,9 +9,15 @@ RT="$(mktemp -d /tmp/fg-wl-XXXXXX)"
 chmod 700 "$RT"
 export XDG_RUNTIME_DIR="$RT"
 export WAYLAND_DISPLAY=wayland-fg
+# The nested shell starts its own ibus-daemon. With the desktop's DISPLAY and ~/.config it overwrites the desktop's IBus
+# bus file (~/.config/ibus/bus/*-unix-0) and runs an XIM server on :0; when the test ends that daemon dies and typing
+# stops in the user's terminals and browser. Keep it off the real X display, and give the shell (only) private config
+# and cache dirs so the test command keeps its normal shader cache and settings.
+unset DISPLAY XAUTHORITY
+mkdir -p "$RT/config" "$RT/cache"
 export WL_RUN_COMMAND="$*"
 dbus-run-session -- bash -c '
-	gnome-shell --headless --wayland --no-x11 --virtual-monitor '"$SIZE"' --wayland-display wayland-fg > "$XDG_RUNTIME_DIR/shell.log" 2>&1 &
+	XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config" XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache" gnome-shell --headless --wayland --no-x11 --virtual-monitor '"$SIZE"' --wayland-display wayland-fg > "$XDG_RUNTIME_DIR/shell.log" 2>&1 &
 	SHELL_PID=$!
 	for i in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/wayland-fg" ] && break; sleep 0.1; done
 	sleep 1
