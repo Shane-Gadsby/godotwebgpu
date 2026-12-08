@@ -1147,6 +1147,13 @@ Dictionary MeshStorage::virtual_geometry_get_streaming_info() const {
 	info["disk_bytes"] = (int64_t)st.disk_bytes;
 	info["disk_failures"] = (int64_t)st.disk_failures;
 	info["cache_bytes"] = (int64_t)st.cache_bytes;
+	info["vertex_capacity"] = (int64_t)st.vertex_capacity;
+	info["vertices_used"] = (int64_t)st.vertices_used;
+	info["word_capacity"] = (int64_t)st.word_capacity;
+	info["words_used"] = (int64_t)st.words_used;
+	info["vertex_largest_free"] = (int64_t)st.vertex_largest_free;
+	info["vertex_free_runs"] = (int64_t)st.vertex_free_runs;
+	info["compactions"] = (int64_t)st.compactions;
 	// The meshes whose vertices stream and whose own buffers do not exist (none have been made for an ordinary draw).
 	int64_t deferred = 0;
 	int64_t deferred_bytes = 0;

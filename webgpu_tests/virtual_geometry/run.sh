@@ -297,15 +297,17 @@ if want streaming; then
 # triangle rocks pages them in and out, and the flight must look like the same flight with every page resident (a hole shows
 # as one block that is wrong: detail that arrives late reads at most 0.004 RMSE and 0.02 in a block, a mesh without its
 # stand-in clusters 0.013 and 0.1), the pool must stay inside its budget, only a part of the data may be resident, the main
-# thread must not hitch, and the first frames (only the coarsest pages) must draw a whole mesh. A page's slot holds 32 KB of
-# triangles and room for 2048 vertices (88 KB in all for these rocks), and the 120 coarsest pages of the mesh stay resident,
-# so the budget is 16 MB (at 4 MB the coarsest pages do not fit and the rocks are drawn as ordinary meshes).
+# thread must not hitch, and the first frames (only the coarsest pages) must draw a whole mesh. A page takes the words and the
+# vertices it needs, a run of each in the pool (15 to 25 KB of words and about 1,975 vertices, 70 KB in all for these rocks;
+# before phase 3f a slot held 32 KB of words and 2048 vertices, 88 KB), and the 120 coarsest pages of the mesh stay resident,
+# so the pool is 12 MB, where the flight pages as much as it did in 16 MB before (at 4 MB the coarsest pages do not fit and
+# the rocks are drawn as ordinary meshes).
 echo "== streaming: a fast flight"
 run -- mode=vg mesh=big n=2 frames=20 rebuild=1 pages=1 detail=900 >"$WORK/big.log" 2>&1 || true
 mkdir -p "$WORK/f_ref" "$WORK/f_str" "$WORK/f_api"
 flight="mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 seqn=130 every=6"
 GODOT_VG_STREAMING=0 run -- $flight seq="$WORK/f_ref" >"$WORK/flight_ref.log" 2>&1 || true
-GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=16 GODOT_VG_STREAM_UPLOAD_MB=0.04 run -- $flight seq="$WORK/f_str" >"$WORK/flight_str.log" 2>&1 || true
+GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=12 GODOT_VG_STREAM_UPLOAD_MB=0.04 run -- $flight seq="$WORK/f_str" >"$WORK/flight_str.log" 2>&1 || true
 seq_out="$(run -s res://compare_seq.gd -- "$WORK/f_ref" "$WORK/f_str" 2>&1 | grep '^VGSEQ frames' || true)"
 echo "$seq_out"
 rmse_max="$(sed -n 's/.*rmse_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
@@ -318,7 +320,7 @@ total="$(sed -n 's/^VG streaming: \([0-9]*\) of \([0-9]*\) pages.*/\2/p' <<<"$st
 pool_kb="$(sed -n 's/.*pool slots used ([0-9]* of \([0-9]*\) KB.*/\1/p' <<<"$stream_line")"
 vertex_kb="$(sed -n 's/.* KB, \([0-9]*\) KB of vertices.*/\1/p' <<<"$stream_line")"
 evictions="$(sed -n 's/.* \([0-9]*\) evictions$/\1/p' <<<"$stream_line")"
-awk "BEGIN{exit !(${pool_kb:-0} > 0 && ${pool_kb:-1} <= 16 * 1024)}" && r=ok || r=bad; check "the pool stays inside the 16 MB budget (${pool_kb:-?} KB)" $r
+awk "BEGIN{exit !(${pool_kb:-0} > 0 && ${pool_kb:-1} <= 12 * 1024)}" && r=ok || r=bad; check "the pool stays inside the 12 MB budget (${pool_kb:-?} KB)" $r
 awk "BEGIN{exit !(${vertex_kb:-0} > 0)}" && r=ok || r=bad; check "the vertices stream with the pages (${vertex_kb:-?} KB of the pool)" $r
 awk "BEGIN{exit !(${total:-0} > 0 && ${resident:-0} * 5 < ${total:-0})}" && r=ok || r=bad; check "under a fifth of the pages are resident (${resident:-?} of ${total:-?})" $r
 awk "BEGIN{exit !(${evictions:-0} > 0)}" && r=ok || r=bad; check "the budget made it page out (${evictions:-?} evictions)" $r
@@ -355,7 +357,7 @@ awk "BEGIN{exit !(${before_mb:-0} > 12 && ${after_mb:-99} <= 12 && ${api_pool:-9
 # The main thread's time: the same flight again without saving pictures (that is 40 ms a frame on its own), with the pool as
 # small as above and the default of 4 MB of pages a frame, against every page resident.
 GODOT_HITCH_LOG=0 GODOT_VG_STREAMING=0 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/hitch_ref.log" 2>&1 || true
-GODOT_HITCH_LOG=0 GODOT_VG_STREAM_BUDGET_MB=16 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/hitch_str.log" 2>&1 || true
+GODOT_HITCH_LOG=0 GODOT_VG_STREAM_BUDGET_MB=12 run -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/hitch_str.log" 2>&1 || true
 hitch_stats() { # log: p99 and max of the main thread's CPU ms outside the present call, over the flight's frames
     sed -n 's/.* cpu \([0-9.]*\) |.*vk_present=\([0-9.]*\)(.*/\1 \2/p' "$1" | tail -n +65 | awk '{print $1-$2}' | sort -n | awk '{a[NR]=$1} END{printf "%.2f %.2f", a[int(NR*0.99)], a[NR]}'
 }
@@ -370,6 +372,52 @@ ref_vp="$(viewports_p99 "$WORK/hitch_ref.log")"
 str_vp="$(viewports_p99 "$WORK/hitch_str.log")"
 echo "the viewports' draw, wall time p99: every page resident ${ref_vp:-?} ms, streaming ${str_vp:-?} ms"
 awk "BEGIN{exit !(${str_vp:-99} < ${ref_vp:-0} + 2.0)}" && r=ok || r=bad; check "the vertex copies do not hold up the frame (the viewports' draw p99 within 2 ms of every page resident)" $r
+# The pool's runs (phase 3f): a page takes the words and the vertices it needs, not a 32 KB slot of words and 2048 vertices.
+# The same flight (4 MB of pages a frame, so it churns) with the pool as it is, as it was (GODOT_VG_FIXED_SLOTS=words,vertices:
+# every page a whole slot), and with only the vertices variable (words,: the page still takes 32 KB). Each in 16 MB, and the
+# variable one in 13 MB, which must hold as many pages as the fixed slots did in 16.
+run_pool() { # name, budget MB, env assignments...
+    local name="$1" mb="$2"; shift 2
+    env "$@" GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB="$mb" "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 -- mode=vg mesh=big n=24 spacing=8 flight=100 frames=130 >"$WORK/pool_$name.log" 2>&1 || true
+}
+run_pool var 16 X=1
+run_pool fixed 16 GODOT_VG_FIXED_SLOTS=words,vertices
+run_pool vtxonly 16 GODOT_VG_FIXED_SLOTS=words
+run_pool var13 13 X=1
+pool_num() { # name, field: resident, pool_kb, vertex_pct, words_pct, compactions
+    local log="$WORK/pool_$1.log"
+    case "$2" in
+        resident) grep '^VG streaming:' "$log" | tail -1 | sed -n 's/^VG streaming: \([0-9]*\) of .*/\1/p' ;;
+        pool_kb) grep '^VG streaming:' "$log" | tail -1 | sed -n 's/.*pool slots used ([0-9]* of \([0-9]*\) KB.*/\1/p' ;;
+        vertex_pct) grep '^VG vertices:' "$log" | tail -1 | sed -n 's/^VG vertices: [0-9]* of [0-9]* in use (\([0-9.]*\)%).*/\1/p' ;;
+        words_pct) grep '^VG vertices:' "$log" | tail -1 | sed -n 's/.*words [0-9]* of [0-9]* in use (\([0-9.]*\)%).*/\1/p' ;;
+        compactions) grep '^VG vertices:' "$log" | tail -1 | sed -n 's/.* \([0-9]*\) compactions$/\1/p' ;;
+    esac
+}
+for name in var fixed vtxonly var13; do
+    echo "pool $name: $(pool_num $name resident) pages resident in $(pool_num $name pool_kb) KB, vertices $(pool_num $name vertex_pct)% and words $(pool_num $name words_pct)% of the room in use, $(pool_num $name compactions) compactions"
+done
+v_pct="$(pool_num var vertex_pct)"; w_pct="$(pool_num var words_pct)"
+awk "BEGIN{exit !(${v_pct:-0} >= 90 && ${w_pct:-0} >= 90)}" && r=ok || r=bad; check "a full pool is mostly pages: vertices ${v_pct:-?}% and words ${w_pct:-?}% of its room in use (90% or more)" $r
+var_res="$(pool_num var resident)"; fixed_res="$(pool_num fixed resident)"; var13_res="$(pool_num var13 resident)"
+awk "BEGIN{exit !(${var_res:-0} * 100 >= ${fixed_res:-1} * 120)}" && r=ok || r=bad; check "the same 16 MB holds 20% more pages than fixed slots (${var_res:-?} against ${fixed_res:-?})" $r
+awk "BEGIN{exit !(${var13_res:-0} >= ${fixed_res:-1} && ${var13_res:-0} > 0)}" && r=ok || r=bad; check "13 MB of runs holds as many pages as 16 MB of fixed slots (${var13_res:-?} against ${fixed_res:-?})" $r
+awk "BEGIN{exit !($(pool_num var13 pool_kb) > 0 && $(pool_num var13 pool_kb) <= 13 * 1024)}" && r=ok || r=bad; check "the 13 MB pool stays inside its budget ($(pool_num var13 pool_kb) KB)" $r
+# Packing the runs together (a compaction) is what a pool with pages of every size needs when the room is there in pieces: in 12
+# MB with 4 MB of pages a frame it happens, at most once a frame, and the flight must still look like the one with every page
+# resident (a page moved wrongly, or its table entry left behind, is garbage geometry: a block that is wrong).
+mkdir -p "$WORK/f_churn"
+GODOT_VG_STATS=1 GODOT_VG_STREAM_BUDGET_MB=12 run -- $flight seq="$WORK/f_churn" >"$WORK/flight_churn.log" 2>&1 || true
+seq_out="$(run -s res://compare_seq.gd -- "$WORK/f_ref" "$WORK/f_churn" 2>&1 | grep '^VGSEQ frames' || true)"
+echo "$seq_out"
+rmse_max="$(sed -n 's/.*rmse_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+block_max="$(sed -n 's/.*block_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+churn_compactions="$(grep '^VG vertices:' "$WORK/flight_churn.log" | tail -1 | sed -n 's/.* \([0-9]*\) compactions$/\1/p')"
+echo "12 MB, 4 MB of pages a frame: ${churn_compactions:-?} compactions in the flight"
+awk "BEGIN{exit !(${churn_compactions:-0} > 0)}" && r=ok || r=bad; check "the churning flight packed the pool together (${churn_compactions:-?} compactions)" $r
+awk "BEGIN{exit !(${churn_compactions:-999} <= 190)}" && r=ok || r=bad; check "the pool packs at most once a frame (${churn_compactions:-?} compactions in 130 frames; limit 190)" $r
+awk "BEGIN{exit !(${rmse_max:-1} < 0.008 && ${block_max:-1} < 0.05)}" && r=ok || r=bad; check "the flight has no holes through the compactions (worst block ${block_max:-?})" $r
+
 # With the loads throttled to one page a frame and the camera close to the first rocks, most of what the view needs has not
 # arrived by frame 70, so the coarser clusters stand in (the picture must differ a little: the check would otherwise not
 # have exercised them) and the meshes must still be whole.

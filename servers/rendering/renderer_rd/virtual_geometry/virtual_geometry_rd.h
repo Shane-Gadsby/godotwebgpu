@@ -43,6 +43,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/virtual_geometry_data.h"
+#include "servers/rendering/virtual_geometry_ranges.h"
 
 namespace RendererRD {
 
@@ -271,23 +272,34 @@ private:
 	uint32_t max_visible_indices = 48000000;
 	void _ensure_index_buffer(Buffers &r_buffers);
 
-	// Streaming. The pages of the surfaces that stream share pools of fixed size slots (storage buffers that grow by
-	// doubling while the budget allows). A page is loaded when the cull asks for it (the report comes back from the GPU a
-	// few frames late), after the pages it depends on, and an unused page nothing depends on is evicted to make room.
+	// Streaming. The pages of the surfaces that stream share pools: storage buffers that grow by doubling while the budget
+	// allows. A page is loaded when the cull asks for it (the report comes back from the GPU a few frames late), after the
+	// pages it depends on, and an unused page nothing depends on is evicted to make room.
 	//
-	// A surface whose vertices stream too (MeshStorage keeps its vertex data in system memory and makes no buffers of its
-	// own) uses the pool of its vertex format: beside each page's slot, a slot of PAGE_VERTICES vertices in vertex buffers
-	// laid out as the surface's are, into which the vertices the page lists are copied when it loads. The cull's indices
-	// then point there, and the draw binds the pool's vertex array instead of the surface's. Every other surface uses the
-	// pool without vertices (key 0), and its indices point into its own vertex buffer.
+	// A page takes only what it needs. Its words (the clusters' tables and triangles) are a run of the pool's page buffer, and,
+	// for a surface whose vertices stream too (MeshStorage keeps its vertex data in system memory and makes no buffers of its
+	// own), the vertices it lists are a run of the pool's vertex buffers, laid out as the surface's are. A
+	// VirtualGeometryRanges allocator hands out each kind of run, so a page of 600 vertices does not hold the room of 2048
+	// (phase 3f; a page with fixed sized slots, as before, is GODOT_VG_FIXED_SLOTS). The page table gives the cull each
+	// resident page's runs, its indices then point into the pool, and the draw binds the pool's vertex array instead of the
+	// surface's. Every other surface uses the pool without vertices (key 0), and its indices point into its own vertex buffer.
 	static constexpr uint32_t NO_SLOT = 0xffffffffu;
 	static constexpr uint32_t PAGE_BYTES = VirtualGeometry::PAGE_WORDS * 4;
 	struct Slot {
 		SurfaceGPU *surface = nullptr;
 		uint32_t page = 0;
+		uint32_t word_run = 0; // Its run of the page buffer: where it starts and how long it is, in words.
+		uint32_t word_count = 0;
+		uint32_t word_lead = 0; // Where the page's words start in the run: the vertex list's words are not stored (see _load_page()).
+		uint32_t vertex_base = 0; // Its run of the vertex pool, in vertices (a pool with vertices only).
+		uint32_t vertex_count = 0;
+		bool words_ready = false; // What is in the pool buffers for it: the words (written when it loads, or with its vertices
+		bool vertices_ready = false; // from a page file), the vertices (written a frame later), and its page table entry.
+		bool on_gpu = false;
 		uint64_t last_used = 0;
 		uint64_t protect_frame = 0; // Not to be evicted in this frame: loaded, or a page the loads of this frame need.
 	};
+
 
 public:
 	struct Pool {
@@ -296,11 +308,22 @@ public:
 		uint32_t position_stride = 0; // Bytes per vertex, in the position block, the normal and tangent block (both in
 		uint32_t normal_stride = 0; // the vertex buffer, one after the other) and the attribute buffer.
 		uint32_t attribute_stride = 0;
-		uint64_t slot_bytes = PAGE_BYTES; // The page and, with vertices, PAGE_VERTICES of them.
+		uint32_t vertex_stride = 0; // The three strides together: what a vertex takes in the pool.
+		// What the pool holds and what is taken of it. A slot is only a handle for a resident page (the memory is in the runs),
+		// so the handles are made as pages need them.
+		uint32_t word_capacity = 0;
+		uint32_t vertex_capacity = 0;
+		VirtualGeometryRanges word_ranges;
+		VirtualGeometryRanges vertex_ranges;
+		// The pages' averages (words, vertices) of the surfaces using the pool: the proportions it grows in.
+		double demand_words = 0.0;
+		double demand_vertices = 0.0;
+		uint64_t demand_pages = 0;
+		uint64_t compactions = 0; // Times the runs of a buffer were packed together to make room for a page.
+		uint64_t compacted_frame = UINT64_MAX; // The frame that last did one.
 		RID pages; // The slots of pages (the cull's binding 10).
 		RID vertex_buffer;
 		RID attribute_buffer;
-		uint32_t slot_count = 0;
 		LocalVector<Slot> slots;
 		LocalVector<uint32_t> free_slots;
 		LocalVector<uint32_t> victim_queue; // Slots to evict next, the least recently used last.
@@ -314,7 +337,8 @@ public:
 		};
 		LocalVector<ArrayVersion> arrays;
 		Mutex arrays_mutex;
-		uint64_t get_bytes() const { return slot_bytes * slot_count; }
+		uint64_t get_bytes() const { return (uint64_t)word_capacity * 4 + (uint64_t)vertex_stride * vertex_capacity; }
+		uint32_t get_resident_count() const { return slots.size() - free_slots.size(); }
 	};
 
 private:
@@ -332,6 +356,10 @@ private:
 	uint64_t stat_loads = 0;
 	uint64_t stat_evictions = 0;
 	uint64_t stat_loads_frame = 0;
+	double stat_utilisation_sum = 0.0; // Over the streaming steps with a vertex pool, for the statistics.
+	double stat_resident_sum = 0.0;
+	uint64_t stat_samples = 0;
+	void _sample_utilisation();
 	uint64_t stat_disk_reads = 0;
 	uint64_t stat_disk_bytes = 0;
 	uint64_t stat_disk_failures = 0;
@@ -339,9 +367,22 @@ private:
 	bool warned_pool_full = false;
 	bool budget_changed = false; // A smaller budget waits for the next frame's streaming step to shrink the pools.
 	void _shrink_pools();
-	void _resize_pool(Pool *p_pool, uint32_t p_slots, const LocalVector<uint32_t> *p_remap);
-	void _grow_pool(Pool *p_pool, uint32_t p_slots);
-	uint32_t _acquire_slot(Pool *p_pool, uint64_t p_frame);
+	void _resize_words(Pool *p_pool, uint32_t p_capacity, bool p_repack);
+	void _resize_vertices(Pool *p_pool, uint32_t p_capacity, bool p_repack);
+	void _compact_words(Pool *p_pool);
+	void _compact_vertices(Pool *p_pool);
+	void _note_pool_demand(Pool *p_pool, const VirtualGeometry::View &p_view);
+	void _get_pool_unit(const Pool *p_pool, double &r_words, double &r_vertices, double &r_bytes) const;
+	double pool_headroom = 1.0; // GODOT_VG_POOL_HEADROOM: how much more room than the pages' average a pool grows each slot's worth by.
+	uint64_t stat_compactions = 0;
+	bool _grow_pool(Pool *p_pool, uint32_t p_pages, uint32_t p_min_words, uint32_t p_min_vertices);
+	uint32_t _acquire_slot(Pool *p_pool, uint64_t p_frame, uint32_t p_words, uint32_t p_vertices, uint32_t &r_word_run, uint32_t &r_vertex_base);
+	uint32_t _pick_victim(Pool *p_pool, uint64_t p_frame, uint32_t p_min_words, uint32_t p_min_vertices);
+	void _release_slot_runs(Pool *p_pool, uint32_t p_slot);
+	bool fixed_words = false; // GODOT_VG_FIXED_SLOTS: a page takes a whole slot's words, or a whole slot's vertices (as before phase 3f).
+	bool fixed_vertices = false;
+	uint32_t _words_for(const Pool *p_pool, const VirtualGeometry::PageInfo &p_info) const;
+	uint32_t _vertices_for(const Pool *p_pool, const VirtualGeometry::PageInfo &p_info) const;
 	// A page whose vertices are still to be copied into its slot (see _start_gathers()).
 	struct PendingGather {
 		SurfaceGPU *surface = nullptr;
@@ -423,6 +464,15 @@ public:
 		uint64_t disk_bytes = 0;
 		uint64_t disk_failures = 0; // Reads that failed (the page stays unloaded).
 		uint64_t cache_bytes = 0; // System memory the reads and vertex copies stage through.
+		uint64_t vertex_capacity = 0; // Vertices the vertex pools' buffers hold, and how many belong to resident pages.
+		uint64_t vertices_used = 0;
+		uint64_t word_capacity = 0; // The same for the page buffers, in words.
+		uint64_t words_used = 0;
+		uint64_t vertex_largest_free = 0; // The longest run of free vertices in a vertex pool, and how many free runs there are.
+		uint64_t vertex_free_runs = 0;
+		uint64_t compactions = 0; // Times the runs of a buffer were packed together to make room for a page.
+		double utilisation_mean = 0.0; // The mean of vertices_used / vertex_capacity over the streaming steps so far.
+		double resident_mean = 0.0; // The mean number of resident pages over the same steps.
 	};
 	StreamingStats get_streaming_stats() const;
 

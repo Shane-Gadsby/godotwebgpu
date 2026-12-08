@@ -4010,7 +4010,7 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3D BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3F BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -4554,12 +4554,98 @@ that testing them found.
   and also holds another imported mesh somewhere else (a `MultiMesh` made by a post-import script) would keep that one
   external in a web pack that has no file for it.
 
+**Variable runs in the pool (phase 3f, 2026-12-08, work task 137).** A page used to take a fixed slot of the pool: 32 KB of words
+and room for 2048 vertices (88 KB for the rocks). Now it takes a run of each, as long as it needs, from one allocator per
+buffer. Files: `virtual_geometry_ranges.h` (the allocator, header only, no GPU in it), `virtual_geometry_rd.{h,cpp}`
+(the pool), the cull shader (the page table), `mesh_storage.cpp` (the statistics), `run.sh`.
+
+- **What was measured first, and what it said.** The task was variable *vertex* slots. On the flight (576 rocks, 16 MB) the
+  vertex part of a slot was already 96.5% full: the rock's pages list 1,977 vertices on average (the builder closes a page at
+  2048 vertices or 32 KB, and for these rocks the vertices run out first), so variable vertex runs alone are worth about 3% of
+  the vertex room, and measured **+3 pages in 186 (189, 34 compactions)**: not a design worth its allocator. The waste was in
+  the **words**: a page stores 15.6 KB of words on average (the pool already left out the vertex list, so the first
+  `vertex_count` words of every 32 KB slot were never written either), 48.6% of the page buffer in use. So the allocator
+  hands out both kinds of run, and the page table says where each is. Fixed slots are not better on any number below.
+- **The allocator.** `VirtualGeometryRanges`: a free list of ranges sorted by offset and never adjacent (a freed run joins its
+  neighbours at once), best fit with the lowest offset breaking ties, `get_run_if_released()` (how long the free run would
+  be if a given run were given back: the pool asks it of each page it might evict), `grow()`.
+- **Fragmentation and eviction.** A load needs a slot (a handle, no memory), a run of words and a run of vertices. Short of
+  room it (1) grows the pool while the budget allows, both buffers in the pages' proportions (the average words and vertices
+  of the surfaces that use the pool); (2) evicts the least recently used page that nothing depends on **and whose going leaves
+  a long enough run** (its run joined with the free run beside it), first among the 256 oldest, then among all of them, so one
+  eviction normally makes the room, as one did with fixed slots; (3) if no page does and the free total is enough but in
+  pieces, **packs the runs of that buffer together** (a copy into a new buffer in the order the pages lie, adjacent runs in one
+  copy, the moved pages' table entries written again), at most once a frame; (4) otherwise evicts the oldest page and tries
+  again. Measured on the flight: at 16 MB it never packs, at 11 to 14 MB 46 to 119 times in 130 frames. (The first version
+  packed whenever no one of the 256 oldest pages fitted: 589 compactions at 13 MB, and the main thread's p99 3.6 ms against
+  0.5, which is what the full search and the once a frame rule fix.) A page that is resident but waiting for its vertices (the
+  copies are made on the worker threads and uploaded a frame later) is not in the cull's table yet, so packing never
+  publishes it early and moves it on paper only, and the upload looks up its run when it is made, not when it was queued (a
+  queued page evicted meanwhile is skipped).
+- **The cull.** The page table has four words a page (the slot, where the vertices start, where the words start, padding): the
+  cull no longer computes `slot * 2048` and `slot * 8192`. A page that does not store its vertex list (the pool's vertices
+  replace it) has its start set that many words early, so the clusters' offsets still add up (unsigned wrap-around).
+- **A/B switches.** `GODOT_VG_FIXED_SLOTS=words,vertices` is the old pool (a page takes a whole slot of both: it reproduces the
+  earlier numbers exactly, 186 pages and 2,085 evictions), `=words` is the first idea only (variable vertices, fixed words);
+  `GODOT_VG_POOL_HEADROOM` (default 1.0; 1.1 changed nothing) grows the pool by more than the average page.
+
+On the flight (`mode=vg mesh=big n=24 spacing=8 flight=100`, 130 frames, 1280x720, 4 MB of pages a frame, RTX 4080 SUPER,
+other workers on the machine):
+
+| budget | fixed slots: pages resident (evictions) | runs: pages resident (evictions) | gain |
+|---|---|---|---|
+| 11 MB | 128 (468) | 152 (1,744) | +19% |
+| 12 MB | 139 (1,720) | 168 (1,952) | +21% |
+| 13 MB | 151 (2,424) | 187 (1,925) | +24% |
+| 14 MB | 162 (1,844) | 204 (1,045) | +26% |
+| **16 MB** | **186 (2,085)** | **233 (39)** | **+25%** |
+| 20 MB | 232 (44) | 239 (0) | the working set (239 pages) fits |
+
+- **Pool utilisation** (16 MB, full): vertices 96.4% to **98.7%** of the room, words 48.6% to **99.6%**. Mean over the flight's
+  first 120 frames (the pool fills over the first ones): vertices 91.4% to 84.5%, which is the filling, not waste.
+- **Pages resident and loads**: 233 against 186 at the end, 272 loads against 2,271 (the working set is 239 pages and the
+  fixed pool churned it all flight; the 16 MB pool of runs holds 97.5% of it).
+- **Video memory**: the pool is what the budget says, so at 16 MB both are 16.0 MB (video 248.5 MB). What changes is what a
+  budget buys: **13 MB of runs holds what 16 MB of slots did** (187 pages against 186), so 3 MB less (19%, video 245.5
+  against 248.5 MB), and the whole working set needs 16.6 MB of pool against 21.0 MB (-21%). Process static memory,
+  buffers and everything else are unchanged.
+- **Hitch** (the tier's check, main thread CPU outside the present call, p99 of frames 65 to 130, two runs each; limit: the
+  reference plus 1.0 ms): every page resident 0.36, 0.41; fixed slots 12 MB 0.62, 0.61; runs 12 MB 0.78, 0.97; 16 MB fixed 0.76,
+  0.76, runs 0.65, 0.56. Worst frame 3.7 to 4.0 ms in every run, which is the reference's own. The viewports' draw wall time p99
+  0.37 to 0.57 ms in 12 MB against 0.29 to 0.49 for the fixed pool.
+- **Parity** (the flight against every page resident; limits 0.008 RMSE, 0.05 in a block): 12 MB, 0.04 MB of pages a frame:
+  RMSE 0.0038, block 0.0375; 32 MB cut to 12 MB mid-flight: 0.0033, 0.0312; the churning 12 MB flight, 4 MB of pages a frame, 81
+  compactions: 0.0047, 0.0375.
+
+Tests. Unit: two new cases in `test_virtual_geometry_data.cpp` (the allocator: runs, joining, double free, best fit, the
+fragmented case, `get_run_if_released`, `grow`, then 20,000 random allocations and frees against a bitmap; 15 cases, 203,021
+assertions in all). Tier (`run.sh`, section `streaming`, now 12 MB for the flight, the hitch run and the mid-flight cut, since
+a 12 MB pool of runs pages as much as 16 MB of slots did): seven new checks (utilisation of both buffers 90% or more; 20% more
+pages than fixed slots in the same 16 MB; 13 MB holds what 16 MB of slots did; the 13 MB pool stays in budget; the churning
+flight compacted; at most once a frame; its picture has no holes). The whole tier: 87 checks, 0 failed (one of three runs of
+the hitch check read 1.38 ms against 0.64 for every page resident, a difference of 0.74 against the limit of 1.0: the machine
+is shared). Each new check shown able to fail:
+- the allocator tests: with a freed run no longer joined to the free run after it, both cases fail (15 assertions); with best
+  fit made first fit, the best fit case fails (3 assertions);
+- the pool checks: with `GODOT_VG_FIXED_SLOTS=words,vertices` set for the whole run (the old pool) five fail: utilisation (words
+  48.6%), 20% more pages (186 against 186), 13 MB holds 16 MB's (151 against 186), the churning flight compacted (0), and its
+  picture (worst block 0.05004, so a 12 MB pool of fixed slots shows a hole where the pool of runs does not);
+- the compaction: with the moved words not copied the picture's worst block is 0.446 (limit 0.05), with the moved vertices
+  not copied 0.448, with the moved pages' table entries not written 0.444, all with RMSE over 0.3 (the real build: 0.0375,
+  0.0047); with the once a frame rule and the full search for a page that makes the run removed the pool packs 580 times in
+  130 frames and the rate check fails (limit 190; the real build 81).
+
+Left (3f): the words of a page are still copied by `buffer_copy` per run when packing (a few dozen calls) and the moved
+pages' table entries are written one at a time (up to the resident count): a batched write would make a compaction cheaper,
+but at one a frame at most, and none at 16 MB, it did not show in the hitch numbers. Packing allocates a new buffer for the
+whole pool each time; moving single pages into the gaps would be cheaper still.
+
 Left (goal 2 and what this one showed):
 - **Pages from disk: done, see "Pages from a page file" below.** What it leaves in memory: the cluster records and tasks (a
   tenth of the blob), and the file's page table.
 - ~~The CPU copy keeps the index data for the fallback buffers~~: done in 3d (above); the LOD index data is still kept.
-- Slots have room for 2048 vertices whether a page uses them or not (coarse pages use a few hundred), so the pinned pages
-  take more than they need; variable-sized vertex ranges would need a second allocator.
+- ~~Slots have room for 2048 vertices whether a page uses them or not~~: done in 3f (above): a page takes runs of words
+  and vertices of the size it needs.
 - Skinned and blend-shaped surfaces keep the previous path (their buffers stay, only the triangles stream).
 
 **Format, API and settings added in phase 3** (for the games using this):
@@ -4677,6 +4763,14 @@ has nothing to add: the cull and debug shaders are compute and a dedicated draw 
 - **Trap 2.72-p: a mutation of a shader that tests nothing is a green check that means nothing.** The first stand-in test used
   the fully resident loader's thresholds (a block of 0.12) and passed a build with the stand-in rule removed (it reads 0.10).
   Tighten a threshold until the mutation fails it and the real thing passes.
+- **Trap 2.72-q: measure what is in the container before making it variable.** The task was variable vertex slots; the slot's
+  vertices were 96.5% full and its words 48.6%. Reading the fill of each part first (`VG vertices:` in the `GODOT_VG_STATS`
+  output) turned a 3% idea into a 25% one. `GODOT_VG_FIXED_SLOTS` keeps the old shape for the A/B.
+- **Trap 2.72-r: an allocator that compacts when it cannot place is a hitch machine under churn.** The first pool packed whenever
+  none of the 256 oldest pages left a long enough run: 589 times in 130 frames at 13 MB, main thread p99 3.6 ms against 0.5.
+  Looking at every evictable page for one that makes the run (giving up a younger page), and packing at most once a frame,
+  brought it to 74 and under 1 ms over. The tier's picture check at 12 MB is what proves the packing moves data correctly:
+  three broken packings read a worst block of 0.44 against the real 0.0375.
 
 
 ### 2.73 AAA gap list for native Vulkan Forward+ `OPEN` *(agreed with the user 2026-12-06; board tasks 109-122, tag `aaa`)*

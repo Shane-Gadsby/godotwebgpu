@@ -5744,7 +5744,9 @@
 				- [code]resident_pages[/code], [code]total_pages[/code]: the pages in video memory, of all the pages of the meshes drawn so far.
 				- [code]pool_bytes[/code], [code]pool_bytes_used[/code]: the video memory the pools hold, and the part of it that holds pages.
 				- [code]vertex_pool_bytes[/code]: the part of [code]pool_bytes[/code] in pools that hold vertices.
-				- [code]pool_slots[/code], [code]pool_slots_used[/code], [code]pools[/code]: the same in slots (a page each), and how many pools there are (one per vertex format of the meshes whose vertices stream, and one for the rest).
+				- [code]pool_slots[/code], [code]pool_slots_used[/code], [code]pools[/code]: the same in slots (a page each; a page takes the words and vertices it needs from the pool, so a slot has no size of its own), and how many pools there are (one per vertex format of the meshes whose vertices stream, and one for the rest).
+				- [code]vertex_capacity[/code], [code]vertices_used[/code], [code]word_capacity[/code], [code]words_used[/code]: the room the pools have for vertices and for the pages' words (in vertices and in 32-bit words), and how much of it holds resident pages.
+				- [code]vertex_largest_free[/code], [code]vertex_free_runs[/code], [code]compactions[/code]: the longest free run of vertices and how many free runs there are (the pool is fragmented when the first is much less than the free room), and how many times a pool packed its pages together to make room for one.
 				- [code]budget_bytes[/code], [code]upload_bytes_per_frame[/code]: the budget and the upload rate in force.
 				- [code]loads[/code], [code]evictions[/code]: the pages loaded and dropped since the start.
 				- [code]disk_reads[/code], [code]disk_bytes[/code], [code]disk_failures[/code]: the pages read from page files (see [member ProjectSettings.rendering/virtual_geometry/page_files]) since the start, the bytes of their records, and the reads that failed. [code]cache_bytes[/code] is the system memory those reads (and the copies of vertices of meshes that have no page file) are staged through.

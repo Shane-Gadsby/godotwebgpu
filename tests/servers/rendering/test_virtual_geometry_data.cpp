@@ -35,6 +35,7 @@ TEST_FORCE_LINK(test_virtual_geometry_data)
 #include "core/io/dir_access.h"
 #include "core/templates/hash_set.h"
 #include "servers/rendering/virtual_geometry_data.h"
+#include "servers/rendering/virtual_geometry_ranges.h"
 #include "tests/test_utils.h"
 
 #include <float.h>
@@ -748,6 +749,172 @@ TEST_CASE("[VirtualGeometry] The leaf clusters make the index data again") {
 	View eview;
 	REQUIRE(parse(external, eview));
 	CHECK(!can_rebuild_index_data(eview, index_count, vertex_count)); // No payload to read them from.
+}
+
+TEST_CASE("[VirtualGeometry] The vertex pool's range allocator hands out runs, joins freed neighbours and refuses a double free") {
+	VirtualGeometryRanges ranges;
+	ranges.reset(100);
+	CHECK(ranges.get_free_total() == 100);
+	CHECK(ranges.get_free_range_count() == 1);
+
+	const uint32_t a = ranges.allocate(30);
+	const uint32_t b = ranges.allocate(20);
+	const uint32_t c = ranges.allocate(10);
+	const uint32_t d = ranges.allocate(25);
+	CHECK(a == 0);
+	CHECK(b == 30);
+	CHECK(c == 50);
+	CHECK(d == 60);
+	CHECK(ranges.get_free_total() == 15);
+	CHECK(ranges.allocate(16) == VirtualGeometryRanges::NONE); // Not even a free range that long.
+	CHECK(ranges.get_free_total() == 15); // A failed allocation takes nothing.
+
+	// Freeing the middle of three neighbours leaves a hole, and freeing its neighbours joins all three into one.
+	CHECK(ranges.release(b, 20));
+	CHECK(ranges.get_free_range_count() == 2);
+	CHECK(ranges.get_largest_free() == 20);
+	CHECK(ranges.get_run_if_released(a, 30) == 50); // Would join the hole behind it.
+	CHECK(ranges.get_run_if_released(c, 10) == 30); // Would join the hole in front of it.
+	CHECK(ranges.release(a, 30));
+	CHECK(ranges.get_free_range_count() == 2);
+	CHECK(ranges.get_largest_free() == 50);
+	CHECK(ranges.release(c, 10));
+	CHECK(ranges.get_free_range_count() == 2); // The hole 0 to 60 and the tail from 85.
+	CHECK(ranges.get_largest_free() == 60);
+	CHECK(ranges.release(d, 25));
+	CHECK(ranges.get_free_range_count() == 1); // Everything is one range again.
+	CHECK(ranges.get_largest_free() == 100);
+	CHECK(ranges.get_free_total() == 100);
+	CHECK(ranges.is_consistent());
+
+	// A double free, a free over a free range and a free past the end change nothing.
+	const uint32_t e = ranges.allocate(40);
+	CHECK(ranges.release(e, 40));
+	CHECK(!ranges.release(e, 40));
+	CHECK(!ranges.release(10, 5));
+	CHECK(!ranges.release(95, 10));
+	CHECK(ranges.get_free_total() == 100);
+	CHECK(ranges.is_consistent());
+
+	// Best fit: the smallest free range that holds the run, so the big one is kept for the big run.
+	ranges.reset(100);
+	const uint32_t p0 = ranges.allocate(50);
+	const uint32_t p1 = ranges.allocate(10); // Offset 50.
+	const uint32_t p2 = ranges.allocate(10); // Offset 60.
+	const uint32_t p3 = ranges.allocate(30); // Offset 70: the pool is full.
+	CHECK(p0 == 0);
+	CHECK(p1 == 50);
+	CHECK(p2 == 60);
+	CHECK(p3 == 70);
+	CHECK(ranges.get_free_total() == 0);
+	ranges.release(p0, 50); // A hole of 50 at 0.
+	ranges.release(p2, 10); // A hole of 10 at 60.
+	CHECK(ranges.allocate(8) == 60); // The 10 holds it more tightly than the 50, which first fit would have cut.
+	CHECK(ranges.allocate(8) == 0); // The 2 left at 68 are too small, so the big one it is.
+	CHECK(ranges.allocate(42) == 8);
+	CHECK(ranges.get_free_total() == 2);
+	CHECK(ranges.is_consistent());
+
+	// Fragmentation: the free total is enough but no run is.
+	ranges.reset(64);
+	Vector<uint32_t> offsets;
+	for (int i = 0; i < 8; i++) {
+		offsets.push_back(ranges.allocate(8));
+	}
+	CHECK(ranges.get_free_total() == 0);
+	for (int i = 0; i < 8; i += 2) {
+		CHECK(ranges.release(offsets[i], 8)); // Every other run: four holes of 8.
+	}
+	CHECK(ranges.get_free_total() == 32);
+	CHECK(ranges.get_largest_free() == 8);
+	CHECK(ranges.allocate(16) == VirtualGeometryRanges::NONE);
+	CHECK(ranges.get_run_if_released(offsets[1], 8) == 24); // Freeing one run between two holes makes 24.
+	CHECK(ranges.release(offsets[1], 8));
+	CHECK(ranges.allocate(24) == 0);
+
+	// Growing adds free vertices at the end and joins the free tail.
+	ranges.reset(10);
+	CHECK(ranges.allocate(4) == 0);
+	ranges.grow(30);
+	CHECK(ranges.get_capacity() == 30);
+	CHECK(ranges.get_free_range_count() == 1);
+	CHECK(ranges.get_largest_free() == 26);
+	CHECK(ranges.allocate(10) == 4);
+	CHECK(ranges.is_consistent());
+	ranges.reset(10);
+	CHECK(ranges.allocate(10) == 0);
+	ranges.grow(15);
+	CHECK(ranges.get_free_range_count() == 1);
+	CHECK(ranges.allocate(5) == 10);
+	CHECK(ranges.is_consistent());
+}
+
+TEST_CASE("[VirtualGeometry] The vertex pool's range allocator never overlaps two live runs under a random load") {
+	// A page's worth of runs (100 to 2048 vertices) allocated and freed in a random order against a plain bitmap.
+	constexpr uint32_t CAPACITY = 20000;
+	VirtualGeometryRanges ranges;
+	ranges.reset(CAPACITY);
+	LocalVector<uint8_t> owner;
+	owner.resize_initialized(CAPACITY);
+	struct Live {
+		uint32_t offset;
+		uint32_t size;
+		uint8_t tag;
+	};
+	LocalVector<Live> live;
+	uint64_t state = 12345;
+	auto next = [&state]() {
+		state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+		return (uint32_t)(state >> 33);
+	};
+	uint32_t failures = 0;
+	bool ok = true;
+	for (int step = 0; step < 20000; step++) {
+		if (live.size() < 12 || next() % 100 < 50) {
+			const uint32_t size = 100 + next() % 1949;
+			const uint32_t offset = ranges.allocate(size);
+			if (offset == VirtualGeometryRanges::NONE) {
+				failures++;
+			} else {
+				ok = ok && offset + size <= CAPACITY;
+				const uint8_t tag = 1 + (step % 250);
+				for (uint32_t i = 0; i < size && ok; i++) {
+					ok = ok && owner[offset + i] == 0; // Nothing else owns it.
+					owner[offset + i] = tag;
+				}
+				live.push_back({ offset, size, tag });
+			}
+		} else {
+			const uint32_t pick = next() % live.size();
+			const Live l = live[pick];
+			live.remove_at_unordered(pick);
+			for (uint32_t i = 0; i < l.size; i++) {
+				ok = ok && owner[l.offset + i] == l.tag;
+				owner[l.offset + i] = 0;
+			}
+			ok = ok && ranges.release(l.offset, l.size);
+		}
+		if (step % 500 == 0) {
+			ok = ok && ranges.is_consistent();
+		}
+		if (!ok) {
+			break;
+		}
+	}
+	CHECK(ok);
+	CHECK(ranges.is_consistent());
+	uint32_t used = 0;
+	for (const Live &l : live) {
+		used += l.size;
+	}
+	CHECK(ranges.get_used() == used);
+	// The pool was crowded enough for some allocations to fail, so the test did walk the full, fragmented cases.
+	CHECK(failures > 0);
+	for (const Live &l : live) {
+		CHECK(ranges.release(l.offset, l.size));
+	}
+	CHECK(ranges.get_free_range_count() == 1);
+	CHECK(ranges.get_largest_free() == CAPACITY);
 }
 
 } // namespace TestVirtualGeometryData
