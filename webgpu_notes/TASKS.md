@@ -4646,7 +4646,50 @@ Left (goal 2 and what this one showed):
 - ~~The CPU copy keeps the index data for the fallback buffers~~: done in 3d (above); the LOD index data is still kept.
 - ~~Slots have room for 2048 vertices whether a page uses them or not~~: done in 3f (above): a page takes runs of words
   and vertices of the size it needs.
-- Skinned and blend-shaped surfaces keep the previous path (their buffers stay, only the triangles stream).
+- Skinned and blend-shaped surfaces keep the previous path (their buffers stay, only the triangles stream): see phase 3g below.
+
+**Skinned and blend-shaped surfaces (phase 3g, 2026-12-08, work task 138).** Until now a surface with bones, weights or
+blend shapes got no cluster data at all (the builder skipped it, the renderer never drew a mesh instance through the cull).
+*Design, written before the code; the measurements that decided between the options are in "Numbers" below.*
+
+*How Forward+ deforms a mesh today.* A `MeshInstance3D` with a skeleton or blend shapes owns a `MeshStorage::MeshInstance`.
+When it is visible and its skeleton's version or its blend weights changed, `update_mesh_instances()` runs the skeleton
+compute shader once for every vertex of the surface (one thread per vertex: it reads the base position and normal and
+tangent (20 bytes), the bones and weights (16 bytes) and the blend shape deltas, and writes 20 bytes) into a vertex buffer
+the instance owns (two of them with motion vectors). Every pass then draws from that buffer with the base mesh's attribute
+buffer and index buffer, through a vertex array of the instance's. So the cost has three parts, all independent of how much
+of the mesh is on screen: the output buffer, the compute pass over every vertex, and the raster of every triangle.
+
+*The options.*
+- **A. Leave it out** (what shipped). The crowd costs V vertices of skinning and T triangles of raster per character.
+- **B. Cluster indices over the instance's skinned buffer.** The cull picks clusters as it does for a static mesh and writes
+  global indices (the page's vertex list, as with `streaming/vertices` off); the draw binds the mesh instance's vertex array
+  instead of the pool's. Skinning is unchanged and runs on the whole base mesh, so blend shapes and skinning are free of any
+  new code and the vertices the draw reads are exactly the normal path's. Costs: nothing new in VRAM except the page pool and
+  the cluster records; saves the raster of what is not selected (triangles, and the vertex shader runs over them), not the
+  skinning.
+- **C. Skin the pool per instance.** Every instance would need its own copy of the resident vertices, which is more video
+  memory per character than the whole skinned buffer when the mesh is resident. Rejected without building.
+- **D. Skin after the cull, per drawn cluster.** One compute pass over the clusters the cull chose (indirect, a workgroup a
+  cluster, up to 64 vertices) writes their skinned vertices into a per-frame buffer, and the draw reads that. VRAM and
+  skinning cost follow what is drawn (about 1.3 to 2 times the drawn triangles' vertices) instead of V per character. What
+  it needs: the bone indices and weights in the vertex pool (16 bytes a vertex more, and a page file format change), the
+  blend shape deltas streamed as well (a shape is 20 bytes a vertex, many shapes), the previous frame's bone palette for
+  motion vectors (the instance's second buffer is the previous frame's skin of *every* vertex, which a chosen-cluster buffer
+  cannot be: the clusters differ from frame to frame), attributes copied beside the positions (a draw has one index space), and
+  a second cull-to-draw dependency in every pass that draws. Its ceiling is the skinning pass's share of the frame plus the
+  skinned buffers' memory, so it is only worth building if the numbers say that share is large.
+
+*Culling bounds for a deforming mesh.* The clusters' spheres are in the bind pose. A posed arm can be outside every bind
+pose sphere, so for an instance with a mesh instance the cull does not test a cluster's or a task's sphere against the frustum
+or the depth pyramid (the scene's own visibility test already used the posed AABB, and an instance that fails it never reaches
+the cull); the level of detail test is unchanged and still decides every cluster of a group the same way (all of a group use
+the group's one sphere and error, so the drawn set is a consistent cut whatever the pose; the error is a bind pose error, and a
+joint that stretches the mesh stretches the error with it, which at crowd distances is under the threshold's own slack). That
+costs the cluster level frustum and occlusion culling of these instances only, which for a character is small against what
+the level of detail test removes.
+
+*Choice.* B, then measure what D could add. Written down before building it; the table below is what decided.
 
 **Format, API and settings added in phase 3** (for the games using this):
 `rendering/virtual_geometry/use_hierarchy` (true), `max_visible_triangles` (16 M, the transient index buffer's cap),
