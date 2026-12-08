@@ -87,7 +87,7 @@ void main() {
 		float edge_fade = rt_last_frame_lookup(hit_world, params.depth_tolerance, params.last_frame_valid != 0u, screen_color);
 		vec3 hit_color = screen_color;
 		if (edge_fade < 1.0 && rt_hit_shading_enabled()) {
-			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, direction, scaled_bias + t * 0.001, shared_visibility);
+			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionBarycentricsEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, direction, scaled_bias + t * 0.001, t, shared_visibility);
 			hit_color = mix(shaded, screen_color, edge_fade);
 			edge_fade = 1.0;
 		}

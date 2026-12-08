@@ -83,11 +83,24 @@ public:
 		Vector3 multimesh_center; // Where the multimesh is in world space, to give the nearest ones the instance budget first.
 
 		// What a reflection or global illumination ray that hits this surface where the last frame did not show it sees
-		// (rt_hit_inc.glsl): linear albedo, times the average of the albedo texture when there is one, and linear emission
-		// times its energy.
+		// (rt_hit_inc.glsl): linear albedo, times the albedo texture when there is one (its average, or with hit detail on
+		// the texture itself), linear emission times its energy, and the material's roughness, metallic and specular.
 		Color hit_albedo = Color(0.5, 0.5, 0.5);
 		Color hit_emission = Color(0, 0, 0, 0);
 		RID hit_albedo_texture;
+		float hit_roughness = 1.0;
+		float hit_metallic = 0.0;
+		float hit_specular = 0.5;
+		// Where the albedo texture's UV comes from, for hit detail: the surface's attribute buffer (invalid: no UV), its size,
+		// the record size and the first UV's offset in a record (bytes), whether the UV is two unorm16 values, and the
+		// transform from the stored value to the texture's UV (decoding and the material's UV scale and offset together:
+		// UV = raw * xy + zw).
+		RID hit_attribute_buffer;
+		uint32_t hit_attribute_size = 0;
+		uint32_t hit_uv_stride = 0;
+		uint32_t hit_uv_offset = 0;
+		bool hit_uv_compressed = false;
+		Vector4 hit_uv_transform = Vector4(1, 1, 0, 0);
 	};
 
 	// A multimesh surface waiting for its share of the instance budget.
@@ -118,23 +131,34 @@ private:
 	static constexpr uint32_t INSTANCE_BUFFER_COUNT = 3;
 	// Distinct albedo textures whose average colour the hit table can point at; slot 0 is white (no texture).
 	static constexpr uint32_t TEXTURE_AVERAGE_SLOTS = 4096;
+	// Hit detail: a small copy of each distinct albedo texture, with its mips, one layer of an RGBA8 array each (rgb as the
+	// square root of the linear colour); layer 0 is never used, 0 meaning none. 22 MB, made on first use.
+	static constexpr uint32_t DETAIL_SIZE = 128;
+	static constexpr uint32_t DETAIL_MIPS = 8;
+	static constexpr uint32_t DETAIL_LAYERS = 256;
 
 	// One entry of the hit table per surface of the scene, in the order update() got them; an opaque instance's custom index
 	// is its surface's entry. RTHitEntry in rt_hit_inc.glsl.
 	struct HitEntry {
-		float albedo[4];
-		float emission[4];
+		float albedo[4]; // a: roughness.
+		float emission[4]; // a: metallic.
 		uint32_t vertex_address[2]; // The structure's own copy of the positions (float3, or unorm16 x 4 when compressed).
 		uint32_t index_address[2]; // Its copy of the indices; 0 for a surface without.
 		uint32_t flags; // HIT_FLAG_*.
 		uint32_t texture_slot; // The albedo texture's average colour, 0 for none.
-		uint32_t pad[2];
+		uint32_t detail_layer; // Its layer of the hit detail array, 0 for none.
+		float specular;
+		uint32_t attribute_address[2]; // A copy of the attribute buffer, for the UVs; 0 for none.
+		uint32_t uv_stride; // In uints.
+		uint32_t uv_offset; // In uints.
+		float uv_transform[4];
 	};
-	static_assert(sizeof(HitEntry) == 64, "RTHitEntry in rt_hit_inc.glsl is 64 bytes.");
+	static_assert(sizeof(HitEntry) == 96, "RTHitEntry in rt_hit_inc.glsl is 96 bytes.");
 	enum : uint32_t {
 		HIT_FLAG_INDEXED = 1,
 		HIT_FLAG_INDEX_16 = 2,
 		HIT_FLAG_COMPRESSED = 4,
+		HIT_FLAG_UV_COMPRESSED = 8,
 	};
 
 	struct SurfaceBLAS {
@@ -147,6 +171,10 @@ private:
 		uint64_t version = 0;
 		RID source_index_buffer;
 		uint64_t last_used_frame = 0;
+		// Hit detail: a copy of the surface's attribute buffer with a device address, for the UVs, made the first time a
+		// textured surface needs it.
+		RID attribute_copy;
+		RID attribute_source;
 	};
 
 	struct ScenarioTLAS {
@@ -183,6 +211,12 @@ private:
 	RID texture_average_sampler;
 	HashMap<RID, uint32_t> texture_average_slots;
 	uint32_t texture_average_slot_count = 1;
+	RID texture_detail_pipeline;
+	RID texture_detail;
+	RID texture_detail_sampler;
+	HashMap<RID, uint32_t> texture_detail_layers;
+	uint32_t texture_detail_layer_count = 1;
+	bool hit_detail = false;
 	LocalVector<HitEntry> hit_scratch;
 	uint64_t frame = 0;
 	uint64_t last_gc_frame = 0;
@@ -199,6 +233,8 @@ private:
 	RID _update_with_multimeshes(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces, const MultiMeshLimits &p_limits);
 	void _collect_garbage();
 	uint32_t _texture_average_slot(RID p_texture);
+	uint32_t _texture_detail_layer(RID p_texture);
+	bool _attribute_copy(SurfaceBLAS &p_blas, const Surface &p_surface);
 	void _update_hit_table(ScenarioTLAS &p_scenario, const LocalVector<Surface> &p_surfaces);
 
 public:
@@ -215,6 +251,11 @@ public:
 	// texture it points at (RTHitTextures).
 	RID get_hit_table(RID p_scenario) const;
 	RID get_texture_averages() const { return texture_averages; }
+	// Whether update() gives textured surfaces their texture's detail (copies of the textures and of the attribute buffers):
+	// set before update() from the qualities in use. get_texture_detail() is invalid until a texture needed it.
+	void set_hit_detail(bool p_enabled) { hit_detail = p_enabled; }
+	RID get_texture_detail() const { return texture_detail; }
+	RID get_texture_detail_sampler() const { return texture_detail_sampler; }
 	uint32_t get_surface_count() const { return stat_surface_count; }
 	uint32_t get_blas_count() const { return blas_cache.size(); }
 	uint32_t get_multimesh_instance_count() const { return stat_multimesh_instances; }

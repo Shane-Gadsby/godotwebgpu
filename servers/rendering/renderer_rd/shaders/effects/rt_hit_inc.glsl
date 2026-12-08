@@ -3,11 +3,15 @@
 //
 // The surface is shaded from what RaytracingScene's hit table knows about it: the geometric normal of the triangle hit
 // (read through the structure's own copy of the positions and indices, by device address), the material's albedo colour
-// times its albedo texture's average, and its emission. Light: the environment's ambient light (the sky's radiance at
-// its roughest level when the ambient light comes from the sky), up to four directional lights and a few omni and spot
-// lights (the nearest and brightest around the camera, chosen each frame), each with a shadow ray where the pass's quality
-// asks for one (RT_HIT_SHADOWS_*). Specular, metallic and textures' detail are not there: it is a stand in for a surface
-// the camera cannot see, close to it in brightness and colour, not the surface as the scene shader would draw it.
+// times its albedo texture (its average, or where the pass asks for detail, the texture itself at the hit's UV, read from
+// a small copy at a mip the ray's footprint picks), its roughness, metallic and specular, and its emission. Light: the
+// environment's ambient light (the sky's radiance at its roughest level when the ambient light comes from the sky), up to
+// four directional lights and a few omni and spot lights (the nearest and brightest around the camera, chosen each frame),
+// each with a shadow ray where the pass's quality asks for one (RT_HIT_SHADOWS_*), and where the pass asks for specular,
+// each light's GGX highlight and the environment's reflection (the sky at the material's roughness, as the scene shader's
+// ambient specular, with an analytic split sum). Normal maps, roughness and metallic textures, clearcoat and the like are
+// not there: it is a stand in for a surface the camera cannot see, close to it in brightness, colour and highlights, not
+// the surface as the scene shader would draw it.
 //
 // An instance's entry in the hit table is its shader binding table offset (which ray queries never use otherwise), so
 // opaque and alpha tested instances both have one while the custom index stays the alpha test's entry.
@@ -31,12 +35,19 @@ layout(buffer_reference, std430, buffer_reference_align = 4) restrict readonly b
 #define RT_HIT_FLAG_INDEXED 1u
 #define RT_HIT_FLAG_INDEX_16 2u
 #define RT_HIT_FLAG_COMPRESSED 4u
+#define RT_HIT_FLAG_UV_COMPRESSED 8u // The UVs are two unorm16 values, not two floats.
 
 struct RTHitEntry {
-	vec4 albedo; // Linear.
-	vec4 emission; // Linear, times its energy.
+	vec4 albedo; // rgb: linear albedo, a: roughness.
+	vec4 emission; // rgb: linear, times its energy, a: metallic.
 	uvec4 geometry; // xy: device address of the positions, zw: of the indices (0 when not indexed).
-	uvec4 info; // x: RT_HIT_FLAG_*, y: slot of the albedo texture's average colour (0: white).
+	// x: RT_HIT_FLAG_*, y: slot of the albedo texture's average colour (0: white), z: its layer of rt_hit_detail (0: none),
+	// w: specular (float bits).
+	uvec4 info;
+	// xy: device address of the copy of the attribute buffer (0: none), z: its record size in uints, w: the first UV's
+	// offset in a record, in uints.
+	uvec4 uv_layout;
+	vec4 uv_transform; // UV = raw * xy + zw (the compressed UVs' decoding and the material's UV scale and offset together).
 };
 
 layout(set = 1, binding = 0, std430) restrict readonly buffer RTHitTable {
@@ -61,15 +72,21 @@ rt_hit_textures;
 
 struct RTHitLight {
 	vec4 direction; // xyz: towards the light, w: the light's folded shadow caster mask (as a float).
-	vec4 color; // rgb: colour times energy as the scene shader receives it (pi included), a: unused.
+	vec4 color; // rgb: colour times energy as the scene shader receives it (pi included), a: its specular amount.
 };
 
 struct RTHitPositional {
 	vec4 position; // xyz: world space, w: 1 / range.
 	vec4 color; // rgb: colour times energy as the scene shader receives it (pi included), a: the attenuation exponent.
 	vec4 direction; // Spot lights: xyz the way the light shines, w the cosine of its angle. Omni lights: w is -2.
-	vec4 misc; // x: the spot attenuation exponent (1 / spot_attenuation), y: the folded shadow caster mask (as a float).
+	vec4 misc; // x: the spot attenuation exponent (1 / spot_attenuation), y: the folded shadow caster mask (as a float), z: the
+	// light's specular amount, as the scene shader gets it.
 };
+
+// counts.y: what off screen shading does in this pass.
+#define RT_HIT_ENABLED 1u
+#define RT_HIT_SPECULAR 2u // The lights' highlights and the environment's reflection.
+#define RT_HIT_DETAIL 4u // The albedo texture at the hit's UV instead of its average.
 
 layout(set = 1, binding = 2, std140) uniform RTHitLighting {
 	vec4 ambient_color; // rgb: the environment's ambient light colour times its energy, a: how much the sky replaces it (0: no sky).
@@ -78,7 +95,8 @@ layout(set = 1, binding = 2, std140) uniform RTHitLighting {
 	vec4 sky_rotation_1;
 	vec4 sky_rotation_2;
 	vec4 misc; // x: what emission is scaled by (the camera's emissive exposure normalisation).
-	uvec4 counts; // x: directional lights, y: 1 when off screen shading is on, z: omni and spot lights, w: RT_HIT_SHADOWS_*.
+	vec4 reflection; // rgb: the environment's reflection colour (a == 2), a: 0 no reflection, 1 the sky's, 2 a colour.
+	uvec4 counts; // x: directional lights, y: RT_HIT_ENABLED and the rest, z: omni and spot lights, w: RT_HIT_SHADOWS_*.
 	RTHitLight lights[RT_HIT_MAX_LIGHTS];
 	RTHitPositional positional[RT_HIT_MAX_POSITIONAL];
 }
@@ -89,6 +107,11 @@ layout(set = 1, binding = 3) uniform sampler2DArray rt_hit_sky;
 #else
 layout(set = 1, binding = 3) uniform sampler2D rt_hit_sky;
 #endif
+
+// A small copy of each albedo texture with its mips (RaytracingScene's hit detail), one layer each, rgb stored as the
+// square root of the linear colour.
+layout(set = 1, binding = 4) uniform sampler2DArray rt_hit_detail;
+#define RT_HIT_DETAIL_SIZE 128.0
 
 // Where the last frame's picture shows p_hit_world: its colour there in r_color, and how far to trust it (1 well inside
 // the picture, fading to 0 at its edge; 0 where it is off screen, hidden behind something nearer now, or there is no last
@@ -133,7 +156,7 @@ float rt_last_frame_lookup(vec3 p_hit_world, float p_depth_tolerance, bool p_las
 }
 
 bool rt_hit_shading_enabled() {
-	return rt_hit_lighting.counts.y != 0u;
+	return (rt_hit_lighting.counts.y & RT_HIT_ENABLED) != 0u;
 }
 
 vec3 rt_hit_position(RTHitEntry p_entry, uint p_vertex) {
@@ -160,15 +183,82 @@ uint rt_hit_index(RTHitEntry p_entry, uint p_index) {
 	return words.data[p_index];
 }
 
-// The world space normal of the triangle hit, facing back along the ray (every surface is traced two sided).
-vec3 rt_hit_normal(RTHitEntry p_entry, uint p_primitive, mat4x3 p_object_to_world, vec3 p_ray_direction) {
-	vec3 p0 = p_object_to_world * vec4(rt_hit_position(p_entry, rt_hit_index(p_entry, p_primitive * 3u + 0u)), 1.0);
-	vec3 p1 = p_object_to_world * vec4(rt_hit_position(p_entry, rt_hit_index(p_entry, p_primitive * 3u + 1u)), 1.0);
-	vec3 p2 = p_object_to_world * vec4(rt_hit_position(p_entry, rt_hit_index(p_entry, p_primitive * 3u + 2u)), 1.0);
-	vec3 n = cross(p1 - p0, p2 - p0);
-	float len = length(n);
-	n = len > 0.0 ? n / len : -p_ray_direction;
-	return dot(n, p_ray_direction) > 0.0 ? -n : n;
+vec2 rt_hit_uv(RTHitEntry p_entry, uint p_vertex) {
+	RTHitWords words = RTHitWords(p_entry.uv_layout.xy);
+	uint at = p_vertex * p_entry.uv_layout.z + p_entry.uv_layout.w;
+	vec2 raw;
+	if ((p_entry.info.x & RT_HIT_FLAG_UV_COMPRESSED) != 0u) {
+		raw = unpackUnorm2x16(words.data[at]);
+	} else {
+		raw = vec2(uintBitsToFloat(words.data[at]), uintBitsToFloat(words.data[at + 1u]));
+	}
+	return raw * p_entry.uv_transform.xy + p_entry.uv_transform.zw;
+}
+
+// The albedo texture at the hit point: its UV from the triangle's corners, at the mip where one texel is about as wide as
+// p_cone_width (the ray's footprint there, in metres). p_corners: the triangle's world space corners.
+vec3 rt_hit_detail_color(RTHitEntry p_entry, uvec3 p_vertices, vec3 p_weights, vec3 p_corners[3], float p_cone_width) {
+	vec2 uv0 = rt_hit_uv(p_entry, p_vertices.x);
+	vec2 uv1 = rt_hit_uv(p_entry, p_vertices.y);
+	vec2 uv2 = rt_hit_uv(p_entry, p_vertices.z);
+	vec2 uv = uv0 * p_weights.x + uv1 * p_weights.y + uv2 * p_weights.z;
+	vec2 e1 = uv1 - uv0;
+	vec2 e2 = uv2 - uv0;
+	float uv_area = abs(e1.x * e2.y - e1.y * e2.x);
+	float world_area = length(cross(p_corners[1] - p_corners[0], p_corners[2] - p_corners[0]));
+	// Texels of the copy per metre on this triangle, times the footprint.
+	float texels = RT_HIT_DETAIL_SIZE * sqrt(uv_area / max(world_area, 1e-12)) * p_cone_width;
+	float lod = log2(max(texels, 1e-6));
+	vec3 stored = textureLod(rt_hit_detail, vec3(uv, float(p_entry.info.z)), lod).rgb;
+	return stored * stored;
+}
+
+// An analytic stand in for the scene shader's prefiltered DFG lookup (Karis, "Physically Based Shading on Mobile"): the
+// scale (x) of F0 and of f90 (y) in the split sum.
+vec2 rt_hit_env_brdf(float p_roughness, float p_n_dot_v) {
+	const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+	const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+	vec4 r = p_roughness * c0 + c1;
+	float a004 = min(r.x * r.x, exp2(-9.28 * p_n_dot_v)) * r.x + r.y;
+	return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+
+// The environment's reflection along p_direction at p_roughness, as the scene shader's indirect specular light before
+// its BRDF.
+vec3 rt_hit_reflection(vec3 p_direction, float p_roughness, float p_horizon) {
+	if (rt_hit_lighting.reflection.a > 1.5) {
+		return rt_hit_lighting.reflection.rgb;
+	}
+	if (rt_hit_lighting.reflection.a < 0.5) {
+		return vec3(0.0);
+	}
+	vec3 dir = vec3(dot(rt_hit_lighting.sky_rotation_0.xyz, p_direction), dot(rt_hit_lighting.sky_rotation_1.xyz, p_direction), dot(rt_hit_lighting.sky_rotation_2.xyz, p_direction));
+	vec2 border = vec2(rt_hit_lighting.sky.z, 1.0 - rt_hit_lighting.sky.z * 2.0);
+	vec2 uv = vec3_to_oct_with_border(dir, border);
+	float lod = sqrt(p_roughness) * rt_hit_lighting.sky.w;
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+	float layer = floor(lod);
+	vec3 sky = mix(textureLod(rt_hit_sky, vec3(uv, layer), 0.0).rgb, textureLod(rt_hit_sky, vec3(uv, min(layer + 1.0, rt_hit_lighting.sky.w)), 0.0).rgb, lod - layer);
+#else
+	vec3 sky = textureLod(rt_hit_sky, uv, lod).rgb;
+#endif
+	return sky * (rt_hit_lighting.sky.y * rt_hit_lighting.sky.x * p_horizon * p_horizon);
+}
+
+// The scene shader's GGX highlight (D_GGX, V_GGX, Schlick's Fresnel towards its f90), times N.L.
+vec3 rt_hit_specular_brdf(vec3 p_n, vec3 p_v, vec3 p_l, float p_n_dot_l, float p_alpha, vec3 p_f0, float p_f90) {
+	vec3 h = normalize(p_v + p_l);
+	float n_dot_h = clamp(dot(p_n, h), 0.0, 1.0);
+	float n_dot_v = clamp(dot(p_n, p_v), 1e-4, 1.0);
+	float l_dot_h = clamp(dot(p_l, h), 0.0, 1.0);
+	float a = n_dot_h * p_alpha;
+	float k = p_alpha / max(1.0 - n_dot_h * n_dot_h + a * a, 1e-7);
+	float d = min(k * k * (1.0 / 3.14159265359), 65504.0);
+	float vis = min(0.5 / mix(2.0 * p_n_dot_l * n_dot_v, p_n_dot_l + n_dot_v, p_alpha), 65504.0);
+	float m = 1.0 - l_dot_h;
+	float m2 = m * m;
+	vec3 f = p_f0 + (p_f90 - p_f0) * (m2 * m2 * m);
+	return f * (d * vis * p_n_dot_l);
 }
 
 vec3 rt_hit_ambient(vec3 p_normal) {
@@ -212,16 +302,54 @@ float rt_hit_omni_attenuation(float p_distance, float p_inv_range, float p_decay
 	return nd * pow(max(p_distance, 0.0001), -p_decay);
 }
 
-// The outgoing light of the surface at p_hit_world, as the last frame's colour buffer would hold it. p_entry is the hit
-// table entry (the instance's shader binding table offset). r_shared_visibility carries each directional light's
-// visibility from one hit of a pixel to the next under RT_HIT_SHADOWS_SHARED: start it at vec4(-1.0), not traced yet.
-vec3 rt_hit_shade(uint p_entry, uint p_primitive, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, inout vec4 r_shared_visibility) {
+// The outgoing light of the surface at p_hit_world towards the ray's origin, as the last frame's colour buffer would hold
+// it for a camera there. p_entry is the hit table entry (the instance's shader binding table offset), p_barycentric the
+// hit's barycentric coordinates (of vertices 1 and 2), p_cone_width the ray's footprint at the hit in metres (for the
+// texture's mip). r_shared_visibility carries each directional light's visibility from one hit of a pixel to the next
+// under RT_HIT_SHADOWS_SHARED: start it at vec4(-1.0), not traced yet.
+vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, float p_cone_width, inout vec4 r_shared_visibility) {
 	RTHitEntry entry = rt_hit_table.data[p_entry];
 	if (entry.geometry.x == 0u && entry.geometry.y == 0u) {
 		return vec3(0.0);
 	}
-	vec3 n = rt_hit_normal(entry, p_primitive, p_object_to_world, p_ray_direction);
-	vec3 albedo = entry.albedo.rgb * rt_hit_textures.data[entry.info.y].rgb;
+	uvec3 vertices = uvec3(rt_hit_index(entry, p_primitive * 3u + 0u), rt_hit_index(entry, p_primitive * 3u + 1u), rt_hit_index(entry, p_primitive * 3u + 2u));
+	vec3 corners[3];
+	corners[0] = p_object_to_world * vec4(rt_hit_position(entry, vertices.x), 1.0);
+	corners[1] = p_object_to_world * vec4(rt_hit_position(entry, vertices.y), 1.0);
+	corners[2] = p_object_to_world * vec4(rt_hit_position(entry, vertices.z), 1.0);
+	// The geometric normal, facing back along the ray (every surface is traced two sided).
+	vec3 n = cross(corners[1] - corners[0], corners[2] - corners[0]);
+	float n_length = length(n);
+	n = n_length > 0.0 ? n / n_length : -p_ray_direction;
+	n = dot(n, p_ray_direction) > 0.0 ? -n : n;
+
+	uint options = rt_hit_lighting.counts.y;
+	vec3 albedo = entry.albedo.rgb;
+	if ((options & RT_HIT_DETAIL) != 0u && entry.info.z != 0u && (entry.uv_layout.x != 0u || entry.uv_layout.y != 0u)) {
+		vec3 weights = vec3(1.0 - p_barycentric.x - p_barycentric.y, p_barycentric.x, p_barycentric.y);
+		albedo *= rt_hit_detail_color(entry, vertices, weights, corners, p_cone_width);
+	} else {
+		albedo *= rt_hit_textures.data[entry.info.y].rgb;
+	}
+
+	// The material's specular response, as the scene shader works it out (F0(), f90 from f0, metallic).
+	bool specular = (options & RT_HIT_SPECULAR) != 0u;
+	float roughness = clamp(entry.albedo.a, 0.0, 1.0);
+	float metallic = specular ? clamp(entry.emission.a, 0.0, 1.0) : 0.0;
+	float material_specular = uintBitsToFloat(entry.info.w);
+	vec3 f0 = mix(vec3(0.16 * material_specular * material_specular), albedo, metallic);
+	float f90 = clamp(dot(f0, vec3(50.0 * 0.33)), metallic, 1.0);
+	// The lights' GGX lobe; a floor keeps a mirror's highlight from being a single fp16 overflow.
+	float alpha_ggx = max(roughness * roughness, 0.002);
+	vec3 v = -p_ray_direction;
+	vec3 specular_light = vec3(0.0);
+	if (specular) {
+		vec3 ref_vec = reflect(p_ray_direction, n);
+		ref_vec = normalize(mix(ref_vec, n, roughness * roughness));
+		float horizon = min(1.0 + dot(ref_vec, n), 1.0);
+		vec2 env = rt_hit_env_brdf(roughness, clamp(dot(n, v), 1e-4, 1.0));
+		specular_light = rt_hit_reflection(ref_vec, roughness, horizon) * (f0 * env.x + f90 * env.y);
+	}
 
 	vec3 light = rt_hit_ambient(n);
 	vec3 origin = p_hit_world + n * p_bias;
@@ -243,6 +371,9 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, mat4x3 p_object_to_world, vec3
 			}
 		}
 		light += rt_hit_lighting.lights[i].color.rgb * (n_dot_l * visibility * (1.0 / 3.14159265359));
+		if (specular && visibility > 0.0) {
+			specular_light += rt_hit_lighting.lights[i].color.rgb * rt_hit_specular_brdf(n, v, l, n_dot_l, alpha_ggx, f0, f90) * (visibility * rt_hit_lighting.lights[i].color.a);
+		}
 	}
 
 	for (uint i = 0u; i < min(rt_hit_lighting.counts.z, uint(RT_HIT_MAX_POSITIONAL)); i++) {
@@ -273,6 +404,9 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, mat4x3 p_object_to_world, vec3
 			continue;
 		}
 		light += rt_hit_lighting.positional[i].color.rgb * (n_dot_l * attenuation * (1.0 / 3.14159265359));
+		if (specular) {
+			specular_light += rt_hit_lighting.positional[i].color.rgb * rt_hit_specular_brdf(n, v, l, n_dot_l, alpha_ggx, f0, f90) * (attenuation * rt_hit_lighting.positional[i].misc.z);
+		}
 	}
-	return albedo * light + entry.emission.rgb * rt_hit_lighting.misc.x;
+	return albedo * light * (1.0 - metallic) + specular_light + entry.emission.rgb * rt_hit_lighting.misc.x;
 }
