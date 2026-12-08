@@ -5423,13 +5423,20 @@ them** (per-view counters in the stats buffer, read back asynchronously, a few f
 cull, with two frames in every 24 spent looking whether that changed (`shadow_occlusion_wanted()`). The 8,100 building city
 from a street hides 0 of 6,900 casters under the 50 degree sun and sits out; with a 440 m deck over its middle (`shield=1`) it
 hides 3,019 of 6,927 (44%) and stays in. A town of 441 nodes under the same deck hides 194 of 634 and sits out, because the
-pyramid costs about 0.08 ms on the 4080 for four cascades, which 194 small casters do not repay. Measured at 1920 x 1080 on the
-optimised editor, `webgpu_tests/gpu_driven/bench_shadows.sh`, the 10th percentile of 300 frames, best of five rounds with the three
-arms run in turn (the GPU was shared; the medians were up to five times higher): city with the deck, from a street, GPU 0.955
-ms without this change (gpu driven on, mesh instance casters left to the CPU) against 0.840 ms with it, the render thread
-1.683 against 1.670 ms (the normal path: 1.751 ms of GPU, 1.461 of CPU); from above, 1.146 against 0.997 ms of GPU and 1.599 against 1.781 of CPU; city without the deck 1.059 against 1.076 ms GPU,
-1.405 against 1.444 ms CPU (it sits out; the probes are the difference); the small town under the deck 0.300 against 0.309 ms
-GPU, 0.234 against 0.247 ms CPU (it sits out). `run.sh` checks the maps against the CPU's, frame by frame (0 of 90 differ) in a
+pyramid costs about 0.08 ms on the 4080 for four cascades, which 194 small casters do not repay. Measured on an idle machine (2026-12-08, re-take of board task 143), the optimised editor at the webgpu-4.8 tip,
+RTX 4080 SUPER at its 2595 MHz boost clock in every run, 3D at 1920 x 1080 in a quarter-size window under Xvfb (§3 trap 126), the city
+of 8,100 buildings (`side=90 mm=0`, the sun at its default 50 degrees), the 10th percentile of 300 frames, the median of ten rounds with the
+arms interleaved in each (the spread of the ten was under 0.01 ms in every arm). Three arms: the normal path, gpu driven on at
+`quality=1` with mesh instance casters left to the CPU (`GODOT_GPU_DRIVEN_NO_SHADOW_OCCLUSION=1`), and gpu driven on. City with the deck
+(`shield=1`), from a street (`view=street`): GPU 1.291 / 0.823 / 0.729 ms, so this change saves 0.094 ms, **11.4% of the GPU time**
+(10.6 to 11.9% in the ten rounds), against 43% for gpu driven as a whole; the render thread's CPU time rises, 0.913 against 0.960 ms
+(the normal path 0.842). From above (`view=aerial`): 1.621 / 1.008 / 0.935 ms, **7.2%** (7.0 to 7.4%), CPU 1.010 against 1.073 ms. City without
+the deck, from a street: 1.288 / 0.827 / 0.831 ms, **no gain** (-0.3%, within the noise; the pass sits out, as designed), CPU 0.918
+against 0.901 ms. The figure this paragraph used to give, "12 to 13%" (0.955 against 0.840 ms from a street, 1.146 against 0.997
+from above, best of five rounds on a shared GPU), holds for the street view (11.4%, a little lower) but not from above, where the
+saving is 7%, and not as a saving of the render thread, which pays about 5% more CPU for it. The busy-machine run of 2026-12-07 (below) saw none of this, and a full-size window measures the copy to Xvfb (trap 126). The saving belongs to a scene where a large share of the casters is hidden from the sun (the deck hides 44%);
+open ground gains nothing.
+`run.sh` checks the maps against the CPU's, frame by frame (0 of 90 differ) in a
 town of 441 separate `MeshInstance3D` casters flown round at 300 m/s, with and without the deck (where the shadow passes draw 440
 of 634), and in the city flown through at 300 m/s with `GODOT_GPU_DRIVEN_SHADOW_ALWAYS=1`, which keeps the pyramid in every map;
 and `GODOT_GPU_DRIVEN_FAULT=shadow`, which drops every third caster wrongly, makes all 90 frames differ, so the check can fail.
@@ -5443,10 +5450,11 @@ many casters but cheap ones can still cost more than it saves (the threshold cou
 max cost about 0.1 to 0.2 ms. GPU culling pays in dense scenes (the city above), not on an open racing circuit, so a game like
 this one should leave it off or at frustum.
 
-**The city figures above are unconfirmed (2026-12-07).** `bench_shadows.sh` re-run with the 3D at 1080p in a quarter-size
-window (trap 126) on a busy machine: city with the deck from a street, `mm=0`, GPU p10 best of three 1.980 ms (normal
-path), 1.914 (gpu driven, casters left to the CPU) and 1.940 (this change), so no gain; with the default 50,000 multimesh
-instances all three arms were 6.22 ms. The same run in a full-size window read 38 ms. Re-take on an idle machine.
+**History of the city figures (2026-12-07 to 2026-12-08).** A first re-run of `bench_shadows.sh` on a busy machine (3D at 1080p in a
+quarter-size window, city with the deck from a street, `mm=0`, GPU p10 best of three) read 1.980 ms (normal path), 1.914 (gpu
+driven, casters left to the CPU) and 1.940 (this change), so no gain, and the default 50,000 multimesh instances read 6.22 ms in all
+three arms; the full-size window read 38 ms. The idle re-take above supersedes both: the saving is real, 11.4% from a street and 7.2%
+from above; the 6.22 ms of the 50,000 multimesh instances was not re-taken.
 
 **Traps found in 2.76 (numbered inside the section; the coordinator renumbers on merge).**
 
