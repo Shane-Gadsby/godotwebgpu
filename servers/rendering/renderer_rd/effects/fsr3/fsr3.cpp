@@ -1324,7 +1324,8 @@ FSR3FrameInterpolationEffect::FSR3FrameInterpolationEffect() {
 	FSR3Device &device = impl->device;
 
 	// The options the SDK's own build compiles the passes with (CMakeCompileFrameinterpolationShaders.txt), fixed to what
-	// Godot feeds them: reversed depth, unjittered motion vectors at render resolution. The optical flow reads 8 bit sRGB.
+	// Godot feeds them: reversed depth, unjittered motion vectors at render resolution. The colour's transfer function (sRGB or
+	// scRGB for HDR 2D) is a per dispatch constant, not an option.
 	const String fi_defines =
 			"\n#define FFX_GPU 1\n"
 			"\n#define FFX_GLSL 1\n"
@@ -1497,6 +1498,11 @@ FSR3FrameInterpolationContext *FSR3FrameInterpolationEffect::create_context(Size
 
 	fill_backend_interface(context->fi_desc.backendInterface, &context->fi_scratch, &impl->device);
 	context->fi_desc.flags = FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED;
+	if (format == FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT) {
+		// HDR 2D. The SDK 1.1.4 keeps the flag without reading it (the transfer function per dispatch decides), but it is
+		// what the images are.
+		context->fi_desc.flags |= FFX_FRAMEINTERPOLATION_ENABLE_HDR_COLOR_INPUT;
+	}
 	context->fi_desc.maxRenderSize.width = p_max_render_size.x;
 	context->fi_desc.maxRenderSize.height = p_max_render_size.y;
 	context->fi_desc.displaySize.width = p_display_size.x;
@@ -1563,6 +1569,12 @@ bool FSR3FrameInterpolationEffect::interpolate(const Parameters &p_params) {
 	// The optical flow insists on a command list; the backend records through RenderingDevice and ignores it.
 	FfxCommandList command_list = reinterpret_cast<FfxCommandList>(context);
 	const float frame_time_ms = p_params.delta_time * 1000.0f;
+	// How the SDK turns the images into linear light and luminance. sRGB: as stored. HDR 2D: linear Rec. 709 with 1.0 as
+	// SDR white, which is scRGB at 80 nits a unit; the luminance range maps the peak to 1.0, which the optical flow's 8 bit
+	// luma and the interpolation's perceptual weights expect (patch 0010 clamps what lies above).
+	const bool hdr = p_params.hdr_max_value > 0.0f;
+	const FfxBackbufferTransferFunction transfer_function = hdr ? FFX_BACKBUFFER_TRANSFER_FUNCTION_SCRGB : FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+	const float max_luminance = hdr ? 80.0f * p_params.hdr_max_value : 1.0f;
 
 	FfxFrameInterpolationPrepareDescription prepare = {};
 	prepare.commandList = command_list;
@@ -1593,9 +1605,9 @@ bool FSR3FrameInterpolationEffect::interpolate(const Parameters &p_params) {
 	flow.opticalFlowVector = make_resource_rd(&optical_flow_vector, L"optical_flow_vector");
 	flow.opticalFlowSCD = make_resource_rd(&optical_flow_scd, L"optical_flow_scd");
 	flow.reset = p_params.reset;
-	flow.backbufferTransferFunction = FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+	flow.backbufferTransferFunction = transfer_function;
 	flow.minMaxLuminance.x = 0.0f;
-	flow.minMaxLuminance.y = 1.0f;
+	flow.minMaxLuminance.y = max_luminance;
 	result = ffxOpticalflowContextDispatch(&context->of_context, &flow);
 	ERR_FAIL_COND_V_MSG(result != FFX_OK, false, vformat("FSR 3: the optical flow failed (error %d).", (int)result));
 
@@ -1623,9 +1635,9 @@ bool FSR3FrameInterpolationEffect::interpolate(const Parameters &p_params) {
 	dispatch.viewSpaceToMetersFactor = 1.0f;
 	dispatch.frameTimeDelta = frame_time_ms;
 	dispatch.reset = p_params.reset;
-	dispatch.backBufferTransferFunction = FFX_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+	dispatch.backBufferTransferFunction = transfer_function;
 	dispatch.minMaxLuminance[0] = 0.0f;
-	dispatch.minMaxLuminance[1] = 1.0f;
+	dispatch.minMaxLuminance[1] = max_luminance;
 	dispatch.frameID = context->frame_id;
 	dispatch.dilatedDepth = make_resource_rd(&dilated_depth, L"dilated_depth");
 	dispatch.dilatedMotionVectors = make_resource_rd(&dilated_motion_vectors, L"dilated_motion_vectors");

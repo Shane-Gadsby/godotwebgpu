@@ -1,0 +1,13 @@
+diff --git a/thirdparty/amd-fsr3/shaders/ffx_opticalflow_prepare_luma.h b/thirdparty/amd-fsr3/shaders/ffx_opticalflow_prepare_luma.h
+index 57fd8a74b4a..d6d67e4a769 100644
+--- a/thirdparty/amd-fsr3/shaders/ffx_opticalflow_prepare_luma.h
++++ b/thirdparty/amd-fsr3/shaders/ffx_opticalflow_prepare_luma.h
+@@ -98,7 +98,7 @@ void PrepareLuma(FfxInt32x2 iGlobalId, FfxInt32 iLocalIndex)
+                 fY = LuminanceToPerceivedLuminance(fY);
+             }
+ 
+-            StoreOpticalFlowInput(pos, FfxUInt32(fY * 255));
++            StoreOpticalFlowInput(pos, FfxUInt32(ffxSaturate(fY) * 255));
+         }
+     }
+ }
