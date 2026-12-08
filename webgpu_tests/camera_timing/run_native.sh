@@ -2,6 +2,8 @@
 # Camera frame rate, frame hold, shutter angle and light flicker (work tasks 85-87), natively (Vulkan, Forward+) under
 # xvfb-run. EDITOR_BIN overrides the editor; extra arguments go to it (e.g. --rendering-method mobile). Exit 0 = pass.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJ="$ROOT/webgpu_tests/camera_timing/project"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"

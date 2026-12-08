@@ -53,6 +53,8 @@
 #   1 = one or more tests failed
 # ──────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/silent.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -418,6 +420,11 @@ run_test "Compile GLSL fixtures" \
 run_test "SPIR-V → WGSL validation" \
     "$SCRIPT_DIR/shader_corpus" \
     node run_tests.mjs
+
+# The shared browser launch helper (lib/launch.mjs) and the lint that keeps every script on it: offline, no browser.
+run_test "Browser launch helper and lint" \
+    "$SCRIPT_DIR/lib" \
+    node test_launch.mjs
 
 # Every engine variant through the converter: interfaces and the driver's text-scan facts against the stored
 # references, every module compiled in Chrome (converter_smoke/run.sh; it rebuilds bin/wgsl_convert_cli, which is not

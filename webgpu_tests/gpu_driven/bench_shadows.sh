@@ -10,6 +10,8 @@
 # full-size one on Xvfb measures the copy to Xvfb instead of the GPU (TASKS.md 3 trap 126). Example, the town of 441 nodes:
 #   ./bench_shadows.sh "" 5 -- side=24 mm=0 view=lap speed=1.2
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 # The test makes no sound worth hearing: keep it off the real speakers.
 export PULSE_SINK="${PULSE_SINK:-claude_silent}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

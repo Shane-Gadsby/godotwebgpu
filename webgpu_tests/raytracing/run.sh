@@ -53,6 +53,8 @@
 #              roughness); control: the half size filter must leave that in some band. Cost (median of four interleaved
 #              rounds): the reflection pass under 90% of the one filtering every pixel.
 # Exit 0 all passed, 1 a check failed, 2 no ray tracing on this machine.
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 B=${1:?usage: run.sh <godot binary> [out dir]}
 OUT=${2:-$(mktemp -d)}
 HERE=$(cd "$(dirname "$0")" && pwd)

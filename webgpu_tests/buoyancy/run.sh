@@ -12,6 +12,8 @@
 #   MUTATE=1 run.sh      proves the checks can fail: each one is run against a deliberately broken setup and must fail
 #   ENGINES="Jolt Physics" run.sh   narrows the engines
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 GODOT="${1:-}"

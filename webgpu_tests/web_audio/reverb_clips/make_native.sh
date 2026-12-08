@@ -4,6 +4,8 @@
 # Each of a small room, a hall (at High quality, its reverb is 3 s) and open ground, with the reverb off and on, each
 # about 12 s long in real time. Everything it plays goes to the Dummy driver: nothing is audible.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lib/silent.sh"
 editor="$1"
 out="$(readlink -f "$2")"
 here="$(dirname "$(readlink -f "$0")")"

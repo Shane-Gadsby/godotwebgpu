@@ -11,6 +11,8 @@
 # wall and the same over a MultiMesh city; the one-phase cull (GODOT_GPU_DRIVEN_ONE_PHASE=1) is run beside it to show what
 # the lag costs. Exits 0 with SKIP when this device cannot do it.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 # The test makes no sound worth hearing: keep it off the real speakers.
 export PULSE_SINK="${PULSE_SINK:-claude_silent}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

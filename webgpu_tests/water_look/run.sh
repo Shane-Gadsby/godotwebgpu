@@ -12,6 +12,8 @@
 # GODOT_WATER_SHADER=<file> replaces the sea's surface shader, GODOT_SAND_SHADER=<file> the sand's, for tuning a look
 # without relinking.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 EDITOR="${EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.dev.x86_64}"

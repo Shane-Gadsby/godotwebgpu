@@ -12,6 +12,8 @@
 # Takes ~15 minutes for the full matrix. Needs an export for the web rows
 # (./export.sh) and the webrtc-native addon for the native ones.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ONLY="${1:-}"

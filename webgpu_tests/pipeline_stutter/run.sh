@@ -10,6 +10,8 @@
 #   warm  = everything the previous run of this family left
 # The log (OUT/<label>.pso.tsv) is read by analyze.py (frame times, foreground compiles), toggles_report.py and plot.py.
 set -u
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 label=$1
 mode=$2
 shift 2

@@ -4,6 +4,8 @@
 # Box3D, Jolt and GodotPhysics3D. Box3D must match the other two.
 # Usage: run.sh [godot binary]   (default bin/godot.linuxbsd.editor.x86_64)
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 GODOT="${1:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"

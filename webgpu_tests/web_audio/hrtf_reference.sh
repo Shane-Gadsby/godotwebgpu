@@ -3,6 +3,8 @@
 # noise, which run_tests.mjs replays in the web driver's AudioWorklet. Needs an editor built with tests=yes
 # (dev_mode=yes implies it). Write it again after any change to the filters or to how a voice processes.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 here="$(dirname "$(readlink -f "$0")")"
 root="$(dirname "$(dirname "$here")")"
 editor="${GODOT_EDITOR:-$(ls "$root"/bin/godot.linuxbsd.editor.dev*.x86_64 2>/dev/null | head -1)}"

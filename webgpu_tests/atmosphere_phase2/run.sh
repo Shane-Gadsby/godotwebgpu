@@ -2,6 +2,8 @@
 # usage: run.sh <godot editor binary> [outdir] [cases]
 # Native Vulkan Forward+ only. Runs the phase 2 cases (webgpu_notes/TASKS.md section 2.77) in a windowed run under Xvfb,
 # saves a PNG per case to <outdir> (default /tmp/atmo2_shots) and exits 1 when a CHECK fails or the run does not finish.
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 B=$1
 OUT=${2:-/tmp/atmo2_shots}
 CASES=${3:-}

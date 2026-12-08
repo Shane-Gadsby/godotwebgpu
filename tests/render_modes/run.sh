@@ -8,6 +8,8 @@
 # Why: render_mode ambient_light_disabled stopped compiling on Forward+ when micro shadows read a value declared
 # inside the GI block (webgpu_notes/TASKS.md §4.59), and nothing exercised that mode.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../webgpu_tests/lib/silent.sh"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 editor="${1:-$(ls -t "$root"/bin/godot.linuxbsd.editor*.x86_64 2>/dev/null | head -1)}"
 [[ -x "$editor" ]] || { echo "No editor binary (pass one as the first argument)" >&2; exit 2; }

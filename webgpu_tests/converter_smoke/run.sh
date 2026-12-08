@@ -17,6 +17,8 @@
 # its logs; KEEP=0 deletes it after a passing run. Takes no lease itself (callers that share the GPU do).
 # webgpu_notes/work/smoke.sh forwards here: the work board's prompts and task files name that path.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"

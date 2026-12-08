@@ -11,6 +11,8 @@
 # light), where the reported triangle count is the GPU's own, and the picture stays close with FSR 2 and moving rocks (the
 # motion pass) and with a reflection probe. Exits 0 with SKIP when this device cannot do it.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 EDITOR="${1:-${GODOT_EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.dev.x86_64}}"

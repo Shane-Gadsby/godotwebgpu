@@ -27,6 +27,8 @@
 # Needs: a real, idle GPU, a display, system Chrome, node + Playwright, python3. Takes ~5 min per leg and run
 # (all six legs x 2 runs: about an hour).
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 PROJECT="$HERE/godot/load_ramp"

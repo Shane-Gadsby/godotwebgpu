@@ -9,6 +9,8 @@
 # EDITOR_BIN overrides the editor (default: the newest bin/godot.linuxbsd.editor*). KEEP_WORK=1 keeps the work
 # directory, whose path is printed at the start, for looking at the diffs.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../webgpu_tests/lib/silent.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$ROOT/tests/braced_gdscript"
 SCRIPTS="$ROOT/modules/gdscript/tests/scripts"

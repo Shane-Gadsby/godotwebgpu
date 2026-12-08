@@ -4,6 +4,8 @@
 # Xvfb (webgpu_notes/TASKS.md trap 126), the mean of viewport_get_measured_render_time_gpu over every frame, six rounds with the
 # arms interleaved. The GPU clock is sampled while it runs: the locked clock is the one thing this cannot do without root, so
 # the sample says whether it ran at its boost clock.
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 B=$1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export PULSE_SINK=claude_silent

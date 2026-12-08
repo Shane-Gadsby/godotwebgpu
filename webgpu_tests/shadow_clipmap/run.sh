@@ -19,6 +19,8 @@
 # the racing game's cascade settings (splits at 4, 14 and 40 percent). The edge measurement is shown to be able to
 # fail by --expect-offset=<metres>, which moves the expected edge: the bias it reports moves by the same amount.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 GODOT="${1:-$ROOT/bin/godot.linuxbsd.editor.dev.x86_64}"

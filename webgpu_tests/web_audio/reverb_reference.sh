@@ -4,6 +4,8 @@
 # ConvolverNodes. Needs an editor built with tests=yes (dev_mode=yes implies it). Write it again after any change to
 # the send, the convolution or the crossfade.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 here="$(dirname "$(readlink -f "$0")")"
 root="$(dirname "$(dirname "$here")")"
 editor="${GODOT_EDITOR:-$(ls "$root"/bin/godot.linuxbsd.editor.dev*.x86_64 "$root"/bin/godot.linuxbsd.editor.x86_64 2>/dev/null | head -1 || true)}"

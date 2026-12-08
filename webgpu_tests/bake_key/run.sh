@@ -14,6 +14,8 @@
 # WRITE_REFERENCE=1 and commit it with the change. EDITOR_BIN / TEMPLATE pick the binaries (default: this tree's bin/).
 # Exit: 0 pass, 1 fail, 2 skip (no xvfb-run), 3 reference out of date.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"

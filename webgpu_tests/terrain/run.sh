@@ -12,6 +12,8 @@
 # is shown to fail (559 pixels) when the geometry morph is switched off. Pops: the same view either side of a ring
 # snap against a control that moves as far without crossing one. Run under xvfb-run so no window opens on the desktop.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 GODOT="${1:-$ROOT/bin/godot.linuxbsd.editor.dev.x86_64}"
