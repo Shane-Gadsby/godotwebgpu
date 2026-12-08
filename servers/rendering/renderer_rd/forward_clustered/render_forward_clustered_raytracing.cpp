@@ -862,6 +862,18 @@ static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r
 	}
 }
 
+// GODOT_RT_TUNE_GI=rrfilter=1 (a debugging aid, read every frame): under Ray Reconstruction, filter global illumination with our
+// own denoiser as before it was passed through, to compare the two (webgpu_tests/raytracing's gi case, the rrfilter arm).
+static bool _raytracing_tune_flag(const char *p_env, const String &p_key) {
+	const String tune = OS::get_singleton()->get_environment(p_env);
+	for (const String &pair : tune.split(",", false)) {
+		if (pair.get_slicec('=', 0) == p_key) {
+			return pair.get_slicec('=', 1).to_int() != 0;
+		}
+	}
+	return false;
+}
+
 void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	ERR_FAIL_NULL(ss_effects);
@@ -1290,6 +1302,7 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	_raytracing_tune("GODOT_RT_TUNE_GI", settings.samples, settings.interleave, denoise_settings);
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
+	const bool rr_passthrough = rt.ray_reconstruction && !_raytracing_tune_flag("GODOT_RT_TUNE_GI", "rrfilter");
 	if (rt.ray_reconstruction || !rt.effects->has_history(rb, RendererRD::RaytracingEffects::context_gi())) {
 		settings.interleave = 1;
 	}
@@ -1305,7 +1318,7 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality), false);
 	rt.effects->trace_gi(rb, depth, p_normal_roughness, last_frame, settings);
 	RENDER_TIMESTAMP("Ray Traced GI Denoise");
-	if (rt.ray_reconstruction) {
+	if (rr_passthrough) {
 		rt.effects->passthrough(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false, Rect2i(), denoise_settings.firefly);
 	} else {
 		rt.effects->denoise(rb, RendererRD::RaytracingEffects::context_gi(), 0, depth, p_normal_roughness, denoise_settings, RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_gi()), false);

@@ -3535,13 +3535,43 @@ needs `libnvidia-ngx-dlssd.so` (`install_dlss.py --accept-nvidia-license --with-
   a frame from 4.6% to 1.7%, the same as DLSS without ray tracing (1.8%) and native raster (1.7%, the waves, flag and
   umbrella). Our denoiser with Super Resolution measures the same. In motion the beach changes frame to frame no more
   than in the native raster lap. The game's terrain shader is not involved.
+- **Global illumination through Ray Reconstruction (board task 141, measured 2026-12-08).** The board asked for GI to be
+  passed through to Ray Reconstruction; it already was (`RaytracingEffects::passthrough()` in
+  `_raytracing_process_gi()`, from the first Ray Reconstruction commit): the raw 1 sample GI goes into the scene shader's
+  `ssil` texture, so it is part of the lit pre-tonemap colour Ray Reconstruction takes as its noisy input, under the
+  diffuse albedo the depth pass already writes (the scene shader multiplies it by the albedo, so the albedo guide is the
+  one the network expects), with the same firefly clamp (2.0) and every pixel traced every frame. What was missing was
+  proof, so this is the comparison and a check. `GODOT_RT_TUNE_GI=rrfilter=1` (read every frame) sends the GI through our
+  a-trous denoiser under Ray Reconstruction as before the passthrough, and `webgpu_tests/raytracing/run.sh`'s `girr` check
+  (`main.gd`'s gi case, arm field six: `dlss` or `rr`) measures both against a converged DLSS picture (Ultra GI, the camera
+  held 20 frames a step) in the gi room, Medium, 1920x1080 output, DLSS Quality, 48 frame camera path:
+
+  | arm | still error | motion error | flicker | contact bias |
+  |---|---|---|---|---|
+  | no GI (the size of the effect, mean absolute difference from the reference) | 0.1198 | | | |
+  | Ray Reconstruction, GI passed through | 0.0049 (0.0052 a second run) | 0.0047 | 0.00177 | -0.0093 |
+  | Ray Reconstruction, GI through our filter first | 0.0078 | 0.0061 | 0.00146 | -0.0145 |
+  | Super Resolution, our filter (no Ray Reconstruction) | 0.0075 | 0.0065 | 0.00152 | -0.0144 |
+
+  So the passed through GI is 37% closer to the converged picture still and 23% closer in motion than filtering it first,
+  and 4% of the GI's own size off; the price is a little more flicker (1.2 times) on the 48 frame path, and over a 150 frame
+  orbit the frame to frame change was the same (0.0112 against 0.0111). Look at the back wall and ceiling: the filtered GI
+  and the converged picture are smooth gradients, the passed through one keeps a slightly harder wall to ceiling corner
+  (the network's choice; no colour cast or noise). The check fails if the GI is missing (the control `rr@off` scores
+  0.1198, the whole of the effect, against a limit of 0.024) or the passthrough is worse than the filter, and the run is
+  deterministic (the filtered arm reads 0.00778 in two processes). GPU, RTX 4080 SUPER, same scene, GI only, `--gpu-profile`,
+  four interleaved rounds, frame GPU ms: Super Resolution with GI off 0.70, Super Resolution with our filter 0.98,
+  Ray Reconstruction passed through 1.84 to 1.91, Ray Reconstruction with our filter first 2.01 to 2.03. The GI pass
+  itself is 0.099 ms under Ray Reconstruction (every pixel, no interleave) against 0.061 interleaved, and its denoise
+  step is 0.017 ms (the copy) against 0.157 for the filter, so the passthrough saves 0.14 ms of the network's 1.1.
+  The tier needs `libnvidia-ngx-dlssd.so` (`GODOT_DLSS_PATH`) and says SKIP without it.
 - **Left:** specular motion vectors for mirrors with a moving reflected object (hit distance only covers the camera's
   motion, plus the object's own through the normal motion vectors); transparent surfaces and particles are not in the
   guides (guide 3.4.10, 3.4.11); the Super Resolution presets stay at the default (preset D, the first transformer model,
   settled the road 3 times faster than the default model in the unfixed state, 5.0 against 1.7/255 over the first 100 frames,
   and has not been looked at for anything else); no XR; Ray Reconstruction with VoxelGI falls back to Super Resolution;
   the global illumination passthrough has the same hit-or-probe shape as reflections had and was not seen to bias (its
-  rays do not mix two sources the way a reflection ray and the probe do), but only the race scene was measured; the
+  rays do not mix two sources the way a reflection ray and the probe do), but only the race scene and the gi room above were measured; the
   reflection and global illumination rays read last frame's colour, which is the noisy lit image here (a short feedback
   loop the network copes with; switching it off for reflections removed the whole bias in the race, but only because it
   removes the reflections).
