@@ -4918,6 +4918,53 @@ needs 64-bit buffer atomics in the Vulkan driver's feature chain and a scene sha
 opaque pass's hidden clusters (a per-cluster visibility result from the pre-pass). Ask before starting either: both are
 weeks, and the error threshold already buys most of it for a game that can take a coarser cut.
 
+**The error threshold's default (2026-12-08, board task 146): swept, the default waits on the user's look.** The user said
+yes to tuning `Viewport.virtual_geometry_error_threshold` and `virtual_geometry_shadow_error_threshold` (project settings
+`rendering/virtual_geometry/error_threshold`, `shadow_error_threshold`, both 1). `webgpu_tests/virtual_geometry/threshold_sweep.sh`
+runs it again: the rock flight (576 rocks of 3.2 M triangles, the sun's four cascades, `flight=4`, 3000 frames) and the
+skinned crowd (100 characters of 482 K, 1500 frames), the camera at 1, 1.5, 2, 3, 4 and 6 px with the shadows at 1 texel and
+the shadows at 2 and 4 texels with the camera at 1 px. Native Vulkan Forward+, RTX 4080 SUPER, 1920 x 1080 in a quarter-size
+window under Xvfb (trap 126), the optimised editor of d6c813481; viewport GPU time, the median of four interleaved rounds
+(the two fastest of each arm agreed within 4.2%). RMSE is against 1 px, the mean of six fixed flight frames with every page
+resident (`GODOT_VG_STREAMING=0`), and the crowd's frame 70:
+
+| Arm | Flight, ms | Pre-pass | Shadow draws | Opaque | Crowd, ms | RMSE flight | RMSE crowd |
+|---|---|---|---|---|---|---|---|
+| 1 px, 1 texel | 2.79 | 0.45 | 0.87 | 1.00 | 2.34 | 0 | 0 |
+| camera 1.5 px | 2.39 | 0.32 | 0.88 | 0.75 | 2.07 | 0.013 | 0.011 |
+| camera 2 px | 2.17 | 0.24 | 0.84 | 0.58 | 2.12 | 0.017 | 0.014 |
+| camera 3 px | 1.99 | 0.17 | 0.88 | 0.46 | 1.93 | 0.022 | 0.018 |
+| camera 4 px | 1.95 | 0.14 | 0.89 | 0.39 | 1.86 | 0.025 | 0.021 |
+| camera 6 px | 1.77 | 0.12 | 0.88 | 0.33 | 1.82 | 0.029 | 0.024 |
+| shadows 2 texels | 2.29 | 0.46 | 0.46 | 1.01 | 2.05 | 0.002 | 0.002 |
+| shadows 4 texels | 2.07 | 0.45 | 0.27 | 1.01 | 2.04 | 0.004 | 0.004 |
+
+So the shadows are the cheap half: 2 texels takes 0.5 ms off the flight (18%) and 0.3 ms off the crowd for an RMSE of 0.002,
+which nobody can see in the crops, and 4 texels 0.7 ms for 0.004. The camera's threshold costs picture from the first step:
+from 1.5 px the near rocks' and the characters' surfaces read flatter and more faceted (the lighting follows the coarser
+normals), though silhouettes on the horizon hold until 4 to 6 px. It is a steady loss, not popping: over 240 moving frames a
+coarser cut adds no frame to frame change the 1 px run does not have (`threshold_compare.py`'s worst block of extra change
+0.009 at 2 px, 0.018 at 4 px, against 0.31 for the cap overflow below). The crowd's rounds are noisier than the flight's
+(its 1.5 and 2 px arms swap places). Recommended to the user: shadows at 2 texels, the camera left at 1 px; the default is not
+changed until they answer the look (`virtual-geometry-which-error-threshold-should-be`).
+
+*Found on the way: the cluster caps are too small at 1 px and 1 texel.* In the flight every shadow cull leaves about 2,400
+clusters out (`max_clusters_per_shadow_view`, 2048: a cascade wants more of a close rock than that), and a rock that fills
+the screen wants more than `max_clusters_per_instance` (4096) and shows holes for a few frames. Which clusters go depends on
+the order of the GPU's atomics, so two runs of the same frames differ (RMSE 0.019 at 1 px against itself) and the shadows
+flicker as the camera moves. The warning is printed once, so it reads like start-up growth; `GODOT_VG_STATS=1` now prints a
+"VG overflow" line (and "VG shadow overflow") with how many of the last 120 culls left clusters out. The cost of the missing
+clusters is small (shadow draws 0.86 ms at the default caps, 0.87 raised), so phase 4's numbers stand. Shadows at 2 texels
+need few enough clusters that none overflow here; the crowd never overflows. Not fixed: raising the defaults or sizing the
+regions from the GPU's own count is its own task.
+
+*Tests.* `threshold_sweep.sh` (under `xvfb-run`, holding the GPU lock; about 70 minutes with four rounds) runs every arm with
+both caps at 65536 through a copy of the project with an `override.cfg`, plus `d1`, 1 px at the engine's default caps. Its
+checks: two runs at 1 px give the same pictures (failed at the default caps, RMSE 0.019, which is how the overflow was found,
+and at 0.022 with only the shadow cap raised; passes at 0 with both raised); the drawn triangles fall at every step up of the camera threshold, on both scenes; the flight
+moves further from 1 px at 6 px than at 1.5; and the two fastest timing rounds of each arm agree within 10% (failed on a
+busy machine with two rounds, spread 0.17; 0.042 with four on an idle one).
+
 **Format, API and settings added in phase 3** (for the games using this):
 `rendering/virtual_geometry/use_hierarchy` (true), `max_visible_triangles` (16 M, the transient index buffer's cap),
 `streaming/enabled` (true), `streaming/budget_mb` (256), `streaming/upload_mb_per_frame` (4), `streaming/vertices` (true, phase 3b, with the runtime API above); `Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES`

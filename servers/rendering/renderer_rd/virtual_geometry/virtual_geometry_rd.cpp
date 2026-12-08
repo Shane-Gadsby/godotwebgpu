@@ -1709,9 +1709,20 @@ void VirtualGeometryRD::_stats_readback_done(const PackedByteArray &p_data, int6
 	}
 	if (singleton->print_statistics) {
 		static uint32_t printed[CONTEXT_MAX] = {};
+		// Culls that left clusters out since the last print (the warning above is printed once): a cap that is too small
+		// for a view drops clusters every frame, and which ones depends on the order of the GPU's atomics, so they flicker.
+		static uint32_t overflowed[CONTEXT_MAX] = {};
+		static uint64_t overflowed_clusters[CONTEXT_MAX] = {};
+		if (st[3] > 0) {
+			overflowed[p_context]++;
+			overflowed_clusters[p_context] += st[3];
+		}
 		if (++printed[p_context] % 120 == 0) {
 			static const char *const names[CONTEXT_MAX] = { "", "shadow ", "motion " };
 			print_line(vformat("VG %sstats: %d instances, %d clusters drawn, %d triangles drawn", names[p_context], (int)p_instances, (int)st[1], (int)st[2]));
+			print_line(vformat("VG %soverflow: %d of the last 120 culls left clusters out, %d clusters in all", names[p_context], (int)overflowed[p_context], (int64_t)overflowed_clusters[p_context]));
+			overflowed[p_context] = 0;
+			overflowed_clusters[p_context] = 0;
 			print_line(vformat("VG %scull work: %d tasks and clusters tested", names[p_context], (int)st[0]));
 			print_line(vformat("VG %striangles by estimated area (px2) <0.25 %d, <0.5 %d, <1 %d, <2 %d, <4 %d, <8 %d, <16 %d, <32 %d, more %d", names[p_context], (int)st[8], (int)st[9], (int)st[10], (int)st[11], (int)st[12], (int)st[13], (int)st[14], (int)st[15], (int)st[16]));
 		}

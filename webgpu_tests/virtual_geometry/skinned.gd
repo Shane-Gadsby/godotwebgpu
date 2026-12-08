@@ -3,7 +3,7 @@ extends Node3D
 #   mode=normal|vg|clusters|levels   n=10 (grid side)   spacing=1.6   detail=120 (rings of each body; twice that round it)   frames=130
 #   novg=1 (no cluster data on the mesh at all: what a skinned surface was before the task)   shapes=1 (a blend shape, weighted over time)
 #   anim=0|1 (the poses change every frame; 1 by default)   freeze=F (the poses stop at frame F, so a picture is a function of the pose)
-#   shot=path (frame 70)   seq=dir seqn=60 every=1 (frames from 60 on)   thr=1.0  shadows=0|1  taa=1  fsr2=1  bones=5
+#   shot=path (frame 70)   seq=dir seqn=60 every=1 (frames from 60 on)   thr=1.0  thrs=1.0 (shadow map texels)  shadows=0|1  taa=1  fsr2=1  bones=5
 #   shift=40 (every pose moves the whole body this far along x, away from its bind pose, and the camera follows: the bind pose is off screen)
 #   still=1 (no skeleton: the mesh is drawn in its bind pose, so it needs no skinning: the cost of the raster alone)
 # Every pose is a function of the frame number, so two runs see the same picture.
@@ -111,6 +111,7 @@ func _ready() -> void:
 
 	var vp := get_viewport()
 	vp.virtual_geometry_error_threshold = float(args.get("thr", "1.0"))
+	vp.virtual_geometry_shadow_error_threshold = float(args.get("thrs", "1.0"))
 	vp.virtual_geometry_enabled = mode != "normal"
 	vp.use_taa = args.get("taa", "0") == "1"
 	if args.get("fsr2", "0") == "1":
