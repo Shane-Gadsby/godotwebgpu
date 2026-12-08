@@ -33,14 +33,16 @@
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/object/script_language.h"
 #include "editor/file_system/editor_paths.h"
 #include "scene/resources/packed_scene.h"
 
 #ifndef _3D_DISABLED
-#include "scene/3d/mesh_instance_3d.h"
 #include "scene/resources/mesh.h"
+#include "scene/resources/texture.h"
 #endif // _3D_DISABLED
 
 bool VirtualGeometryExportPlugin::platform_lacks_virtual_geometry(const HashSet<String> &p_features) {
@@ -68,25 +70,112 @@ Vector<String> VirtualGeometryExportPlugin::get_scene_page_files(const String &p
 }
 
 #ifndef _3D_DISABLED
-// Gives every mesh of the scene that is saved without its arrays a whole copy (one copy per mesh, as the scene shares them).
-static bool _make_meshes_whole(Node *p_node, HashMap<Ref<ArrayMesh>, Ref<ArrayMesh>> &r_copies) {
+// Walks everything a scene saves and swaps each mesh that is saved without its arrays for a whole copy (one copy per mesh, as the
+// scene shares them). A mesh is not only a MeshInstance3D's: a MultiMesh holds one (a post-import script builds those), a
+// MeshLibrary or a CSGMesh3D holds one, and a script's exported variable or a node's metadata can hold one in an Array or a
+// Dictionary. So every storable property of every node, and of every sub-resource the scene saves inside itself, is read.
+class _WholeMeshes {
+	HashMap<Ref<ArrayMesh>, Ref<ArrayMesh>> copies;
+	HashSet<Object *> visited;
 	bool changed = false;
-	if (MeshInstance3D *instance = Object::cast_to<MeshInstance3D>(p_node)) {
-		Ref<ArrayMesh> mesh = instance->get_mesh();
-		if (mesh.is_valid() && mesh->has_virtual_geometry_page_file()) {
-			if (!r_copies.has(mesh)) {
-				r_copies[mesh] = mesh->duplicate_without_virtual_geometry();
+
+	bool _visit_variant(Variant &r_value, int p_depth) {
+		if (p_depth > 16) {
+			return false;
+		}
+		switch (r_value.get_type()) {
+			case Variant::OBJECT: {
+				Resource *resource = Object::cast_to<Resource>(r_value.get_validated_object());
+				if (resource == nullptr) {
+					return false;
+				}
+				ArrayMesh *array_mesh = Object::cast_to<ArrayMesh>(resource);
+				if (array_mesh != nullptr) {
+					if (!array_mesh->has_virtual_geometry_page_file()) {
+						return false;
+					}
+					Ref<ArrayMesh> mesh(array_mesh);
+					if (!copies.has(mesh)) {
+						copies[mesh] = mesh->duplicate_without_virtual_geometry();
+					}
+					if (copies[mesh].is_null()) {
+						return false;
+					}
+					r_value = copies[mesh];
+					return true;
+				}
+				// A resource of its own file is saved as a reference to it, and the meshes and textures hold none.
+				if (!resource->is_built_in() || Object::cast_to<Mesh>(resource) || Object::cast_to<Texture>(resource) || Object::cast_to<Image>(resource) || Object::cast_to<Script>(resource)) {
+					return false;
+				}
+				_visit_object(resource, p_depth + 1);
+				return false;
 			}
-			if (r_copies[mesh].is_valid()) {
-				instance->set_mesh(r_copies[mesh]);
+			case Variant::ARRAY: {
+				Array array = r_value;
+				for (int i = 0; i < array.size(); i++) {
+					Variant element = array[i];
+					if (_visit_variant(element, p_depth + 1)) {
+						array[i] = element;
+						changed = true;
+					}
+				}
+				return false; // An array is held by reference: it holds the copies now.
+			}
+			case Variant::DICTIONARY: {
+				Dictionary dictionary = r_value;
+				for (const Variant &key : dictionary.get_key_list()) {
+					Variant element = dictionary[key];
+					if (_visit_variant(element, p_depth + 1)) {
+						dictionary[key] = element;
+						changed = true;
+					}
+				}
+				return false;
+			}
+			default:
+				return false;
+		}
+	}
+
+	void _visit_object(Object *p_object, int p_depth) {
+		if (!visited.insert(p_object)) {
+			return;
+		}
+		List<PropertyInfo> properties;
+		p_object->get_property_list(&properties);
+		for (const PropertyInfo &property : properties) {
+			if (!(property.usage & PROPERTY_USAGE_STORAGE) || (property.type != Variant::NIL && property.type != Variant::OBJECT && property.type != Variant::ARRAY && property.type != Variant::DICTIONARY) || property.name == "script") {
+				continue;
+			}
+			bool valid = false;
+			Variant value = p_object->get(property.name, &valid);
+			if (valid && _visit_variant(value, p_depth)) {
+				p_object->set(property.name, value);
 				changed = true;
 			}
 		}
 	}
-	for (int i = 0; i < p_node->get_child_count(); i++) {
-		changed = _make_meshes_whole(p_node->get_child(i), r_copies) || changed;
+
+public:
+	bool is_changed() const { return changed; }
+
+	void visit_node(Node *p_node) {
+		_visit_object(p_node, 0);
+		for (int i = 0; i < p_node->get_child_count(); i++) {
+			visit_node(p_node->get_child(i));
+		}
 	}
-	return changed;
+};
+
+bool VirtualGeometryExportPlugin::make_meshes_whole(Node *p_root) {
+	_WholeMeshes whole;
+	whole.visit_node(p_root);
+	return whole.is_changed();
+}
+#else
+bool VirtualGeometryExportPlugin::make_meshes_whole(Node *p_root) {
+	return false;
 }
 #endif // _3D_DISABLED
 
@@ -110,8 +199,7 @@ Vector<uint8_t> VirtualGeometryExportPlugin::_make_whole_scene(const String &p_p
 	ERR_FAIL_COND_V_MSG(scene.is_null(), Vector<uint8_t>(), vformat("Virtual geometry: cannot load the scene '%s' to export it without its page file.", p_path));
 	Node *root = scene->instantiate(PackedScene::GEN_EDIT_STATE_INSTANCE);
 	ERR_FAIL_NULL_V(root, Vector<uint8_t>());
-	HashMap<Ref<ArrayMesh>, Ref<ArrayMesh>> copies;
-	if (!_make_meshes_whole(root, copies)) {
+	if (!make_meshes_whole(root)) {
 		memdelete(root);
 		return Vector<uint8_t>();
 	}

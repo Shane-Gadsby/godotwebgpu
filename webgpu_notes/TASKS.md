@@ -4524,6 +4524,18 @@ that testing them found.
   not a missing file.
   The plugin does not use the engine's scene customisation (`_begin_customize_scenes`): that loads every imported file of
   the project on the first export. It acts only on scenes whose `.import` lists a `.vgpages`.
+  **Every mesh the scene holds, not only a `MeshInstance3D`'s (work task 145).** The first version swapped `MeshInstance3D`
+  meshes only. The importer writes the page file for the meshes it finds on `MeshInstance3D`s, but the same `ArrayMesh` can be
+  held again elsewhere (a post-import script's `MultiMesh`, a script's exported variable, a `MeshLibrary` item, a `CSGMesh3D`),
+  and that holder is saved without the arrays too, so in a web pack it loaded with no surface. `make_meshes_whole()` now reads
+  every storable property of every node, and of every sub-resource the scene saves inside itself (`is_built_in()`), through
+  Objects, Arrays and Dictionaries (a node's metadata and a script's exported variables are Variants), and replaces each
+  `ArrayMesh` that names a page file by one whole copy, so a mesh shared by two holders is still shared. It does not recurse into
+  meshes, textures, images or scripts (nothing there holds a mesh, and their arrays are large), nor into a resource that has a
+  file of its own (the scene saves a reference to it, which a pack of this scene does not change). Still not covered: such an
+  external resource that itself holds a mesh with a page file. Tests: the doctest "Every mesh reachable from a scene is made
+  whole" (writes and loads the packed scene) and the `export` section of `webgpu_tests/virtual_geometry/run.sh`, whose
+  `post_multi.gd` holds the imported mesh in a `MultiMesh` (the web pack's `MultiMesh` mesh had 0 surfaces before, 1 now).
 - **`surface_has_virtual_geometry()` is cheap.** It asked for the whole data, which for a mesh in a page file reads the payload out
   of the file for the copy. `RenderingServer::mesh_surface_has_virtual_geometry()` (C++ only) answers from the blob the
   surface keeps (`MeshStorage` base: `!get().is_empty()`, RD: the kept blob). Measured 0.08 microseconds a call on a
