@@ -536,6 +536,36 @@ cache off and fails if a cache key it shares with `reference.txt` holds differen
 missing from the toolchain list. Exit 3 (STALE) when no key is shared: the toolchain changed and the reference needs
 refreshing in the same commit. The editor must be built from this tree (it checks). ~1 min. TASKS.md §4.117, §3 trap 118.
 
+## Launching a browser (`lib/launch.mjs`)
+
+Every script that starts Chrome or Firefox gets it from `webgpu_tests/lib/launch.mjs`, never from its own
+`chromium.launch(...)`: Playwright launches headless by default, and a headless Chrome gets only the swiftshader fallback
+adapter, so a launch that forgot the flags tests the wrong thing (TASKS.md §3 trap 130, trap 43).
+
+```js
+import { launchChrome, launchFirefox, launchBrowser, assertRealAdapter } from '../lib/launch.mjs';
+
+const browser = await launchChrome({ mode: 'auto' });          // real card locally, swiftshader in CI
+const page = await browser.newPage();
+await page.goto('http://127.0.0.1:' + port + '/');             // navigator.gpu needs a localhost page
+await assertRealAdapter(page, { minSampledTextures: 48 });     // throws on null / fallback / swiftshader
+```
+
+- Chrome `mode`: `real` (headed system Chrome, so run it under `xvfb-run -a`, Vulkan flags, Playwright's swiftshader default
+  removed, anti-throttling flags; `headless: true` throws), `software` (bundled Chromium on swiftshader, headless),
+  `plain` (no WebGPU flags: an audio-only page), `auto` (`WEBGPU_REAL_GPU=1` -> real, else `CI=1` -> software, else real).
+- Options for what a script really needs: `uncapped`, `devFeatures`, `webglOnGpu`, `noSandbox`, `args`, `ignoreDefaultArgs`,
+  `executablePath`, `userDataDir: true` (a persistent context, which is what comes back), `launchOptions: { viewport }`.
+  Firefox: `headless` (default headed), `prefs`, `webgpu: false`, `uncapped`.
+- `assertRealAdapter` refuses a software adapter unless the script says `allowSoftware: true`.
+- `node lib/test_launch.mjs` checks the option building and the lint without a browser (it is in `local_ci.sh`).
+- The pre-commit hook `browser-launch-check` (`lib/check_launches.py`) rejects a `.launch(` call or a hard-coded
+  Chrome path outside the helper. `python3 webgpu_tests/lib/check_launches.py --all` runs it over the tree;
+  `lib/launch_baseline.txt` lists the archived one-offs it skips (shrink it, never add to it).
+- Scripts that start Godot or a browser `source webgpu_tests/lib/silent.sh` near the top, so their sound goes to the
+  `claude_silent` sink through `/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh` even when the user runs
+  them; `WEBGPU_TESTS_AUDIBLE=1` turns that off.
+
 ## CI Pipeline
 
 Defined in `.github/workflows/webgpu_tests.yml`. Runs on push/PR to `webgpu-4.7.2` when `drivers/webgpu/`, `servers/rendering/`, or `webgpu_tests/` are modified.

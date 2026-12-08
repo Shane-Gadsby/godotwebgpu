@@ -8470,6 +8470,17 @@ and never mix the two; and compare against the same scene with only the one swit
    frame and casts from 8 pool tasks: it crashed 5 runs in 5 before, and passes on all three engines after. Any new query
    entry point that changes state first must take the same lock.
 
+130. **A browser script launches itself, and forgets what the launch needs** (2026-12-08, §4.119). Playwright launches headless
+   by default, and a headless Chrome gets only the swiftshader fallback adapter (16 sampled textures, so Forward Mobile, and a
+   device lost at the first canvas present); `--use-vulkan` without `ignoreDefaultArgs: ['--enable-unsafe-swiftshader']`
+   and without `--enable-unsafe-webgpu` is no better. 48 scripts each had their own launch call, two had no WebGPU flags at
+   all (`wgsl_cache/capture_runtime_wgsl.mjs`, `verify_precompiled_hits.mjs`), and the same mistake came back after every
+   fix. Every launch now goes through `webgpu_tests/lib/launch.mjs` (`launchChrome` / `launchFirefox` / `launchBrowser`,
+   modes `real`, `software`, `plain`, `auto`), which sets `headless` explicitly and refuses a headless real-GPU Chrome, and
+   `assertRealAdapter(page)` refuses a software adapter. A new script imports it; the pre-commit hook
+   `browser-launch-check` (`webgpu_tests/lib/check_launches.py`) rejects a `.launch(` or a hard-coded Chrome path anywhere
+   else. Its baseline (`launch_baseline.txt`) holds the archived one-offs under `webgpu_notes/work/`; shrink it, never add to it.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
@@ -11102,6 +11113,23 @@ silenced every source inside its own collider.
 `webgpu_tests/box3d_backface/ray_inside.gd` (in its `run.sh`) casts from the centre of each convex shape type towards a
 wall, with `hit_from_inside` off and on; Box3D must print what Jolt prints. Before the fix it reported z = 0 for all
 five shapes with the flag off.
+
+### 4.119 One launch helper for every browser script (December 2026) *(board task 133, from godotwebgpu-03's audit)*
+
+`webgpu_tests/lib/launch.mjs` is now the only place a test script gets a browser: `launchChrome()`, `launchFirefox()`,
+`launchBrowser(name)`, `queryAdapter()` and `assertRealAdapter()`. The 48 scripts that launched their own (every tier under
+`webgpu_tests/` that starts Chrome or Firefox, and `phone_bench.mjs`'s local spawn) import it, and keep their special flags as options (`uncapped`,
+`devFeatures`, `webglOnGpu`, `noSandbox`, `args`, `prefs`, `userDataDir`). The two scripts with no WebGPU flags at all
+(`wgsl_cache/capture_runtime_wgsl.mjs`, `verify_precompiled_hits.mjs`) now run on the real adapter. Behaviour that moved
+on purpose, all towards what `pb proc browser-gpu` says: a real-GPU run is always headed system Chrome (the
+`WEBGPU_REAL_GPU=1` runs that used a headless bundled Chromium, `run_scenes.mjs`, `capture_errors.mjs` and the
+`sdfgi_race_repro` scripts, would get only swiftshader on Chrome 156 and later), `smoke_test.mjs` and
+`profile_startup.mjs` no longer use the bundled Chromium for a GPU run, and the anti-throttling flags are on. Firefox gets
+`FIREFOX_WEBGPU_PREFS` everywhere, and `dom.webgpu.wgpu-backend: vulkan` only on Linux. The run scripts that start Godot or a
+browser (52 `run.sh` / `export.sh` / `bench.sh` files) `source webgpu_tests/lib/silent.sh`, which re-runs the script under
+`/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh` (or does the same two steps inline), so a run is silent
+when the user starts it too; `WEBGPU_TESTS_AUDIBLE=1` opts out. `webgpu_tests/lib/test_launch.mjs` checks the option
+building and the lint without a browser; `local_ci.sh` runs it (also with `--quick`). See §3 trap 130.
 
 ## 5. References: retired docs
 

@@ -247,3 +247,9 @@ repos:
         language: python
         entry: python misc/scripts/em_asm_check.py
         types_or: [c++, c]
+
+      - id: browser-launch-check
+        name: browser-launch-check
+        language: python
+        entry: python webgpu_tests/lib/check_launches.py
+        files: \.(mjs|cjs|js|ts)$
