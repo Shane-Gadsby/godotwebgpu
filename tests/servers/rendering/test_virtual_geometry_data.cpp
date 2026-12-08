@@ -798,20 +798,21 @@ TEST_CASE("[VirtualGeometry] The vertex pool's range allocator hands out runs, j
 
 	// Best fit: the smallest free range that holds the run, so the big one is kept for the big run.
 	ranges.reset(100);
-	const uint32_t p0 = ranges.allocate(10);
-	const uint32_t p1 = ranges.allocate(40); // Offset 10.
-	const uint32_t p2 = ranges.allocate(10); // Offset 50.
-	const uint32_t p3 = ranges.allocate(20); // Offset 60: 80 to 100 is free.
+	const uint32_t p0 = ranges.allocate(50);
+	const uint32_t p1 = ranges.allocate(10); // Offset 50.
+	const uint32_t p2 = ranges.allocate(10); // Offset 60.
+	const uint32_t p3 = ranges.allocate(30); // Offset 70: the pool is full.
 	CHECK(p0 == 0);
-	CHECK(p1 == 10);
-	CHECK(p2 == 50);
-	CHECK(p3 == 60);
-	ranges.release(p0, 10); // A hole of 10 at 0.
-	ranges.release(p2, 10); // A hole of 10 at 50.
-	ranges.release(p3, 20); // Joins the one at 50 and the tail: 50 to 100.
-	CHECK(ranges.get_largest_free() == 50);
-	CHECK(ranges.allocate(8) == 0); // The 10 at 0 fits it more tightly than the 50.
-	CHECK(ranges.allocate(8) == 50); // The 2 left at 8 are too small, so the big one it is.
+	CHECK(p1 == 50);
+	CHECK(p2 == 60);
+	CHECK(p3 == 70);
+	CHECK(ranges.get_free_total() == 0);
+	ranges.release(p0, 50); // A hole of 50 at 0.
+	ranges.release(p2, 10); // A hole of 10 at 60.
+	CHECK(ranges.allocate(8) == 60); // The 10 holds it more tightly than the 50, which first fit would have cut.
+	CHECK(ranges.allocate(8) == 0); // The 2 left at 68 are too small, so the big one it is.
+	CHECK(ranges.allocate(42) == 8);
+	CHECK(ranges.get_free_total() == 2);
 	CHECK(ranges.is_consistent());
 
 	// Fragmentation: the free total is enough but no run is.

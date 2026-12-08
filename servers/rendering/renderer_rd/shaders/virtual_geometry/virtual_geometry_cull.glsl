@@ -26,8 +26,7 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-const uint PAGE_WORDS = 8192u; // The size of a page of the payload and of a slot of the pool, in words
-const uint PAGE_VERTICES = 2048u; // The size of a slot of the vertex pool, in vertices
+const uint PAGE_WORDS = 8192u; // The most words a page of the payload has
 const uint NO_PAGE = 0xffffffffu;
 const uint NO_SLOT = 0xffffffffu;
 
@@ -131,7 +130,7 @@ layout(set = 0, binding = 10, std430) restrict readonly buffer Pool {
 pool;
 
 layout(set = 0, binding = 12, std430) restrict readonly buffer PageTable {
-	uint data[]; // Per page of this surface: the slot of the pool it is in, or NO_SLOT
+	uint data[]; // Per page of this surface, four words: the slot of the pool it is in (or NO_SLOT), where its vertices start in the vertex pool (in vertices), where its page starts in the page buffer (in words, less the words that are not stored: add a cluster's data_offset to it), and padding
 }
 page_table;
 
@@ -158,7 +157,7 @@ layout(push_constant, std430) uniform Params {
 	uint frame; // A frame stamp for the feedback (never 0)
 	uint partial; // 1 when some pages of this surface are not resident
 	uint page_count;
-	uint pooled_vertices; // 1 when the vertices of each resident page are in the vertex pool at its slot, so the indices point there
+	uint pooled_vertices; // 1 when the vertices of each resident page are in the vertex pool, at the base its page table entry gives, so the indices point there
 	uint pad0;
 	uint pad1;
 	uint pad2;
@@ -232,11 +231,11 @@ bool cluster_drawn(Instance inst, Cluster c) {
 
 	// The one that replaces it is not fine enough, so this is the cluster for the view, if its page is here. When the page
 	// of the clusters that would replace a too coarse one is not here, the too coarse one stands in until it arrives.
-	bool resident = page_table.data[c.page] != NO_SLOT;
+	bool resident = page_table.data[c.page * 4u] != NO_SLOT;
 	bool wanted_missing = false;
 	if (self_px <= view.params.y) {
 		wanted_missing = !resident;
-	} else if (!resident || c.child_page == NO_PAGE || page_table.data[c.child_page] != NO_SLOT) {
+	} else if (!resident || c.child_page == NO_PAGE || page_table.data[c.child_page * 4u] != NO_SLOT) {
 		return false;
 	}
 
@@ -255,20 +254,20 @@ bool cluster_drawn(Instance inst, Cluster c) {
 
 // Writes the 32-bit indices of a cluster into the index buffer from its compact payload: the lanes of a workgroup that
 // share the work start at `lane` and step by `stride`. A triangle's corner is a position in the cluster's table, which
-// holds a position in the page's vertex list (16 bits); that is the vertex's place in the page's slot of the vertex pool,
+// holds a position in the page's vertex list (16 bits); that is the vertex's place in the page's run of the vertex pool (it starts at vertex_base),
 // or, without the vertex pool, where the list holds its index in the surface's vertex buffer.
 void expand_cluster(Cluster c, uint first, uint lane, uint stride) {
 	uint triangles = c.info & 0xffu;
 	uint vertices = (c.info >> 8) & 0xffu;
-	uint slot = page_table.data[c.page];
-	uint page_base = slot * PAGE_WORDS;
+	uint vertex_base = page_table.data[c.page * 4u + 1u];
+	uint page_base = page_table.data[c.page * 4u + 2u];
 	uint table = page_base + c.data_offset;
 	uint byte_base = (table + (vertices + 1u) / 2u) * 4u;
 	for (uint i = lane; i < triangles * 3u; i += stride) {
 		uint byte_at = byte_base + i;
 		uint local = (pool.data[byte_at >> 2u] >> ((byte_at & 3u) * 8u)) & 0xffu;
 		uint position = (pool.data[table + (local >> 1u)] >> ((local & 1u) * 16u)) & 0xffffu;
-		index_out.data[first + i] = params.pooled_vertices != 0u ? slot * PAGE_VERTICES + position : pool.data[page_base + position];
+		index_out.data[first + i] = params.pooled_vertices != 0u ? vertex_base + position : pool.data[page_base + position];
 	}
 }
 

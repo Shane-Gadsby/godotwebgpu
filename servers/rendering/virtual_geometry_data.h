@@ -60,9 +60,9 @@
 // can be streamed. A page starts with its vertex list (the global indices of the vertices its clusters use, at most
 // PAGE_VERTICES, 32 bits each); each of its clusters then has a table of its own vertices as 16-bit positions in that list
 // (padded to a whole word) and its triangles as three 8-bit positions in the table each (padded to a whole word). Because a
-// page names its vertices, their data can be copied out of the surface into a slot of a vertex pool beside the page, so
-// the GPU holds only the vertices of the pages that are resident: the cull then writes `slot * PAGE_VERTICES + position`
-// as the index. Without the vertex pool the cull reads the global index from the page's list instead and the draw uses the
+// page names its vertices, their data can be copied out of the surface into a run of a vertex pool beside the page, so
+// the GPU holds only the vertices of the pages that are resident: the cull then writes `the run's start + position` as the
+// index (a page takes the vertices it lists and no more). Without the vertex pool the cull reads the global index from the page's list instead and the draw uses the
 // surface's own vertex buffer. Either way the cull writes the 32-bit indices of the clusters it draws into a transient
 // index buffer each frame.
 //
@@ -89,8 +89,8 @@ constexpr uint32_t CLUSTER_MAX_TRIANGLES = 128;
 constexpr uint32_t CLUSTER_MAX_VERTICES = 64;
 constexpr uint32_t TASK_MAX_CLUSTERS = 64; // The width of a workgroup of the cull.
 constexpr uint32_t NO_PAGE = 0xffffffffu;
-constexpr uint32_t PAGE_WORDS = 8192; // 32 KB: the size of a slot of the GPU's page pool.
-constexpr uint32_t PAGE_VERTICES = 2048; // The most vertices a page uses: a slot of the vertex pool, in vertices.
+constexpr uint32_t PAGE_WORDS = 8192; // 32 KB: the most a page takes of the GPU's page pool.
+constexpr uint32_t PAGE_VERTICES = 2048; // The most vertices a page uses.
 constexpr uint32_t PAGE_FLAG_PINNED = 1;
 constexpr uint32_t HEADER_FLAG_PAYLOAD_EXTERNAL = 1; // The payload is not in the blob: its pages are in the page file it names.
 
