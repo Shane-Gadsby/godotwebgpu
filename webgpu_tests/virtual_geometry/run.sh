@@ -5,7 +5,7 @@
 #   ./run.sh [editor binary]        needs a display (or xvfb-run) and a GPU that can read a draw count from a buffer
 #
 # Passes when: the import option and the script call build data that survives a save and load; the skinned
-# surface is left alone; with the occlusion test on the frame is identical to the one with it off (it must only
+# surface gets data too; with the occlusion test on the frame is identical to the one with it off (it must only
 # remove what cannot be seen); virtual geometry stays within 6% RMSE of the normal path; and the GPU draws less than a
 # tenth of the normal path's triangles. The same three checks hold with shadows on (the sun, an omni light, a spot
 # light), where the reported triangle count is the GPU's own, and the picture stays close with FSR 2 and moving rocks (the
@@ -24,7 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 run() { "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 "$@"; }
 fail=0
-# ONLY=hierarchy,streaming (a comma list of: import importscene headless export field shadows moving hierarchy payload streaming) runs just those sections.
+# ONLY=hierarchy,streaming (a comma list of: import importscene importskin headless export field shadows moving skinned hierarchy payload streaming) runs just those sections.
 want() { [[ -z "${ONLY:-}" || ",$ONLY," == *",$1,"* ]]; }
 check() { if [[ "$2" == "ok" ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=\([0-9.]*\).*/\1/p'; }
@@ -36,7 +36,9 @@ imp="$(run -s res://import_test.gd 2>&1 || true)"
 echo "$imp" | grep -E "importer mesh|skinned|after|page file" || true
 grep -q "^importer mesh has VG: true" <<<"$imp" && r=ok || r=bad; check "the import option builds data" $r
 grep -q "^importer mesh without the option has VG: false" <<<"$imp" && r=ok || r=bad; check "no option, no data" $r
-grep -q "^skinned mesh has VG: false" <<<"$imp" && r=ok || r=bad; check "a skinned surface is left alone" $r
+grep -q "^skinned mesh has VG: true" <<<"$imp" && r=ok || r=bad; check "a skinned surface gets data too" $r
+grep -q "^blend shaped mesh: 0 has VG: true" <<<"$imp" && r=ok || r=bad; check "so does a blend shaped one (generate_virtual_geometry())" $r
+grep -q "^skinned mesh page file: 2$" <<<"$imp" && r=ok || r=bad; check "a skinned surface is not written to a page file (its data stays in the mesh)" $r
 grep -q "^after save and load: true" <<<"$imp" && r=ok || r=bad; check "the data survives a save and load" $r
 grep -q "^page file saved: 0" <<<"$imp" && r=ok || r=bad; check "a mesh's pages can be written to a page file" $r
 grep -q "^page file mesh arrays equal: true" <<<"$imp" && r=ok || r=bad; check "a mesh saved with a page file gives its arrays back out of it" $r
@@ -80,6 +82,28 @@ echo "surface_has_virtual_geometry() of a mesh in a page file: ${has_us:-?} micr
 awk "BEGIN{exit !(${has_us:-1000000} < 100)}" && r=ok || r=bad; check "asking whether a file backed surface has the data does not read it out of the file" $r
 reads="$(sed -n 's/^INFO disk_reads=\([0-9]*\) .*failures=\([0-9]*\) .*/\1 \2/p' <<<"$scene_out")"
 awk "BEGIN{exit !(${reads%% *} + 0 > 0 && ${reads##* } + 0 == 0)}" && r=ok || r=bad; check "the scene draws from the page file (reads and failures: ${reads:-?})" $r
+fi
+if want importskin; then
+# A skinned glTF scene imported with the option: its mesh gets the data (built from the bind pose), no page file is written for it
+# (a skinned surface keeps its data in the mesh), and the scene draws through the cull with its skeleton posed.
+echo "== importer path: a skinned scene"
+IMS="$WORK/impskin"
+mkdir -p "$IMS"
+printf 'config_version=5\n\n[application]\nconfig/name="vgskin"\n\n[rendering]\nrenderer/rendering_method="forward_plus"\n' >"$IMS/project.godot"
+cp "$HERE/scene_gen_skin.gd" "$HERE/scene_check_skin.gd" "$IMS/"
+"$EDITOR" --path "$IMS" --rendering-driver vulkan -s res://scene_gen_skin.gd >/dev/null 2>&1 || true
+printf '[remap]\n\nimporter="scene"\nimporter_version=1\ntype="PackedScene"\n\n[deps]\n\nsource_file="res://skin.glb"\n\n[params]\n\n_subresources={\n"meshes": {\n"skin_SkinBody": {\n"generate/virtual_geometry": true\n}\n}\n}\n' >"$IMS/skin.glb.import"
+"$EDITOR" --path "$IMS" --rendering-driver vulkan --import >/dev/null 2>&1 || true
+[[ -s "$IMS/skin.glb" ]] && r=ok || r=bad; check "the skinned glTF was written" $r
+skin_pages="$(ls "$IMS"/.godot/imported/*.vgpages 2>/dev/null | head -1 || true)"
+[[ -z "${skin_pages:-}" ]] && r=ok || r=bad; check "importing a skinned scene writes no page file" $r
+skin_out="$("$EDITOR" --path "$IMS" --rendering-driver vulkan -s res://scene_check_skin.gd 2>&1 || true)"
+grep -E "^SKINSCENE" <<<"$skin_out" | tail -4
+grep -q "^SKINSCENE vg=true skinned=true" <<<"$skin_out" && r=ok || r=bad; check "the imported skinned mesh has the data and is still skinned" $r
+skin_normal="$(sed -n 's/^SKINSCENE normal_prims=\([0-9]*\)$/\1/p' <<<"$skin_out" | tail -1)"
+skin_drawn="$(sed -n 's/^SKINSCENE prims=\([0-9]*\)$/\1/p' <<<"$skin_out" | tail -1)"
+# The importer made mesh LODs too, so the normal path is already coarse out here: what shows the cull drew it is a count that is not the normal path's.
+awk "BEGIN{exit !(${skin_drawn:-0} > 0 && ${skin_normal:-0} > 0 && ${skin_drawn:-0} != ${skin_normal:-0})}" && r=ok || r=bad; check "the posed scene draws through the cull (${skin_drawn:-?} triangles against the normal path's ${skin_normal:-?})" $r
 fi
 # A scratch project with a glTF sphere marked for virtual geometry, its import file fixed (uid included, so two imports of it
 # can be compared byte for byte).
@@ -252,6 +276,98 @@ for arm in "fsr2 fsr2=1 spin=1" "probe probe=1"; do
     echo "$name: RMSE ${rmse}; triangles reported normal path ${n_tris:-?}, virtual geometry ${v_tris:-?}"
     awk "BEGIN{exit !(${rmse:-1} < 0.06)}" && r=ok || r=bad; check "$name: the picture stays close to the normal path" $r
 done
+unset GODOT_VG_STATS
+
+fi
+if want skinned; then
+# Skinned and blend-shaped surfaces (phase 3g, board task 138): a crowd of animated characters, each a skinned (or blend shaped)
+# mesh with its own skeleton, drawn through the cull from the vertex buffer its mesh instance deforms. Every pose is a function of
+# the frame number, so the normal path and virtual geometry see the same one. The controls are the runs that must fail the checks:
+# deformed surfaces left out (GODOT_VG_DEFORMED=0) draw the normal path's triangles, a picture of the bind pose is not the
+# posed one, and a deformed instance tested against its bind pose bounds (GODOT_VG_DEFORMED_BOUNDS=1) loses its clusters once
+# the pose has carried it out of them.
+echo "== skinned characters"
+export GODOT_VG_STATS=1
+SK_LIMIT=0.03 # The tier limit of 0.06, halved: a crowd fills less of the picture than a field of rocks, and the controls below show that 0.03 still sees a missing deformation.
+sk() { run res://skinned.tscn -- "$@"; }
+sk_tris() { sed -n 's/.*primitives_reported=\([0-9]*\).*/\1/p' "$1" | tail -1; }
+sk_field() { sed -n "s/.*$2=\([0-9.]*\).*/\1/p" "$1" | tail -1; } # log, key of the RESULT or VGMEM line
+sk_pair() { # name, args for both runs: a picture each from the normal path and from virtual geometry
+    local name="$1"; shift
+    sk mode=normal frames=130 shot="$WORK/sk_${name}_normal.png" "$@" >"$WORK/sk_${name}_normal.log" 2>&1 || true
+    sk mode=vg frames=130 shot="$WORK/sk_${name}_vg.png" "$@" >"$WORK/sk_${name}_vg.log" 2>&1 || true
+}
+sk_arm() { # name, extra args
+    local name="$1"; shift
+    sk_pair "$name" n=8 detail=100 "$@"
+    local rmse n_tris v_tris
+    rmse="$(cmp_rmse "$WORK/sk_${name}_normal.png" "$WORK/sk_${name}_vg.png")"
+    n_tris="$(sk_tris "$WORK/sk_${name}_normal.log")"
+    v_tris="$(sk_tris "$WORK/sk_${name}_vg.log")"
+    echo "$name: RMSE ${rmse}; triangles reported normal path ${n_tris:-?}, virtual geometry ${v_tris:-?}"
+    awk "BEGIN{exit !(${rmse:-1} < ${SK_LIMIT})}" && r=ok || r=bad; check "skinned $name: the picture stays close to the normal path (limit ${SK_LIMIT})" $r
+    awk "BEGIN{exit !(${v_tris:-0} > 0 && ${v_tris:-0} * 10 < ${n_tris:-0})}" && r=ok || r=bad; check "skinned $name: the GPU draws under a tenth of the normal path's triangles" $r
+}
+if grep -q "virtual geometry supported: false" <(sk mode=normal n=1 frames=2 detail=20 2>&1); then
+    echo "SKIP this device cannot draw virtual geometry"
+else
+    sk_arm pose
+    sk_arm shapes shapes=1
+    sk_arm shadows shadows=1
+    sk_arm fsr2 fsr2=1
+    sk_arm taa taa=1
+    sk_arm bounds shift=40 n=6
+
+    # The poses change every frame: a run of frames of each against the same frames of the normal path.
+    mkdir -p "$WORK/sk_seq_normal" "$WORK/sk_seq_vg"
+    sk mode=normal n=8 detail=100 frames=70 seq="$WORK/sk_seq_normal" seqn=60 every=3 >"$WORK/sk_seq_normal.log" 2>&1 || true
+    sk mode=vg n=8 detail=100 frames=70 seq="$WORK/sk_seq_vg" seqn=60 every=3 >"$WORK/sk_seq_vg.log" 2>&1 || true
+    seq_out="$(run -s res://compare_seq.gd -- "$WORK/sk_seq_normal" "$WORK/sk_seq_vg" 2>&1 | grep '^VGSEQ frames' || true)"
+    echo "animating: $seq_out"
+    seq_frames="$(sed -n 's/.*frames=\([0-9]*\).*/\1/p' <<<"$seq_out")"
+    seq_rmse="$(sed -n 's/.*rmse_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+    seq_block="$(sed -n 's/.*block_max=\([0-9.]*\).*/\1/p' <<<"$seq_out")"
+    awk "BEGIN{exit !(${seq_frames:-0} >= 15 && ${seq_rmse:-1} < ${SK_LIMIT} && ${seq_block:-1} < 0.15)}" && r=ok || r=bad; check "animating: every frame of the run stays close to the normal path (frames ${seq_frames:-?}, worst RMSE ${seq_rmse:-?}, worst block ${seq_block:-?})" $r
+
+    # Controls: each of these must fail the check it stands for.
+    GODOT_VG_DEFORMED=0 sk mode=vg n=8 detail=100 frames=130 shot="$WORK/sk_out_vg.png" >"$WORK/sk_out_vg.log" 2>&1 || true
+    out_tris="$(sk_tris "$WORK/sk_out_vg.log")"
+    n_tris="$(sk_tris "$WORK/sk_pose_normal.log")"
+    echo "control, deformed surfaces left out: triangles ${out_tris:-?} against the normal path's ${n_tris:-?}"
+    awk "BEGIN{exit !(${out_tris:-0} > 0 && ${out_tris:-0} == ${n_tris:--1})}" && r=ok || r=bad; check "control: with deformed surfaces left out the GPU draws every triangle (so the tenth check can fail)" $r
+    sk mode=normal n=8 detail=100 frames=130 still=1 shot="$WORK/sk_still.png" >"$WORK/sk_still.log" 2>&1 || true
+    still_rmse="$(cmp_rmse "$WORK/sk_pose_normal.png" "$WORK/sk_still.png")"
+    echo "control, the bind pose against the posed picture: RMSE ${still_rmse}"
+    awk "BEGIN{exit !(${still_rmse:-0} > ${SK_LIMIT})}" && r=ok || r=bad; check "control: a picture of the bind pose is not within the limit (the comparison sees a missing deformation)" $r
+    GODOT_VG_DEFORMED_BOUNDS=1 sk mode=vg n=6 detail=100 frames=130 shift=40 shot="$WORK/sk_bind_vg.png" >"$WORK/sk_bind_vg.log" 2>&1 || true
+    bind_rmse="$(cmp_rmse "$WORK/sk_bounds_normal.png" "$WORK/sk_bind_vg.png")"
+    bind_tris="$(sk_tris "$WORK/sk_bind_vg.log")"
+    vg_tris="$(sk_tris "$WORK/sk_bounds_vg.log")"
+    echo "control, bind pose bounds on a pose that has left them: RMSE ${bind_rmse}, triangles ${bind_tris:-?} against ${vg_tris:-?}"
+    awk "BEGIN{exit !(${bind_rmse:-0} > ${SK_LIMIT} && ${bind_tris:-1} * 2 < ${vg_tris:-0})}" && r=ok || r=bad; check "control: tested against the bind pose's bounds the posed crowd loses its clusters (no frustum test of deformed clusters is needed, and this is why)" $r
+
+    # What it costs and what it gives, on a crowd of 100 characters of 482 K triangles each (48 M triangles in all).
+    heavy="n=10 detail=200 frames=90"
+    sk mode=normal $heavy >"$WORK/sk_heavy_normal.log" 2>&1 || true
+    sk mode=vg $heavy >"$WORK/sk_heavy_vg.log" 2>&1 || true
+    n_gpu="$(sk_field "$WORK/sk_heavy_normal.log" gpu_ms)"
+    v_gpu="$(sk_field "$WORK/sk_heavy_vg.log" gpu_ms)"
+    n_vid="$(sk_field "$WORK/sk_heavy_normal.log" video_mb)"
+    v_vid="$(sk_field "$WORK/sk_heavy_vg.log" video_mb)"
+    n_tris="$(sk_tris "$WORK/sk_heavy_normal.log")"
+    v_tris="$(sk_tris "$WORK/sk_heavy_vg.log")"
+    echo "100 characters: triangles ${n_tris:-?} -> ${v_tris:-?}; GPU ${n_gpu:-?} ms -> ${v_gpu:-?} ms; video memory ${n_vid:-?} MB -> ${v_vid:-?} MB"
+    awk "BEGIN{exit !(${v_gpu:-99} * 2 < ${n_gpu:-0})}" && r=ok || r=bad; check "the crowd's GPU time is under half the normal path's (${v_gpu:-?} ms against ${n_gpu:-?})" $r
+    awk "BEGIN{exit !(${v_vid:-99999} < ${n_vid:-0} * 1.4)}" && r=ok || r=bad; check "video memory is within 40% of the normal path's (the surfaces keep their buffers and the instances their deformed copies; the pool and the cull's buffers, sized for the first frame's estimate, are the extra)" $r
+    # The main thread: the cull's CPU side is a record per instance.
+    GODOT_HITCH_LOG=0 sk mode=normal n=10 detail=100 frames=130 >"$WORK/sk_hitch_normal.log" 2>&1 || true
+    GODOT_HITCH_LOG=0 sk mode=vg n=10 detail=100 frames=130 >"$WORK/sk_hitch_vg.log" 2>&1 || true
+    sk_hitch() { sed -n 's/.* cpu \([0-9.]*\) |.*vk_present=\([0-9.]*\)(.*/\1 \2/p' "$1" | tail -n +65 | awk '{print $1-$2}' | sort -n | awk '{a[NR]=$1} END{printf "%.2f %.2f", a[int(NR*0.99)], a[NR]}'; }
+    read -r h_n_p99 h_n_max <<<"$(sk_hitch "$WORK/sk_hitch_normal.log")"
+    read -r h_v_p99 h_v_max <<<"$(sk_hitch "$WORK/sk_hitch_vg.log")"
+    echo "main thread CPU outside the present call (p99, max ms): normal path ${h_n_p99:-?} ${h_n_max:-?}, virtual geometry ${h_v_p99:-?} ${h_v_max:-?}"
+    awk "BEGIN{exit !(${h_v_p99:-99} < ${h_n_p99:-0} + 1.0 && ${h_v_max:-99} < ${h_n_max:-0} + 5.0)}" && r=ok || r=bad; check "the skinned crowd adds no main thread hitch (p99 within 1 ms, worst frame within 5 ms)" $r
+fi
 unset GODOT_VG_STATS
 
 fi

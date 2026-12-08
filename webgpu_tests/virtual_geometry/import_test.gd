@@ -17,7 +17,7 @@ func _init() -> void:
 	no_vg.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	print("importer mesh without the option has VG: ", no_vg.get_mesh().surface_has_virtual_geometry(0))
 
-	# Skinned and blend shaped surfaces must be left alone.
+	# Skinned and blend shaped surfaces get data too (built from the bind pose), but no page file: their data stays in the mesh.
 	var skinned := ImporterMesh.new()
 	var sk := arrays.duplicate()
 	var bones := PackedInt32Array()
@@ -28,7 +28,19 @@ func _init() -> void:
 	sk[Mesh.ARRAY_WEIGHTS] = weights
 	skinned.add_surface(Mesh.PRIMITIVE_TRIANGLES, sk)
 	skinned.set_virtual_geometry(true)
-	print("skinned mesh has VG: ", skinned.get_mesh().surface_has_virtual_geometry(0))
+	var skinned_mesh: ArrayMesh = skinned.get_mesh()
+	print("skinned mesh has VG: ", skinned_mesh.surface_has_virtual_geometry(0))
+	print("skinned mesh page file: ", skinned_mesh.save_virtual_geometry_pages("user://imp_skin.vgpages"))
+	# A mesh with a blend shape, from a script.
+	var shaped := ArrayMesh.new()
+	shaped.add_blend_shape("shape")
+	var shape_arrays := arrays.duplicate()
+	var shape_blend := arrays.duplicate()
+	shape_blend[Mesh.ARRAY_TEX_UV] = null
+	shape_blend[Mesh.ARRAY_TANGENT] = null
+	shape_blend[Mesh.ARRAY_INDEX] = null
+	shaped.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shape_arrays, [shape_blend])
+	print("blend shaped mesh: ", shaped.generate_virtual_geometry(), " has VG: ", shaped.surface_has_virtual_geometry(0))
 
 	ResourceSaver.save(mesh, "user://imp_test.res")
 	var loaded: ArrayMesh = load("user://imp_test.res")

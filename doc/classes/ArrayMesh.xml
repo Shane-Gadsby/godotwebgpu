@@ -97,7 +97,7 @@
 		<method name="generate_virtual_geometry">
 			<return type="int" enum="Error" />
 			<description>
-				Builds the virtual geometry data of every static triangle surface: a hierarchy of triangle clusters, each level a simplified version of the one below, that the renderer draws with a triangle count that follows the screen instead of the mesh. Surfaces with bones, blend shapes or a primitive other than triangles are skipped.
+				Builds the virtual geometry data of every triangle surface: a hierarchy of triangle clusters, each level a simplified version of the one below, that the renderer draws with a triangle count that follows the screen instead of the mesh. Surfaces with a primitive other than triangles are skipped. A surface with bones or blend shapes is built from its bind pose; the renderer deforms its vertices as it always does and draws the clusters that the level of detail picks from them. Such a surface keeps its data whole in the mesh: it is not written to a page file, and its vertex and index buffers stay.
 				Only the Forward+ renderer on Vulkan draws it (see [method RenderingServer.is_virtual_geometry_supported]); everywhere else the mesh draws normally. The data is stored with the mesh, so building once and saving the mesh is enough. Building a mesh of a million triangles takes a few seconds.
 				Returns [constant ERR_UNAVAILABLE] when the build has no mesh optimizer module.
 				[b]Note:[/b] Call this again after changing the surfaces. Data built for an earlier version of a surface is ignored (and warned about once), and the surface draws normally.

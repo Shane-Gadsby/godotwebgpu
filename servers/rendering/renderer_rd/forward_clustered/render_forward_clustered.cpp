@@ -2262,14 +2262,19 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 	}
 }
 
-// Whether virtualized geometry can draw this element: a static, single, triangle surface with a cluster DAG, on the
-// path that carries the instance index in firstInstance.
+// Whether virtualized geometry can draw this element: a single, triangle surface with a cluster DAG, on the path that carries
+// the instance index in firstInstance. A skinned or blend-shaped surface qualifies: its mesh instance deforms the surface's
+// own vertices into a buffer of its own, and the clusters index them (TASKS.md 2.72, phase 3g).
 bool RenderForwardClustered::_virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const {
 	if (!p_surface->surface || p_surface->primitive != RSE::PRIMITIVE_TRIANGLES || (p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
 		return false;
 	}
 	const GeometryInstanceForwardClustered *owner = p_surface->owner;
-	if (owner->mesh_instance.is_valid() || owner->instance_count > 1 || (owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES))) {
+	if (owner->instance_count > 1 || (owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES))) {
+		return false;
+	}
+	// The debug views draw the surface's bind pose vertices, which a deformed surface does not show.
+	if (owner->mesh_instance.is_valid() && (virtual_geometry_debug_mode >= 0 || !virtual_geometry->is_deformed_enabled())) {
 		return false;
 	}
 	// A material that draws points (emulated with quads) is not a triangle mesh in the end.
@@ -2306,6 +2311,7 @@ void RenderForwardClustered::_virtual_geometry_cull(const RenderDataRD *p_render
 		// With the first instance path the element's instance data index rides in the draw's firstInstance, otherwise
 		// in the push constant the draw loop sets (and firstInstance stays 0).
 		ci.base_index = use_first_instance ? i : 0;
+		ci.deformed = surf->owner->mesh_instance.is_valid();
 		instances.push_back(ci);
 	}
 	if (instances.is_empty()) {
@@ -2395,6 +2401,7 @@ void RenderForwardClustered::_virtual_geometry_add_shadow_view(const Projection 
 		ci.list_index = i;
 		ci.base_index = use_first_instance ? i : 0;
 		ci.view_index = view_index;
+		ci.deformed = surf->owner->mesh_instance.is_valid();
 		virtual_geometry_shadow_instances.push_back(ci);
 		virtual_geometry_shadow_cpu_primitives += _virtual_geometry_cpu_primitives(surf);
 	}

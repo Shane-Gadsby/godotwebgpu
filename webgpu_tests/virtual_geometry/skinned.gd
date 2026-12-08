@@ -4,6 +4,7 @@ extends Node3D
 #   novg=1 (no cluster data on the mesh at all: what a skinned surface was before the task)   shapes=1 (a blend shape, weighted over time)
 #   anim=0|1 (the poses change every frame; 1 by default)   freeze=F (the poses stop at frame F, so a picture is a function of the pose)
 #   shot=path (frame 70)   seq=dir seqn=60 every=1 (frames from 60 on)   thr=1.0  shadows=0|1  taa=1  fsr2=1  bones=5
+#   shift=40 (every pose moves the whole body this far along x, away from its bind pose, and the camera follows: the bind pose is off screen)
 #   still=1 (no skeleton: the mesh is drawn in its bind pose, so it needs no skinning: the cost of the raster alone)
 # Every pose is a function of the frame number, so two runs see the same picture.
 
@@ -14,6 +15,7 @@ var skeletons: Array[Skeleton3D] = []
 var meshinstances: Array[MeshInstance3D] = []
 var bone_count := 5
 var use_shapes := false
+var shift := 0.0
 var cpu_ms := 0.0
 var gpu_ms := 0.0
 var prims := 0
@@ -30,6 +32,7 @@ func _ready() -> void:
 	var spacing: float = float(args.get("spacing", "1.6"))
 	bone_count = int(args.get("bones", "5"))
 	use_shapes = args.get("shapes", "0") == "1"
+	shift = float(args.get("shift", "0"))
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	print("virtual geometry supported: ", RenderingServer.is_virtual_geometry_supported())
 
@@ -78,9 +81,9 @@ func _ready() -> void:
 
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(60 + side * spacing, 60 + side * spacing)
+	plane.size = Vector2(60 + side * spacing + absf(shift) * 2.0, 60 + side * spacing)
 	ground.mesh = plane
-	ground.position = Vector3(0, 0, -side * spacing * 0.5)
+	ground.position = Vector3(shift, 0, -side * spacing * 0.5)
 	add_child(ground)
 
 	var light := DirectionalLight3D.new()
@@ -96,8 +99,8 @@ func _ready() -> void:
 	add_child(env)
 
 	var cam := Camera3D.new()
-	cam.position = Vector3(0, 2.6, 7.0)
-	cam.rotation_degrees = Vector3(-12, 0, 0)
+	cam.position = Vector3(shift, 2.4, 4.2)
+	cam.rotation_degrees = Vector3(-10, 0, 0)
 	cam.far = 500
 	add_child(cam)
 
@@ -140,7 +143,7 @@ func build_body(detail: int) -> ArrayMesh:
 	st.create_from_arrays(arrays)
 	st.generate_normals()
 	arrays = st.commit_to_arrays()
-	var count := out.size()
+	var count: int = arrays[Mesh.ARRAY_VERTEX].size()
 	# Skin: each vertex follows the two bones of the segment of the body it is in, blended along it.
 	var bones := PackedInt32Array()
 	var weights := PackedFloat32Array()
@@ -192,7 +195,7 @@ func _pose(f: int) -> void:
 		for b in range(1, bone_count):
 			var q := Quaternion(Vector3.FORWARD, 0.42 * sin(t * 1.7 + phase + float(b) * 0.9)) * Quaternion(Vector3.RIGHT, 0.3 * sin(t * 1.1 + phase * 1.7 + float(b) * 1.3))
 			sk.set_bone_pose_rotation(b, q)
-		sk.set_bone_pose_position(0, Vector3(0.0, -1.0 + 0.08 * sin(t * 2.3 + phase), 0.0))
+		sk.set_bone_pose_position(0, Vector3(shift, -1.0 + 0.08 * sin(t * 2.3 + phase), 0.0))
 	if use_shapes:
 		var j := 0
 		for mi in meshinstances:

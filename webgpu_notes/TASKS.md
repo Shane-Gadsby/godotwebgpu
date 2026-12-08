@@ -4010,7 +4010,7 @@ ultra the nearest.
    structure is copied and rebuilt on the next frame (done in the follow-up). Edits that bypass that call do not show.
 6. XR (multiview) is skipped with a warning.
 
-### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3F BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
+### 2.72 Virtualized geometry (a Nanite-style cluster DAG) on native Vulkan Forward+ `PHASE 3G BUILT 2026-12-08` *(user request, lowest priority of three; work task 108)*
 
 Very high-poly meshes drawn with a triangle count that follows the screen, not the mesh. Opt-in per mesh, switchable
 per viewport at run time, and the normal mesh path is the fallback whenever it is off or the GPU can't do it. Native
@@ -4034,8 +4034,8 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
 - **Where it is built.** `modules/meshoptimizer/virtual_geometry_builder.cpp` (the module that already links the
   library; the vendored meshoptimizer is 1.3 and has everything needed, so no update). Entry points: the scene
   import option **Generate > Virtual Geometry** on a mesh (per mesh, default off, in Advanced Import), and
-  `ArrayMesh.generate_virtual_geometry()` for scripts and procedural meshes. Only static triangle surfaces are
-  eligible (no skin, no blend shapes, no custom primitive types).
+  `ArrayMesh.generate_virtual_geometry()` for scripts and procedural meshes. Triangle surfaces are eligible (no custom
+  primitive types); skinned and blend-shaped ones too since phase 3g, built from the bind pose.
 - **Where it draws.** A separate path in new files (`servers/rendering/renderer_rd/virtual_geometry/`,
   `shaders/virtual_geometry/`). The surface stays in the scene as an ordinary element of the opaque render list, so its
   material, shader variants, lighting and the depth prepass all work unchanged. `RenderForwardClustered` makes three
@@ -4071,8 +4071,8 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
 - **What draws through the cull, and what does not.** The camera's opaque list, the **motion list** (the moving surfaces
   FSR 2 and DLSS draw in a pass of their own, with motion vectors from the element's previous transform as for any
   element), **reflection probes**, and since phase 2 the **shadow maps** of directional lights (every cascade), omni
-  lights in cube mode (every face) and spot lights. Transparent and alpha-blended surfaces, skinned or blend-shaped
-  meshes (not built), multimesh, particles, XR (multiview) and shadow maps made with dual paraboloid projection (omni
+  lights in cube mode (every face) and spot lights, and since phase 3g skinned and blend-shaped meshes. Transparent and
+  alpha-blended surfaces, multimesh, particles, XR (multiview) and shadow maps made with dual paraboloid projection (omni
   lights in that mode, area lights) draw the normal full mesh.
 - **Shadows (phase 2).** Each shadow view is one more entry in the array of views the cull reads (`views[]`, a storage
   buffer; each cull instance names its view), so every shadow view of a batch (`_render_shadow_begin()` to

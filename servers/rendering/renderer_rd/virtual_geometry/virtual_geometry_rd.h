@@ -112,6 +112,9 @@ public:
 		uint32_t list_index = 0; // The element's index in the render list.
 		uint32_t base_index = 0; // Its index in the scene's instance data (the draw's firstInstance).
 		uint32_t view_index = 0; // The view it is drawn in, in the array given to cull().
+		// Skinned or blend-shaped: the surface is drawn from the vertex buffer its mesh instance deforms, so the clusters' bounds,
+		// which are the bind pose's, say nothing sure about where they are (see TASKS.md 2.72, phase 3g).
+		bool deformed = false;
 	};
 
 	// Which set of buffers a cull works in.
@@ -156,6 +159,7 @@ public:
 	};
 
 	static constexpr uint32_t COMMAND_STRIDE = 20; // VkDrawIndexedIndirectCommand.
+	static constexpr float DEFORMED_MARGIN = 0.5f; // Of the surface's radius: see CullInstance::deformed.
 	static constexpr uint32_t STATS_WORDS = 8; // The cull's counters (see the shader).
 
 private:
@@ -169,8 +173,15 @@ private:
 		uint32_t view_index;
 		uint32_t cluster_first; // The clusters this instance tests: those of the levels that can be drawn in its view.
 		uint32_t cluster_count;
+		float margin; // Deformed: how much nearer to the camera than the bind pose a cluster may be (world units).
+		uint32_t flags; // FLAG_*
+		uint32_t pad0;
+		uint32_t pad1;
 	};
-	static_assert(sizeof(InstanceGPU) == 80, "Must match the shader.");
+	static_assert(sizeof(InstanceGPU) == 96, "Must match the shader.");
+	enum InstanceFlags {
+		INSTANCE_FLAG_DEFORMED = 1, // No frustum or depth pyramid test of a cluster's bind pose bounds; distances are shortened by the margin.
+	};
 
 	struct ViewGPU {
 		float planes[6][4];
@@ -300,7 +311,6 @@ private:
 		uint64_t protect_frame = 0; // Not to be evicted in this frame: loaded, or a page the loads of this frame need.
 	};
 
-
 public:
 	struct Pool {
 		uint64_t format = 0; // The vertex format of its surfaces; 0 for the pool without vertices.
@@ -344,6 +354,8 @@ public:
 private:
 	bool streaming = true;
 	bool stream_vertices = true;
+	bool deformed_enabled = true;
+	bool deformed_bind_bounds = false; // GODOT_VG_DEFORMED_BOUNDS=1: test a deformed instance's clusters against the bind pose's bounds, as a static one (the test tier's control).
 	uint64_t budget_bytes = 256 * 1024 * 1024;
 	uint64_t upload_bytes_per_frame = 4 * 1024 * 1024;
 	HashMap<uint64_t, Pool *> pools;
@@ -440,9 +452,9 @@ private:
 	SurfaceGPU *_get_surface(void *p_surface);
 	// How many commands an instance's region holds: all a cut can need in the camera's view, an estimate from the
 	// instance's size on the shadow map for a shadow view (memory would be wasted on the many small ones).
-	uint32_t _region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view) const;
+	uint32_t _region_capacity(Context p_context, const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, float p_margin) const;
 	// The clusters worth testing for an instance in a view: a run of levels (empty when nothing of it can be drawn).
-	static void _cluster_range(const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, uint32_t &r_first, uint32_t &r_count);
+	static void _cluster_range(const SurfaceGPU *p_surface, const CullInstance &p_instance, float p_max_scale, const View &p_view, float p_margin, uint32_t &r_first, uint32_t &r_count);
 	static void _grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_element_size, bool p_indirect);
 
 public:
@@ -515,6 +527,8 @@ public:
 	// Occlusion culling against the previous frame's depth (on by default).
 	void set_occlusion_enabled(bool p_enabled) { occlusion_enabled = p_enabled; }
 	bool is_enabled() const { return enabled; }
+	// Whether skinned and blend-shaped surfaces draw through the cull (GODOT_VG_DEFORMED=0 leaves them out, for A/B runs).
+	bool is_deformed_enabled() const { return deformed_enabled; }
 	float get_error_threshold() const { return error_threshold; }
 	// In shadow map texels.
 	float get_shadow_error_threshold() const { return shadow_error_threshold; }

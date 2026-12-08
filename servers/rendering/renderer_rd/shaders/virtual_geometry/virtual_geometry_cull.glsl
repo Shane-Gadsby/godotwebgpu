@@ -64,7 +64,13 @@ struct Instance {
 	uint view_index;
 	uint cluster_first; // flat mode: the clusters this instance tests, the levels that can be drawn in its view
 	uint cluster_count;
+	float margin; // deformed (skinned or blend shaped) instances: how much nearer than its bind pose a cluster may be, in world units
+	uint flags; // 1: deformed. The clusters' bounds are the bind pose's, so no frustum or depth pyramid test of them, and the margin
+	uint pad0;
+	uint pad1;
 };
+
+const uint INSTANCE_FLAG_DEFORMED = 1u;
 
 struct View {
 	vec4 planes[6]; // outward normals: a point is outside when dot(n, p) + d > 0
@@ -164,12 +170,12 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
-float projected_error(vec4 sphere, float error, vec3 world_center, float scale) {
+float projected_error(vec4 sphere, float error, vec3 world_center, float scale, float margin) {
 	if (view.params.z > 0.5) {
 		return error * scale * view.params.x;
 	}
 	float radius = sphere.w * scale;
-	float dist = max(length(world_center - view.camera_near.xyz) - radius, view.camera_near.w);
+	float dist = max(length(world_center - view.camera_near.xyz) - radius - margin, view.camera_near.w);
 	return error * scale * view.params.x / dist;
 }
 
@@ -210,21 +216,26 @@ bool cluster_drawn(Instance inst, Cluster c) {
 	vec3 world_center = vec3(dot(inst.xform_x.xyz, center) + inst.xform_x.w, dot(inst.xform_y.xyz, center) + inst.xform_y.w, dot(inst.xform_z.xyz, center) + inst.xform_z.w);
 	float radius = c.bounds.w * scale;
 
-	// The view.
-	for (int i = 0; i < 6; i++) {
-		if (dot(view.planes[i].xyz, world_center) + view.planes[i].w > radius) {
-			return false;
+	// The view. (A deformed instance's clusters are not where their bind pose bounds say: the scene's own visibility test of the
+	// posed instance has already passed, and that is all the frustum there is.)
+	bool deformed = (inst.flags & INSTANCE_FLAG_DEFORMED) != 0u;
+	float margin = deformed ? inst.margin : 0.0;
+	if (!deformed) {
+		for (int i = 0; i < 6; i++) {
+			if (dot(view.planes[i].xyz, world_center) + view.planes[i].w > radius) {
+				return false;
+			}
 		}
 	}
 
 	// Detail: this cluster must be fine enough, and the one that replaces it not.
 	vec3 lod_center = c.lod.xyz;
 	vec3 lod_world = vec3(dot(inst.xform_x.xyz, lod_center) + inst.xform_x.w, dot(inst.xform_y.xyz, lod_center) + inst.xform_y.w, dot(inst.xform_z.xyz, lod_center) + inst.xform_z.w);
-	float self_px = projected_error(c.lod, c.self_error, lod_world, scale);
+	float self_px = projected_error(c.lod, c.self_error, lod_world, scale, margin);
 
 	vec3 parent_center = c.parent.xyz;
 	vec3 parent_world = vec3(dot(inst.xform_x.xyz, parent_center) + inst.xform_x.w, dot(inst.xform_y.xyz, parent_center) + inst.xform_y.w, dot(inst.xform_z.xyz, parent_center) + inst.xform_z.w);
-	float parent_px = projected_error(c.parent, c.parent_error, parent_world, scale);
+	float parent_px = projected_error(c.parent, c.parent_error, parent_world, scale, margin);
 	if (parent_px <= view.params.y) {
 		return false;
 	}
@@ -239,7 +250,7 @@ bool cluster_drawn(Instance inst, Cluster c) {
 		return false;
 	}
 
-	if (view.hzb.x > 0.5 && occluded(world_center, radius)) {
+	if (!deformed && view.hzb.x > 0.5 && occluded(world_center, radius)) {
 		return false;
 	}
 	if (params.partial != 0u) {
@@ -309,10 +320,14 @@ bool task_visible(Instance inst, Task t) {
 	vec3 center = t.sphere.xyz;
 	vec3 world_center = vec3(dot(inst.xform_x.xyz, center) + inst.xform_x.w, dot(inst.xform_y.xyz, center) + inst.xform_y.w, dot(inst.xform_z.xyz, center) + inst.xform_z.w);
 	float radius = t.sphere.w * scale;
+	bool deformed = (inst.flags & INSTANCE_FLAG_DEFORMED) != 0u;
+	float margin = deformed ? inst.margin : 0.0;
 
-	for (int i = 0; i < 6; i++) {
-		if (dot(view.planes[i].xyz, world_center) + view.planes[i].w > radius) {
-			return false;
+	if (!deformed) {
+		for (int i = 0; i < 6; i++) {
+			if (dot(view.planes[i].xyz, world_center) + view.planes[i].w > radius) {
+				return false;
+			}
 		}
 	}
 
@@ -323,8 +338,8 @@ bool task_visible(Instance inst, Task t) {
 		parent_px = t.max_parent_error * scale * view.params.x;
 	} else {
 		float d = length(world_center - view.camera_near.xyz);
-		float far_d = d + radius;
-		float near_d = max(d - radius, view.camera_near.w);
+		float far_d = d + radius + margin;
+		float near_d = max(d - radius - margin, view.camera_near.w);
 		self_px = t.min_self_error * scale * view.params.x / far_d;
 		parent_px = t.max_parent_error * scale * view.params.x / near_d;
 	}
@@ -338,7 +353,7 @@ bool task_visible(Instance inst, Task t) {
 		return false;
 	}
 
-	if (view.hzb.x > 0.5 && occluded(world_center, radius)) {
+	if (!deformed && view.hzb.x > 0.5 && occluded(world_center, radius)) {
 		return false;
 	}
 	return true;

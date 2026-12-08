@@ -343,6 +343,7 @@ protected:
 	bool _get(const StringName &p_name, Variant &r_ret) const;
 	void _get_property_list(List<PropertyInfo> *p_list) const;
 	bool surface_index_0 = false;
+	bool _surface_is_deformed(int p_surface) const;
 
 	virtual void reset_state() override;
 
