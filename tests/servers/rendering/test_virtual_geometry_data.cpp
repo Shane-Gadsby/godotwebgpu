@@ -32,8 +32,10 @@
 
 TEST_FORCE_LINK(test_virtual_geometry_data)
 
+#include "core/io/dir_access.h"
 #include "core/templates/hash_set.h"
 #include "servers/rendering/virtual_geometry_data.h"
+#include "tests/test_utils.h"
 
 #include <float.h>
 
@@ -377,15 +379,16 @@ static Vector<uint8_t> downgrade_to_v4(const View &p_view) {
 		old.size_words = payload.size() - old.offset_words;
 		pages.push_back(old);
 	}
-	Header h = p_view.header;
+	HeaderV5 h;
+	memcpy(&h, &p_view.header, sizeof(HeaderV5));
 	h.version = 4;
 	h.payload_words = payload.size();
 	h.page_vertex_count = 0;
 	Vector<uint8_t> out;
-	out.resize(sizeof(Header) + clusters.size() * sizeof(Cluster) + h.task_count * sizeof(Task) + pages.size() * sizeof(PageInfoV4) + h.dep_count * sizeof(uint32_t) + payload.size() * sizeof(uint32_t));
+	out.resize(sizeof(HeaderV5) + clusters.size() * sizeof(Cluster) + h.task_count * sizeof(Task) + pages.size() * sizeof(PageInfoV4) + h.dep_count * sizeof(uint32_t) + payload.size() * sizeof(uint32_t));
 	uint8_t *w = out.ptrw();
-	memcpy(w, &h, sizeof(Header));
-	w += sizeof(Header);
+	memcpy(w, &h, sizeof(HeaderV5));
+	w += sizeof(HeaderV5);
 	memcpy(w, clusters.ptr(), clusters.size() * sizeof(Cluster));
 	w += clusters.size() * sizeof(Cluster);
 	memcpy(w, p_view.tasks, h.task_count * sizeof(Task));
@@ -442,6 +445,187 @@ TEST_CASE("[VirtualGeometry] A blob of format 4 (pages without vertex lists) is 
 	Vector<uint8_t> other = old;
 	other.ptrw()[4] = 3;
 	CHECK(!is_upgradable(other));
+}
+
+TEST_CASE("[VirtualGeometry] A blob of format 5 (the 48 byte header) is rewritten in the current one") {
+	Dag dag = make_dag(64);
+	Vector<uint8_t> blob = pack(dag.clusters, info_for(dag));
+	REQUIRE(!blob.is_empty());
+	View current;
+	REQUIRE(parse(blob, current));
+	HeaderV5 h;
+	memcpy(&h, &current.header, sizeof(HeaderV5));
+	h.version = 5;
+	Vector<uint8_t> old;
+	old.resize(blob.size() - sizeof(Header) + sizeof(HeaderV5));
+	memcpy(old.ptrw(), &h, sizeof(HeaderV5));
+	memcpy(old.ptrw() + sizeof(HeaderV5), blob.ptr() + sizeof(Header), blob.size() - sizeof(Header));
+
+	View view;
+	CHECK(!parse(old, view));
+	REQUIRE(is_upgradable(old));
+	const Vector<uint8_t> converted = upgrade(old);
+	REQUIRE(converted.size() == blob.size());
+	CHECK(memcmp(converted.ptr(), blob.ptr(), blob.size()) == 0);
+	Vector<uint8_t> truncated = old;
+	truncated.resize(old.size() - 4);
+	CHECK(upgrade(truncated).is_empty());
+}
+
+static uint64_t vhash(const Vector<uint8_t> &p_vertex_data, const Vector<uint8_t> &p_attribute_data) {
+	return vertex_data_hash(p_vertex_data.ptr(), p_vertex_data.size(), p_attribute_data.ptr(), p_attribute_data.size());
+}
+
+// A surface for a blob: per vertex a 12 byte position, an 8 byte normal and tangent and an 8 byte attribute, each filled with
+// bytes of its index and block, so a gathered vertex shows where it came from.
+static PageFileSurface surface_for(const Vector<uint8_t> &p_blob, uint32_t p_vertex_count) {
+	PageFileSurface s;
+	s.blob = p_blob;
+	s.format = 0x1234;
+	s.vertex_count = p_vertex_count;
+	s.position_stride = 12;
+	s.normal_stride = 8;
+	s.attribute_stride = 8;
+	s.vertex_data.resize(p_vertex_count * 20);
+	s.attribute_data.resize(p_vertex_count * 8);
+	for (uint32_t v = 0; v < p_vertex_count; v++) {
+		for (uint32_t b = 0; b < 12; b++) {
+			s.vertex_data.write[v * 12 + b] = uint8_t(v * 7 + b);
+		}
+		for (uint32_t b = 0; b < 8; b++) {
+			s.vertex_data.write[p_vertex_count * 12 + v * 8 + b] = uint8_t(v * 11 + b + 1);
+			s.attribute_data.write[v * 8 + b] = uint8_t(v * 13 + b + 2);
+		}
+	}
+	s.index_data.resize(30);
+	for (int i = 0; i < 30; i++) {
+		s.index_data.write[i] = uint8_t(i + 3);
+	}
+	s.index_count = 15;
+	PageFileSurface::LOD lod;
+	lod.edge_length = 0.5f;
+	lod.index_data.resize(6);
+	lod.index_data.fill(9);
+	s.lods.push_back(lod);
+	return s;
+}
+
+TEST_CASE("[VirtualGeometry] A page file holds each page's payload and gathered vertices, and the surface's arrays") {
+	Dag dag = make_dag(256);
+	const Vector<uint8_t> blob = pack(dag.clusters, info_for(dag));
+	View view;
+	REQUIRE(parse(blob, view));
+	REQUIRE(view.header.page_count > 1);
+	const PageFileSurface s = surface_for(blob, view.header.source_vertex_count);
+	const String path = TestUtils::get_temp_path("vg_page_file.vgpages");
+
+	Vector<uint8_t> named;
+	{
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_32(0); // A section need not start the file.
+		named = write_page_file_section(f, path, s);
+	}
+	REQUIRE(!named.is_empty());
+	View nview;
+	REQUIRE(parse(named, nview));
+	REQUIRE(nview.source != nullptr);
+	CHECK(nview.has_payload());
+	CHECK(nview.source->section_offset == 4);
+	CHECK(nview.source->hash == blob_hash(blob));
+	CHECK(blob_hash(named) == blob_hash(blob));
+	CHECK(without_source(named) == blob);
+
+	// The renderer's copy without the payload, and back.
+	const Vector<uint8_t> stripped = without_payload(named);
+	View sview;
+	REQUIRE(parse(stripped, sview));
+	CHECK(!sview.has_payload());
+	CHECK(sview.get_source_path() == path);
+	CHECK(stripped.size() == named.size() - (int64_t)view.header.payload_words * 4);
+
+	PageFile file;
+	REQUIRE(file.open(sview, s.format, vhash(s.vertex_data, s.attribute_data)));
+	LocalVector<uint32_t> payload;
+	REQUIRE(file.read_payload(sview, payload));
+	CHECK(with_payload(stripped, payload.ptr()) == named);
+
+	// Every record: the payload words, then the vertices of the page's list, block by block.
+	Ref<FileAccess> rf = file.open_for_read();
+	REQUIRE(rf.is_valid());
+	const uint8_t *positions = s.vertex_data.ptr();
+	const uint8_t *normals = positions + s.vertex_count * 12;
+	for (uint32_t p = 0; p < view.header.page_count; p++) {
+		const PageInfo &page = view.pages[p];
+		LocalVector<uint8_t> record;
+		record.resize(file.get_record_size(p));
+		REQUIRE(record.size() == page.size_words * 4 + page.vertex_count * 28);
+		REQUIRE(file.read_record(rf, p, record.size(), record.ptr()));
+		CHECK(memcmp(record.ptr(), view.payload + page.offset_words, page.size_words * 4) == 0);
+		const uint8_t *at = record.ptr() + page.size_words * 4;
+		bool same = true;
+		for (uint32_t k = 0; k < page.vertex_count; k++) {
+			const uint32_t v = view.payload[page.offset_words + k];
+			same = same && memcmp(at + k * 12, positions + v * 12, 12) == 0;
+			same = same && memcmp(at + page.vertex_count * 12 + k * 8, normals + v * 8, 8) == 0;
+			same = same && memcmp(at + page.vertex_count * 20 + k * 8, s.attribute_data.ptr() + v * 8, 8) == 0;
+		}
+		CHECK(same);
+	}
+
+	PageFileArrays arrays;
+	REQUIRE(file.read_arrays(arrays));
+	CHECK(arrays.vertex_data == s.vertex_data);
+	CHECK(arrays.attribute_data == s.attribute_data);
+	CHECK(arrays.index_data == s.index_data);
+	REQUIRE(arrays.lods.size() == 1);
+	CHECK(arrays.lods[0].edge_length == 0.5f);
+	CHECK(arrays.lods[0].index_data == s.lods[0].index_data);
+
+	// Written for another format or other vertices, or a blob that changed since: not opened.
+	PageFile other;
+	CHECK(!other.open(sview, s.format + 1, vhash(s.vertex_data, s.attribute_data)));
+	Vector<uint8_t> vertices = s.vertex_data;
+	vertices.write[0] ^= 1;
+	CHECK(!other.open(sview, s.format, vhash(vertices, s.attribute_data)));
+	CHECK(!other.open(sview, s.format, vhash(s.vertex_data, s.attribute_data) ^ 1));
+	CHECK(!other.open(view, s.format, vhash(s.vertex_data, s.attribute_data))); // Names no file.
+
+	// A file rewritten after it was opened (a reimport) fails its reads rather than handing out other data.
+	{
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ_WRITE);
+		REQUIRE(f.is_valid());
+		f->seek(4 + 8); // The section header's hash.
+		f->store_64(0x1234567);
+	}
+	CHECK(file.open_for_read().is_null());
+	CHECK(!file.read_arrays(arrays));
+	CHECK(!file.read_payload(sview, payload));
+
+	// A missing file is not opened.
+	DirAccess::remove_absolute(path);
+	PageFile missing;
+	CHECK(!missing.open(sview, s.format, vhash(s.vertex_data, s.attribute_data)));
+}
+
+TEST_CASE("[VirtualGeometry] A page file is not written for arrays that do not fit the data") {
+	Dag dag = make_dag(32);
+	const Vector<uint8_t> blob = pack(dag.clusters, info_for(dag));
+	View view;
+	REQUIRE(parse(blob, view));
+	PageFileSurface s = surface_for(blob, view.header.source_vertex_count);
+	s.vertex_count -= 1; // Another vertex count than the data was built for.
+	const String path = TestUtils::get_temp_path("vg_page_file_bad.vgpages");
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	ERR_PRINT_OFF;
+	CHECK(write_page_file_section(f, path, s).is_empty());
+	s = surface_for(blob, view.header.source_vertex_count);
+	s.attribute_data.resize(4);
+	CHECK(write_page_file_section(f, path, s).is_empty());
+	ERR_PRINT_ON;
+	f.unref();
+	DirAccess::remove_absolute(path);
 }
 
 } // namespace TestVirtualGeometryData

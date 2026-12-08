@@ -547,27 +547,39 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	const BitField<RD::BufferCreationBits> requested_storage_flag = requested_storage_buffer ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
 
 	s->virtual_geometry = _virtual_geometry_current(new_surface.virtual_geometry);
+	s->virtual_geometry_page_file = _virtual_geometry_open_page_file(new_surface, s->virtual_geometry);
+	if (s->virtual_geometry_page_file) {
+		// The pages are read from the file: the payload need not stay in memory.
+		s->virtual_geometry = VirtualGeometry::without_payload(s->virtual_geometry);
+	}
 	if (_mesh_surface_can_defer(new_surface, s->virtual_geometry, use_as_storage || requested_storage_buffer)) {
 		// Virtual geometry streams this surface's vertices: keep the data and make the buffers when something needs them.
+		// With a page file the arrays are in the file as well, and only their sizes are kept.
+		const bool in_file = s->virtual_geometry_page_file != nullptr;
 		Mesh::Surface::Deferred *d = memnew(Mesh::Surface::Deferred);
 		s->deferred = d;
-		d->vertex_data = new_surface.vertex_data;
-		if (!(new_surface.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (new_surface.format & RSE::ARRAY_FORMAT_NORMAL) && !(new_surface.format & RSE::ARRAY_FORMAT_TANGENT)) {
-			d->vertex_data.resize_initialized(new_surface.vertex_data.size() + sizeof(uint16_t) * 2); // The padding, as below.
+		const bool padded = !(new_surface.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (new_surface.format & RSE::ARRAY_FORMAT_NORMAL) && !(new_surface.format & RSE::ARRAY_FORMAT_TANGENT);
+		if (!in_file) {
+			d->vertex_data = new_surface.vertex_data;
+			if (padded) {
+				d->vertex_data.resize_initialized(new_surface.vertex_data.size() + sizeof(uint16_t) * 2); // The padding, as below.
+			}
+			d->attribute_data = new_surface.attribute_data;
+			d->index_data = new_surface.index_data;
 		}
-		s->vertex_buffer_size = d->vertex_data.size();
-		d->attribute_data = new_surface.attribute_data;
-		s->attribute_buffer_size = d->attribute_data.size();
+		s->vertex_buffer_size = new_surface.vertex_data.size() + (padded ? sizeof(uint16_t) * 2 : 0);
+		s->attribute_buffer_size = new_surface.attribute_data.size();
 		s->vertex_count = new_surface.vertex_count;
-		d->index_data = new_surface.index_data;
-		s->index_buffer_size = d->index_data.size();
+		s->index_buffer_size = new_surface.index_data.size();
 		s->index_count = new_surface.index_count;
 		const bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
 		if (new_surface.lods.size()) {
 			s->lods = memnew_arr(Mesh::Surface::LOD, new_surface.lods.size());
 			s->lod_count = new_surface.lods.size();
 			for (int i = 0; i < new_surface.lods.size(); i++) {
-				d->lod_index_data.push_back(new_surface.lods[i].index_data);
+				if (!in_file) {
+					d->lod_index_data.push_back(new_surface.lods[i].index_data);
+				}
 				s->lods[i].index_buffer_size = new_surface.lods[i].index_data.size();
 				s->lods[i].edge_length = new_surface.lods[i].edge_length;
 				s->lods[i].index_count = new_surface.lods[i].index_data.size() / (is_index_16 ? 2 : 4);
