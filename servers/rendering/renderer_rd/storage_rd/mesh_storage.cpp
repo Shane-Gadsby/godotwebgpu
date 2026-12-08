@@ -32,7 +32,6 @@
 
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
-
 #include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
 #include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 #include "servers/rendering/renderer_viewport.h"
