@@ -340,7 +340,16 @@ bool finish_viewport(RID p_render_target, DisplayServerEnums::WindowID p_window,
 			rd->capture_timestamp("Frame generation begin");
 		}
 		const uint64_t cpu_begin = timing ? OS::get_singleton()->get_ticks_usec() : 0;
-		const bool interpolated = effect->interpolate(p);
+		// GODOT_FSR3_FG_ASYNC=1 tags the passes' compute lists for the async compute queue (when the project has it on,
+		// webgpu_notes/TASKS.md 2.86). Off by default: measured, it does not help (2.87).
+		static const bool async_passes = OS::get_singleton()->get_environment("GODOT_FSR3_FG_ASYNC") == "1";
+		bool interpolated;
+		if (async_passes) {
+			RD::AsyncComputeScope async_scope;
+			interpolated = effect->interpolate(p);
+		} else {
+			interpolated = effect->interpolate(p);
+		}
 		if (timing) {
 			// And prints the call's CPU time, the median of every 300 frames.
 			static LocalVector<uint64_t> cpu_usec;

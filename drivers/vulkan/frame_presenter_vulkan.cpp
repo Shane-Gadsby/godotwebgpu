@@ -57,6 +57,12 @@ struct PresenterJob {
 	uint32_t wait_count = 0;
 	VkFence fence = VK_NULL_HANDLE; // Signalled when the generated frame's copy is done: that frame is on its way to the display.
 	uint64_t frame_start_usec = 0;
+	uint64_t seq = 0; // Which fence the observer thread reports (GODOT_DLSS_FG_LOG, or a pacing mode that needs it).
+	// The generated frame's present, when the presenter thread makes it (GODOT_FSR3_FG_PACING=hold).
+	bool gen_deferred = false;
+	uint32_t gen_image_index = 0;
+	VkSemaphore gen_semaphore = VK_NULL_HANDLE;
+	uint64_t gen_present_usec = 0; // When the generated present was called (render thread), for the log.
 	uint64_t present_id = 0;
 	VkDevice latency_device = VK_NULL_HANDLE;
 	PFN_vkSetLatencyMarkerNV latency_marker_function = nullptr;
@@ -94,9 +100,26 @@ struct FramePresenter {
 
 	std::atomic<bool> out_of_date{ false };
 
+	// GODOT_DLSS_FG_LOG only: the thread above is asleep half a frame at a time, so when it sees a fence signalled is not
+	// when the GPU finished. This one only waits on fences, in order, and notes the time it did.
+	struct Watch {
+		VkFence fence = VK_NULL_HANDLE;
+		uint64_t seq = 0;
+		uint64_t time = 0;
+	};
+	Thread watch_thread;
+	BinaryMutex watch_mutex;
+	ConditionVariable watch_available;
+	ConditionVariable watch_result;
+	LocalVector<Watch> watch_queue;
+	LocalVector<Watch> watch_finished;
+	uint64_t next_seq = 1;
+	bool watch_started = false;
+
 	// Pacing: the interval between two real frames, as measured at the GPU completing the generated copies.
 	double interval_usec = 0.0;
 	uint64_t last_done_usec = 0;
+	uint64_t last_generated_target_usec = 0; // GODOT_FSR3_FG_PACING=hold
 
 	// Statistics.
 	BinaryMutex stats_mutex;
@@ -139,6 +162,40 @@ void sleep_until_usec(uint64_t p_target) {
 	}
 }
 
+uint64_t watch_get_time(FramePresenter *p_presenter, uint64_t p_seq, uint64_t p_fallback);
+
+// GODOT_FSR3_FG_PACING: how the frames are timed (webgpu_notes/TASKS.md 2.87). Unset is the pacing described there.
+//   anchor  the real frame is presented half a frame after the GPU finished the generated copy, as seen by a thread that
+//           only waits for it, not after the presenter thread got round to the job (it can be late after a present that
+//           blocked, and then every real frame after it was late too)
+//   hold    anchor, and the generated frame is presented by this thread too, never closer than 95% of the frame interval
+//           after the one before: frames that arrive early after a late one are held for a moment instead of bunching
+enum PacingMode {
+	PACING_BASE,
+	PACING_ANCHOR,
+	PACING_HOLD,
+};
+
+PacingMode pacing_mode() {
+	static const PacingMode mode = []() {
+		const String value = OS::get_singleton()->get_environment("GODOT_FSR3_FG_PACING");
+		return value == "anchor" ? PACING_ANCHOR : (value == "hold" ? PACING_HOLD : PACING_BASE);
+	}();
+	return mode;
+}
+
+VkResult present_generated(FramePresenter *p_presenter, const PresenterJob &p_job) {
+	VkPresentInfoKHR present_info = {};
+	present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+	present_info.waitSemaphoreCount = 1;
+	present_info.pWaitSemaphores = &p_job.gen_semaphore;
+	present_info.swapchainCount = 1;
+	present_info.pSwapchains = &p_job.swapchain;
+	present_info.pImageIndices = &p_job.gen_image_index;
+	MutexLock queue_lock(*p_job.queue_mutex);
+	return p_job.present_function(p_job.queue, &present_info);
+}
+
 void presenter_thread_main(void *p_userdata) {
 	FramePresenter *presenter = static_cast<FramePresenter *>(p_userdata);
 	for (;;) {
@@ -155,8 +212,16 @@ void presenter_thread_main(void *p_userdata) {
 			presenter->jobs.remove_at(0);
 		}
 
-		vkWaitForFences(presenter->device, 1, &job.fence, VK_TRUE, UINT64_MAX);
-		const uint64_t done = OS::get_singleton()->get_ticks_usec();
+		const PacingMode mode = pacing_mode();
+		uint64_t watched_done = 0;
+		uint64_t done;
+		if (job.present && job.seq != 0 && mode != PACING_BASE) {
+			// The time the GPU finished, from the thread that only waits for it.
+			done = watched_done = watch_get_time(presenter, job.seq, 0);
+		} else {
+			vkWaitForFences(presenter->device, 1, &job.fence, VK_TRUE, UINT64_MAX);
+			done = OS::get_singleton()->get_ticks_usec();
+		}
 
 		if (job.present) {
 			// The generated frame is on its way to the display. Show the real frame half a real frame time later.
@@ -165,7 +230,26 @@ void presenter_thread_main(void *p_userdata) {
 				presenter->interval_usec = presenter->interval_usec == 0.0 ? dt : presenter->interval_usec * 0.9 + dt * 0.1;
 			}
 			presenter->last_done_usec = done;
-			if (presenter->interval_usec > 0.0) {
+			uint64_t generated_present_begin = job.gen_present_usec;
+			if (job.gen_deferred) {
+				uint64_t target = done;
+				if (presenter->interval_usec > 0.0 && presenter->last_generated_target_usec != 0) {
+					target = MAX(done, presenter->last_generated_target_usec + uint64_t(presenter->interval_usec * 0.95));
+				}
+				presenter->last_generated_target_usec = target;
+				sleep_until_usec(target);
+				generated_present_begin = OS::get_singleton()->get_ticks_usec();
+				const VkResult generated_result = present_generated(presenter, job);
+				if (generated_result == VK_ERROR_OUT_OF_DATE_KHR) {
+					presenter->out_of_date = true;
+				} else if (generated_result != VK_SUCCESS && generated_result != VK_SUBOPTIMAL_KHR) {
+					ERR_PRINT_ONCE(vformat("Frame generation: presenting the generated frame failed (VkResult %d).", (int)generated_result));
+				}
+				presenter_note_present(presenter, false, OS::get_singleton()->get_ticks_usec());
+				if (presenter->interval_usec > 0.0) {
+					sleep_until_usec(target + uint64_t(presenter->interval_usec * 0.5));
+				}
+			} else if (presenter->interval_usec > 0.0) {
 				sleep_until_usec(done + uint64_t(presenter->interval_usec * 0.5));
 			}
 
@@ -191,6 +275,7 @@ void presenter_thread_main(void *p_userdata) {
 				job.latency_marker_function(job.latency_device, job.swapchain, &marker_info);
 			}
 			VkResult result;
+			const uint64_t present_begin = OS::get_singleton()->get_ticks_usec();
 			{
 				MutexLock queue_lock(*job.queue_mutex);
 				result = job.present_function(job.queue, &present_info);
@@ -212,7 +297,7 @@ void presenter_thread_main(void *p_userdata) {
 				presenter->latency_count++;
 			}
 			if (presenter->log_file.is_valid()) {
-				presenter->log_file->store_line(vformat("fg %d %d %d", (int64_t)job.frame_start_usec, (int64_t)done, (int64_t)now));
+				presenter->log_file->store_line(vformat("fg %d %d %d %d %d %d", (int64_t)job.frame_start_usec, (int64_t)done, (int64_t)now, (int64_t)present_begin, (int64_t)(watched_done != 0 ? watched_done : watch_get_time(presenter, job.seq, done)), (int64_t)generated_present_begin));
 			}
 		} else {
 			// Baseline: no frame generation, the frame is presented as soon as the GPU has it.
@@ -236,7 +321,58 @@ void presenter_thread_main(void *p_userdata) {
 	}
 }
 
-void presenter_push_job(FramePresenter *p_presenter, const PresenterJob &p_job) {
+void watch_thread_main(void *p_userdata) {
+	FramePresenter *presenter = static_cast<FramePresenter *>(p_userdata);
+	for (;;) {
+		FramePresenter::Watch watch;
+		{
+			MutexLock lock(presenter->watch_mutex);
+			while (presenter->watch_queue.is_empty() && !presenter->quit) {
+				presenter->watch_available.wait(lock);
+			}
+			if (presenter->watch_queue.is_empty()) {
+				return;
+			}
+			watch = presenter->watch_queue[0];
+			presenter->watch_queue.remove_at(0);
+		}
+		vkWaitForFences(presenter->device, 1, &watch.fence, VK_TRUE, 200000000);
+		watch.time = OS::get_singleton()->get_ticks_usec();
+		MutexLock lock(presenter->watch_mutex);
+		presenter->watch_finished.push_back(watch);
+		presenter->watch_result.notify_all();
+	}
+}
+
+// When the observer saw the job's fence signalled; the presenter thread's own `done` when there is no observer.
+uint64_t watch_get_time(FramePresenter *p_presenter, uint64_t p_seq, uint64_t p_fallback) {
+	if (p_seq == 0) {
+		return p_fallback;
+	}
+	MutexLock lock(p_presenter->watch_mutex);
+	for (;;) {
+		for (uint32_t i = 0; i < p_presenter->watch_finished.size(); i++) {
+			if (p_presenter->watch_finished[i].seq == p_seq) {
+				const uint64_t t = p_presenter->watch_finished[i].time;
+				p_presenter->watch_finished.remove_at(i);
+				return t;
+			}
+		}
+		p_presenter->watch_result.wait(lock);
+	}
+}
+
+void presenter_push_job(FramePresenter *p_presenter, PresenterJob p_job) {
+	if ((p_presenter->log_file.is_valid() || pacing_mode() != PACING_BASE) && p_job.present) {
+		if (!p_presenter->watch_started) {
+			p_presenter->watch_started = true;
+			p_presenter->watch_thread.start(watch_thread_main, p_presenter);
+		}
+		p_job.seq = p_presenter->next_seq++;
+		MutexLock watch_lock(p_presenter->watch_mutex);
+		p_presenter->watch_queue.push_back({ p_job.fence, p_job.seq, 0 });
+		p_presenter->watch_available.notify_one();
+	}
 	MutexLock lock(p_presenter->mutex);
 	p_presenter->jobs.push_back(p_job);
 	p_presenter->busy++;
@@ -312,6 +448,7 @@ void presenter_reset(FramePresenter *p_presenter) {
 	presenter_free_image_semaphores(p_presenter);
 	p_presenter->interval_usec = 0.0;
 	p_presenter->last_done_usec = 0;
+	p_presenter->last_generated_target_usec = 0;
 }
 
 void presenter_destroy(FramePresenter *p_presenter) {
@@ -326,6 +463,13 @@ void presenter_destroy(FramePresenter *p_presenter) {
 	}
 	if (p_presenter->thread_started) {
 		p_presenter->thread.wait_to_finish();
+	}
+	if (p_presenter->watch_started) {
+		{
+			MutexLock lock(p_presenter->watch_mutex);
+			p_presenter->watch_available.notify_all();
+		}
+		p_presenter->watch_thread.wait_to_finish();
 	}
 	vkDeviceWaitIdle(p_presenter->device);
 	presenter_free_image_semaphores(p_presenter);
@@ -453,11 +597,15 @@ bool presenter_present_with_generated_frame(FramePresenter *p_presenter, const P
 	present_info.pSwapchains = &p_request.swapchain;
 	present_info.pImageIndices = &generated_index;
 
+	// GODOT_FSR3_FG_PACING=hold: the presenter thread presents the generated frame too, at its time.
+	const bool deferred = pacing_mode() == PACING_HOLD;
 	VkResult result;
+	uint64_t generated_present_usec = 0;
 	{
 		MutexLock queue_lock(*p_request.queue_mutex);
 		result = vkQueueSubmit(p_request.queue, 1, &submit_info, slot.fence);
-		if (result == VK_SUCCESS) {
+		if (result == VK_SUCCESS && !deferred) {
+			generated_present_usec = OS::get_singleton()->get_ticks_usec();
 			result = p_request.present_function(p_request.queue, &present_info);
 		}
 	}
@@ -469,9 +617,15 @@ bool presenter_present_with_generated_frame(FramePresenter *p_presenter, const P
 		}
 		return false;
 	}
-	presenter_note_present(p_presenter, false, OS::get_singleton()->get_ticks_usec());
+	if (!deferred) {
+		presenter_note_present(p_presenter, false, OS::get_singleton()->get_ticks_usec());
+	}
 
 	PresenterJob job;
+	job.gen_deferred = deferred;
+	job.gen_image_index = generated_index;
+	job.gen_semaphore = present_semaphore;
+	job.gen_present_usec = generated_present_usec;
 	job.present_function = p_request.present_function;
 	job.queue = p_request.queue;
 	job.queue_mutex = p_request.queue_mutex;
