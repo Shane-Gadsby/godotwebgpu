@@ -266,12 +266,18 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	// into the shared pool now (the mesh cannot draw without its coarsest levels) and the rest as the cull asks for them.
 	gpu->streamed = streaming;
 	gpu->mesh_surface = p_surface;
+	gpu->page_file = mesh_storage->mesh_surface_get_virtual_geometry_page_file(p_surface);
+	if (gpu->page_file && (view.has_payload() || gpu->page_file->header.page_count != view.header.page_count)) {
+		WARN_PRINT_ONCE("Virtual geometry data does not match its page file; it is drawn as an ordinary mesh.");
+		return nullptr;
+	}
 	if (gpu->streamed) {
-		// The vertices stream with the pages when the mesh storage kept them for it (and made no buffers of the surface's).
+		// The vertices stream with the pages when the mesh storage kept them for it (and made no buffers of the surface's):
+		// from its own data, or, with a page file, from the file.
 		const uint8_t *vertex_data = nullptr;
 		const uint8_t *attribute_data = nullptr;
-		const bool vertices = stream_vertices && mesh_storage->mesh_surface_get_virtual_geometry_vertex_source(p_surface, vertex_data, attribute_data);
-		if (vertices) {
+		const bool vertices = stream_vertices && (gpu->page_file ? mesh_storage->mesh_surface_streams_virtual_geometry_vertices(p_surface) : mesh_storage->mesh_surface_get_virtual_geometry_vertex_source(p_surface, vertex_data, attribute_data));
+		if (vertices && !gpu->page_file) {
 			// The pages' vertex lists are read on the CPU to copy the vertices out: every index must be in the surface.
 			for (uint32_t i = 0; i < view.header.page_count; i++) {
 				const uint32_t *list = view.payload + view.pages[i].offset_words;
@@ -284,6 +290,10 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 			}
 		}
 		gpu->pool = _get_pool(mesh_storage->mesh_surface_get_format(p_surface), vertices);
+		if (gpu->page_file && vertices && (gpu->pool->position_stride != gpu->page_file->header.position_stride || gpu->pool->normal_stride != gpu->page_file->header.normal_stride || gpu->pool->attribute_stride != gpu->page_file->header.attribute_stride)) {
+			WARN_PRINT_ONCE("Virtual geometry: a page file's vertex layout does not match its mesh surface; it is drawn as an ordinary mesh.");
+			return nullptr;
+		}
 	}
 	gpu->table.resize(gpu->page_count);
 	gpu->dependents.resize(gpu->page_count);
@@ -300,11 +310,21 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 	surfaces_by_id.insert(gpu->id, gpu);
 
 	if (!gpu->streamed) {
+		LocalVector<uint32_t> file_payload;
+		const uint32_t *payload = view.payload;
+		if (gpu->page_file) {
+			if (!gpu->page_file->read_payload(view, file_payload)) {
+				WARN_PRINT_ONCE("Virtual geometry: a page file could not be read; the mesh is drawn as an ordinary mesh.");
+				_release_surface(gpu);
+				return nullptr;
+			}
+			payload = file_payload.ptr();
+		}
 		LocalVector<uint8_t> pool_data;
 		pool_data.resize_initialized((size_t)gpu->page_count * PAGE_BYTES);
 		for (uint32_t i = 0; i < gpu->page_count; i++) {
 			const VirtualGeometry::PageInfo &page = view.pages[i];
-			memcpy(pool_data.ptr() + (size_t)i * PAGE_BYTES, view.payload + page.offset_words, (size_t)page.size_words * 4);
+			memcpy(pool_data.ptr() + (size_t)i * PAGE_BYTES, payload + page.offset_words, (size_t)page.size_words * 4);
 			gpu->table[i] = i;
 		}
 		gpu->dedicated_pool = rd->storage_buffer_create(pool_data.size(), Span<uint8_t>(pool_data.ptr(), pool_data.size()));
@@ -322,6 +342,13 @@ VirtualGeometryRD::SurfaceGPU *VirtualGeometryRD::_get_surface(void *p_surface) 
 		}
 		_start_gathers();
 		_finish_gathers();
+		for (uint32_t i = 0; i < gpu->page_count; i++) {
+			if (view.pages[i].is_pinned() && gpu->table[i] == NO_SLOT) {
+				WARN_PRINT_ONCE("Virtual geometry: a page file could not be read; the mesh is drawn as an ordinary mesh.");
+				_release_surface(gpu);
+				return nullptr;
+			}
+		}
 	}
 	_update_partial(gpu);
 	gpu->valid = true;
@@ -354,6 +381,10 @@ VirtualGeometryRD::StreamingStats VirtualGeometryRD::get_streaming_stats() const
 	st.upload_bytes_per_frame = upload_bytes_per_frame;
 	st.loads = stat_loads;
 	st.evictions = stat_evictions;
+	st.disk_reads = stat_disk_reads;
+	st.disk_bytes = stat_disk_bytes;
+	st.disk_failures = stat_disk_failures;
+	st.cache_bytes = gather_scratch.size();
 	return st;
 }
 
@@ -639,6 +670,43 @@ void VirtualGeometryRD::_evict_page(SurfaceGPU *p_surface, uint32_t p_page) {
 	_update_partial(p_surface);
 }
 
+// Evicts a page and every resident page that depends on it.
+void VirtualGeometryRD::_evict_closure(SurfaceGPU *p_surface, uint32_t p_page) {
+	LocalVector<uint32_t> stack;
+	stack.push_back(p_page);
+	while (!stack.is_empty()) {
+		const uint32_t page = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		if (p_surface->table[page] == NO_SLOT) {
+			continue;
+		}
+		if (p_surface->dependents[page] > 0) {
+			// Its dependents first: they are found by looking for the pages that list it.
+			bool found = false;
+			for (uint32_t q = 0; q < p_surface->page_count; q++) {
+				if (p_surface->table[q] == NO_SLOT) {
+					continue;
+				}
+				const VirtualGeometry::PageInfo &info = p_surface->view.pages[q];
+				for (uint32_t d = 0; d < info.dep_count; d++) {
+					if (p_surface->view.deps[info.dep_first + d] == page) {
+						if (!found) {
+							stack.push_back(page); // Back for it once they are gone.
+							found = true;
+						}
+						stack.push_back(q);
+						break;
+					}
+				}
+			}
+			if (found) {
+				continue;
+			}
+		}
+		_evict_page(p_surface, page);
+	}
+}
+
 // Loads a page whose dependencies are resident. False when there is no room or (unless forced) no upload allowance left.
 bool VirtualGeometryRD::_load_page(SurfaceGPU *p_surface, uint32_t p_page, uint64_t p_frame, bool p_force) {
 	if (p_surface->table[p_page] != NO_SLOT) {
@@ -674,8 +742,11 @@ bool VirtualGeometryRD::_load_page(SurfaceGPU *p_surface, uint32_t p_page, uint6
 		}
 		return false;
 	}
-	RD::get_singleton()->buffer_update(pool->pages, (uint64_t)slot * PAGE_BYTES + skipped_words * 4, (uint64_t)(info.size_words - skipped_words) * 4, p_surface->view.payload + info.offset_words + skipped_words);
-	if (pool->vertices) {
+	const bool from_file = p_surface->page_file != nullptr;
+	if (!from_file) {
+		RD::get_singleton()->buffer_update(pool->pages, (uint64_t)slot * PAGE_BYTES + skipped_words * 4, (uint64_t)(info.size_words - skipped_words) * 4, p_surface->view.payload + info.offset_words + skipped_words);
+	}
+	if (pool->vertices || from_file) {
 		_gather_page_vertices(p_surface, p_page, slot);
 	}
 	stream_upload_used += bytes;
@@ -687,8 +758,8 @@ bool VirtualGeometryRD::_load_page(SurfaceGPU *p_surface, uint32_t p_page, uint6
 	for (uint32_t d = 0; d < info.dep_count; d++) {
 		p_surface->dependents[p_surface->view.deps[info.dep_first + d]]++;
 	}
-	if (pool->vertices) {
-		p_surface->table[p_page] = slot; // The GPU's entry is written when the vertices land (_finish_gathers()).
+	if (pool->vertices || from_file) {
+		p_surface->table[p_page] = slot; // The GPU's entry is written when the vertices (or the page's record) land (_finish_gathers()).
 	} else {
 		_set_table_entry(p_surface, p_page, slot);
 	}
@@ -744,12 +815,21 @@ void VirtualGeometryRD::_gather_page_vertices(SurfaceGPU *p_surface, uint32_t p_
 	g.surface = p_surface;
 	g.page = p_page;
 	g.slot = p_slot;
+	g.from_file = p_surface->page_file != nullptr;
 	pending_gathers.push_back(g);
 }
 
 void VirtualGeometryRD::_gather_one(void *p_userdata, uint32_t p_index) {
 	const VirtualGeometryRD *self = static_cast<const VirtualGeometryRD *>(p_userdata);
-	const PendingGather &g = self->inflight_gathers[p_index];
+	PendingGather &g = const_cast<PendingGather &>(self->inflight_gathers[p_index]);
+	if (g.from_file) {
+		// The page's record: its words, then the vertices it lists in the pool's layout. Each read opens the file itself,
+		// which checks again that it is the one the section was read from.
+		const VirtualGeometry::PageFile *file = g.surface->page_file;
+		Ref<FileAccess> f = file->open_for_read();
+		g.read_ok = f.is_valid() && file->read_record(f, g.page, g.read_bytes, self->gather_out + g.scratch_offset);
+		return;
+	}
 	if (g.vertex_data == nullptr) {
 		return;
 	}
@@ -777,6 +857,16 @@ void VirtualGeometryRD::_start_gathers() {
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	size_t total = 0;
 	for (PendingGather &g : inflight_gathers) {
+		if (g.from_file) {
+			// A page of a pool without vertices is just its words; with them, the whole record.
+			const VirtualGeometry::PageFile *file = g.surface->page_file;
+			g.read_bytes = g.surface->pool->vertices ? file->get_record_size(g.page) : (uint64_t)file->entries[g.page].payload_words * 4;
+			g.scratch_offset = total;
+			total += (size_t)g.read_bytes;
+			stat_disk_reads++;
+			stat_disk_bytes += g.read_bytes;
+			continue;
+		}
 		if (!mesh_storage->mesh_surface_get_virtual_geometry_vertex_source(g.surface->mesh_surface, g.vertex_data, g.attribute_data)) {
 			g.vertex_data = nullptr;
 			continue;
@@ -803,7 +893,36 @@ void VirtualGeometryRD::_finish_gathers() {
 	// page table entries of the pages still in their slots, in the same order, so a page never shows on the GPU before the
 	// pages it depends on (they were loaded first, in this batch or an earlier one).
 	RD *rd = RD::get_singleton();
+	bool failed = false;
 	for (const PendingGather &g : inflight_gathers) {
+		if (g.from_file) {
+			if (!g.read_ok) {
+				failed = true;
+				continue;
+			}
+			const Pool *pool = g.surface->pool;
+			const VirtualGeometry::PageInfo &info = g.surface->view.pages[g.page];
+			const uint8_t *data = gather_scratch.ptr() + g.scratch_offset;
+			// With the vertices in the pool, the page's own vertex list stays behind (the cull does not read it).
+			const uint32_t skipped_words = pool->vertices ? info.vertex_count : 0;
+			rd->buffer_update(pool->pages, (uint64_t)g.slot * PAGE_BYTES + skipped_words * 4, (uint64_t)(info.size_words - skipped_words) * 4, data + (size_t)skipped_words * 4);
+			const uint64_t n = info.vertex_count;
+			if (pool->vertices && n) {
+				const uint64_t first = (uint64_t)g.slot * VirtualGeometry::PAGE_VERTICES;
+				const uint64_t pool_vertices = (uint64_t)pool->slot_count * VirtualGeometry::PAGE_VERTICES;
+				data += (size_t)info.size_words * 4;
+				rd->buffer_update(pool->vertex_buffer, first * pool->position_stride, n * pool->position_stride, data);
+				data += n * pool->position_stride;
+				if (pool->normal_stride) {
+					rd->buffer_update(pool->vertex_buffer, pool_vertices * pool->position_stride + first * pool->normal_stride, n * pool->normal_stride, data);
+					data += n * pool->normal_stride;
+				}
+				if (pool->attribute_stride) {
+					rd->buffer_update(pool->attribute_buffer, first * pool->attribute_stride, n * pool->attribute_stride, data);
+				}
+			}
+			continue;
+		}
 		if (g.vertex_data == nullptr) {
 			continue;
 		}
@@ -823,6 +942,19 @@ void VirtualGeometryRD::_finish_gathers() {
 		}
 		if (pool->attribute_stride && g.attribute_data) {
 			rd->buffer_update(pool->attribute_buffer, first * pool->attribute_stride, n * pool->attribute_stride, data);
+		}
+	}
+	if (failed) {
+		// A page that could not be read leaves its slot, and so does every resident page that depends on it, however far down
+		// (they are drawn from their stand-ins until the pages are asked for again).
+		WARN_PRINT_ONCE("Virtual geometry: a page could not be read from its page file (the file changed or is damaged); the detail it holds stays coarse. Reimport the scene.");
+		for (const PendingGather &g : inflight_gathers) {
+			if (g.from_file && !g.read_ok) {
+				stat_disk_failures++;
+				if (g.surface->table[g.page] == g.slot) {
+					_evict_closure(g.surface, g.page);
+				}
+			}
 		}
 	}
 	for (const PendingGather &g : inflight_gathers) {

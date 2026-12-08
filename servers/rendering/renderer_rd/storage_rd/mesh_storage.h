@@ -253,6 +253,7 @@ private:
 	// Page files (see Mesh::Surface::virtual_geometry_page_file).
 	VirtualGeometry::PageFile *_virtual_geometry_open_page_file(const RenderingServerTypes::SurfaceData &p_surface, const Vector<uint8_t> &p_virtual_geometry) const;
 	Vector<uint8_t> _virtual_geometry_whole(const Mesh::Surface &s) const; // The data with its payload, as it is saved.
+	static bool _virtual_geometry_pad_vertex_data(uint64_t p_format);
 	void _virtual_geometry_detach_page_file(Mesh::Surface *s); // Back to the data and arrays in memory.
 	_FORCE_INLINE_ void _mesh_surface_ensure_buffers(Mesh::Surface *s) const {
 		if (unlikely(s->deferred != nullptr && !s->deferred->buffers_made.is_set())) {

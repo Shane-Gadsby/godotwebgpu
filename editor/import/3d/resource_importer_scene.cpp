@@ -30,8 +30,10 @@
 
 #include "resource_importer_scene.h"
 
+#include "core/config/project_settings.h"
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
 #include "core/object/class_db.h"
@@ -3280,6 +3282,60 @@ Error ResourceImporterScene::_check_resource_save_paths(ResourceUID::ID p_source
 	return OK;
 }
 
+// The meshes of a scene that carry virtual geometry data and are saved inside it.
+static void _collect_virtual_geometry_meshes(Node *p_node, LocalVector<Ref<ArrayMesh>> &r_meshes) {
+	if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node)) {
+		Ref<ArrayMesh> mesh = mi->get_mesh();
+		// A mesh saved to a file of its own was saved before this: its data stays as it is.
+		if (mesh.is_valid() && (mesh->get_path().is_empty() || mesh->is_built_in()) && !r_meshes.has(mesh)) {
+			for (int i = 0; i < mesh->get_surface_count(); i++) {
+				if (mesh->surface_has_virtual_geometry(i)) {
+					r_meshes.push_back(mesh);
+					break;
+				}
+			}
+		}
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_collect_virtual_geometry_meshes(p_node->get_child(i), r_meshes);
+	}
+}
+
+// Writes the pages of the scene's meshes that have virtual geometry data to one page file beside the imported scene and makes
+// their data name it, so a game reads the pages as it needs them instead of keeping the meshes in memory (see
+// rendering/virtual_geometry/page_files). No file is written when nothing in the scene has the data.
+static void _write_virtual_geometry_page_file(Node *p_scene, const String &p_save_path, List<String> *r_gen_files) {
+	const String path = p_save_path + ".vgpages";
+	LocalVector<Ref<ArrayMesh>> meshes;
+	if (GLOBAL_GET("rendering/virtual_geometry/page_files")) {
+		_collect_virtual_geometry_meshes(p_scene, meshes);
+	}
+	int written = 0;
+	if (!meshes.is_empty()) {
+		Error err = OK;
+		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE, &err);
+		if (file.is_null()) {
+			WARN_PRINT(vformat("Cannot write the virtual geometry page file '%s'; the meshes keep their pages in memory.", path));
+			return;
+		}
+		for (const Ref<ArrayMesh> &mesh : meshes) {
+			int count = 0;
+			if (mesh->write_virtual_geometry_pages(file, path, &count) != OK) {
+				WARN_PRINT(vformat("Writing the virtual geometry pages of a mesh to '%s' failed; its pages stay in the scene.", path));
+				break;
+			}
+			written += count;
+		}
+	}
+	if (written > 0) {
+		if (r_gen_files) {
+			r_gen_files->push_back(path);
+		}
+	} else if (FileAccess::exists(path)) {
+		DirAccess::remove_absolute(path);
+	}
+}
+
 Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p_source_file, const String &p_save_path, const HashMap<StringName, Variant> &p_options, List<String> *r_platform_variants, List<String> *r_gen_files, Variant *r_metadata) {
 	const String &src_path = p_source_file;
 
@@ -3525,6 +3581,10 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 
 	for (int i = 0; i < post_importer_plugins.size(); i++) {
 		post_importer_plugins.write[i]->post_process(scene, p_options);
+	}
+
+	if (_scene_import_type == "PackedScene") {
+		_write_virtual_geometry_page_file(scene, p_save_path, r_gen_files);
 	}
 
 	progress.step(TTR("Saving..."), 104);

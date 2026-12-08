@@ -130,6 +130,14 @@
 				Regenerates tangents for each of the [ArrayMesh]'s surfaces.
 			</description>
 		</method>
+		<method name="save_virtual_geometry_pages">
+			<return type="int" enum="Error" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Writes the virtual geometry pages of every surface that has data (see [method generate_virtual_geometry]) to a page file at [param path], and makes the data name it. A page file holds, for each page of the geometry, its triangles together with the vertices it uses, and the surface's own vertex and index arrays after them. Save the mesh afterwards (the data is still stored whole in the mesh resource, and names the file by [param path], so use a [code]res://[/code] path that is exported with the game). When such a mesh loads, the renderer reads pages from the file as the streaming needs them instead of keeping them, and the arrays, in system memory (see [member ProjectSettings.rendering/virtual_geometry/page_files]). A mesh whose file is missing, or was written for other data, loads and draws as without one. Importing a scene with [code]generate/virtual_geometry[/code] does this for its meshes by itself.
+				Returns [constant ERR_UNAVAILABLE] when the mesh has no virtual geometry data.
+			</description>
+		</method>
 		<method name="set_blend_shape_name">
 			<return type="void" />
 			<param index="0" name="index" type="int" />

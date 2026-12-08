@@ -380,7 +380,7 @@ static Vector<uint8_t> downgrade_to_v4(const View &p_view) {
 		pages.push_back(old);
 	}
 	HeaderV5 h;
-	memcpy(&h, &p_view.header, sizeof(HeaderV5));
+	memcpy((void *)&h, &p_view.header, sizeof(HeaderV5));
 	h.version = 4;
 	h.payload_words = payload.size();
 	h.page_vertex_count = 0;
@@ -454,7 +454,7 @@ TEST_CASE("[VirtualGeometry] A blob of format 5 (the 48 byte header) is rewritte
 	View current;
 	REQUIRE(parse(blob, current));
 	HeaderV5 h;
-	memcpy(&h, &current.header, sizeof(HeaderV5));
+	memcpy((void *)&h, &current.header, sizeof(HeaderV5));
 	h.version = 5;
 	Vector<uint8_t> old;
 	old.resize(blob.size() - sizeof(Header) + sizeof(HeaderV5));

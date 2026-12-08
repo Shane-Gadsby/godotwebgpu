@@ -567,13 +567,13 @@ static Vector<uint8_t> upgrade_v5(const Vector<uint8_t> &p_data) {
 		return Vector<uint8_t>();
 	}
 	HeaderV5 old;
-	memcpy(&old, p_data.ptr(), sizeof(HeaderV5));
+	memcpy((void *)&old, p_data.ptr(), sizeof(HeaderV5));
 	const uint64_t expected = sizeof(HeaderV5) + (uint64_t)old.cluster_count * sizeof(Cluster) + (uint64_t)old.task_count * sizeof(Task) + (uint64_t)old.page_count * sizeof(PageInfo) + (uint64_t)old.dep_count * sizeof(uint32_t) + (uint64_t)old.payload_words * sizeof(uint32_t);
 	if (old.version != 5 || expected != (uint64_t)p_data.size() || old.cluster_count == 0) {
 		return Vector<uint8_t>();
 	}
 	Header h;
-	memcpy(&h, &old, sizeof(HeaderV5)); // The first twelve words are the same.
+	memcpy((void *)&h, &old, sizeof(HeaderV5)); // The first twelve words are the same.
 	h.version = VERSION;
 	h.flags = 0;
 	h.source_size = 0;
@@ -599,7 +599,7 @@ static Vector<uint8_t> upgrade_v4(const Vector<uint8_t> &p_data) {
 		return Vector<uint8_t>();
 	}
 	HeaderV5 h;
-	memcpy(&h, p_data.ptr(), sizeof(HeaderV5));
+	memcpy((void *)&h, p_data.ptr(), sizeof(HeaderV5));
 	const uint64_t expected = sizeof(HeaderV5) + (uint64_t)h.cluster_count * sizeof(Cluster) + (uint64_t)h.task_count * sizeof(Task) + (uint64_t)h.page_count * sizeof(PageInfoV4) + (uint64_t)h.dep_count * sizeof(uint32_t) + (uint64_t)h.payload_words * sizeof(uint32_t);
 	if (h.version != 4 || expected != (uint64_t)p_data.size() || h.cluster_count == 0) {
 		return Vector<uint8_t>();

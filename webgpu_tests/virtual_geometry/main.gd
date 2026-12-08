@@ -26,8 +26,13 @@ func _ready() -> void:
 		var t0 := Time.get_ticks_msec()
 		var err := mesh.generate_virtual_geometry()
 		print("generate_virtual_geometry: ", err, " in ", Time.get_ticks_msec() - t0, " ms")
+		if args.get("pages", "0") == "1":
+			# The pages, their vertices and the arrays go to a file the saved mesh names (rendering/virtual_geometry/page_files).
+			print("save_virtual_geometry_pages: ", mesh.save_virtual_geometry_pages("user://%s.vgpages" % args.get("mesh", "rock")))
 		ResourceSaver.save(mesh, MESH_PATH)
-	print("VG info: ", mesh.surface_get_virtual_geometry_info(0))
+	if args.get("info", "1") == "1":
+		# Reads the data whole (out of the page file when there is one), which a memory measurement does not want.
+		print("VG info: ", mesh.surface_get_virtual_geometry_info(0))
 
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.75, 0.62, 0.5)

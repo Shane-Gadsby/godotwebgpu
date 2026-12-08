@@ -33,6 +33,20 @@ func _init() -> void:
 	ResourceSaver.save(mesh, "user://imp_test.res")
 	var loaded: ArrayMesh = load("user://imp_test.res")
 	print("after save and load: ", loaded.surface_has_virtual_geometry(0), " ", loaded.surface_get_virtual_geometry_info(0))
+	# A page file: a mesh saved with one reads its arrays (and, when drawn, its pages) from the file, and gives back what it was
+	# made from.
+	var before := mesh.surface_get_arrays(0)
+	var info_before := mesh.surface_get_virtual_geometry_info(0)
+	print("page file saved: ", mesh.save_virtual_geometry_pages("user://imp_test.vgpages"))
+	ResourceSaver.save(mesh, "user://imp_test_pf.res")
+	var pf: ArrayMesh = load("user://imp_test_pf.res")
+	var after := pf.surface_get_arrays(0)
+	var same := pf.surface_has_virtual_geometry(0)
+	for i in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_INDEX]:
+		same = same and before[i] == after[i] and before[i].size() > 0
+	print("page file mesh arrays equal: ", same)
+	var info_after := pf.surface_get_virtual_geometry_info(0)
+	print("page file mesh data equal: ", info_after["payload_size_in_bytes"] == info_before["payload_size_in_bytes"] and info_after["page_count"] == info_before["page_count"] and info_after["cluster_count"] == info_before["cluster_count"])
 	loaded.clear_virtual_geometry()
 	print("after clear: ", loaded.surface_has_virtual_geometry(0))
 	quit()
