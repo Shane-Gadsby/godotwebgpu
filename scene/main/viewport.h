@@ -439,7 +439,7 @@ private:
 	int gpu_driven_quality = 1;
 	bool virtual_geometry_enabled = true;
 	float virtual_geometry_error_threshold = 1.0;
-	float virtual_geometry_shadow_error_threshold = 1.0;
+	float virtual_geometry_shadow_error_threshold = 2.0;
 	bool use_occlusion_culling = false;
 
 	Ref<ViewportTexture> default_texture;

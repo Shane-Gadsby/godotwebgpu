@@ -124,7 +124,7 @@ public:
 		RSE::ViewportGPUDrivenQuality gpu_driven_quality = RSE::VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION;
 		bool virtual_geometry_enabled = true;
 		float virtual_geometry_error_threshold = 1.0;
-		float virtual_geometry_shadow_error_threshold = 1.0;
+		float virtual_geometry_shadow_error_threshold = 2.0;
 
 		uint64_t last_pass = 0;
 

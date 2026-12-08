@@ -4153,7 +4153,7 @@ Vulkan Forward+ only: WebGPU never sees any of it (the RD side is created only w
   single `VirtualGeometryRD::cull()` in `_render_shadow_process()`, before the passes draw. Frustum planes and camera are
   the light's (a directional light's near plane is dropped: casters between it and the map still shade what is in it);
   the pixel scale is the shadow map's, so the LOD cut follows the **shadow map's texels** (`Viewport.virtual_geometry_shadow_error_threshold`,
-  default 1 texel; project setting `rendering/virtual_geometry/shadow_error_threshold`), not what the camera sees. No
+  default 2 texels since 2026-12-09, board task 146, 1 before; project setting `rendering/virtual_geometry/shadow_error_threshold`), not what the camera sees. No
   depth pyramid. The shadow pass draws the surface's full vertex buffers (the shadow variant's positions-only buffer has
   other indices), as the depth pass already did. The camera, shadow and motion culls keep their own buffers
   (`VirtualGeometryRD::Context`), because the shadow passes draw between the camera's cull and the camera's draws. A shadow
@@ -5017,8 +5017,9 @@ from 1.5 px the near rocks' and the characters' surfaces read flatter and more f
 normals), though silhouettes on the horizon hold until 4 to 6 px. It is a steady loss, not popping: over 240 moving frames a
 coarser cut adds no frame to frame change the 1 px run does not have (`threshold_compare.py`'s worst block of extra change
 0.009 at 2 px, 0.018 at 4 px, against 0.31 for the cap overflow below). The crowd's rounds are noisier than the flight's
-(its 1.5 and 2 px arms swap places). Recommended to the user: shadows at 2 texels, the camera left at 1 px; the default is not
-changed until they answer the look (`virtual-geometry-which-error-threshold-should-be`).
+(its 1.5 and 2 px arms swap places). Recommended to the user: shadows at 2 texels, the camera left at 1 px. The user chose that
+(2026-12-09, look `virtual-geometry-which-error-threshold-should-be`), so the shadow default is now 2 texels
+(`Viewport`, `RenderingServer.viewport_set_virtual_geometry()` and the project setting); the camera stays at 1 px.
 
 *Found on the way: the cluster caps are too small at 1 px and 1 texel.* In the flight every shadow cull leaves about 2,400
 clusters out (`max_clusters_per_shadow_view`, 2048: a cascade wants more of a close rock than that), and a rock that fills

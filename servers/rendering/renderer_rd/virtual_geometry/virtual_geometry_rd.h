@@ -475,7 +475,7 @@ private:
 
 	bool enabled = true;
 	float error_threshold = 1.0f;
-	float shadow_error_threshold = 1.0f;
+	float shadow_error_threshold = 2.0f;
 
 	// What the GPU says it drew: the cull counts clusters and triangles into a small buffer, read back a few frames
 	// late. A viewport's key (its render info) finds the totals of its last frames.
