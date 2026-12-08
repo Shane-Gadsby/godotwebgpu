@@ -1542,6 +1542,10 @@ PackedStringArray ArrayMesh::_get_blend_shape_names() const {
 }
 
 Array ArrayMesh::_get_surfaces() const {
+	return _build_surfaces(true, true);
+}
+
+Array ArrayMesh::_build_surfaces(bool p_allow_external, bool p_virtual_geometry) const {
 	if (mesh.is_null()) {
 		return Array();
 	}
@@ -1551,7 +1555,7 @@ Array ArrayMesh::_get_surfaces() const {
 		RenderingServerTypes::SurfaceData surface = RS::get_singleton()->mesh_get_surface(mesh, i);
 		// A surface that needs its page file is saved without what the file has: the arrays, and the data's payload.
 		Vector<uint8_t> external_blob;
-		if (surfaces[i].virtual_geometry_external) {
+		if (p_allow_external && surfaces[i].virtual_geometry_external) {
 			external_blob = VirtualGeometry::without_payload(surface.virtual_geometry);
 			if (external_blob.is_empty()) {
 				WARN_PRINT_ONCE("A mesh's virtual geometry data cannot be saved without its payload; its arrays are saved in the resource.");
@@ -1602,7 +1606,9 @@ Array ArrayMesh::_get_surfaces() const {
 			data["blend_shapes"] = surface.blend_shape_data;
 		}
 
-		if (external) {
+		if (!p_virtual_geometry) {
+			// Not saved: the platform that loads this has no use for it.
+		} else if (external) {
 			data["virtual_geometry"] = external_blob;
 		} else if (surface.virtual_geometry.size()) {
 			data["virtual_geometry"] = surface.virtual_geometry;
@@ -2204,6 +2210,23 @@ Error ArrayMesh::write_virtual_geometry_pages(const Ref<FileAccess> &p_file, con
 	return OK;
 }
 
+bool ArrayMesh::has_virtual_geometry_page_file() const {
+	for (int i = 0; i < surfaces.size(); i++) {
+		if (surfaces[i].virtual_geometry_external) {
+			return true;
+		}
+	}
+	return false;
+}
+
+Ref<ArrayMesh> ArrayMesh::duplicate_without_virtual_geometry() const {
+	Ref<ArrayMesh> copy = duplicate();
+	ERR_FAIL_COND_V(copy.is_null(), Ref<ArrayMesh>());
+	// The copy holds every array in the resource and names no page file, so it loads where the file is not packed.
+	copy->_set_surfaces(_build_surfaces(false, false));
+	return copy;
+}
+
 Error ArrayMesh::save_virtual_geometry_pages(const String &p_path, bool p_external) {
 	ERR_FAIL_COND_V_MSG(p_path.is_empty(), ERR_INVALID_PARAMETER, "The page file's path is empty.");
 	int count = 0;
@@ -2240,7 +2263,7 @@ void ArrayMesh::clear_virtual_geometry() {
 
 bool ArrayMesh::surface_has_virtual_geometry(int p_surface) const {
 	ERR_FAIL_INDEX_V(p_surface, surfaces.size(), false);
-	return RS::get_singleton()->mesh_surface_get_virtual_geometry(mesh, p_surface).size() > 0;
+	return RS::get_singleton()->mesh_surface_has_virtual_geometry(mesh, p_surface);
 }
 
 Dictionary ArrayMesh::surface_get_virtual_geometry_info(int p_surface) const {

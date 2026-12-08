@@ -11,6 +11,11 @@ func _init() -> void:
 		if c is MeshInstance3D:
 			mi = c
 	print("mesh has VG: ", mi.mesh.surface_has_virtual_geometry(0))
+	# Asking whether a surface has the data must not read it: the data of a mesh in a page file is read out of the file for a copy.
+	var t0 := Time.get_ticks_usec()
+	for i in 2000:
+		mi.mesh.surface_has_virtual_geometry(0)
+	print("HASVG usec_per_call=%.2f" % ((Time.get_ticks_usec() - t0) / 2000.0))
 	# The arrays come out of the page file (or the resource) whichever way the mesh was loaded.
 	var arrays := mi.mesh.surface_get_arrays(0)
 	print("mesh arrays: vertices=%d indices=%d" % [arrays[Mesh.ARRAY_VERTEX].size(), arrays[Mesh.ARRAY_INDEX].size()])

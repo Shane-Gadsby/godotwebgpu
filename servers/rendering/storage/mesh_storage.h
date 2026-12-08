@@ -61,6 +61,8 @@ public:
 	// Virtualized geometry (only the RenderingDevice renderers keep it; the others ignore it).
 	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) {}
 	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const { return Vector<uint8_t>(); }
+	// Whether the surface has the data, without making a copy of it (a surface kept in a page file has to read its payload for the copy).
+	virtual bool mesh_surface_has_virtual_geometry(RID p_mesh, int p_surface) const { return !mesh_surface_get_virtual_geometry(p_mesh, p_surface).is_empty(); }
 	virtual bool is_virtual_geometry_supported() const { return false; }
 	// Whether a surface whose virtual geometry data names a page file is kept without its arrays and read from the file (so a
 	// mesh may be loaded without them, see ArrayMesh.save_virtual_geometry_pages()).

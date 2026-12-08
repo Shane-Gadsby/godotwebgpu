@@ -96,8 +96,29 @@ public:
 		s->blend_shape_data = p_surface.blend_shape_data;
 		s->uv_scale = p_surface.uv_scale;
 		s->material = p_surface.material;
+#ifdef TOOLS_ENABLED
+		s->virtual_geometry = p_surface.virtual_geometry;
+#endif
 		m->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
 	}
+
+#ifdef TOOLS_ENABLED
+	// The editor keeps a surface's virtual geometry data even without a renderer, so a headless import (--import, CI) saves the same
+	// scene and page file as a windowed one. A game on the dummy renderer has no use for it and drops it.
+	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) override {
+		DummyMesh *m = mesh_owner.get_or_null(p_mesh);
+		ERR_FAIL_NULL(m);
+		ERR_FAIL_INDEX(p_surface, m->surfaces.size());
+		m->surfaces.write[p_surface].virtual_geometry = p_data;
+		m->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+	}
+	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const override {
+		DummyMesh *m = mesh_owner.get_or_null(p_mesh);
+		ERR_FAIL_NULL_V(m, Vector<uint8_t>());
+		ERR_FAIL_INDEX_V(p_surface, m->surfaces.size(), Vector<uint8_t>());
+		return m->surfaces[p_surface].virtual_geometry;
+	}
+#endif
 
 	virtual int mesh_get_blend_shape_count(RID p_mesh) const override {
 		DummyMesh *m = mesh_owner.get_or_null(p_mesh);
