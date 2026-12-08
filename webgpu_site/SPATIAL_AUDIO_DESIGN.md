@@ -375,8 +375,11 @@ sound was put.
 - **Follow-up cost.** The probes are 44 to 97 µs natively on the frame that casts them (256 rays at most) and nothing while
   the scene stands still; what the doorways add is the zones the doorway sounds now get. With 24 sounds behind a door and the
   listener moving every second (optimised editor, a loaded machine): one room against per-room, Low 0.029 and 0.044 ms a frame,
-  Medium 0.064 and 0.110, High 0.298 and 0.622 (four zones). At Medium the half millisecond holds; High in a scene like this
-  does not.
+  Medium 0.064 and 0.110, High 0.298 and 0.622 (four zones). Web without threads: Low 0.064 and 0.065, Medium 0.096 and 0.143,
+  High 0.168 and 0.364; with threads 0.155 and 0.205, 0.271 and 0.440, 0.596 and 0.455. Natively and on the web without threads
+  the half millisecond holds at Medium; with threads it does not in this scene (0.44 plus the reverb's 0.31), where one room
+  is 0.27 already, so the moving listener (every second) is most of it, not the doorways; with a still listener (the three-room
+  scene) per-room costs 0.032 ms with threads at Medium.
 - **Not covered.** No crossfade of a sound's send between the two rooms' tails as it walks through the door (a block of fade,
   then the new room's tail swells in over the impulse response's own fade of half a second); a room seen through two doors
   gets the share of the view it has, not each door's; at most three rooms besides the listener's.

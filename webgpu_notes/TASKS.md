@@ -3299,7 +3299,8 @@ holds no sound" and "More rooms than zones".
   checks, and 3 fixture checks; a web driver that ignores `listenerSend` fails 2 web tests. The fixture's `_reverb_rooms()` adds
   the hall sound's listener send (a third: 30 m, unit size 10), none in the listener's room, the loud hall taking Low's one zone
   from a quiet closet registered first, a doorway scene (zone of its own, listener send in range) and a sound across the closet in
-  zone 0. Natively the whole fixture passes (`[AUDIO-CHECK] PASS`, optimised editor); the web exports: see the next commit.
+  zone 0. `run_e2e.mjs`: all passed, 286 checks for each of the nothreads and threads exports, `[AUDIO-CHECK] PASS` natively and in
+  both (the doorway sound in zone 2 with a listener send of 0.5303 natively and on the web).
 - **Cost.** Main thread time in the tracer a frame, averaged over 6 s, one room for every sound against a zone for each
   room, on an optimised editor (load average near 30 from another worker's build, so all four columns run high against step
   5b's; compare within a row). The step-5b scene (24 sounds in three rooms behind walls, no probes cast): native Low 0.002
@@ -3308,7 +3309,13 @@ holds no sound" and "More rooms than zones".
   every second so no probe is kept): Low 0.029 against 0.044, Medium 0.064 against 0.110, High 0.298 against 0.622 (four zones).
   The probes themselves are 44 to 97 µs on the frame that casts them (at most 256 rays), about 0.003 ms a frame averaged at
   Medium; the rest is the zones the doorway sounds now get. At Medium the design's half millisecond holds (the reverb's 0.31 ms
-  plus 0.11); High in this scene is over it on the tracer alone (0.62). Web numbers: see the next commit.
+  plus 0.11); High in this scene is over it on the tracer alone (0.62). Web, the same scenes (`run_e2e.mjs`), one room against per-room: without
+  threads, three rooms Low 0.002 against 0.004, Medium 0.020 against 0.060, High 0.104 against 0.093 (the update spread over more
+  frames, 0.8 a second); the doorway Low 0.064 against 0.065, Medium 0.096 against 0.143, High 0.168 against 0.364. With threads,
+  three rooms 0.003 against 0.005, 0.012 against 0.032, 0.069 against 0.157; the doorway 0.155 against 0.205, 0.271 against 0.440,
+  0.596 against 0.455. The probes are about 100 µs on the web's 100 µs clock on the frame that casts them. The doorway scene
+  with threads at Medium (0.44, the listener moving every second) is over the half
+  millisecond with the reverb's 0.31; one room in the same scene is 0.27 already, so the moving listener is most of it.
 - **Hand-off clips.** `make_native.sh` also records `--room=door` (the next room's two rooms with a door, the listener seeing the
   sound through it: off, `per_room=0`, `per_room=1`); `clip.gd` writes `zone_send` and `listener_send` into the stats, and
   `reverb_clips.mjs` renders the next room's before (`next_before`: the hall's zone only) and after (`next_per`: what the native
