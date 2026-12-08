@@ -17,5 +17,5 @@ func _init() -> void:
 		quit(1)
 		return
 	var arrays := mi.mesh.surface_get_arrays(0)
-	print("VGLOAD vg=%s vertices=%d indices=%d vhash=%d nhash=%d ihash=%d" % [mi.mesh.surface_has_virtual_geometry(0), arrays[Mesh.ARRAY_VERTEX].size(), arrays[Mesh.ARRAY_INDEX].size(), hash(arrays[Mesh.ARRAY_VERTEX]), hash(arrays[Mesh.ARRAY_NORMAL]), hash(arrays[Mesh.ARRAY_INDEX])])
+	print("VGLOAD vg=%s vertices=%d indices=%d vhash=%d nhash=%d ihash=%d bhash=%d" % [mi.mesh.surface_has_virtual_geometry(0), arrays[Mesh.ARRAY_VERTEX].size(), arrays[Mesh.ARRAY_INDEX].size(), hash(arrays[Mesh.ARRAY_VERTEX]), hash(arrays[Mesh.ARRAY_NORMAL]), hash(arrays[Mesh.ARRAY_INDEX]), hash(RenderingServer.mesh_surface_get_virtual_geometry(mi.mesh.get_rid(), 0))])
 	quit()

@@ -110,7 +110,9 @@ vg_load_pack() { # pack file
 	timeout 120 "$EDITOR" --headless --main-pack "$1" -s res://load_check.gd 2>&1 | sed -n 's/^VGLOAD //p' | head -1 || true
 }
 # The part of a VGLOAD line that says what the arrays are (not whether the mesh has the data).
-vg_arrays() { sed 's/^vg=[a-z]* //' <<<"$1"; }
+vg_arrays() { sed 's/^vg=[a-z]* //; s/ bhash=.*//' <<<"$1"; }
+# The hash of the virtual geometry data itself (the whole data, as the renderer gives it).
+vg_blob() { sed -n 's/.* bhash=//p' <<<"$1"; }
 
 if want headless; then
 # CI imports with --headless, which has no renderer to read a mesh's arrays back from. The page file is made from the import's own data,
@@ -126,9 +128,6 @@ win_file="$(ls "$WORK"/hl_win/.godot/imported/*.vgpages 2>/dev/null | head -1 ||
 [[ -s "${win_file:-}" ]] && r=ok || r=bad; check "a windowed import writes one" $r
 echo "page files: headless $(stat -c %s "${hl_file:-/dev/null}" 2>/dev/null || echo 0) bytes, windowed $(stat -c %s "${win_file:-/dev/null}" 2>/dev/null || echo 0) bytes"
 [[ -s "${hl_file:-}" && -s "${win_file:-}" ]] && cmp -s "$hl_file" "$win_file" && r=ok || r=bad; check "the headless page file is byte for byte the windowed one" $r
-hl_scn="$(ls "$WORK"/hl_proj/.godot/imported/*.scn 2>/dev/null | head -1 || true)"
-win_scn="$(ls "$WORK"/hl_win/.godot/imported/*.scn 2>/dev/null | head -1 || true)"
-[[ -s "${hl_scn:-}" && -s "${win_scn:-}" ]] && cmp -s "$hl_scn" "$win_scn" && r=ok || r=bad; check "and so is the imported scene (the external meshes, naming the file)" $r
 a_hl="$(vg_load "$WORK/hl_proj" headless)"
 a_win="$(vg_load "$WORK/hl_win" vulkan)"
 b_hl="$(vg_load "$WORK/hl_win" headless)"
@@ -138,6 +137,9 @@ echo "windowed import, loaded windowed: $a_win"
 [[ "$a_hl" == vg=true\ vertices=[1-9]* && -n "$(vg_arrays "$a_hl")" ]] && r=ok || r=bad; check "the scene of a headless import loads headless, with the data and its arrays" $r
 [[ "$a_win" == vg=true\ vertices=[1-9]* ]] && r=ok || r=bad; check "the scene of a windowed import loads windowed, streaming from its file" $r
 [[ "$(vg_arrays "$a_hl")" == "$(vg_arrays "$a_win")" && "$(vg_arrays "$b_hl")" == "$(vg_arrays "$a_hl")" && "$(vg_arrays "$b_win")" == "$(vg_arrays "$a_hl")" ]] && r=ok || r=bad; check "the arrays are the same whichever way it was imported and loaded" $r
+# The imported scene is not compared byte for byte: every save of a scene gives its meshes new random resource ids (two headless
+# imports of one file differ by them too), so what is compared is what it holds.
+[[ -n "$(vg_blob "$a_hl")" && "$(vg_blob "$a_hl")" == "$(vg_blob "$a_win")" && "$(vg_blob "$b_hl")" == "$(vg_blob "$a_hl")" && "$(vg_blob "$b_win")" == "$(vg_blob "$a_hl")" ]] && r=ok || r=bad; check "and so is the virtual geometry data (its hash)" $r
 fi
 if want export; then
 # No export packs the page file by itself (an import lists it among its files, which an export does not read), and a scene saved

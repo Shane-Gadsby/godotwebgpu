@@ -4463,8 +4463,11 @@ that testing them found.
   a `--headless --import` (CI) saved a scene with no data at all. The editor build's dummy storage now keeps it
   (`TOOLS_ENABLED` only: a game on the dummy renderer drops it as before), and the importer's own
   `write_virtual_geometry_pages()` reads the arrays out of `mesh_get_surface()` as it does with a renderer. Nothing is built
-  from the import data a second time. A headless import and a windowed one (Vulkan, Xvfb) of the same glTF give the same page
-  file and the same imported scene, byte for byte (the tier fixes the `.import` file's uid so the scenes can be compared).
+  from the import data a second time. A headless import and a windowed one (Vulkan, Xvfb) of the same glTF give a page
+  file of 4,646,956 bytes that is the same byte for byte. The imported `.scn` is not compared that way: every save gives its
+  meshes new random resource ids (`ArrayMesh_4tkwt`), so two headless imports of one file differ by a few hundred bytes too.
+  The tier compares what the scenes hold instead: the arrays' hashes and the hash of the data as the renderer returns it are
+  the same whichever way it was imported and loaded (headless import loaded headless, windowed import streaming).
 - **No export packed the page file (found by exporting, not by the task).** An import lists its generated files as
   `dest_files`, and an export reads only the `path` and `path.<feature>` remaps, so since 3d (meshes saved without their
   arrays) every exported pack held scenes whose meshes could not load ("Reimport the scene that has the mesh", no surface).
@@ -4493,16 +4496,17 @@ that testing them found.
   the project on the first export. It acts only on scenes whose `.import` lists a `.vgpages`.
 - **`surface_has_virtual_geometry()` is cheap.** It asked for the whole data, which for a mesh in a page file reads the payload out
   of the file for the copy. `RenderingServer::mesh_surface_has_virtual_geometry()` (C++ only) answers from the blob the
-  surface keeps (`MeshStorage` base: `!get().is_empty()`, RD: the kept blob).
+  surface keeps (`MeshStorage` base: `!get().is_empty()`, RD: the kept blob). Measured 0.08 microseconds a call on a
+  mesh in a page file; reading the payload for it (the control) 129.8 microseconds.
 - **Tests.** Unit: `tests/editor/import/test_virtual_geometry_export.cpp` (3 cases, 29 assertions: the web platform test, the
   import file's page file list, the dummy renderer keeping the data, the whole copy against the external mesh); the VG unit
   tests are 13 cases, 202,938 assertions. Tier (`run.sh`): `headless` (headless against windowed import: file bytes, scene
   bytes, loads both ways, same arrays), `export` (native pack holds the file and loads with the data; web pack holds none,
   holds the whole scene, loads with no data and the same array hashes; a scene reached through a `uid://` reference loads
-  from both) and a call cost check in `importscene` (`HASVG`). Shown to be able to fail: the dummy storage change disabled
+  from both) and a call cost check in `importscene` (`HASVG`, under 100 microseconds). The whole tier: 80 checks, 0 failed. Shown to be able to fail: the dummy storage change disabled
   fails the unit test (5 assertions) and leaves a headless import with no `.vgpages`; the plugin doing nothing fails the
   native pack checks (no file, the scene loads no surface); the web test forced false puts the `.vgpages` in the web pack and
-  fails four web checks.
+  fails four web checks; the call check fails (129.8 microseconds) when the RD answer reads the payload.
 - **Left.** A mesh saved to its own file still keeps its data (3d). The plugin converts `MeshInstance3D` meshes, as the
   importer collects them; if the scene had no such mesh to convert it adds the file instead, but a scene that converts one
   and also holds another imported mesh somewhere else (a `MultiMesh` made by a post-import script) would keep that one
