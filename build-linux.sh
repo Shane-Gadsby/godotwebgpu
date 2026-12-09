@@ -104,6 +104,10 @@
 #                        skipped when missing, so a nonexistent path opts out)
 #   TPZ_COPY_DIR=path    Where the .tpz is also copied (default:
 #                        /mnt/109313D2109313D2/godot-editors/templates; same rule)
+#   BUILDS_DIR=path      Where builds/<version>/ goes (default: builds/ in the main
+#                        checkout, whose templates/ links to Godot's export
+#                        templates folder). Set it for a test build that must not
+#                        replace the installed editor and templates.
 #   APP_DIR=path         Where a successful run finally installs the editor as
 #                        this machine's Godot, replacing what is there, with a
 #                        launcher in ~/.local/share/applications (default:
@@ -215,7 +219,7 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
   --jobs N                  Parallel jobs (default: nproc).
 
 Env overrides: EMSDK_DIR, EMSDK_VERSION, CCACHE_MAXSIZE, LINKER, USE_CCACHE,
-GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR, APP_DIR.
+GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR, APP_DIR, BUILDS_DIR.
 EOF
 }
 
@@ -544,7 +548,7 @@ PYEOF
 }
 
 VERSION="$(get_version)"
-OUT_DIR="$MAIN_ROOT/builds/$VERSION"
+OUT_DIR="${BUILDS_DIR:-$MAIN_ROOT/builds}/$VERSION"
 
 # Packages whatever template dirs currently exist under $OUT_DIR
 # (templates/, templates_linux/, templates_windows/, templates_macos/ --
