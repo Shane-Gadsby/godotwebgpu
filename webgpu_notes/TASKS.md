@@ -6062,7 +6062,7 @@ web Forward+. Tier `webgpu_tests/atmosphere_web`.
 light shafts run on the web for a project the export finds using the atmosphere, and the baker leaves the aerial group
 unmet exactly when the mask says no. A project without it keeps a byte-identical shader pack. Parity on scenery at
 noon, golden hour, sunset and night: largest pixel difference 1 of 255. Aerial passes 0.020 (Low) to 0.051 ms (Ultra)
-on the 4080. The export warning is gone; only clouds keep one (task 155, which must flip `Clouds::device_supported()`).
+on the 4080. The export warning is gone; clouds followed the same day (§2.80).
 An atmosphere switched on from a string the scan cannot see gets the sky without the haze. Open: the tier's scenery
 project reports 30 shader stages translated at load against 14 for the plain one (not the aerial half; not looked at).
 
@@ -6621,6 +6621,18 @@ sun energy 1) at the defaults is a dark blue-grey slab; with a flat ambient of (
 aerial perspective 0.12 and `atmosphere_aerial_color` set to the horizon colour at mix 1 it is bright white cumulus with grey
 bases (board look `clouds-shape-look-1`).
 
+**On the web** (2026-12-09, board task 155, merge `21551cf6c24`). `Clouds::device_supported()` is
+`Atmosphere::device_supported() && SceneFeatureTextures::allows(CLOUD_SHADOW)` (§4.122): one bit for the cloud passes and
+the scene's cloud shadow (binding 41, `CLOUD_SHADOW_ENABLED`), so a web project without clouds creates no `Clouds`, declares
+no texture 41 and bakes no cloud pass (`GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS` is unmet exactly then). The passes write
+rgba8 and rgba16f, core WebGPU storage formats, so nothing changed for native. Parity: mean difference 0.02 to 0.13 of 255
+at noon, overcast, sunset and with ground shadows; a 240-frame flight has a median of 0.08 once the history has filled.
+Cost on the 4080, web against native, the cloud passes alone: Low 0.14/0.11, Medium 0.30/0.28, High 0.63/0.54, Ultra
+1.29/1.26 ms; texture memory at 1080p 9.5 MB of noise plus 6.7 to 118 MB per render buffer (Low to Ultra). No web cap and
+Medium stays the default; a phone is unmeasured. Tier `webgpu_tests/clouds_web` (`--selftest` shows it can fail; the test
+project sets `time_rollover_secs` and no wind so the two renderers' clocks agree). The scan matches
+`environment_set_volumetric_clouds` as a prefix, so a project that only sets the quality also gets the bit (one texture).
+
 ### 2.81 Low latency: NVIDIA Reflex and a vendor-neutral limiter on native Vulkan `BUILT 2026-12-07; no gain measurable on the one test setup` *(AAA list item 7, board task 115)*
 
 Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here is built for the web: `drivers/webgpu`
@@ -7053,6 +7065,15 @@ maps), `ocean_spectrum.{h,cpp}` (`get_wave_statistics`), `water_surface_3d.{h,cp
 the water group's bake requirement (`GROUP_BAKE_REQUIRES_WATER`), so no new bit was taken and `shader_baker_export_plugin.cpp`
 is unchanged. `GODOT_WATER_SHADER=<file>` replaces the surface shader at run time (a developer aid, so a look can be
 tuned without relinking).
+
+**The underwater view on the web** (2026-12-09, board task 151, merge `c9445b56643`). It is a plain spatial shader with
+one material texture, so it needed no gate: `WaterSurface3D.is_underwater_effect_supported()` answers as
+`is_water_supported()`. Native against web: mean difference 1.35, 1.08 and 0.30 of 255 above, at and below the waterline;
+the submerged signal fires on the same frames. `webgpu_tests/water_web/run.sh` section 4 (`ONLY_UW=1`) checks the poses,
+the dive and that the deep frame loses its red; `UW_OFF=1` proves it can fail. The underwater and caustics shaders are
+created at run time, not baked. **A green band** on the underside near the waterline, native only, turned out to be
+NVIDIA's native Vulkan compile: every shading term matches the web, lavapipe has no band, and one unused line removes
+it; the trigger is a `pow()` inside the redundant ternary that sets `fres_u` (see §3 trap 151-a).
 
 ### 2.84 Beach sand that the sea wets: `SandMaterial3D` and the swash map `PHASE 1 DONE 2026-12-07 (native Forward+)` *(board task 129, follows 2.83)*
 
@@ -8164,6 +8185,17 @@ the world. GPU driven culling (2.76) and virtualized geometry (2.72) already tak
 **Not done, and why.** Ray traced or distance field far shadows (above). A static/dynamic split of the cascades themselves (not
 needed once the clipmap exists). Moving casters beyond 600 m. A clipmap for omni and spot lights (their maps are small; the cost is the
 cube). Forward Mobile, the web, XR.
+
+**On the web** (2026-12-09, board task 157, merge `326897d3010`). `ShadowClipmapRD::device_supported()` asks what the
+clipmap needs (a D32 array of 2048 texels and 24 layers it can draw into and sample; WebGPU guarantees 8192 and 256);
+`scene_supported()` adds `SceneFeatureTextures::allows(SHADOW_CLIPMAP)` and decides the define, bindings 46 and 47, the
+uniform set and `is_shadow_clipmap_supported()`. Two WebGPU fixes came with it: `wgsl_text_scan` now reclassifies a
+`texture_2d_array<f32>` read only by `textureGather` as `texture_depth_2d_array` (so the binding is named
+`shadow_clipmap_depth_texture`; §CLAUDE.md "depth textures must look like depth textures"), and the driver's float
+fallback for a 2D-array entry is a one-layer array view, not a 2D view (1694 validation errors before). Memory at 3.5 km:
+Low about 55 MB, Medium 218, High 252, Ultra 1007; on the web Ultra is made as High (`WEB_ENABLED` in
+`ShadowClipmap::get_settings()`). Parity RMSE near 0.0031, far 0.00025. In the tier's static scene the clipmap is cheaper
+than the cascades (0.38 against 0.58 ms busy); its own passes 0.03 ms. Tier `webgpu_tests/shadow_clipmap_web`.
 
 ### 2.90 HDR display output on Linux: the Custom tonemapper reaches the display's peak `DONE 2026-12-07 (curve and post paths; no HDR display to look at it on)` *(AAA list item 14, board task 122, tag `aaa`)*
 
@@ -9280,6 +9312,11 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   for a web project that does not use the feature. Each binding needs **its own define**: the cloud shadow (41) was
   declared under `ATMOSPHERE_ENABLED`, so turning the atmosphere on for the web declared a texture nothing bound
   ("Binding (41), set (1) was not provided"); it is `CLOUD_SHADOW_ENABLED` now, from `Clouds::shader_define()`.
+- **Trap 151-a: a native-only difference can be the native driver's.** The underwater surface showed a green band on
+  NVIDIA's native Vulkan and not on the web; the web was right. Before calling the web wrong, render each term of the
+  shader on its own on both (a debug uniform switching the output), and run the native side once on lavapipe
+  (`VK_ICD_FILENAMES` to its ICD) as an independent reference. A band that vanishes when an unused line is added to the
+  shader is a driver compile, not the maths.
 - **Trap 2.77-b: a sky that lights the scene must redraw its radiance map when the *sun* moves, and only then.** The sky
   decides whether the radiance cubemap is stale from what it knows (time, its material, the fog settings); a sun that moves
   through a directional light is none of those. The atmosphere bumps a revision counter when the sky-view LUT moves 0.6 degrees
@@ -12263,10 +12300,10 @@ know why. Each feature was checked for whether it *can* run on WebGPU, and wheth
 | Async compute (§2.86) | No: WebGPU has one queue | n/a | warning |
 | Streaming upload pacing (§2.74) | Probably: budget `writeBuffer` bytes per frame instead of mapped memory | Worth a look (task 158) | warning until then |
 | Atmosphere (§2.77) | Yes | Yes (task 154) | on the web since 2026-12-09 (sky, aerial perspective, moon, shafts), no warning |
-| Volumetric clouds (§2.80) | Yes, after the atmosphere | Yes, at Low (task 155) | warning until then |
+| Volumetric clouds (§2.80) | Yes, after the atmosphere | Yes (task 155) | on the web since 2026-12-09, full quality ladder, no warning |
 | Particle lights (§2.78) | Yes: compute into the cluster lights, no new scene texture | Yes, cheap (task 156) | on the web since 2026-12-09, no warning |
-| Shadow clipmaps (§2.89) | Yes | Lower: memory heavy (task 157) | warning until then |
-| Water, underwater view, weather (§2.79, §2.83, §2.85, §2.88) | Yes | Yes (tasks 150-152) | the ocean and weather on the web since 2026-12-09; underwater still warned |
+| Shadow clipmaps (§2.89) | Yes | Lower: memory heavy (task 157) | on the web since 2026-12-09, Ultra capped to High, no warning |
+| Water, underwater view, weather (§2.79, §2.83, §2.85, §2.88) | Yes | Yes (tasks 150-152) | all on the web since 2026-12-09, no warning |
 
 Every "yes" was gated on `SUPPORTS_TEXTURE_ARRAY_BINDINGS`, the stand-in for "not WebGPU" (§3 trap 2.77-a); none of them
 needs texture array bindings. The shared question is the Forward+ scene fragment stage's 48 sampled textures on Chrome: the
@@ -12324,7 +12361,8 @@ shader baker's WebGPU target (`get_target_scene_feature_textures()`) sets the sa
 `SceneFeatureTextures::set_bake_mask()` before it refreshes the general defines and folds it into the customisation
 hash, so the baked scene shader is the one the exported project asks for. Each feature's scene part (its define, its
 binding and the texture behind it) must ask `allows()`, all from the same answer, or `uniform_set_create` fails on the
-web. Users: weather (task 152) and the aerial perspective (task 154, phase B), then clouds (155) and clipmaps (157).
+web. Users: weather (task 152), the aerial perspective (task 154, phase B), clouds (155) and clipmaps (157); after them
+no native-only scene texture is left without one.
 If a real project ever runs out, the cheapest slot to free is packing `ltc_lut1`/`ltc_lut2` into one array, at the
 price of touching upstream's area light code.
 
