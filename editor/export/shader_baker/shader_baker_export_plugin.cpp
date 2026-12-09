@@ -771,12 +771,18 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	if (!rd->has_feature(RD::SUPPORTS_RAY_QUERY)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY;
 	}
-	// Answered as the native-only effects' device_supported() do: a target that reports no optional feature (WebGPU) has none.
-	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
-		// The atmosphere's aerial perspective passes (Atmosphere::device_supported(), the scene shader's half: a web
-		// scene has no free texture slot for the volume). Its sky passes (the LUTs the sky shader reads,
-		// Atmosphere::sky_supported()) carry no requirement, so a web target bakes them like a native one.
+	// The atmosphere's aerial perspective passes (Atmosphere::device_supported(), the scene shader's half) are baked
+	// for a target whose scene shader has room for the volume: always on a native driver, and for a web target only
+	// when the project uses the atmosphere. SceneFeatureTextures::allows() answers from the bake mask set above, the
+	// one the scene shader's defines were refreshed with, so a project without the atmosphere bakes no aerial pass and
+	// keeps its scene shader as it was. The sky passes (the LUTs the sky shader reads, Atmosphere::sky_supported())
+	// carry no requirement, so a web target bakes them like a native one.
+	if (!RendererRD::SceneFeatureTextures::allows(RendererRD::SceneFeatureTextures::AERIAL_PERSPECTIVE)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL;
+	}
+	// Answered as the other native-only effects' device_supported() do: a target that reports no optional feature
+	// (WebGPU) has none.
+	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS; // Same device test as Clouds::device_supported().
 	}
 

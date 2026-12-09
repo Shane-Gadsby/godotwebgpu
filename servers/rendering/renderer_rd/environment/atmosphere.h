@@ -56,11 +56,11 @@ public:
 	// the sun drives). It needs compute and rgba16f storage textures, which every RenderingDevice has, WebGPU included.
 	//
 	// The scene half (device_supported()): the aerial perspective volume and the scene shader's extra bindings (39 and
-	// 45) that read it. Forward+'s scene fragment stage already uses all 48 sampled textures Chrome allows, so a web
-	// build has no slot for them yet (webgpu_notes/TASKS.md section 2.77, phase B); the capability is the one no web
-	// target reports (TEXTURE_ARRAY_BINDINGS, a stand-in for "not WebGPU"), which the shader baker answers for a
-	// web target through its capability override. Every aerial shader group carries a bake requirement the web target
-	// cannot meet, and the scene shader only declares its extra binding when this is true.
+	// 45) that read it. Forward+'s scene fragment stage on the web has little room for them (webgpu_notes/TASKS.md
+	// 4.122), so there it is true only for a project that uses the atmosphere (SceneFeatureTextures::AERIAL_PERSPECTIVE,
+	// which the shader baker answers for a web target from the same project scan); every native driver says yes.
+	// The aerial shader group carries a bake requirement the baker marks unmet for a web target without it, and the
+	// scene shader only declares its extra bindings when this is true.
 	static bool sky_supported();
 	static bool device_supported();
 	// The define the sky shader reads, or an empty string where sky_supported() is false.

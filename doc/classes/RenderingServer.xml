@@ -2806,7 +2806,7 @@
 		<method name="is_atmosphere_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ (on the web, its sky only; the aerial perspective needs a native desktop driver). Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
+				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ (on the web the sky always works, and the aerial perspective haze in a project that uses the atmosphere; the volumetric clouds are not available there yet). Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
 			</description>
 		</method>
 		<method name="is_dlss_frame_generation_supported" qualifiers="const">

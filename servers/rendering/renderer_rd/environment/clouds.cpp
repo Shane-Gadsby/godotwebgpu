@@ -68,8 +68,13 @@ static double fract(double p_x) {
 Clouds *Clouds::singleton = nullptr;
 
 bool Clouds::device_supported() {
-	// As the atmosphere's: every native driver, never WebGPU (and so never the shader baker's web target).
-	return Atmosphere::device_supported();
+	// Every native driver, never WebGPU (and so never the shader baker's web target; task 155 is the web port). Not the
+	// atmosphere's scene half, which a web project that uses the atmosphere now has.
+	return Atmosphere::sky_supported() && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+}
+
+String Clouds::shader_define() {
+	return device_supported() ? "\n#define CLOUD_SHADOW_ENABLED\n" : "";
 }
 
 Clouds::QualityLevel Clouds::get_quality_level(uint32_t p_quality) {

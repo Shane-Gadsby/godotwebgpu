@@ -32,6 +32,7 @@
 
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
@@ -63,11 +64,11 @@ bool Atmosphere::sky_supported() {
 }
 
 bool Atmosphere::device_supported() {
-	// Not WebGPU: that driver reports no optional feature, and so does the shader baker's answer for a web target,
-	// which is what keeps the aerial passes and the scene shader's extra bindings out of an exported web build until a
-	// scene texture slot is free for them. Of the features every native driver reports and WebGPU cannot, this one has
-	// nothing to do with what the aerial perspective does.
-	return sky_supported() && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+	// The scene half: the aerial perspective volume and the scene shader's bindings 39 and 45. Forward+'s scene fragment
+	// stage on WebGPU has little room for them (webgpu_notes/TASKS.md 4.122), so a web build compiles them in only for a
+	// project that uses the atmosphere: SceneFeatureTextures answers yes on every native driver and, on the web, from
+	// the project (and from the baker's mask for a web target). Every user of the aerial volume asks this one question.
+	return sky_supported() && SceneFeatureTextures::allows(SceneFeatureTextures::AERIAL_PERSPECTIVE);
 }
 
 String Atmosphere::sky_shader_define() {
