@@ -88,6 +88,11 @@ ShadowClipmap::Settings ShadowClipmap::get_settings(RSE::ViewportShadowClipmapQu
 	if (p_quality == RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA) {
 		p_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH;
 	}
+	// A phone or tablet browser shares its memory with everything else on the device, so there every quality is made
+	// as Low (about 55 MB at 3.5 km). Decided by the user for board task 157.
+	if (p_quality > RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW && (OS::get_singleton()->has_feature("web_android") || OS::get_singleton()->has_feature("web_ios"))) {
+		p_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW;
+	}
 #endif
 	switch (p_quality) {
 		case RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW: {
