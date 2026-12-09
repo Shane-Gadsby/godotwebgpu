@@ -2088,6 +2088,16 @@ public:
 	// Whether uploads from loader threads can be paced (RenderingStreamingBudget): the main device, on a driver with transfer
 	// workers. WebGPU keeps the stock path.
 	bool supports_streaming_pacing() const { return is_main_instance && !driver->api_trait_get(RDD::API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY); }
+	// Whether RenderingStreamingBudget does anything: where this device paces loader threads itself, and where loader
+	// threads cannot create resources and queue them for the server thread instead (WebGPU), which RenderingServerDefault
+	// paces. That needs loader threads: without threads a section loads on the main thread, and nothing can wait there.
+	bool supports_streaming_budgets() const {
+#ifdef THREADS_ENABLED
+		return supports_streaming_pacing() || (is_main_instance && driver->api_trait_get(RDD::API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION));
+#else
+		return supports_streaming_pacing();
+#endif
+	}
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:

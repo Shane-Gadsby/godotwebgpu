@@ -1298,7 +1298,11 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 	check_setting(WEB_NATIVE_ONLY_GPU_DRIVEN, "rendering/gpu_driven/enabled");
 	check_setting(WEB_NATIVE_ONLY_LOW_LATENCY, "rendering/low_latency/mode");
 	check_setting(WEB_NATIVE_ONLY_ASYNC_COMPUTE, "rendering/rendering_device/async_compute/enabled");
-	check_setting(WEB_NATIVE_ONLY_STREAMING_PACING, "rendering/streaming/quality");
+	// Upload pacing works on the web, but only with loader threads to hold back: without thread support a section loads
+	// on the main thread, which cannot wait for the next frame's allowance.
+	if (!bool(p_preset->get("variant/thread_support"))) {
+		check_setting(WEB_NATIVE_ONLY_STREAMING_PACING, "rendering/streaming/quality");
+	}
 
 	_web_scan_dir_for_native_only("res://", found);
 
@@ -1335,7 +1339,7 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				message = TTR("Async compute (used in %s) needs a second GPU queue, and WebGPU has one. On the web it does nothing.");
 				break;
 			case WEB_NATIVE_ONLY_STREAMING_PACING:
-				message = TTR("Streaming upload pacing (used in %s) spreads uploads through mapped GPU memory, and WebGPU copies every upload instead. On the web the upload budget is not applied.");
+				message = TTR("Streaming upload pacing (used in %s) holds loader threads back to the per-frame upload budget, and this export has no thread support, so it loads on the main thread. The upload budget is not applied; turn on \"variant/thread_support\" to apply it.");
 				break;
 			case WEB_NATIVE_ONLY_MAX:
 				break;

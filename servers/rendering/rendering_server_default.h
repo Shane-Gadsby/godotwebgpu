@@ -221,10 +221,48 @@ public:
 		return ret; \
 	}
 
+	// Streaming upload pacing where loader threads cannot create GPU resources themselves (WebGPU), so they queue them
+	// for the server thread: the loader thread waits for the frame's upload allowance before it queues the data, and a
+	// streamed section's textures and meshes reach the GPU over several frames instead of in one. Elsewhere
+	// RenderingDevice paces the loader thread itself. See RenderingStreamingBudget and webgpu_notes/TASKS.md 2.74.
+	static void _pace_queued_upload(uint64_t p_bytes);
+	static uint64_t _images_size(const Vector<Ref<Image>> &p_images);
+	static uint64_t _surface_size(const RenderingServerTypes::SurfaceData &p_surface);
+
 	//these go pass-through, as they can be called from any thread
-	FUNCRIDTEX1(texture_2d, const Ref<Image> &)
-	FUNCRIDTEX2(texture_2d_layered, const Vector<Ref<Image>> &, RSE::TextureLayeredType)
-	FUNCRIDTEX6(texture_3d, Image::Format, int, int, int, bool, const Vector<Ref<Image>> &)
+	virtual RID texture_2d_create(const Ref<Image> &p_image) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_2d_initialize(ret, p_image);
+		} else {
+			_pace_queued_upload(p_image.is_valid() ? uint64_t(p_image->get_data_size()) : 0);
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_initialize, ret, p_image);
+		}
+		return ret;
+	}
+
+	virtual RID texture_2d_layered_create(const Vector<Ref<Image>> &p_layers, RSE::TextureLayeredType p_layered_type) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_2d_layered_initialize(ret, p_layers, p_layered_type);
+		} else {
+			_pace_queued_upload(_images_size(p_layers));
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_layered_initialize, ret, p_layers, p_layered_type);
+		}
+		return ret;
+	}
+
+	virtual RID texture_3d_create(Image::Format p_format, int p_width, int p_height, int p_depth, bool p_mipmaps, const Vector<Ref<Image>> &p_data) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_3d_initialize(ret, p_format, p_width, p_height, p_depth, p_mipmaps, p_data);
+		} else {
+			_pace_queued_upload(_images_size(p_data));
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_3d_initialize, ret, p_format, p_width, p_height, p_depth, p_mipmaps, p_data);
+		}
+		return ret;
+	}
+
 	FUNCRIDTEX3(texture_external, int, int, uint64_t)
 	FUNCRIDTEX1(texture_proxy, RID)
 	FUNCRIDTEX5(texture_drawable, int, int, RSE::TextureDrawableFormat, const Color &, bool)
@@ -398,6 +436,11 @@ public:
 			}
 			RSG::scene->mesh_generate_pipelines(mesh, using_server_thread);
 		} else {
+			uint64_t bytes = 0;
+			for (int i = 0; i < p_surfaces.size(); i++) {
+				bytes += _surface_size(p_surfaces[i]);
+			}
+			_pace_queued_upload(bytes);
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_initialize, mesh);
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_set_blend_shape_count, mesh, p_blend_shape_count);
 			for (int i = 0; i < p_surfaces.size(); i++) {
@@ -413,7 +456,18 @@ public:
 
 	FUNCRIDSPLIT(mesh)
 
-	FUNC2(mesh_add_surface, RID, const RenderingServerTypes::SurfaceData &)
+	virtual void mesh_add_surface(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) override {
+		WRITE_ACTION
+		if (Thread::get_caller_id() == server_thread) {
+			command_queue.flush_if_pending();
+			RSG::mesh_storage->mesh_add_surface(p_mesh, p_surface);
+		} else {
+			if (!RSG::rasterizer->can_create_resources_async()) {
+				_pace_queued_upload(_surface_size(p_surface));
+			}
+			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, p_mesh, p_surface);
+		}
+	}
 
 	FUNC1RC(int, mesh_get_blend_shape_count, RID)
 

@@ -45,6 +45,7 @@
 #include "servers/rendering/renderer_scene_cull.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/rendering_streaming_budget.h"
 
 #ifndef XR_DISABLED
 #include "servers/xr/xr_server.h"
@@ -72,6 +73,38 @@ void RenderingServerDefault::_free(RID p_rid) {
 	if (RSG::scene->free(p_rid)) {
 		return;
 	}
+}
+
+/* STREAMING */
+
+void RenderingServerDefault::_pace_queued_upload(uint64_t p_bytes) {
+	// Small resources are not worth a wait, as in RenderingDevice's own pacing. The main thread never waits: nothing
+	// would advance the frame while it did.
+	if (p_bytes < 16384 || Thread::is_main_thread()) {
+		return;
+	}
+	RenderingStreamingBudget *budget = RenderingStreamingBudget::get_singleton();
+	if (budget && budget->is_upload_pacing_active()) {
+		budget->wait_for_upload(p_bytes);
+	}
+}
+
+uint64_t RenderingServerDefault::_images_size(const Vector<Ref<Image>> &p_images) {
+	uint64_t bytes = 0;
+	for (const Ref<Image> &image : p_images) {
+		if (image.is_valid()) {
+			bytes += image->get_data_size();
+		}
+	}
+	return bytes;
+}
+
+uint64_t RenderingServerDefault::_surface_size(const RenderingServerTypes::SurfaceData &p_surface) {
+	uint64_t bytes = p_surface.vertex_data.size() + p_surface.attribute_data.size() + p_surface.skin_data.size() + p_surface.index_data.size() + p_surface.blend_shape_data.size();
+	for (const RenderingServerTypes::SurfaceData::LOD &lod : p_surface.lods) {
+		bytes += lod.index_data.size();
+	}
+	return bytes;
 }
 
 /* EVENT QUEUING */

@@ -75,7 +75,8 @@ public:
 	RenderingStreamingBudget();
 	~RenderingStreamingBudget();
 
-	// Set by RenderingDevice once it knows the driver can do paced uploads (not WebGPU, which has no transfer workers).
+	// Set by RenderingServer once the rendering device exists: true where RenderingDevice paces loader threads, and on
+	// WebGPU in a build with threads, where RenderingServerDefault paces them as they queue resources for the server thread.
 	void set_supported(bool p_supported) { supported.set_to(p_supported); }
 	bool is_supported() const { return supported.is_set(); }
 

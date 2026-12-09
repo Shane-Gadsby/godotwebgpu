@@ -164,7 +164,8 @@ GODOT_OVERLAYS="${GODOT_OVERLAYS-$MAIN_ROOT/../godotwebgpu-switch}"
 # does not replace the editor and templates the user exports with.
 EDITORS_DIR="${EDITORS_DIR:-/mnt/109313D2109313D2/godot-editors/editors}"
 TPZ_COPY_DIR="${TPZ_COPY_DIR:-/mnt/109313D2109313D2/godot-editors/templates}"
-APP_DIR="${APP_DIR:-/mnt/109313D2109313D2/applications/godot-webgpu}"
+DEFAULT_APP_DIR="/mnt/109313D2109313D2/applications/godot-webgpu"
+APP_DIR="${APP_DIR:-$DEFAULT_APP_DIR}"
 # Pinned so a run doesn't ask the npm registry for the newest vsce every time.
 VSCE_VERSION="3.9.2"
 
@@ -1167,6 +1168,12 @@ install_app() {
 	fi
 	cp misc/logo/icon.svg "$APP_DIR/godot-webgpu.svg"
 
+	# A run with APP_DIR pointed elsewhere (a test build in a scratch folder) installs there but leaves the launcher
+	# alone: the desktop's one launcher must keep opening the real app, not a copy that is deleted after the test.
+	if [[ "$APP_DIR" != "$DEFAULT_APP_DIR" ]]; then
+		ok "App -> $APP_DIR/godot-webgpu (launcher left alone: APP_DIR is not $DEFAULT_APP_DIR)"
+		return
+	fi
 	local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 	mkdir -p "$desktop_dir"
 	cat > "$desktop_dir/godot-webgpu.desktop" <<- DESKTOP

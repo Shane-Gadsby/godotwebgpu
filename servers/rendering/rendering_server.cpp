@@ -4302,8 +4302,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/free_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/section_attach_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
 #ifdef RD_ENABLED
-	// The display server creates the rendering device before this server exists, so ask it now.
-	streaming_budget->set_supported(RenderingDevice::get_singleton() && RenderingDevice::get_singleton()->supports_streaming_pacing());
+	// The display server normally creates the rendering device before this server exists, so ask it now. Where it comes
+	// later (the web render thread), RenderingDevice::initialize() sets it.
+	streaming_budget->set_supported(RenderingDevice::get_singleton() && RenderingDevice::get_singleton()->supports_streaming_budgets());
 #endif
 	{
 		const int quality = GLOBAL_GET("rendering/streaming/quality");

@@ -4776,7 +4776,7 @@
 		<method name="streaming_is_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the streaming budgets do something on this renderer. They need the Vulkan, Direct3D 12 or Metal driver; on a web export (WebGPU) and with the Compatibility renderer they have no effect and this returns [code]false[/code]. Use it to hide the option in a graphics menu.
+				Returns [code]true[/code] if the streaming budgets do something on this renderer. They need the Vulkan, Direct3D 12, Metal or WebGPU driver; with the Compatibility renderer, and in a web export without thread support (which loads on the main thread), they have no effect and this returns [code]false[/code]. Use it to hide the option in a graphics menu.
 				[b]Note:[/b] It is only known once the rendering device exists, so ask after the first frame.
 			</description>
 		</method>

@@ -32,9 +32,16 @@ var ops_desc := ""
 var frame := 0
 var vp: RID
 var startup_sections := 2
+var subvp := OS.get_environment("SUBVP") != ""
+var sub_threads := true
 
 func _ready() -> void:
-	for a in OS.get_cmdline_user_args():
+	var args := OS.get_cmdline_user_args()
+	if OS.has_feature("web"):
+		var q = JavaScriptBridge.eval("location.search.substring(1)")
+		if q is String and q != "":
+			args = PackedStringArray(Array(q.split("&")))
+	for a in args:
 		var kv := a.split("=")
 		match kv[0]:
 			"mode": mode = kv[1]
@@ -48,8 +55,10 @@ func _ready() -> void:
 			"attach": attach_ms = float(kv[1])
 			"hud": hud_on = kv[1] == "1"
 			"label": label_text = kv[1]
+			"subvp": subvp = kv[1] == "1"
+			"subthreads": sub_threads = kv[1] == "1"
 	holder = self
-	if OS.get_environment("SUBVP") != "":
+	if subvp:
 		var c := SubViewportContainer.new()
 		add_child(c)
 		var sv := SubViewport.new()
@@ -125,6 +134,8 @@ func _instance_staged(i: int, ps: PackedScene) -> void:
 	staged.append([n, kids])
 
 func _instance(i: int, ps: PackedScene) -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(window.flyMarks = window.flyMarks || []).push(['instance', %d, performance.now()])" % i)
 	var t0 := Time.get_ticks_usec()
 	var n: Node3D = ps.instantiate()
 	_op("instantiate", t0)
@@ -174,6 +185,10 @@ func _process(delta: float) -> void:
 		f.store_string("\n".join(rows))
 		f.close()
 		print("STATS ", RenderingServer.streaming_get_stats(), " supported=", RenderingServer.streaming_is_supported(), " quality=", RenderingServer.streaming_get_quality())
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("window.flyDone = true")
+			set_process(false)
+			return
 		get_tree().quit()
 
 func _stream() -> void:
@@ -214,7 +229,7 @@ func _stream() -> void:
 			if not requested.has(i):
 				requested[i] = true
 				var t0 := Time.get_ticks_usec()
-				ResourceLoader.load_threaded_request(path, "", true)
+				ResourceLoader.load_threaded_request(path, "", sub_threads)
 				_op("req", t0)
 			else:
 				if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:

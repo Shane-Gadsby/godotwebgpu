@@ -5343,8 +5343,9 @@ path:
    first draws the resource its copy is long done and `_submit_transfer_workers()` has nothing to wait for. The wait is
    bounded (30 ms, so a loader the main thread is blocking on cannot deadlock) and one resource bigger than the budget
    still passes once per frame. At Balanced the loader threads held 138 uploads (1.5 GB) to at most 11.2 MB a frame
-   and waited 1.7 s in total over a 22 s flight. Not used on the web: `RenderingDevice::supports_streaming_pacing()`
-   is false where `buffer_map()` is a shadow copy.
+   and waited 1.7 s in total over a 22 s flight. On the web the same budget holds loader threads back one step
+   earlier, before they queue the resource for the server thread (§4.123); a web export without thread support has
+   nothing to hold back.
 2. **Budgeted resource frees** (`RenderingDevice::_free_pending_resources(frame, force)`): stops after a time budget and
    goes on the next time the frame slot comes round; the teardown in `finalize()` forces it. Safe because anything left
    is only freed later than strictly needed. In the runs above it never had to defer at 1 ms (`frees_deferred` 0): the
@@ -5386,9 +5387,8 @@ stays a restart, because the shaders are built with the feedback writes at start
 **Not done, and why.** Release-template numbers (a long build, and the dev numbers are inflated); the renderer's own
 first-draw cost for a section's instances (above); a pop-in measure (how late a section arrives with pacing on: the
 bounded 30 ms wait means it never deadlocks, but a Strict budget on a slow disk can arrive after the camera); a
-`SectionStreamer` that decides which sections to load from a position (the game does that, with `load_section`); web
-(unsupported by design, and the web build was not rebuilt: `drivers/webgpu` sees none of it, but `rendering_device.cpp`
-is shared, so a web compile is the check to run before merging).
+`SectionStreamer` that decides which sections to load from a position (the game does that, with `load_section`). The web
+is done since 2026-12-09, in builds with threads: §4.123.
 
 ### 2.75 Shader and pipeline stutter: measured, and the one hitch left is fixed `DONE` *(board task 110; native Vulkan Forward+)*
 
@@ -12300,7 +12300,7 @@ know why. Each feature was checked for whether it *can* run on WebGPU, and wheth
 | Virtual geometry (§2.72), GPU-driven culling (§2.76) | Not until WebGPU ships multi-draw indirect with a count (Chrome's is experimental) | Revisit then | warning |
 | Low latency (§2.81) | No: the browser paces the page | n/a | warning |
 | Async compute (§2.86) | No: WebGPU has one queue | n/a | warning |
-| Streaming upload pacing (§2.74) | Probably: budget `writeBuffer` bytes per frame instead of mapped memory | Worth a look (task 158) | warning until then |
+| Streaming upload pacing (§2.74) | Yes with thread support: loader threads wait before they queue a resource (§4.123) | Yes, measured (task 158) | on the web since 2026-12-09; warning only for an export without thread support |
 | Atmosphere (§2.77) | Yes | Yes (task 154) | on the web since 2026-12-09 (sky, aerial perspective, moon, shafts), no warning |
 | Volumetric clouds (§2.80) | Yes, after the atmosphere | Yes (task 155) | on the web since 2026-12-09, full quality ladder, no warning |
 | Particle lights (§2.78) | Yes: compute into the cluster lights, no new scene texture | Yes, cheap (task 156) | on the web since 2026-12-09, no warning |
@@ -12367,6 +12367,68 @@ web. Users: weather (task 152), the aerial perspective (task 154, phase B), clou
 no native-only scene texture is left without one.
 If a real project ever runs out, the cheapest slot to free is packing `ltc_lut1`/`ltc_lut2` into one array, at the
 price of touching upstream's area light code.
+
+### 4.123 Streaming upload pacing on the web: measured, then built for exports with threads (December 2026) *(board task 158)*
+
+**The question.** §2.74's upload budget did nothing on the web (`streaming_is_supported()` false, export warning). Do web
+exports hitch when a streamed section's textures upload, and would a per-frame byte budget help?
+
+**The rig.** `webgpu_tests/streaming_hitch/web/`: `export.sh` exports the §2.74 rig (`fly.gd`, which now reads its
+arguments from the page's query string on the web) with one set of generated sections, nothreads, `threads` (its own render
+thread) or `threads_main` (threads, rendering on the main thread, so the page can see the GPU calls); `measure_web.mjs`
+flies it in real-GPU Chrome and records per animation frame the interval, the rAF callback's time, the bytes and time inside
+`GPUQueue.writeBuffer`/`writeTexture`/`submit`, and when `onSubmittedWorkDone` resolves (the frame's GPU time and how late it
+lands). The page is 480x270 with the 1920x1080 view in a SubViewport (`subvp=1`), per pb proc gpu-under-xvfb: at full
+window size the Xvfb copy alone made every frame 47 ms and hid everything. Sections: six DXT5 textures each, 2048 (32 MB a
+section) or 4096 (128 MB), flown at 250 m/s, one section a second. RTX 4080 SUPER, Chrome on Xvfb, 60 Hz, release templates.
+
+**What it showed, before any change.**
+
+- Every upload goes through `writeBuffer` (the transfer workers' staging buffers), none through `writeTexture`. The main
+  thread's own cost is small: 1.5 ms of `writeBuffer` per 32 MB, 9 ms per 128 MB.
+- The cost is on the GPU side, about 0.4 to 0.6 ms per MB in the frame that flushes it: a 32 MB frame takes 27 ms of GPU
+  time against 7.7, a 128 MB frame 45 to 55 ms, and the frame lands 33 ms (2k) or 70 to 78 ms (4k) after it started,
+  so the screen repeats one to four frames per section.
+- With threads, the uploads already arrive split as the loader finishes them (about 43 MB a frame over three to six
+  frames), but each of those frames costs 20 to 35 ms on the GPU: a longer hitch, not a smaller one.
+
+So yes, worth pacing: the bytes per frame are the cost.
+
+**Why the native pacing could not just be switched on.** Natively a loader thread creates the texture through
+`RenderingDevice` itself, and `_pace_upload()` holds it there. On WebGPU, `RendererCompositorRD::can_create_resources_async()`
+is false (pipelines must be created on the device's thread, `API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION`), so a
+loader thread never reaches `RenderingDevice`: `RenderingServerDefault` queues the creation for the server thread, which
+runs every queued texture of the section in the same frame.
+
+**What was built.** `RenderingServerDefault` now waits on the same `RenderingStreamingBudget` in the loader thread, just
+before it queues `texture_2d_create`, `texture_2d_layered_create`, `texture_3d_create`, `mesh_create_from_surfaces` or
+`mesh_add_surface` data of 16 KB and up (`_pace_queued_upload()`), only when the backend cannot create resources
+asynchronously and never on the main thread. The decision is `RenderingDevice::supports_streaming_budgets()`: the native
+case, or WebGPU in a build with `THREADS_ENABLED`. A nothreads export loads on the main thread, which cannot wait for the next
+frame's allowance, so it stays unsupported and keeps the export warning (now only when `variant/thread_support` is off,
+saying so). The device sets the flag itself in `RenderingDevice::initialize()` as well as the server's constructor: on the
+web render thread the device is created after the server, and the constructor found no device (the first build reported
+`supported=false` on exactly that export). `_pace_upload()` now checks `supports_streaming_pacing()` itself, so the
+device-level path never runs on a shadow-copy backend. Budgeted frees (item 2 of §2.74) now also apply on threaded web
+exports; native behaviour is unchanged (native check: 48 paced uploads in an 8 s flight, at most 11.2 MB a frame).
+
+**Result**, threads with rendering on the main thread, 4k sections, three interleaved runs each (the machine was in use):
+
+| | frame interval p99 | worst frame | frames in 23 s (60 Hz = 1380) | GPU time p99 |
+|---|---|---|---|---|
+| quality Off | 35.5 / 69.4 / 73.3 ms | 53 / 159 / 130 ms | 1316 / 1237 / 1186 | 42 to 92 ms |
+| quality Balanced (12 MB a frame) | 17.6 / 17.5 / 17.6 ms | 23.6 / 17.6 / 17.7 ms | 1380 / 1376 / 1380 | 24 to 27 ms |
+
+Loaders waited 2.8 s in total over the 25 s flight (at most 30 ms per resource, nine to twelve timeouts), and nothing
+arrived late enough to matter at 250 m/s with two sections loaded ahead. The separate-render-thread export paces the
+same 325 uploads (main thread's frame interval p99 44.6 to 32.7 ms; its GPU time is out of the page's reach). The graph
+is on board task 158.
+
+**Found on the way.** A threaded web export with `load_threaded_request(path, "", true)` (sub-threads) creates every
+texture of the section twice: 169 large GPU textures against 91 without sub-threads, twice the upload bytes and the VRAM.
+Native loads each once with sub-threads. Not chased here: board task 161. `fly.gd` takes `subthreads=0` to compare.
+Also `build-linux.sh` wrote the desktop launcher at whatever `APP_DIR` named, so a test build into a scratch folder
+repointed the user's launcher at a copy about to be deleted; it now writes the launcher only for the default `APP_DIR`.
 
 ## 5. References: retired docs
 

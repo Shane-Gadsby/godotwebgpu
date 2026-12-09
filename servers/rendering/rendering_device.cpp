@@ -1014,7 +1014,9 @@ RenderingDevice::Buffer *RenderingDevice::_get_buffer_from_owner(RID p_buffer) {
 // the fence, so the main thread finds the resource ready when it first draws it. Returns true when the caller must do
 // that. See RenderingStreamingBudget and webgpu_notes/TASKS.md section 2.74.
 bool RenderingDevice::_pace_upload(uint64_t p_bytes) {
-	if (!is_main_instance || Thread::is_main_thread() || Thread::get_caller_id() == render_thread_id) {
+	// Where buffer_map() is a CPU shadow copy (WebGPU), loader threads do not create resources here: they queue them for
+	// the server thread, and RenderingServerDefault paces that instead.
+	if (!supports_streaming_pacing() || Thread::is_main_thread() || Thread::get_caller_id() == render_thread_id) {
 		return false;
 	}
 	RenderingStreamingBudget *budget = RenderingStreamingBudget::get_singleton();
@@ -9987,6 +9989,11 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 	// Find the best method available for VRS on the current hardware.
 	_vrs_detect_method();
+
+	// Where the device comes after the rendering server (the web render thread), the server found no device to ask.
+	if (is_main_instance && RenderingStreamingBudget::get_singleton()) {
+		RenderingStreamingBudget::get_singleton()->set_supported(supports_streaming_budgets());
+	}
 
 	return OK;
 }

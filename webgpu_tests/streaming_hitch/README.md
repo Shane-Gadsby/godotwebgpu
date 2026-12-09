@@ -28,3 +28,20 @@ Read the notes' traps 2.74-a and 2.74-b before trusting a wall-clock number: Xvf
 moves percentiles by 2x. The window is 160x90 with the 3D view in a 1920x1080 SubViewport (`SUBVP=1`) for the same
 reason. `fly.gd` prints `RenderingServer.streaming_get_stats()` at the end, which should not be all zeros for a run
 meant to exercise pacing. The generated sections are not committed.
+
+## On the web (board task 158, TASKS.md 4.123)
+
+`web/` measures the same flight in a web export, in real-GPU Chrome: per animation frame, the interval, the bytes and
+time inside `GPUQueue.writeBuffer`/`writeTexture`, and the frame's GPU time (`onSubmittedWorkDone`). Hold the GPU lock.
+
+```bash
+# From a folder holding fly.gd's sections (gen.gd, as above; DXT textures, so desktop Chrome only):
+web/export.sh /tmp/exp4k sec4k release threads_main    # nothreads | threads (own render thread) | threads_main
+cd web && xvfb-run -a -s "-screen 0 1920x1080x24" node measure_web.mjs --dir /tmp/exp4k --out /tmp/q2.json \
+    --query "mode=threaded&dir=sec4k&nsec=6&secs=25&ahead=2&subvp=1&quality=2"
+```
+
+The query string is `fly.gd`'s arguments (`subthreads=0` turns off the loader's sub-threads). Use `threads_main` to see
+GPU times: with `threads` the GPU calls run in the render thread's worker, out of the page's reach, and only the main
+thread's frame interval is measured. The page is 480x270 with the view rendered at 1920x1080 in a SubViewport
+(`subvp=1`): a full-size window on Xvfb spends ~47 ms a frame copying and hides everything else (pb proc gpu-under-xvfb).
