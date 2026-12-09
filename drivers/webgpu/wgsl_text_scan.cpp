@@ -612,6 +612,12 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 	// light in Cube shadow mode -- the default -- cast no shadow at all.
 	static const char *const TEX_TYPE_CUBE = "texture_cube<f32>";
 	static const int TEX_TYPE_CUBE_LEN = 17;
+	// Depth texture arrays read by gather alone: the scene shaders' shadow clipmap (`shadow_clipmap_depth_texture`, a
+	// D32 array drawn as depth and compared by hand after textureGather). Left as texture_2d_array<f32> the real
+	// array could not be bound and the clipmap would read a blank one. Only gather qualifies: the other reads of an
+	// array (a sample, a load) have not been needed, so they disqualify rather than get rewritten untested.
+	static const char *const TEX_TYPE_ARRAY = "texture_2d_array<f32>";
+	static const int TEX_TYPE_ARRAY_LEN = 21;
 	// textureSampleBias/textureSampleGrad are NOT defined for texture_depth_2d
 	// in WGSL at all (depth textures don't support mip bias/gradient
 	// sampling) -- deliberately excluded here so any texture used via either
@@ -634,6 +640,7 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 		CANDIDATE_2D,
 		CANDIDATE_MULTISAMPLED,
 		CANDIDATE_CUBE,
+		CANDIDATE_2D_ARRAY,
 	};
 	struct Candidate {
 		std::string name;
@@ -643,9 +650,9 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 		CandidateKind kind = CANDIDATE_2D;
 	};
 	std::vector<Candidate> candidates;
-	for (int pass = 0; pass < 3; pass++) {
-		const char *tex_type = pass == 0 ? TEX_TYPE : (pass == 1 ? TEX_TYPE_MS : TEX_TYPE_CUBE);
-		int tex_type_len = pass == 0 ? TEX_TYPE_LEN : (pass == 1 ? TEX_TYPE_MS_LEN : TEX_TYPE_CUBE_LEN);
+	for (int pass = 0; pass < 4; pass++) {
+		const char *tex_type = pass == 0 ? TEX_TYPE : (pass == 1 ? TEX_TYPE_MS : (pass == 2 ? TEX_TYPE_CUBE : TEX_TYPE_ARRAY));
+		int tex_type_len = pass == 0 ? TEX_TYPE_LEN : (pass == 1 ? TEX_TYPE_MS_LEN : (pass == 2 ? TEX_TYPE_CUBE_LEN : TEX_TYPE_ARRAY_LEN));
 		CandidateKind kind = (CandidateKind)pass;
 		const char *scan = wgsl;
 		while (true) {
@@ -879,7 +886,7 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 			}
 
 			bool matched_call = false;
-			for (int fi = 0; fi < CALL_FN_COUNT; fi++) {
+			for (int fi = 0; fi < CALL_FN_COUNT && c.kind != CANDIDATE_2D_ARRAY; fi++) {
 				const char *fn = CALL_FNS[fi];
 				size_t fn_len = strlen(fn);
 				int64_t probe = pos;
@@ -1032,7 +1039,7 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 		Edit decl_edit;
 		decl_edit.start = c.type_start;
 		decl_edit.end = c.type_start + c.type_len;
-		decl_edit.replacement = c.kind == CANDIDATE_MULTISAMPLED ? "texture_depth_multisampled_2d" : (c.kind == CANDIDATE_CUBE ? "texture_depth_cube" : "texture_depth_2d");
+		decl_edit.replacement = c.kind == CANDIDATE_MULTISAMPLED ? "texture_depth_multisampled_2d" : (c.kind == CANDIDATE_CUBE ? "texture_depth_cube" : (c.kind == CANDIDATE_2D_ARRAY ? "texture_depth_2d_array" : "texture_depth_2d"));
 		edits.push_back(decl_edit);
 		for (const Edit &ce : call_edits) {
 			edits.push_back(ce);

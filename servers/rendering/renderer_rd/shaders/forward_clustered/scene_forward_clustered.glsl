@@ -1079,10 +1079,10 @@ float shadow_clipmap_tap(uint p_level, uint p_dynamic_layer, vec2 p_uv, float p_
 	vec2 texel = p_uv * p_resolution - 0.5;
 	vec2 f = fract(texel);
 	vec2 corner = (floor(texel) + 1.0) / p_resolution;
-	vec4 d = textureGather(sampler2DArray(shadow_clipmap_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_level)), 0);
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_level)), 0);
 	if (p_dynamic_layer != 0xFFFFFFFFu) {
 		// The moving casters of the level: whichever is nearer to the light, the cached or the moving one, shadows.
-		d = max(d, textureGather(sampler2DArray(shadow_clipmap_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_dynamic_layer)), 0));
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_dynamic_layer)), 0));
 	}
 	vec4 lit = vec4(greaterThan(vec4(p_ref), d)); // x: (0,1), y: (1,1), z: (1,0), w: (0,0).
 	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
