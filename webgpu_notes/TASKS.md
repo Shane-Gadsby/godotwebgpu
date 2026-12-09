@@ -7073,7 +7073,8 @@ the submerged signal fires on the same frames. `webgpu_tests/water_web/run.sh` s
 the dive and that the deep frame loses its red; `UW_OFF=1` proves it can fail. The underwater and caustics shaders are
 created at run time, not baked. **A green band** on the underside near the waterline, native only, turned out to be
 NVIDIA's native Vulkan compile: every shading term matches the web, lavapipe has no band, and one unused line removes
-it; the trigger is a `pow()` inside the redundant ternary that sets `fres_u` (see §3 trap 151-a).
+it; the trigger is a `pow()` inside the redundant ternary that sets `fres_u` (see §3 trap 151-a). Fixed by dropping
+the ternary (`6cdf6754752`, the user's choice): the band corner's native-web difference went from mean 5.31, max 61 to 0, max 1.
 
 ### 2.84 Beach sand that the sea wets: `SandMaterial3D` and the swash map `PHASE 1 DONE 2026-12-07 (native Forward+)` *(board task 129, follows 2.83)*
 
@@ -8194,7 +8195,8 @@ uniform set and `is_shadow_clipmap_supported()`. Two WebGPU fixes came with it: 
 `shadow_clipmap_depth_texture`; §CLAUDE.md "depth textures must look like depth textures"), and the driver's float
 fallback for a 2D-array entry is a one-layer array view, not a 2D view (1694 validation errors before). Memory at 3.5 km:
 Low about 55 MB, Medium 218, High 252, Ultra 1007; on the web Ultra is made as High (`WEB_ENABLED` in
-`ShadowClipmap::get_settings()`). Parity RMSE near 0.0031, far 0.00025. In the tier's static scene the clipmap is cheaper
+`ShadowClipmap::get_settings()`). In a phone or tablet browser (`web_android`, `web_ios`) every quality is made as Low (the
+user's choice, `1a77bf81bd2`); the tier checks it with an Android user agent (High: 54.5 MB there, 251.7 MB on the desktop). Parity RMSE near 0.0031, far 0.00025. In the tier's static scene the clipmap is cheaper
 than the cascades (0.38 against 0.58 ms busy); its own passes 0.03 ms. Tier `webgpu_tests/shadow_clipmap_web`.
 
 ### 2.90 HDR display output on Linux: the Custom tonemapper reaches the display's peak `DONE 2026-12-07 (curve and post paths; no HDR display to look at it on)` *(AAA list item 14, board task 122, tag `aaa`)*

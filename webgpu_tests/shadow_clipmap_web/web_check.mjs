@@ -4,6 +4,7 @@
 // the adapter is not the real card.
 //
 //   node web_check.mjs --dir <export dir> --query "?mode=near" --wait FROZEN [--png file] [--video dir] [--seconds 9]
+//   --ua <user agent> sets the page's navigator.userAgent (the phone cap: web_android, web_ios).
 //   --video records the page (Playwright's screencast, webm) for --seconds after the marker; the caller encodes H.264.
 import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
@@ -30,6 +31,8 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 const browser = await launchBrowser('chrome', { mode: 'real', headless: false });
 const ctxOpts = { viewport: { width: 1280, height: 720 } };
+// --ua <string>: the page's navigator.userAgent, which is what OS.has_feature("web_android") / ("web_ios") read.
+if (arg('ua', '')) ctxOpts.userAgent = arg('ua', '');
 if (VIDEO) ctxOpts.recordVideo = { dir: VIDEO, size: { width: 1280, height: 720 } };
 const ctxStart = Date.now();
 const context = await browser.newContext(ctxOpts);

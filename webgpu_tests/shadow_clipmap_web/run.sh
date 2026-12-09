@@ -100,6 +100,17 @@ grep -q "SHADOWCLIPMAP supported=true quality=$Q setting=8" <<<"$out" || fail "t
 out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_noclipmap" --query "?mode=near" --wait FROZEN 2>&1)"
 grep -q "SHADOWCLIPMAP_SCENE setting=0" <<<"$out" || fail "the control export's setting is not 0"
 
+# The phone cap (board task 157): in a phone or tablet browser every quality is made as Low. High asked for under an
+# Android user agent must take Low's memory (13 layers of 1024 texels: 54525952 bytes), and under the desktop one more.
+android_ua="Mozilla/5.0 (Linux; Android 15; motorola razr 60) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=near&q=3" --wait FROZEN --ua "$android_ua" 2>&1)"
+phone_bytes="$(grep -o "CLIPMAP_INFO [0-9]*" <<<"$out" | awk '{print $2}')"
+out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=near&q=3" --wait FROZEN 2>&1)"
+desk_bytes="$(grep -o "CLIPMAP_INFO [0-9]*" <<<"$out" | awk '{print $2}')"
+echo "PHONE CAP: High under an Android user agent $phone_bytes bytes, on the desktop $desk_bytes bytes"
+[[ -n "$phone_bytes" && "$phone_bytes" -le 60000000 ]] || fail "the phone cap: High under an Android user agent took ${phone_bytes:-no} bytes, not Low's"
+[[ -n "$desk_bytes" && "$desk_bytes" -gt 200000000 ]] || fail "the phone cap: High on the desktop took ${desk_bytes:-no} bytes, so it is capped there too"
+
 # Native vs web stills. The control's web picture is the cascades, which the clipmap must not look like.
 nat="$("$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=near --q=$Q --out="$SCRATCH/shots" 2>&1)"
 grep -q "SHADER ERROR" <<<"$nat" && fail "native shader error"
