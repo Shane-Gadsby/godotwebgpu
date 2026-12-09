@@ -134,7 +134,7 @@
 		<method name="is_underwater_effect_supported" qualifiers="static">
 			<return type="bool" />
 			<description>
-				[code]true[/code] where the underwater pass can be drawn: the same renderers as [method RenderingServer.is_water_supported] (native Vulkan with the Forward+ renderer; not in web exports yet). Where it is [code]false[/code] the surface is simply not drawn from below, and [method is_camera_underwater] and [signal camera_submerged_changed] are still there to drive a fog of your own.
+				[code]true[/code] where the underwater pass can be drawn: the same renderers as [method RenderingServer.is_water_supported] (the Forward+ renderer, on a native desktop driver or in a web export). Where it is [code]false[/code] the surface is simply not drawn from below, and [method is_camera_underwater] and [signal camera_submerged_changed] are still there to drive a fog of your own.
 			</description>
 		</method>
 		<method name="request_shore_capture">
