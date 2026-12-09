@@ -1,7 +1,7 @@
 // The web half of the atmosphere sky parity check (TASKS.md 2.77 phase A): serves an export of project/, drives it in
 // real-GPU Chrome and saves a PNG per shot (and per sweep frame), named as run_native.sh names them.
 //
-//   xvfb-run -a -s "-screen 0 1920x1080x24" node capture_web.mjs --dir <export dir> --out <png dir> [--shots a,b] [--sweep N]
+//   xvfb-run -a -s "-screen 0 1920x1080x24" node capture_web.mjs --dir <export dir> --out <png dir> [--shots a,b] [--sweep N] [--sweep-geo] [--aerial 0..1]
 //
 // Hold the GPU lock for the run. Exits 1 when the engine logs an error, a validation error appears, or a shot is black.
 import { createServer } from 'http';
@@ -14,6 +14,8 @@ const DIR = resolve(arg('dir'));
 const OUT = resolve(arg('out'));
 const SHOTS = arg('shots', 'noon,golden_hour,sunset,dusk,night,stars').split(',').filter(Boolean);
 const SWEEP = +arg('sweep', 0);
+const SWEEP_GEO = process.argv.includes('--sweep-geo');
+const AERIAL = arg('aerial', null);
 mkdirSync(OUT, { recursive: true });
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.pck': 'application/octet-stream', '.png': 'image/png' };
@@ -40,6 +42,7 @@ const info = await assertRealAdapter(page, { minSampledTextures: 48, label: 'atm
 console.log('adapter', JSON.stringify(info));
 await page.goto(url, { waitUntil: 'load' });
 await page.waitForFunction(() => window.atmoReady === true, null, { timeout: 120000 });
+console.log('scene_feature_textures setting in the running project:', await page.evaluate(() => window.atmoSetting));
 
 const frames = async (n) => {
 	const start = await page.evaluate(() => window.atmoDraws);
@@ -47,6 +50,7 @@ const frames = async (n) => {
 };
 const snap = async (file) => { await page.locator('canvas').first().screenshot({ path: join(OUT, file) }); };
 
+if (AERIAL !== null) await page.evaluate((v) => window.atmoAerial(+v), AERIAL);
 await frames(60);
 for (const s of SHOTS) {
 	await page.evaluate((n) => window.atmoShot(n), s);
@@ -55,10 +59,13 @@ for (const s of SHOTS) {
 	console.log('SHOT', s);
 }
 for (let f = 0; f < SWEEP; f++) {
-	await page.evaluate((t) => window.atmoSweep(t), f / Math.max(SWEEP - 1, 1));
+	await page.evaluate(([g, t]) => (g ? window.atmoSweepGeo : window.atmoSweep)(t), [SWEEP_GEO, f / Math.max(SWEEP - 1, 1)]);
 	await frames(14);
 	await snap(`sweep_${String(f).padStart(4, '0')}.png`);
 }
+// Shaders the engine had to translate at load time instead of finding them baked: a gap in the export-time bake.
+const stats = await page.evaluate(() => { const s = globalThis.godotWebGPUShaderStats; return s ? { baked: s.baked, translated: s.translated, names: s.translatedShaders } : null; });
+console.log('shader sources:', JSON.stringify(stats));
 await browser.close();
 server.close();
 if (problems.length) { console.log(`FAIL: ${problems.length} problem(s) logged`); process.exit(1); }

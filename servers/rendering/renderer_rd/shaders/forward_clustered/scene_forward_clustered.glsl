@@ -1349,7 +1349,7 @@ vec4 atmosphere_aerial_process(vec2 screen_uv, float z) {
 }
 #endif // ATMOSPHERE_ENABLED
 
-#ifdef ATMOSPHERE_ENABLED
+#ifdef CLOUD_SHADOW_ENABLED
 // How much of the sun the volumetric clouds let through to a position: p_rel is the position from the camera along the
 // world's axes, p_y its height in the world. The map is in a frame perpendicular to the sun, so a point and the same point
 // raised along the sun's rays read the same texel. 1 where there is no cloud; surfaces above the layer's base are
@@ -1362,7 +1362,7 @@ float cloud_shadow_process(vec3 p_rel, float p_y) {
 	float inside = clamp((implementation_data.cloud_shadow_top_y - p_y) / max(implementation_data.cloud_shadow_top_y - implementation_data.cloud_shadow_base_y, 1.0), 0.0, 1.0);
 	return mix(1.0, transmittance, inside * edge * implementation_data.cloud_shadow_strength);
 }
-#endif // ATMOSPHERE_ENABLED
+#endif // CLOUD_SHADOW_ENABLED
 
 vec4 fog_process(vec3 vertex) {
 	vec3 fog_color = scene_data_block.data.fog_light_color;
@@ -2997,7 +2997,7 @@ void fragment_shader(in SceneData scene_data) {
 					}
 				} // shadows
 
-#if defined(ATMOSPHERE_ENABLED) && !defined(USE_MULTIVIEW)
+#if defined(CLOUD_SHADOW_ENABLED) && !defined(USE_MULTIVIEW)
 				if (implementation_data.cloud_shadow_enabled) {
 					// The sun's own light only: the directional light that points where the clouds' map was made for.
 					vec3 light_world = vec3(dot(scene_data.inv_view_matrix[0].xyz, directional_lights.data[i].direction), dot(scene_data.inv_view_matrix[1].xyz, directional_lights.data[i].direction), dot(scene_data.inv_view_matrix[2].xyz, directional_lights.data[i].direction));

@@ -556,6 +556,9 @@ layout(set = 1, binding = 33) uniform texture3D volumetric_fog_texture;
 #ifdef ATMOSPHERE_ENABLED
 layout(set = 1, binding = 39) uniform texture3D atmosphere_aerial_texture;
 layout(set = 1, binding = 45) uniform texture3D atmosphere_aerial_moon_texture;
+#endif
+
+#ifdef CLOUD_SHADOW_ENABLED
 layout(set = 1, binding = 41) uniform texture2D cloud_shadow_texture;
 #endif
 

@@ -56,6 +56,10 @@ public:
 	// The clouds ride on the atmosphere (the sun's light, the sky's ambient and the aerial perspective all come from its
 	// tables), so they exist wherever it does, and never on WebGPU.
 	static bool device_supported();
+	// The define the scene shader reads for the cloud shadow's binding, or an empty string where device_supported() is
+	// false. It is not the atmosphere's: a web project that uses the atmosphere has its aerial perspective but not yet
+	// the clouds, and must not declare a texture nothing binds.
+	static String shader_define();
 
 	struct QualityLevel {
 		float scale; // The trace image's size, as a fraction of the frame's.

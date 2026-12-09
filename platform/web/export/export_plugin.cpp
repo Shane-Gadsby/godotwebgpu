@@ -1135,7 +1135,6 @@ enum WebNativeOnlyFeature {
 	WEB_NATIVE_ONLY_LOW_LATENCY,
 	WEB_NATIVE_ONLY_ASYNC_COMPUTE,
 	WEB_NATIVE_ONLY_STREAMING_PACING,
-	WEB_NATIVE_ONLY_ATMOSPHERE,
 	WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS,
 	WEB_NATIVE_ONLY_SHADOW_CLIPMAPS,
 	WEB_NATIVE_ONLY_WEATHER,
@@ -1167,8 +1166,6 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },
 	{ "set_low_latency_mode", WEB_NATIVE_ONLY_LOW_LATENCY },
 	{ "set_async_compute_enabled", WEB_NATIVE_ONLY_ASYNC_COMPUTE },
-	{ "atmosphere_enabled", WEB_NATIVE_ONLY_ATMOSPHERE },
-	{ "environment_set_atmosphere", WEB_NATIVE_ONLY_ATMOSPHERE },
 	{ "volumetric_clouds_enabled", WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS },
 	{ "shadow_clipmap_quality", WEB_NATIVE_ONLY_SHADOW_CLIPMAPS },
 	{ "Weather3D", WEB_NATIVE_ONLY_WEATHER },
@@ -1350,9 +1347,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				break;
 			case WEB_NATIVE_ONLY_STREAMING_PACING:
 				message = TTR("Streaming upload pacing (used in %s) spreads uploads through mapped GPU memory, and WebGPU copies every upload instead. On the web the upload budget is not applied.");
-				break;
-			case WEB_NATIVE_ONLY_ATMOSPHERE:
-				message = TTR("The physically based atmosphere (used in %s) draws its sky on WebGPU (sky colour, sun, moon, stars, and the sun lighting the radiance map), but not yet its aerial perspective or the moon's volume. On the web distant objects get no atmospheric haze; the Environment's own fog applies.");
 				break;
 			case WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS:
 				message = TTR("Volumetric clouds (used in %s) are not available on WebGPU yet. On the web no clouds are drawn.");
