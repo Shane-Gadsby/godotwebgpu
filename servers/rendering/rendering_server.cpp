@@ -37,6 +37,9 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
+#ifdef RD_ENABLED
+#include "servers/rendering/renderer_rd/environment/weather.h"
+#endif
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_low_latency.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -4143,10 +4146,13 @@ RSE::WaterQuality RenderingServer::water_get_quality() const {
 }
 
 bool RenderingServer::is_weather_supported() const {
-#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+#if !defined(RD_ENABLED)
 	return false;
 #else
-	return weather_allowed && RenderingDevice::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+	// The wet surface term is in the Forward+ scene shader: always on a native driver, and on WebGPU only when the
+	// export found the project using the weather (RendererRD::SceneFeatureTextures::WEATHER, TASKS.md 4.122). The
+	// rain, the lens drops and the spray do not depend on this.
+	return weather_allowed && RenderingDevice::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() == "forward_plus" && RendererRD::Weather::scene_supported();
 #endif
 }
 

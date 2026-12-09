@@ -2912,7 +2912,7 @@
 		<method name="is_weather_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if wet surfaces can be drawn: the Forward+ renderer on a native desktop driver, with [member ProjectSettings.rendering/environment/weather/enabled] on. When it returns [code]false[/code] (Mobile, Compatibility, the web) the [code]weather_*[/code] setters store their values and every surface stays dry. Use it to hide the option in a graphics menu.
+				Returns [code]true[/code] if wet surfaces can be drawn: the Forward+ renderer, with [member ProjectSettings.rendering/environment/weather/enabled] on. On the web the scene shader has the wet surface term only when the exported project uses the weather ([member ProjectSettings.rendering/webgpu/scene_feature_textures]; the web export sets it when it finds a [Weather3D] or [WeatherPreset]), and a software adapter runs Forward Mobile, where it is [code]false[/code]. When it returns [code]false[/code] (Mobile, Compatibility, a web export that does not use the weather) the [code]weather_*[/code] setters store their values and every surface stays dry. Use it to hide the option in a graphics menu.
 			</description>
 		</method>
 		<method name="light_area_set_normalize_energy">
@@ -6014,7 +6014,7 @@
 			<param index="0" name="enabled" type="bool" />
 			<description>
 				Turns wet surfaces on or off for every viewport. Off costs nothing and changes no pixel: the scene shader's term is skipped by a uniform branch. It is also off while [constant WEATHER_PARAM_WETNESS] and [constant WEATHER_PARAM_PUDDLES] are both [code]0[/code]. [Weather3D] does this for you.
-				[b]Note:[/b] Only the Forward+ renderer on a native Vulkan driver draws wet surfaces; see [method is_weather_supported].
+				[b]Note:[/b] Only the Forward+ renderer draws wet surfaces; see [method is_weather_supported].
 			</description>
 		</method>
 		<method name="weather_set_parameter">

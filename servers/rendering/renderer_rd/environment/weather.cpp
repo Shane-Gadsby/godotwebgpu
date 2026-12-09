@@ -30,18 +30,23 @@
 
 #include "weather.h"
 
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {
 
 bool Weather::device_supported() {
-	// The same test as the atmosphere's (see Atmosphere::device_supported()): of the features every native driver reports
-	// and WebGPU cannot, this one has nothing to do with what the weather does.
-	return RD::get_singleton() != nullptr && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+	return RD::get_singleton() != nullptr;
+}
+
+bool Weather::scene_supported() {
+	// Native drivers answer yes (SceneFeatureTextures::allows() sees room to spare); WebGPU, and the shader baker's web
+	// target, answer from the project's scene_feature_textures setting.
+	return device_supported() && SceneFeatureTextures::allows(SceneFeatureTextures::WEATHER);
 }
 
 String Weather::shader_define() {
-	return device_supported() ? "\n#define WEATHER_ENABLED\n" : "";
+	return scene_supported() ? "\n#define WEATHER_ENABLED\n" : "";
 }
 
 } // namespace RendererRD

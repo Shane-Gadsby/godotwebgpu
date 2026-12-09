@@ -1,7 +1,8 @@
 def can_build(env, platform):
-    # Native only. The wetness term lives in the Forward+ scene shader and the rain and lens shaders are not part of the
-    # WebGPU shader tiers, so a web export leaves the module out (webgpu_notes/TASKS.md section 2.88).
-    return env["rendering_device"] and platform != "web"
+    # Native and web. The wetness term lives in the Forward+ scene shader and, on the web, is compiled in only for a
+    # project that uses the weather (RendererRD::SceneFeatureTextures::WEATHER); the rain, lens drops and spray are
+    # ordinary spatial shaders and particles (webgpu_notes/TASKS.md section 2.88).
+    return env["rendering_device"]
 
 
 def configure(env):

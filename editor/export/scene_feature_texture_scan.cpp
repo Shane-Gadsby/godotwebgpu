@@ -54,6 +54,8 @@ const SceneFeatureMarker scene_feature_markers[] = {
 	{ "environment_set_volumetric_clouds", SceneFeatureTextures::CLOUD_SHADOW },
 	{ "Weather3D", SceneFeatureTextures::WEATHER },
 	{ "WeatherPreset", SceneFeatureTextures::WEATHER },
+	{ "weather_set_enabled", SceneFeatureTextures::WEATHER },
+	{ "weather_set_parameter", SceneFeatureTextures::WEATHER },
 	{ "shadow_clipmap_quality", SceneFeatureTextures::SHADOW_CLIPMAP },
 };
 

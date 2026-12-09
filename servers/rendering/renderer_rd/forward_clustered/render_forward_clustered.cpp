@@ -991,7 +991,7 @@ void RenderForwardClustered::_setup_weather_ubo() {
 	scene_state.ubo.weather_mask_enabled = false;
 	scene_state.weather_mask_rd = RID();
 	RS *rs = RS::get_singleton();
-	if (rs == nullptr || !RendererRD::Weather::device_supported() || !rs->is_weather_supported() || !rs->weather_is_enabled()) {
+	if (rs == nullptr || !RendererRD::Weather::scene_supported() || !rs->is_weather_supported() || !rs->weather_is_enabled()) {
 		return;
 	}
 	const float wetness = rs->weather_get_parameter(RSE::WEATHER_PARAM_WETNESS);
@@ -5037,7 +5037,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.append_id(cloud_shadow.is_valid() ? cloud_shadow : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 		uniforms.push_back(u);
 	}
-	if (RendererRD::Weather::device_supported()) {
+	if (RendererRD::Weather::scene_supported()) {
 		// The authored puddle mask, or white (read only when weather_mask_enabled says there is one).
 		RD::Uniform u;
 		u.binding = 44;

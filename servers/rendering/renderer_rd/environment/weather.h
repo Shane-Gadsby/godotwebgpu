@@ -38,10 +38,16 @@ namespace RendererRD {
 // only the question of whether the device can run the term, and the define the Forward+ scene shader reads.
 class Weather {
 public:
-	// A native device. WebGPU never compiles any of it: the define is absent from the scene shaders, so a web export has
-	// no extra binding, no extra uniform branch and nothing for the shader baker to bake.
+	// What the weather itself needs: a rendering device. The rain, the lens drops and the spray are ordinary spatial
+	// shaders and particles, so they run on every driver the Forward+ renderer does, WebGPU included.
 	static bool device_supported();
-	// The define the scene shader reads, or an empty string where device_supported() is false.
+	// Whether the scene shaders compile the wet surface term in (the WEATHER_ENABLED define and the binding-44 puddle
+	// mask texture). Every native driver, and WebGPU only for a project that uses the weather: its scene fragment
+	// stage has no texture to spare for one that does not (SceneFeatureTextures::WEATHER, webgpu_notes/TASKS.md section
+	// 4.122). The define, the texture binding and the uniform set must all ask this one function, or
+	// uniform_set_create fails on the extra binding.
+	static bool scene_supported();
+	// The define the scene shader reads, or an empty string where scene_supported() is false.
 	static String shader_define();
 };
 
