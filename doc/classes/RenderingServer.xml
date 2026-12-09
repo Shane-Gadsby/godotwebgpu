@@ -2906,7 +2906,7 @@
 		<method name="is_water_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the renderer in use can run the simulated ocean of a [WaterSurface3D]: the Forward+ renderer, on a native desktop driver or in a web export (WebGPU). Use it to hide the water quality option when the player cannot use it. When it is [code]false[/code] (Forward Mobile, Compatibility), a [WaterSurface3D] draws a flat, simply shaded plane. A web export also draws the plane when the browser's adapter is too small for the FFT (it needs 16 KiB of workgroup memory and 256 invocations per workgroup at the Ultra quality, which every WebGPU adapter has). The underwater view is not in web exports yet.
+				Returns [code]true[/code] if the renderer in use can run the simulated ocean of a [WaterSurface3D]: the Forward+ renderer, on a native desktop driver or in a web export (WebGPU). Use it to hide the water quality option when the player cannot use it. When it is [code]false[/code] (Forward Mobile, Compatibility), a [WaterSurface3D] draws a flat, simply shaded plane. A web export also draws the plane when the browser's adapter is too small for the FFT (it needs 16 KiB of workgroup memory and 256 invocations per workgroup at the Ultra quality, which every WebGPU adapter has).
 			</description>
 		</method>
 		<method name="is_weather_supported" qualifiers="const">

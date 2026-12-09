@@ -1137,7 +1137,6 @@ enum WebNativeOnlyFeature {
 	WEB_NATIVE_ONLY_STREAMING_PACING,
 	WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS,
 	WEB_NATIVE_ONLY_SHADOW_CLIPMAPS,
-	WEB_NATIVE_ONLY_UNDERWATER,
 	WEB_NATIVE_ONLY_MAX,
 };
 
@@ -1167,7 +1166,6 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "set_async_compute_enabled", WEB_NATIVE_ONLY_ASYNC_COMPUTE },
 	{ "volumetric_clouds_enabled", WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS },
 	{ "shadow_clipmap_quality", WEB_NATIVE_ONLY_SHADOW_CLIPMAPS },
-	{ "WaterSurface3D", WEB_NATIVE_ONLY_UNDERWATER },
 };
 
 static bool _web_bytes_contain(const Vector<uint8_t> &p_bytes, const char *p_needle) {
@@ -1350,8 +1348,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 			case WEB_NATIVE_ONLY_SHADOW_CLIPMAPS:
 				message = TTR("Directional shadow clipmaps (used in %s) are not available on WebGPU yet. On the web the directional shadow uses its cascades.");
 				break;
-			case WEB_NATIVE_ONLY_UNDERWATER:
-				message = TTR("The underwater view of WaterSurface3D (used in %s) is not available on WebGPU yet. The simulated sea itself runs on the web; below the surface the camera gets no tint, fog or caustics and the surface is not drawn from below.");
 				break;
 			case WEB_NATIVE_ONLY_MAX:
 				break;

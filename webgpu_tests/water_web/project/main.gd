@@ -2,7 +2,12 @@ extends Node3D
 
 # Ocean parity scene, native Vulkan and web. Arguments: native "-- --q=2 --mode=shot --pose=close --out=dir",
 # web "?q=2&mode=shot&pose=close". Modes: shot (wave time set from the frame number, frozen at FREEZE_FRAME, then prints
-# FROZEN and, natively, saves a PNG), video (free running), verify (GPU displacement against get_height_at), bench.
+# FROZEN and, natively, saves a PNG), video (free running), verify (GPU displacement against get_height_at), bench, and
+# dive (the underwater view, TASKS.md 2.85): the camera goes down through the sea and back up along DIVE_FRAMES frames of
+# a path that depends on the frame number alone, with the wave time set from the frame too, so native and web see the
+# same thing. "dive" plays the path and prints SUBMERGED/DIVE_DONE lines; "dive&at=<path frame>" holds one pose and
+# prints UW (the signal state, the pass drawn) then FROZEN and, natively, saves a PNG; "&lockstep=1" (web) advances one
+# frame each time the page sets window.__go, for frame exact screenshots; "&uw_off=1" turns underwater_effect off.
 
 const FREEZE_FRAME := 300
 const POSES := {
@@ -10,7 +15,11 @@ const POSES := {
 	"horizon": [Vector3(0, 5, 0), Vector3(40, 0, -300)],
 	"shore": [Vector3(60, 7, 50), Vector3(150, 0, 0)],
 }
+const DIVE_FRAMES := 480
 var args := {}
+var dive_events: Array[String] = []
+var dive_active_frames := 0
+var dive_signals := 0
 var water: WaterSurface3D
 var cam: Camera3D
 var buoys: Array[MeshInstance3D] = []
@@ -84,6 +93,8 @@ func _build_scene() -> void:
 		beach.rotation_degrees = Vector3(0, 0, 4.0)
 		beach.position = Vector3(110, -3.0, 0)
 		add_child(beach)
+	if mode == "dive":
+		_build_seabed()
 	var rock_mat := StandardMaterial3D.new()
 	rock_mat.albedo_color = Color(0.3, 0.3, 0.32)
 	rock_mat.roughness = 0.8
@@ -125,6 +136,11 @@ func _build_scene() -> void:
 	var p: Array = POSES[args.get("pose", "close")]
 	cam.position = p[0]
 	cam.look_at(p[1])
+	if mode == "dive":
+		water.underwater_effect = not args.has("uw_off")
+		water.camera_submerged_changed.connect(_on_submerged)
+		water.time_scale = 0.0
+		_dive_pose(int(args.get("at", "0")))
 	var burn := int(args.get("burn", "0"))
 	if burn > 0:
 		var bmat := StandardMaterial3D.new()
@@ -143,12 +159,62 @@ func _build_scene() -> void:
 			bnode.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			cam.add_child(bnode)
 
+func _build_seabed() -> void:
+	var sand := StandardMaterial3D.new()
+	sand.albedo_color = Color(0.78, 0.7, 0.5)
+	sand.roughness = 0.9
+	var floor_mesh := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(600, 600)
+	floor_mesh.mesh = plane
+	floor_mesh.material_override = sand
+	floor_mesh.position = Vector3(0, -14, 0)
+	add_child(floor_mesh)
+	var stone := StandardMaterial3D.new()
+	stone.albedo_color = Color(0.45, 0.45, 0.5)
+	stone.roughness = 0.8
+	for i in range(6):
+		var r := MeshInstance3D.new()
+		var b := BoxMesh.new()
+		b.size = Vector3(2.5 + i * 0.4, 2.0 + (i % 3) * 1.5, 2.5)
+		r.mesh = b
+		r.material_override = stone
+		r.position = Vector3(-14 + i * 6.0, -14 + b.size.y * 0.5, -6 - i * 7.0)
+		r.rotation_degrees.y = 17.0 * i
+		add_child(r)
+	var pillar := MeshInstance3D.new()
+	var pb := CylinderMesh.new()
+	pb.top_radius = 1.0
+	pb.bottom_radius = 1.0
+	pb.height = 24.0
+	pillar.mesh = pb
+	pillar.material_override = stone
+	pillar.position = Vector3(8, -14 + 12.0, -4)
+	add_child(pillar)
+
+# The dive's camera, from the frame number alone: 4 m above the mean sea at 0, 8 m below it at DIVE_FRAMES / 2, back at the end.
+func _dive_pose(f: int) -> void:
+	var t := float(clampi(f, 0, DIVE_FRAMES)) / DIVE_FRAMES
+	var y := -2.0 + 6.0 * cos(TAU * t)
+	cam.position = Vector3(0, y, 20)
+	cam.look_at(Vector3(6, -1.5, -15))
+	water.set_wave_time(20.0 + f / 60.0)
+
+func _on_submerged(under: bool) -> void:
+	dive_signals += 1
+	print("SUBMERGED ", under, " path_frame=", frame)
+
 var t_sim := -1
 var max_delta := 0.0
 var max_delta_frame := 0
 var sum_big := 0.0
 
 func _process(delta: float) -> void:
+	if args.has("lockstep") and OS.has_feature("web"):
+		# One frame per page request: the page sets window.__go to the frame it wants and waits for the STEP line.
+		var go := int(JavaScriptBridge.eval("window.__go|0"))
+		if go <= frame:
+			return
 	frame += 1
 	if t_sim < 0 and water.is_simulation_active():
 		t_sim = Time.get_ticks_msec()
@@ -185,6 +251,35 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 	elif mode == "verify":
 		_verify()
+	elif mode == "dive":
+		_dive()
+
+func _dive() -> void:
+	var at := int(args.get("at", "-1"))
+	if at >= 0:
+		# One held pose: settle, report, and (natively) save the frame.
+		_dive_pose(at)
+		if frame == 150:
+			print("UW at=", at, " camera_underwater=", water.is_camera_underwater(), " active=", water.is_underwater_effect_active(), " supported=", WaterSurface3D.is_underwater_effect_supported(), " depth=", water.get_camera_depth(), " signals=", dive_signals, " cam_y=", cam.position.y)
+			print("FROZEN")
+		if frame == 155 and not OS.has_feature("web"):
+			var img := get_viewport().get_texture().get_image()
+			var out: String = args.get("out", "/tmp") + "/native_dive_%s.png" % [args.get("name", str(at))]
+			img.save_png(out)
+			print("saved ", out)
+			get_tree().quit()
+		return
+	var f := frame - 1
+	_dive_pose(f)
+	if water.is_underwater_effect_active():
+		dive_active_frames += 1
+	if args.has("lockstep"):
+		print("STEP ", frame)
+	if f >= DIVE_FRAMES:
+		print("DIVE_DONE signals=", dive_signals, " active_frames=", dive_active_frames, " supported=", WaterSurface3D.is_underwater_effect_supported())
+		mode = "done"
+		if not OS.has_feature("web"):
+			get_tree().quit()
 
 func _bilerp(data: PackedByteArray, res: int, uv: Vector2) -> Vector3:
 	var fx := uv.x * res
