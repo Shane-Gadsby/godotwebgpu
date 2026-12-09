@@ -33,6 +33,7 @@
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -68,9 +69,13 @@ static double fract(double p_x) {
 Clouds *Clouds::singleton = nullptr;
 
 bool Clouds::device_supported() {
-	// Every native driver, never WebGPU (and so never the shader baker's web target; task 155 is the web port). Not the
-	// atmosphere's scene half, which a web project that uses the atmosphere now has.
-	return Atmosphere::sky_supported() && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+	// The passes: compute writing rgba8 (the noise) and rgba16f (the trace, the history and the shadow map) storage
+	// textures, all core WebGPU write-only storage formats in 2D and 3D, and reading the atmosphere's LUTs and aerial
+	// volume, so they exist wherever the atmosphere's scene half does. The scene half is the shadow map's binding 41:
+	// both ride on the one SceneFeatureTextures bit, yes on every native driver and, on the web, only for a project the
+	// export found using the clouds (the scan also sets the aerial bit, which the atmosphere's scene half asks for). A web
+	// project without clouds creates no Clouds, binds no texture 41 and bakes no cloud pass.
+	return Atmosphere::device_supported() && SceneFeatureTextures::allows(SceneFeatureTextures::CLOUD_SHADOW);
 }
 
 String Clouds::shader_define() {
@@ -177,7 +182,7 @@ Clouds::Clouds() {
 	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_RESOLVE\n", true));
 	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_SHADOW\n", true));
 	shader.initialize(modes);
-	// Only ever created where device_supported() is true; the web baker leaves the groups out (a bake requirement it cannot meet).
+	// Only ever created where device_supported() is true; the baker leaves the groups out for a web target whose project does not use clouds.
 	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS);
 	shader.enable_group(0);
 	shader_version = shader.version_create();

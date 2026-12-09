@@ -54,11 +54,11 @@ namespace RendererRD {
 class Clouds {
 public:
 	// The clouds ride on the atmosphere (the sun's light, the sky's ambient and the aerial perspective all come from its
-	// tables), so they exist wherever it does, and never on WebGPU.
+	// tables), so they exist wherever its scene half does, and on the web only for a project that uses them
+	// (SceneFeatureTextures::CLOUD_SHADOW, webgpu_notes/TASKS.md 2.80 "On the web").
 	static bool device_supported();
-	// The define the scene shader reads for the cloud shadow's binding, or an empty string where device_supported() is
-	// false. It is not the atmosphere's: a web project that uses the atmosphere has its aerial perspective but not yet
-	// the clouds, and must not declare a texture nothing binds.
+	// The define the scene shader reads for the cloud shadow's binding (41), or an empty string where device_supported() is
+	// false: the same answer, so the shadow texture is declared exactly when something can bind it.
 	static String shader_define();
 
 	struct QualityLevel {
