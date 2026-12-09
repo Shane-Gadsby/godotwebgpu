@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Cached directional shadow clipmaps on the web (TASKS.md 2.89, board task 157): the scene shader's clipmap lookup and its
+# binding-46 depth array are compiled in only for a project that uses the clipmaps
+# (RendererRD::SceneFeatureTextures::SHADOW_CLIPMAP, 4.122), and the result is the native Vulkan result.
+#
+#   webgpu_tests/shadow_clipmap_web/run.sh [<scratch_dir>]       needs the editor and the release nothreads web template, a real GPU
+#
+# 1. exports project/ (a 3 km road of tall posts under a low sun, a dozen-texture material on some, a moving caster,
+#    Viewport.shadow_clipmap_quality set) and a control, project_noclipmap/ (the same scene with every clipmap line
+#    removed), both with the shader baker, under Xvfb
+# 2. the gate, both ways: the exported setting rendering/webgpu/scene_feature_textures names Shadow Clipmaps for the first
+#    and is 0 for the control (read back in Chrome); shadow_clipmap_depth_texture is in the first's baked scene shader and
+#    not in the control's
+# 3. real-GPU Chrome runs both with no WebGPU validation error, reports is_shadow_clipmap_supported() and the largest
+#    fragment stage texture count; the clipmap's memory is read back from the engine
+# 4. native vs web stills (near, far), written as scratch/shots/<mode>_native_left_web_right.png, with pixel numbers; the
+#    web picture must be closer to native than to the web's own cascades (the control), and must differ from the cascades
+# 5. VIDEO=1 also records ~8 s H.264 videos of the camera flying down the road, native and web
+# Takes the GPU: hold `pb lock gpu` first. Prints SHADOW_CLIPMAP_WEB OK / SHADOW_CLIPMAP_WEB FAILED as its last line.
+set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+EDITOR="${EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.x86_64}"
+TEMPLATE="${TEMPLATE:-$REPO/bin/godot.web.template_release.wasm32.nothreads.zip}"
+SCRATCH="${1:-$(mktemp -d)}"
+mkdir -p "$SCRATCH"
+SCRATCH="$(cd "$SCRATCH" && pwd)"
+Q="${Q:-2}"
+[[ -x "$EDITOR" ]] || { echo "no editor at $EDITOR"; exit 1; }
+[[ -f "$TEMPLATE" ]] || { echo "no web template at $TEMPLATE"; exit 1; }
+command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
+if [[ -z "${SHADOW_CLIPMAP_WEB_INNER:-}" ]]; then
+	SHADOW_CLIPMAP_WEB_INNER=1 exec xvfb-run -a -s "-screen 0 1920x1080x24" "$0" "$@"
+fi
+failed=0
+fail() { echo "FAIL: $*"; failed=1; }
+
+export_project() { # <name> <project dir> <out dir>
+	local out="$3"
+	mkdir -p "$out"
+	cat > "$2/export_presets.cfg" <<PRESET
+[preset.0]
+
+name="WebGPU"
+platform="Web"
+runnable=true
+export_filter="all_resources"
+include_filter=""
+exclude_filter=""
+export_path="$out/index.html"
+script_export_mode=1
+
+[preset.0.options]
+
+custom_template/debug=""
+custom_template/release="$TEMPLATE"
+variant/extensions_support=false
+variant/thread_support=false
+html/export_icon=false
+html/canvas_resize_policy=2
+PRESET
+	"$EDITOR" --headless --path "$2" --import >/dev/null 2>&1 || true
+	"$EDITOR" --rendering-driver vulkan --path "$2" --export-release "WebGPU" "$out/index.html" >"$SCRATCH/export_$1.log" 2>&1 || fail "export $1 (see $SCRATCH/export_$1.log)"
+	[[ -f "$out/index.wasm" ]] || { echo "no export in $out"; echo "SHADOW_CLIPMAP_WEB FAILED"; exit 1; }
+}
+
+rmse() { # <a.png> <b.png> -> the root mean square difference as a fraction of full scale
+	compare -metric RMSE "$1" "$2" null: 2>&1 | sed -E 's/.*\(([0-9.e+-]+)\).*/\1/'
+}
+# Whether $1 < $2 (floats)
+lt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a < b) }'; }
+
+C="$SCRATCH/project"
+N="$SCRATCH/project_noclipmap"
+rm -rf "$C" "$N" "$SCRATCH/export_clipmap" "$SCRATCH/export_noclipmap"
+cp -r "$HERE/project" "$C"
+cp -r "$HERE/project" "$N"
+sed -i '/#C$/d' "$N/main.gd"
+grep -rIl "clipmap_quality" "$N" --exclude=export_presets.cfg && fail "the control project still names the clipmaps"
+export_project clipmap "$C" "$SCRATCH/export_clipmap"
+export_project noclipmap "$N" "$SCRATCH/export_noclipmap"
+
+# The gate: what the baked shaders hold.
+for v in clipmap noclipmap; do
+	if grep -rlaq "shadow_clipmap_depth_texture" "$SCRATCH/export_$v"; then echo "$v: the baked scene shader has shadow_clipmap_depth_texture"; else echo "$v: no shadow_clipmap_depth_texture in any exported file"; fi
+done
+grep -rlaq "shadow_clipmap_depth_texture" "$SCRATCH/export_clipmap" || fail "the clipmap export holds no scene shader with the clipmap (setting not injected, or the baker did not see it)"
+grep -rlaq "shadow_clipmap_depth_texture" "$SCRATCH/export_noclipmap" && fail "the control export's scene shader has shadow_clipmap_depth_texture: the gate is open without clipmaps"
+
+mkdir -p "$SCRATCH/shots/cascades"
+for v in clipmap noclipmap; do
+	out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_$v" --query "?mode=near&q=$Q" --wait FROZEN 2>&1)"
+	echo "== $v (web)"; echo "$out"
+	grep -q "^errors 0" <<<"$out" || fail "$v: errors in Chrome"
+done
+out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=near&q=$Q" --wait FROZEN 2>&1)"
+grep -q "SHADOWCLIPMAP supported=true quality=$Q setting=8" <<<"$out" || fail "the clipmap export does not report supported=true quality=$Q setting=8"
+out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_noclipmap" --query "?mode=near" --wait FROZEN 2>&1)"
+grep -q "SHADOWCLIPMAP_SCENE setting=0" <<<"$out" || fail "the control export's setting is not 0"
+
+# Native vs web stills. The control's web picture is the cascades, which the clipmap must not look like.
+nat="$("$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=near --q=$Q --out="$SCRATCH/shots" 2>&1)"
+grep -q "SHADER ERROR" <<<"$nat" && fail "native shader error"
+for m in near far; do
+	"$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=$m --q=$Q --out="$SCRATCH/shots" >"$SCRATCH/native_$m.log" 2>&1
+	grep -q "SHADER ERROR" "$SCRATCH/native_$m.log" && fail "native $m: shader error"
+	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=$m&q=$Q" --wait FROZEN --png "$SCRATCH/shots/web_${m}_q$Q.png" >"$SCRATCH/web_$m.log" 2>&1 || fail "web $m (see $SCRATCH/web_$m.log)"
+	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_noclipmap" --query "?mode=$m" --wait FROZEN --png "$SCRATCH/shots/web_${m}_cascades.png" >"$SCRATCH/web_${m}_cascades.log" 2>&1 || fail "web $m cascades (see $SCRATCH/web_${m}_cascades.log)"
+	"$EDITOR" --path "$N" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=$m --out="$SCRATCH/shots/cascades" >"$SCRATCH/native_${m}_cascades.log" 2>&1
+	nf="$SCRATCH/shots/native_${m}_q$Q.png"
+	wf="$SCRATCH/shots/web_${m}_q$Q.png"
+	if [[ -f "$nf" && -f "$wf" ]]; then
+		convert "$nf" "$wf" +append "$SCRATCH/shots/${m}_native_left_web_right.png"
+		cmp_nw="$(rmse "$nf" "$wf")"
+		cmp_wc="$(rmse "$wf" "$SCRATCH/shots/web_${m}_cascades.png")"
+		echo "PIXELS $m: native vs web clipmap $cmp_nw, web clipmap vs web cascades $cmp_wc (RMSE as a fraction of full scale)"
+		lt "$cmp_nw" "$cmp_wc" || fail "$m: the web clipmap picture is no closer to native than to the web's cascades"
+	else
+		fail "$m: a picture is missing ($nf, $wf)"
+	fi
+done
+
+if [[ "${VIDEO:-0}" = 1 ]]; then
+	mkdir -p "$SCRATCH/video"
+	"$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 30 --write-movie "$SCRATCH/video/native.avi" --quit-after 240 -- --mode=video --q=$Q --fixed >"$SCRATCH/native_video.log" 2>&1
+	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=video&q=$Q" --wait VIDEO_START --video "$SCRATCH/video/web_raw" --seconds 8 >"$SCRATCH/web_video.log" 2>&1 || fail "web video (see $SCRATCH/web_video.log)"
+	ffmpeg -y -loglevel error -i "$SCRATCH/video/native.avi" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$SCRATCH/video/native.mp4"
+	raw="$(ls "$SCRATCH"/video/web_raw/*.webm 2>/dev/null | head -1)"
+	# The recording starts when the page opens; keep the 8 s from the engine's first frames.
+	start_ms="$(sed -n 's/^marker_at_ms //p' "$SCRATCH/web_video.log" | head -1)"
+	[[ -n "$raw" ]] && ffmpeg -y -loglevel error -ss "$(awk -v ms="${start_ms:-0}" 'BEGIN { printf "%.2f", ms / 1000 }')" -i "$raw" -t 8 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$SCRATCH/video/web.mp4"
+fi
+if [[ $failed = 0 ]]; then echo "SHADOW_CLIPMAP_WEB OK"; else echo "SHADOW_CLIPMAP_WEB FAILED"; exit 1; fi

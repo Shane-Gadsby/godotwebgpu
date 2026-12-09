@@ -1135,7 +1135,6 @@ enum WebNativeOnlyFeature {
 	WEB_NATIVE_ONLY_LOW_LATENCY,
 	WEB_NATIVE_ONLY_ASYNC_COMPUTE,
 	WEB_NATIVE_ONLY_STREAMING_PACING,
-	WEB_NATIVE_ONLY_SHADOW_CLIPMAPS,
 	WEB_NATIVE_ONLY_MAX,
 };
 
@@ -1163,7 +1162,6 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },
 	{ "set_low_latency_mode", WEB_NATIVE_ONLY_LOW_LATENCY },
 	{ "set_async_compute_enabled", WEB_NATIVE_ONLY_ASYNC_COMPUTE },
-	{ "shadow_clipmap_quality", WEB_NATIVE_ONLY_SHADOW_CLIPMAPS },
 };
 
 static bool _web_bytes_contain(const Vector<uint8_t> &p_bytes, const char *p_needle) {
@@ -1301,7 +1299,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 	check_setting(WEB_NATIVE_ONLY_LOW_LATENCY, "rendering/low_latency/mode");
 	check_setting(WEB_NATIVE_ONLY_ASYNC_COMPUTE, "rendering/rendering_device/async_compute/enabled");
 	check_setting(WEB_NATIVE_ONLY_STREAMING_PACING, "rendering/streaming/quality");
-	check_setting(WEB_NATIVE_ONLY_SHADOW_CLIPMAPS, "rendering/lights_and_shadows/directional_shadow/clipmap_quality");
 
 	_web_scan_dir_for_native_only("res://", found);
 
@@ -1339,10 +1336,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				break;
 			case WEB_NATIVE_ONLY_STREAMING_PACING:
 				message = TTR("Streaming upload pacing (used in %s) spreads uploads through mapped GPU memory, and WebGPU copies every upload instead. On the web the upload budget is not applied.");
-				break;
-			case WEB_NATIVE_ONLY_SHADOW_CLIPMAPS:
-				message = TTR("Directional shadow clipmaps (used in %s) are not available on WebGPU yet. On the web the directional shadow uses its cascades.");
-				break;
 				break;
 			case WEB_NATIVE_ONLY_MAX:
 				break;

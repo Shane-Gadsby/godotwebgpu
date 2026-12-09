@@ -41,9 +41,16 @@ namespace RendererRD {
 // The GPU half of the shadow clipmaps (webgpu_notes/TASKS.md 2.89; the CPU half is ShadowClipmap in servers/rendering/).
 class ShadowClipmapRD {
 public:
-	// Native Vulkan only: the same gate as the atmosphere, which no WebGPU device passes.
+	// What the clipmap itself needs of the device: a depth texture array it can both draw into and sample (D32, at the
+	// level size and layer count the qualities ask for). Every native driver and WebGPU have it.
 	static bool device_supported();
-	// The define the scene shader reads, or an empty string where device_supported() is false.
+	// Whether the scene shaders compile the clipmap's lookup in (the SHADOW_CLIPMAP_ENABLED define, the binding-46
+	// depth array and the binding-47 data). Every native driver, and WebGPU only for a project that uses the clipmaps:
+	// its scene fragment stage has no texture to spare for one that does not (SceneFeatureTextures::SHADOW_CLIPMAP,
+	// webgpu_notes/TASKS.md section 4.122). The define, the two bindings and the uniform set must all ask this one
+	// function, or uniform_set_create fails on the extra binding.
+	static bool scene_supported();
+	// The define the scene shader reads, or an empty string where scene_supported() is false.
 	static String shader_define();
 
 	// One per Forward+ render buffers: the depth array every level lives in, a framebuffer per level, the frame's data.

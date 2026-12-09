@@ -2884,7 +2884,7 @@
 		<method name="is_shadow_clipmap_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] when cached shadow clipmaps can run: the renderer is Forward+ on a native desktop driver. See [member Viewport.shadow_clipmap_quality].
+				Returns [code]true[/code] when cached shadow clipmaps can run: the Forward+ renderer, and on the web only when the exported project uses the clipmaps ([member ProjectSettings.rendering/webgpu/scene_feature_textures]; the web export sets it). See [member Viewport.shadow_clipmap_quality].
 			</description>
 		</method>
 		<method name="is_terrain_supported" qualifiers="const">

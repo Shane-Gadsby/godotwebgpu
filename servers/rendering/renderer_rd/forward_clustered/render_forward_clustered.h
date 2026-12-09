@@ -1072,6 +1072,7 @@ public:
 
 	// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89).
 	RID shadow_clipmap_dummy_ubo; // What the scene shader's clipmap binding reads while there is no clipmap.
+	RID shadow_clipmap_dummy_depth; // The depth array the same binding holds then, on a device that types bindings by texture (WebGPU).
 	virtual bool shadow_clipmap_is_supported() const override;
 	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) override;
 	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) override;

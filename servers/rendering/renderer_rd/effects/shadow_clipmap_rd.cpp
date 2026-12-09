@@ -30,6 +30,7 @@
 
 #include "shadow_clipmap_rd.h"
 
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {
@@ -39,13 +40,26 @@ uint64_t next_generation = 1;
 }
 
 bool ShadowClipmapRD::device_supported() {
-	// Not WebGPU: that driver reports no optional feature, and neither does the shader baker's answer for a web
-	// target, which is what keeps the extra shader bindings out of an exported web build.
-	return RD::get_singleton() != nullptr && RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS);
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	// A D32 array to draw into and to sample, with the layers of the deepest clipmap (every level and the moving
+	// casters' layers) at 2048 texels, the largest level the web builds make (ShadowClipmap::get_settings()). WebGPU
+	// guarantees 8192 texels and 256 layers; this asks the device for what it reports.
+	return rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
+			rd->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_2D) >= 2048 &&
+			rd->limit_get(RD::LIMIT_MAX_TEXTURE_ARRAY_LAYERS) >= ShadowClipmap::MAX_LEVELS * 2;
+}
+
+bool ShadowClipmapRD::scene_supported() {
+	// Native drivers answer yes (SceneFeatureTextures::allows() sees room to spare); WebGPU, and the shader baker's web
+	// target, answer from the project's scene_feature_textures setting.
+	return device_supported() && SceneFeatureTextures::allows(SceneFeatureTextures::SHADOW_CLIPMAP);
 }
 
 String ShadowClipmapRD::shader_define() {
-	return device_supported() ? "\n#define SHADOW_CLIPMAP_ENABLED\n" : "";
+	return scene_supported() ? "\n#define SHADOW_CLIPMAP_ENABLED\n" : "";
 }
 
 Ref<ShadowClipmapRD::RenderBuffersShadowClipmap> ShadowClipmapRD::get_data(const Ref<RenderSceneBuffersRD> &p_render_buffers, bool p_create) {

@@ -567,8 +567,10 @@ layout(set = 1, binding = 44) uniform texture2D weather_mask_texture;
 #endif
 
 #ifdef SHADOW_CLIPMAP_ENABLED
-// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89): one layer per level, each a torus of texels.
-layout(set = 1, binding = 46) uniform texture2DArray shadow_clipmap_texture;
+// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89): one layer per level, each a torus of texels. A depth
+// array, read only through textureGather(): the name has to contain "depth" for the WebGPU converter to type it as one
+// (wgsl_text_scan::reclassify_single_component_depth_textures()).
+layout(set = 1, binding = 46) uniform texture2DArray shadow_clipmap_depth_texture;
 
 struct ShadowClipmapLevel {
 	vec4 window; // Window centre minus camera (light x, y), 1 / window size, validity half extent.

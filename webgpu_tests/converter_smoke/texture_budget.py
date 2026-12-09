@@ -33,7 +33,7 @@ FEATURE_TEXTURES = {
     "atmosphere_aerial_moon_texture": "atmosphere (the moon's volume)",
     "cloud_shadow_texture": "volumetric clouds (cloud shadow)",
     "weather_mask_texture": "weather (wetness mask)",
-    "shadow_clipmap_texture": "shadow clipmaps",
+    "shadow_clipmap_depth_texture": "shadow clipmaps",
 }
 TEXTURE_RE = re.compile(r"^@group\((\d+)\) @binding\((\d+)\) var (\w+)\s*:\s*(texture\w*)", re.M)
 ELEMENT_RE = re.compile(r"^(\w+?)_(\d+)$")

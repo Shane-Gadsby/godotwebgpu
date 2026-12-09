@@ -3961,12 +3961,12 @@ void RenderForwardClustered::_render_shadow_clipmap_pass(const RenderDataRD *p_r
 }
 
 bool RenderForwardClustered::shadow_clipmap_is_supported() const {
-	return RendererRD::ShadowClipmapRD::device_supported();
+	return RendererRD::ShadowClipmapRD::scene_supported();
 }
 
 uint64_t RenderForwardClustered::shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) {
 	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
-	if (rb.is_null() || !RendererRD::ShadowClipmapRD::device_supported()) {
+	if (rb.is_null() || !RendererRD::ShadowClipmapRD::scene_supported()) {
 		return 0;
 	}
 	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, true);
@@ -4997,7 +4997,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u_moon.append_id(aerial_moon.is_valid() ? aerial_moon : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
 		uniforms.push_back(u_moon);
 	}
-	if (RendererRD::ShadowClipmapRD::device_supported()) {
+	if (RendererRD::ShadowClipmapRD::scene_supported()) {
 		// The shadow clipmap's depth array and its per frame data, or stand-ins nothing reads while there is none.
 		Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
 		const bool have_clipmap = clipmap.is_valid() && clipmap->texture.is_valid();
@@ -5005,7 +5005,24 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 			RD::Uniform u;
 			u.binding = 46;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-			u.append_id(have_clipmap ? clipmap->texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE));
+			RID stand_in = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+			if (!have_clipmap && !RD::get_singleton()->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
+				// WebGPU types a binding by the texture bound to it, and the shader reads this one as a depth array
+				// (wgsl_text_scan::reclassify_single_component_depth_textures()), which a colour texture cannot fill.
+				if (shadow_clipmap_dummy_depth.is_null()) {
+					RD::TextureFormat tf;
+					tf.format = RD::DATA_FORMAT_D32_SFLOAT;
+					tf.width = 4;
+					tf.height = 4;
+					tf.array_layers = 2;
+					tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+					tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+					shadow_clipmap_dummy_depth = RD::get_singleton()->texture_create(tf, RD::TextureView());
+					RD::get_singleton()->set_resource_name(shadow_clipmap_dummy_depth, "Shadow clipmap, none yet");
+				}
+				stand_in = shadow_clipmap_dummy_depth;
+			}
+			u.append_id(have_clipmap ? clipmap->texture : stand_in);
 			uniforms.push_back(u);
 		}
 		{
@@ -6804,6 +6821,9 @@ RenderForwardClustered::RenderForwardClustered() {
 RenderForwardClustered::~RenderForwardClustered() {
 	if (shadow_clipmap_dummy_ubo.is_valid()) {
 		RD::get_singleton()->free_rid(shadow_clipmap_dummy_ubo);
+	}
+	if (shadow_clipmap_dummy_depth.is_valid()) {
+		RD::get_singleton()->free_rid(shadow_clipmap_dummy_depth);
 	}
 	if (clouds != nullptr) {
 		memdelete(clouds);
