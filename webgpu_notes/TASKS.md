@@ -12430,6 +12430,29 @@ Native loads each once with sub-threads. Not chased here: board task 161. `fly.g
 Also `build-linux.sh` wrote the desktop launcher at whatever `APP_DIR` named, so a test build into a scratch folder
 repointed the user's launcher at a copy about to be deleted; it now writes the launcher only for the default `APP_DIR`.
 
+### 4.124 Scene shader variants translated at load in the atmosphere exports: materials built in scripts (December 2026) *(board task 160)*
+
+**The question.** The `atmosphere_web` scenery and clouds exports reported 30 shader stages translated at load (converted
+to WGSL in the browser rather than found in the baked pack), the plain project 14. Which variants does the baker miss?
+
+**Answer.** All of them are the scene shader (`SceneForwardClusteredShaderRD` versions 0-2, 10-12, 20-21: colour, depth and
+shadow passes) for the two materials `main.gd` builds with `StandardMaterial3D.new()` (the many-textures material and the
+plain hue one). The shader baker bakes what the export can see: materials in exported scenes and resources, plus every
+version the editor itself has built. A material created by a script exists only once the script runs, so no export can
+bake it, and its variant (a combination of feature flags) cannot be guessed from the script's text. Proved by saving the
+two materials as `.tres` in copies of both projects and exporting again: translated **30 to 0** (scenery) and **14 to 0**
+(plain), the baked count rising to match. `verify_plain.mjs` now prints the same `shader sources` line as
+`capture_web.mjs`.
+
+**What was done.** No baker change (none can bake a material that does not exist yet). The web export now warns, through
+the same `res://` scan as §4.121 (`WEB_SCRIPT_BUILT_MATERIALS` in `platform/web/export/export_plugin.cpp`), when a script
+contains `StandardMaterial3D.new(` or `ORMMaterial3D.new(` (C#'s `new StandardMaterial3D(` too), naming the scripts and
+saying to save such a material as a `.tres` and load it. Checked on the atmosphere project (warns, naming `main.gd`) and on
+the copy with no script-built material (silent). `ShaderMaterial.new()` is left out: its shader is a resource file the
+baker does see. A loaded material whose feature flags a script changes afterwards also lands on an unbaked variant; the
+scan cannot see that, and it is left to the shader stats (`globalThis.godotWebGPUShaderStats.translatedShaders`).
+The test projects keep their script-built materials, so their translated counts stay as they are.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

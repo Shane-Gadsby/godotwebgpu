@@ -37,6 +37,9 @@ const setting = await page.evaluate(() => window.plainSetting);
 console.log('scene_feature_textures setting in the running project:', setting);
 await page.waitForFunction(() => window.plainDraws > 90, null, { timeout: 60000 });
 await page.locator('canvas').first().screenshot({ path: OUT });
+// Shaders the engine had to translate at load time instead of finding them baked: a gap in the export-time bake.
+const stats = await page.evaluate(() => { const s = globalThis.godotWebGPUShaderStats; return s ? { baked: s.baked, translated: s.translated, names: s.translatedShaders } : null; });
+console.log('shader sources:', JSON.stringify(stats));
 await browser.close();
 server.close();
 if (setting !== 0) { console.log('FAIL: the setting should be 0 for a project without the atmosphere'); process.exit(1); }

@@ -1135,6 +1135,9 @@ enum WebNativeOnlyFeature {
 	WEB_NATIVE_ONLY_LOW_LATENCY,
 	WEB_NATIVE_ONLY_ASYNC_COMPUTE,
 	WEB_NATIVE_ONLY_STREAMING_PACING,
+	// Not a native-only feature: materials built in scripts, whose shaders the export cannot bake (they do not exist until
+	// the script runs), so the web converts them when first drawn. Shares the scan. TASKS.md §4.124.
+	WEB_SCRIPT_BUILT_MATERIALS,
 	WEB_NATIVE_ONLY_MAX,
 };
 
@@ -1162,6 +1165,10 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },
 	{ "set_low_latency_mode", WEB_NATIVE_ONLY_LOW_LATENCY },
 	{ "set_async_compute_enabled", WEB_NATIVE_ONLY_ASYNC_COMPUTE },
+	{ "StandardMaterial3D.new(", WEB_SCRIPT_BUILT_MATERIALS },
+	{ "ORMMaterial3D.new(", WEB_SCRIPT_BUILT_MATERIALS },
+	{ "new StandardMaterial3D(", WEB_SCRIPT_BUILT_MATERIALS },
+	{ "new ORMMaterial3D(", WEB_SCRIPT_BUILT_MATERIALS },
 };
 
 static bool _web_bytes_contain(const Vector<uint8_t> &p_bytes, const char *p_needle) {
@@ -1340,6 +1347,9 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				break;
 			case WEB_NATIVE_ONLY_STREAMING_PACING:
 				message = TTR("Streaming upload pacing (used in %s) holds loader threads back to the per-frame upload budget, and this export has no thread support, so it loads on the main thread. The upload budget is not applied; turn on \"variant/thread_support\" to apply it.");
+				break;
+			case WEB_SCRIPT_BUILT_MATERIALS:
+				message = TTR("Materials created in scripts (in %s) do not exist when the project is exported, so their shaders cannot be baked: on the web each one is converted when it is first drawn, which takes time at load. To have them baked, save such a material as a resource (.tres) and load it instead.");
 				break;
 			case WEB_NATIVE_ONLY_MAX:
 				break;
