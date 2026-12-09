@@ -340,6 +340,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	String thread_waiting_on_backup;
 
 	bool wait = false;
+	bool already_done = false;
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
 		if (cleaning_tasks) {
@@ -347,7 +348,13 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			return;
 		}
 
-		if (load_task.started_load && load_task.thread_index != thread_index) {
+		if (load_task.started_load && load_task.status != THREAD_LOAD_IN_PROGRESS) {
+			// Another run already finished this load. With sub-threads, a sub-resource's task is queued in the pool, and
+			// _load_complete_inner() runs it inline when the parent needs it before the pool got to it; the queued task
+			// still runs afterwards, often on the very thread that ran it inline, which the check below would take for
+			// the first run, loading the resource a second time (every texture twice, twice the GPU uploads).
+			already_done = true;
+		} else if (load_task.started_load && load_task.thread_index != thread_index) {
 			// If we were already waiting for task completion in a previous
 			// step make sure we don't clobber the old wait.
 			if (thread_waiting_on.has(thread_index)) {
@@ -360,6 +367,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			load_task.started_load = true;
 			load_task.thread_index = thread_index;
 		}
+	}
+
+	if (already_done) {
+		// This run's token reference, taken when the task was queued, is all it holds.
+		load_task.load_token->unreference();
+		return;
 	}
 
 	ThreadLoadTask *curr_load_task_backup = curr_load_task;
@@ -671,6 +684,9 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 	thread_load_mutex.unlock();
 
+	// Before the token goes: releasing it can erase the task, and load_task with it.
+	print_verbose(vformat("Completed load for: '%s' remapped '%s' at thread %d", load_task.local_path, remapped_path, thread_index));
+
 	// It's safe now to let the task go in case no one else was grabbing the token.
 	load_task.load_token->unreference();
 
@@ -682,8 +698,6 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 
 	curr_load_task = curr_load_task_backup;
-
-	print_verbose(vformat("Completed load for: '%s' remapped '%s' at thread %d", load_task.local_path, remapped_path, thread_index));
 }
 
 String ResourceLoader::_validate_local_path(const String &p_path) {

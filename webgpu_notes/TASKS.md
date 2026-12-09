@@ -12426,7 +12426,7 @@ is on board task 158.
 
 **Found on the way.** A threaded web export with `load_threaded_request(path, "", true)` (sub-threads) creates every
 texture of the section twice: 169 large GPU textures against 91 without sub-threads, twice the upload bytes and the VRAM.
-Native loads each once with sub-threads. Not chased here: board task 161. `fly.gd` takes `subthreads=0` to compare.
+Not chased here: board task 161, since fixed in core (§4.125; not web-only after all). `fly.gd` takes `subthreads=0` to compare.
 Also `build-linux.sh` wrote the desktop launcher at whatever `APP_DIR` named, so a test build into a scratch folder
 repointed the user's launcher at a copy about to be deleted; it now writes the launcher only for the default `APP_DIR`.
 
@@ -12452,6 +12452,33 @@ the copy with no script-built material (silent). `ShaderMaterial.new()` is left 
 baker does see. A loaded material whose feature flags a script changes afterwards also lands on an unbaked variant; the
 scan cannot see that, and it is left to the shader stats (`globalThis.godotWebGPUShaderStats.translatedShaders`).
 The test projects keep their script-built materials, so their translated counts stay as they are.
+
+### 4.125 Threaded loads with sub-threads loaded every sub-resource twice (December 2026) *(board task 161)*
+
+**The bug.** `ResourceLoader.load_threaded_request(path, "", true)` loaded each external sub-resource twice: on the web,
+a 12 s flight of the streaming rig created 169 GPU textures of 2048 and up against 91 with sub-threads off, and uploaded
+2.9 GB against 1.4 GB. It is not web-only: natively, with the worker pool cut to the web's shape (4 threads, 1 for
+low-priority tasks), eight scenes of six textures took 96 loads for 48 textures on every run, and the machine's default
+24 threads now and then 54-58. It looked native-clean in §4.123 only because a big pool usually gets to the queued task
+first. The extra copies never reached a scene (the cache keeps the first instance), so the cost was a wasted load, GPU
+upload and, until freed, VRAM.
+
+**Why.** With sub-threads, the parent's loader queues each sub-resource as a pool task, then, when it needs one,
+`_load_complete_inner()` runs that task inline if the pool has not finished it. The queued task still runs later, often on
+the very pool thread that ran it inline (the web's single low-priority thread, always). `_run_load_task()` only waited
+when the task had been started on *another* thread, so on the same thread it took itself for the first run and loaded the
+resource again. Upstream Godot has the same code (master, 2026-12-09).
+
+**Fix** (`core/io/resource_loader.cpp`). A run that finds the task already started and finished releases its token
+reference and returns. Also, the closing `print_verbose` read `load_task.local_path` after `unreference()`, which can
+erase the task: one in seven `--verbose` runs on the old code aborted after loading an empty path. It now prints first.
+
+**Checked.** `webgpu_tests/resource_subthreads/run.sh` (headless, ~20 s): eight scenes, 49 textures, 4 threads and the
+default, sub-threads on and off, three runs each; every run must load each texture once and the scenes must hold the
+cached instances. Old code: 98 loads on 4 threads every run, 54 once on the default pool; fixed: 49 everywhere, and 30
+further 4-thread `--verbose` runs without a crash. On the web (`threads_main` release export, real-GPU Chrome, 12 s
+flight): 91 textures and 1.39 GB with sub-threads, 91 and 1.48 GB without. Worth offering upstream as a PR of its own
+(not sent: nothing is pushed from here).
 
 ## 5. References: retired docs
 

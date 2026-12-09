@@ -142,6 +142,9 @@ node gpu_time.mjs --dir <export> --uncapped [--passes]
 # (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
 node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
 
+# Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
+webgpu_tests/resource_subthreads/run.sh
+
 # Box3D two-sided trimeshes (backface_collision) and rays starting inside convex shapes against Jolt and
 # GodotPhysics3D, headless (needs the editor):
 webgpu_tests/box3d_backface/run.sh
