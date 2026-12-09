@@ -264,7 +264,10 @@ void fragment() {
 		float cosi = clamp(dot(nd, V), 0.0, 1.0);
 		float sin_t2 = 1.7689 * (1.0 - cosi * cosi);
 		float cos_t = sqrt(max(1.0 - sin_t2, 0.0));
-		float fres_u = sin_t2 >= 1.0 ? 1.0 : 0.02 + 0.98 * pow(1.0 - cos_t, 5.0);
+		// Past the critical angle cos_t is 0 and the Schlick term is exactly 1, so no branch is needed. With the pow inside
+		// a ternary, NVIDIA's native Vulkan compile gave another fres_u near the critical angle (a green band of the sky
+		// through the underside of the surface); lavapipe and the web agree without it (TASKS.md 3, trap 151-a).
+		float fres_u = 0.02 + 0.98 * pow(1.0 - cos_t, 5.0);
 		vec3 t = refract(-V, nd, 1.33);
 		vec2 off = (t.xy - (-V).xy) * 0.5;
 		vec2 buv = clamp(SCREEN_UV + vec2(off.x, -off.y), vec2(0.001), vec2(0.999));
