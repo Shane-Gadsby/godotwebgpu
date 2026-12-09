@@ -1,0 +1,7 @@
+[gd_resource type="WeatherPreset" format=3]
+
+[resource]
+rain_intensity = 1.0
+wetness = 1.0
+puddles = 0.85
+lens_drops = 0.6

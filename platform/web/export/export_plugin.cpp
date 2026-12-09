@@ -1138,7 +1138,6 @@ enum WebNativeOnlyFeature {
 	WEB_NATIVE_ONLY_ATMOSPHERE,
 	WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS,
 	WEB_NATIVE_ONLY_SHADOW_CLIPMAPS,
-	WEB_NATIVE_ONLY_WEATHER,
 	WEB_NATIVE_ONLY_UNDERWATER,
 	WEB_NATIVE_ONLY_MAX,
 };
@@ -1171,9 +1170,6 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "environment_set_atmosphere", WEB_NATIVE_ONLY_ATMOSPHERE },
 	{ "volumetric_clouds_enabled", WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS },
 	{ "shadow_clipmap_quality", WEB_NATIVE_ONLY_SHADOW_CLIPMAPS },
-	{ "Weather3D", WEB_NATIVE_ONLY_WEATHER },
-	{ "WeatherPreset", WEB_NATIVE_ONLY_WEATHER },
-	{ "VehicleSpray3D", WEB_NATIVE_ONLY_WEATHER },
 	{ "WaterSurface3D", WEB_NATIVE_ONLY_UNDERWATER },
 };
 
@@ -1359,9 +1355,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				break;
 			case WEB_NATIVE_ONLY_SHADOW_CLIPMAPS:
 				message = TTR("Directional shadow clipmaps (used in %s) are not available on WebGPU yet. On the web the directional shadow uses its cascades.");
-				break;
-			case WEB_NATIVE_ONLY_WEATHER:
-				message = TTR("Weather (used in %s) is not available on WebGPU yet, and its module is not in web builds: Weather3D, WeatherPreset and VehicleSpray3D load as placeholders, scripts that call them fail, no rain falls and surfaces stay dry.");
 				break;
 			case WEB_NATIVE_ONLY_UNDERWATER:
 				message = TTR("The underwater view of WaterSurface3D (used in %s) is not available on WebGPU yet. The simulated sea itself runs on the web; below the surface the camera gets no tint, fog or caustics and the surface is not drawn from below.");
