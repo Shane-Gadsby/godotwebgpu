@@ -780,10 +780,10 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	if (!RendererRD::SceneFeatureTextures::allows(RendererRD::SceneFeatureTextures::AERIAL_PERSPECTIVE)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL;
 	}
-	// Answered as the other native-only effects' device_supported() do: a target that reports no optional feature
-	// (WebGPU) has none.
-	if (!rd->has_feature(RD::SUPPORTS_TEXTURE_ARRAY_BINDINGS)) {
-		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS; // Same device test as Clouds::device_supported().
+	// The volumetric clouds (Clouds::device_supported()): the atmosphere's scene half and the clouds' own bit in the same
+	// mask, so a web target bakes the cloud passes and the scene shader's binding 41 only for a project that uses clouds.
+	if (!RendererRD::SceneFeatureTextures::allows(RendererRD::SceneFeatureTextures::AERIAL_PERSPECTIVE) || !RendererRD::SceneFeatureTextures::allows(RendererRD::SceneFeatureTextures::CLOUD_SHADOW)) {
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS;
 	}
 
 	// GROUP_BAKE_REQUIRES_WATER is never unmet: OceanGPU::device_supported() asks for compute and the workgroup limits,

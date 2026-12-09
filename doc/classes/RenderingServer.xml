@@ -2806,7 +2806,7 @@
 		<method name="is_atmosphere_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ (on the web the sky always works, and the aerial perspective haze in a project that uses the atmosphere; the volumetric clouds are not available there yet). Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
+				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ (on the web the sky always works, and the aerial perspective haze in a project that uses the atmosphere; the volumetric clouds too, in a project that uses them). Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
 			</description>
 		</method>
 		<method name="is_dlss_frame_generation_supported" qualifiers="const">
@@ -2901,6 +2901,7 @@
 		<method name="is_volumetric_clouds_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
+				Returns [code]true[/code] if the volumetric clouds ([member Environment.volumetric_clouds_enabled]) can draw: the renderer is Forward+ with the atmosphere's aerial perspective, and on the web the project uses clouds (the export scan found them, or [code]rendering/webgpu/scene_feature_textures[/code] has Cloud Shadow and Aerial Perspective). When it returns [code]false[/code], an environment's clouds do nothing and the sky is drawn without them.
 			</description>
 		</method>
 		<method name="is_water_supported" qualifiers="const">

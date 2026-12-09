@@ -1135,7 +1135,6 @@ enum WebNativeOnlyFeature {
 	WEB_NATIVE_ONLY_LOW_LATENCY,
 	WEB_NATIVE_ONLY_ASYNC_COMPUTE,
 	WEB_NATIVE_ONLY_STREAMING_PACING,
-	WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS,
 	WEB_NATIVE_ONLY_SHADOW_CLIPMAPS,
 	WEB_NATIVE_ONLY_MAX,
 };
@@ -1164,7 +1163,6 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },
 	{ "set_low_latency_mode", WEB_NATIVE_ONLY_LOW_LATENCY },
 	{ "set_async_compute_enabled", WEB_NATIVE_ONLY_ASYNC_COMPUTE },
-	{ "volumetric_clouds_enabled", WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS },
 	{ "shadow_clipmap_quality", WEB_NATIVE_ONLY_SHADOW_CLIPMAPS },
 };
 
@@ -1341,9 +1339,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				break;
 			case WEB_NATIVE_ONLY_STREAMING_PACING:
 				message = TTR("Streaming upload pacing (used in %s) spreads uploads through mapped GPU memory, and WebGPU copies every upload instead. On the web the upload budget is not applied.");
-				break;
-			case WEB_NATIVE_ONLY_VOLUMETRIC_CLOUDS:
-				message = TTR("Volumetric clouds (used in %s) are not available on WebGPU yet. On the web no clouds are drawn.");
 				break;
 			case WEB_NATIVE_ONLY_SHADOW_CLIPMAPS:
 				message = TTR("Directional shadow clipmaps (used in %s) are not available on WebGPU yet. On the web the directional shadow uses its cascades.");

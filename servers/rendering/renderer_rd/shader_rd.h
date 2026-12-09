@@ -303,7 +303,7 @@ public:
 		GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL = 1 << 11, // The atmosphere's aerial perspective passes (native drivers only, never a web target; its sky passes carry no requirement).
 		GROUP_BAKE_REQUIRES_WATER = 1 << 12, // The FFT ocean of modules/water (every driver whose compute limits fit the FFT, web targets included).
 		GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS = 1 << 13, // GPUParticles3D lights: compute only, so no target leaves it unmet today (web included).
-		GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS = 1 << 14, // Volumetric clouds (native Vulkan Forward+ only, never a web target).
+		GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS = 1 << 14, // Volumetric clouds (every native driver; a web target only for a project that uses them).
 	};
 	void set_group_bake_requirements(int p_group, uint32_t p_requirements);
 	uint32_t get_group_bake_requirements(int p_group) const;
