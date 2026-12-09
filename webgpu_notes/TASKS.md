@@ -6055,7 +6055,16 @@ transmittance, multi-scattering and sky-view passes, now their own compute group
 requirement is now `GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL`). Native vs web on the sky alone: 0 differing pixels at noon,
 golden hour, sunset, dusk and with stars; native unchanged against the old editor. Sky-view LUT 0.015 (Low) to 0.076 ms
 (Ultra) on the frames the sun moves, sky draw about 0.05 ms. `RenderingServer.is_atmosphere_supported()` is now true on
-web Forward+. Tier `webgpu_tests/atmosphere_web`. Phase B, the aerial perspective, goes through §4.122's gate.
+web Forward+. Tier `webgpu_tests/atmosphere_web`.
+
+**On the web, phase B: aerial perspective** (2026-12-09, merge after `2d3e19ecc34`). `device_supported()` is now
+`sky_supported() && SceneFeatureTextures::allows(AERIAL_PERSPECTIVE)` (§4.122), so the haze, the moon's volume and the
+light shafts run on the web for a project the export finds using the atmosphere, and the baker leaves the aerial group
+unmet exactly when the mask says no. A project without it keeps a byte-identical shader pack. Parity on scenery at
+noon, golden hour, sunset and night: largest pixel difference 1 of 255. Aerial passes 0.020 (Low) to 0.051 ms (Ultra)
+on the 4080. The export warning is gone; only clouds keep one (task 155, which must flip `Clouds::device_supported()`).
+An atmosphere switched on from a string the scan cannot see gets the sky without the haze. Open: the tier's scenery
+project reports 30 shader stages translated at load against 14 for the plain one (not the aerial half; not looked at).
 
 ### 2.78 A deeper GPU VFX system on native Vulkan Forward+: particle lights, motion-interpolated emission `DONE 2026-12-07 (native Forward+)` *(AAA list item 6, board task 114, tag `aaa`)*
 
@@ -7971,6 +7980,13 @@ the scene shader (its UBO is 64 bytes larger) was not run.
 - Spray was looked at, not measured: its cost is `amount` 400 particles a wheel.
 - GPU numbers come from a dev build on a shared GPU; read them as ratios.
 
+**On the web** (2026-12-09, board task 152). The module builds for the web; rain, lens drops and `VehicleSpray3D` are
+ordinary spatial shaders and particles. `Weather::device_supported()` is just a RenderingDevice; `scene_supported()`
+(`SceneFeatureTextures::allows(WEATHER)`, §4.122) decides the wet-surface term: `WEATHER_ENABLED`, binding 44, the UBO
+and `is_weather_supported()`. The export scan counts `Weather3D`, `WeatherPreset` and `weather_set_*` calls. Parity RMSE
+dry 0.00008, wet 0.0014, puddles 0.0055; a project without weather has no `weather_mask_texture` in any exported file.
+Tier `webgpu_tests/weather_web`; the export warning is gone.
+
 ### 2.89 Long-distance directional shadows: cached shadow clipmaps on native Vulkan Forward+ `BUILT 2026-12-07; half the cascades' shimmer under the cockpit, shadows to 16 km, 10 to 25 percent more GPU time in a scene of moving craft` *(AAA list item 13, board task 121, tag `aaa`)*
 
 Native Linux, Vulkan, Forward+, RTX 4080 SUPER (driver 620.73.04). Nothing here reaches the web: the shader code sits behind the
@@ -9259,7 +9275,11 @@ fails the MinGW template (`expected unqualified-id before '='`); also `small`, `
   the define is on, or `uniform_set_create` fails on the extra one. The feature's own compute shaders go in a group whose
   bake requirement (`GROUP_BAKE_REQUIRES_ATMOSPHERE`) the baker marks unmet for that target, and are never created at run time
   there. No existing `RD::Features` value says "not WebGPU", so `SUPPORTS_TEXTURE_ARRAY_BINDINGS` stands in; do not add an
-  enum value for it while other branches add theirs next to the sentinel.
+  enum value for it while other branches add theirs next to the sentinel. Since 2026-12-09 the scene half of the
+  atmosphere, weather and clipmaps asks `SceneFeatureTextures::allows()` instead (§4.122), which keeps the same promise
+  for a web project that does not use the feature. Each binding needs **its own define**: the cloud shadow (41) was
+  declared under `ATMOSPHERE_ENABLED`, so turning the atmosphere on for the web declared a texture nothing bound
+  ("Binding (41), set (1) was not provided"); it is `CLOUD_SHADOW_ENABLED` now, from `Clouds::shader_define()`.
 - **Trap 2.77-b: a sky that lights the scene must redraw its radiance map when the *sun* moves, and only then.** The sky
   decides whether the radiance cubemap is stale from what it knows (time, its material, the fog settings); a sun that moves
   through a directional light is none of those. The atmosphere bumps a revision counter when the sky-view LUT moves 0.6 degrees
@@ -12242,11 +12262,11 @@ know why. Each feature was checked for whether it *can* run on WebGPU, and wheth
 | Low latency (§2.81) | No: the browser paces the page | n/a | warning |
 | Async compute (§2.86) | No: WebGPU has one queue | n/a | warning |
 | Streaming upload pacing (§2.74) | Probably: budget `writeBuffer` bytes per frame instead of mapped memory | Worth a look (task 158) | warning until then |
-| Atmosphere (§2.77) | Yes | Yes (task 154) | sky on the web since 2026-12-09 (phase A); aerial perspective still warned (phase B) |
+| Atmosphere (§2.77) | Yes | Yes (task 154) | on the web since 2026-12-09 (sky, aerial perspective, moon, shafts), no warning |
 | Volumetric clouds (§2.80) | Yes, after the atmosphere | Yes, at Low (task 155) | warning until then |
 | Particle lights (§2.78) | Yes: compute into the cluster lights, no new scene texture | Yes, cheap (task 156) | on the web since 2026-12-09, no warning |
 | Shadow clipmaps (§2.89) | Yes | Lower: memory heavy (task 157) | warning until then |
-| Water, underwater view, weather (§2.79, §2.83, §2.85, §2.88) | Yes | Yes (tasks 150-152) | the ocean on the web since 2026-12-09; underwater and weather still warned |
+| Water, underwater view, weather (§2.79, §2.83, §2.85, §2.88) | Yes | Yes (tasks 150-152) | the ocean and weather on the web since 2026-12-09; underwater still warned |
 
 Every "yes" was gated on `SUPPORTS_TEXTURE_ARRAY_BINDINGS`, the stand-in for "not WebGPU" (§3 trap 2.77-a); none of them
 needs texture array bindings. The shared question is the Forward+ scene fragment stage's 48 sampled textures on Chrome: the
