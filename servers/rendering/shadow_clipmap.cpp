@@ -81,6 +81,14 @@ uint32_t ShadowClipmap::get_debug_flags() {
 
 ShadowClipmap::Settings ShadowClipmap::get_settings(RSE::ViewportShadowClipmapQuality p_quality) {
 	Settings s;
+#ifdef WEB_ENABLED
+	// Ultra's 4096 texel levels are 64 MB a layer, about 1.1 GB to reach 16 km, which a browser tab cannot count on
+	// (Medium and High: 220 to 285 MB, Low: about 50 MB). On the web
+	// Ultra is made as High, whose texel is 1.7 cm at 16 m and 2048 texels across.
+	if (p_quality == RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA) {
+		p_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH;
+	}
+#endif
 	switch (p_quality) {
 		case RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW: {
 			s.resolution = 1024;
