@@ -17,7 +17,8 @@
 ## 1. Current state
 
 **Branch `webgpu-4.8`**: `webgpu-4.7.2` merged with upstream `godotengine/godot`, last synced at
-`300b860be5d` (2026-12-09, 4.8 rc, §4.127; before it `4d0d43b77d`, §4.113, and the 4.8 beta base
+`6b1d9928daa` (2026-12-10, the `4.8-stable` tag, §4.129; before it the rc `300b860be5d`, §4.127, `4d0d43b77d`,
+§4.113, and the 4.8 beta base
 `7be59b463a4798834d72d6d0a2942ddd01d920ee`, §4.98). `webgpu-4.7.2` is the last
 4.7-line green state. Git lineage is **repaired** (§4.16): `merge-base` against upstream is correct,
 syncs are ordinary merges. `backup/pre-lineage-repair/*` and `backup/pre-claude-author-strip*` on
@@ -12561,6 +12562,19 @@ both mixed through `AudioStreamPlayback.mix_audio()` and compared with a straigh
 It needs no audio clock, so the headless run (local_ci, run_e2e native) checks it too. Without the fix both MP3 checks
 fail (relative error 1.907); with it 0.004 at most, and the whole fixture passes on PulseAudio. Sample playback on the web
 was never affected: `AudioDriverWeb` renders the stream from 0 and Web Audio does the offsets and loops.
+
+### 4.129 Phase 21: upstream sync, Godot 4.8-stable 6b1d9928daa (December 2026) *(board task 165)*
+
+`4.8-stable` is six commits past the rc base `300b860be5d`: VisualShader port preview regression fixes (#126313), the
+revert of `SubViewportContainer::get_minimum_size()` changes (#126306), the changelog and the version bump. The sync
+report predicted no conflicts, no file changed on both sides, no driver interface or removed script API, and the merge
+(`2afe03a03bb`) had none. The status change moves export templates to `export_templates/4.8.stable` and
+`builds/4.8.stable`. Two code paths read the status: the export template manager, which looks up the fork's own release
+before its stable-only mirror logic, and the update check, whose stable mode skips GitHub releases marked prerelease;
+the fork's are not, so both work unchanged. Tests: the `dev_mode=yes` editor compiled clean; unit tests 1546 of 1547
+(the known `[IP] resolve_hostname`, this machine's `/etc/hosts`); braced GDScript `--quick` passed. camera-sim uses
+neither changed class, so it was not rerun. local_ci was not rerun: nothing in the renderer, web platform or drivers
+changed, and the full `build-linux.sh` builds every web template with `dev_mode=yes`.
 
 ## 5. References: retired docs
 
