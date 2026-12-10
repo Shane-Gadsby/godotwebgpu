@@ -12532,6 +12532,15 @@ checks and no driver interface changes.
   localhost to 127.0.0.1 only); braced `--quick`; web audio offline 68/68; `contact_shadow_cost` (§4.126). Merged into
   `webgpu-4.8` at the user's request while `local_ci.sh --dev-mode --no-safari` was still running on the branch; its
   result goes on board task 163. Not run: camera-sim against a full `build-linux.sh` (trap 114 step 8).
+- **local_ci** (`--dev-mode --no-safari`): 31 passed, 5 failed, none of them the merge's. The shader bake key was stale,
+  as it must be after `shader_rd.cpp` changed (reference refreshed). `audio_parity` failed in both browsers on its 90 s
+  limit: the suite has needed about 200 s since the per-room reverb follow-ups, natively on the pre-sync editor too
+  (limit now 300 s). The Forward+ `sdfgi` arm timed out at READY while `build-linux.sh` held every core, and passed on
+  an idle machine. Native `polyphony_all_finished` (end to end) failed every run on the new editor and passed on the old,
+  but delaying the same build by 30 ms passed it: the Dummy driver mixes 4096 frames (93 ms) on its own clock and the
+  check waited a fixed 0.15 s, so it hung on where the plays fell in a block, which the sync's startup timing moved. It
+  now waits for the last voice with a 0.5 s deadline. Native `mp3_loop_position_from_0.30` fails on PulseAudio on both
+  the old and the new editor (not run by local_ci, which runs the fixture headless): pre-existing, board task 164.
 
 ## 5. References: retired docs
 

@@ -366,7 +366,12 @@ func _sample_playback() -> void:
 	p.play()
 	_check("polyphony_playing", p.playing)
 	await _finished(p, "polyphony")
-	await _wait(0.15)
+	# The last voice started 0.1 s after the first and ends up to one mix block later still: the Dummy driver mixes
+	# 4096 frames (93 ms) at a time on its own clock, so a fixed 0.15 s wait passed or failed on where the plays fell
+	# in that block, which moved with startup timing (the 4.8 rc sync flipped it, task 163).
+	var deadline := Time.get_ticks_msec() + 500
+	while p.playing and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
 	_check("polyphony_all_finished", not p.playing)
 	p.queue_free()
 
