@@ -1137,7 +1137,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 			ss_flags |= environment_get_ssao_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO : 0;
 			ss_flags |= environment_get_ssil_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL : 0;
 			ss_flags |= environment_get_ssr_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR : 0;
-			ss_flags |= bool(GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS : 0;
+			ss_flags |= scene_state.contact_shadows_used ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS : 0;
 
 			if (rd.is_valid()) {
 				Ref<RenderBufferDataForwardClustered> rb_data;
@@ -1987,6 +1987,26 @@ void RenderForwardClustered::_copy_framebuffer_to_ss_effects(Ref<RenderSceneBuff
 	ss_effects->copy_internal_texture_to_last_frame(p_render_buffers, *copy_effects);
 }
 
+bool RenderForwardClustered::_contact_shadows_wanted(const RenderDataRD *p_render_data) const {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) {
+		return false;
+	}
+	// The same lights _pre_opaque_render() gathers into contact_shadows: shadowed directional lights (first pass,
+	// not a clipmap level) that allow contact shadows.
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	for (int i = 0; i < p_render_data->render_shadow_count; i++) {
+		const RenderShadowData &shadow = p_render_data->render_shadows[i];
+		if (shadow.clipmap_level >= 0 || shadow.pass != 0) {
+			continue;
+		}
+		RID base = light_storage->light_instance_get_base_light(shadow.light);
+		if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL && light_storage->light_get_allow_contact_shadows(base)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
 	// Render shadows while GI is rendering, due to how barriers are handled, this should happen at the same time
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
@@ -2652,6 +2672,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_ssao = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment);
 	bool using_ssr = false;
 	bool using_sscs = false;
+	scene_state.contact_shadows_used = false;
 	bool using_sdfgi = false;
 	bool using_voxelgi = false;
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
@@ -2704,7 +2725,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 
-		if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) {
+		// Only when a light will draw them: the setting alone used to force the depth pre-pass and its normal-roughness
+		// output on every frame (upstream #126206, 15-20% GPU time on desktop cards with no light allowing them).
+		scene_state.contact_shadows_used = _contact_shadows_wanted(p_render_data);
+		if (scene_state.contact_shadows_used) {
 			using_sscs = true;
 		}
 

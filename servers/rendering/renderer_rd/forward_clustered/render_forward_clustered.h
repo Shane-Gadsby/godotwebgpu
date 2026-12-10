@@ -541,6 +541,8 @@ private:
 
 		bool used_screen_texture = false;
 		bool used_normal_texture = false;
+		// The contact shadow setting is on and a shadowed directional light allows them (_contact_shadows_wanted()).
+		bool contact_shadows_used = false;
 		bool used_depth_texture = false;
 		bool used_sss = false;
 		bool used_lightmap = false;
@@ -1014,6 +1016,7 @@ private:
 	// Makes the scene and the passes (every compute pipeline of them) if they do not exist yet.
 	void _raytracing_ensure_created();
 	void _raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces);
+	bool _contact_shadows_wanted(const RenderDataRD *p_render_data) const;
 	bool _raytracing_shadows_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
 	void _raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness);

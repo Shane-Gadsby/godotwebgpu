@@ -12480,6 +12480,30 @@ further 4-thread `--verbose` runs without a crash. On the web (`threads_main` re
 flight): 91 textures and 1.39 GB with sub-threads, 91 and 1.48 GB without. Worth offering upstream as a PR of its own
 (not sent: nothing is pushed from here).
 
+### 4.126 The contact shadow setting forced the normal-roughness pre-pass with no light using it (December 2026) *(board task 162)*
+
+**Where it came from.** A Reddit benchmark of 4.7 against 4.8 on three PCs ("Godot 4.7 vs 4.8 in my game on 3 PCs",
+r/GodotEngine, December 2026) found `rendering/lights_and_shadows/contact_shadow/enabled` cost 15-20% GPU time on a GTX
+1060, GTX 1070 and RTX 4070 with no light allowing contact shadows; reported upstream as godotengine/godot#126206 (open,
+no PR on 2026-12-10). A commenter said contact shadows took most of the frame on a Mali test phone.
+
+**Why.** `_render_scene()` set `using_sscs` from the setting alone, which forces the depth pre-pass, switches it to
+`PASS_MODE_DEPTH_NORMAL_ROUGHNESS` (an extra render target written for every opaque draw) and sets the SSCS bit in the
+scene UBO. Which lights want contact shadows is only gathered later, in `_pre_opaque_render()`. With SSAO on it cost
+nothing more, since SSAO pays for the same pass.
+
+**Fix** (`render_forward_clustered.cpp`). `_contact_shadows_wanted()` checks, before the pre-pass, the same lights
+`_pre_opaque_render()` will gather (shadowed directional lights, first pass, not a clipmap level, allowing contact
+shadows); `using_sscs` and the UBO bit follow it (`scene_state.contact_shadows_used`). Ray traced shadows still set
+`using_sscs` on their own.
+
+**Checked.** `webgpu_tests/contact_shadow_cost/run.sh` (native Vulkan Forward+ in a window under Xvfb, ~30 s): a
+CompositorEffect that asks for nothing records whether the normal-roughness buffer exists. Four arms: setting off; on with
+no light allowing; on with an unshadowed sun allowing; on with a shadowed sun allowing (the control, which must see it).
+The editor before the fix fails the middle two and passes the control; after it, all four pass. The GPU time on the 4080
+did not separate the two in three interleaved rounds (4.3-5.0 ms either way, noise of ±0.5 ms), as the thread's own
+commenter found on a 4080: the measurable cost is on smaller desktop cards and tile GPUs, which is where the web runs.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
