@@ -389,6 +389,53 @@ func _compressed_samples() -> void:
 		await _position_after("%s_loop_position" % kind, stream, length + 0.1, 1.0, [0.0, 0.1 + (length - 0.1) / 2.0])
 		stream.set("loop", false)
 		_check_finish("%s_finish" % kind, await _finish_time(stream), length)
+		_check_decoded_seeks(kind, stream)
+
+
+# What a seek decodes, not just where it says it is: get_playback_position() counts frames from the seek target, so a
+# seek that lands in the wrong place in the audio reads right until the next end of the stream. A start at 0.3 s and the
+# loop back to loop_offset must decode what a straight decode has there. MP3 seeks once landed one encoder delay late
+# (49 ms in tone.mp3, task 164). No audio clock involved, so this runs headless too.
+func _check_decoded_seeks(kind: String, stream: AudioStream) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var length := stream.get_length()
+	var offset: float = stream.get("loop_offset")
+	var straight := _decode(stream, 0.0, length)
+	var from_start := _decode(stream, 0.3, 0.1)
+	_check("%s_seek_decodes" % kind, _matches(from_start, straight, roundi(0.3 * rate), "%s_seek" % kind))
+	stream.set("loop", true)
+	var looped := _decode(stream, 0.0, length + 0.15)
+	stream.set("loop", false)
+	# Past the loop point by 0.05 s, so the stretch compared is all after it whatever the resampler's lead.
+	var after_loop := looped.slice(roundi((length + 0.05) * rate), roundi((length + 0.15) * rate))
+	_check("%s_loop_decodes" % kind, _matches(after_loop, straight, roundi((offset + 0.05) * rate), "%s_loop" % kind))
+
+
+func _decode(stream: AudioStream, from: float, seconds: float) -> PackedVector2Array:
+	var playback := stream.instantiate_playback()
+	playback.start(from)
+	return playback.mix_audio(1.0, roundi(seconds * AudioServer.get_mix_rate()))
+
+
+# Whether `part` is `whole` from frame `at`, give or take 4 frames (the resampler's phase). A 660 Hz tone a few
+# milliseconds out of place differs by about its own level.
+func _matches(part: PackedVector2Array, whole: PackedVector2Array, at: int, name: String) -> bool:
+	var best := INF
+	var level := 0.0
+	for v in part:
+		level += v.x * v.x
+	for lag in range(-4, 5):
+		var diff := 0.0
+		for i in part.size():
+			var j := at + lag + i
+			if j < 0 or j >= whole.size():
+				diff = INF
+				break
+			diff += (part[i].x - whole[j].x) ** 2
+		best = minf(best, diff)
+	var relative := sqrt(best / maxf(level, 1e-12))
+	_log("%s_decode_error" % name, snappedf(relative, 0.001))
+	return relative < 0.1
 
 
 func _bus_edits() -> void:

@@ -141,9 +141,9 @@ void AudioStreamPlaybackMP3::seek(double p_time) {
 	}
 
 	frames_mixed = uint32_t(mp3_stream->sample_rate * p_time);
-	// dr_mp3 counts PCM frames from the start of the decoded stream, encoder delay included, and skips that delay
-	// only when reading from frame 0: a position in the audio is that many frames further in.
-	drmp3_seek_to_pcm_frame(&mp3d, frames_mixed > 0 ? (uint64_t)frames_mixed + mp3d.delayInPCMFrames : 0);
+	// Since dr_mp3 0.7.4, drmp3_seek_to_pcm_frame() takes a position in the audio and adds the encoder delay itself.
+	// Adding it here as well, as before that update, started every seek a delay late (49 ms in tone.mp3, task 164).
+	drmp3_seek_to_pcm_frame(&mp3d, frames_mixed);
 }
 
 void AudioStreamPlaybackMP3::tag_used_streams() {

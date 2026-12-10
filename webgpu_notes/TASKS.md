@@ -9560,6 +9560,13 @@ and never mix the two; and compare against the same scene with only the one swit
    daemon's pid and bus file were unchanged (the old script was not rerun as a control, as that would cut the user's typing
    again). Anything that starts a session (a compositor, `dbus-run-session`, a desktop shell) for a test must not inherit the
    user's display or config.
+133. **A local fix for a vendored library's quirk breaks silently when the library fixes it too** (2026-12-10, §4.128).
+   §4.101 made `AudioStreamPlaybackMP3::seek()` add dr_mp3's encoder delay, because dr_mp3 then counted seek targets from the
+   decoded start. Four days later upstream's dr_mp3 0.7.4 update made `drmp3_seek_to_pcm_frame()` add the delay itself, the
+   sync took it cleanly, and every MP3 seek landed 49 ms late for six weeks. Nothing saw it: positions count from the seek
+   target, and the one check that could (a loop's position after a start offset) only runs with a real audio driver.
+   When a fork change works around a third-party library, put a check that tests the *behaviour* (here: the decoded
+   audio after a seek, `_check_decoded_seeks()`) where every tier runs it, so a library update that changes the rule fails.
 
 ## 4. Archive: completed work
 
@@ -12541,6 +12548,19 @@ checks and no driver interface changes.
   check waited a fixed 0.15 s, so it hung on where the plays fell in a block, which the sync's startup timing moved. It
   now waits for the last voice with a 0.5 s deadline. Native `mp3_loop_position_from_0.30` fails on PulseAudio on both
   the old and the new editor (not run by local_ci, which runs the fixture headless): pre-existing, board task 164.
+
+### 4.128 MP3 seeks landed one encoder delay late after the dr_mp3 0.7.4 update (December 2026) *(board task 164)*
+
+The web audio fixture's `mp3_loop_position_from_0.30` failed natively on PulseAudio (0.157 against 0.107, the same on
+every run). §4.101 added `delayInPCMFrames` to the frame passed to `drmp3_seek_to_pcm_frame()`; upstream's dr_mp3 0.7.4
+(877b4b446a1, synced in after it) adds the delay inside that function, so it was added twice and every seek, the loop
+back to `loop_offset` included, decoded 49 ms (tone.mp3's delay) further in than `get_playback_position()` said.
+`seek()` now passes the position as is. The length trim of §4.101 is still right (`drmp3_get_mp3_and_pcm_frame_count()`
+still counts raw frames). The fixture gains `_check_decoded_seeks()`: a start at 0.3 s and a loop back to `loop_offset`,
+both mixed through `AudioStreamPlayback.mix_audio()` and compared with a straight decode within 4 frames, for Ogg and MP3.
+It needs no audio clock, so the headless run (local_ci, run_e2e native) checks it too. Without the fix both MP3 checks
+fail (relative error 1.907); with it 0.004 at most, and the whole fixture passes on PulseAudio. Sample playback on the web
+was never affected: `AudioDriverWeb` renders the stream from 0 and Web Audio does the offsets and loops.
 
 ## 5. References: retired docs
 
