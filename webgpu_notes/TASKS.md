@@ -17,7 +17,7 @@
 ## 1. Current state
 
 **Branch `webgpu-4.8`**: `webgpu-4.7.2` merged with upstream `godotengine/godot`, last synced at
-`4d0d43b77d` (2026-11-14, §4.113; the 4.8 beta base before it was
+`300b860be5d` (2026-12-09, 4.8 rc, §4.127; before it `4d0d43b77d`, §4.113, and the 4.8 beta base
 `7be59b463a4798834d72d6d0a2942ddd01d920ee`, §4.98). `webgpu-4.7.2` is the last
 4.7-line green state. Git lineage is **repaired** (§4.16): `merge-base` against upstream is correct,
 syncs are ordinary merges. `backup/pre-lineage-repair/*` and `backup/pre-claude-author-strip*` on
@@ -12503,6 +12503,35 @@ no light allowing; on with an unshadowed sun allowing; on with a shadowed sun al
 The editor before the fix fails the middle two and passes the control; after it, all four pass. The GPU time on the 4080
 did not separate the two in three interleaved rounds (4.3-5.0 ms either way, noise of ±0.5 ms), as the thread's own
 commenter found on a 4080: the measurable cost is on smaller desktop cards and tile GPUs, which is where the web runs.
+
+### 4.127 Phase 20: upstream sync, Godot master 300b860be5d, 4.8 rc (December 2026) *(board task 163)*
+
+`webgpu-4.8` + upstream master `300b860be5d` (2026-12-09): 334 commits since §4.113's base `4d0d43b77d`, 508 files, 9
+conflicts, plain merge on `sync/4.8-rc` (merge `1cee3be844`). Prompted by a Reddit 4.7-vs-4.8 benchmark that relied on
+RC fixes this fork lacked: Trail3D point scaling (#125394), a rare trail crash (#125768), trail stutter on instancing
+(#125206) and the revert of PackedScene metadata (#126014; scenes the fork's editor saved with metadata would not have
+loaded on stock 4.8). **`version.py` moves `beta` to `rc`, so templates install to `export_templates/4.8.rc`**: rebuild
+the editor and templates together. `upstream_sync_report.py` predicted all nine conflicts; the four script APIs upstream
+unbound (`inner_scene` and friends) are used by neither the fixtures nor camera-sim, and there were no new `.gd`-only
+checks and no driver interface changes.
+- **Resolutions** (reasons in the merge commit). `ProjectSettings.xml`: upstream removed `application/run/use_game_mode`.
+  `editor_export_platform.cpp`: upstream's renamed parameters, the fork's bake-match functions kept.
+  `script_editor_plugin.cpp`: upstream made `_auto_format_text()` const and moved its call into `apply_scripts()`; the
+  braced Reformat on save stays inside it (`// GDB`). `shader_rd.cpp`: upstream 85bba1cdca recompiles a variant whose
+  cached bytes fail to load; the fork already set `group_loaded_from_cache` before its synchronous WebGPU load.
+  `scene_forward_mobile.glsl`: upstream's `.xyz` on `inv_view_precision` (double precision).
+- **The one real port**: upstream 1225c03322 starts a playback paused when its player cannot process. On the fork's
+  handle-based Sample driver the flag goes through `godot_audio_sample_start` (sig `viiiffii`) to `startPlayback()`, and the
+  JS playback starts held at its offset with zero gain and rate, like `AudioServer`'s PAUSED state; upstream's own JS calls
+  `pause(true)` after `start()`, which on the fork's driver would play one fade block. New offline test (68/68).
+- **Forced by the gate, not the merge**: the dev-mode web templates failed on a week of fork code clang alone rejects
+  (unused nothreads constants and fields, `override` on the fork's queries in `renderer_scene_cull.h`, a tautological enum
+  range check), `ed44262299`. A dev-mode web build is what CI runs; run the compile gate's web half after fork work too.
+- **Verified**: compile gate `dev_mode=yes` (wgsl_cli, editor, nothreads and dlink web templates); engine unit tests 1546
+  of 1547 (the failure, `[IP] resolve_hostname` wanting `::1` for `localhost`, is this machine's `/etc/hosts`, which maps
+  localhost to 127.0.0.1 only); braced `--quick`; web audio offline 68/68; `contact_shadow_cost` (§4.126). Merged into
+  `webgpu-4.8` at the user's request while `local_ci.sh --dev-mode --no-safari` was still running on the branch; its
+  result goes on board task 163. Not run: camera-sim against a full `build-linux.sh` (trap 114 step 8).
 
 ## 5. References: retired docs
 
