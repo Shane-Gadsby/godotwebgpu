@@ -377,16 +377,16 @@ jobs:
           mkdir -p webgpu_tests/test_project/export
 
           # Install WebGPU template (editor looks for web_nothreads_release.zip under
-          # its own version string, e.g. 4.7.2.stable or 4.8.dev: the patch number
-          # only when it is not 0, as Godot spells it -- read from version.py so this
-          # doesn't silently break again on the next version bump).
+          # its own version string, e.g. 4.8.stable.webgpu: the patch number only when
+          # it is not 0, as Godot spells it -- from version_fork.py so this doesn't
+          # silently break again on the next version bump).
           #
           # Into a data directory of this run's own: a self-hosted runner's
           # ~/.local/share/godot holds its owner's installed templates, which this
           # would otherwise overwrite -- or, under the wrong version name, silently
           # export with instead of the template built above.
           export XDG_DATA_HOME="$RUNNER_TEMP/godot-data"
-          GODOT_VERSION_DIR=$(python3 -c "import version as v; print('.'.join(str(x) for x in [v.major, v.minor] + ([v.patch] if v.patch else []) + [v.status]))")
+          GODOT_VERSION_DIR=$(python3 version_fork.py)
           TEMPLATE_DIR="$XDG_DATA_HOME/godot/export_templates/$GODOT_VERSION_DIR"
           mkdir -p "$TEMPLATE_DIR"
           # Export config validation checks for both debug and release templates

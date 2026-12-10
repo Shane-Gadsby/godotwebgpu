@@ -58,23 +58,14 @@ NC='\033[0m'
 # or "4.7.stable" when patch is 0) from version.py, the same way Godot
 # names its export_templates directories.
 get_version() {
-	python3 - "$REPO_ROOT/version.py" <<'PYEOF'
-import sys
-ns = {}
-with open(sys.argv[1]) as f:
-    exec(f.read(), ns)
-parts = [str(ns["major"]), str(ns["minor"])]
-if ns.get("patch"):
-    parts.append(str(ns["patch"]))
-print(".".join(parts) + "." + ns["status"])
-PYEOF
+	# <x.y[.z]>.<status>.webgpu: version_fork.py, the one place that spells it.
+	python3 "$REPO_ROOT/version_fork.py"
 }
 
 VERSION="$(get_version)"
 OUT_DIR="$REPO_ROOT/builds/$VERSION"
 
-# Packages whatever template dirs currently exist under $OUT_DIR
-# (templates/, templates_linux/, templates_windows/, templates_macos/) into a
+# Packages $OUT_DIR/templates/, where every platform's templates go, into a
 # single .tpz -- the format Godot's Export Template Manager
 # (editor/export/export_template_manager.cpp's _tpz_file_selected) expects:
 # a zip containing one "templates/" directory holding version.txt (the raw
@@ -94,7 +85,7 @@ package_tpz() {
 
 	local found=0
 	local d f
-	for d in "$OUT_DIR/templates" "$OUT_DIR/templates_linux" "$OUT_DIR/templates_windows" "$OUT_DIR/templates_macos"; do
+	for d in "$OUT_DIR/templates"; do
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
@@ -362,7 +353,7 @@ build_windows_templates() {
 	echo -e "${BOLD}Building Windows export template (release)...${NC}"
 	scons platform=windows target=template_release arch=x86_64 use_mingw=yes d3d12=no -j"$JOBS"
 
-	local dest="$OUT_DIR/templates_windows"
+	local dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
 
 	local dbg="bin/godot.windows.template_debug.x86_64.exe"
@@ -429,7 +420,7 @@ build_macos_templates() {
 	echo -e "${BOLD}Building macOS export template (release, arm64) + bundling...${NC}"
 	scons platform=macos target=template_release arch=arm64 vulkan=no osxcross_sdk="$OSXCROSS_SDK_VER" bundle_sign_identity="" generate_bundle=yes -j"$JOBS"
 
-	local dest="$OUT_DIR/templates_macos"
+	local dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
 
 	local zip

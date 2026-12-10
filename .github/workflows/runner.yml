@@ -100,7 +100,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        # No submodules needed: this job only reads version.py and runs
+        # No submodules needed: this job only reads version_fork.py and runs
         # misc/scripts/package_release_tpz.py against already-built artifacts.
 
       - name: Download all build artifacts
@@ -119,17 +119,8 @@ jobs:
       - name: Resolve version string
         id: version
         run: |
-          version="$(python3 - version.py <<'PYEOF'
-          import sys
-          ns = {}
-          with open(sys.argv[1]) as f:
-              exec(f.read(), ns)
-          parts = [str(ns["major"]), str(ns["minor"])]
-          if ns.get("patch"):
-              parts.append(str(ns["patch"]))
-          print(".".join(parts) + "." + ns["status"])
-          PYEOF
-          )"
+          # <x.y[.z]>.<status>.webgpu: version_fork.py, the one place that spells it.
+          version="$(python3 version_fork.py)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Zip editor artifacts

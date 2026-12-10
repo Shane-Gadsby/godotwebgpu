@@ -22,7 +22,7 @@
 #   --force           run even if the GPU looks busy (the summary says so)
 #   --no-export       reuse the exports in exports/ramp/ (development only: the default exports fresh every run)
 # Environment: GODOT_EDITOR_BIN, GODOT_WEBGPU_TEMPLATE_ZIP (default: this tree's bin/), GODOT_WEBGL_BASELINE_ZIP and
-#   GODOT_WEBGL_BASELINE_EDITOR (official 4.7.2 template + 4.7.x editor), RAMP_PLAYWRIGHT (dir with
+#   GODOT_WEBGL_BASELINE_EDITOR (official 4.8 template + 4.8 editor), RAMP_PLAYWRIGHT (dir with
 #   node_modules/playwright), RAMP_LEASE_OWNER (gpu lease owner name, default "run_ramp-$USER").
 # Needs: a real, idle GPU, a display, system Chrome, node + Playwright, python3. Takes ~5 min per leg and run
 # (all six legs x 2 runs: about an hour).
@@ -35,8 +35,8 @@ PROJECT="$HERE/godot/load_ramp"
 
 EDITOR="${GODOT_EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.x86_64}"
 WEBGPU_ZIP="${GODOT_WEBGPU_TEMPLATE_ZIP:-$REPO/bin/godot.web.template_release.wasm32.nothreads.zip}"
-WEBGL_ZIP="${GODOT_WEBGL_BASELINE_ZIP:-$HOME/.local/share/godot/export_templates/4.7.2.stable.official/web_nothreads_release.zip}"
-WEBGL_EDITOR="${GODOT_WEBGL_BASELINE_EDITOR:-/mnt/109313D2109313D2/godot-editors/editors/Godot_v4.7.1-stable_linux.x86_64}"
+WEBGL_ZIP="${GODOT_WEBGL_BASELINE_ZIP:-$HOME/.local/share/godot/export_templates/4.8.stable/web_nothreads_release.zip}"
+WEBGL_EDITOR="${GODOT_WEBGL_BASELINE_EDITOR:-/mnt/109313D2109313D2/godot-editors/editors/4.8-stable/Godot_v4.8-stable_linux.x86_64}"
 CHROME=/usr/bin/google-chrome-stable
 LEASE="$REPO/webgpu_notes/work/lease.sh"
 LEASE_OWNER="${RAMP_LEASE_OWNER:-run_ramp-$USER}"
@@ -104,10 +104,10 @@ if has_leg webgpu_fp || has_leg webgpu_mobile || has_leg firefox_webgpu_fp; then
 	[[ -f "$WEBGPU_ZIP" ]] || fail "WebGPU template not found: $WEBGPU_ZIP (build it, or set GODOT_WEBGPU_TEMPLATE_ZIP)"
 fi
 if has_leg webgl; then
-	[[ -f "$WEBGL_ZIP" ]] || fail "official 4.7.2 WebGL template not found: $WEBGL_ZIP
-  install the official 4.7.2 export templates, or set GODOT_WEBGL_BASELINE_ZIP to its web_nothreads_release.zip"
-	[[ -x "$WEBGL_EDITOR" ]] || fail "official 4.7.x editor not found: $WEBGL_EDITOR (a 4.8 pck does not load in a 4.7 template;
-  set GODOT_WEBGL_BASELINE_EDITOR)"
+	[[ -f "$WEBGL_ZIP" ]] || fail "official 4.8 WebGL template not found: $WEBGL_ZIP
+  install the official 4.8 export templates, or set GODOT_WEBGL_BASELINE_ZIP to its web_nothreads_release.zip"
+	[[ -x "$WEBGL_EDITOR" ]] || fail "official 4.8 editor not found: $WEBGL_EDITOR (export with the official editor that matches the
+  template; set GODOT_WEBGL_BASELINE_EDITOR)"
 fi
 if has_leg webgl || has_leg webgpu_mobile || has_leg webgpu_fp; then
 	[[ -x "$CHROME" ]] || fail "system Chrome not found at $CHROME"
@@ -181,7 +181,7 @@ RAMP_TIMEOUT_S=$(( MAX_S + 150 ))                       # per ramp process (nati
 WEB_TIMEOUT_S=$(( ${#RAMP_ARR[@]} * (MAX_S + 200) + 60 ))  # backstop for the whole browser runner
 
 # --- Export ----------------------------------------------------------------------------------------------------------
-# Fresh copy of the project per leg, so the 4.7 and 4.8 editors never share a .godot/ import cache.
+# Fresh copy of the project per leg, so the fork and official editors never share a .godot/ import cache.
 copy_project() {
 	local dst="$EXP/proj_$1"
 	rm -rf "$dst"

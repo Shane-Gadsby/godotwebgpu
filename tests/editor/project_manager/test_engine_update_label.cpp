@@ -171,6 +171,20 @@ TEST_CASE("[EngineUpdateLabel] Template mirrors from this editor's fork release"
 	CHECK(ExportTemplateManager::get_fork_release_mirrors(Dictionary(), "4.8.beta").is_empty());
 }
 
+// WebGPU fork: since 4.8 stable the fork's version carries ".webgpu" (version_fork.py), and so do its release assets.
+TEST_CASE("[EngineUpdateLabel] Release assets named with the .webgpu version") {
+	const Dictionary editor_only = make_release("Godot WebGPU 4.8.stable", "main-" + SHA_151, "2026-12-11T00:00:00Z", "godot-webgpu-editor-4.8.stable.webgpu-linux.zip");
+	CHECK(EngineUpdateLabel::get_fork_release_engine_version(editor_only) == "4.8.stable.webgpu");
+
+	Dictionary release = make_release("Godot WebGPU 4.8.stable", "main-" + SHA_151, "2026-12-11T00:00:00Z", "godot-webgpu-export-templates-4.8.stable.webgpu.tpz");
+	CHECK(EngineUpdateLabel::get_fork_release_engine_version(release) == "4.8.stable.webgpu");
+	Dictionary asset = Array(release["assets"])[0];
+	asset["browser_download_url"] = "https://github.com/Shane-Gadsby/godotwebgpu/releases/download/main-x/godot-webgpu-export-templates-4.8.stable.webgpu.tpz";
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(release, "4.8.stable.webgpu").size() == 1);
+	// An editor from before the suffix (4.8.stable) does not take them, nor the other way round: their folders differ.
+	CHECK(ExportTemplateManager::get_fork_release_mirrors(release, "4.8.stable").is_empty());
+}
+
 static void write_template_zip(const String &p_path, const Vector<Pair<String, String>> &p_members) {
 	Ref<FileAccess> io_fa;
 	zlib_filefunc_def io = zipio_create_io(&io_fa);

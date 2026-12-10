@@ -170,29 +170,19 @@ fi
 # --- Version string + output dir -------------------------------------------
 
 get_version() {
-	python3 - "$REPO_ROOT/version.py" << 'PYEOF'
-import sys
-ns = {}
-with open(sys.argv[1]) as f:
-    exec(f.read(), ns)
-parts = [str(ns["major"]), str(ns["minor"])]
-if ns.get("patch"):
-    parts.append(str(ns["patch"]))
-print(".".join(parts) + "." + ns["status"])
-PYEOF
+	# <x.y[.z]>.<status>.webgpu: version_fork.py, the one place that spells it.
+	python3 "$REPO_ROOT/version_fork.py"
 }
 
 VERSION="$(get_version)"
 OUT_DIR="$REPO_ROOT/builds/$VERSION"
 
-# Packages whatever template dirs currently exist under $OUT_DIR
-# (templates/, templates_linux/, templates_windows/, templates_macos/ --
-# useful if this is a shared builds/ dir with output from build.sh's
-# Windows/macOS cross-builds too) into a single .tpz -- the format Godot's
-# Export Template Manager (editor/export/export_template_manager.cpp's
+# Packages $OUT_DIR/templates/, where every platform's templates go (web,
+# Linux, Windows, macOS, overlays; a builds/ dir shared with build.sh's
+# cross-builds collects theirs there too), into a single .tpz -- the format
+# Godot's Export Template Manager (editor/export/export_template_manager.cpp's
 # _tpz_file_selected) expects: a zip containing one "templates/" directory
-# holding version.txt (the raw version string) alongside every template
-# file, flattened.
+# holding version.txt (the raw version string) alongside every template file.
 package_tpz() {
 	if ! command -v zip > /dev/null 2>&1; then
 		warn "'zip' not found -- skipping .tpz packaging."
@@ -205,7 +195,7 @@ package_tpz() {
 
 	local found=0
 	local d f
-	for d in "$OUT_DIR/templates" "$OUT_DIR/templates_linux" "$OUT_DIR/templates_windows" "$OUT_DIR/templates_macos"; do
+	for d in "$OUT_DIR/templates"; do
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
@@ -368,7 +358,7 @@ env PATH="$NATIVE_PATH" scons platform=macos target=template_release arch=x86_64
 	vulkan="$VULKAN_ENABLED" angle="$ANGLE_ENABLED" accesskit="$ACCESSKIT_ENABLED" \
 	generate_bundle=yes -j"$JOBS"
 
-dest="$OUT_DIR/templates_macos"
+dest="$OUT_DIR/templates"
 mkdir -p "$dest"
 zip="$(ls -t bin/godot_macos*.zip 2> /dev/null | head -1 || true)"
 [[ -n "$zip" ]] || die "macOS template build succeeded but a .zip wasn't found in bin/."

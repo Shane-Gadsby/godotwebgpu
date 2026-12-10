@@ -11,7 +11,7 @@
 #                                        scene's own project.godot value is patched for the export and restored).
 #                                        Under swiftshader/CI the engine falls back to Mobile on its own.
 #   GODOT_WEBGL_BASELINE_ZIP             official non-fork web_nothreads_release.zip for the webgl leg
-#   GODOT_WEBGL_BASELINE_EDITOR          the matching official editor binary (a 4.8 pck will not load in a 4.7 template)
+#   GODOT_WEBGL_BASELINE_EDITOR          the matching official editor binary (export with the editor that matches the template)
 #   BENCH_UNCAPPED=1                     opt-in: lift the display/vsync cap so the renderers can be compared (Chrome gets
 #                                        --disable-frame-rate-limit --disable-gpu-vsync, native gets --disable-vsync).
 #                                        Beyond the project's standard launch flags, hence off by default.
@@ -221,8 +221,9 @@ trap "restore_project '$SCENE_PATH'; [ -f '$PRESETS_CFG.bak' ] && mv '$PRESETS_C
 # Export
 mkdir -p "$SCENE_EXPORT_DIR"
 echo "Exporting..."
-# The WebGL leg needs an official (non-fork) editor too: a pck made by this fork's 4.8 editor is "newer"
-# than the official 4.7.x template and refuses to load. Set GODOT_WEBGL_BASELINE_EDITOR to that editor.
+# The WebGL leg exports with an official (non-fork) editor too, the one matching the official template: a
+# pck from another version's editor may refuse to load, and this fork's editor writes things stock Godot does
+# not read (braced GDScript, baked WGSL). Set GODOT_WEBGL_BASELINE_EDITOR to that editor.
 EXPORT_EDITOR="$EDITOR_BIN"
 [ "$MODE" = "webgl" ] && [ -n "${GODOT_WEBGL_BASELINE_EDITOR:-}" ] && EXPORT_EDITOR="$GODOT_WEBGL_BASELINE_EDITOR"
 "$EXPORT_EDITOR" --headless --path "$SCENE_PATH" --export-release "$PRESET" "$EXPORT_HTML" 2>&1 | tail -5

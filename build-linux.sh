@@ -113,6 +113,13 @@
 #                        launcher in ~/.local/share/applications (default:
 #                        /mnt/109313D2109313D2/applications/godot-webgpu;
 #                        skipped when its parent folder is missing)
+#   LINK_EDITOR_TEMPLATES=yes|no|auto  Make the editor's export templates folder
+#                        (~/.local/share/godot/export_templates/<version>) a
+#                        symlink to builds/<version>/templates, so every template
+#                        is there for exporting as soon as it is built (default:
+#                        auto, which is yes on this PC -- the parent of APP_DIR's
+#                        default exists -- for a run into the main builds/, and
+#                        no elsewhere or with BUILDS_DIR set)
 #   GODOT_OVERLAYS=list  Overlay repos to link in, colon-separated (default:
 #                        ../godotwebgpu-switch beside the main checkout, when it
 #                        exists). See "Overlays" below.
@@ -166,6 +173,7 @@ EDITORS_DIR="${EDITORS_DIR:-/mnt/109313D2109313D2/godot-editors/editors}"
 TPZ_COPY_DIR="${TPZ_COPY_DIR:-/mnt/109313D2109313D2/godot-editors/templates}"
 DEFAULT_APP_DIR="/mnt/109313D2109313D2/applications/godot-webgpu"
 APP_DIR="${APP_DIR:-$DEFAULT_APP_DIR}"
+LINK_EDITOR_TEMPLATES="${LINK_EDITOR_TEMPLATES:-auto}"
 # Pinned so a run doesn't ask the npm registry for the newest vsce every time.
 VSCE_VERSION="3.9.2"
 
@@ -200,6 +208,8 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
   --skip-editor-plugins     Don't build the Rider plugin or the VS Code .vsix.
   --no-overlays             Build the plain fork: unlink any overlay repo
                             (GODOT_OVERLAYS) instead of linking it in.
+  --no-template-link        Don't point the editor's export templates folder at
+                            builds/<version>/templates (LINK_EDITOR_TEMPLATES).
   --plugins-only            Build ONLY the Rider plugin and the VS Code .vsix
                             (no prerequisites, no SCons, no templates); safe
                             while another build runs in this tree.
@@ -268,6 +278,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--no-overlays)
 			USE_OVERLAYS=0
+			shift
+			;;
+		--no-template-link)
+			LINK_EDITOR_TEMPLATES="no"
 			shift
 			;;
 		--plugins-only)
@@ -536,29 +550,19 @@ fi
 # --- Version string + output dir -------------------------------------------
 
 get_version() {
-	python3 - "$REPO_ROOT/version.py" << 'PYEOF'
-import sys
-ns = {}
-with open(sys.argv[1]) as f:
-    exec(f.read(), ns)
-parts = [str(ns["major"]), str(ns["minor"])]
-if ns.get("patch"):
-    parts.append(str(ns["patch"]))
-print(".".join(parts) + "." + ns["status"])
-PYEOF
+	# <x.y[.z]>.<status>.webgpu: version_fork.py, the one place that spells it.
+	python3 "$REPO_ROOT/version_fork.py"
 }
 
 VERSION="$(get_version)"
 OUT_DIR="${BUILDS_DIR:-$MAIN_ROOT/builds}/$VERSION"
 
-# Packages whatever template dirs currently exist under $OUT_DIR
-# (templates/, templates_linux/, templates_windows/, templates_macos/ --
-# useful if this is a shared builds/ dir with output from build.sh's
-# Windows/macOS cross-builds too) into a single .tpz -- the format Godot's
-# Export Template Manager (editor/export/export_template_manager.cpp's
+# Packages $OUT_DIR/templates/, where every platform's templates go (web,
+# Linux, Windows, macOS, overlays; a builds/ dir shared with build.sh's
+# cross-builds collects theirs there too), into a single .tpz -- the format
+# Godot's Export Template Manager (editor/export/export_template_manager.cpp's
 # _tpz_file_selected) expects: a zip containing one "templates/" directory
-# holding version.txt (the raw version string) alongside every template
-# file, flattened.
+# holding version.txt (the raw version string) alongside every template file.
 package_tpz() {
 	if ! command -v zip > /dev/null 2>&1; then
 		warn "'zip' not found -- skipping .tpz packaging."
@@ -571,7 +575,7 @@ package_tpz() {
 
 	local found=0
 	local d f
-	for d in "$OUT_DIR/templates" "$OUT_DIR/templates_linux" "$OUT_DIR/templates_windows" "$OUT_DIR/templates_macos"; do
+	for d in "$OUT_DIR/templates"; do
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
@@ -937,6 +941,44 @@ fi
 # once the .tpz at the end of the run is installed through the Template Manager.
 EDITOR_TEMPLATES_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/$VERSION"
 
+# On the user's PC, that folder is a symlink to builds/<version>/templates, made
+# here before any template builds, so the editor exports with each template as
+# soon as it lands (and the version's .webgpu suffix keeps it apart from official
+# Godot's folder of the same version). A link to another build's templates is
+# repointed; a real folder is replaced only when empty, never one with files in it.
+link_editor_templates() {
+	local target="$OUT_DIR/templates" link="$EDITOR_TEMPLATES_DIR"
+	mkdir -p "$target" "$(dirname "$link")"
+	if [[ -L "$link" ]]; then
+		if [[ "$(readlink -f "$link")" != "$(readlink -f "$target")" ]]; then
+			ln -sfn "$target" "$link"
+		fi
+	elif [[ -d "$link" ]]; then
+		if ! rmdir "$link" 2> /dev/null; then
+			warn "$link is a folder with files in it, so it was left alone: move them out (or into $target)"
+			warn "and run again to link it to $target."
+			return
+		fi
+		ln -s "$target" "$link"
+	elif [[ -e "$link" ]]; then
+		warn "$link is a file, not a folder -- not linking the export templates."
+		return
+	else
+		ln -s "$target" "$link"
+	fi
+	ok "Export templates: $link -> $target"
+}
+
+if [[ "$LINK_EDITOR_TEMPLATES" == "auto" ]]; then
+	LINK_EDITOR_TEMPLATES="no"
+	if [[ -d "$(dirname "$DEFAULT_APP_DIR")" && -z "${BUILDS_DIR:-}" ]]; then
+		LINK_EDITOR_TEMPLATES="yes"
+	fi
+fi
+if [[ "$LINK_EDITOR_TEMPLATES" == "yes" ]]; then
+	link_editor_templates
+fi
+
 if [[ "$SKIP_WGSL_CLI" -eq 0 ]]; then
 	step "Building wgsl_convert_cli (native SPIR-V -> WGSL precompile tool)..."
 	./drivers/webgpu/wgsl_cli/build.sh
@@ -1072,7 +1114,7 @@ if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" \
 		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
 
-	dest="$OUT_DIR/templates_linux"
+	dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
 	dbg="bin/godot.linuxbsd.template_debug.$EDITOR_ARCH"
 	rel="bin/godot.linuxbsd.template_release.$EDITOR_ARCH"

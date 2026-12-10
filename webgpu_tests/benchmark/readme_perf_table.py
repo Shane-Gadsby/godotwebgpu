@@ -19,7 +19,7 @@ END = "<!-- perf-table:end -->"
 COLUMNS = [
     ("native_vulkan_fp", "Native (Vulkan)"),
     ("native_compat", "Native (Compatibility)"),
-    ("webgl", "WebGL 2 (stock Godot 4.7.2)"),
+    ("webgl", "WebGL 2 (stock Godot {webgl_version})"),
     ("webgpu_mobile", "WebGPU, Mobile"),
     ("webgpu_fp", "WebGPU, Forward+"),
     ("firefox_webgpu_fp", "WebGPU, Forward+ (Firefox)"),
@@ -48,7 +48,7 @@ def table(result_dir):
     gpu = env.get("gpu", "?").split(",")[0]
     driver = env.get("gpu", "").rpartition("driver ")[2]
     webgl_match = re.search(r"\d+\.\d+(?:\.\d+)?", env.get("webgl", ""))
-    webgl_version = webgl_match.group(0) if webgl_match else "4.7.2"
+    webgl_version = webgl_match.group(0) if webgl_match else "4.8"
     out.append(
         f"Measured on {when}: {env.get('machine', '?').split(', ', 1)[-1]}, {gpu} (driver {driver}), "
         f"{env.get('os', 'Linux').split(',')[0]}, {env.get('chrome', 'Chrome')}"
@@ -70,7 +70,11 @@ def table(result_dir):
         "Source: `webgpu_tests/benchmark/run_ramp.sh` (one unit of N per ramp is in `webgpu_tests/README.md`)."
     )
     out.append("")
-    out.append("| Content ramped | " + " | ".join(n for _, n in cols) + " | WebGPU vs WebGL | WebGPU vs native |")
+    out.append(
+        "| Content ramped | "
+        + " | ".join(n.format(webgl_version=webgl_version) for _, n in cols)
+        + " | WebGPU vs WebGL | WebGPU vs native |"
+    )
     out.append("| --- | " + " | ".join("---:" for _ in cols) + " | ---: | ---: |")
     for ramp, _ in RAMPS:
         if not any((k, ramp) in res for k, _ in cols):
@@ -92,7 +96,7 @@ def table(result_dir):
                 vals = res[(k, ramp)][2]
                 sp = (max(vals) - min(vals)) / res[(k, ramp)][0] * 100
                 if sp > 10:
-                    noisy.append(f"{n} {ramp} ({sp:.0f}%)")
+                    noisy.append(f"{n.format(webgl_version=webgl_version)} {ramp} ({sp:.0f}%)")
     if noisy:
         out.append("")
         out.append("Run-to-run spread over 10%, read these with care: " + ", ".join(noisy) + ".")

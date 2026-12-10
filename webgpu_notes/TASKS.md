@@ -12576,6 +12576,19 @@ the fork's are not, so both work unchanged. Tests: the `dev_mode=yes` editor com
 neither changed class, so it was not rerun. local_ci was not rerun: nothing in the renderer, web platform or drivers
 changed, and the full `build-linux.sh` builds every web template with `dev_mode=yes`.
 
+Follow-up the same day: the fork now has its own version. `version_fork.py` adds `.webgpu` after the status, the way
+`.mono` marks C# builds, so this fork's editor reports `4.8.stable.webgpu` and looks for templates in
+`export_templates/4.8.stable.webgpu`, apart from official Godot's `4.8.stable`; with a stable status the two had shared
+a folder, and installing either release's templates replaced the other's. It goes into `module_config` only, so binary
+names are unchanged. Every build script and both web workflows ask `version_fork.py` for the version, so `builds/`,
+the `.tpz`, its `version.txt` and the release asset names all carry it; the editor's release-name parsing already took
+it (a unit test now says so). All templates of all platforms go into the one `builds/<version>/templates/` folder
+(the separate `templates_linux` and its Windows and macOS twins are gone), and on the user's PC `build-linux.sh` makes
+`~/.local/share/godot/export_templates/<version>` a symlink to it before the first template builds
+(`--no-template-link` to skip). The benchmark's WebGL baseline moved from official 4.7.2 to official 4.8 (template in
+`export_templates/4.8.stable`, editor in `godot-editors/editors/4.8-stable`); `readme_perf_table.py` labels the column
+with the version each run recorded, so the October table still reads 4.7.2 until the ramp is rerun.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
