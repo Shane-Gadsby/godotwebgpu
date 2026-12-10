@@ -4213,7 +4213,7 @@ uint32_t RenderingServer::weather_get_dry_layers() const {
 }
 
 void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
-	ERR_FAIL_INDEX(p_quality, 4);
+	ERR_FAIL_INDEX(int(p_quality), int(RSE::TERRAIN_QUALITY_ULTRA) + 1);
 	terrain_quality = p_quality;
 }
 

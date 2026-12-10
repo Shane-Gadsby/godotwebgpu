@@ -49,8 +49,10 @@ AudioReverbTracer *AudioReverbTracer::singleton = nullptr;
 namespace {
 // Rays a frame, for one thread. A path is up to two rays a bounce (the bounce, and the look at the listener).
 constexpr int RAYS_PER_FRAME = 320;
+#ifdef THREADS_ENABLED
 // More threads than this do not help (webgpu_tests/audio_rays).
 constexpr int MAX_TRACE_THREADS = 8;
+#endif
 // What the synthesis and the spectra may take in a frame: samples of impulse response, and partitions of it.
 constexpr int SYNTH_FRAMES_PER_UPDATE = 16384;
 constexpr int PREPARE_PARTITIONS_PER_UPDATE = 24;

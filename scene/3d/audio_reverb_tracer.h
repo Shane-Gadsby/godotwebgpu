@@ -144,8 +144,6 @@ class AudioReverbTracer : public Object {
 	AudioReverb::Impulse impulse;
 	AudioReverb::Synthesizer synthesizer;
 	bool update_produced = false;
-	int synth_channel = 0;
-	int synth_frame = 0;
 	Ref<AudioReverbImpulse> pending_impulse;
 	int prepare_partition = 0;
 

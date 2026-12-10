@@ -49,10 +49,12 @@ AudioOcclusionTracer *AudioOcclusionTracer::singleton = nullptr;
 namespace {
 // How far a ray moves past a hit before it looks for the next, in metres.
 constexpr float RAY_ADVANCE = 0.01f;
+#ifdef THREADS_ENABLED
 // Fewer rays than this in a frame are not worth waking the pool for.
 constexpr int MIN_RAYS_FOR_THREADS = 48;
 // The flat part of the native scaling curve (webgpu_tests/audio_rays), and above the web's default pool of 4.
 constexpr int MAX_TRACE_THREADS = 8;
+#endif
 } // namespace
 
 void AudioOcclusionTracer::create() {

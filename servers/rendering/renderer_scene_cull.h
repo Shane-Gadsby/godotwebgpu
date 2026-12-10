@@ -1211,16 +1211,16 @@ public:
 	LocalVector<RendererSceneRender::RaytracingInstance> raytracing_instances_scratch;
 	LocalVector<RID> raytracing_lights_scratch;
 	void _gather_raytracing_instances(Scenario *p_scenario);
-	virtual bool is_pipeline_precompile_supported() const override { return scene_render != nullptr && scene_render->is_pipeline_precompile_supported(); }
-	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override {
+	virtual bool is_pipeline_precompile_supported() const { return scene_render != nullptr && scene_render->is_pipeline_precompile_supported(); }
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {
 		if (scene_render != nullptr) {
 			scene_render->precompile_pipelines(p_features);
 		}
 	}
-	virtual uint32_t get_pipeline_compilations_pending() const override { return scene_render != nullptr ? scene_render->get_pipeline_compilations_pending() : 0; }
-	virtual bool raytracing_is_supported() const override { return scene_render != nullptr && scene_render->raytracing_is_supported(); }
-	virtual bool shadow_clipmap_is_supported() const override { return scene_render != nullptr && scene_render->shadow_clipmap_is_supported(); }
-	virtual Dictionary shadow_clipmap_get_info(RID p_viewport) override;
+	virtual uint32_t get_pipeline_compilations_pending() const { return scene_render != nullptr ? scene_render->get_pipeline_compilations_pending() : 0; }
+	virtual bool raytracing_is_supported() const { return scene_render != nullptr && scene_render->raytracing_is_supported(); }
+	virtual bool shadow_clipmap_is_supported() const { return scene_render != nullptr && scene_render->shadow_clipmap_is_supported(); }
+	virtual Dictionary shadow_clipmap_get_info(RID p_viewport);
 
 	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
@@ -1385,10 +1385,10 @@ public:
 	PASS7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)
 	PASS7(environment_set_volumetric_clouds_light, RID, const Color &, RSE::EnvironmentVolumetricCloudsAmbientSource, const Color &, float, float, float)
 	PASS1(environment_set_volumetric_clouds_quality, RSE::EnvironmentVolumetricCloudsQuality)
-	virtual bool volumetric_clouds_is_supported() const override { return scene_render != nullptr && scene_render->volumetric_clouds_is_supported(); }
+	virtual bool volumetric_clouds_is_supported() const { return scene_render != nullptr && scene_render->volumetric_clouds_is_supported(); }
 	PASS1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
-	virtual bool atmosphere_is_supported() const override { return scene_render != nullptr && scene_render->atmosphere_is_supported(); }
-	virtual bool particle_lights_is_supported() const override { return scene_render != nullptr && scene_render->particle_lights_is_supported(); }
+	virtual bool atmosphere_is_supported() const { return scene_render != nullptr && scene_render->atmosphere_is_supported(); }
+	virtual bool particle_lights_is_supported() const { return scene_render != nullptr && scene_render->particle_lights_is_supported(); }
 	PASS1RC(Vector<float>, environment_get_glow_levels, RID)
 	PASS1RC(float, environment_get_glow_intensity, RID)
 	PASS1RC(float, environment_get_glow_strength, RID)

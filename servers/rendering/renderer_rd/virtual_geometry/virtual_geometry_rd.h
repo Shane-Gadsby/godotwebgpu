@@ -404,7 +404,6 @@ private:
 	uint64_t stream_frame = UINT64_MAX; // The frame the streaming was last updated for.
 	uint64_t stat_loads = 0;
 	uint64_t stat_evictions = 0;
-	uint64_t stat_loads_frame = 0;
 	double stat_utilisation_sum = 0.0; // Over the streaming steps with a vertex pool, for the statistics.
 	double stat_resident_sum = 0.0;
 	uint64_t stat_samples = 0;
