@@ -313,6 +313,29 @@ test('pause fades out and holds, resume fades back in', async () => {
 	return { pass, detail: `paused ${ch[150 * QUANTUM].toFixed(4)}, resumed ${ch[200 * QUANTUM + 2000].toFixed(4)}` };
 });
 
+test('a playback started paused is silent and holds its offset until resumed, like AudioServer\'s PAUSED start', async () => {
+	const positions = [];
+	const { out } = await render({
+		setup(d, at) {
+			constantStream(d, 1, 1, 1);
+			d.startPlayback(1, 1, 0.25, 1, Int32Array.of(0), volumes(1, 1), true);
+			at(100, () => positions.push(d.getPlayback(1).getPlaybackPosition()));
+			at(100, () => d.getPlayback(1).pause(false));
+			at(200, () => positions.push(d.getPlayback(1).getPlaybackPosition()));
+		},
+	});
+	const ch = out[0];
+	let loudest = 0;
+	for (let i = 0; i < 100 * QUANTUM; i++) {
+		loudest = Math.max(loudest, Math.abs(ch[i]));
+	}
+	const elapsed = (100 * QUANTUM) / RATE;
+	const tolerance = (4 * QUANTUM) / RATE;
+	const pass = loudest < 0.001 && ch[100 * QUANTUM + 2000] > 0.99 && positions.length === 2 &&
+			near(positions[0], 0.25, tolerance) && near(positions[1], 0.25 + elapsed, tolerance);
+	return { pass, detail: `loudest while paused ${loudest.toFixed(4)}, resumed ${ch[100 * QUANTUM + 2000].toFixed(4)}, positions ${positions.map((p) => p.toFixed(4)).join(' -> ')}` };
+});
+
 test('restarting a playback fades the old voice out instead of cutting it', async () => {
 	const restart = 100 * QUANTUM;
 	const { out } = await render({
