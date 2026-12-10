@@ -355,7 +355,7 @@ void AudioDriverWeb::unregister_sample(const Ref<AudioSample> &p_sample) {
 	}
 }
 
-void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {
+void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_playback, bool p_paused) {
 	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
 	ERR_FAIL_COND_MSG(p_playback->stream.is_null(), "Parameter p_playback->stream is null.");
 	const SampleStream *stream = sample_streams.getptr(p_playback->stream->get_instance_id());
@@ -399,7 +399,7 @@ void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_pla
 	playback->volumes.resize(real_max_channels);
 	memcpy(playback->volumes.ptr(), volume, sizeof(volume));
 
-	godot_audio_sample_start(playback->id, stream_id, bus, p_playback->offset, p_playback->pitch_scale, volume);
+	godot_audio_sample_start(playback->id, stream_id, bus, p_playback->offset, p_playback->pitch_scale, volume, p_paused);
 }
 
 void AudioDriverWeb::stop_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {

@@ -1309,13 +1309,22 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			}
 		}
 		/** @param {number} position In seconds, in the stream. */
-		function start(position) {
+		/**
+		 * @param {number} position In seconds.
+		 * @param {boolean=} startPaused Held silent at that position until unpaused, as AudioServer starts a playback
+		 *     in the PAUSED state when its player cannot process: no fade, nothing heard.
+		 */
+		function start(position, startPaused = false) {
 			const frames = streamToBufferPosition(stream, position * sampleRate);
-			source.playbackRate.value = scale;
+			paused = startPaused;
+			if (startPaused) {
+				fader.gain.value = 0;
+			}
+			rate = startPaused ? 0 : scale;
+			source.playbackRate.value = rate;
 			source.start(0, frames / sampleRate);
 			anchorTime = ctx.currentTime;
 			anchorFrames = frames;
-			rate = scale;
 		}
 		/** @param {number} newScale */
 		function setPitchScale(newScale) {
@@ -1634,15 +1643,16 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 * @param {number} pitchScale
 	 * @param {!Int32Array} busIndexes
 	 * @param {!Float32Array} volumes
+	 * @param {boolean=} paused Start paused (the player node cannot process).
 	 */
-	function startPlayback(playbackId, streamId, position, pitchScale, busIndexes, volumes) {
+	function startPlayback(playbackId, streamId, position, pitchScale, busIndexes, volumes, paused = false) {
 		removePlayback(playbackId);
 		const playback = createPlayback(playbackId, streamId, pitchScale);
 		if (!playback) {
 			return;
 		}
 		playback.setVolumes(busIndexes, volumes);
-		playback.start(position);
+		playback.start(position, paused);
 		playbacks.set(playbackId, playback);
 	}
 	function clear() {
@@ -1954,14 +1964,14 @@ const _GodotAudioSampleDriver = {
 	},
 
 	godot_audio_sample_start__proxy: 'sync',
-	godot_audio_sample_start__sig: 'viiiffi',
-	godot_audio_sample_start: function (p_playback, p_stream, p_bus, p_offset, p_pitch_scale, p_volume) {
+	godot_audio_sample_start__sig: 'viiiffii',
+	godot_audio_sample_start: function (p_playback, p_stream, p_bus, p_offset, p_pitch_scale, p_volume, p_paused) {
 		if (!GodotAudio.sample_driver) {
 			return;
 		}
 		const VOLUME_CHANNELS = 8;
 		const volume = GodotRuntime.heapSub(HEAPF32, p_volume, VOLUME_CHANNELS); // Not kept.
-		GodotAudio.sample_driver.startPlayback(p_playback, p_stream, p_offset, p_pitch_scale, Int32Array.of(p_bus), volume);
+		GodotAudio.sample_driver.startPlayback(p_playback, p_stream, p_offset, p_pitch_scale, Int32Array.of(p_bus), volume, Boolean(p_paused));
 	},
 
 	godot_audio_sample_stop__proxy: 'sync',

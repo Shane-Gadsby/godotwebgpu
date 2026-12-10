@@ -596,17 +596,21 @@ Ref<Texture2D> EditorExportPlatform::get_option_icon(int p_index) const {
 	return theme->get_icon(SNAME("Play"), EditorStringName(EditorIcons));
 }
 
-String EditorExportPlatform::find_export_template(const String &template_file_name, String *err) const {
+String EditorExportPlatform::get_official_debugsymbols_file_name(const String &p_template_file_name) const {
+	return vformat("Godot_v%s-%s_debugsymbols_%s%s", GODOT_VERSION_NUMBER, GODOT_VERSION_STATUS, p_template_file_name, ".zip");
+}
+
+String EditorExportPlatform::find_export_template(const String &p_template_file_name, String *r_err) const {
 	String current_version = GODOT_VERSION_FULL_CONFIG;
-	String template_path = EditorPaths::get_singleton()->get_export_templates_dir().path_join(current_version).path_join(template_file_name);
+	String template_path = EditorPaths::get_singleton()->get_export_templates_dir().path_join(current_version).path_join(p_template_file_name);
 
 	if (FileAccess::exists(template_path)) {
 		return template_path;
 	}
 
-	// Not found
-	if (err) {
-		*err += TTR("No export template found at the expected path:") + "\n" + template_path + "\n";
+	// Not found.
+	if (r_err) {
+		*r_err += TTR("No export template found at the expected path:") + "\n" + template_path + "\n";
 	}
 	return String();
 }
@@ -693,8 +697,8 @@ EditorExportPlatform::TemplateBakeMatch EditorExportPlatform::get_template_bake_
 	return result;
 }
 
-bool EditorExportPlatform::exists_export_template(const String &template_file_name, String *err) const {
-	return find_export_template(template_file_name, err) != "";
+bool EditorExportPlatform::exists_export_template(const String &p_template_file_name, String *r_err) const {
+	return find_export_template(p_template_file_name, r_err) != "";
 }
 
 Ref<EditorExportPreset> EditorExportPlatform::create_preset() {
@@ -1493,7 +1497,7 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 				autoload_path = autoload_path.substr(1);
 			}
 
-			_export_find_dependencies(autoload_path, paths);
+			_export_find_dependencies(ResourceUID::ensure_path(autoload_path), paths);
 		}
 	}
 
