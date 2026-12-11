@@ -1,0 +1,142 @@
+diff -ruN a/lexbor/dom/interfaces/node.h b/lexbor/dom/interfaces/node.h
+--- a/lexbor/dom/interfaces/node.h	2026-12-12 00:23:51.976401668 +1000
++++ b/lexbor/dom/interfaces/node.h	2026-12-12 00:23:51.978714219 +1000
+@@ -101,6 +101,18 @@
+ 
+     lxb_dom_node_type_t    type;
+ 
++    /*
++     * Godot: positions in the input buffer the tree builder made this node
++     * from (see lexbor/html/source_spans.h). NULL when the node was not created
++     * from a token (implied elements, clones). Element: start tag, plus the end
++     * tag in src_aux_*. Attribute: name, plus the value in src_aux_*. Text and
++     * comment: the token's source text.
++     */
++    const lxb_char_t       *src_begin;
++    const lxb_char_t       *src_end;
++    const lxb_char_t       *src_aux_begin;
++    const lxb_char_t       *src_aux_end;
++
+ #ifdef LXB_DOM_NODE_USER_VARIABLES
+     LXB_DOM_NODE_USER_VARIABLES
+ #endif /* LXB_DOM_NODE_USER_VARIABLES */
+diff -ruN a/lexbor/html/source_spans.h b/lexbor/html/source_spans.h
+--- a/lexbor/html/source_spans.h	2026-12-12 00:23:51.980503156 +1000
++++ b/lexbor/html/source_spans.h	2026-12-12 00:23:51.980503156 +1000
+@@ -0,0 +1,21 @@
++/*
++ * Godot: hook between the tree builder and a client that wants source
++ * positions. The client points lxb_dom_document_t.user at one of these before
++ * feeding the tokenizer and updates it for every token (see
++ * modules/html_ui/dom/html_parser.cpp). Without it the tree builder records
++ * nothing (positions stay NULL).
++ */
++
++#ifndef LEXBOR_HTML_SOURCE_SPANS_H
++#define LEXBOR_HTML_SOURCE_SPANS_H
++
++#include "lexbor/core/base.h"
++
++typedef struct {
++    /* Source range of the text being inserted right now. */
++    const lxb_char_t *text_begin;
++    const lxb_char_t *text_end;
++}
++lxb_html_source_spans_t;
++
++#endif /* LEXBOR_HTML_SOURCE_SPANS_H */
+diff -ruN a/lexbor/html/tree.c b/lexbor/html/tree.c
+--- a/lexbor/html/tree.c	2026-12-12 00:23:51.977188658 +1000
++++ b/lexbor/html/tree.c	2026-12-12 00:23:51.979610267 +1000
+@@ -10,6 +10,7 @@
+ #include "lexbor/dom/interfaces/text.h"
+ 
+ #include "lexbor/html/tree.h"
++#include "lexbor/html/source_spans.h"
+ #include "lexbor/html/tree_res.h"
+ #include "lexbor/html/tree/insertion_mode.h"
+ #include "lexbor/html/tree/open_elements.h"
+@@ -435,6 +436,10 @@
+     lxb_dom_element_t *element = lxb_dom_interface_element(node);
+ 
+     if (token->base_element == NULL) {
++        /* Godot: source span of the start tag. */
++        node->src_begin = token->begin;
++        node->src_end = token->end;
++
+         status = lxb_html_tree_append_attributes(tree, element, token, ns);
+     }
+     else {
+@@ -485,6 +490,12 @@
+         attr->node.local_name = token_attr->name->attr_id;
+         attr->node.ns = ns;
+ 
++        /* Godot: source spans of the name and the value. */
++        attr->node.src_begin = token_attr->name_begin;
++        attr->node.src_end = token_attr->name_end;
++        attr->node.src_aux_begin = token_attr->value_begin;
++        attr->node.src_aux_end = token_attr->value_end;
++
+         /* Fix for adjust MathML/SVG attributes */
+         if (tree->before_append_attr != NULL) {
+             status = tree->before_append_attr(tree, attr, NULL);
+@@ -676,6 +687,14 @@
+ 
+     size = token->text_end - token->text_start;
+ 
++    /* Godot: the token's source range for the node made below. */
++    if (tree->document->dom_document.user != NULL) {
++        lxb_html_source_spans_t *spans = tree->document->dom_document.user;
++
++        spans->text_begin = token->begin;
++        spans->text_end = token->end;
++    }
++
+     lexbor_str_init(&str, tree->document->dom_document.text, size + 1);
+     if (str.data == NULL) {
+         return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+@@ -756,6 +775,18 @@
+             return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+         }
+ 
++        /* Godot: the merged text node now reaches to the end of this token. */
++        if (tree->document->dom_document.user != NULL) {
++            lxb_html_source_spans_t *spans = tree->document->dom_document.user;
++            lxb_dom_node_t *merged = lxb_dom_interface_node(chrs);
++
++            if (merged->src_begin != NULL && spans->text_end != NULL
++                && spans->text_end > merged->src_end)
++            {
++                merged->src_end = spans->text_end;
++            }
++        }
++
+         goto destroy_str;
+     }
+ 
+@@ -767,6 +798,14 @@
+ 
+     lxb_dom_interface_text(text)->char_data.data = *str;
+ 
++    /* Godot: source span of the text. */
++    if (tree->document->dom_document.user != NULL) {
++        lxb_html_source_spans_t *spans = tree->document->dom_document.user;
++
++        text->src_begin = spans->text_begin;
++        text->src_end = spans->text_end;
++    }
++
+     if (ret_node != NULL) {
+         *ret_node = text;
+     }
+@@ -812,6 +851,10 @@
+         return NULL;
+     }
+ 
++    /* Godot: source span of the comment token. */
++    node->src_begin = token->begin;
++    node->src_end = token->end;
++
+     lxb_html_tree_insert_node(pos, node, ipos);
+ 
+     return comment;
