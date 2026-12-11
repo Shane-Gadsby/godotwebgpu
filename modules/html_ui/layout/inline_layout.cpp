@@ -1557,6 +1557,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 			}
 			InlineFragment inf;
 			inf.border_rect = Rect2(px0, by - m.font_asc - pt, px1 - px0, m.font_asc + m.font_desc + pt + pb);
+			if (empty_line) {
+				inf.border_rect = Rect2(px0, line_top, px1 - px0, 0.0f); // no line box: the box has no height either
+			}
 			inf.first = fr.first;
 			inf.last = fr.last;
 			ib.inline_fragments.push_back(inf);
