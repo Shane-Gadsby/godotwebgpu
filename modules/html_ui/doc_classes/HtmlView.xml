@@ -42,6 +42,8 @@
 			<return type="String" />
 			<description>
 				The accessibility tree as indented text, one node per line ([code]heading "Settings" [level=1][/code]), for logs and reports.
+			</description>
+		</method>
 		<method name="retranslate">
 			<return type="void" />
 			<description>
