@@ -1386,6 +1386,9 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		case CSS_RULE_KEYFRAMES:
 			keyframes[StringName(r.name)] = &r;
 			break;
+		case CSS_RULE_POSITION_TRY:
+			position_try[StringName(r.name)] = &r;
+			break;
 		case CSS_RULE_FONT_FACE:
 			font_faces.push_back(&r);
 			break;
@@ -1465,6 +1468,7 @@ void StyleEngine::Impl::rebuild_index() {
 		pseudo_selectors[i].clear();
 	}
 	keyframes.clear();
+	position_try.clear();
 	font_faces.clear();
 	registered.clear();
 	for (int i = 0; i < 8; i++) {
@@ -2106,6 +2110,7 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
+	r_result.position_try_rules = &I.position_try;
 	I.suppress_transitions = I.initial_container_restyle;
 	I.initial_container_restyle = false;
 	bool full = p_full || I.force_full;

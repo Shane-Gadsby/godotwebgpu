@@ -1317,6 +1317,9 @@ class Builder {
 	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context").
 	void paint_atomic(BoxId p_id) {
 		const Box &b = box(p_id);
+		if (b.position_hidden) {
+			return; // position-visibility hid it
+		}
 		const ComputedStyle *st = b.style;
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);

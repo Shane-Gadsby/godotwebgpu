@@ -102,6 +102,35 @@ function pageWalker() {
 	return {viewport: [window.innerWidth, window.innerHeight], boxes: boxes};
 }
 
+// <meta name="parity-open" content="modal:#d; popover:#p@#invoker; show:#e">: what a fixture opens before it is measured
+// (a modal dialog, a popover with its invoker as the source, a dialog in place). godot_dump.gd reads the same meta, so both
+// sides open the same things; the elements go to the top layer.
+function parityOpen() {
+	const meta = document.querySelector('meta[name="parity-open"]');
+	if (!meta) {
+		return;
+	}
+	for (const item of meta.content.split(";")) {
+		const m = item.trim().match(/^(\w+):(#[\w-]+)(?:@(#[\w-]+))?$/);
+		if (!m) {
+			continue;
+		}
+		const el = document.querySelector(m[2]);
+		const src = m[3] ? document.querySelector(m[3]) : null;
+		if (m[1] === "modal") {
+			el.showModal();
+		} else if (m[1] === "show") {
+			el.show();
+		} else if (m[1] === "popover") {
+			if (src) {
+				el.showPopover({source: src});
+			} else {
+				el.showPopover();
+			}
+		}
+	}
+}
+
 function serve(rootDir) {
 	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png"};
 	const server = http.createServer((req, res) => {
@@ -182,6 +211,7 @@ export async function main(argv) {
 			if (!fonts.length || fonts.some((f) => !f.endsWith(" loaded"))) {
 				problems.push("fonts not loaded: " + JSON.stringify(fonts));
 			}
+			await page.evaluate(parityOpen);
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			const dump = await page.evaluate(pageWalker);
 			dump.fixture = n;

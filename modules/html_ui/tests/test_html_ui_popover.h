@@ -186,7 +186,7 @@ TEST_CASE("[HtmlUI][Popover] light dismiss: auto popovers close on an outside pr
 	// A press inside leaves it.
 	el(view, "a")->show_popover();
 	view->update_now();
-	press(view, Vector2(50, 120));
+	press(view, Vector2(50, 150));
 	CHECK(el(view, "a")->is_popover_open());
 	memdelete(view);
 }
@@ -203,7 +203,7 @@ TEST_CASE("[HtmlUI][Popover] nested auto popovers: the one opened from inside an
 	CHECK(a->is_popover_open());
 	CHECK(b->is_popover_open());
 	// A press inside a (outside b) closes b only.
-	press(view, Vector2(20, 105));
+	press(view, Vector2(50, 150));
 	CHECK(a->is_popover_open());
 	CHECK_FALSE(b->is_popover_open());
 	// Opening b from outside a closes a.

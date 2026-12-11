@@ -235,6 +235,7 @@ enum CssRuleType : uint8_t {
 	CSS_RULE_IMPORT,
 	CSS_RULE_PROPERTY, // @property
 	CSS_RULE_UNKNOWN_AT, // Kept for round-tripping; ignored by the cascade.
+	CSS_RULE_POSITION_TRY, // @position-try --name { insets, margins, sizes, alignment, position-area }
 };
 
 struct CssKeyframe {
@@ -259,7 +260,7 @@ struct CssRule {
 	CssTokenList prelude; // Raw prelude tokens (media query list, keyframes name, container query, import url...).
 	Vector<int> child_rules; // @media/@container/@supports bodies: indices into CssStyleSheetData::rules.
 	Vector<CssKeyframe> keyframes; // @keyframes.
-	String name; // @keyframes / @container name, @property name.
+	String name; // @keyframes / @container name, @property name, @position-try name.
 };
 
 // A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.

@@ -819,6 +819,9 @@ struct StyleResult {
 	Vector<PseudoStyle> pseudo_styles;
 	// (element << 8 | PseudoElement) -> index in pseudo_styles. Maintained by the style engine. (Contract addition.)
 	HashMap<uint64_t, int32_t> pseudo_index;
+	// The @position-try rules of the document's style sheets (the style engine's, valid while they are loaded). Layout reads the
+	// declarations of the ones position-try-fallbacks names.
+	const HashMap<StringName, const CssRule *> *position_try_rules = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 };

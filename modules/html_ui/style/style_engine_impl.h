@@ -276,6 +276,7 @@ struct StyleEngine::Impl {
 	ComputedStyle probe_a, probe_b;
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
+	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
 	Vector<const CssRule *> font_faces;
 	HashMap<StringName, RegisteredProperty> registered;
 	HashMap<StringName, CssTokenList> inject_base; // compute_style(): the cascaded values animated custom properties replaced.

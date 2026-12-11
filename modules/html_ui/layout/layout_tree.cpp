@@ -62,6 +62,12 @@ void LayoutTree::clear() {
 	node_to_box.clear();
 	positioned_children.clear();
 	top_layer.clear();
+	anchored.clear();
+	anchored_next = 0;
+	anchored_state.clear();
+	anchor_trial = false;
+	anchor_trial_deferred.clear();
+	anchor_index.clear();
 	has_anchored = false;
 	split_groups.clear();
 	viewport_width = 0.0f;
@@ -126,7 +132,7 @@ bool hits_self(const Box &p_box, const Vector2 &p_point) {
 // scrolled by its ancestors.
 BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift = Vector2()) {
 	const Box &bx = p_ctx_in.tree.boxes[p_id];
-	if (bx.type == BOX_TEXT) {
+	if (bx.type == BOX_TEXT || bx.position_hidden) {
 		return INVALID_BOX;
 	}
 	bool p_has_clip_local = p_has_clip;

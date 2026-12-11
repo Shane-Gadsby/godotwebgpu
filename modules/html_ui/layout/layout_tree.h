@@ -143,6 +143,7 @@ struct Box {
 	BoxId last_child = INVALID_BOX;
 	BoxId next_sibling = INVALID_BOX;
 	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
+	bool position_hidden = false; // position-visibility hid it: not painted, not hit (anchor_layout.cpp)
 	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
 
 	// Results. Position of the border box in view space; size of the border box.
@@ -255,7 +256,17 @@ public:
 		BoxId backdrop = INVALID_BOX;
 	};
 	LocalVector<TopLayerEntry> top_layer;
-	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then (anchor_layout.cpp)
+	// Anchor positioning (anchor_layout.cpp): the absolutely positioned boxes that name an anchor wait here, in the order layout met
+	// them, until everything else is placed; then each is laid out against its anchor (and the ones its own layout meets after it).
+	LocalVector<BoxId> anchored;
+	uint32_t anchored_next = 0;
+	HashMap<BoxId, uint8_t> anchored_state; // 1 waiting, 2 being laid out, 3 done
+	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred
+	LocalVector<BoxId> anchor_trial_deferred;
+	Rect2 anchor_last_avail; // what layout_one_positioned() last said about an anchored box: the inset-modified containing block it fits in,
+	bool anchor_last_failed = false; // and whether an anchor() or anchor-size() of it found no anchor
+	HashMap<StringName, LocalVector<BoxId>> anchor_index; // anchor-name -> the boxes that carry it, in tree order (built when the pass starts)
+	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then
 	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
 	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
 	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).

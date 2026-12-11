@@ -984,6 +984,15 @@ class StyleSheetParser {
 				rule.name = rule.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
+		} else if (name == "position-try") {
+			rule.type = CSS_RULE_POSITION_TRY;
+			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT || !rule.prelude[0].value.begins_with("--")) {
+				errors.add(begin_of(i), "@position-try needs a dashed name and a block");
+				keep = false;
+			} else {
+				rule.name = rule.prelude[0].value;
+				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
+			}
 		} else if (name == "import") {
 			rule.type = CSS_RULE_IMPORT;
 			if (has_block || rule.prelude.is_empty() || (rule.prelude[0].type != CSS_TOKEN_URL && rule.prelude[0].type != CSS_TOKEN_STRING && !(rule.prelude[0].type == CSS_TOKEN_FUNCTION && rule.prelude[0].value.to_lower() == "url"))) {

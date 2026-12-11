@@ -698,6 +698,7 @@ void FlowCtx::layout_root(const Vector2 &p_viewport) {
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);
 	apply_relative_offsets();
+	layout_anchored(); // the boxes that wait for their anchors' final places
 	if (eng.cache_enabled) {
 		settle_summaries();
 	}
