@@ -95,7 +95,8 @@ public:
 	virtual void flush_expr_cond_buffer(BranchType p_type) = 0;
 	// Writes a conditional jump for the type. The other case will fall-through.
 	// If TAKEN, jumps on p_condition = true, when NOT_TAKEN, jumps on p_condition = false.
-	virtual void write_expr_cond_jump_if(BranchType p_type, const Address &p_condition) = 0;
+	// With `p_inverted` the test is the other way round: the value of `p_condition` stands for `not` the expression.
+	virtual void write_expr_cond_jump_if(BranchType p_type, const Address &p_condition, bool p_inverted = false) = 0;
 	// Writes an unconditional jump. Useful to handle fall-throughs.
 	virtual void write_expr_cond_jump(BranchType p_type) = 0;
 	// Marks the end of the success block. Similar to `write_else`.
@@ -119,7 +120,6 @@ public:
 	virtual void write_or_right_operand(const Address &p_right_operand) = 0;
 	virtual void write_end_or(const Address &p_target) = 0;
 	virtual void write_start_ternary(const Address &p_target) = 0;
-	virtual void write_ternary_condition(const Address &p_condition) = 0;
 	virtual void write_ternary_true_expr(const Address &p_expr) = 0;
 	virtual void write_ternary_false_expr(const Address &p_expr) = 0;
 	virtual void write_end_ternary() = 0;
@@ -171,7 +171,7 @@ public:
 	virtual void write_for(const Address &p_variable, bool p_use_conversion, bool p_is_range) = 0;
 	virtual void write_endfor(bool p_is_range) = 0;
 	virtual void start_while_condition() = 0; // Used to allow a jump to the expression evaluation.
-	virtual void write_while(const Address &p_condition) = 0;
+	virtual void write_while(const Address &p_condition, bool p_inverted) = 0; // `p_condition` is NIL when the jumps already did the test.
 	virtual void write_endwhile() = 0;
 	virtual void write_break() = 0;
 	virtual void write_continue() = 0;

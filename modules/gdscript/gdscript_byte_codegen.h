@@ -142,7 +142,6 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	List<Address> for_range_from_variables;
 	List<Address> for_range_to_variables;
 	List<Address> for_range_step_variables;
-	List<int> while_jmp_addrs;
 	List<int> continue_addrs;
 
 	// Used to patch jumps with `and` and `or` operators with short-circuit.
@@ -156,7 +155,6 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	List<int> expr_cond_end_jumps;
 
 	List<Address> ternary_result;
-	List<int> ternary_jump_fail_pos;
 	List<int> ternary_jump_skip_pos;
 
 	List<List<int>> current_breaks_to_patch;
@@ -477,7 +475,7 @@ public:
 
 	virtual void start_expr_cond_buffer(BranchType p_type) override;
 	virtual void flush_expr_cond_buffer(BranchType p_type) override;
-	virtual void write_expr_cond_jump_if(BranchType p_type, const Address &p_condition) override;
+	virtual void write_expr_cond_jump_if(BranchType p_type, const Address &p_condition, bool p_inverted = false) override;
 	virtual void write_expr_cond_jump(BranchType p_type) override;
 	virtual void write_expr_cond_jump_end() override;
 	virtual void write_expr_cond_end() override;
@@ -498,7 +496,6 @@ public:
 	virtual void write_or_right_operand(const Address &p_right_operand) override;
 	virtual void write_end_or(const Address &p_target) override;
 	virtual void write_start_ternary(const Address &p_target) override;
-	virtual void write_ternary_condition(const Address &p_condition) override;
 	virtual void write_ternary_true_expr(const Address &p_expr) override;
 	virtual void write_ternary_false_expr(const Address &p_expr) override;
 	virtual void write_end_ternary() override;
@@ -551,7 +548,7 @@ public:
 	virtual void write_for(const Address &p_variable, bool p_use_conversion, bool p_is_range) override;
 	virtual void write_endfor(bool p_is_range) override;
 	virtual void start_while_condition() override;
-	virtual void write_while(const Address &p_condition) override;
+	virtual void write_while(const Address &p_condition, bool p_inverted) override;
 	virtual void write_endwhile() override;
 	virtual void write_break() override;
 	virtual void write_continue() override;
