@@ -6,6 +6,8 @@
 	<description>
 		The same element always gives the same handle object while it is alive. Methods on a removed element print an error; the mutating ones ([method set_attribute], [method add_class], [method set_style] and similar) do nothing silently, so a timer that fires after its element was removed is harmless. [method get_children] and the sibling methods list elements only.
 	</description>
+	<tutorials>
+	</tutorials>
 	<methods>
 		<method name="is_valid">
 			<return type="bool" />
@@ -36,7 +38,7 @@
 			<return type="String" />
 			<param index="0" name="name" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="set_attribute">
@@ -44,35 +46,35 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="remove_attribute">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="has_attribute">
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="add_class">
 			<return type="void" />
 			<param index="0" name="class_name" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="remove_class">
 			<return type="void" />
 			<param index="0" name="class_name" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="toggle_class">
@@ -87,7 +89,7 @@
 			<return type="bool" />
 			<param index="0" name="class_name" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="set_style">
@@ -115,7 +117,7 @@
 		<method name="get_parent">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_children">
@@ -127,31 +129,31 @@
 		<method name="get_child_count">
 			<return type="int" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_first_child">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_last_child">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_next_sibling">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_previous_sibling">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="append_child">
@@ -166,7 +168,7 @@
 			<param index="0" name="child" type="HtmlElement" />
 			<param index="1" name="reference" type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="remove">
@@ -186,14 +188,14 @@
 			<return type="Array" />
 			<param index="0" name="selectors" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="matches">
 			<return type="bool" />
 			<param index="0" name="selector" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_component">
@@ -206,7 +208,7 @@
 			<return type="HtmlElement" />
 			<param index="0" name="selector" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="add_event_listener">
@@ -224,7 +226,7 @@
 			<param index="1" name="callback" type="Callable" />
 			<param index="2" name="capture" type="bool" default="false" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="dispatch_event">
@@ -249,7 +251,7 @@
 		<method name="blur">
 			<return type="void" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="click">
@@ -287,19 +289,19 @@
 	</methods>
 	<members>
 		<member name="value" type="String" setter="set_value" getter="get_value">
-			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
+			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
 		</member>
 		<member name="checked" type="bool" setter="set_checked" getter="is_checked">
 			Whether a checkbox or radio button is checked. Checking a radio button unchecks the others of its group (same [code]name[/code], same form). Setting it does not fire events.
 		</member>
 		<member name="text_content" type="String" setter="set_text_content" getter="get_text_content">
-			
+
 		</member>
 		<member name="inner_html" type="String" setter="set_inner_html" getter="get_inner_html">
-			
+
 		</member>
 		<member name="outer_html" type="String" setter="" getter="get_outer_html">
-			
+
 		</member>
 	</members>
 </class>

@@ -30,18 +30,17 @@
 
 #pragma once
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/json.h"
+#include "core/os/os.h"
+#include "scene/resources/font.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/style/css_values.h"
 #include "modules/html_ui/style/style_engine.h"
-
-#include "core/io/dir_access.h"
-#include "core/io/file_access.h"
-#include "core/io/json.h"
-#include "core/os/os.h"
-#include "scene/resources/font.h"
 
 // Parity dump: parse -> style -> layout driven directly (no HtmlView), one JSON per fixture of the parity harness
 // (modules/html_ui/tests/parity). Does nothing unless HTML_UI_PARITY_DIR names that folder; HTML_UI_PARITY_FIXTURES

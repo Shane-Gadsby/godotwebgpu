@@ -28,9 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "layout_internal.h"
-
 #include "../paint/display_list_builder.h"
+#include "layout_internal.h"
 
 #include "core/io/resource_loader.h"
 #include "scene/resources/texture.h"
@@ -553,9 +552,9 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			float bullet_w = fm.font.is_valid() ? fm.font->get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x * ms->font_size / (float)fm.size : symbol_w;
 			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
 			// A disclosure triangle is a text marker in Blink ("▸ " in a fallback font, the 16.94 px of Chrome at 16 px, plus the glyph box the shaper adds); its advance is
-				// fixed here so it does not depend on which font the platform falls back to.
-				const float total = p_li_style->list_style_type >= 13 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
-				is->margin[1] = Length::make_px(MAX(0.0f, total - bullet_w));
+			// fixed here so it does not depend on which font the platform falls back to.
+			const float total = p_li_style->list_style_type >= 13 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
+			is->margin[1] = Length::make_px(MAX(0.0f, total - bullet_w));
 			inl_style = is;
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);

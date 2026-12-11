@@ -12,6 +12,7 @@ import path from "node:path";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {execFileSync} from "node:child_process";
+import {chromeExecutable, launchChrome} from "../../../../webgpu_tests/lib/launch.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -144,18 +145,21 @@ export async function main(argv) {
 
 	const pwDir = findPlaywright();
 	const require = createRequire(path.join(pwDir, "x.js"));
-	const {chromium} = require("playwright");
+	const pw = require("playwright");
 
 	const server = await serve(HERE);
 	const port = server.address().port;
 	let browser, channelUsed;
 	// headless: true on purpose: DOM geometry only, no GPU involved (pb proc browser-headless).
 	const args = ["--hide-scrollbars", "--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
-	try {
-		browser = await chromium.launch({channel: "chrome", headless: true, args});
+	// webgpu_tests/lib/launch.mjs is the one place a Playwright launch is made. 'plain' mode with the system Chrome when it is
+	// installed, else Playwright's own chromium; either way headless is spelled out.
+	const systemChrome = chromeExecutable();
+	if (fs.existsSync(systemChrome)) {
+		browser = await launchChrome({mode: "plain", headless: true, args, pw, executablePath: systemChrome});
 		channelUsed = "chrome (system)";
-	} catch (e) {
-		browser = await chromium.launch({headless: true, args});
+	} else {
+		browser = await launchChrome({mode: "plain", headless: true, args, pw});
 		channelUsed = "chromium (playwright bundled)";
 	}
 	const version = browser.version();

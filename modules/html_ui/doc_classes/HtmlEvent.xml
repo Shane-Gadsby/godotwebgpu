@@ -6,6 +6,8 @@
 	<description>
 		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, transitionend and animationend.
 	</description>
+	<tutorials>
+	</tutorials>
 	<methods>
 		<method name="create" qualifiers="static">
 			<return type="HtmlEvent" />
@@ -52,13 +54,13 @@
 			1 capture, 2 at target, 3 bubble.
 		</member>
 		<member name="bubbles" type="bool" setter="" getter="get_bubbles">
-			
+
 		</member>
 		<member name="cancelable" type="bool" setter="" getter="get_cancelable">
-			
+
 		</member>
 		<member name="default_prevented" type="bool" setter="" getter="get_default_prevented">
-			
+
 		</member>
 		<member name="position" type="Vector2" setter="" getter="get_position">
 			Mouse position in the view.
@@ -73,28 +75,28 @@
 			Click count.
 		</member>
 		<member name="key" type="String" setter="" getter="get_key">
-			The DOM [code]key[/code] value.
+			The DOM [code skip-lint]key[/code] value.
 		</member>
 		<member name="code" type="String" setter="" getter="get_code">
-			The DOM [code]code[/code] value.
+			The DOM [code skip-lint]code[/code] value.
 		</member>
 		<member name="keycode" type="int" setter="" getter="get_keycode">
 			The Godot [enum Key].
 		</member>
 		<member name="repeat" type="bool" setter="" getter="get_repeat">
-			
+
 		</member>
 		<member name="shift_key" type="bool" setter="" getter="get_shift_key">
-			
+
 		</member>
 		<member name="ctrl_key" type="bool" setter="" getter="get_ctrl_key">
-			
+
 		</member>
 		<member name="alt_key" type="bool" setter="" getter="get_alt_key">
-			
+
 		</member>
 		<member name="meta_key" type="bool" setter="" getter="get_meta_key">
-			
+
 		</member>
 		<member name="delta" type="Vector2" setter="" getter="get_delta">
 			Wheel scroll in pixels.
@@ -105,16 +107,16 @@
 	</members>
 	<constants>
 		<constant name="PHASE_NONE" value="0" enum="Phase">
-			
+
 		</constant>
 		<constant name="PHASE_CAPTURING" value="1" enum="Phase">
-			
+
 		</constant>
 		<constant name="PHASE_AT_TARGET" value="2" enum="Phase">
-			
+
 		</constant>
 		<constant name="PHASE_BUBBLING" value="3" enum="Phase">
-			
+
 		</constant>
 	</constants>
 </class>

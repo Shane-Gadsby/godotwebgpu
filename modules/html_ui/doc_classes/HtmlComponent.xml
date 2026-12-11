@@ -6,11 +6,8 @@
 	<description>
 		A component is an [code].html[/code] template registered under a tag with a hyphen (see [method HtmlView.register_component]). Its script, [code]name.gd[/code] beside [code]name.html[/code], gets one instance per element. It may extend [RefCounted] instead: the engine calls [method _ready], [method _attribute_changed] and [method _removed] on whatever the script defines. Extending this class adds [member host].
 	</description>
-	<members>
-		<member name="host" type="HtmlElement" setter="set_host" getter="get_host">
-			The element this instance belongs to, set before [method _ready].
-		</member>
-	</members>
+	<tutorials>
+	</tutorials>
 	<methods>
 		<method name="_ready" qualifiers="virtual">
 			<return type="void" />
@@ -35,4 +32,9 @@
 			</description>
 		</method>
 	</methods>
+	<members>
+		<member name="host" type="HtmlElement" setter="set_host" getter="get_host">
+			The element this instance belongs to, set before [method _ready].
+		</member>
+	</members>
 </class>

@@ -436,9 +436,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		// Ancestor hashes: required ids/classes/tags of compounds reached through descendant/child combinators.
 		int i = sel.compounds.size() - 1;
 		while (i > 0 && is.hash_count < 4 && (sel.compounds[i].combinator == COMBINATOR_DESCENDANT || sel.compounds[i].combinator == COMBINATOR_CHILD)) {
-			const CompoundSelector &anc = sel.compounds[i - 1];
+			const CompoundSelector &and = sel.compounds[i - 1];
 			for (int pass = 0; pass < 3 && is.hash_count < 4; pass++) {
-				for (const SimpleSelector &ss : anc.simple) {
+				for (const SimpleSelector &ss : and.simple) {
 					if (is.hash_count >= 4) {
 						break;
 					}

@@ -6,6 +6,8 @@
 	<description>
 		A CSS style sheet stored as a text resource. The source is parsed whenever it changes, and [signal Resource.changed] is emitted so every [HtmlView] using it re-applies it. Add sheets to [member HtmlView.stylesheets] or reference them from the document with [code]&lt;link rel="stylesheet" href="..."&gt;[/code].
 	</description>
+	<tutorials>
+	</tutorials>
 	<methods>
 		<method name="get_errors">
 			<return type="PackedStringArray" />

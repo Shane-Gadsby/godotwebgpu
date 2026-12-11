@@ -86,8 +86,8 @@ static bool ctx_pre_wrap(const ComputedStyle *p_s) {
 }
 
 struct InlineMetrics {
-	float asc = 0.0f; // leaded ascent A' (above the box's baseline)
-	float desc = 0.0f; // leaded descent D'
+	float asc = 0.0f; // half-leading-adjusted ascent A' (above the box's baseline)
+	float desc = 0.0f; // half-leading-adjusted descent D'
 	float font_asc = 0.0f; // content area ascent (unleaded)
 	float font_desc = 0.0f;
 	float x_height = 0.0f;
@@ -979,7 +979,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 
 	// Floats of this inline formatting context, in order: placed beside the lines as they reach them (CSS 2 section 9.5.1).
 	FloatContext *const fc = eng.float_ctx;
-	const Vector2 fo = eng.float_origin;
+	const Vector2 flo = eng.float_origin;
 	LocalVector<int> float_items;
 	for (int i = 0; i < item_count; i++) {
 		if (ifc.items[i].kind == ITEM_FLOAT) {
@@ -989,7 +989,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	const bool floats_active = fc != nullptr && !float_items.is_empty();
 	int float_cursor = 0;
 	const float est_line_h = MAX(1.0f, ifc.metrics[p_root].line_height);
-	const float band_left = fo.x + content_left; // the content box's edges in the float context's frame
+	const float band_left = flo.x + content_left; // the content box's edges in the float context's frame
 	const float band_right = band_left + p_content_width;
 
 	int next_s = 0;
@@ -1012,7 +1012,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 			float l = band_left, r = band_right;
 			if (fc && !fc->floats.is_empty()) {
-				fc->bounds(fo.y + line_y, fo.y + line_y + est_line_h, l, r);
+				fc->bounds(flo.y + line_y, flo.y + line_y + est_line_h, l, r);
 			}
 			float_shift = l - band_left;
 			line_avail_full = MAX(0.0f, r - l);
@@ -1051,9 +1051,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 			if (fc && n > 0 && (l > band_left || r < band_right) && line_width(ifc, s, e) > line_avail + 1.0f / 64.0f) {
 				// Not even the first word fits beside the floats: the line moves down past the nearest one.
-				const float nb = fc->next_bottom(fo.y + line_y, fo.y + line_y + est_line_h);
+				const float nb = fc->next_bottom(flo.y + line_y, flo.y + line_y + est_line_h);
 				if (nb != INFINITY) {
-					line_y = nb - fo.y;
+					line_y = nb - flo.y;
 					continue;
 				}
 			}

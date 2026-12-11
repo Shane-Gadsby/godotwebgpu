@@ -241,7 +241,6 @@ public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 
 protected:
-
 public:
 	// ---- Script API ----
 	void set_document(const Ref<HtmlDocument> &p_document);
