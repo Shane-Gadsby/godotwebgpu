@@ -66,6 +66,14 @@ public:
 		DIR_RIGHT,
 	};
 
+	// Whether scrollbars take room beside the content (classic) or float over it (overlay). Auto asks the project setting
+	// html_ui/scrollbars/style. Styling a scrollbar with ::-webkit-scrollbar makes it take room whichever this is.
+	enum ScrollbarStyle {
+		SCROLLBAR_STYLE_AUTO,
+		SCROLLBAR_STYLE_OVERLAY,
+		SCROLLBAR_STYLE_CLASSIC,
+	};
+
 	// How a scripted scroll moves: instantly, with an animation, or as the container's scroll-behavior says.
 	enum ScrollBehavior {
 		SCROLL_BEHAVIOR_AUTO,
@@ -123,6 +131,7 @@ private:
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ScrollController; // view/html_view_scroll.cpp
+	friend class HtmlUI::ViewScrollbars;
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
@@ -165,6 +174,7 @@ private:
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
+	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
 	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
@@ -219,6 +229,7 @@ private:
 
 	// ---- Scrolling ----
 	HashMap<HtmlUI::NodeId, Vector2> scroll_positions;
+	ScrollbarStyle scrollbar_style = SCROLLBAR_STYLE_AUTO;
 	Vector2 document_scroll;
 	struct TouchScroll {
 		bool active = false;
@@ -589,6 +600,8 @@ public:
 	void focus_first(bool p_visible);
 
 	void set_scroll_offset(const Vector2 &p_offset);
+	void set_scrollbar_style(ScrollbarStyle p_style);
+	ScrollbarStyle get_scrollbar_style() const { return scrollbar_style; }
 	// Scrolls the document, or the scroll container of an element (INVALID_NODE is the document), to or by an offset. A container that snaps
 	// ends on a snap position, as input does.
 	void scroll_to(const Vector2 &p_position, ScrollBehavior p_behavior = SCROLL_BEHAVIOR_AUTO) { scroll_node_to(HtmlUI::INVALID_NODE, p_position, p_behavior); }
@@ -688,6 +701,7 @@ public:
 VARIANT_ENUM_CAST(HtmlView::Direction);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
 VARIANT_ENUM_CAST(HtmlView::ScrollBehavior);
+VARIANT_ENUM_CAST(HtmlView::ScrollbarStyle);
 VARIANT_ENUM_CAST(HtmlView::ColorScheme);
 VARIANT_ENUM_CAST(HtmlView::MotionPreference);
 VARIANT_ENUM_CAST(HtmlView::ContrastPreference);

@@ -153,7 +153,7 @@ BoxId hit_box(const HitCtx &p_ctx, BoxId p_id, const Vector2 &p_point) {
 	Vector2 child_point = point;
 	bool pushed = false;
 	if (clips) {
-		descend = bx.padding_rect().has_point(point);
+		descend = bx.scrollport_rect().has_point(point);
 		if (bx.style->is_scroll_container() && (bx.scroll_offset.x != 0.0f || bx.scroll_offset.y != 0.0f)) {
 			child_point = point + bx.scroll_offset;
 			const Vector2 base = p_ctx.chain.is_empty() ? Vector2() : p_ctx.chain[p_ctx.chain.size() - 1].second;

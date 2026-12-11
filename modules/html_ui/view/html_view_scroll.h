@@ -157,4 +157,35 @@ public:
 	double now() const { return clock; }
 };
 
+// The scrollbars' look and room: whether they are overlays or take room (the view's style, the project setting), the styles of the
+// ::-webkit-scrollbar parts in the state a bar is in, and the thickness the layout reserves. One per view.
+class ViewScrollbars : public ScrollbarProvider {
+public:
+	// Chrome's classic scrollbar thicknesses on Linux and Windows, in px.
+	static constexpr float THICKNESS_AUTO = 15.0f;
+	static constexpr float THICKNESS_THIN = 10.0f;
+
+private:
+	::HtmlView *view = nullptr;
+	struct CacheEntry {
+		bool valid = false;
+		bool styled = false;
+		ComputedStyle style;
+	};
+	HashMap<uint64_t, CacheEntry> cache;
+	uint32_t cache_serial = 0;
+
+public:
+	void init(::HtmlView *p_view) { view = p_view; }
+	bool classic() const;
+	// Whether any style rule has a part of the scrollbar to style.
+	bool has_custom_rules() const;
+	// The style of a part of the bar of p_node in the given state (SB_STATE_*), or null when no rule styles it.
+	const ComputedStyle *part_style(NodeId p_node, PseudoElement p_part, uint32_t p_state);
+	// Whether p_style (of a scroll container) gets the bars its ::-webkit-scrollbar rules style, not standard ones.
+	static bool uses_custom(const ComputedStyle &p_style) { return p_style.scrollbar_width == 0 && p_style.scrollbar_color_auto; }
+	void thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) override;
+	void clear_cache() { cache.clear(); }
+};
+
 } // namespace HtmlUI

@@ -61,6 +61,8 @@ HtmlView::HtmlView() {
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
+	scrollbar_support.init(this);
+	layout_engine.scrollbars = &scrollbar_support;
 	style_engine.set_user_agent_sheet_enabled(true);
 	localization.init(this); // localisation
 	dom.set_localizer(&localization);
@@ -1273,6 +1275,17 @@ Vector2 HtmlView::get_node_client_size(NodeId p_node) {
 	return box == INVALID_BOX ? Vector2() : _scrollport_size(box);
 }
 
+void HtmlView::set_scrollbar_style(ScrollbarStyle p_style) {
+	if (scrollbar_style == p_style) {
+		return;
+	}
+	scrollbar_style = p_style;
+	layout_engine.auto_bars.clear();
+	scrollbar_support.clear_cache();
+	layout_forced = true;
+	queue_update();
+}
+
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	update_now();
 	document_scroll = p_offset.clamp(Vector2(), _max_scroll(0));
@@ -1701,6 +1714,9 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
+	ClassDB::bind_method(D_METHOD("set_scrollbar_style", "style"), &HtmlView::set_scrollbar_style);
+	ClassDB::bind_method(D_METHOD("get_scrollbar_style"), &HtmlView::get_scrollbar_style);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "scrollbar_style", PROPERTY_HINT_ENUM, "Auto,Overlay,Classic"), "set_scrollbar_style", "get_scrollbar_style");
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
@@ -1739,6 +1755,9 @@ void HtmlView::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_AUTO);
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_OVERLAY);
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_CLASSIC);
 	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_AUTO);
 	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_INSTANT);
 	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_SMOOTH);

@@ -32,6 +32,7 @@
 
 #include "html_view.h"
 
+#include "core/config/project_settings.h"
 #include "core/math/math_funcs.h"
 
 using namespace HtmlUI;
@@ -639,4 +640,60 @@ void ScrollController::clear() {
 	activities.clear();
 	memory.clear();
 	drag = BarDrag();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Scrollbars: room and styles
+
+bool ViewScrollbars::classic() const {
+	if (view->scrollbar_style != HtmlView::SCROLLBAR_STYLE_AUTO) {
+		return view->scrollbar_style == HtmlView::SCROLLBAR_STYLE_CLASSIC;
+	}
+	return ProjectSettings::get_singleton() && (int)GLOBAL_GET("html_ui/scrollbars/style") == 1;
+}
+
+bool ViewScrollbars::has_custom_rules() const {
+	return view->style_engine.has_pseudo_rules_for(PSEUDO_ELEMENT_SCROLLBAR);
+}
+
+const ComputedStyle *ViewScrollbars::part_style(NodeId p_node, PseudoElement p_part, uint32_t p_state) {
+	if (p_node == INVALID_NODE || !view->dom.is_alive(p_node) || !view->style_engine.has_pseudo_rules_for(p_part)) {
+		return nullptr;
+	}
+	const uint32_t serial = view->style_engine.get_style_serial();
+	if (serial != cache_serial) {
+		cache.clear();
+		cache_serial = serial;
+	}
+	const uint64_t key = (uint64_t(p_node) << 24) | (uint64_t(p_part) << 16) | (p_state & 0xffff);
+	CacheEntry &e = cache[key];
+	if (!e.valid) {
+		e.valid = true;
+		ComputedStyle st;
+		if (view->style_engine.compute_part_style(view->dom, view->style_result, p_node, p_part, p_state, st)) {
+			e.style = st;
+			e.style.display = e.style.display == DISPLAY_INLINE ? DISPLAY_BLOCK : e.style.display; // a part is a box of its own: block by default
+			e.styled = true;
+		}
+	}
+	return e.styled ? &e.style : nullptr;
+}
+
+void ViewScrollbars::thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) {
+	r_vertical = r_horizontal = 0.0f;
+	if (p_style.scrollbar_width == 2) {
+		return; // scrollbar-width: none
+	}
+	if (uses_custom(p_style) && has_custom_rules()) {
+		const NodeId styled = p_node == INVALID_NODE ? view->_root_element() : p_node;
+		if (const ComputedStyle *v = part_style(styled, PSEUDO_ELEMENT_SCROLLBAR, SB_STATE_VERTICAL)) {
+			const ComputedStyle *h = part_style(styled, PSEUDO_ELEMENT_SCROLLBAR, SB_STATE_HORIZONTAL);
+			r_vertical = v->display == DISPLAY_NONE ? 0.0f : (v->width.kind == Length::FIXED && !v->width.has_percent() ? v->width.px : THICKNESS_AUTO);
+			r_horizontal = (h ? h->display == DISPLAY_NONE : v->display == DISPLAY_NONE) ? 0.0f : ((h ? h->height : v->height).kind == Length::FIXED && !(h ? h->height : v->height).has_percent() ? (h ? h->height : v->height).px : THICKNESS_AUTO);
+			return;
+		}
+	}
+	if (classic()) {
+		r_vertical = r_horizontal = p_style.scrollbar_width == 1 ? THICKNESS_THIN : THICKNESS_AUTO;
+	}
 }
