@@ -601,6 +601,15 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	if (r_tree.dead_boxes > 512 && r_tree.dead_boxes * 2 > r_tree.boxes.size()) {
 		return false; // Compact with a full layout.
 	}
+	// Floats and inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
+	if (!r_tree.split_groups.is_empty()) {
+		return false;
+	}
+	for (uint32_t i = 0; i < r_tree.boxes.size(); i++) {
+		if (r_tree.boxes[i].contains_float) {
+			return false;
+		}
+	}
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();
 	FlowCtx ctx(*this);
