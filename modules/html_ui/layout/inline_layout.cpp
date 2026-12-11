@@ -138,6 +138,11 @@ bool is_rtl_character(char32_t p_c) {
 	return (p_c >= 0x0590 && p_c <= 0x08FF) || (p_c >= 0xFB1D && p_c <= 0xFDFF) || (p_c >= 0xFE70 && p_c <= 0xFEFF) || (p_c >= 0x10800 && p_c <= 0x10FFF) || (p_c >= 0x1E800 && p_c <= 0x1EFFF) || p_c == 0x200F || p_c == 0x202B || p_c == 0x202E || p_c == 0x2067;
 }
 
+// An ideograph, kana or hangul syllable: the characters word-break: keep-all keeps together.
+bool is_cjk_letter(char32_t p_c) {
+	return (p_c >= 0x3040 && p_c <= 0x30FF) || (p_c >= 0x3400 && p_c <= 0x4DBF) || (p_c >= 0x4E00 && p_c <= 0x9FFF) || (p_c >= 0xAC00 && p_c <= 0xD7AF) || (p_c >= 0x1100 && p_c <= 0x11FF) || (p_c >= 0x3130 && p_c <= 0x318F) || (p_c >= 0xF900 && p_c <= 0xFAFF) || (p_c >= 0xFF66 && p_c <= 0xFF9F) || (p_c >= 0x20000 && p_c <= 0x2FA1F);
+}
+
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
 	Dictionary d;
@@ -534,6 +539,9 @@ struct InlineBuilder {
 				signature = mix64(signature, fm.font->get_instance_id());
 				signature = mix64(signature, (uint64_t)fm.size);
 				signature = mix64(signature, s.font_kerning ? 1 : 0);
+				if (s.lang != StringName()) {
+					signature = mix64(signature, String(s.lang).hash64()); // the language picks glyph forms (locl) and fallback faces
+				}
 				if (!s.font_feature_settings.is_empty()) {
 					signature = mix64(signature, s.font_feature_settings.hash64());
 				}
@@ -580,7 +588,7 @@ struct InlineBuilder {
 					if (fm.font.is_null()) {
 						continue;
 					}
-					ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text, fm.font->get_rids(), fm.size, parse_features(s), String());
+					ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text, fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
 				} else if (it.kind == ITEM_ATOMIC) {
 					ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
 				} else if (it.kind == ITEM_BREAK) {
@@ -660,6 +668,16 @@ struct InlineBuilder {
 			}
 			if (g.count > 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL) && g.end >= 0 && g.end <= n) {
 				ifc.gend[g.end] = 1;
+			}
+		}
+		// word-break: keep-all: no break between letters of Chinese, Japanese or Korean text (only at spaces and punctuation).
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_TEXT && ctx.st(it.box).word_break == WORD_BREAK_KEEP_ALL) {
+				for (int i = MAX(it.start, 1); i < it.end && i < n; i++) {
+					if (is_cjk_letter(ifc.text[i - 1]) && is_cjk_letter(ifc.text[i])) {
+						ifc.brk[i] = 0;
+					}
+				}
 			}
 		}
 		// The TextServer shapes at whole-pixel sizes; Chrome shapes at the fractional size. Unhinted advances are linear in

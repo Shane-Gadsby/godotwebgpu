@@ -179,6 +179,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.word_break = p.word_break;
 	s.overflow_wrap = p.overflow_wrap;
 	s.direction = p.direction;
+	s.lang = p.lang;
 	s.tab_size = p.tab_size;
 	s.font_feature_settings = p.font_feature_settings;
 	s.font_kerning = p.font_kerning;
@@ -2326,6 +2327,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(overflow_wrap)
 	LAYOUT(direction)
 	LAYOUT(unicode_bidi)
+	LAYOUT(lang)
 	LAYOUT(tab_size)
 	LAYOUT(font_feature_settings)
 	LAYOUT(font_kerning)

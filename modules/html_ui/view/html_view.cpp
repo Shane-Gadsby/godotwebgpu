@@ -817,6 +817,18 @@ void HtmlView::retranslate() {
 	}
 }
 
+void HtmlView::set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language) {
+	Vector<Ref<Font>> fonts;
+	for (int i = 0; i < p_fonts.size(); i++) {
+		fonts.push_back(p_fonts[i]);
+	}
+	FontResolver::set_fallback_fonts(fonts, p_language);
+}
+
+void HtmlView::clear_fallback_fonts() {
+	FontResolver::clear_fallback_fonts();
+}
+
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	gamepad_connected = Input::get_singleton() && !Input::get_singleton()->get_connected_joypads().is_empty();
 	style_full = true;
@@ -1418,6 +1430,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
 	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
 	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");

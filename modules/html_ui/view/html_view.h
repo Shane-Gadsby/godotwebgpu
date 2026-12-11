@@ -44,6 +44,8 @@
 #include "html_localization.h" // localisation
 
 #include "core/templates/hash_map.h"
+#include "core/variant/typed_array.h"
+#include "scene/resources/font.h"
 #include "scene/gui/control.h"
 
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
@@ -304,6 +306,8 @@ public:
 	void set_auto_direction(bool p_enabled);
 	bool get_auto_direction() const { return localization.auto_direction; }
 	void retranslate();
+	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void clear_fallback_fonts();
 	void notify_changed(const String &p_path = String());
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }

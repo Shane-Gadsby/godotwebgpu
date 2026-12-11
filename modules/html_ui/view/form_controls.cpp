@@ -2100,7 +2100,8 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	// Geometry.
 	Rect2 content = box.content_rect();
 	if (p_kind == KIND_SELECT) {
-		content.position.x += 2.0f;
+		// The arrow's strip is on the left of a right-to-left control.
+		content.position.x += style->direction == DIRECTION_RTL ? SELECT_ARROW_WIDTH : 2.0f;
 		content.size.x = MAX(0.0f, content.size.x - SELECT_ARROW_WIDTH - 2.0f);
 	}
 	const bool geometry_changed = content.size != st.content.size || Math::abs(content.position.x - st.content.position.x) > 0.01f || Math::abs(content.position.y - st.content.position.y) > 0.01f;
@@ -2229,15 +2230,21 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		st.scroll_x = CLAMP(st.scroll_x, 0.0f, max_scroll);
 		float offset = -st.scroll_x;
 		if (st.text_width <= cw) {
+			const bool rtl = style->direction == DIRECTION_RTL;
 			switch (style->text_align) {
+				case TEXT_ALIGN_START:
+					offset = rtl ? cw - st.text_width : offset;
+					break;
 				case TEXT_ALIGN_CENTER:
 				case TEXT_ALIGN_WEBKIT_CENTER:
 					offset = (cw - st.text_width) * 0.5f;
 					break;
 				case TEXT_ALIGN_RIGHT:
 				case TEXT_ALIGN_WEBKIT_RIGHT:
-				case TEXT_ALIGN_END:
 					offset = cw - st.text_width;
+					break;
+				case TEXT_ALIGN_END:
+					offset = rtl ? offset : cw - st.text_width;
 					break;
 				default:
 					break;
@@ -2363,7 +2370,8 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 	if (p_kind == KIND_SELECT) {
 		// The arrow, in the strip the text does not use.
 		const Rect2 c = box.content_rect();
-		const Vector2 centre(c.position.x + c.size.x - SELECT_ARROW_WIDTH * 0.5f, c.position.y + c.size.y * 0.5f);
+		const bool rtl = box.style && box.style->direction == DIRECTION_RTL;
+		const Vector2 centre(rtl ? c.position.x + SELECT_ARROW_WIDTH * 0.5f : c.position.x + c.size.x - SELECT_ARROW_WIDTH * 0.5f, c.position.y + c.size.y * 0.5f);
 		const Color arrow = is_disabled(p_dom, box.node) ? Color(0.4f, 0.4f, 0.4f, 1.0f) : Color(0.063f, 0.063f, 0.063f, 1.0f);
 		add_segment(r_ops, p_box, centre + Vector2(-3.5f, -1.5f), centre + Vector2(0.0f, 2.0f), 1.5f, arrow);
 		add_segment(r_ops, p_box, centre + Vector2(0.0f, 2.0f), centre + Vector2(3.5f, -1.5f), 1.5f, arrow);
@@ -2474,6 +2482,14 @@ void FormControls::_paint_progress(const Dom &p_dom, const LayoutTree &p_tree, B
 		return;
 	}
 	const float radius = c.size.y * 0.5f;
+	// A right-to-left bar fills from the right.
+	const bool rtl = box.style && box.style->direction == DIRECTION_RTL;
+	auto from_start = [&](Rect2 p_r) {
+		if (rtl) {
+			p_r.position.x = c.position.x + c.size.x - (p_r.position.x - c.position.x) - p_r.size.x;
+		}
+		return p_r;
+	};
 	r_ops.push_back(make_box(p_box, c, radius, Color(0.902f, 0.902f, 0.902f, 1.0f), 1.0f, Color(0.8f, 0.8f, 0.8f, 1.0f)));
 	if (!p_meter) {
 		// <progress>: value / max, or an indeterminate bar when there is no value.
@@ -2481,10 +2497,10 @@ void FormControls::_paint_progress(const Dom &p_dom, const LayoutTree &p_tree, B
 		if (has_attr(p_dom, box.node, names().value)) {
 			const double v = CLAMP(number_attr(p_dom, box.node, names().value, 0.0) / mx, 0.0, 1.0);
 			if (v > 0.0) {
-				r_ops.push_back(make_box(p_box, Rect2(c.position, Vector2(MAX(c.size.y, (float)v * c.size.x), c.size.y)), radius, ACCENT));
+				r_ops.push_back(make_box(p_box, from_start(Rect2(c.position, Vector2(MAX(c.size.y, (float)v * c.size.x), c.size.y))), radius, ACCENT));
 			}
 		} else {
-			r_ops.push_back(make_box(p_box, Rect2(c.position.x + c.size.x * 0.3f, c.position.y, c.size.x * 0.35f, c.size.y), radius, ACCENT));
+			r_ops.push_back(make_box(p_box, from_start(Rect2(c.position.x + c.size.x * 0.3f, c.position.y, c.size.x * 0.35f, c.size.y)), radius, ACCENT));
 		}
 		return;
 	}
@@ -2508,7 +2524,7 @@ void FormControls::_paint_progress(const Dom &p_dom, const LayoutTree &p_tree, B
 	}
 	const double t = mx > mn ? (v - mn) / (mx - mn) : 0.0;
 	if (t > 0.0) {
-		r_ops.push_back(make_box(p_box, Rect2(c.position, Vector2(MAX(c.size.y, (float)t * c.size.x), c.size.y)), radius, color));
+		r_ops.push_back(make_box(p_box, from_start(Rect2(c.position, Vector2(MAX(c.size.y, (float)t * c.size.x), c.size.y))), radius, color));
 	}
 }
 

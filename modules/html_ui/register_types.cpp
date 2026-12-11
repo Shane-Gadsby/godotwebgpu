@@ -75,6 +75,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/text/fallback_fonts"), PackedStringArray());
+	GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "html_ui/text/fallback_fonts_by_language"), Dictionary());
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/text/msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), 64.0f);
 
 	resource_loader_html_ui.instantiate();

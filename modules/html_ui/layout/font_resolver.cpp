@@ -32,10 +32,16 @@
 #include "layout_internal.h"
 #include "layout_tree.h"
 
+#include "core/config/project_settings.h"
+#include "core/io/resource_loader.h"
 #include "core/os/os.h"
 #include "scene/resources/font.h"
 #include "scene/theme/theme_db.h"
 #include "servers/text/text_server.h"
+
+#ifdef TOOLS_ENABLED
+#include "editor/themes/builtin_fonts.gen.h"
+#endif
 
 namespace HtmlUI {
 
@@ -307,6 +313,194 @@ static Ref<Font> msdf_twin(const Ref<Font> &p_font) {
 	return twin;
 }
 
+// ---- Fallback fonts by script and language (localisation) ----
+//
+// After the page's own families and the theme's default font, a glyph the chain lacks is looked for in the fallback fonts: the
+// ones for the text's language first (lang="ja" puts the Japanese face before the Chinese one, so Han characters take the
+// Japanese forms), then the project's general list. Both come from the project settings `html_ui/text/fallback_fonts` (an
+// array of font paths) and `html_ui/text/fallback_fonts_by_language` (language -> array of font paths), or from
+// FontResolver::set_fallback_fonts(). In an editor build the engine's own Noto faces for Arabic, Hebrew, Thai, the Indic
+// scripts and the CJK faces come last, so a page previews in every script; an export has only what the project lists (the
+// platform's fonts as well, where it has any: a SystemFont falls back to the system's, which a web export has none of).
+namespace {
+
+struct FallbackFonts {
+	Vector<Ref<Font>> general;
+	HashMap<String, Vector<Ref<Font>>> by_language; // lower-case language tag, `-` separated, as `ja` or `zh-hans`
+	bool settings_read = false;
+	bool builtin_made = false;
+	Vector<Ref<Font>> builtin_general;
+	Vector<Ref<Font>> builtin_ja;
+};
+
+FallbackFonts &fallback_state() {
+	static FallbackFonts *f = memnew(FallbackFonts);
+	return *f;
+}
+
+String normalise_language(const String &p_lang) {
+	return p_lang.strip_edges().to_lower().replace("_", "-");
+}
+
+void read_fallback_settings(FallbackFonts &p_f) {
+	if (p_f.settings_read) {
+		return;
+	}
+	p_f.settings_read = true;
+	if (!ProjectSettings::get_singleton()) {
+		return;
+	}
+	auto load_list = [](const Variant &p_paths, Vector<Ref<Font>> &r_out) {
+		const PackedStringArray paths = p_paths;
+		for (const String &path : paths) {
+			Ref<Font> f = ResourceLoader::load(path);
+			if (f.is_valid()) {
+				r_out.push_back(f);
+			} else {
+				WARN_PRINT(vformat("HtmlView: the fallback font \"%s\" could not be loaded.", path));
+			}
+		}
+	};
+	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts")) {
+		load_list(GLOBAL_GET("html_ui/text/fallback_fonts"), p_f.general);
+	}
+	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts_by_language")) {
+		const Dictionary d = GLOBAL_GET("html_ui/text/fallback_fonts_by_language");
+		for (const Variant &k : d.get_key_list()) {
+			load_list(d[k], p_f.by_language[normalise_language(k)]);
+		}
+	}
+}
+
+#ifdef TOOLS_ENABLED
+Ref<Font> builtin_face(const uint8_t *p_data, int p_size) {
+	Ref<FontFile> f;
+	f.instantiate();
+	f->set_data_ptr(p_data, p_size);
+	f->set_hinting(TextServer::HINTING_NONE);
+	f->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
+	f->set_allow_system_fallback(false);
+	return f;
+}
+#endif
+
+void make_builtin_fallbacks(FallbackFonts &p_f) {
+	if (p_f.builtin_made) {
+		return;
+	}
+	p_f.builtin_made = true;
+#ifdef TOOLS_ENABLED
+	Ref<Font> cjk = builtin_face(_font_DroidSansFallback, _font_DroidSansFallback_size);
+	Ref<Font> ja = builtin_face(_font_DroidSansJapanese, _font_DroidSansJapanese_size);
+	p_f.builtin_general.push_back(builtin_face(_font_Vazirmatn_Regular, _font_Vazirmatn_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansHebrew_Regular, _font_NotoSansHebrew_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansThai_Regular, _font_NotoSansThai_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansDevanagari_Regular, _font_NotoSansDevanagari_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansBengali_Regular, _font_NotoSansBengali_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansGeorgian_Regular, _font_NotoSansGeorgian_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansMalayalamUI_Regular, _font_NotoSansMalayalamUI_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansOriya_Regular, _font_NotoSansOriya_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansSinhala_Regular, _font_NotoSansSinhala_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansTamilUI_Regular, _font_NotoSansTamilUI_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansTeluguUI_Regular, _font_NotoSansTeluguUI_Regular_size));
+	p_f.builtin_general.push_back(cjk);
+	p_f.builtin_ja.push_back(ja);
+	p_f.builtin_ja.push_back(cjk);
+#endif
+}
+
+// The tags to look a language up under, most specific first: `zh-TW` is `zh-tw`, `zh-hant`, `zh`.
+void language_candidates(const String &p_lang, Vector<String> &r_out) {
+	const String l = normalise_language(p_lang);
+	if (l.is_empty()) {
+		return;
+	}
+	r_out.push_back(l);
+	const Vector<String> parts = l.split("-");
+	if (parts[0] == "zh") {
+		static const char *traditional[] = { "hant", "tw", "hk", "mo" };
+		static const char *simplified[] = { "hans", "cn", "sg" };
+		for (int i = 1; i < parts.size(); i++) {
+			for (const char *t : traditional) {
+				if (parts[i] == t) {
+					r_out.push_back("zh-hant");
+				}
+			}
+			for (const char *t : simplified) {
+				if (parts[i] == t) {
+					r_out.push_back("zh-hans");
+				}
+			}
+		}
+	}
+	if (parts.size() > 1) {
+		r_out.push_back(parts[0]);
+	}
+}
+
+// The fallback faces for text in p_lang, in order, without repeats.
+void collect_fallbacks(const StringName &p_lang, LocalVector<Ref<Font>> &r_out) {
+	FallbackFonts &f = fallback_state();
+	read_fallback_settings(f);
+	make_builtin_fallbacks(f);
+	auto add = [&](const Vector<Ref<Font>> &p_list) {
+		for (const Ref<Font> &font : p_list) {
+			bool have = false;
+			for (const Ref<Font> &x : r_out) {
+				have = have || x == font;
+			}
+			if (!have) {
+				r_out.push_back(font);
+			}
+		}
+	};
+	Vector<String> candidates;
+	language_candidates(String(p_lang), candidates);
+	for (const String &c : candidates) {
+		if (const Vector<Ref<Font>> *list = f.by_language.getptr(c)) {
+			add(*list);
+		}
+	}
+	add(f.general);
+	if (!candidates.is_empty() && candidates[candidates.size() - 1] == "ja") {
+		add(f.builtin_ja);
+	}
+	add(f.builtin_general);
+}
+
+} // namespace
+
+void FontResolver::set_fallback_fonts(const Vector<Ref<Font>> &p_fonts, const String &p_language) {
+	FallbackFonts &f = fallback_state();
+	read_fallback_settings(f);
+	Vector<Ref<Font>> list;
+	for (const Ref<Font> &font : p_fonts) {
+		if (font.is_valid()) {
+			list.push_back(font);
+		}
+	}
+	if (normalise_language(p_language).is_empty()) {
+		f.general = list;
+	} else {
+		f.by_language[normalise_language(p_language)] = list;
+	}
+	State &s = state();
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+void FontResolver::clear_fallback_fonts() {
+	FallbackFonts &f = fallback_state();
+	f.settings_read = true;
+	f.general.clear();
+	f.by_language.clear();
+	State &s = state();
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
 static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	State &s = state();
 	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
@@ -316,6 +510,9 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
 	}
+	if (p_style.lang != StringName()) {
+		fast_key = ((fast_key ^ (uint64_t)normalise_language(p_style.lang).hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 31); // the language picks the fallback faces
+	}
 	if (const Ref<Font> *fast = s.fast_cache.getptr(fast_key)) {
 		return *fast;
 	}
@@ -323,7 +520,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		key += p_style.font_family[i].to_lower() + ",";
 	}
-	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style);
+	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + normalise_language(p_style.lang);
 	if (p_msdf) {
 		key += "|msdf";
 	}
@@ -401,6 +598,13 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	}
 	if (theme_default.is_valid()) {
 		fallbacks.push_back(theme_default);
+	}
+	{
+		LocalVector<Ref<Font>> script_fonts;
+		collect_fallbacks(p_style.lang, script_fonts);
+		for (const Ref<Font> &sf : script_fonts) {
+			fallbacks.push_back(p_msdf ? msdf_twin(sf) : sf);
+		}
 	}
 	wrapper->set_fallbacks(fallbacks);
 	result = wrapper;

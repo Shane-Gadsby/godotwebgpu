@@ -1606,6 +1606,12 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
 	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE) {
+		static const StringName lang_name("lang");
+		if (const String *lang = p_dom.get_attribute(p_node, lang_name)) {
+			s.lang = lang->strip_edges().is_empty() ? StringName() : StringName(lang->strip_edges());
+		}
+	}
 	r_kw = p_parent ? p_parent_kw : 3;
 	StyleContext ctx = make_context(s, p_parent, &p_dom, p_node);
 	if (has_cq_units) {
@@ -2095,6 +2101,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				static const StringName style_attribute("style");
 				const String *inline_style = p_dom.get_attribute(child, style_attribute);
 				shareable = !inline_style || inline_style->is_empty();
+			}
+			if (shareable) {
+				static const StringName lang_attribute("lang");
+				shareable = !p_dom.has_attribute(child, lang_attribute); // its language is its own
 			}
 			uint32_t style_class = 0;
 			bool uses_customs = false;
