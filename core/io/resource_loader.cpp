@@ -370,8 +370,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 
 	if (already_done) {
-		// This run's token reference, taken when the task was queued, is all it holds.
-		load_task.load_token->unreference();
+		// This run's token reference, taken when the task was queued, is all it holds. If it was the last one, the
+		// token (and the task with it) goes here: nothing else would free it.
+		LoadToken *token = load_task.load_token;
+		if (token->unreference()) {
+			memdelete(token);
+		}
 		return;
 	}
 
@@ -519,7 +523,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		}
 
 		if (status != THREAD_LOAD_IN_PROGRESS) {
-			load_task.load_token->unreference();
+			LoadToken *token = load_task.load_token;
 			thread_load_mutex.lock();
 			if (thread_waiting_on_backup.is_empty()) {
 				thread_waiting_on.erase(thread_index);
@@ -527,6 +531,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				thread_waiting_on[thread_index] = thread_waiting_on_backup;
 			}
 			thread_load_mutex.unlock();
+			// Freeing the token erases the task, so this is the last use of either.
+			if (token->unreference()) {
+				memdelete(token);
+			}
 			return;
 		}
 
@@ -687,8 +695,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	// Before the token goes: releasing it can erase the task, and load_task with it.
 	print_verbose(vformat("Completed load for: '%s' remapped '%s' at thread %d", load_task.local_path, remapped_path, thread_index));
 
-	// It's safe now to let the task go in case no one else was grabbing the token.
-	load_task.load_token->unreference();
+	LoadToken *token = load_task.load_token;
 
 	if (load_nesting == 0) {
 		if (own_mq_override) {
@@ -698,6 +705,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 
 	curr_load_task = curr_load_task_backup;
+
+	// It's safe now to let the task go in case no one else was grabbing the token. If this was the last reference
+	// (a sub-resource whose parent has finished with it), it has to be freed here, or the token and its task leak.
+	if (token->unreference()) {
+		memdelete(token);
+	}
 }
 
 String ResourceLoader::_validate_local_path(const String &p_path) {
@@ -791,7 +804,10 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 				return load_token;
 			} else {
 				// The token is dying (reached 0 on another thread).
-				// Ensure it's killed now so the path can be safely reused right away.
+				// Ensure it's killed now so the path can be safely reused right away. Its task has finished, but the
+				// thread that dropped the last reference may still be in it, waiting for this lock to free the token:
+				// clear() must not wait for that task while this thread holds the lock.
+				thread_load_tasks[local_path].awaited = true;
 				thread_load_tasks[local_path].load_token->clear();
 			}
 		}
@@ -1639,7 +1655,9 @@ void ResourceLoader::clear_thread_load_tasks() {
 		DEV_ASSERT(user_token->user_rc > 0 && !user_token->user_path.is_empty());
 		user_token->user_path.clear();
 		user_token->user_rc = 0;
-		user_token->unreference();
+		if (user_token->unreference()) {
+			memdelete(user_token);
+		}
 	}
 
 	thread_load_tasks.clear();

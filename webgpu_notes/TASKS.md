@@ -12726,6 +12726,18 @@ for all bool inputs and 200 mixed truthy values (null, "", [], objects, 0.0). It
 left-operand jump inverted on purpose it fails, as do the PR's test and four existing scripts. The GDScript suites
 (`--test --test-suite="*GDScript*"`, 58,816 assertions) and `tests/braced_gdscript/run.sh` pass.
 
+**#121025, LoadToken leak in threaded loading with sub-threads.** `_run_load_task()` dropped `unreference()`'s result in
+three places (plus `clear_thread_load_tasks()`), so a token whose last reference went there, a sub-resource's once its
+parent had finished with it, was never freed, nor its task. Hand ported (our 4.125 fix added a fourth such site, the
+already-finished early return, and had already moved the verbose print ahead of the release): each site now frees the
+token when it was the last reference, after its last use of the task. With the PR's later deadlock fix: `_load_start()`
+marks a dying token's task awaited before `clear()`, which holds `thread_load_mutex`, so it never waits for the worker
+that is itself waiting for that lock to free the token. The PR's extra reference in `_load_complete_inner()` is left
+out (the caller already holds one). Measured with `webgpu_tests/resource_subthreads/leak.gd` (8 scenes, 49 textures,
+requested, taken and dropped 40 times, pool of 4): sub-threads leaked 49 objects a round, 1,911 in all and 1,960 at
+exit; now 0. Without sub-threads it never leaked. Both checks are in `resource_subthreads/run.sh`, which fails on the
+old binary.
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
