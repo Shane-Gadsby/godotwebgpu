@@ -14,27 +14,27 @@
     "value": 35.0
    },
    "hud/frame.render_cpu_ms.median": {
-    "control": 0.0710000023245811,
-    "html": 0.068000003695488,
+    "control": 0.0549999997019768,
+    "html": 0.0659999996423721,
     "kind": "ratio",
-    "value": 0.9577464995651914
+    "value": 1.199999999999999
    },
    "hud/frame.update_ms.median": {
-    "control": 0.392,
-    "html": 1.418,
+    "control": 0.333,
+    "html": 0.757,
     "kind": "ratio",
-    "value": 3.6173469387755097
+    "value": 2.273273273273273
    },
    "hud/load_ready_ms.median": {
-    "control": 2.649,
-    "html": 10.435,
+    "control": 2.993,
+    "html": 12.02,
     "kind": "ratio",
-    "value": 3.9392223480558703
+    "value": 4.016037420648179
    },
    "hud/memory_static_kb.median": {
-    "html": 747.65625,
+    "html": 864.40625,
     "kind": "mem",
-    "value": 747.65625
+    "value": 864.40625
    },
    "hud/video_memory_kb.median": {
     "html": 16.0,
@@ -52,27 +52,27 @@
     "value": 1001.0
    },
    "inventory/frame.render_cpu_ms.median": {
-    "control": 0.952000021934509,
-    "html": 0.263000011444092,
+    "control": 0.882000029087067,
+    "html": 0.248999997973442,
     "kind": "ratio",
-    "value": 0.2762605098576191
+    "value": 0.2823129135621172
    },
    "inventory/frame.update_ms.median": {
-    "control": 0.344,
-    "html": 2.694,
+    "control": 0.338,
+    "html": 2.01,
     "kind": "ratio",
-    "value": 7.8313953488372094
+    "value": 5.946745562130176
    },
    "inventory/load_ready_ms.median": {
-    "control": 43.053,
-    "html": 23.962,
+    "control": 41.203,
+    "html": 27.428,
     "kind": "ratio",
-    "value": 0.5565698093048104
+    "value": 0.6656796835181904
    },
    "inventory/memory_static_kb.median": {
-    "html": 9424.486328125,
+    "html": 10626.705078125,
     "kind": "mem",
-    "value": 9424.486328125
+    "value": 10626.705078125
    },
    "inventory/video_memory_kb.median": {
     "html": 512.0,
@@ -80,42 +80,80 @@
     "value": 512.0
    },
    "list/canvas_items.median": {
-    "html": 518,
+    "html": 516,
     "kind": "abs",
-    "value": 518
+    "value": 516
    },
    "list/frame.draw_calls.median": {
-    "html": 106.0,
+    "html": 110.0,
     "kind": "abs",
-    "value": 106.0
+    "value": 110.0
    },
    "list/frame.render_cpu_ms.median": {
-    "control": 2.6470000743866,
-    "html": 1.12899994850159,
+    "control": 2.58899998664856,
+    "html": 0.119000002741814,
     "kind": "ratio",
-    "value": 0.4265205579048644
+    "value": 0.04596369384144284
    },
    "list/frame.update_ms.median": {
-    "control": 23.776,
-    "html": 70.056,
+    "control": 24.077,
+    "html": 45.06,
     "kind": "ratio",
-    "value": 2.94650067294751
+    "value": 1.8714956182248619
    },
    "list/load_ready_ms.median": {
-    "control": 836.005,
-    "html": 341.497,
+    "control": 833.18,
+    "html": 349.477,
     "kind": "ratio",
-    "value": 0.4084867913469417
+    "value": 0.41944957872248495
    },
    "list/memory_static_kb.median": {
-    "html": 145795.365234375,
+    "html": 165224.244140625,
     "kind": "mem",
-    "value": 145795.365234375
+    "value": 165224.244140625
    },
    "list/video_memory_kb.median": {
     "html": 2048.0,
     "kind": "mem",
     "value": 2048.0
+   },
+   "list_cv/canvas_items.median": {
+    "html": 132,
+    "kind": "abs",
+    "value": 132
+   },
+   "list_cv/frame.draw_calls.median": {
+    "html": 73.0,
+    "kind": "abs",
+    "value": 73.0
+   },
+   "list_cv/frame.render_cpu_ms.median": {
+    "control": 2.52600002288818,
+    "html": 0.0989999994635582,
+    "kind": "ratio",
+    "value": 0.03919239848238936
+   },
+   "list_cv/frame.update_ms.median": {
+    "control": 22.495,
+    "html": 21.052,
+    "kind": "ratio",
+    "value": 0.9358524116470326
+   },
+   "list_cv/load_ready_ms.median": {
+    "control": 830.744,
+    "html": 325.87,
+    "kind": "ratio",
+    "value": 0.39226283909363174
+   },
+   "list_cv/memory_static_kb.median": {
+    "html": 145034.193359375,
+    "kind": "mem",
+    "value": 145034.193359375
+   },
+   "list_cv/video_memory_kb.median": {
+    "html": 64.0,
+    "kind": "mem",
+    "value": 64.0
    },
    "main_menu/canvas_items.median": {
     "html": 1,
@@ -128,27 +166,27 @@
     "value": 22.0
    },
    "main_menu/frame.render_cpu_ms.median": {
-    "control": 0.063000001013279,
-    "html": 0.0540000014007092,
+    "control": 0.0670000016689301,
+    "html": 0.0509999990463257,
     "kind": "ratio",
-    "value": 0.8571428655902275
+    "value": 0.7611939966559124
    },
    "main_menu/frame.update_ms.median": {
-    "control": 0.074,
-    "html": 0.104,
+    "control": 0.075,
+    "html": 0.101,
     "kind": "ratio",
-    "value": 1.4054054054054055
+    "value": 1.346666666666667
    },
    "main_menu/load_ready_ms.median": {
-    "control": 2.616,
-    "html": 28.474,
+    "control": 3.415,
+    "html": 25.065,
     "kind": "ratio",
-    "value": 10.884556574923547
+    "value": 7.339677891654466
    },
    "main_menu/memory_static_kb.median": {
-    "html": 591.552734375,
+    "html": 687.185546875,
     "kind": "mem",
-    "value": 591.552734375
+    "value": 687.185546875
    },
    "main_menu/video_memory_kb.median": {
     "html": 16.0,
@@ -156,9 +194,9 @@
     "value": 16.0
    },
    "settings/canvas_items.median": {
-    "html": 24,
+    "html": 23,
     "kind": "abs",
-    "value": 24
+    "value": 23
    },
    "settings/frame.draw_calls.median": {
     "html": 85.0,
@@ -166,27 +204,27 @@
     "value": 85.0
    },
    "settings/frame.render_cpu_ms.median": {
-    "control": 0.115000002086163,
+    "control": 0.112999998033047,
     "html": 0.0740000009536743,
     "kind": "ratio",
-    "value": 0.6434782574893372
+    "value": 0.6548672764758182
    },
    "settings/frame.update_ms.median": {
-    "control": 0.219,
-    "html": 1.015,
+    "control": 0.22,
+    "html": 0.478,
     "kind": "ratio",
-    "value": 4.634703196347031
+    "value": 2.172727272727273
    },
    "settings/load_ready_ms.median": {
-    "control": 6.997,
-    "html": 12.828,
+    "control": 7.185,
+    "html": 13.482,
     "kind": "ratio",
-    "value": 1.8333571530655994
+    "value": 1.876409185803758
    },
    "settings/memory_static_kb.median": {
-    "html": 1012.7890625,
+    "html": 1187.66796875,
     "kind": "mem",
-    "value": 1012.7890625
+    "value": 1187.66796875
    },
    "settings/video_memory_kb.median": {
     "html": 32.0,
@@ -194,9 +232,9 @@
     "value": 32.0
    },
    "tooltips/canvas_items.median": {
-    "html": 15,
+    "html": 16,
     "kind": "abs",
-    "value": 15
+    "value": 16
    },
    "tooltips/frame.draw_calls.median": {
     "html": 603.0,
@@ -204,27 +242,27 @@
     "value": 603.0
    },
    "tooltips/frame.render_cpu_ms.median": {
-    "control": 0.470999985933304,
-    "html": 0.172000005841255,
+    "control": 0.451999992132187,
+    "html": 0.160999998450279,
     "kind": "ratio",
-    "value": 0.3651804903994436
+    "value": 0.3561946930370625
    },
    "tooltips/frame.update_ms.median": {
-    "control": 0.478,
-    "html": 2.22,
+    "control": 0.473,
+    "html": 1.182,
     "kind": "ratio",
-    "value": 4.644351464435147
+    "value": 2.4989429175475686
    },
    "tooltips/load_ready_ms.median": {
-    "control": 19.993,
-    "html": 11.6,
+    "control": 21.237,
+    "html": 13.973,
     "kind": "ratio",
-    "value": 0.5802030710748762
+    "value": 0.6579554551019448
    },
    "tooltips/memory_static_kb.median": {
-    "html": 4903.201171875,
+    "html": 6090.14453125,
     "kind": "mem",
-    "value": 4903.201171875
+    "value": 6090.14453125
    },
    "tooltips/video_memory_kb.median": {
     "html": -128.0,
@@ -242,27 +280,27 @@
     "value": 122.0
    },
    "transitions/frame.render_cpu_ms.median": {
-    "control": 0.123999997973442,
-    "html": 0.11599999666214,
+    "control": 0.129999995231628,
+    "html": 0.0860000029206276,
     "kind": "ratio",
-    "value": 0.9354838593383251
+    "value": 0.6615385082699177
    },
    "transitions/frame.update_ms.median": {
-    "control": 1.395,
-    "html": 0.12,
+    "control": 1.406,
+    "html": 0.818,
     "kind": "ratio",
-    "value": 0.08602150537634408
+    "value": 0.5817923186344239
    },
    "transitions/load_ready_ms.median": {
-    "control": 5.528,
-    "html": 11.418,
+    "control": 5.678,
+    "html": 11.542,
     "kind": "ratio",
-    "value": 2.0654848046309695
+    "value": 2.0327580133849947
    },
    "transitions/memory_static_kb.median": {
-    "html": -696.115234375,
+    "html": -562.931640625,
     "kind": "mem",
-    "value": -696.115234375
+    "value": -562.931640625
    },
    "transitions/video_memory_kb.median": {
     "html": -1120.0,

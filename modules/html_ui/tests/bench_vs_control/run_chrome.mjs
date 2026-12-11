@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 
 const [harnessPath, exportDir, outFile, query] = process.argv.slice(2);
-const { launchChrome, probeGpu, judgeAdapter } = await import(path.resolve(harnessPath));
+const { launchChrome, probeGpu, judgeAdapter, navigate, evaluate } = await import(path.resolve(harnessPath));
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.pck': 'application/octet-stream', '.png': 'image/png', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
@@ -36,16 +36,10 @@ try {
 	if (!verdict.ok) {
 		throw new Error(`not the real GPU: ${verdict.why}`);
 	}
-	chrome.page.on('console', (m) => {
-		const t = m.text();
-		if (t.startsWith('bench:')) {
-			console.error(t);
-		}
-	});
-	await chrome.page.goto(url);
+	navigate(chrome.page, url, 0); // Not awaited: the page measures while it loads and we poll for the result.
 	let result = null;
 	for (let i = 0; i < 1800; i++) {
-		const value = await chrome.page.evaluate(() => window.BENCH_RESULT || null);
+		const value = await evaluate(chrome.page, 'window.BENCH_DONE ? window.BENCH_RESULT : null').catch(() => null);
 		if (value) {
 			result = JSON.parse(value);
 			break;
