@@ -254,8 +254,8 @@ These work in every export, not only on the web. Full documentation is on the
   They ship as a separate `<name>.shaders.pck`. Shader groups the project never uses are left out of the first download.
 - **Texture packs per GPU family:** with BC and ETC2/ASTC both exported, each family gets its own pack and the browser
   downloads only the one its GPU samples.
-- **Threaded renderer on the web:** threaded exports render on their own thread with an `OffscreenCanvas`
-  (`variant/separate_render_thread`).
+- **Threaded renderer on the web:** threaded exports can render on their own thread with an `OffscreenCanvas`
+  (`variant/separate_render_thread`, off by default while its speed is investigated).
 - **Web export options:**
   - `html/orientation` locks portrait or landscape.
   - `html/fullscreen_on_first_tap` switches phones to fullscreen on the first tap.

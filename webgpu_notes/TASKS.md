@@ -970,7 +970,7 @@ target=editor`, i.e. **without `webgpu=yes`**: silently has no shader baker, exp
 `baked: 0, translated: 355` with no warning (it cost three rebuilds here; `local_ci.sh` passes `webgpu=yes`). And the
 version hash is the git HEAD at build time, so any commit between building the editor and the template unbaked the export.
 
-### 2.5 Decide whether threading is worth having `DONE 2026-10-16`: yes: the separate render thread is the default for thread-enabled exports (turned off and on again 2026-12-11 after the overlap fix, §2.91) *(old Task 14 subtask 1.5.8.5, Task 12)*
+### 2.5 Decide whether threading is worth having `DONE 2026-10-16`: yes: the separate render thread is the default for thread-enabled exports (default turned off again 2026-12-11, §2.91) *(old Task 14 subtask 1.5.8.5, Task 12)*
 
 **Closed 2026-10-16.** Implemented, measured (table below: main thread −82% on average across seven scenes) and made the
 default through `variant/separate_render_thread` (`b4de0b0b4b`). What stays open underneath it, tracked here rather than as
@@ -8280,7 +8280,7 @@ Set the Environment's `tonemap_mode` to Custom. `DisplayServer.window_is_hdr_out
   glow on an HDR display with this curve.
 - The Windows HDR path shares the shaders and was not touched.
 
-### 2.91 Why the web's separate render thread is slow, and whether it should be the default again `DONE 2026-12-11: the overlap fixed, default on again` *(board task 168)*
+### 2.91 Why the web's separate render thread is slow, and whether it should be the default again `DONE 2026-12-11: the overlap fixed; stays off by default (needs COOP/COEP)` *(board task 168)*
 
 `variant/separate_render_thread` was on by default for thread-enabled exports since §2.5. Measuring upstream PR #125987
 (§4.131) showed two things on an RTX 4080 SUPER, Chrome, threaded release template, under Xvfb with the `uncapped` flags:
@@ -8326,9 +8326,9 @@ Bench, threaded release template, RTX 4080 SUPER, Chrome, 640x360, mean ms a fra
 
 The §2.5 scene set (b, e, f, g, i; Xvfb 640x360 vsync) runs 60 fps in both models; at 1280x720 under Xvfb Safe drops
 (scene f 36.5 fps) because Xvfb composites the main thread's canvas, so do not compare the models at full size there.
-Item 3: Separate wins when CPU-bound and ties otherwise, so the default is on again for thread-enabled exports (the user's
-rule: on by default only if it needs no special deployment headers; it needs none beyond thread support's own COOP/COEP,
-and thread support stays off by default). Not measured: the Razr 60 (§2.9).
+Item 3: Separate wins when CPU-bound and ties otherwise, but it stays **off by default**: the user's rule is that anything
+needing special deployment headers is off by default, and it needs thread support's COOP/COEP headers. Opt in per preset.
+Not measured: the Razr 60 (§2.9).
 
 ## 3. Traps and lessons: read before debugging
 
