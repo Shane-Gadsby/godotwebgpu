@@ -30,6 +30,8 @@
 
 #include "layout_internal.h"
 
+#include "../paint/display_list_builder.h"
+
 #include "core/io/resource_loader.h"
 #include "scene/resources/texture.h"
 
@@ -260,8 +262,8 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
 		String src = attr_or_empty(dom, p_node, "src");
-		if (src.begins_with("res://") || src.begins_with("uid://") || src.begins_with("user://")) {
-			Ref<Texture2D> tex = ResourceLoader::load(src, "Texture2D");
+		if (!src.is_empty()) {
+			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path);
 			if (tex.is_valid()) {
 				natural = Vector2(tex->get_width(), tex->get_height());
 			}

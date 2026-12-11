@@ -409,6 +409,7 @@ void HtmlView::_update(bool p_force) {
 	bool laid_out = false;
 	const NodeId root = _root_element();
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
+		layout_engine.base_path = _document_path();
 		layout_engine.layout(dom, style_result, size, layout_tree);
 		laid_out_size = size;
 		layout_forced = false;
@@ -585,6 +586,7 @@ void HtmlView::_update_min_size() {
 	}
 	const float min_w = layout_engine.min_content_width(layout_tree.root());
 	// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
+	measure_engine.base_path = _document_path();
 	measure_engine.layout(dom, style_result, Vector2(min_w, get_size().y), measure_tree);
 	float min_h = 0.0f;
 	if (measure_tree.root() != INVALID_BOX) {

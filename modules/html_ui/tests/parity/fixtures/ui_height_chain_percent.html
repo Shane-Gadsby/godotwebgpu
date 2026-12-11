@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_height_chain_percent</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+html,body{height:100%}
+#wrap{height:100%;display:block}
+#top{height:20%;background:#eee}
+#mid{height:60%;background:#ddd}
+#bot{height:20%;background:#ccc}
+#inner{height:50%}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="top">Top 20%</div><div id="mid"><div id="inner">Half of 60%</div></div><div id="bot">Bottom</div></div>
+</body>
+</html>

@@ -203,6 +203,9 @@ class LayoutEngine {
 	const StyleResult *styles = nullptr;
 
 public:
+	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
+	String base_path;
+
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 

@@ -267,9 +267,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			} else {
 				border_w = MAX(p_space.width - mar_w, bp_w); // Fill the containing block.
 			}
-			// aspect-ratio: an auto width follows a definite height (only when the box is not filling the line).
+			// aspect-ratio: an auto width follows a definite height, block-level boxes included (Chrome does not stretch them).
 			float ratio = used_aspect_ratio(p_box);
-			if (ratio > 0.0f && bx.inline_level && s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
+			if (ratio > 0.0f && s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
 				float hv = s.height.resolve(p_cb_height);
 				float ch = border_box_sizing ? MAX(0.0f, hv - bp_h) : hv;
 				border_w = ch * ratio + bp_w;
