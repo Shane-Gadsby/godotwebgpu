@@ -1711,6 +1711,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
 	_bind_accessibility_methods();
+	_bind_sound_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);

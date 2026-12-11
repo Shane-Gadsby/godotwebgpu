@@ -805,6 +805,24 @@ struct ComputedStyle {
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
 	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
 	uint8_t haptic = 0; // -godot-haptic (inherited): index of kw_haptic, 0 none
+	// UI sounds (-godot-sound-*, all inherited, view/html_view_sound.cpp). A name from the sound theme, or a url (res://, uid://, user://),
+	// told apart by the "://"; empty is `none`.
+	enum SoundEvent : uint8_t {
+		SOUND_HOVER,
+		SOUND_PRESS,
+		SOUND_FOCUS,
+		SOUND_OPEN,
+		SOUND_CLOSE,
+		SOUND_CHANGE,
+		SOUND_DRAG,
+		SOUND_DROP,
+		SOUND_ERROR,
+		SOUND_EVENT_COUNT,
+	};
+	StringName sound[SOUND_EVENT_COUNT];
+	float sound_volume = 1.0f; // -godot-sound-volume: linear gain
+	float sound_pitch_min = 1.0f; // -godot-sound-pitch: one value, or the ends of a range a random pitch is picked from
+	float sound_pitch_max = 1.0f;
 	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
 	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
 

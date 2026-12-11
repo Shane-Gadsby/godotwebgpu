@@ -940,6 +940,7 @@ bool FormControls::report_validity(HtmlView &p_view, NodeId p_node) {
 	LocalVector<NodeId> controls;
 	_controls_of(dom, p_node, controls);
 	NodeId first = INVALID_NODE;
+	NodeId first_invalid = INVALID_NODE;
 	bool all_valid = true;
 	for (NodeId c : controls) {
 		if (get_validity(p_view, c).is_valid()) {
@@ -952,6 +953,12 @@ bool FormControls::report_validity(HtmlView &p_view, NodeId p_node) {
 		if (proceed && first == INVALID_NODE) {
 			first = c; // The first control whose `invalid` the page left alone is the one that is shown.
 		}
+		if (first_invalid == INVALID_NODE) {
+			first_invalid = c;
+		}
+	}
+	if (first_invalid != INVALID_NODE) {
+		p_view._ui_sound(ComputedStyle::SOUND_ERROR, first_invalid); // -godot-sound-error: a blocked submit, or reportValidity()
 	}
 	if (first != INVALID_NODE) {
 		p_view.focus_node(first, true);

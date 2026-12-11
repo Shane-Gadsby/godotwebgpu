@@ -353,6 +353,7 @@ bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vect
 		p_view.pressed_target[i] = HtmlView::NodeRef();
 	}
 	p_view.dom.set_state(p_source, STATE_DRAGGING, true);
+	p_view._ui_sound(ComputedStyle::SOUND_DRAG, p_source);
 	p_view.queue_update();
 
 	Vector2 grab;
@@ -467,6 +468,7 @@ void DragDrop::_finish(HtmlView &p_view, bool p_commit, const Vector2 &p_pos) {
 	const bool do_drop = p_commit && accepting && ref_alive(p_view.dom, over);
 	if (do_drop) {
 		_fire(p_view, "drop", over.id, INVALID_NODE, true, p_pos);
+		p_view._ui_sound(ComputedStyle::SOUND_DROP, over.id);
 	} else {
 		if (ref_alive(p_view.dom, over)) {
 			_fire(p_view, "dragleave", over.id, INVALID_NODE, false, p_pos);
@@ -622,6 +624,7 @@ void DragDrop::drop(HtmlView &p_view, const Point2 &p_point, const Variant &p_da
 	}
 	pos = p_point;
 	_fire(p_view, "drop", over.id, INVALID_NODE, true, p_point);
+	p_view._ui_sound(ComputedStyle::SOUND_DROP, over.id);
 	if (phase != PHASE_ACTIVE) {
 		return;
 	}

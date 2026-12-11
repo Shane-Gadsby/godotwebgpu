@@ -198,6 +198,12 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.caret_color = p.caret_color;
 	s.text_rendering = p.text_rendering;
 	s.haptic = p.haptic;
+	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
+		s.sound[i] = p.sound[i];
+	}
+	s.sound_volume = p.sound_volume;
+	s.sound_pitch_min = p.sound_pitch_min;
+	s.sound_pitch_max = p.sound_pitch_max;
 	s.image_rendering = p.image_rendering;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
@@ -510,6 +516,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.accent_auto = from.accent_auto;
 			to.accent_color = from.accent_color;
 			return;
+		case CSS_PROP__GODOT_SOUND_PITCH:
+			to.sound_pitch_min = from.sound_pitch_min;
+			to.sound_pitch_max = from.sound_pitch_max;
+			return;
 		case CSS_PROP_CARET_COLOR:
 			to.caret_auto = from.caret_auto;
 			to.caret_color = from.caret_color;
@@ -519,6 +529,16 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
 			CP(CSS_PROP__GODOT_HAPTIC, haptic)
+			CP(CSS_PROP__GODOT_SOUND_HOVER, sound[ComputedStyle::SOUND_HOVER])
+			CP(CSS_PROP__GODOT_SOUND_PRESS, sound[ComputedStyle::SOUND_PRESS])
+			CP(CSS_PROP__GODOT_SOUND_FOCUS, sound[ComputedStyle::SOUND_FOCUS])
+			CP(CSS_PROP__GODOT_SOUND_OPEN, sound[ComputedStyle::SOUND_OPEN])
+			CP(CSS_PROP__GODOT_SOUND_CLOSE, sound[ComputedStyle::SOUND_CLOSE])
+			CP(CSS_PROP__GODOT_SOUND_CHANGE, sound[ComputedStyle::SOUND_CHANGE])
+			CP(CSS_PROP__GODOT_SOUND_DRAG, sound[ComputedStyle::SOUND_DRAG])
+			CP(CSS_PROP__GODOT_SOUND_DROP, sound[ComputedStyle::SOUND_DROP])
+			CP(CSS_PROP__GODOT_SOUND_ERROR, sound[ComputedStyle::SOUND_ERROR])
+			CP(CSS_PROP__GODOT_SOUND_VOLUME, sound_volume)
 			CP(CSS_PROP_SCROLL_BEHAVIOR, scroll_behavior)
 #undef CP
 		default:
@@ -1157,6 +1177,33 @@ bool parse_bi_edges(TokenReader &r, const StyleContext &ctx, bool p_width, Borde
 	for (int i = 0; i < 4; i++) {
 		r_out.side[i] = v[map[count - 1][i]];
 	}
+	return true;
+}
+
+// -godot-sound-*: none, a url() (res://, uid://, user://), or a name from the sound theme (an identifier or a string).
+bool parse_sound_ref(TokenReader &r, const StyleContext &ctx, StringName &r_out) {
+	r_out = StringName();
+	if (r.accept_ident("none")) {
+		return r.at_end();
+	}
+	const CssToken *k = r.peek();
+	if (!k) {
+		return false;
+	}
+	if (k->type == CSS_TOKEN_IDENT || k->type == CSS_TOKEN_STRING) {
+		const String name = k->value;
+		r.next();
+		if (!r.at_end() || name.is_empty()) {
+			return false;
+		}
+		r_out = StringName(name);
+		return true;
+	}
+	String url;
+	if (!css_parse_url(r, ctx, url) || !r.at_end() || url.is_empty()) {
+		return false;
+	}
+	r_out = StringName(url);
 	return true;
 }
 
@@ -2468,6 +2515,59 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.haptic = (uint8_t)v;
 			return true;
+		case CSS_PROP__GODOT_SOUND_HOVER:
+		case CSS_PROP__GODOT_SOUND_PRESS:
+		case CSS_PROP__GODOT_SOUND_FOCUS:
+		case CSS_PROP__GODOT_SOUND_OPEN:
+		case CSS_PROP__GODOT_SOUND_CLOSE:
+		case CSS_PROP__GODOT_SOUND_CHANGE:
+		case CSS_PROP__GODOT_SOUND_DRAG:
+		case CSS_PROP__GODOT_SOUND_DROP:
+		case CSS_PROP__GODOT_SOUND_ERROR:
+			return parse_sound_ref(r, ctx, s.sound[p - CSS_PROP__GODOT_SOUND_HOVER]);
+		case CSS_PROP__GODOT_SOUND_VOLUME: {
+			// <number> | <number>db | <percentage>: a gain.
+			const CssToken *k = r.peek();
+			if (!k) {
+				return false;
+			}
+			if (k->type == CSS_TOKEN_DIMENSION && css_ascii_eq(k->value, "db")) {
+				s.sound_volume = (float)Math::db_to_linear(k->number);
+				r.next();
+				return r.at_end();
+			}
+			if (k->type == CSS_TOKEN_PERCENTAGE) {
+				if (k->number < 0) {
+					return false;
+				}
+				s.sound_volume = (float)(k->number / 100.0);
+				r.next();
+				return r.at_end();
+			}
+			double d = 0.0;
+			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0.0) {
+				return false;
+			}
+			s.sound_volume = (float)d;
+			return true;
+		}
+		case CSS_PROP__GODOT_SOUND_PITCH: {
+			// <number> [<number>]: a pitch scale, or the two ends of a range the pitch is picked from at random.
+			double a = 0.0, b = 0.0;
+			if (!css_parse_number(r, ctx, a) || a <= 0.0) {
+				return false;
+			}
+			b = a;
+			if (!r.at_end() && (!css_parse_number(r, ctx, b) || b <= 0.0)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.sound_pitch_min = (float)MIN(a, b);
+			s.sound_pitch_max = (float)MAX(a, b);
+			return true;
+		}
 		case CSS_PROP_SCROLL_BEHAVIOR:
 			if (!kw_only(r, kw_scroll_behavior, v)) {
 				return false;
@@ -2987,6 +3087,12 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(focus_group)
 	OTHER(hold_duration)
 	OTHER(haptic)
+	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
+		OTHER(sound[i])
+	}
+	OTHER(sound_volume)
+	OTHER(sound_pitch_min)
+	OTHER(sound_pitch_max)
 	OTHER(scroll_behavior)
 	for (int i = 0; i < 4; i++) {
 		OTHER(scroll_margin[i])

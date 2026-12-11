@@ -454,6 +454,7 @@ void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node) {
 	popup_node = p_node;
 	popup_generation = dom.get(p_node).generation;
 	popup_highlight = INVALID_NODE;
+	p_view._ui_sound(ComputedStyle::SOUND_OPEN, p_node);
 	type_buffer = String();
 	dom.set_state(p_node, STATE_OPEN, true);
 	const NodeId picker = _find_part(dom, p_node, "picker");
@@ -497,6 +498,7 @@ void FormControls::close_popup(HtmlView &p_view) {
 	_set_highlight(p_view, INVALID_NODE, false);
 	popup_node = INVALID_NODE;
 	if (alive) {
+		p_view._ui_sound(ComputedStyle::SOUND_CLOSE, node);
 		dom.set_state(node, STATE_OPEN, false);
 		const NodeId picker = _find_part(dom, node, "picker");
 		if (picker != INVALID_NODE) {
