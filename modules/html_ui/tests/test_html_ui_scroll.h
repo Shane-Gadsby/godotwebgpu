@@ -49,6 +49,43 @@ namespace TestHtmlUIScroll {
 
 using namespace HtmlUI;
 
+struct ActionGuard {
+	Vector<StringName> added;
+	InputMap *owned_map = nullptr;
+	Input *owned_input = nullptr;
+	ActionGuard() {
+		if (!InputMap::get_singleton()) {
+			owned_map = memnew(InputMap);
+			owned_map->load_default(); // the ui_* actions
+		}
+		HtmlView::ensure_input_actions();
+		if (!Input::get_singleton()) {
+			owned_input = memnew(Input);
+		}
+	}
+	void add(const StringName &p_action, const Ref<InputEvent> &p_event) {
+		InputMap *map = InputMap::get_singleton();
+		if (!map->has_action(p_action)) {
+			map->add_action(p_action, 0.2f);
+			added.push_back(p_action);
+		}
+		if (added.has(p_action)) {
+			map->action_add_event(p_action, p_event);
+		}
+	}
+	~ActionGuard() {
+		for (const StringName &a : added) {
+			InputMap::get_singleton()->erase_action(a);
+		}
+		if (owned_input) {
+			memdelete(owned_input);
+		}
+		if (owned_map) {
+			memdelete(owned_map);
+		}
+	}
+};
+
 static HtmlView *make_view(const String &p_html, Size2 p_size = Size2(400, 300)) {
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(p_size);
@@ -483,6 +520,56 @@ TEST_CASE("[HtmlUI][Scroll] anchor links scroll to the target's start and honour
 	const float top = view->get_element_by_id("t")->get_bounding_rect().position.y;
 	CHECK(top == doctest::Approx(40.0f));
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] the shoulder buttons page a snap container") {
+	ActionGuard guard;
+	HtmlView *view = make_view(carousel("scroll-snap-type: x mandatory;") + "<button id='b'>b</button>", Size2(400, 300));
+	Ref<HtmlElement> c = view->get_element_by_id("c");
+	c->focus();
+	Ref<InputEventJoypadButton> next;
+	next.instantiate();
+	next->set_button_index(JoyButton::RIGHT_SHOULDER);
+	next->set_pressed(true);
+	view->gui_input(next);
+	run(view, 1.0);
+	// A page is 262 px of the 300; the nearest snap position past that is the third card's.
+	CHECK(c->get_scroll_position().x == doctest::Approx(300.0f));
+	Ref<InputEventJoypadButton> previous;
+	previous.instantiate();
+	previous->set_button_index(JoyButton::LEFT_SHOULDER);
+	previous->set_pressed(true);
+	view->gui_input(previous);
+	run(view, 1.0);
+	CHECK(c->get_scroll_position().x == doctest::Approx(0.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] overscroll-behavior stops the scroll from chaining to the container outside") {
+	const String page = "<div id='outer' style='overflow-y:auto;height:150px;width:200px'><div id='inner' style='overflow-y:auto;height:100px;%s'><div style='height:300px'></div></div><div style='height:600px'></div></div>";
+	for (const String style : { String(""), String("overscroll-behavior: contain"), String("overscroll-behavior-y: none") }) {
+		HtmlView *view = make_view(vformat(page, style));
+		Ref<HtmlElement> inner = view->get_element_by_id("inner");
+		Ref<HtmlElement> outer = view->get_element_by_id("outer");
+		const Vector2 p = inner->get_bounding_rect().get_center();
+		inner->scroll_to(Vector2(0, 1000), HtmlView::SCROLL_BEHAVIOR_INSTANT); // its end: 200 px
+		REQUIRE(inner->get_scroll_position().y == doctest::Approx(200.0f));
+		view->gui_input(wheel(p));
+		run(view, 0.2);
+		if (style.is_empty()) {
+			CHECK(outer->get_scroll_position().y > 0.0f); // the chain goes on
+		} else {
+			CHECK(outer->get_scroll_position().y == 0.0f);
+		}
+		// Away from its end the inner box scrolls first either way.
+		inner->scroll_to(Vector2(0, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		outer->scroll_to(Vector2(0, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		view->gui_input(wheel(p));
+		run(view, 0.2);
+		CHECK(inner->get_scroll_position().y == doctest::Approx(48.0f));
+		CHECK(outer->get_scroll_position().y == 0.0f);
+		memdelete(view);
+	}
 }
 
 } // namespace TestHtmlUIScroll

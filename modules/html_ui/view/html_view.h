@@ -428,6 +428,7 @@ private:
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
 	bool _scroll_for_key(const Ref<InputEventKey> &p_event);
+	bool _page_scroll(int p_direction);
 
 protected:
 	static void _bind_methods();

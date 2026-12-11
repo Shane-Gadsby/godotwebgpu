@@ -1042,6 +1042,25 @@ void HtmlView::ensure_input_actions() {
 		e->set_axis_value(d.value);
 		map->action_add_event(d.name, e);
 	}
+	// The shoulder buttons page: a page of the scroll container the focus is in (the next snap position past one scrollport).
+	struct ButtonDef {
+		const char *name;
+		JoyButton button;
+	};
+	static const ButtonDef buttons[] = {
+		{ "html_ui_page_previous", JoyButton::LEFT_SHOULDER },
+		{ "html_ui_page_next", JoyButton::RIGHT_SHOULDER },
+	};
+	for (const ButtonDef &d : buttons) {
+		if (map->has_action(d.name)) {
+			continue;
+		}
+		map->add_action(d.name, 0.5f);
+		Ref<InputEventJoypadButton> e;
+		e.instantiate();
+		e->set_button_index(d.button);
+		map->action_add_event(d.name, e);
+	}
 }
 
 static bool actions_exist(const char *const *p_names, int p_count) {

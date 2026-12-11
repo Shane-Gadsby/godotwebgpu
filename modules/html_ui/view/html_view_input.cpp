@@ -796,6 +796,37 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	}
 }
 
+// Scrolls the container the focus is in by a page, along the axis it snaps on (else the one it can scroll): the shoulder buttons.
+bool HtmlView::_page_scroll(int p_direction) {
+	NodeId start = _alive(focused) ? focused.id : (_top_modal() != INVALID_NODE ? _top_modal() : _root_element());
+	BoxId first_scrollable = INVALID_BOX;
+	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(start);
+	for (BoxId b = it ? it->value : INVALID_BOX; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
+		const Vector2 max_scroll = _max_scroll(b);
+		const bool scrollable = max_scroll.x > 0.0f || max_scroll.y > 0.0f;
+		if (!scrollable || (b != 0 && !(layout_tree.boxes[b].style && layout_tree.boxes[b].style->is_scroll_container()))) {
+			continue;
+		}
+		if (first_scrollable == INVALID_BOX) {
+			first_scrollable = b;
+		}
+		if (scroller.snaps(*this, b)) {
+			first_scrollable = b;
+			break;
+		}
+	}
+	if (first_scrollable == INVALID_BOX) {
+		return false;
+	}
+	const BoxId box = first_scrollable;
+	const ComputedStyle *snap = HtmlUI::ScrollController::snap_style(*this, box);
+	const Vector2 max_scroll = _max_scroll(box);
+	const Vector2 port = _scrollport_size(box);
+	const bool horizontal = snap ? (snap->snaps_x() && !snap->snaps_y()) || (snap->snaps_x() && max_scroll.y <= 0.0f) : max_scroll.y <= 0.0f;
+	const Vector2 delta = horizontal ? Vector2(p_direction * port.x * 0.875f, 0) : Vector2(0, p_direction * port.y * 0.875f);
+	return scroller.scroll_by(*this, box, delta, HtmlUI::ScrollController::SOURCE_PAGE);
+}
+
 bool HtmlView::_scroll_for_key(const Ref<InputEventKey> &p_event) {
 	Vector2 delta;
 	const float page = MAX(40.0f, get_size().y * 0.875f);
@@ -1525,6 +1556,14 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 			accept_event();
 			return true;
 		}
+	}
+	ensure_input_actions();
+	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
+		if (_page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1)) {
+			accept_event();
+			return true;
+		}
+		return false;
 	}
 	Direction d;
 	if (p_event->is_action_pressed("ui_up", true)) {
