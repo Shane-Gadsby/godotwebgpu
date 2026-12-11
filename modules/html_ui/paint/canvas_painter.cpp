@@ -49,6 +49,7 @@ static const char *PAINTER_SHADER = R"(
 shader_type canvas_item;
 
 uniform sampler2D ops : filter_nearest, repeat_disable;
+//CLIP_UNIFORM
 
 varying flat vec2 v_op;
 varying flat vec4 v_mod;
@@ -313,11 +314,13 @@ void fragment() {
 			res = draw_gradient(b, aa);
 		}
 		COLOR = res * v_mod;
+		//CLIP_APPLY
 	}
 }
 )";
 
 static RID shared_shader;
+static RID clip_shader;
 
 static RID get_shared_shader() {
 	if (!shared_shader.is_valid() && RenderingServer::get_singleton()) {
@@ -327,11 +330,30 @@ static RID get_shared_shader() {
 	return shared_shader;
 }
 
+// The same shader with the two //CLIP_ markers filled in, for the items that mask their children with a rounded shape. It must be a second
+// shader: sampling the screen texture makes the engine copy the back buffer before every item that uses it.
+static RID get_clip_shader() {
+	if (!clip_shader.is_valid() && RenderingServer::get_singleton()) {
+		clip_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(clip_shader, String(PAINTER_SHADER)
+				.replace("//CLIP_UNIFORM", "uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;")
+				// A rounded clip item is a clip-only canvas group: the engine draws the item last, with this material, over the
+				// group's rendered children (screen_texture here). The default clip-children shader copies their colour and keeps
+				// the item's alpha as the mask; so do we, with the mask shape's coverage as that alpha.
+				.replace("//CLIP_APPLY", "COLOR = vec4(textureLod(screen_texture, SCREEN_UV, 0.0).rgb, COLOR.a);"));
+	}
+	return clip_shader;
+}
+
 void CanvasPainter::free_shared_shader() {
 	if (shared_shader.is_valid() && RenderingServer::get_singleton()) {
 		RenderingServer::get_singleton()->free_rid(shared_shader);
 	}
 	shared_shader = RID();
+	if (clip_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(clip_shader);
+	}
+	clip_shader = RID();
 }
 
 bool CanvasPainter::is_available() const {
@@ -346,10 +368,14 @@ void CanvasPainter::free_resources() {
 	if (material.is_valid()) {
 		rs->free_rid(material);
 	}
+	if (clip_material.is_valid()) {
+		rs->free_rid(clip_material);
+	}
 	if (ops_texture.is_valid()) {
 		rs->free_rid(ops_texture);
 	}
 	material = RID();
+	clip_material = RID();
 	ops_texture = RID();
 	tex_pages = 0;
 	tex_rows = 0;
@@ -414,6 +440,9 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 		rs->material_set_shader(material, get_shared_shader());
 	}
 	rs->material_set_param(material, "ops", ops_texture);
+	if (clip_material.is_valid()) {
+		rs->material_set_param(clip_material, "ops", ops_texture);
+	}
 }
 
 float *CanvasPainter::_alloc_rows(int p_count, int &r_row) {
@@ -772,7 +801,12 @@ void CanvasPainter::_push_clip(const PaintOp &p_op) {
 		rs->canvas_item_set_custom_rect(item, true, p_op.shape.rect);
 	} else {
 		// A rounded clip: the item draws the shape itself and, as a clip-only canvas group, masks its children with it.
-		rs->canvas_item_set_material(item, material);
+		if (!clip_material.is_valid()) {
+			clip_material = rs->material_create();
+			rs->material_set_shader(clip_material, get_clip_shader());
+			rs->material_set_param(clip_material, "ops", ops_texture);
+		}
+		rs->canvas_item_set_material(item, clip_material);
 		rs->canvas_item_set_canvas_group_mode(item, RSE::CANVAS_GROUP_MODE_CLIP_ONLY, 5.0f, false, 0.0f, false);
 		PaintOp mask;
 		mask.shape = p_op.shape;
