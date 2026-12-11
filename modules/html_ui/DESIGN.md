@@ -330,3 +330,15 @@ validation bubble are `position: fixed` parts placed after layout (`FormControls
 yet the top layer (task 215). `Node::state` / `ElementState` are 32 bits (187's states are bits 18-24). The pointer hit test
 follows scrolled boxes and the document scroll. `Box::border_edge_baseline` gives checkbox, radio and range Blink's
 border-box-bottom baseline. Constraint validation and `pattern` use a small JS-regex engine in the module.
+
+## Tooling (task 200)
+
+`style/css_lint.{h,cpp}` reports what the cascade ignores (`css_lint_sheet`, `css_lint_declaration_text`; same
+`css_declaration_is_valid()` as the cascade). `paint/paint_debug.{h,cpp}` computes the overdraw map (4 px cells, clips and
+layer transforms honoured); `CanvasPainter::set_track_repaints()` + `Stats::repainted` feed paint flashing.
+`view/html_view_tooling.cpp` holds HtmlView's tooling API (`get_update_stats`, `get_css_warnings`, `set_debug_draw`,
+`highlight_element`, `get_element_at`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
+`html_ui` debugger capture's messages (listed in its header); `view/html_debugger.{h,cpp}` registers it, under
+`DEBUG_ENABLED` only. Editor side: `editor/html_ui_debugger` (debugger tab), `editor/html_ui_tools` + `visual_edit`
+(move/resize with snapping, written back as CSS through the patchers), `editor/keyframes_source` (keyframe text patches).
+Debug modes cost nothing when off. Overdraw and flash rects ignore ancestor CSS transforms outside the display list's layers.
