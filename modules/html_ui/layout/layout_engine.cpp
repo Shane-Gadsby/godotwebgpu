@@ -28,8 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "layout_internal.h"
 #include "../dom/html_limits.h"
+#include "layout_internal.h"
 #include "paragraph_cache.h"
 
 // LayoutEngine: the entry point, the layout_box dispatch, intrinsic sizes and the box-model helpers shared by every

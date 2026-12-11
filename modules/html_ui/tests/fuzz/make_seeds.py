@@ -7,6 +7,7 @@ Each fixture becomes one input in the form the targets read: the page, 0x1F, the
 of edits (a viewport size, then edit opcodes; the same bytes every run, from the fixture's name). The default out_dir is
 tests/fuzz/corpus/seed, which is git-ignored.
 """
+
 import hashlib
 import pathlib
 import re

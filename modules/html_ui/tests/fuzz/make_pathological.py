@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Hand-made worst cases for corpus/regression: deep and wide pages, selector chains, nested blocks. Run once; the files are committed.
 
-    python3 modules/html_ui/tests/fuzz/make_pathological.py
+python3 modules/html_ui/tests/fuzz/make_pathological.py
 """
+
 import pathlib
 
 out = pathlib.Path(__file__).resolve().parent / "corpus" / "regression"
@@ -31,7 +32,11 @@ write("css_nested_blocks_3000", "<p>x</p>", "a{" * 3000 + "color:red;" + "}" * 3
 write("css_nested_is_300", "<p>x</p>", ":is(" * 300 + "p" + ")" * 300 + "{color:red}")
 write("css_nested_media_500", "<p>x</p>", "@media screen{" * 500 + "p{color:red}" + "}" * 500)
 write("css_many_rules_8000", "<p class=c7999>x</p>", "".join(f".c{i}{{color:#{i % 4096:03x}}}" for i in range(8000)))
-write("css_huge_numbers", "<p style='width:1e777777777px;margin:-1e999999999px;font-size:9e99999px;line-height:1e400'>x</p>", "p{padding:123456789012345678901234567890px;flex:1e400 1e-400}")
+write(
+    "css_huge_numbers",
+    "<p style='width:1e777777777px;margin:-1e999999999px;font-size:9e99999px;line-height:1e400'>x</p>",
+    "p{padding:123456789012345678901234567890px;flex:1e400 1e-400}",
+)
 write("css_calc_nest_400", "<p>x</p>", "p{width:" + "calc(" * 400 + "1px" + ")" * 400 + "}")
 write("css_var_chain", "<p>x</p>", ":root{--a:var(--b);--b:var(--a);--c:var(--c)} p{width:var(--a);height:var(--c)}")
 write(
@@ -41,6 +46,14 @@ write(
     bytes([80, 80]) + bytes([8, 5] * 20),
 )
 write("font_size_billion", "<p style='font-size:1000000000px'>text</p><p style='font-size:1e30px'>x</p>")
-write("grid_huge_tracks", "<div class=g><i>a</i><b>b</b></div>", ".g{display:grid;grid-template-columns:repeat(99999,1fr);grid-template-rows:repeat(99999,10px)} i{grid-column:1/99999;grid-row:9e9}")
-write("absolute_cycle", "<div class=a><div class=b></div></div>", ".a{position:absolute;width:50%;height:calc(100% - 9999px)} .b{position:absolute;left:-9999999px;top:9999999px;width:200%}")
+write(
+    "grid_huge_tracks",
+    "<div class=g><i>a</i><b>b</b></div>",
+    ".g{display:grid;grid-template-columns:repeat(99999,1fr);grid-template-rows:repeat(99999,10px)} i{grid-column:1/99999;grid-row:9e9}",
+)
+write(
+    "absolute_cycle",
+    "<div class=a><div class=b></div></div>",
+    ".a{position:absolute;width:50%;height:calc(100% - 9999px)} .b{position:absolute;left:-9999999px;top:9999999px;width:200%}",
+)
 print(f"{len(list(out.iterdir()))} files in {out}")

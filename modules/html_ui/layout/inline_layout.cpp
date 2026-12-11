@@ -28,8 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "layout_internal.h"
 #include "../dom/html_limits.h"
+#include "layout_internal.h"
 #include "paragraph_cache.h"
 
 #include "servers/text/text_server.h"

@@ -1,8 +1,8 @@
 #!/usr/bin/env python
+from misc.utility.scons_hints import *
+
 import os
 import sys
-
-from misc.utility.scons_hints import *
 
 Import("env")
 Import("env_modules")
@@ -14,7 +14,9 @@ env_html_ui = env_modules.Clone()
 if env.get("html_ui_fuzz", False):
     env_html_ui.Append(CCFLAGS=["-fsanitize=fuzzer-no-link"])
     env.Append(LINKFLAGS=["-fsanitize=fuzzer-no-link"])
-    env.Append(LIBS=[File(os.popen(env["CXX"] + " -print-file-name=libclang_rt.fuzzer_no_main-x86_64.a").read().strip())])
+    env.Append(
+        LIBS=[File(os.popen(env["CXX"] + " -print-file-name=libclang_rt.fuzzer_no_main-x86_64.a").read().strip())]
+    )
     env.Append(CPPDEFINES=["HTML_UI_FUZZ"])
 
 # Third-party: lexbor (HTML parsing only), see thirdparty/README.md. Added by the parse work package.
