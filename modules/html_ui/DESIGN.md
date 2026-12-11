@@ -292,3 +292,17 @@ they must stay the last longhands in `properties.json` (apply order is id order;
 insert bidi controls as zero-width `ITEM_BIDI` items so the TextServer's UBA isolates them, and the inline formatting context
 reorders pieces visually (`reorder_pieces`) for any paragraph with RTL text or controls. Font fallback order: page
 families, theme font, per-language list, general list, then (editor builds) the engine's Noto faces.
+
+## Accessibility (task 193)
+
+`view/html_accessibility.{h,cpp}` builds a plain model (`A11yTree`/`A11yNode`) from DOM, style, layout and form state:
+HTML-AAM/ARIA roles, accname 1.2 names, states, relations, live regions. `A11ySink` hands it to the server
+(`view/html_view_accessibility.cpp`): `sync_structure()` creates, frees and reorders server elements outside the update
+notification, and `push_pending()` resends only nodes whose signature changed. The model is rebuilt only while a screen reader
+is active, when DOM version, layout, scroll or focus changed, at most every 100 ms unless focus moved. `HtmlView::_frame`
+calls `_a11y_frame()`; `_update` and `_scroll_box_by` mark it dirty. Roles and flags the server lacked were appended to
+`AccessibilityServerEnums` and the AccessKit driver's map (additive). `MediaEnvironment` carries `prefers_contrast`,
+`forced_colors`, `prefers_reduced_transparency`, `text_scale` and `min_font_size`; `StyleContext::text_scale` scales absolute
+sizes and `css_apply_forced_colors()` (`style/forced_colors.cpp`) runs at the end of `compute_style`. The colour-vision
+filter is an internal ColorRect with a screen-texture shader that `_position_slots` skips. The audit's gamepad-reach check
+copies `navigate_spatial`'s scoring (`view/html_accessibility_audit.cpp`): keep them in step.
