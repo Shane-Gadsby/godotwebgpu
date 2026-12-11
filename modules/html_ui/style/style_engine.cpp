@@ -28,8 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "style_engine_impl.h"
 #include "presentational_hints.h"
+#include "style_engine_impl.h"
 #include "ua_stylesheet.gen.h"
 
 // The cascade (CSS Cascade 5), selector matching through a rule index, inheritance and incremental restyle.
