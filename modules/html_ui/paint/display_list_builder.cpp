@@ -390,6 +390,16 @@ class Builder {
 	// The transform of the layers the painting is inside of (a layer's transform is relative to its parent layer).
 	Transform2D layer_transform;
 	LocalVector<Transform2D> layer_transforms;
+	// The part of the page that can be seen at this point of the painting, in the coordinates of the boxes' border rects: the
+	// viewport, cut by every clip and moved by every scroll layer around the box being painted. It stays valid only while the
+	// layers are plain translations. Painting an off-screen box with content-visibility: auto is skipped against it.
+	struct Visible {
+		Rect2 rect;
+		bool valid = false;
+	};
+	Visible visible;
+	LocalVector<Visible> visible_stack;
+	static constexpr float VISIBLE_MARGIN = 256.0f; // Shadows, outlines and sub-pixel slack of a box that is just off screen.
 	// Outlines found while painting a context, drawn after it (CSS 2 Appendix E step 10).
 	Vector<PaintOp> outline_ops;
 
@@ -432,7 +442,7 @@ class Builder {
 	}
 	bool clips(BoxId p_id) const {
 		const ComputedStyle *st = style(p_id);
-		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE);
+		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE || st->content_visibility != CONTENT_VISIBILITY_VISIBLE);
 	}
 	bool is_atomic(BoxId p_id) const {
 		const Box &b = box(p_id);
@@ -476,6 +486,10 @@ class Builder {
 			layer_transform = layer_transforms[layer_transforms.size() - 1];
 			layer_transforms.remove_at(layer_transforms.size() - 1);
 		}
+		if ((p_type == PAINT_POP_LAYER || p_type == PAINT_POP_CLIP) && !visible_stack.is_empty()) {
+			visible = visible_stack[visible_stack.size() - 1];
+			visible_stack.remove_at(visible_stack.size() - 1);
+		}
 		PaintOp op;
 		op.type = p_type;
 		op.box = p_box;
@@ -488,6 +502,10 @@ class Builder {
 		op.box = p_box;
 		op.shape = p_shape;
 		emit(op);
+		visible_stack.push_back(visible);
+		if (visible.valid) {
+			visible.rect = visible.rect.intersection(p_shape.rect);
+		}
 	}
 
 	void push_layer(BoxId p_box, float p_opacity, const Transform2D &p_transform, int p_material = -1, const Rect2 &p_material_rect = Rect2()) {
@@ -501,6 +519,14 @@ class Builder {
 		emit(op);
 		layer_transforms.push_back(layer_transform);
 		layer_transform = layer_transform * p_transform;
+		visible_stack.push_back(visible);
+		if (visible.valid) {
+			if (p_transform.columns[0] == Vector2(1, 0) && p_transform.columns[1] == Vector2(0, 1)) {
+				visible.rect.position -= p_transform.columns[2];
+			} else {
+				visible.valid = false;
+			}
+		}
 	}
 
 	// Whether a font-size transition or animation is running on the element of this box or one above it.
@@ -1144,7 +1170,8 @@ class Builder {
 
 	// ---- Scrollbars (overlay style: thin thumbs, no track) ----
 
-	void emit_scrollbar_thumbs(const Rect2 &p_client, const Vector2 &p_scroll_size, const Vector2 &p_offset, bool p_vertical, bool p_horizontal) {
+	// A right-to-left scroll container has its vertical bar on the left (what Chrome does).
+	void emit_scrollbar_thumbs(const Rect2 &p_client, const Vector2 &p_scroll_size, const Vector2 &p_offset, bool p_vertical, bool p_horizontal, bool p_rtl = false) {
 		const Color thumb(0.0f, 0.0f, 0.0f, 0.38f);
 		if (p_vertical && p_scroll_size.y > p_client.size.y + 0.5f && p_client.size.y > 0.0f) {
 			const float len = MAX(24.0f, p_client.size.y * p_client.size.y / p_scroll_size.y);
@@ -1152,7 +1179,7 @@ class Builder {
 			const float t = range > 0.0f ? CLAMP(p_offset.y / range, 0.0f, 1.0f) : 0.0f;
 			PaintOp op;
 			op.type = PAINT_BOX;
-			op.shape.rect = Rect2(p_client.position.x + p_client.size.x - 8.0f, p_client.position.y + 2.0f + (p_client.size.y - 4.0f - len) * t, 6.0f, len);
+			op.shape.rect = Rect2(p_rtl ? p_client.position.x + 2.0f : p_client.position.x + p_client.size.x - 8.0f, p_client.position.y + 2.0f + (p_client.size.y - 4.0f - len) * t, 6.0f, len);
 			for (int i = 0; i < 4; i++) {
 				op.shape.radii[i] = Vector2(3, 3);
 			}
@@ -1341,6 +1368,9 @@ class Builder {
 		const ComputedStyle *st = b.style;
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
+		if (st && st->content_visibility == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
+			return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
+		}
 		const int material = st ? add_material(b, *st) : -1;
 		const bool layer = st && (st->opacity < 1.0f || !st->transform.is_empty() || material >= 0);
 		const bool own_outlines = sc;
@@ -1372,11 +1402,13 @@ class Builder {
 			}
 		}
 
-		paint_list(lists.neg);
-		walk_blocks(p_id);
-		walk_inline(p_id);
-		paint_list(lists.zero);
-		paint_list(lists.pos);
+		if (!(st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN)) {
+			paint_list(lists.neg);
+			walk_blocks(p_id);
+			walk_inline(p_id);
+			paint_list(lists.zero);
+			paint_list(lists.pos);
+		}
 
 		if (clip && st) {
 			if (scrolled) {
@@ -1385,7 +1417,7 @@ class Builder {
 			const bool v = st->overflow_y == OVERFLOW_SCROLL || st->overflow_y == OVERFLOW_AUTO;
 			const bool h = st->overflow_x == OVERFLOW_SCROLL || st->overflow_x == OVERFLOW_AUTO;
 			if (v || h) {
-				emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h);
+				emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
 			}
 			emit_simple(PAINT_POP_CLIP, p_id);
 		}
@@ -1456,6 +1488,8 @@ public:
 		const Vector2 viewport(tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x, tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y);
 		const Vector2 canvas_size(MAX(viewport.x, tree.document_scroll_size.x), MAX(viewport.y, tree.document_scroll_size.y));
 
+		visible.rect = Rect2(Vector2(), viewport);
+		visible.valid = true;
 		const bool scrolled = icb.scroll_offset.x != 0.0f || icb.scroll_offset.y != 0.0f;
 		if (scrolled) {
 			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
@@ -1471,7 +1505,7 @@ public:
 		}
 		const ComputedStyle *root_style = style(root_box);
 		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP) {
-			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP);
+			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
 		}
 	}
 };

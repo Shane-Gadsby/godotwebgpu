@@ -630,6 +630,16 @@ Length css_length_from_calc(const CalcValue &p_value) {
 bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleContext &p_ctx, float &r_px) {
 	String u = p_unit.to_lower();
 	double v = CLAMP(p_value, -1e12, 1e12); // so that no product below passes what a float holds
+	if (p_ctx.absolute_scale != 1.0f && u != "em" && u != "rem" && u != "ex" && u != "ch" && u != "cap" && u != "ic" && u != "lh" && u != "rlh") {
+		StyleContext plain = p_ctx;
+		plain.absolute_scale = 1.0f;
+		if (!css_length_unit_to_px(p_unit, p_value, plain, r_px)) {
+			return false;
+		}
+		r_px *= p_ctx.absolute_scale;
+		r_px = r_px != r_px ? 0.0f : CLAMP(r_px, -CSS_MAX_LENGTH, CSS_MAX_LENGTH);
+		return true;
+	}
 	if (u == "px") {
 		r_px = (float)v;
 	} else if (u == "cm") {

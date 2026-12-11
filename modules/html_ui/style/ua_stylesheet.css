@@ -6,10 +6,13 @@ head, link, meta, script, style, title, base, template, area, datalist, noscript
 [hidden] { display: none }
 godot-slot { display: block }
 
-/* Directionality (HTML Rendering "bidirectional text"): the dir attribute, with dir=auto resolved by :dir(). unicode-bidi
-   is not implemented, so a nested dir does not isolate its text from the paragraph's bidi run. */
+/* Directionality (HTML Rendering "bidirectional text"): the dir attribute, with dir=auto resolved by :dir(), and the isolation
+   of an element with a direction (or a <bdi>, <output>) from the paragraph's bidi run; <bdo> overrides. */
 [dir]:dir(ltr), bdi:dir(ltr) { direction: ltr }
 [dir]:dir(rtl), bdi:dir(rtl) { direction: rtl }
+bdi, output, [dir=ltr i], [dir=rtl i], [dir=auto i] { unicode-bidi: isolate }
+bdo, bdo[dir] { unicode-bidi: isolate-override }
+textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext }
 
 address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext,
 pre, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, details, summary, fieldset, dialog, search { display: block }
@@ -69,12 +72,13 @@ button, input[type=button], input[type=submit], input[type=reset], select { box-
 button { padding: 1px 6px; border: 2px outset #767676; background-color: #efefef }
 input[type=button], input[type=submit], input[type=reset] { padding: 1px 6px; border: 2px outset #767676; background-color: #efefef }
 input { padding: 1px 2px; border: 2px inset #767676; background-color: #ffffff; text-align: start; cursor: text }
-input[type=checkbox], input[type=radio] { width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default }
-input[type=range] { margin: 2px; padding: 0; border: none; background-color: transparent }
+input[type=checkbox], input[type=radio] { margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default }
+input[type=range] { margin: 2px; padding: 0; border: none; background-color: transparent; width: 129px; height: 16px; display: inline-flex; align-items: center }
 input[type=hidden] { display: none }
-textarea { padding: 2px; border: 1px solid #767676; background-color: #ffffff; text-align: start; font-family: monospace; cursor: text }
+textarea { resize: both; padding: 2px; border: 1px solid #767676; background-color: #ffffff; text-align: start; font-family: monospace; cursor: text }
 select { border: 1px solid #767676; background-color: #ffffff; text-align: start; cursor: default }
-progress { display: inline-block; width: 10em; height: 1em; box-sizing: border-box; vertical-align: -0.2em }
+progress, meter { display: inline-block; width: 10em; height: 1em; box-sizing: border-box; vertical-align: -0.2em }
+meter { width: 5em }
 fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove #c0c0c0 }
 
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: #ffffff; color: #000000 }
@@ -105,3 +109,154 @@ input::placeholder, textarea::placeholder { color: #757575 }
 input:disabled, textarea:disabled, select:disabled { color: #545454; background-color: rgba(239, 239, 239, 0.3) }
 button:disabled, input[type=button]:disabled, input[type=submit]:disabled, input[type=reset]:disabled { color: rgba(16, 16, 16, 0.3); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3) }
 button:active:enabled, input[type=button]:active:enabled, input[type=submit]:active:enabled, input[type=reset]:active:enabled { background-color: #e5e5e5 }
+
+/* ---- Form controls drawn from parts (view/form_parts.cpp makes the parts: Node::internal elements named by ::-webkit-*, ::picker(),
+   ::-godot-* pseudo-elements). Rules with :-godot-native are Chrome's native look and are dropped by `appearance: none`;
+   :-godot-native-auto is the classic look only, :-godot-native-base the customizable one (appearance: base-select). ---- */
+
+/* select */
+select { display: inline-flex; align-items: center; white-space: pre }
+select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; min-height: 1.2em; overflow: hidden }
+select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis }
+select:-godot-native::-godot-select-text { padding: 1px 0 1px 2px }
+select::-godot-select-sizer { display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre }
+select::-godot-select-list { display: block; overflow: auto; white-space: pre }
+select:-godot-native::picker-icon { display: block; flex: none; width: 18px; position: relative }
+select:-godot-native::picker-icon::before { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -4px 0 0 -3.5px; border-right: 1.5px solid currentcolor; border-bottom: 1.5px solid currentcolor; transform: rotate(45deg) }
+select:-godot-native:disabled::picker-icon::before { border-color: #6b6b6b }
+select[multiple], select[size]:not([size="0"]):not([size="1"]) { display: inline-block; align-items: normal }
+select::picker(select) { display: none; position: fixed; left: 0; top: 0; z-index: 2147483647; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0 }
+select:open::picker(select) { display: block }
+select:-godot-native-auto::picker(select) { background-color: #ffffff; border: 1px solid #767676; color: #000000 }
+option, optgroup { display: block }
+option { padding: 0 2px 1px; min-height: 1.2em; white-space: pre }
+optgroup { font-weight: bold }
+optgroup > option { font-weight: normal; padding-left: 20px }
+optgroup::before { content: attr(label); display: block; padding: 0 2px 1px; font-weight: bold }
+option:-godot-native-auto:hover, option:-godot-native-auto:focus-visible { background-color: highlight; color: highlighttext }
+option:-godot-native:disabled, optgroup:-godot-native:disabled { color: graytext }
+select:-godot-native-auto:not(:open) option:checked { background-color: #c8c8c8 }
+select:-godot-native-auto:focus:not(:open) option:checked { background-color: highlight; color: highlighttext }
+
+/* progress and meter */
+progress::-webkit-progress-bar, meter::-webkit-meter-bar { display: block; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden }
+progress::-webkit-progress-value, meter::-webkit-meter-optimum-value, meter::-webkit-meter-suboptimum-value, meter::-webkit-meter-even-less-good-value { display: block; height: 100% }
+progress:-godot-native::-webkit-progress-bar { position: relative; top: 50%; height: 8px; max-height: 100%; transform: translateY(-50%); background-color: #efefef; border: 1px solid #d0d0d0; border-radius: 4px }
+meter:-godot-native::-webkit-meter-bar { position: relative; top: 50%; height: 7px; max-height: 100%; transform: translateY(-50%); background-color: #efefef; border: 1px solid #cbcbcb; border-radius: 4px }
+progress:-godot-native::-webkit-progress-value { background-color: AccentColor; border-radius: 4px }
+meter:-godot-native::-webkit-meter-optimum-value { background-color: #107c10; border-radius: 4px }
+meter:-godot-native::-webkit-meter-suboptimum-value, meter:-godot-native::-webkit-meter-even-less-good-value { background-color: #d83b01; border-radius: 4px }
+
+/* checkbox and radio: the box is the control, the mark is its ::checkmark (shown when checked) */
+input[type=checkbox]::checkmark, input[type=radio]::checkmark { display: none }
+input[type=checkbox]:checked::checkmark, input[type=radio]:checked::checkmark { display: block }
+input[type=checkbox]:-godot-native, input[type=radio]:-godot-native { width: 13px; height: 13px; box-sizing: border-box; border: 1px solid #767676; border-radius: 2px; background-color: #ffffff }
+input[type=radio]:-godot-native { border-radius: 50% }
+input[type=checkbox]:-godot-native:checked { background-color: AccentColor; border-color: AccentColor }
+input[type=radio]:-godot-native:checked { border-color: AccentColor }
+input[type=checkbox]:-godot-native::checkmark { box-sizing: border-box; width: 5px; height: 8px; margin: 0 auto; border: solid #ffffff; border-width: 0 2px 2px 0; transform: translateY(0.5px) rotate(45deg) }
+input[type=radio]:-godot-native::checkmark { width: 7px; height: 7px; margin: 1px auto 0; border-radius: 50%; background-color: AccentColor }
+input[type=checkbox]:-godot-native:disabled, input[type=radio]:-godot-native:disabled { border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3) }
+input[type=checkbox]:-godot-native:checked:disabled { background-color: #c4c4c4; border-color: #c4c4c4 }
+input[type=radio]:-godot-native:checked:disabled { border-color: #c4c4c4 }
+input[type=radio]:-godot-native:disabled::checkmark { background-color: #c4c4c4 }
+
+/* range: a track (a flex row: the part before the thumb, the thumb, the rest) inside the control */
+input[type=range]::-webkit-slider-runnable-track { display: flex; flex: 1 1 auto; min-width: 0; align-items: flex-start; box-sizing: border-box }
+input[type=range]::-moz-range-progress, input[type=range]::-godot-slider-rest { display: block; flex: 1 1 0%; min-width: 0; height: 100%; box-sizing: border-box }
+input[type=range]::-webkit-slider-thumb { display: block; flex: none; box-sizing: border-box }
+input[type=range]:-godot-native::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background-color: #efefef; box-shadow: inset 0 0 0 1px #b2b2b2 }
+input[type=range]:-godot-native::-moz-range-progress { background-color: AccentColor; border-radius: 4px 0 0 4px }
+input[type=range]:-godot-native::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -4px; border-radius: 50%; background-color: AccentColor }
+input[type=range]:-godot-native:disabled::-webkit-slider-runnable-track { background-color: #f5f5f5; box-shadow: inset 0 0 0 1px #d4d4d4 }
+input[type=range]:-godot-native:disabled::-moz-range-progress, input[type=range]:-godot-native:disabled::-webkit-slider-thumb { background-color: #c4c4c4 }
+input[type=radio] { margin: 3px 3px 0px 5px }
+
+/* The message of a control that is not valid (shown by reportValidity() and a blocked submit) */
+::-godot-validation-bubble { display: block; position: fixed; left: 0; top: 0; z-index: 2147483647; box-sizing: border-box; max-width: 320px; margin: 0; padding: 8px 12px 8px 34px; background-color: #ffffff; color: #000000; border: 1px solid #d0d0d0; border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); font: 13.3333px system-ui; line-height: normal; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: normal }
+::-godot-validation-bubble::before { content: "!"; position: absolute; left: 10px; top: 8px; width: 16px; height: 16px; border-radius: 50%; background-color: #e8710a; color: #ffffff; font-size: 12px; font-weight: bold; line-height: 16px; text-align: center }
+
+/* date, time, datetime-local, month and week: the fields are parts, the calendar is the picker */
+input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week] { display: inline-flex; align-items: center; white-space: pre; text-align: start }
+input[type=date]::-webkit-datetime-edit, input[type=time]::-webkit-datetime-edit, input[type=datetime-local]::-webkit-datetime-edit, input[type=month]::-webkit-datetime-edit, input[type=week]::-webkit-datetime-edit { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: pre }
+input[type=date]::-webkit-datetime-edit-year-field, input[type=date]::-webkit-datetime-edit-month-field, input[type=date]::-webkit-datetime-edit-day-field, input[type=date]::-webkit-datetime-edit-hour-field, input[type=date]::-webkit-datetime-edit-minute-field, input[type=date]::-webkit-datetime-edit-second-field, input[type=date]::-webkit-datetime-edit-ampm-field, input[type=date]::-webkit-datetime-edit-week-field, input[type=time]::-webkit-datetime-edit-year-field, input[type=time]::-webkit-datetime-edit-month-field, input[type=time]::-webkit-datetime-edit-day-field, input[type=time]::-webkit-datetime-edit-hour-field, input[type=time]::-webkit-datetime-edit-minute-field, input[type=time]::-webkit-datetime-edit-second-field, input[type=time]::-webkit-datetime-edit-ampm-field, input[type=time]::-webkit-datetime-edit-week-field, input[type=datetime-local]::-webkit-datetime-edit-year-field, input[type=datetime-local]::-webkit-datetime-edit-month-field, input[type=datetime-local]::-webkit-datetime-edit-day-field, input[type=datetime-local]::-webkit-datetime-edit-hour-field, input[type=datetime-local]::-webkit-datetime-edit-minute-field, input[type=datetime-local]::-webkit-datetime-edit-second-field, input[type=datetime-local]::-webkit-datetime-edit-ampm-field, input[type=datetime-local]::-webkit-datetime-edit-week-field, input[type=month]::-webkit-datetime-edit-year-field, input[type=month]::-webkit-datetime-edit-month-field, input[type=month]::-webkit-datetime-edit-day-field, input[type=month]::-webkit-datetime-edit-hour-field, input[type=month]::-webkit-datetime-edit-minute-field, input[type=month]::-webkit-datetime-edit-second-field, input[type=month]::-webkit-datetime-edit-ampm-field, input[type=month]::-webkit-datetime-edit-week-field, input[type=week]::-webkit-datetime-edit-year-field, input[type=week]::-webkit-datetime-edit-month-field, input[type=week]::-webkit-datetime-edit-day-field, input[type=week]::-webkit-datetime-edit-hour-field, input[type=week]::-webkit-datetime-edit-minute-field, input[type=week]::-webkit-datetime-edit-second-field, input[type=week]::-webkit-datetime-edit-ampm-field, input[type=week]::-webkit-datetime-edit-week-field { display: inline-block; padding: 1px 2px }
+input[type=date]::-webkit-datetime-edit-text, input[type=time]::-webkit-datetime-edit-text, input[type=datetime-local]::-webkit-datetime-edit-text, input[type=month]::-webkit-datetime-edit-text, input[type=week]::-webkit-datetime-edit-text { display: inline-block; padding: 0 1px }
+input[type=date]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-week-field:focus { background-color: AccentColor; color: AccentColorText }
+input[type=date]::-webkit-calendar-picker-indicator, input[type=time]::-webkit-calendar-picker-indicator, input[type=datetime-local]::-webkit-calendar-picker-indicator, input[type=month]::-webkit-calendar-picker-indicator, input[type=week]::-webkit-calendar-picker-indicator { display: block; position: relative; flex: none; width: 15px; height: 15px; margin-left: 4px; cursor: default; opacity: 0.65 }
+input[type=date]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=time]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=datetime-local]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=month]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=week]:-godot-native::-webkit-calendar-picker-indicator:hover { opacity: 1 }
+input[type=date]:-godot-native::-webkit-calendar-picker-indicator::before, input[type=datetime-local]:-godot-native::-webkit-calendar-picker-indicator::before, input[type=month]:-godot-native::-webkit-calendar-picker-indicator::before, input[type=week]:-godot-native::-webkit-calendar-picker-indicator::before { content: ""; position: absolute; left: 1px; top: 2px; right: 1px; bottom: 1px; border: 1.5px solid currentcolor; border-top-width: 4px; border-radius: 2px }
+input[type=time]:-godot-native::-webkit-calendar-picker-indicator::before { content: ""; position: absolute; left: 1px; top: 1px; right: 1px; bottom: 1px; border: 1.5px solid currentcolor; border-radius: 50% }
+input[type=time]:-godot-native::-webkit-calendar-picker-indicator::after { content: ""; position: absolute; left: 7px; top: 4px; width: 3px; height: 4px; border-left: 1.5px solid currentcolor; border-bottom: 1.5px solid currentcolor }
+input:-godot-native:disabled::-webkit-calendar-picker-indicator { opacity: 0.3 }
+input[type=date]::-godot-picker, input[type=time]::-godot-picker, input[type=datetime-local]::-godot-picker, input[type=month]::-godot-picker, input[type=week]::-godot-picker, input[type=color]::-godot-picker { display: none; position: fixed; left: 0; top: 0; z-index: 2147483647; box-sizing: border-box; margin: 0; padding: 8px; overflow: auto; white-space: pre; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; font: 13.3333px system-ui; color: #000000; cursor: default }
+input[type=date]:open::-godot-picker, input[type=time]:open::-godot-picker, input[type=datetime-local]:open::-godot-picker, input[type=month]:open::-godot-picker, input[type=week]:open::-godot-picker, input[type=color]:open::-godot-picker { display: block }
+input[type=date]:-godot-native::-godot-picker, input[type=time]:-godot-native::-godot-picker, input[type=datetime-local]:-godot-native::-godot-picker, input[type=month]:-godot-native::-godot-picker, input[type=week]:-godot-native::-godot-picker, input[type=color]:-godot-native::-godot-picker { background-color: #ffffff; border: 1px solid #c4c4c4; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25) }
+::-godot-calendar-header { display: flex; align-items: center; margin-bottom: 6px }
+::-godot-calendar-title { display: block; flex: 1 1 auto; text-align: center; font-weight: bold }
+::-godot-calendar-prev, ::-godot-calendar-next { display: block; flex: none; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 4px }
+:-godot-native::-godot-calendar-prev:hover, :-godot-native::-godot-calendar-next:hover { background-color: #e8e8e8 }
+::-godot-calendar-weekdays { display: grid; grid-template-columns: repeat(7, 32px); margin-bottom: 2px; text-align: center }
+:-godot-native::-godot-calendar-weekdays { color: #6b6b6b }
+::-godot-calendar-grid { display: grid; grid-template-columns: repeat(7, 32px); grid-auto-rows: 28px }
+::-godot-calendar-month-grid { display: grid; grid-template-columns: repeat(3, 64px); grid-auto-rows: 36px }
+::-godot-calendar-day { display: block; line-height: 28px; text-align: center; border-radius: 4px }
+::-godot-calendar-month { display: block; line-height: 36px; text-align: center; border-radius: 4px }
+:-godot-native::-godot-calendar-day:hover, :-godot-native::-godot-calendar-month:hover { background-color: #e8f0fe }
+:-godot-native::-godot-calendar-day[data-godot-outside] { color: #a0a0a0 }
+:-godot-native::-godot-calendar-day[data-godot-today] { box-shadow: inset 0 0 0 1px AccentColor }
+:-godot-native::-godot-calendar-day:disabled { color: #cccccc }
+:-godot-native::-godot-calendar-day:-godot-selected, :-godot-native::-godot-calendar-month:-godot-selected { background-color: AccentColor; color: AccentColorText }
+:-godot-native::-godot-calendar-day:focus-visible, :-godot-native::-godot-calendar-month:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px }
+::-godot-calendar-footer { display: flex; justify-content: space-between; margin-top: 6px }
+::-godot-calendar-clear, ::-godot-calendar-today { display: block; padding: 2px 8px; border-radius: 4px }
+:-godot-native::-godot-calendar-clear, :-godot-native::-godot-calendar-today { color: AccentColor }
+:-godot-native::-godot-calendar-clear:hover, :-godot-native::-godot-calendar-today:hover { background-color: #e8f0fe }
+::-godot-time-columns { display: flex; gap: 4px; margin-top: 6px }
+::-godot-time-column { display: block; width: 48px; height: 140px; overflow: auto }
+::-godot-time-cell { display: block; line-height: 28px; text-align: center; border-radius: 4px }
+:-godot-native::-godot-time-cell:hover { background-color: #e8f0fe }
+:-godot-native::-godot-time-cell:-godot-selected { background-color: AccentColor; color: AccentColorText }
+:-godot-native::-godot-time-cell:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px }
+
+/* color: a swatch that opens an area, a hue bar, the colour and a palette */
+input[type=color] { display: inline-block; box-sizing: border-box; width: 50px; height: 27px; padding: 1px 2px; border: 1px solid #767676; background-color: #efefef; cursor: default }
+input[type=color]::-webkit-color-swatch-wrapper { display: flex; box-sizing: border-box; width: 100%; height: 100%; padding: 4px 2px }
+input[type=color]::-webkit-color-swatch { display: block; flex: 1 1 auto; min-width: 0; border: 1px solid #777777 }
+input[type=color]:disabled { opacity: 0.5 }
+::-godot-color-area { display: block; position: relative; width: 220px; height: 150px; background-image: linear-gradient(to top, #000000, rgba(0, 0, 0, 0)), linear-gradient(to right, #ffffff, rgba(255, 255, 255, 0)); border-radius: 4px; cursor: crosshair }
+::-godot-color-area-handle { display: block; position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
+::-godot-color-hue { display: block; position: relative; width: 220px; height: 12px; margin-top: 8px; border-radius: 6px; background-image: linear-gradient(to right, #ff0000, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000); cursor: pointer }
+::-godot-color-hue-handle { display: block; position: absolute; box-sizing: border-box; top: -2px; width: 16px; height: 16px; margin-left: -8px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
+::-godot-color-row { display: flex; align-items: center; margin-top: 8px }
+::-godot-color-preview { display: block; width: 28px; height: 28px; margin-right: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25) }
+::-godot-color-hex { display: block; font-family: monospace }
+::-godot-color-palette { display: flex; margin-top: 8px }
+::-godot-color-palette-swatch { display: block; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25) }
+
+/* file: the button and the name of what was chosen */
+input[type=file] { display: inline-flex; align-items: center; padding: 0; border: none; background-color: transparent; cursor: default; text-align: start }
+input[type=file]::file-selector-button { display: block; flex: none; margin-right: 8px; padding: 1px 6px; border: 2px outset #767676; background-color: #efefef; color: #000000; cursor: default; text-align: center; white-space: pre }
+input[type=file]::file-selector-button:active { background-color: #e5e5e5 }
+input[type=file]::-godot-file-label { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis }
+input[type=file]:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); border-color: rgba(118, 118, 118, 0.3) }
+
+/* appearance: base-select: the customizable select. The author's <button> (with <selectedcontent>) is the face; without one, the text. */
+select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; padding: 0; border: 1px solid #767676; border-radius: 4px; background-color: #ffffff; color: #000000 }
+select:-godot-native-base::-godot-select-text, select:-godot-native-base::-godot-select-sizer { }
+select:-godot-native-base > button { display: flex; flex: 1 1 auto; align-items: center; box-sizing: border-box; min-width: 0; margin: 0; padding: 4px 8px; border: none; border-radius: 3px; background-color: transparent; color: inherit; font: inherit; text-align: start }
+selectedcontent { display: flex; align-items: center; flex: 1 1 auto; min-width: 0 }
+select:-godot-native-base::picker-icon { display: block; flex: none; width: 18px; position: relative }
+select:-godot-native-base::picker-icon::before { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -4px 0 0 -3.5px; border-right: 1.5px solid currentcolor; border-bottom: 1.5px solid currentcolor; transform: rotate(45deg) }
+select:-godot-native-base::picker(select) { overflow-x: hidden; background-color: #ffffff; border: 1px solid #c4c4c4; border-radius: 6px; padding: 4px; color: #000000; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2) }
+select:-godot-native-base option { display: flex; align-items: center; padding: 6px 10px; border-radius: 4px; min-height: 0 }
+select:-godot-native-base option:hover, select:-godot-native-base option:focus-visible { background-color: #e8f0fe; color: #000000 }
+select:-godot-native-base option::checkmark { display: none; order: -1; position: relative; width: 12px; height: 12px; margin-right: 8px; flex: none }
+select:-godot-native-base option:checked::checkmark { display: block }
+select:-godot-native-base option:checked::checkmark::before { content: ""; position: absolute; box-sizing: border-box; left: 3px; top: 0; width: 5px; height: 9px; border: solid currentcolor; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+select:-godot-native-base option:checked { background-color: transparent }
+select:-godot-native-base:disabled { opacity: 0.5 }
+
+/* textarea: the corner that resizes it */
+textarea::-webkit-resizer { display: block; position: fixed; left: 0; top: 0; z-index: 1; box-sizing: border-box; width: 15px; height: 15px; cursor: nwse-resize }
+textarea:-godot-native::-webkit-resizer::before { content: ""; position: absolute; left: 5px; top: 12px; width: 13px; height: 0; border-top: 1px solid #8f8f8f; transform-origin: 0 0; transform: rotate(-45deg) }
+textarea:-godot-native::-webkit-resizer::after { content: ""; position: absolute; left: 9px; top: 12px; width: 9px; height: 0; border-top: 1px solid #8f8f8f; transform-origin: 0 0; transform: rotate(-45deg) }

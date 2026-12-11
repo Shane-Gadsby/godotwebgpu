@@ -32,6 +32,7 @@
 
 #include "css_source_patcher.h"
 #include "html_source_patcher.h"
+#include "html_ui_tools.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
@@ -450,6 +451,8 @@ void HtmlUIEditor::_build_ui() {
 	source_toggle->set_text(TTR("Source"));
 	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_source_toggled));
 	bar->add_child(source_toggle);
+	tools = memnew(HtmlUIEditorTools(this));
+	tools->build_toolbar(bar);
 
 	HSplitContainer *main_split = memnew(HSplitContainer);
 	main_split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -560,6 +563,7 @@ void HtmlUIEditor::_build_ui() {
 	overlay = memnew(HtmlUIOverlay);
 	overlay->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
 	stage->add_child(overlay);
+	tools->build_overlay(stage);
 
 	code_edit = memnew(CodeEdit);
 	code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -659,6 +663,21 @@ void HtmlUIEditor::_build_ui() {
 	events_hint->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	events_box->add_child(events_hint);
 
+	tools->build_tabs(tabs);
+	VBoxContainer *audit_box = memnew(VBoxContainer);
+	audit_box->set_name(TTR("Accessibility"));
+	tabs->add_child(audit_box);
+	Button *audit_button = memnew(Button);
+	audit_button->set_text(TTR("Audit"));
+	audit_button->set_tooltip_text(TTR("Lists targets under 24 px, low contrast text, images and controls without a name and elements a gamepad cannot reach. Select an entry to select its element."));
+	audit_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_audit_run));
+	audit_box->add_child(audit_button);
+	audit_list = memnew(ItemList);
+	audit_list->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	audit_list->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	audit_list->connect("item_selected", callable_mp(this, &HtmlUIEditor::_audit_selected));
+	audit_box->add_child(audit_list);
+
 	status_label = memnew(Label);
 	status_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	root->add_child(status_label);
@@ -668,6 +687,12 @@ void HtmlUIEditor::_build_ui() {
 
 void HtmlUIEditor::_notification(int p_what) {
 	switch (p_what) {
+		case NOTIFICATION_PREDELETE: {
+			if (tools) {
+				memdelete(tools);
+				tools = nullptr;
+			}
+		} break;
 		case NOTIFICATION_READY: {
 			if (EditorFileSystem::get_singleton()) {
 				EditorFileSystem::get_singleton()->connect("resources_reload", callable_mp(this, &HtmlUIEditor::_file_changed_on_disk));
@@ -679,7 +704,7 @@ void HtmlUIEditor::_notification(int p_what) {
 void HtmlUIEditor::_show_status(const String &p_message, bool p_error) {
 	status_label->set_text(p_message);
 	status_label->add_theme_color_override(SceneStringName(font_color), p_error ? Color(1, 0.45, 0.4) : Color(0.7, 0.7, 0.7));
-	if (p_error) {
+	if (p_error && EditorToaster::get_singleton()) {
 		EditorToaster::get_singleton()->popup_str(p_message, EditorToaster::SEVERITY_WARNING);
 	}
 }
@@ -801,6 +826,10 @@ void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_fil
 		return;
 	}
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	if (!ur) {
+		set_file_text(p_file, p_new_text); // No undo history (unit tests): the text is written.
+		return;
+	}
 	ur->create_action(p_action, UndoRedo::MERGE_DISABLE, this, false, false);
 	ur->add_do_method(this, "set_file_text", p_file, p_new_text);
 	ur->add_undo_method(this, "set_file_text", p_file, p_old_text);
@@ -911,6 +940,7 @@ void HtmlUIEditor::_reload_preview() {
 	view->call("load_html_string", marked, path);
 	view->call("update_now");
 	_refresh_overlay();
+	tools->document_reloaded();
 }
 
 void HtmlUIEditor::_update_stage_size() {
@@ -1108,6 +1138,7 @@ void HtmlUIEditor::_refresh_selection_panels() {
 	_refresh_styles();
 	_refresh_attributes();
 	_refresh_events();
+	tools->selection_changed();
 }
 
 void HtmlUIEditor::_refresh_overlay() {
@@ -1745,6 +1776,34 @@ void HtmlUIEditorPlugin::set_current() {
 
 void HtmlUIEditorPlugin::clear() {
 	editor->clear_document();
+}
+
+void HtmlUIEditor::_audit_run() {
+	audit_list->clear();
+	audit_issues = Array();
+	if (!view) {
+		return;
+	}
+	view->call("update_now");
+	audit_issues = view->call("audit_accessibility");
+	for (int i = 0; i < audit_issues.size(); i++) {
+		const Dictionary d = audit_issues[i];
+		const String severity = d["severity"];
+		audit_list->add_item(vformat("%s  %s: %s", severity == "error" ? String("[!]") : String("[?]"), String(d["selector"]), String(d["message"])));
+		audit_list->set_item_tooltip(i, String(d["type"]) + ": " + String(d["message"]));
+	}
+	_show_status(audit_issues.is_empty() ? TTR("Accessibility audit: nothing found.") : vformat(TTR("Accessibility audit: %d findings."), audit_issues.size()), !audit_issues.is_empty());
+}
+
+void HtmlUIEditor::_audit_selected(int p_index) {
+	if (p_index < 0 || p_index >= audit_issues.size()) {
+		return;
+	}
+	const Dictionary d = audit_issues[p_index];
+	const int node = _node_for_element(d["element"]);
+	if (node >= 0) {
+		_select_node(node);
+	}
 }
 
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {

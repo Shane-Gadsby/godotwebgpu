@@ -502,6 +502,7 @@ String font_variant_text(const FontVariant &v) {
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
+	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_serialize_length(s.inset[p - CSS_PROP_TOP]);
 	}
@@ -619,6 +620,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.white_space_collapse, kw_ws_collapse);
 		case CSS_PROP_TEXT_WRAP_MODE:
 			return css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode);
+		case CSS_PROP_UNICODE_BIDI:
+			return css_keyword_name(s.unicode_bidi, kw_unicode_bidi);
 		case CSS_PROP_WORD_BREAK:
 			return css_keyword_name(s.word_break, kw_word_break);
 		case CSS_PROP_OVERFLOW_WRAP:
@@ -1003,6 +1006,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_CONTENT_VISIBILITY:
+			return css_keyword_name(s.content_visibility, kw_content_visibility);
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
 		case CSS_PROP__GODOT_HAPTIC:
@@ -1032,6 +1037,14 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTAINER_TYPE:
 			return css_keyword_name(s.container_type, kw_container_type);
+		case CSS_PROP_APPEARANCE:
+			return css_keyword_name(s.appearance, kw_appearance);
+		case CSS_PROP_RESIZE:
+			return css_keyword_name(s.resize, kw_resize);
+		case CSS_PROP_ACCENT_COLOR:
+			return s.accent_auto ? String("auto") : css_serialize_color(s.accent_color);
+		case CSS_PROP_CARET_COLOR:
+			return s.caret_auto ? String("auto") : css_serialize_color(s.caret_color);
 		case CSS_PROP_CONTAINER_NAME: {
 			if (s.container_names.is_empty()) {
 				return "none";
@@ -1181,6 +1194,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return border_image_repeat_text(s);
 		case CSS_PROP_BORDER_IMAGE:
 			return image_source_text(s.border_image_source) + " " + border_image_slice_text(s.border_image_slice) + " / " + border_image_edges_text(s.border_image_width) + " / " + border_image_edges_text(s.border_image_outset) + " " + border_image_repeat_text(s);
+		case CSS_PROP_FORCED_COLOR_ADJUST:
+			return css_keyword_name(s.forced_color_adjust, kw_forced_color_adjust);
 		case CSS_PROP_IMAGE_RENDERING:
 			return css_keyword_name(s.image_rendering, kw_image_rendering);
 		case CSS_PROP__GODOT_STYLEBOX:

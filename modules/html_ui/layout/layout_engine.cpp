@@ -660,7 +660,15 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	bool clips = bx2.style && bx2.type != BOX_INLINE && bx2.type != BOX_TEXT && (bx2.style->overflow_x != OVERFLOW_VISIBLE || bx2.style->overflow_y != OVERFLOW_VISIBLE);
 	if (clips && bx2.style && bx2.style->is_scroll_container()) {
 		Rect2 pr = bx2.padding_rect();
-		Rect2 all = have_children ? ink.merge(children_ink) : ink;
+		// The scrollable overflow starts from the padding box: the border around it is not scrolled into.
+		Rect2 own = pr;
+		for (int i = 0; i < bx2.text_fragments.size(); i++) {
+			own = own.merge(bx2.text_fragments[i].rect);
+		}
+		for (int i = 0; i < bx2.inline_fragments.size(); i++) {
+			own = own.merge(bx2.inline_fragments[i].border_rect);
+		}
+		Rect2 all = have_children ? own.merge(children_ink) : own;
 		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x), MAX(pr.size.y, all.position.y + all.size.y - pr.position.y));
 	} else {
 		bx2.scroll_size = Vector2(bx2.padding_rect().size.x, bx2.padding_rect().size.y);

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_unicode_bidi_values</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:ParityHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Parity,ParityHe;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+p{margin:0 0 10px;width:500px}
+</style>
+</head>
+<body>
+<p id="a1">abc <span id="a2" style="direction:rtl;unicode-bidi:normal">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; def</span> ghi</p>
+<p id="b1">abc <span id="b2" style="direction:rtl;unicode-bidi:embed">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; def</span> ghi</p>
+<p id="c1">abc <span id="c2" style="direction:rtl;unicode-bidi:isolate">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; def</span> ghi</p>
+<p id="d1">abc <span id="d2" style="direction:rtl;unicode-bidi:bidi-override">abc def</span> ghi</p>
+<p id="e1">abc <span id="e2" style="direction:rtl;unicode-bidi:isolate-override">abc def</span> ghi</p>
+<p id="f1">abc <span id="f2" style="unicode-bidi:plaintext">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; def</span> ghi</p>
+<p id="g1" style="direction:rtl;unicode-bidi:bidi-override">abc def ghi</p>
+<p id="h1" style="unicode-bidi:plaintext">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; abc</p>
+<p id="i1" dir="rtl">abc <span id="i2" style="direction:ltr;unicode-bidi:embed">def ghi</span> &#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5;</p>
+</body>
+</html>
