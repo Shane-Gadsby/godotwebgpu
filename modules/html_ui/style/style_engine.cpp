@@ -1779,6 +1779,8 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		}
 		if (p == CSS_PROP_FONT_SIZE) {
 			css_apply_font_size_keyword(s, r_kw);
+			// The text server multiplies a size by 64 in an int: 1e9px (a typo, a hostile page) overflowed it. Browsers clamp too.
+			s.font_size = Math::is_finite(s.font_size) ? CLAMP(s.font_size, 0.0f, CSS_MAX_FONT_SIZE) : 16.0f;
 			if (is_root) {
 				ctx.root_font_size = s.font_size;
 				root_font_size = s.font_size;

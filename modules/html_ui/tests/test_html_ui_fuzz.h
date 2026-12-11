@@ -541,4 +541,23 @@ TEST_CASE("[HtmlUI][Fuzz] run the target named by HTML_UI_FUZZ under libFuzzer")
 #endif
 }
 
+// ---- What fuzzing found: each is the smallest page that did it, and the check that it no longer does ----
+
+static int64_t run_page(Target p_target, const String &p_html, const String &p_css = String()) {
+	Quiet quiet;
+	const CharString text = (p_html + "\x1f" + p_css + "\x1f").utf8();
+	return run_target(p_target, reinterpret_cast<const uint8_t *>(text.get_data()), text.length());
+}
+
+TEST_CASE("[HtmlUI][Fuzz] regression: a font size of a billion pixels is clamped, not multiplied by 64 in an int") {
+	// UBSan: signed integer overflow in text_server_fb (1000000000 * 64), and a negative size cast to unsigned in the metrics cache.
+	CHECK(run_page(TARGET_LAYOUT, "<p style='font-size:1000000000px'>text</p><p style='font-size:calc(-5px)'>x</p><p style='font-size:1e30px'>y</p>") == 0);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 300));
+	view->load_html_string("<p id='a' style='font-size:1000000000px'>text</p><p id='b' style='font-size:-5px'>x</p>");
+	view->update_now();
+	CHECK(view->get_computed_style(view->get_element_by_id("a"), "font-size") == "16384px");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFuzz

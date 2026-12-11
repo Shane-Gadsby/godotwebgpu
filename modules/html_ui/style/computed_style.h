@@ -44,6 +44,9 @@
 
 namespace HtmlUI {
 
+// The largest computed font-size, in px (the text server cannot take sizes in the millions).
+static constexpr float CSS_MAX_FONT_SIZE = 16384.0f;
+
 // <length-percentage> with keywords. calc() of px and % reduces to px + percent; anything calc() cannot reduce
 // that way (min()/max()/clamp() mixing % and px) keeps an expression in `calc`, evaluated by resolve().
 class CalcNode;
