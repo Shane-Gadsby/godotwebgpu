@@ -40,6 +40,7 @@ Limits Limits::from_project_settings() {
 	ProjectSettings *ps = ProjectSettings::get_singleton();
 	if (!ps) {
 		l.allowed_roots.push_back("res://");
+		l.allowed_roots.push_back("user://");
 		return l;
 	}
 	auto geti = [&](const char *p_name, int32_t &r_value) {
@@ -66,7 +67,9 @@ Limits Limits::from_project_settings() {
 			l.allowed_roots.push_back(r);
 		}
 	} else {
+		// Games show save thumbnails and downloaded content from user://; a mod page is sandboxed with its own roots.
 		l.allowed_roots.push_back("res://");
+		l.allowed_roots.push_back("user://");
 	}
 	return l;
 }

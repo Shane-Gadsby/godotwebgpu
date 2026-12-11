@@ -357,9 +357,12 @@ TEST_CASE("[HtmlUI][Limits] @import: loaded in order, depth-limited, cycle-safe,
 		memdelete(view);
 	}
 	{
-		// The default roots are res://: user:// is not read, by <link> or by the @import in a sheet that did load.
+		// Roots of res:// only: user:// is not read, by <link> or by the @import in a sheet that did load.
 		HtmlView *view = memnew(HtmlView);
 		view->set_size(Size2(400, 400));
+		PackedStringArray res_only;
+		res_only.push_back("res://");
+		view->set_allowed_roots(res_only);
 		view->load_html_string("<link rel='stylesheet' href='a.css'><p id='p'>x</p>", doc);
 		view->update_now();
 		CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") != "10px");
@@ -487,6 +490,16 @@ TEST_CASE("[HtmlUI][Limits] update_budget_ms: the clock, on a page too big to la
 }
 
 // ---- The sandbox ----
+
+TEST_CASE("[HtmlUI][Limits] the default roots are res:// and user://") {
+	const Limits limits = Limits::from_project_settings();
+	CHECK(limits.allowed_roots.has("res://"));
+	CHECK(limits.allowed_roots.has("user://"));
+	ResourceGate gate;
+	gate.set_limits(&limits);
+	CHECK(gate.allows_path("user://saves/slot1.png"));
+	CHECK_FALSE(gate.allows_path("/etc/passwd"));
+}
 
 TEST_CASE("[HtmlUI][Limits] ResourceGate: which paths a page may read") {
 	Limits limits;

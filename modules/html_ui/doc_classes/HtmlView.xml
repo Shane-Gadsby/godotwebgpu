@@ -492,7 +492,7 @@
 		<member name="sandbox" type="bool" setter="set_sandbox" getter="get_sandbox" default="false" experimental="">
 			For pages the game did not write (mods, downloads). The page may read only inside [member allowed_roots]: a relative path with no document to be relative to is refused, and [code]-godot-stylebox[/code] and [code]-godot-material[/code], which load any resource of the class (shader code included), are off. Set [member allowed_roots] to the mod's own folder.
 		</member>
-		<member name="allowed_roots" type="PackedStringArray" setter="set_allowed_roots" getter="get_allowed_roots" default="PackedStringArray(&quot;res://&quot;)" experimental="">
+		<member name="allowed_roots" type="PackedStringArray" setter="set_allowed_roots" getter="get_allowed_roots" default="PackedStringArray(&quot;res://&quot;, &quot;user://&quot;)" experimental="">
 			The folders [code]url()[/code], [code]&lt;img src&gt;[/code], [code]&lt;link href&gt;[/code], [code]@import[/code] and [code]@font-face[/code] may read from, as [code]res://[/code] paths or [code]user://[/code] ones ([code]"res://mods/frogs/"[/code]). A path outside every root, one with a [code]..[/code] that climbs out of it, and an absolute file system path are refused with one warning. The default is the project setting [code]html_ui/security/allowed_roots[/code]; with [member sandbox] on and no roots, nothing is read.
 		</member>
 		<member name="drag_ghost_opacity" type="float" setter="set_drag_ghost_opacity" getter="get_drag_ghost_opacity" default="0.7" experimental="">
