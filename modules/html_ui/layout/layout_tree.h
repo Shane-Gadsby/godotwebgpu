@@ -71,6 +71,9 @@ struct TextFragment {
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
 	bool ellipsis = false;
+	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
+	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
+	float unclipped_width = 0.0f;
 };
 
 // One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
@@ -113,6 +116,14 @@ struct Box {
 	String text;
 	Vector<TextFragment> text_fragments;
 	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
+
+	// An inline box that has block-level children is split around them (CSS 2 section 9.2.1.1): the element's principal box
+	// is the first piece, each later piece is a BOX_INLINE box with split_primary set to it, and the blocks sit between the
+	// pieces in the enclosing block container. Only the first piece has the inline-start edge, only the last the end edge.
+	BoxId split_primary = INVALID_BOX; // continuation pieces: the principal box
+	BoxId split_tail = INVALID_BOX; // principal boxes: the latest piece (box generation only)
+	bool no_start_edge = false; // no margin/border/padding on the inline-start side (a continuation piece)
+	bool no_end_edge = false; // no margin/border/padding on the inline-end side (a piece followed by a block)
 	Vector<LineBox> lines; // IFC roots only
 	RID paragraph; // IFC roots only: the shaped paragraph the text fragments were cut from (freed in clear()).
 
@@ -174,6 +185,9 @@ public:
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
+	// Split inlines: principal box -> the later pieces and the blocks between them. The principal box's border_rect is the
+	// union of all of them, as getBoundingClientRect() of such an element.
+	HashMap<BoxId, LocalVector<BoxId>> split_groups;
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	void clear(); // frees shaped text RIDs and anonymous styles

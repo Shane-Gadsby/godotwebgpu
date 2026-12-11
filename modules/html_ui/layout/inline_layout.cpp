@@ -317,6 +317,13 @@ struct InlineBuilder {
 		if (ifc.rtl) {
 			SWAP(start, end);
 		}
+		// The pieces of a split inline (block-level children): only the first has the start edge, only the last the end edge.
+		if (bx.no_start_edge) {
+			start = 0.0f;
+		}
+		if (bx.no_end_edge) {
+			end = 0.0f;
+		}
 		Item it;
 		it.kind = p_open ? ITEM_OPEN : ITEM_CLOSE;
 		it.box = p_box;
@@ -812,6 +819,7 @@ struct Piece {
 	float w = 0.0f;
 	float extra = 0.0f; // justification added to the width
 	bool ellipsis = false;
+	float full_w = 0.0f; // ELLIPSIS: the width the piece had before it was cut (Chrome's dump also reports that)
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
 	bool line_start = false; // TEXT starting a line
 	bool last_line = false; // TEXT on the last line of the paragraph
@@ -1070,6 +1078,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 						while (c > p.lo && !ifc.gend[c]) {
 							c--;
 						}
+						p.full_w = p.w;
 						p.hi = c;
 						p.w = a2 - acc;
 						// Recompute width for [lo, hi).
@@ -1404,6 +1413,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 						f.text_start = p_lo - it.start;
 						f.text_end = p_hi - it.start;
 						f.ellipsis = p_ellipsis;
+						f.unclipped_width = p_ellipsis ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f;
 						tb.text_fragments.push_back(f);
 						Rect2 *u = text_union.getptr(p.box);
 						if (u) {
@@ -1540,8 +1550,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 			float by = box_baseline(fr.box);
 			float l_edge = rtl ? ib.margin.right : ib.margin.left;
 			float r_edge = rtl ? ib.margin.left : ib.margin.right;
-			float x0 = fr.x0 + (fr.first ? l_edge : 0.0f);
-			float x1 = fr.x1 - (fr.last ? r_edge : 0.0f);
+			float x0 = fr.x0 + (fr.first && !ib.no_start_edge ? l_edge : 0.0f);
+			float x1 = fr.x1 - (fr.last && !ib.no_end_edge ? r_edge : 0.0f);
 			if (x1 < x0) {
 				x1 = x0;
 			}
@@ -1560,8 +1570,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 			if (empty_line) {
 				inf.border_rect = Rect2(px0, line_top, px1 - px0, 0.0f); // no line box: the box has no height either
 			}
-			inf.first = fr.first;
-			inf.last = fr.last;
+			inf.first = fr.first && !ib.no_start_edge;
+			inf.last = fr.last && !ib.no_end_edge;
 			ib.inline_fragments.push_back(inf);
 			Rect2 *u = inline_union.getptr(fr.box);
 			if (u) {

@@ -438,6 +438,13 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);
 	apply_relative_offsets();
+	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : tree.split_groups) {
+		Rect2 u = b(kv.key).border_rect;
+		for (BoxId m : kv.value) {
+			u = u.merge(b(m).border_rect);
+		}
+		b(kv.key).border_rect = u;
+	}
 	Rect2 ink = compute_overflow(*this, 0);
 	tree.document_scroll_size = Vector2(MAX(p_viewport.x, ink.position.x + ink.size.x), MAX(p_viewport.y, ink.position.y + ink.size.y));
 }
