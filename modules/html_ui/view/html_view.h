@@ -88,6 +88,7 @@ private:
 	Vector<Ref<CssStyleSheet>> stylesheets;
 	bool user_agent_stylesheet = true;
 	bool focus_on_click = true;
+	bool script_handlers_enabled = true;
 	String base_path;
 
 	// ---- The pipeline ----
@@ -254,6 +255,8 @@ public:
 	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
+	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
+	bool get_script_handlers_enabled() const { return script_handlers_enabled; }
 
 	// Components (view/html_component.cpp; DESIGN.md "Components"). The registry is process-wide.
 	static void register_component(const String &p_tag, const String &p_html_path, const String &p_script_path = "");

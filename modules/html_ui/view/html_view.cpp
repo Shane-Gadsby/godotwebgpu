@@ -933,7 +933,20 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 	Array result;
 	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), result, "The element is not valid.");
 	update_now();
+	// The engine lists one entry per longhand a declaration expands to (`gap: 8px` is row-gap and column-gap): one row per
+	// declaration as written, overridden only when every longhand of it is.
+	HashMap<String, int> by_declaration;
 	for (const MatchedDeclaration &m : style_engine.get_matched_declarations(dom, p_element->node)) {
+		if (m.declaration_index >= 0) {
+			const String key = vformat("%s:%d:%d:%d", itos((int64_t)(intptr_t)m.sheet), m.rule_index, m.declaration_index, (int)m.origin);
+			HashMap<String, int>::Iterator it = by_declaration.find(key);
+			if (it) {
+				Dictionary first = result[it->value];
+				first["overridden"] = bool(first["overridden"]) && m.overridden;
+				continue;
+			}
+			by_declaration[key] = result.size();
+		}
 		Dictionary d;
 		String kind = "ua";
 		String selector, sheet_path, property, value;
@@ -956,6 +969,23 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 					if (sh->get_path().is_empty()) {
 						n++;
 					}
+				}
+			}
+		}
+		if (!m.sheet && m.origin == ORIGIN_INLINE && m.declaration_index >= 0) {
+			// The style attribute: the engine keeps no sheet for it, so read the declaration from the attribute's text.
+			const String *style_text = dom.get_attribute(p_element->node, StringName("style"));
+			if (style_text) {
+				Vector<CssDeclaration> decls;
+				css_parse_declaration_list(*style_text, decls);
+				if (m.declaration_index < decls.size()) {
+					const CssDeclaration &decl = decls[m.declaration_index];
+					property = String(decl.name);
+					important = decl.important;
+					if (decl.value_span.is_valid()) {
+						value = style_text->substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
+					}
+					selector = "element.style";
 				}
 			}
 		}
@@ -1085,6 +1115,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_stylesheets"), &HtmlView::get_stylesheets);
 	ClassDB::bind_method(D_METHOD("set_user_agent_stylesheet", "enabled"), &HtmlView::set_user_agent_stylesheet);
 	ClassDB::bind_method(D_METHOD("get_user_agent_stylesheet"), &HtmlView::get_user_agent_stylesheet);
+	ClassDB::bind_method(D_METHOD("set_script_handlers_enabled", "enabled"), &HtmlView::set_script_handlers_enabled);
+	ClassDB::bind_method(D_METHOD("get_script_handlers_enabled"), &HtmlView::get_script_handlers_enabled);
 	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView::set_focus_on_click);
 	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView::get_focus_on_click);
 	ClassDB::bind_method(D_METHOD("set_mouse_passthrough_empty", "enabled"), &HtmlView::set_mouse_passthrough_empty);
@@ -1095,6 +1127,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "user_agent_stylesheet"), "set_user_agent_stylesheet", "get_user_agent_stylesheet");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "get_focus_on_click");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));

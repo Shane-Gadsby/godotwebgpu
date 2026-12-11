@@ -50,7 +50,9 @@ Ref<Resource> ResourceFormatLoaderHtmlUI::load(const String &p_path, const Strin
 	if (p_path.has_extension("css")) {
 		Ref<CssStyleSheet> sheet;
 		sheet.instantiate();
-		sheet->set_path_cache(p_original_path.is_empty() ? p_path : p_original_path);
+		// No set_path_cache() here: ResourceLoader sets the path itself, and Resource::set_path() returns early when the path
+		// is already that value, which left the sheet out of ResourceCache (so the editor never found it to reload it when
+		// the .css changed on disk). CssStyleSheet::get_data() follows the path.
 		sheet->set_source(text);
 		result = sheet;
 	} else {

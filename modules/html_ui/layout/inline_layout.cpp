@@ -461,6 +461,7 @@ struct InlineBuilder {
 				if (fm.font.is_null()) {
 					continue;
 				}
+				ctx.tree.keep_font(fm.font); // the shaped text only holds RIDs
 				signature = mix64(signature, 0x54);
 				signature = mix64(signature, fm.font->get_instance_id());
 				signature = mix64(signature, (uint64_t)fm.size);
@@ -480,6 +481,7 @@ struct InlineBuilder {
 				const ComputedStyle &s = ctx.st(it.box);
 				FontMetricsPx fm = ctx.font_metrics(s);
 				if (fm.font.is_valid()) {
+					ctx.tree.keep_font(fm.font);
 					signature = mix64(signature, 0x42);
 					signature = mix64(signature, fm.font->get_instance_id());
 					signature = mix64(signature, (uint64_t)fm.size);
