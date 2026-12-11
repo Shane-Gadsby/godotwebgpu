@@ -352,6 +352,7 @@ TEST_CASE("[HtmlUI][CssArt] border-image-repeat: repeat, round and space tile th
 	// A 100px wide gap between the 16px corners holds 6.25 tiles of 16px.
 	Vector<Rect2> rep = top_tiles("repeat", 100);
 	CHECK(rep.size() == 7); // the pattern is centred: a 6px piece of a tile at each end of 5 whole ones
+	CHECK_MESSAGE(Math::abs(rep[0].size.x - 10.0f) < 0.01f, "the pattern is centred: a tile cut to 10px at the start");
 	float total = 0.0f;
 	for (const Rect2 &r : rep) {
 		total += r.size.x;
