@@ -415,6 +415,7 @@ void HtmlView::_update(bool p_force) {
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
 		if (layout_forced) {
 			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.
+			measure_tree.retained = false;
 		}
 		layout_tree.incremental_enabled = true;
 		layout_engine.base_path = _document_path();
@@ -442,18 +443,17 @@ void HtmlView::_update(bool p_force) {
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
+	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
+	// it runs before they are cleared.
+	if (laid_out && min_size_requested) {
+		_update_min_size();
+	}
 	_scan_and_clear_dirty(flags, true);
 	seen_version = dom.get_version();
 	updating = false;
 	if (autofocus_pending && root != INVALID_NODE) {
 		_apply_autofocus();
 	}
-	updating = true;
-
-	if (laid_out && min_size_requested) {
-		_update_min_size();
-	}
-	updating = false;
 }
 
 void HtmlView::_frame(double p_delta) {
@@ -598,6 +598,7 @@ void HtmlView::_update_min_size() {
 	const float min_w = layout_engine.min_content_width(layout_tree.root());
 	// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
 	measure_engine.base_path = _document_path();
+	measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
 	measure_engine.layout(dom, style_result, Vector2(min_w, get_size().y), measure_tree);
 	float min_h = 0.0f;
 	if (measure_tree.root() != INVALID_BOX) {

@@ -238,7 +238,6 @@ public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 
 protected:
-
 public:
 	// ---- Script API ----
 	void set_document(const Ref<HtmlDocument> &p_document);
@@ -277,6 +276,7 @@ public:
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }
 

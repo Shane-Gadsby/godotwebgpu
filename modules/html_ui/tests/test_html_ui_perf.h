@@ -660,6 +660,62 @@ TEST_CASE("[HtmlUI][Perf] painter keeps what did not change") {
 	CHECK(page.painter.get_stats().created == first.created);
 }
 
+// The game UI document in an HtmlView takes the incremental paths too (the Page above is the same work without the view).
+TEST_CASE("[HtmlUI][Perf] HtmlView takes the incremental layout on the game UI document") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(1280, 720));
+	view->add_stylesheet_string(build_css().replace("PerfInter", "sans-serif"));
+	view->load_html_string("<html><body>" + build_html() + "</body></html>");
+	view->update_now();
+	view->update_now();
+	const LayoutTree &tree = view->get_layout_tree();
+	Ref<HtmlElement> score = view->get_element_by_id("score");
+	Ref<HtmlElement> slot = view->get_element_by_id("s44");
+	for (int i = 0; i < 6; i++) {
+		const uint32_t before = tree.incremental_layouts;
+		score->set_text_content(String::num_int64(1000 + i * 37));
+		view->update_now();
+		CHECK_MESSAGE(tree.incremental_layouts == before + 1, vformat("score text change %d was laid out in full", i));
+		const uint32_t before2 = tree.incremental_layouts;
+		slot->toggle_class("big");
+		view->update_now();
+		CHECK_MESSAGE(tree.incremental_layouts == before2 + 1, vformat("slot class toggle %d was laid out in full", i));
+	}
+	memdelete(view);
+}
+
+// The view's minimum size is measured in a scratch tree that is laid out incrementally too: it must come out as a fresh view's.
+TEST_CASE("[HtmlUI][Perf] HtmlView measures its minimum size incrementally and exactly") {
+	const String css = "body{margin:0;font:14px sans-serif} .box{width:200px;padding:8px;background:#222} .wide{width:340px} .grow{height:90px} .row{display:flex;gap:4px} p{margin:4px}";
+	auto make = [&](const String &p_body) {
+		HtmlView *v = memnew(HtmlView);
+		v->set_size(Size2(640, 480));
+		v->add_stylesheet_string(css);
+		v->load_html_string(p_body);
+		v->update_now();
+		return v;
+	};
+	HtmlView *view = make("<div id='a' class='box'><span id='t'>score 0</span></div><div id='b' class='box'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
+	view->get_combined_minimum_size(); // asks for the size: from here on every layout measures it
+	CHECK(view->get_measured_min_size().x > 200.0f);
+	view->get_element_by_id("t")->set_text_content("score 12345 and a longer text that makes the box taller");
+	view->update_now();
+	view->get_element_by_id("a")->add_class("wide");
+	view->update_now();
+	view->get_element_by_id("b")->add_class("grow");
+	view->update_now();
+	view->get_element_by_id("t")->set_text_content("again");
+	view->update_now();
+	HtmlView *fresh = make("<div id='a' class='box wide'><span id='t'>again</span></div><div id='b' class='box grow'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
+	fresh->get_combined_minimum_size();
+	const Size2 a = view->get_measured_min_size(); // (a control outside the tree does not refresh its cached combined size)
+	const Size2 b = fresh->get_measured_min_size();
+	CHECK_MESSAGE(a == b, vformat("minimum size %s after edits, %s fresh", String(Variant(a)), String(Variant(b))));
+	CHECK(a.x > 300.0f);
+	memdelete(view);
+	memdelete(fresh);
+}
+
 // ---- Incremental style must give exactly what a full restyle gives.
 
 TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
