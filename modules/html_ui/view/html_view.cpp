@@ -56,6 +56,7 @@ HtmlView::HtmlView() {
 }
 
 HtmlView::~HtmlView() {
+	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
