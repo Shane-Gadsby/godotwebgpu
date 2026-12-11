@@ -225,9 +225,12 @@ class Builder {
 	const Box &box(BoxId p_id) const { return tree.boxes[p_id]; }
 	const ComputedStyle *style(BoxId p_id) const { return tree.boxes[p_id].style; }
 
+	// A text run shares its parent's ComputedStyle, so the parent's position, opacity, transform and overflow must never
+	// make the run itself positioned, a stacking context or a clip: it would then be painted as its own (empty) atomic and
+	// the text would vanish (a button with an animated opacity or transform showed no label).
 	bool is_positioned(BoxId p_id) const {
 		const ComputedStyle *st = style(p_id);
-		return st && st->position != POSITION_STATIC;
+		return st && box(p_id).type != BOX_TEXT && st->position != POSITION_STATIC;
 	}
 	bool parent_is_flex_or_grid(BoxId p_id) const {
 		const BoxId p = box(p_id).parent;
@@ -236,7 +239,7 @@ class Builder {
 	bool is_stacking_context(BoxId p_id) const {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
-		if (!st || b.anonymous) {
+		if (!st || b.anonymous || b.type == BOX_TEXT) {
 			return false;
 		}
 		if (p_id == root_box) {
@@ -258,7 +261,7 @@ class Builder {
 	}
 	bool clips(BoxId p_id) const {
 		const ComputedStyle *st = style(p_id);
-		return st && !box(p_id).anonymous && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE);
+		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE);
 	}
 	bool is_atomic(BoxId p_id) const {
 		const Box &b = box(p_id);
@@ -329,9 +332,8 @@ class Builder {
 		PaintOp op;
 		op.type = PAINT_BOX;
 		op.shape = p_shape;
-		if (p_background) {
-			op.color = p_style.background_color;
-		}
+		// Color() is opaque black: a border-only box (a list row with a border-bottom) must start fully transparent.
+		op.color = p_background ? p_style.background_color : Color(0, 0, 0, 0);
 		if (p_borders) {
 			const float widths[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 			for (int i = 0; i < 4; i++) {

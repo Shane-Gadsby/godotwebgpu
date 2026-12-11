@@ -1022,11 +1022,15 @@ void HtmlView::_register_font_faces() {
 		if (!path.contains("://") && !path.begins_with("/") && !base.is_empty()) {
 			path = base.get_base_dir().path_join(path).simplify_path();
 		}
-		Ref<FontFile> font;
-		font.instantiate();
-		if (font->load_dynamic_font(path) != OK) {
-			WARN_PRINT(vformat("HtmlView: @font-face '%s': could not load '%s'.", family, path));
-			continue;
+		// An exported project holds the imported .fontdata, not the source .woff2/.ttf (the import remap), so go through
+		// the resource loader first; reading the raw file only works from a project folder.
+		Ref<FontFile> font = ResourceLoader::exists(path) ? ResourceLoader::load(path, "FontFile") : Ref<Resource>();
+		if (font.is_null()) {
+			font.instantiate();
+			if (font->load_dynamic_font(path) != OK) {
+				WARN_PRINT(vformat("HtmlView: @font-face '%s': could not load '%s'.", family, path));
+				continue;
+			}
 		}
 		FontResolver::register_font_face(family, weight, fstyle, font);
 	}
