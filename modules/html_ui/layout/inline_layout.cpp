@@ -867,10 +867,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 				case VerticalAlign::BASELINE:
 					break;
 				case VerticalAlign::SUB:
-					rel = Math::floor(pm.font_size / 5.0f) + 1.0f;
+					rel = Math::floor((pm.font_size / 5.0f + 1.0f) * 64.0f) / 64.0f;
 					break;
 				case VerticalAlign::SUPER:
-					rel = -(Math::floor(pm.font_size / 3.0f) + 1.0f);
+					rel = -Math::floor((pm.font_size / 3.0f + 1.0f) * 64.0f) / 64.0f;
 					break;
 				case VerticalAlign::TEXT_TOP:
 					rel = m.asc - pm.font_asc;
@@ -1233,10 +1233,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 						case VerticalAlign::BASELINE:
 							break;
 						case VerticalAlign::SUB:
-							rel = Math::floor(pm.font_size / 5.0f) + 1.0f;
+							rel = Math::floor((pm.font_size / 5.0f + 1.0f) * 64.0f) / 64.0f;
 							break;
 						case VerticalAlign::SUPER:
-							rel = -(Math::floor(pm.font_size / 3.0f) + 1.0f);
+							rel = -Math::floor((pm.font_size / 3.0f + 1.0f) * 64.0f) / 64.0f;
 							break;
 						case VerticalAlign::TEXT_TOP:
 							rel = A - pm.font_asc;
