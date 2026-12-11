@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_block_in_inline_anchor</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+a{color:#00c;text-decoration:none}
+#w{width:300px}
+.card{display:block;border:1px solid #444;padding:6px;margin:4px 0}
+h3{margin:0;font-size:16px}
+</style>
+</head>
+<body>
+<div id="w"><a id="l1" href="#"><div class="card" id="c1"><h3 id="t1">Card title</h3><p id="p1" style="margin:0">Card body text.</p></div></a><a id="l2" href="#">inline start<div class="card" id="c2">block</div>inline end</a> trailing text</div>
+</body>
+</html>

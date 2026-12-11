@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_menu_list</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#menu{list-style:none;margin:0;padding:0;width:200px}
+#menu li{display:flex;justify-content:space-between;padding:6px 10px;border-bottom:1px solid #888}
+#menu li:last-child{border-bottom:0}
+#ul{margin-top:10px;width:200px}
+#ol{width:200px}
+</style>
+</head>
+<body>
+<ul id="menu"><li id="m1"><span>New game</span><span>N</span></li><li id="m2"><span>Load game</span><span>L</span></li><li id="m3"><span>Options</span><span>O</span></li></ul><ul id="ul"><li id="u1">Bullet item</li><li id="u2">Another bullet item with wrapping text to see</li></ul><ol id="ol"><li id="o1">First</li><li id="o2">Second</li></ol>
+</body>
+</html>

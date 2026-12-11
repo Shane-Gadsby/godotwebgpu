@@ -59,7 +59,7 @@ The pieces:
 
 ## Add a fixture
 
-1. Copy a small fixture in `fixtures/` to `<prefix>_<what>.html` (prefixes above; the prefix is the module the
+1. Copy a small fixture in `fixtures/` to `<prefix>_<what>.html` (prefixes also in use: `float`, `ui`/`ui2`/`ui3` (game UI screens and patterns), `mix`, `ua`; an `<img>` can use `fixtures/img_40x30.png`, found through the document's base path in both Chrome and Godot; the prefix is the module the
    summary groups by). Keep the `<style>` block's `@font-face` and `html{...}` lines as they are.
 2. Give every element that matters an `id`, keep the content in 600 px of height or less where you can, and prefer
    explicit sizes over anything platform specific (a control's UA size, scrollbars, `normal` line height unless that

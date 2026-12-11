@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_baseline_flex_buttons</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#r{display:flex;align-items:baseline;gap:8px}
+#r button{padding:4px 10px}
+#r span{font-size:30px;line-height:36px}
+</style>
+</head>
+<body>
+<div id="r"><button id="b1" type="button">Small</button><span id="s">Big</span><button id="b2" type="button" style="font-size:24px">Large</button></div>
+</body>
+</html>

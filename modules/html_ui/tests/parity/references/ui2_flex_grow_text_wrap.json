@@ -1,0 +1,180 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 168,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 168,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "r",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 420,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 133.328,
+   "h": 80,
+   "text": [
+    [
+     0,
+     0,
+     126.578,
+     20
+    ],
+    [
+     0,
+     20,
+     111.328,
+     20
+    ],
+    [
+     0,
+     40,
+     125.656,
+     20
+    ],
+    [
+     0,
+     60,
+     107.359,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 143.328,
+   "y": 0,
+   "w": 133.344,
+   "h": 80,
+   "text": [
+    [
+     143.328,
+     0,
+     55.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 286.672,
+   "y": 0,
+   "w": 133.328,
+   "h": 80,
+   "text": [
+    [
+     286.672,
+     0,
+     126.578,
+     20
+    ],
+    [
+     286.672,
+     20,
+     111.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "r2",
+   "tag": "div",
+   "x": 0,
+   "y": 88,
+   "w": 420,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "l",
+   "tag": "div",
+   "x": 0,
+   "y": 88,
+   "w": 100,
+   "h": 80,
+   "text": [
+    [
+     0,
+     88,
+     41.031,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "v",
+   "tag": "div",
+   "x": 100,
+   "y": 88,
+   "w": 320,
+   "h": 80,
+   "text": [
+    [
+     100,
+     88,
+     306.125,
+     20
+    ],
+    [
+     100,
+     108,
+     304.875,
+     20
+    ],
+    [
+     100,
+     128,
+     291.297,
+     20
+    ],
+    [
+     100,
+     148,
+     57.531,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui2_flex_grow_text_wrap",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

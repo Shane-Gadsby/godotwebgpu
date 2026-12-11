@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_flex_min_content_text</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#r{display:flex;width:300px}
+#r>div{border:1px solid #000;padding:2px}
+#r2{display:flex;width:200px;margin-top:8px}
+#r2>span{border:1px solid #000}
+#r3{display:flex;flex-direction:column;width:100px;margin-top:8px;align-items:flex-start}
+</style>
+</head>
+<body>
+<div id="r"><div id="a">word</div><div id="b">two words</div><div id="c">three small words</div></div><div id="r2"><span id="x">Some long text that needs wrapping to fit</span><span id="y">Another one that is also quite long</span></div><div id="r3"><div id="p">Shrink to content</div><div id="q">A paragraph that must wrap in a narrow column</div></div>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_button_icon_text</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.b{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid #000;background:#eee}
+.i{display:inline-block;width:16px;height:16px;background:#c00}
+#bt{display:inline-block;padding:6px 12px;border:1px solid #000}
+#bt .i{vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="r1"><span class="b" id="b1"><span class="i" id="i1"></span><span id="l1">Play</span></span> <span class="b" id="b2"><span id="l2">Settings</span><span class="i" id="i2"></span></span></div>
+<div id="r2" style="margin-top:10px"><button id="b3" type="button" style="padding:6px 12px"><span class="i" id="i3" style="vertical-align:middle"></span> Save game</button><span id="bt"><span class="i" id="i4"></span>Quit</span></div>
+</body>
+</html>

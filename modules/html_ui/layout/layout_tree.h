@@ -71,6 +71,9 @@ struct TextFragment {
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
 	bool ellipsis = false;
+	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
+	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
+	float unclipped_width = 0.0f;
 };
 
 // One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
@@ -107,6 +110,7 @@ struct Box {
 	bool anonymous = false;
 	bool inline_level = false; // participates in an inline formatting context (inline, inline-block, text, replaced inline)
 	bool establishes_bfc = false;
+	bool contains_float = false; // a float somewhere inside, up to the nearest box that establishes a block formatting context
 	bool has_inline_children = false; // block container whose children are all inline-level (an IFC root)
 	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
@@ -130,6 +134,14 @@ struct Box {
 	String text;
 	Vector<TextFragment> text_fragments;
 	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
+
+	// An inline box that has block-level children is split around them (CSS 2 section 9.2.1.1): the element's principal box
+	// is the first piece, each later piece is a BOX_INLINE box with split_primary set to it, and the blocks sit between the
+	// pieces in the enclosing block container. Only the first piece has the inline-start edge, only the last the end edge.
+	BoxId split_primary = INVALID_BOX; // continuation pieces: the principal box
+	BoxId split_tail = INVALID_BOX; // principal boxes: the latest piece (box generation only)
+	bool no_start_edge = false; // no margin/border/padding on the inline-start side (a continuation piece)
+	bool no_end_edge = false; // no margin/border/padding on the inline-end side (a piece followed by a block)
 	Vector<LineBox> lines; // IFC roots only
 	RID paragraph; // IFC roots only: the shaped paragraph the text fragments were cut from (freed in clear()).
 
@@ -183,6 +195,9 @@ public:
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
+	// Split inlines: principal box -> the later pieces and the blocks between them. The principal box's border_rect is the
+	// union of all of them, as getBoundingClientRect() of such an element.
+	HashMap<BoxId, LocalVector<BoxId>> split_groups;
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
@@ -202,6 +217,8 @@ public:
 	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"
 };
 
+struct FloatContext; // layout_internal.h (flow): the floats of one block formatting context
+
 class LayoutEngine {
 	// height_for_width() answers within one layout run (perf): flex and grid ask again and again for the same box and width.
 	HashMap<uint64_t, float> height_memo;
@@ -210,6 +227,14 @@ class LayoutEngine {
 	const StyleResult *styles = nullptr;
 
 public:
+	// The float context of the block formatting context being laid out and where the frame of the box being laid out (its
+	// border box's top-left) is in that context's frame; null outside any layout of a block box. Flow package only.
+	FloatContext *float_ctx = nullptr;
+	Vector2 float_origin;
+
+	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
+	String base_path;
+
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
@@ -250,7 +275,7 @@ public:
 	// ---- Per formatting context ----
 	void build_box_tree(); // box_tree.cpp (flow)
 	void layout_block_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
-	void layout_inline_content(BoxId p_ifc_root, float p_content_width); // inline_layout.cpp (flow): fills lines/fragments
+	void layout_inline_content(BoxId p_ifc_root, float p_content_width, float p_content_height = -1.0f); // inline_layout.cpp (flow): fills lines/fragments
 	float inline_min_content(BoxId p_ifc_root); // inline_layout.cpp
 	float inline_max_content(BoxId p_ifc_root);
 	void layout_positioned_descendants(BoxId p_containing_block); // positioned_layout.cpp (flow): abs/fixed/relative

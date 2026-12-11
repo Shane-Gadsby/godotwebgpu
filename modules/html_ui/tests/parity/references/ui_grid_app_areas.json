@@ -1,0 +1,123 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 400,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 400,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "app",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 700,
+   "h": 400,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "head",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 700,
+   "h": 48,
+   "text": [
+    [
+     12,
+     12,
+     105.781,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "nav",
+   "tag": "div",
+   "x": 0,
+   "y": 48,
+   "w": 160,
+   "h": 320,
+   "text": [
+    [
+     8,
+     56,
+     99.047,
+     20
+    ],
+    [
+     8,
+     76,
+     101.359,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "main",
+   "tag": "div",
+   "x": 160,
+   "y": 48,
+   "w": 540,
+   "h": 320,
+   "text": [
+    [
+     168,
+     56,
+     507.391,
+     20
+    ],
+    [
+     168,
+     76,
+     194.281,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "foot",
+   "tag": "div",
+   "x": 0,
+   "y": 368,
+   "w": 700,
+   "h": 32,
+   "text": [
+    [
+     6,
+     374,
+     78.734,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_grid_app_areas",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

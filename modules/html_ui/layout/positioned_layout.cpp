@@ -330,6 +330,15 @@ void FlowCtx::apply_relative_offsets(BoxId p_root) {
 			}
 			if (dx != 0.0f || dy != 0.0f) {
 				shift_subtree(id, Vector2(dx, dy), true);
+				// The blocks a split inline holds between its pieces move with it (the later pieces are visited themselves).
+				const LocalVector<BoxId> *group = tree.split_groups.getptr(id);
+				if (group) {
+					for (BoxId m : *group) {
+						if (b(m).split_primary == INVALID_BOX) {
+							shift_subtree(m, Vector2(dx, dy), true);
+						}
+					}
+				}
 			}
 		}
 		// Children after the parent (pre-order); push in reverse to keep tree order.

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_dialogue_box</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#box{position:absolute;left:5%;right:5%;bottom:20px;display:flex;gap:16px;padding:16px;border:2px solid #000}
+#port{flex:none;width:96px;height:96px;background:#ccc}
+#txt{flex:1;min-width:0}
+#name{font-weight:700;margin-bottom:6px}
+#opts{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+#opts>div{padding:2px 8px;border:1px solid #666}
+</style>
+</head>
+<body>
+<div id="box"><div id="port"></div><div id="txt"><div id="name">Old woman</div><div id="line">The quick brown fox jumps over the lazy dog and keeps running through the forest</div><div id="opts"><div id="o1">Of course!</div><div id="o2">Maybe later</div></div></div></div>
+</body>
+</html>

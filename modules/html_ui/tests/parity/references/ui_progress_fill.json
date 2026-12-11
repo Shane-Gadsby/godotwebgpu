@@ -1,0 +1,164 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 92,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 92,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "b1",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 302,
+   "h": 18,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "f1",
+   "tag": "div",
+   "x": 1,
+   "y": 1,
+   "w": 75,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b2",
+   "tag": "div",
+   "x": 0,
+   "y": 24,
+   "w": 302,
+   "h": 18,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "f2",
+   "tag": "div",
+   "x": 1,
+   "y": 25,
+   "w": 300,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "b3",
+   "tag": "div",
+   "x": 0,
+   "y": 48,
+   "w": 302,
+   "h": 18,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "f3",
+   "tag": "div",
+   "x": 1,
+   "y": 49,
+   "w": 225,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>span:nth-child(2)",
+   "id": "r3",
+   "tag": "span",
+   "x": 226,
+   "y": 49,
+   "w": 75,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "stat",
+   "tag": "div",
+   "x": 0,
+   "y": 72,
+   "w": 300,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>span:nth-child(1)",
+   "id": "l",
+   "tag": "span",
+   "x": 0,
+   "y": 72,
+   "w": 10.094,
+   "h": 20,
+   "text": [
+    [
+     0,
+     72,
+     10.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)>span:nth-child(2)",
+   "id": "m",
+   "tag": "span",
+   "x": 131.906,
+   "y": 72,
+   "w": 19.594,
+   "h": 20,
+   "text": [
+    [
+     131.906,
+     72,
+     19.594,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)>span:nth-child(3)",
+   "id": "r",
+   "tag": "span",
+   "x": 273.297,
+   "y": 72,
+   "w": 26.703,
+   "h": 20,
+   "text": [
+    [
+     273.297,
+     72,
+     26.703,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_progress_fill",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}
