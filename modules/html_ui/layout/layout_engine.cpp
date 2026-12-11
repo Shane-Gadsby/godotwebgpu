@@ -375,6 +375,15 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 				}
 				break;
 			}
+			if (bx.laid_pass != cache_pass) {
+				// The first time in this layout the container is laid out: its out-of-flow children have the rectangle a new box has
+				// (the algorithms leave it as it is when they have no static position to give, and a later call sees the earlier one's).
+				for (BoxId c = bx.first_child; c != INVALID_BOX; c = tree->boxes[c].next_sibling) {
+					if (ctx.is_out_of_flow(c)) {
+						tree->boxes[c].border_rect = Rect2();
+					}
+				}
+			}
 			if (bx.type == BOX_FLEX) {
 				layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
 			} else {
@@ -476,6 +485,7 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 	bx.anchor = bx.border_rect.position;
 	bx.lazy_origin = false;
 	bx.hit_pass = 0;
+	bx.laid_pass = eng.cache_pass;
 }
 
 void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_margins) {
@@ -490,7 +500,8 @@ void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_mar
 	bx.padding = e.padding;
 	bx.border = e.border;
 	bx.lazy_origin = true;
-	bx.hit_pass = eng.cache_pass;
+	// Relative offsets inside a subtree kept from an earlier layout are applied; inside one laid out in this pass they are not yet.
+	bx.hit_pass = bx.laid_pass == eng.cache_pass ? 0 : eng.cache_pass;
 	if (p_result == CACHE_SUMMARY) {
 		bx.summary_state = true;
 		eng.summary_boxes.push_back(p_box);
@@ -552,6 +563,13 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		Box &bx = b(id);
 		bx.border_rect.position += p_delta;
 		bx.anchor += p_delta;
+		// Rectangles a flex or grid container keeps for its out-of-flow children are in view space too.
+		if (bx.has_static_area) {
+			bx.static_area.position += p_delta;
+		}
+		if (bx.has_abspos_cb) {
+			bx.abspos_cb.position += p_delta;
+		}
 		if (!Math::is_nan(bx.first_baseline)) {
 			bx.first_baseline += p_delta.y;
 		}
@@ -1115,6 +1133,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				ab.cached_max_content = -1.0f;
 			}
 		}
+		// What the regions above laid out has its relative offsets applied: for the cache it dates from before this pass.
 		cache_pass++;
 		mark_leaking_boxes(ctx, r_tree, cache_pass);
 		summary_boxes.clear();
@@ -1136,6 +1155,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 }
 
 void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	cache_pass++; // names this layout, whichever way it goes
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;
 		return;
