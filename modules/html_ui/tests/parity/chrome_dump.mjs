@@ -1,0 +1,216 @@
+// Parity harness, Chrome half: dumps the DOM geometry of every fixture in the DESIGN.md "Layout dump" format.
+//
+//   node chrome_dump.mjs [fixture-name ...] [--out references] [--fixtures fixtures] [--quiet]
+//
+// Headless Chrome is right here (pb proc browser-headless): only DOM geometry is read, nothing GPU-rendered matters.
+// The system Chrome (channel "chrome") is used when installed, else Playwright's own chromium; the output says which.
+// Fixtures are served over a local http server on a random free port so `@font-face` URLs work as in a page.
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import {createRequire} from "node:module";
+import {fileURLToPath} from "node:url";
+import {execFileSync} from "node:child_process";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+export const VIEWPORT = {width: 800, height: 600};
+
+// ---- find an existing Playwright install rather than installing another copy ----
+function findPlaywright() {
+	const cands = [];
+	if (process.env.PLAYWRIGHT_DIR) {
+		cands.push(process.env.PLAYWRIGHT_DIR);
+	}
+	cands.push(path.join(HERE, "node_modules"));
+	let root = null;
+	try {
+		root = execFileSync("git", ["rev-parse", "--show-toplevel"], {cwd: HERE, encoding: "utf8"}).trim();
+		const common = execFileSync("git", ["rev-parse", "--git-common-dir"], {cwd: HERE, encoding: "utf8"}).trim();
+		const mainRoot = path.dirname(path.resolve(HERE, common));
+		for (const r of [root, mainRoot]) {
+			if (fs.existsSync(path.join(r, "webgpu_tests"))) {
+				for (const d of fs.readdirSync(path.join(r, "webgpu_tests"))) {
+					cands.push(path.join(r, "webgpu_tests", d, "node_modules"));
+				}
+			}
+		}
+	} catch (e) {
+		/* not in a git checkout: only the explicit candidates */
+	}
+	for (const c of cands) {
+		if (fs.existsSync(path.join(c, "playwright", "package.json"))) {
+			return c;
+		}
+	}
+	throw new Error("Playwright not found. Set PLAYWRIGHT_DIR to a node_modules folder that holds `playwright` (e.g. webgpu_tests/screenshot_comparison/node_modules), or run `npm i playwright` here.\nTried:\n  " + cands.join("\n  "));
+}
+
+// ---- the in-page walker (a function body evaluated in the page) ----
+// Border box via getBoundingClientRect plus scroll offsets (page space), text fragments via Range.getClientRects of
+// each child text node. Skips <head> and everything display:none or display:contents (no box), and <br>/<wbr>
+// (their only "box" is a zero-width line-break marker). Path: tag names with :nth-child(n) from html down, but the
+// singletons html and body carry no suffix (the DESIGN.md example: "html>body>div:nth-child(2)").
+function pageWalker() {
+	const r3 = (v) => Math.round(v * 1000) / 1000;
+	const sx = window.scrollX, sy = window.scrollY;
+	const boxes = [];
+	const SKIP_TAGS = new Set(["head", "br", "wbr", "script", "style", "link", "meta", "title", "template", "noscript"]);
+	function nth(el) {
+		let n = 1;
+		for (let s = el.previousElementSibling; s; s = s.previousElementSibling) {
+			n++;
+		}
+		return n;
+	}
+	function walk(el, parentPath) {
+		const tag = el.tagName.toLowerCase();
+		if (SKIP_TAGS.has(tag)) {
+			return;
+		}
+		const cs = getComputedStyle(el);
+		if (cs.display === "none") {
+			return;
+		}
+		const seg = tag === "html" || tag === "body" ? tag : tag + ":nth-child(" + nth(el) + ")";
+		const p = parentPath ? parentPath + ">" + seg : seg;
+		if (cs.display !== "contents") {
+			const b = el.getBoundingClientRect();
+			const text = [];
+			for (const n of el.childNodes) {
+				if (n.nodeType !== Node.TEXT_NODE) {
+					continue;
+				}
+				const range = document.createRange();
+				range.selectNodeContents(n);
+				for (const q of range.getClientRects()) {
+					if (q.width === 0 && q.height === 0) {
+						continue;
+					}
+					text.push([r3(q.x + sx), r3(q.y + sy), r3(q.width), r3(q.height)]);
+				}
+			}
+			boxes.push({path: p, id: el.id || "", tag: tag, x: r3(b.x + sx), y: r3(b.y + sy), w: r3(b.width), h: r3(b.height), text: text});
+		}
+		for (const c of el.children) {
+			walk(c, p);
+		}
+	}
+	walk(document.documentElement, "");
+	return {viewport: [window.innerWidth, window.innerHeight], boxes: boxes};
+}
+
+function serve(rootDir) {
+	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png"};
+	const server = http.createServer((req, res) => {
+		const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
+		const file = path.join(rootDir, rel);
+		if (!file.startsWith(rootDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+			res.writeHead(404);
+			res.end("not found");
+			return;
+		}
+		res.writeHead(200, {"content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store"});
+		fs.createReadStream(file).pipe(res);
+	});
+	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+export async function main(argv) {
+	const names = [];
+	let outDir = path.join(HERE, "references");
+	let fixDir = path.join(HERE, "fixtures");
+	let quiet = false;
+	for (let i = 0; i < argv.length; i++) {
+		if (argv[i] === "--out") {
+			outDir = path.resolve(argv[++i]);
+		} else if (argv[i] === "--fixtures") {
+			fixDir = path.resolve(argv[++i]);
+		} else if (argv[i] === "--quiet") {
+			quiet = true;
+		} else {
+			names.push(argv[i].replace(/\.html$/, ""));
+		}
+	}
+	fs.mkdirSync(outDir, {recursive: true});
+	const all = fs.readdirSync(fixDir).filter((f) => f.endsWith(".html")).map((f) => f.slice(0, -5)).sort();
+	const todo = names.length ? names : all;
+	for (const n of todo) {
+		if (!all.includes(n)) {
+			throw new Error("no such fixture: " + n);
+		}
+	}
+
+	const pwDir = findPlaywright();
+	const require = createRequire(path.join(pwDir, "x.js"));
+	const {chromium} = require("playwright");
+
+	const server = await serve(HERE);
+	const port = server.address().port;
+	let browser, channelUsed;
+	// headless: true on purpose: DOM geometry only, no GPU involved (pb proc browser-headless).
+	const args = ["--hide-scrollbars", "--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
+	try {
+		browser = await chromium.launch({channel: "chrome", headless: true, args});
+		channelUsed = "chrome (system)";
+	} catch (e) {
+		browser = await chromium.launch({headless: true, args});
+		channelUsed = "chromium (playwright bundled)";
+	}
+	const version = browser.version();
+	console.log(`chrome_dump: ${channelUsed} ${version}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, http://127.0.0.1:${port}/, ${todo.length} fixtures`);
+
+	const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1});
+	let failed = 0;
+	for (const n of todo) {
+		const page = await ctx.newPage();
+		const problems = [];
+		page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
+		page.on("requestfailed", (r) => problems.push("request failed: " + r.url()));
+		try {
+			await page.goto(`http://127.0.0.1:${port}/fixtures/${n}.html`, {waitUntil: "load"});
+			// Load every declared face (a bold face the page does not use stays "unloaded" otherwise), then settle.
+			await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
+			await page.evaluate(() => document.fonts.ready);
+			// The fonts must really have loaded: a silent system-font fallback would make the reference meaningless.
+			const fonts = await page.evaluate(() => [...document.fonts].map((f) => f.family + " " + f.weight + " " + f.status));
+			if (!fonts.length || fonts.some((f) => !f.endsWith(" loaded"))) {
+				problems.push("fonts not loaded: " + JSON.stringify(fonts));
+			}
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			const dump = await page.evaluate(pageWalker);
+			dump.fixture = n;
+			dump.generator = {browser: channelUsed, version: version};
+			if (dump.viewport[0] !== VIEWPORT.width || dump.viewport[1] !== VIEWPORT.height) {
+				problems.push("viewport is " + dump.viewport.join("x"));
+			}
+			if (!problems.length) {
+				fs.writeFileSync(path.join(outDir, n + ".json"), JSON.stringify(dump, null, 1) + "\n");
+			}
+			if (!quiet && !problems.length) {
+				console.log(`  ${n}: ${dump.boxes.length} boxes`);
+			}
+		} catch (e) {
+			problems.push(String(e));
+		}
+		if (problems.length) {
+			failed++;
+			console.error(`  ${n}: FAILED ${problems.join("; ")}`);
+		}
+		await page.close();
+	}
+	await browser.close();
+	server.close();
+	if (failed) {
+		console.error(`chrome_dump: ${failed} fixture(s) failed`);
+		process.exitCode = 1;
+	}
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	main(process.argv.slice(2)).catch((e) => {
+		console.error(e.message || e);
+		process.exit(1);
+	});
+}

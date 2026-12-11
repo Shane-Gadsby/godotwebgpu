@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_direction_reverse</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;width:400px;margin-bottom:10px}
+.f>div{height:30px;width:60px}
+#a{flex-direction:row-reverse}
+#b{flex-direction:row-reverse;justify-content:flex-start}
+#c{flex-direction:column-reverse;height:150px}
+#c>div{height:30px}
+#d{flex-wrap:wrap-reverse;height:120px;width:200px}
+#d>div{width:80px}
+#e{flex-direction:row-reverse;flex-wrap:wrap;width:150px}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div></div><div class="f" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></div><div class="f" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div></div><div class="f" id="d"><div id="d1">1</div><div id="d2">2</div><div id="d3">3</div><div id="d4">4</div><div id="d5">5</div></div><div class="f" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div><div id="e4">4</div></div>
+</body>
+</html>

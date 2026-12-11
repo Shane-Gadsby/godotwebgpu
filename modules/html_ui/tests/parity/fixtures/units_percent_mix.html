@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>units_percent_mix</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#o{width:600px;padding:0 20px;border:2px solid #000}
+#o>div{height:20px;margin-bottom:5px}
+#a{width:50%}
+#b{width:50%;margin-left:25%}
+#c{padding-left:10%;width:40%}
+#d{margin:0 5% 5px 5%}
+#e{width:calc(50% - 5px);display:inline-block}
+#f{width:calc(50% - 5px);display:inline-block;margin-left:10px}
+</style>
+</head>
+<body>
+<div id="o"><div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div></div>
+</body>
+</html>

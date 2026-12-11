@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_mixed_font_sizes</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{width:400px}
+#a1{font-size:32px}
+#a2{font-size:10px}
+#a3{font-size:24px;line-height:1}
+#b{width:300px;line-height:1.2}
+#b1{font-size:2em}
+#b2{font-size:50%}
+</style>
+</head>
+<body>
+<div id="a">small <span id="a1">Big</span> mid <span id="a2">tiny</span> <span id="a3">Large</span> end</div><div id="b">abc <span id="b1">def</span> ghi <span id="b2">jkl</span> mno The quick brown fox jumps over the lazy dog</div>
+</body>
+</html>

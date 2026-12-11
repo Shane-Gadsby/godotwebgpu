@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_alignment</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;width:400px;height:100px;grid-template-columns:repeat(2,100px);grid-template-rows:repeat(2,30px);margin-bottom:6px}
+.g>div{width:50px;height:20px}
+#a{justify-items:start;align-items:start}
+#b{justify-items:center;align-items:center}
+#c{justify-items:end;align-items:end}
+#d{justify-items:stretch;align-items:stretch}
+#d>div{width:auto;height:auto}
+#e{justify-content:center;align-content:center}
+#f{justify-content:space-between;align-content:space-around}
+#g{justify-content:end;align-content:end}
+#h{justify-content:space-evenly;align-content:space-evenly}
+#i>div:nth-child(1){justify-self:end;align-self:end}
+#i>div:nth-child(2){justify-self:center;align-self:center}
+#j{align-items:baseline}
+#j>div:nth-child(1){height:auto;font-size:12px}
+#j>div:nth-child(2){height:auto;font-size:24px}
+</style>
+</head>
+<body>
+<div class="g" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div><div id="a4">4</div></div><div class="g" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div><div id="b4">4</div></div><div class="g" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div><div id="c4">4</div></div><div class="g" id="d"><div id="d1">1</div><div id="d2">2</div><div id="d3">3</div><div id="d4">4</div></div><div class="g" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div><div id="e4">4</div></div><div class="g" id="f"><div id="f1">1</div><div id="f2">2</div><div id="f3">3</div><div id="f4">4</div></div><div class="g" id="g"><div id="g1">1</div><div id="g2">2</div><div id="g3">3</div><div id="g4">4</div></div><div class="g" id="h"><div id="h1">1</div><div id="h2">2</div><div id="h3">3</div><div id="h4">4</div></div><div class="g" id="i"><div id="i1">1</div><div id="i2">2</div><div id="i3">3</div><div id="i4">4</div></div><div class="g" id="j"><div id="j1">1</div><div id="j2">2</div><div id="j3">3</div><div id="j4">4</div></div>
+</body>
+</html>

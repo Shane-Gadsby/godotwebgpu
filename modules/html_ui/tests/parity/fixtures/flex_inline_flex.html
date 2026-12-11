@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_inline_flex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{display:inline-flex;width:150px;margin-right:10px;vertical-align:top}
+#a>div{flex:1;height:20px}
+#b{display:inline-flex;vertical-align:top}
+#b>div{width:40px;height:30px}
+#c{display:inline-flex;flex-direction:column;vertical-align:top;padding:5px}
+#c>div{height:15px;width:30px}
+</style>
+</head>
+<body>
+<div id="row"><span id="a"><div id="a1">1</div><div id="a2">2</div></span><span id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></span><span id="c"><div id="c1">1</div><div id="c2">2</div></span> text</div>
+</body>
+</html>

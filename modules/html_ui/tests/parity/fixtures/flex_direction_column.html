@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_direction_column</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;flex-direction:column;margin-bottom:10px;float:none}
+#a{height:200px;width:300px}
+#a>div{height:30px}
+#b{height:200px;width:300px}
+#b>div{flex:1}
+#b1{flex:2}
+#c>div{height:30px;width:100px}
+#d{height:100px}
+#d>div{flex-shrink:1;height:60px}
+#e{height:150px}
+#e>div{height:20px;flex-grow:1}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div></div><div class="f" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></div><div class="f" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div></div><div class="f" id="d"><div id="d1">1</div><div id="d2">2</div><div id="d3">3</div></div><div class="f" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div></div>
+</body>
+</html>

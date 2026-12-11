@@ -1,0 +1,5 @@
+results/*
+!results/.gitkeep
+node_modules/
+.scratch/
+.godot/
