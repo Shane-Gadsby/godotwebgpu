@@ -329,6 +329,15 @@ FormControls::Kind FormControls::kind_of(const Dom &p_dom, NodeId p_node) {
 		if (type == "button" || type == "submit" || type == "reset") {
 			return KIND_BUTTON;
 		}
+		if (type == "date" || type == "time" || type == "datetime-local" || type == "month" || type == "week") {
+			return KIND_DATETIME;
+		}
+		if (type == "color") {
+			return KIND_COLOR;
+		}
+		if (type == "file") {
+			return KIND_FILE;
+		}
 		return KIND_NONE;
 	}
 	if (tag == n.textarea) {
@@ -485,6 +494,18 @@ String FormControls::get_value(HtmlView &p_view, NodeId p_node) {
 			return _get_text_value(dom, p_node);
 		case KIND_RANGE:
 			return format_number(range_value(dom, p_node));
+		case KIND_FILE: {
+			const Vector<String> files = get_files(p_node);
+			return files.is_empty() ? String() : "C:\\fakepath\\" + files[0].get_file();
+		}
+		case KIND_COLOR: {
+			Color c;
+			const String v = attr_of(dom, p_node, names().value).strip_edges().to_lower();
+			if (v.length() == 7 && v[0] == '#' && v.substr(1).is_valid_hex_number(false)) {
+				return v;
+			}
+			return "#000000";
+		}
 		case KIND_CHECKBOX:
 		case KIND_RADIO: {
 			const String *v = dom.get_attribute(p_node, names().value);
@@ -1249,7 +1270,21 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || is_disabled(dom, p_node)) {
 		return false;
 	}
-	switch (kind_of(dom, p_node)) {
+	const Kind key_kind = kind_of(dom, p_node);
+	if (popup_node == p_node && (key_kind == KIND_DATETIME || key_kind == KIND_COLOR)) {
+		return _picker_key(p_view, p_node, p_event);
+	}
+	switch (key_kind) {
+		case KIND_DATETIME:
+			return _datetime_key(p_view, p_node, p_event);
+		case KIND_COLOR:
+			return _color_key(p_view, p_node, p_event);
+		case KIND_FILE:
+			if (p_event->get_keycode() == Key::SPACE || p_event->get_keycode() == Key::ENTER) {
+				_open_file_dialog(p_view, p_node);
+				return true;
+			}
+			return false;
 		case KIND_TEXT:
 		case KIND_TEXTAREA:
 			return _text_key(p_view, p_node, p_event);
@@ -1329,6 +1364,9 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 		return false;
 	}
 	const Vector2 pos = p_event->get_position() + p_view._scroll_of_ancestors(it->value);
+	if (kind == KIND_DATETIME || kind == KIND_COLOR || kind == KIND_FILE) {
+		return _picker_press(p_view, node, p_hit, p_event->get_position());
+	}
 	if (kind == KIND_SELECT) {
 		// A click on an option of the open picker chooses it; anywhere else on the select opens or closes the picker.
 		if (popup_node == node) {
@@ -1433,6 +1471,13 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 
 void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
 	Dom &dom = p_view.dom;
+	if (color_drag_node != INVALID_NODE) {
+		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT) || !dom.is_alive(color_drag_node)) {
+			color_drag_node = INVALID_NODE;
+		} else {
+			_color_pointer(p_view, color_drag_node, color_drag_hue, p_event->get_position());
+		}
+	}
 	// Events fired below run script, which may add states: walk a copy of the keys.
 	LocalVector<NodeId> active;
 	for (const KeyValue<NodeId, State> &kv : states) {
@@ -1495,6 +1540,13 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		return;
 	}
 	Dom &dom = p_view.dom;
+	if (color_drag_node != INVALID_NODE) {
+		const NodeId node = color_drag_node;
+		color_drag_node = INVALID_NODE;
+		if (dom.is_alive(node)) {
+			p_view._fire("change", node, true, false);
+		}
+	}
 	LocalVector<NodeId> changed;
 	for (KeyValue<NodeId, State> &kv : states) {
 		State &st = kv.value;
@@ -1661,6 +1713,12 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 	}
 	if (popup_node != INVALID_NODE && p_new != popup_node) {
 		close_popup(p_view);
+	}
+	for (const NodeId n : { p_old, p_new }) {
+		if (n != INVALID_NODE && dom.is_alive(n) && kind_of(dom, n) == KIND_DATETIME) {
+			_state(dom, n).dt_typed = String();
+			_sync_datetime(p_view, n); // the active field shows or hides its highlight
+		}
 	}
 	if (bubble_node != INVALID_NODE && p_new != bubble_node) {
 		hide_bubble(p_view); // the message goes when the focus does

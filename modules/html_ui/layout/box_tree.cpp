@@ -128,7 +128,7 @@ bool is_replaced_element(const Dom &p_dom, NodeId p_node) {
 	if (tag == StringName("input")) {
 		const String *t = p_dom.get_attribute(p_node, StringName("type"));
 		const String type = t ? t->strip_edges().to_lower() : String();
-		return !(type == "checkbox" || type == "radio" || type == "range");
+		return !(type == "checkbox" || type == "radio" || type == "range" || type == "color" || type == "file" || type == "date" || type == "time" || type == "datetime-local" || type == "month" || type == "week");
 	}
 	return true;
 }
@@ -808,7 +808,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	if (tag == StringName("input") && !replaced) {
-		p_ctx.b(id).border_edge_baseline = true;
+		const String type = attr_or_empty(dom, p_node, "type").to_lower();
+		p_ctx.b(id).border_edge_baseline = type == "checkbox" || type == "radio" || type == "range";
 	}
 	append_child_box(p_ctx, p_parent, id);
 	if (!p_parent_flex_or_grid && p_style->float_side != 0 && p_style->position != POSITION_ABSOLUTE && p_style->position != POSITION_FIXED) {
@@ -869,7 +870,7 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 		CHILDREN_INTERNAL } mode = CHILDREN_ALL;
 	if (dom.get(p_element).tag == StringName("select")) {
 		mode = CHILDREN_INTERNAL;
-	} else if (dom.get(p_element).internal && (dom.get(p_element).tag == StringName("-godot-pe-picker") || dom.get(p_element).tag == StringName("-godot-pe-select-list"))) {
+	} else if (dom.get(p_element).internal && dom.get(p_element).parent != INVALID_NODE && dom.get(dom.get(p_element).parent).tag == StringName("select") && (dom.get(p_element).tag == StringName("-godot-pe-picker") || dom.get(p_element).tag == StringName("-godot-pe-select-list"))) {
 		mode = CHILDREN_PUBLIC;
 		p_element = dom.get(p_element).parent; // The picker (or the list of a list box) holds the options of its select.
 	}

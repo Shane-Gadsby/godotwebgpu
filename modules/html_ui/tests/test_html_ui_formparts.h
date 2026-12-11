@@ -886,4 +886,331 @@ TEST_CASE("[HtmlUI][FormParts] a reset button puts the controls back") {
 	memdelete(view);
 }
 
+static NodeId picker_node(HtmlView *p_view, const String &p_host, const char *p_part) {
+	return part_of(p_view, p_host, p_part);
+}
+
+// The cell of an open picker whose action is p_action.
+static NodeId cell_of(HtmlView *p_view, const String &p_host, const String &p_action) {
+	Dom &dom = p_view->get_dom();
+	const NodeId picker = part_of(p_view, p_host, "picker");
+	REQUIRE(picker != INVALID_NODE);
+	for (NodeId n = dom.next_in_tree_order(picker, picker); n != INVALID_NODE; n = dom.next_in_tree_order(n, picker)) {
+		const String *a = dom.get_attribute(n, "data-godot-action");
+		if (a && *a == p_action) {
+			return n;
+		}
+	}
+	return INVALID_NODE;
+}
+
+static void type_chars(HtmlView *p_view, const char *p_text) {
+	for (const char *c = p_text; *c; c++) {
+		Key k = Key::NONE;
+		if (*c >= '0' && *c <= '9') {
+			k = (Key)((int)Key::KEY_0 + (*c - '0'));
+		} else if (*c >= 'a' && *c <= 'z') {
+			k = (Key)((int)Key::A + (*c - 'a'));
+		}
+		press(p_view, k, *c);
+	}
+}
+
+TEST_CASE("[HtmlUI][FormParts] a date input is typed into field by field, and the arrows step a field") {
+	HtmlView *view = make_view("<input id='d' type='date'><input id='t' type='time'><input id='dt' type='datetime-local'><input id='m' type='month'><input id='w' type='week'>");
+	Ref<HtmlElement> d = el(view, "d");
+	CHECK(d->get_value() == "");
+	d->focus();
+	type_chars(view, "05172024");
+	CHECK(d->get_value() == "2024-05-17");
+	// Up and down step the active field (the year, after the digits), and a day past the month falls back.
+	press(view, Key::LEFT);
+	press(view, Key::LEFT);
+	press(view, Key::DOWN); // month 5 -> 4
+	CHECK(d->get_value() == "2024-04-17");
+	press(view, Key::RIGHT);
+	press(view, Key::UP);
+	CHECK(d->get_value() == "2024-04-18");
+	press(view, Key::BACKSPACE); // clears the day: the value is empty
+	CHECK(d->get_value() == "");
+	type_chars(view, "30");
+	CHECK(d->get_value() == "2024-04-30");
+	// time
+	Ref<HtmlElement> t = el(view, "t");
+	t->focus();
+	type_chars(view, "0230");
+	press(view, Key::P, 'p');
+	CHECK(t->get_value() == "14:30");
+	press(view, Key::A, 'a');
+	CHECK(t->get_value() == "02:30");
+	// datetime-local, month, week
+	Ref<HtmlElement> dt = el(view, "dt");
+	dt->focus();
+	type_chars(view, "12252023");
+	type_chars(view, "1105");
+	press(view, Key::P, 'p');
+	CHECK(dt->get_value() == "2023-12-25T23:05");
+	Ref<HtmlElement> m = el(view, "m");
+	m->focus();
+	press(view, Key::UP); // an empty month field starts at January
+	press(view, Key::RIGHT);
+	type_chars(view, "2022");
+	CHECK(m->get_value() == "2022-01");
+	Ref<HtmlElement> w = el(view, "w");
+	w->focus();
+	type_chars(view, "07");
+	type_chars(view, "2021");
+	CHECK(w->get_value() == "2021-W07");
+	// The script sets the value and the fields follow.
+	d->set_value("1999-12-31");
+	view->update_now();
+	CHECK(d->get_value() == "1999-12-31");
+	d->focus();
+	press(view, Key::LEFT);
+	press(view, Key::LEFT);
+	press(view, Key::UP);
+	CHECK(d->get_value() == "1999-01-31"); // 12 + 1 wraps to 1
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the date picker is a calendar of boxes: click a day, step the month, keyboard, Escape") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='d' type='date' value='2024-05-17'><input id='after'>", Size2(500, 400));
+	Counter_ log;
+	Ref<HtmlElement> d = el(view, "d");
+	d->add_event_listener("change", callable_mp(&log, &Counter_::on).bind("change"));
+	CHECK_FALSE(has_box(view, part_of(view, "d", "picker")));
+	d->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	REQUIRE(d->matches(":open"));
+	const NodeId picker = part_of(view, "d", "picker");
+	REQUIRE(has_box(view, picker));
+	const Rect2 pr = rect_of(view, picker), dr = d->get_bounding_rect();
+	CHECK(pr.position.y >= dr.position.y + dr.size.y - 0.5f);
+	NodeId day = cell_of(view, "d", "day:2024-05-20");
+	REQUIRE(day != INVALID_NODE);
+	CHECK(has_box(view, day));
+	CHECK(style_of(view, cell_of(view, "d", "day:2024-05-17"))->background_color.a == 1.0f); // the selected day is filled
+	CHECK(style_of(view, day)->background_color.a == 0.0f);
+	// A click on a day chooses it and closes the picker; focus stays on the input.
+	click_at(view, rect_of(view, day).get_center());
+	view->update_now();
+	CHECK(d->get_value() == "2024-05-20");
+	CHECK_FALSE(d->matches(":open"));
+	CHECK(view->get_focused_element() == d);
+	CHECK(log.count("change") == 1);
+	// The keyboard: Space opens, PageDown shows the next month, arrows move the cursor, Enter takes it, Escape takes nothing.
+	press(view, Key::SPACE);
+	press(view, Key::PAGEDOWN);
+	press(view, Key::RIGHT);
+	press(view, Key::DOWN);
+	view->update_now();
+	press(view, Key::ENTER);
+	CHECK(d->get_value() == "2024-06-28");
+	press(view, Key::SPACE);
+	press(view, Key::LEFT);
+	press(view, Key::ESCAPE);
+	view->update_now();
+	CHECK(d->get_value() == "2024-06-28");
+	CHECK_FALSE(d->matches(":open"));
+	// The header buttons: next month by the pointer.
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	click_at(view, rect_of(view, cell_of(view, "d", "next")).get_center());
+	view->update_now();
+	CHECK(cell_of(view, "d", "day:2024-07-31") != INVALID_NODE);
+	CHECK(d->matches(":open"));
+	// Light dismiss.
+	click_at(view, el(view, "after")->get_bounding_rect().get_center());
+	view->update_now();
+	CHECK_FALSE(d->matches(":open"));
+	CHECK(d->get_value() == "2024-06-28");
+	// Clear and Today are in the footer.
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	click_at(view, rect_of(view, cell_of(view, "d", "clear")).get_center());
+	view->update_now();
+	CHECK(d->get_value() == "");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the time picker's columns set the time, the month picker the month, the week picker a week") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='t' type='time' value='09:15'><input id='m' type='month' value='2024-05'><input id='w' type='week' value='2024-W20'>", Size2(500, 500));
+	Ref<HtmlElement> t = el(view, "t");
+	t->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	click_at(view, view->get_node_rect(cell_of(view, "t", "hour:11"), true).get_center());
+	view->update_now();
+	CHECK(t->get_value() == "11:15");
+	click_at(view, view->get_node_rect(cell_of(view, "t", "minute:17"), true).get_center());
+	view->update_now();
+	CHECK(t->get_value() == "11:17");
+	click_at(view, view->get_node_rect(cell_of(view, "t", "ampm:1"), true).get_center());
+	view->update_now();
+	CHECK(t->get_value() == "23:17");
+	CHECK(t->matches(":open")); // a time picker stays until it is dismissed
+	press(view, Key::DOWN); // the keys: the column that was last used (AM/PM) flips
+	CHECK(t->get_value() == "11:17");
+	press(view, Key::ESCAPE);
+	CHECK_FALSE(t->matches(":open"));
+	// month
+	Ref<HtmlElement> m = el(view, "m");
+	m->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	click_at(view, rect_of(view, cell_of(view, "m", "month:11")).get_center());
+	view->update_now();
+	CHECK(m->get_value() == "2024-11");
+	CHECK_FALSE(m->matches(":open"));
+	// week: a click on a day is its week
+	Ref<HtmlElement> w = el(view, "w");
+	w->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	click_at(view, rect_of(view, cell_of(view, "w", "day:2024-06-05")).get_center());
+	view->update_now();
+	CHECK(w->get_value() == "2024-W23");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the colour picker: area, hue, palette, keys") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='c' type='color' value='#ff0000'><input id='after'>", Size2(500, 400));
+	Counter_ log;
+	Ref<HtmlElement> c = el(view, "c");
+	c->add_event_listener("change", callable_mp(&log, &Counter_::on).bind("change"));
+	c->add_event_listener("input", callable_mp(&log, &Counter_::on).bind("input"));
+	CHECK(c->get_value() == "#ff0000");
+	CHECK(style_of(view, part_of(view, "c", "color-swatch"))->background_color == Color(1, 0, 0, 1));
+	c->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	REQUIRE(c->matches(":open"));
+	const Rect2 area = rect_of(view, part_of(view, "c", "color-area"));
+	REQUIRE(area.size.x > 100.0f);
+	// The top left corner of the area is white; the bottom is black.
+	view->gui_input(mouse_button(area.position + Vector2(1, 1), true));
+	view->gui_input(mouse_button(area.position + Vector2(1, 1), false));
+	view->update_now();
+	CHECK(Color::html(c->get_value()).get_s() < 0.02f);
+	CHECK(Color::html(c->get_value()).get_v() > 0.98f);
+	view->gui_input(mouse_button(area.position + Vector2(area.size.x * 0.5f, area.size.y - 1), true));
+	view->gui_input(mouse_button(area.position + Vector2(area.size.x * 0.5f, area.size.y - 1), false));
+	view->update_now();
+	CHECK(Color::html(c->get_value()).get_v() < 0.05f);
+	CHECK(log.count("change") == 2);
+	// The palette: the first swatch is red.
+	view->update_now();
+	click_at(view, rect_of(view, cell_of(view, "c", "color:#22bb33")).get_center());
+	view->update_now();
+	CHECK(c->get_value() == "#22bb33");
+	// Keys move in the area.
+	press(view, Key::UP);
+	press(view, Key::UP);
+	CHECK(Color::html(c->get_value()).get_v() >= Color::html("#22bb33").get_v());
+	press(view, Key::ESCAPE);
+	CHECK_FALSE(c->matches(":open"));
+	CHECK(view->get_focused_element() == c);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a file input shows what was chosen and the pseudo-elements reach its parts") {
+	HtmlView *view = make_view("<style>input::file-selector-button{padding-left:9px} input::-webkit-file-upload-button{margin-left:3px}</style><input id='f' type='file' required>");
+	Ref<HtmlElement> f = el(view, "f");
+	const NodeId button = part_of(view, "f", "file-selector-button");
+	CHECK(style_of(view, button)->padding[3].px == 9.0f);
+	CHECK(style_of(view, button)->margin[3].px == 3.0f);
+	CHECK_FALSE(f->check_validity()); // required: nothing chosen
+	CHECK(f->get_validation_message() == "Please select a file.");
+	Vector<String> files;
+	files.push_back("/home/me/pictures/cat.png");
+	view->get_forms().set_files(*view, f->get_node(), files, true);
+	view->update_now();
+	view->update_now();
+	CHECK(f->get_value() == "C:\\fakepath\\cat.png");
+	CHECK(f->check_validity());
+	CHECK(view->get_forms().get_files(f->get_node()).size() == 1);
+	files.push_back("/tmp/dog.png");
+	view->get_forms().set_files(*view, f->get_node(), files, false);
+	view->update_now();
+	CHECK(view->get_dom().get_text_content(part_of(view, "f", "file-label")).is_empty()); // not the script's text
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the parts of the date and colour inputs take style, and a gamepad moves in a calendar") {
+	HtmlView *view = make_view(
+			"<style>input::-webkit-datetime-edit-month-field{color:#ff0000} input::-webkit-datetime-edit-text{opacity:0.5} input::-webkit-calendar-picker-indicator{width:21px}"
+			"input::-webkit-color-swatch-wrapper{padding:0} input::-godot-calendar-day{border-radius:9px} input::-godot-picker{padding:3px}</style>"
+			"<input id='d' type='date' value='2024-05-17'><input id='c' type='color'>");
+	CHECK(style_of(view, part_of(view, "d", "datetime-edit-month"))->color == Color(1, 0, 0, 1));
+	CHECK(style_of(view, part_of(view, "d", "datetime-edit-text"))->opacity == 0.5f);
+	CHECK(style_of(view, part_of(view, "d", "calendar-picker-indicator"))->width.px == 21.0f);
+	CHECK(style_of(view, part_of(view, "c", "color-swatch-wrapper"))->padding[0].px == 0.0f);
+	Ref<HtmlElement> d = el(view, "d");
+	d->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	CHECK(style_of(view, part_of(view, "d", "picker"))->padding[0].px == 3.0f);
+	CHECK(style_of(view, cell_of(view, "d", "day:2024-05-17"))->border_radius[0].horizontal.px == 9.0f);
+	// ui_down moves a week, ui_accept takes the day.
+	InputMap *map = InputMap::get_singleton();
+	const bool own_map = map == nullptr;
+	if (own_map) {
+		map = memnew(InputMap);
+	}
+	LocalVector<StringName> added;
+	for (const char *name : { "ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_cancel" }) {
+		if (!map->has_action(name)) {
+			map->add_action(name);
+			added.push_back(name);
+		}
+	}
+	auto action = [&](const char *p_name) {
+		Ref<InputEventAction> a;
+		a.instantiate();
+		a->set_action(p_name);
+		a->set_pressed(true);
+		view->gui_input(a);
+	};
+	action("ui_down");
+	action("ui_right");
+	action("ui_accept");
+	view->update_now();
+	CHECK(d->get_value() == "2024-05-25");
+	CHECK_FALSE(d->matches(":open"));
+	for (const StringName &name : added) {
+		map->erase_action(name);
+	}
+	if (own_map) {
+		memdelete(map);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the pointer hits what is under it in a scrolled box, in a scrolled page, and a fixed box is not scrolled") {
+	HtmlView *view = make_view("<style>body{margin:0} #s{width:100px;height:50px;overflow:auto} #s div{height:30px} #fx{position:fixed;left:200px;top:10px;width:40px;height:40px} #tall{height:900px}</style><div id='s'><div id='a'></div><div id='b'></div><div id='c'></div></div><div id='fx'></div><div id='tall'></div>", Size2(400, 300));
+	Counter_ log;
+	el(view, "c")->add_event_listener("click", callable_mp(&log, &Counter_::on).bind("c"));
+	el(view, "b")->add_event_listener("click", callable_mp(&log, &Counter_::on).bind("b"));
+	el(view, "fx")->add_event_listener("click", callable_mp(&log, &Counter_::on).bind("fx"));
+	el(view, "c")->scroll_into_view(); // the box scrolls by 40
+	view->update_now();
+	click_at(view, Vector2(5, 25)); // layout y 65: the third div
+	CHECK(log.count("c") == 1);
+	CHECK(log.count("b") == 0);
+	// The page scrolls as well: the fixed box stays where it is.
+	view->set_scroll_offset(Vector2(0, 100));
+	view->update_now();
+	click_at(view, Vector2(210, 20));
+	CHECK(log.count("fx") == 1);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFormParts

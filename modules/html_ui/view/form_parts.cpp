@@ -174,7 +174,9 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 		stack.resize(stack.size() - 1);
 		have.push_back(n);
 		have_parent.push_back(dom.get(n).parent);
-		push_children(n);
+		if (dom.get(n).tag != StringName("-godot-pe-picker")) {
+			push_children(n); // What is inside a picker is the picker's own business (a calendar made when it opens).
+		}
 	}
 	bool same = (int)have.size() == p_count;
 	for (int i = 0; same && i < p_count; i++) {
@@ -281,6 +283,15 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 		} break;
 		case KIND_RANGE:
 			_sync_range(p_view, p_node);
+			break;
+		case KIND_DATETIME:
+			_sync_datetime(p_view, p_node);
+			break;
+		case KIND_COLOR:
+			_sync_color(p_view, p_node);
+			break;
+		case KIND_FILE:
+			_sync_file(p_view, p_node);
 			break;
 		default: {
 			bool has_parts = false;
@@ -841,6 +852,31 @@ bool FormControls::popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 	if (p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouse")) {
 		return false; // The keys come through key_down().
 	}
+	if (kind_of(p_view.dom, popup_node) != KIND_SELECT) {
+		// A calendar, a time picker, a colour area: the same actions move the cursor in it.
+		const bool joy_a = p_event->is_class("InputEventJoypadButton") && Object::cast_to<InputEventJoypadButton>(*p_event) && Object::cast_to<InputEventJoypadButton>(*p_event)->get_button_index() == JoyButton::A;
+		const bool joy_b = p_event->is_class("InputEventJoypadButton") && Object::cast_to<InputEventJoypadButton>(*p_event) && Object::cast_to<InputEventJoypadButton>(*p_event)->get_button_index() == JoyButton::B;
+		if (p_event->is_action_pressed("ui_up", true)) {
+			_picker_move(p_view, popup_node, 0, -1);
+		} else if (p_event->is_action_pressed("ui_down", true)) {
+			_picker_move(p_view, popup_node, 0, 1);
+		} else if (p_event->is_action_pressed("ui_left", true)) {
+			_picker_move(p_view, popup_node, -1, 0);
+		} else if (p_event->is_action_pressed("ui_right", true)) {
+			_picker_move(p_view, popup_node, 1, 0);
+		} else if (p_event->is_action_pressed("ui_accept") || joy_a) {
+			Ref<InputEventKey> k;
+			k.instantiate();
+			k->set_keycode(Key::ENTER);
+			k->set_pressed(true);
+			_picker_key(p_view, popup_node, k);
+		} else if (p_event->is_action_pressed("ui_cancel") || joy_b) {
+			close_popup(p_view);
+		} else {
+			return false;
+		}
+		return true;
+	}
 	if (p_event->is_action_pressed("ui_up", true)) {
 		_move_highlight(p_view, popup_node, -1, false);
 	} else if (p_event->is_action_pressed("ui_down", true)) {
@@ -962,6 +998,43 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	if (!cur || *cur != style) {
 		dom.set_attribute(picker, attr_style(), style);
 		changed = true;
+	}
+	if (popup_scroll_pending && !changed && popup_highlight == INVALID_NODE) {
+		// Time columns: the current value is scrolled into the middle of its column.
+		popup_scroll_pending = false;
+		LocalVector<NodeId> stack;
+		stack.push_back(picker);
+		while (!stack.is_empty()) {
+			const NodeId n = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			for (NodeId c = dom.get(n).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+				if (!dom.get(c).internal || dom.get(c).type != NODE_ELEMENT) {
+					continue;
+				}
+				if (dom.get(c).tag == StringName("-godot-pe-time-column")) {
+					HashMap<NodeId, BoxId>::ConstIterator cit = p_view.layout_tree.node_to_box.find(c);
+					if (!cit) {
+						continue;
+					}
+					for (NodeId cell = dom.get(c).first_child; cell != INVALID_NODE; cell = dom.get(cell).next_sibling) {
+						if (!dom.has_attribute(cell, StringName("data-godot-current"))) {
+							continue;
+						}
+						HashMap<NodeId, BoxId>::ConstIterator kit = p_view.layout_tree.node_to_box.find(cell);
+						if (!kit) {
+							break;
+						}
+						const Box &col = p_view.layout_tree.boxes[cit->value];
+						const Box &cb = p_view.layout_tree.boxes[kit->value];
+						const float want = cb.border_rect.position.y - col.padding_rect().position.y - (col.padding_rect().size.y - cb.border_rect.size.y) * 0.5f;
+						p_view._scroll_box_by(cit->value, Vector2(0.0f, want - col.scroll_offset.y));
+						break;
+					}
+				} else {
+					stack.push_back(c);
+				}
+			}
+		}
 	}
 	if (popup_scroll_pending && !changed) {
 		popup_scroll_pending = false;

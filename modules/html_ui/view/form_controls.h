@@ -85,6 +85,9 @@ public:
 		KIND_SELECT,
 		KIND_PROGRESS,
 		KIND_METER,
+		KIND_DATETIME, // input: date, time, datetime-local, month, week
+		KIND_COLOR,
+		KIND_FILE,
 	};
 
 private:
@@ -128,6 +131,15 @@ private:
 		Vector2i ime_selection; // (start, length) of the clause being converted, in ime_text.
 		bool initialised = false;
 		String custom_validity; // setCustomValidity()
+		// Date and time fields (view/form_pickers.cpp): the value of each field (-1 empty), the active one and the digits typed in it.
+		Vector<int> dt_fields;
+		String dt_last_value; // The value the fields were made from or made.
+		int dt_active = 0;
+		String dt_typed;
+		// The picker: the date its cursor is on, the month it shows, the time column the keys are in, the colour, the files.
+		int pk_year = 2000, pk_month = 1, pk_day = 1, pk_hour = 12, pk_minute = 0, pk_column = 0;
+		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f;
+		Vector<String> files;
 		bool edited_since_focus = false; // `input` fired while it had the focus
 		bool interacted = false; // The user changed it (or tried to submit): :user-invalid and :user-valid apply.
 		// The IME position last given to the display server, so a frame that moved nothing sends nothing.
@@ -230,6 +242,22 @@ private:
 	bool _choose_highlighted(HtmlView &p_view);
 	bool _type_ahead(HtmlView &p_view, NodeId p_select, char32_t p_char);
 	bool _list_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	// Date, time, colour and file inputs (view/form_pickers.cpp).
+	void _sync_datetime(HtmlView &p_view, NodeId p_node);
+	void _sync_color(HtmlView &p_view, NodeId p_node);
+	void _sync_file(HtmlView &p_view, NodeId p_node);
+	bool _datetime_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	bool _color_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	bool _picker_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	void _open_picker(HtmlView &p_view, NodeId p_node);
+	void _rebuild_picker(HtmlView &p_view, NodeId p_node);
+	bool _picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p_dy);
+	bool _picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Vector2 &p_pos);
+	void _set_datetime_value(HtmlView &p_view, NodeId p_node, const String &p_value);
+	void _color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, const Vector2 &p_pos);
+	void _open_file_dialog(HtmlView &p_view, NodeId p_node);
+	NodeId color_drag_node = INVALID_NODE;
+	bool color_drag_hue = false;
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
 	void _select_range(HtmlView &p_view, NodeId p_select, const LocalVector<NodeId> &p_options, NodeId p_from, NodeId p_to);
@@ -326,6 +354,11 @@ public:
 	void popup_hover(HtmlView &p_view, NodeId p_node);
 	// ui_up, ui_down, ui_accept, ui_cancel (gamepad, keyboard actions) while the picker is open. True when it was consumed.
 	bool popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event);
+	// The files a file input holds, for the script (the paths) and tests.
+	Vector<String> get_files(NodeId p_node) const;
+	// The file dialog answered (a callback of the display server).
+	void files_chosen(ObjectID p_view, NodeId p_node, uint32_t p_generation, const Vector<String> &p_paths);
+	void set_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths, bool p_fire);
 
 	// Selection API for text fields (selectionStart / selectionEnd / select()).
 	void set_selection(HtmlView &p_view, NodeId p_node, int p_start, int p_end);
