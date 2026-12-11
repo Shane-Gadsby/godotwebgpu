@@ -240,3 +240,13 @@ nearest enclosing stacking context's lists, not to the box (`_collect_rec` recur
 item has draw index -1, so every hosted child Control draws above the page whatever its index. Slots are repositioned on
 `NOTIFICATION_CHILD_ORDER_CHANGED` and child renames without a layout. Toggling `transform` between none and a value is a
 layout change (it makes a containing block); a change between two transforms is paint-only.
+
+Game-art CSS (task 190): `PaintOp::nearest` (image-rendering crisp-edges/pixelated) cuts a painter RUN, so each run has one
+texture filter. `PAINT_STYLEBOX` draws `-godot-stylebox` between background and border/content (`DisplayList::styleboxes`).
+A `PAINT_PUSH_LAYER` with `resource_index >= 0` is a `-godot-material` layer (`DisplayList::materials`, `MaterialSpec`): the
+element and its descendants are drawn into a canvas group, and the material runs over `shape.rect` (border box plus
+`-godot-material-margin`). The painter keys the layer on material and shader, not on its params (`Spec::extra` carries their
+hash into the content), so a uniform change is a `material_set_param`, not a re-record. border-image is drawn as own quads
+(CSS centres repeated tiles; `canvas_item_add_nine_patch` cannot), scaled pieces from cached region textures so neighbours
+never bleed. `TextFragment::clamped` marks lines past a line clamp. `StyleEngine::has_active_animations()` keeps the view
+ticking while a transition runs. Pixel harness against Chrome: `tests/pixel/` (README there).
