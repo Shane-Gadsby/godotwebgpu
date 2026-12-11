@@ -67,6 +67,14 @@ struct MatchedDeclaration {
 	bool overridden = false;
 };
 
+// A transition or animation that finished (CSS Transitions / Animations: transitionend, animationend). Contract addition.
+struct StyleEvent {
+	NodeId node = INVALID_NODE;
+	StringName type; // "transitionend" or "animationend"
+	StringName name; // The property name (transitionend) or animation name (animationend).
+	double elapsed_time = 0.0; // Seconds.
+};
+
 class StyleEngine {
 public:
 	struct Impl;
@@ -99,6 +107,11 @@ public:
 	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).
 	String get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const;
 	Vector<MatchedDeclaration> get_matched_declarations(const Dom &p_dom, NodeId p_node) const;
+
+	// Relative url() in inline style and <style> blocks resolve against this (the document's path). Contract addition.
+	void set_document_base_path(const String &p_path);
+	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
+	Vector<StyleEvent> take_events();
 
 	// Keyframes by name, for the animation code and the editor.
 	const CssRule *find_keyframes(const StringName &p_name) const;

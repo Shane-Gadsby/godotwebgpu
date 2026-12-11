@@ -1,0 +1,586 @@
+/**************************************************************************/
+/*  style_media.cpp                                                       */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "css_values.h"
+
+#include "core/math/math_funcs.h"
+
+// Media Queries 4 and @supports.
+
+namespace HtmlUI {
+
+namespace {
+
+enum Tri { T_FALSE,
+	T_TRUE,
+	T_UNKNOWN };
+
+Tri tri_not(Tri t) {
+	return t == T_UNKNOWN ? T_UNKNOWN : (t == T_TRUE ? T_FALSE : T_TRUE);
+}
+
+struct MediaEval {
+	const MediaEnvironment &env;
+	StyleContext ctx; // For length units: em = 16px, viewport from the environment.
+	ComputedStyle style;
+
+	MediaEval(const MediaEnvironment &p_env) :
+			env(p_env) {
+		ctx.style = &style;
+		ctx.root_font_size = 16.0f;
+		ctx.viewport_w = p_env.viewport_size.x;
+		ctx.viewport_h = p_env.viewport_size.y;
+	}
+};
+
+struct FeatureValue {
+	enum Kind { NONE,
+		NUMBER,
+		LENGTH,
+		RATIO,
+		RESOLUTION,
+		IDENT } kind = NONE;
+	double number = 0.0;
+	String ident;
+};
+
+bool read_feature_value(TokenReader &r, MediaEval &me, FeatureValue &r_out) {
+	const CssToken *k = r.peek();
+	if (!k) {
+		return false;
+	}
+	r_out = FeatureValue();
+	if (k->type == CSS_TOKEN_IDENT) {
+		r_out.kind = FeatureValue::IDENT;
+		r_out.ident = k->value.to_lower();
+		r.next();
+		return true;
+	}
+	if (k->type == CSS_TOKEN_NUMBER) {
+		double n = k->number;
+		r.next();
+		if (r.accept_delim('/')) {
+			double d;
+			if (!css_parse_number(r, me.ctx, d)) {
+				return false;
+			}
+			r_out.kind = FeatureValue::RATIO;
+			r_out.number = d == 0 ? INFINITY : n / d;
+			return true;
+		}
+		r_out.kind = FeatureValue::NUMBER;
+		r_out.number = n;
+		return true;
+	}
+	if (k->type == CSS_TOKEN_DIMENSION) {
+		String u = k->value.to_lower();
+		if (u == "dpi" || u == "dpcm" || u == "dppx" || u == "x") {
+			r_out.kind = FeatureValue::RESOLUTION;
+			r_out.number = u == "dpi" ? k->number / 96.0 : (u == "dpcm" ? k->number * 2.54 / 96.0 : k->number);
+			r.next();
+			return true;
+		}
+		float px;
+		if (css_length_unit_to_px(u, k->number, me.ctx, px)) {
+			r_out.kind = FeatureValue::LENGTH;
+			r_out.number = px;
+			r.next();
+			return true;
+		}
+		return false;
+	}
+	if (k->type == CSS_TOKEN_FUNCTION) {
+		float px;
+		TokenReader save = r;
+		if (css_parse_length(r, me.ctx, px)) {
+			r_out.kind = FeatureValue::LENGTH;
+			r_out.number = px;
+			return true;
+		}
+		r = save;
+		double d;
+		if (css_parse_number(r, me.ctx, d)) {
+			r_out.kind = FeatureValue::NUMBER;
+			r_out.number = d;
+			return true;
+		}
+	}
+	return false;
+}
+
+// Numeric value of a range feature; false when the feature is not numeric.
+bool numeric_feature(const String &p_name, const MediaEnvironment &env, double &r_value, FeatureValue::Kind &r_kind) {
+	if (p_name == "width" || p_name == "device-width") {
+		r_value = env.viewport_size.x;
+		r_kind = FeatureValue::LENGTH;
+	} else if (p_name == "height" || p_name == "device-height") {
+		r_value = env.viewport_size.y;
+		r_kind = FeatureValue::LENGTH;
+	} else if (p_name == "aspect-ratio" || p_name == "device-aspect-ratio") {
+		r_value = env.viewport_size.y > 0 ? env.viewport_size.x / env.viewport_size.y : INFINITY;
+		r_kind = FeatureValue::RATIO;
+	} else if (p_name == "resolution") {
+		r_value = env.device_pixel_ratio;
+		r_kind = FeatureValue::RESOLUTION;
+	} else if (p_name == "-webkit-device-pixel-ratio") {
+		r_value = env.device_pixel_ratio;
+		r_kind = FeatureValue::NUMBER;
+	} else if (p_name == "color") {
+		r_value = 8;
+		r_kind = FeatureValue::NUMBER;
+	} else if (p_name == "color-index" || p_name == "monochrome" || p_name == "grid") {
+		r_value = 0;
+		r_kind = FeatureValue::NUMBER;
+	} else {
+		return false;
+	}
+	return true;
+}
+
+bool compatible(FeatureValue::Kind p_feature, const FeatureValue &v) {
+	if (v.kind == FeatureValue::NUMBER && v.number == 0 && p_feature == FeatureValue::LENGTH) {
+		return true;
+	}
+	return v.kind == p_feature;
+}
+
+bool compare_op(double a, int op, double b) {
+	// op: 0 '<', 1 '<=', 2 '>', 3 '>=', 4 '='
+	switch (op) {
+		case 0:
+			return a < b;
+		case 1:
+			return a <= b || Math::is_equal_approx(a, b);
+		case 2:
+			return a > b;
+		case 3:
+			return a >= b || Math::is_equal_approx(a, b);
+		default:
+			return Math::is_equal_approx(a, b) || (Math::is_inf(a) && Math::is_inf(b));
+	}
+}
+
+String discrete_feature(const String &n, const MediaEnvironment &env, bool &r_known) {
+	r_known = true;
+	if (n == "orientation") {
+		return env.viewport_size.y >= env.viewport_size.x ? "portrait" : "landscape";
+	}
+	if (n == "prefers-color-scheme") {
+		return env.prefers_dark ? "dark" : "light";
+	}
+	if (n == "prefers-reduced-motion") {
+		return env.prefers_reduced_motion ? "reduce" : "no-preference";
+	}
+	if (n == "hover" || n == "any-hover") {
+		return env.hover ? "hover" : "none";
+	}
+	if (n == "pointer" || n == "any-pointer") {
+		return env.pointer_fine ? "fine" : "coarse";
+	}
+	if (n == "prefers-contrast") {
+		return "no-preference";
+	}
+	if (n == "forced-colors" || n == "inverted-colors") {
+		return "none";
+	}
+	if (n == "update") {
+		return "fast";
+	}
+	if (n == "scripting") {
+		return "enabled";
+	}
+	if (n == "display-mode") {
+		return "browser";
+	}
+	if (n == "color-gamut") {
+		return "srgb";
+	}
+	if (n == "dynamic-range") {
+		return "standard";
+	}
+	if (n == "overflow-block" || n == "overflow-inline") {
+		return "scroll";
+	}
+	if (n == "scan") {
+		return "progressive";
+	}
+	if (n == "prefers-reduced-transparency" || n == "prefers-reduced-data") {
+		return "no-preference";
+	}
+	r_known = false;
+	return String();
+}
+
+Tri eval_feature(TokenReader inner, MediaEval &me) {
+	const CssToken *first = inner.peek();
+	if (!first) {
+		return T_UNKNOWN;
+	}
+	// Plain / boolean: name [: value].
+	if (first->type == CSS_TOKEN_IDENT) {
+		TokenReader probe = inner;
+		probe.next();
+		if (probe.at_end() || probe.peek_type(CSS_TOKEN_COLON)) {
+			String name = first->value.to_lower();
+			inner.next();
+			bool has_value = inner.accept(CSS_TOKEN_COLON);
+			FeatureValue val;
+			if (has_value && (!read_feature_value(inner, me, val) || !inner.at_end())) {
+				return T_UNKNOWN;
+			}
+			int prefix = 0; // 1 min, 2 max
+			if (name.begins_with("min-")) {
+				prefix = 1;
+				name = name.substr(4);
+			} else if (name.begins_with("max-")) {
+				prefix = 2;
+				name = name.substr(4);
+			}
+			double fv;
+			FeatureValue::Kind fk;
+			if (numeric_feature(name, me.env, fv, fk)) {
+				if (!has_value) {
+					return prefix ? T_UNKNOWN : (fv != 0 ? T_TRUE : T_FALSE);
+				}
+				if (!compatible(fk, val)) {
+					return T_UNKNOWN;
+				}
+				if (prefix == 1) {
+					return compare_op(fv, 3, val.number) ? T_TRUE : T_FALSE;
+				}
+				if (prefix == 2) {
+					return compare_op(fv, 1, val.number) ? T_TRUE : T_FALSE;
+				}
+				return compare_op(fv, 4, val.number) ? T_TRUE : T_FALSE;
+			}
+			if (prefix) {
+				return T_UNKNOWN;
+			}
+			if (name == "-godot-input" || name == "input") {
+				if (!has_value) {
+					return me.env.input_gamepad ? T_TRUE : T_FALSE;
+				}
+				if (val.kind != FeatureValue::IDENT) {
+					return T_UNKNOWN;
+				}
+				if (val.ident == "gamepad") {
+					return me.env.input_gamepad ? T_TRUE : T_FALSE;
+				}
+				if (val.ident == "mouse" || val.ident == "keyboard" || val.ident == "pointer") {
+					return me.env.input_gamepad ? T_FALSE : T_TRUE;
+				}
+				return T_FALSE;
+			}
+			bool known;
+			String current = discrete_feature(name, me.env, known);
+			if (!known) {
+				return T_UNKNOWN;
+			}
+			if (!has_value) {
+				return (current == "none" || current == "no-preference" || current == "false") ? T_FALSE : T_TRUE;
+			}
+			if (val.kind != FeatureValue::IDENT) {
+				return T_UNKNOWN;
+			}
+			return current == val.ident ? T_TRUE : T_FALSE;
+		}
+	}
+	// Range: [value op name], [name op value], [value op name op value].
+	struct Item {
+		bool is_name = false;
+		String name;
+		FeatureValue value;
+	};
+	Item items[3];
+	int ops[2];
+	int n = 0, nops = 0;
+	while (!inner.at_end()) {
+		if (n > nops + 0 && n == nops) {
+			break;
+		}
+		Item it;
+		const CssToken *k = inner.peek();
+		if (k->type == CSS_TOKEN_IDENT && numeric_feature(k->value.to_lower(), me.env, it.value.number, it.value.kind)) {
+			it.is_name = true;
+			it.name = k->value.to_lower();
+			inner.next();
+		} else if (!read_feature_value(inner, me, it.value)) {
+			return T_UNKNOWN;
+		}
+		if (n >= 3) {
+			return T_UNKNOWN;
+		}
+		items[n++] = it;
+		if (inner.at_end()) {
+			break;
+		}
+		// Operator.
+		int op;
+		if (inner.accept_delim('<')) {
+			op = inner.accept_delim('=') ? 1 : 0;
+		} else if (inner.accept_delim('>')) {
+			op = inner.accept_delim('=') ? 3 : 2;
+		} else if (inner.accept_delim('=')) {
+			op = 4;
+		} else {
+			return T_UNKNOWN;
+		}
+		if (nops >= 2) {
+			return T_UNKNOWN;
+		}
+		ops[nops++] = op;
+	}
+	if (n != nops + 1 || n < 2) {
+		return T_UNKNOWN;
+	}
+	// Evaluate each comparison in turn.
+	for (int i = 0; i < nops; i++) {
+		const Item &a = items[i], &b = items[i + 1];
+		if (a.is_name == b.is_name) {
+			return T_UNKNOWN;
+		}
+		const Item &feat = a.is_name ? a : b;
+		const Item &val = a.is_name ? b : a;
+		double fv;
+		FeatureValue::Kind fk;
+		if (!numeric_feature(feat.name, me.env, fv, fk) || !compatible(fk, val.value)) {
+			return T_UNKNOWN;
+		}
+		if (!compare_op(a.is_name ? fv : val.value.number, ops[i], b.is_name ? fv : val.value.number)) {
+			return T_FALSE;
+		}
+	}
+	return T_TRUE;
+}
+
+Tri eval_condition(TokenReader &r, MediaEval &me, bool p_allow_or);
+
+Tri eval_in_parens(TokenReader &r, MediaEval &me) {
+	const CssToken *k = r.peek();
+	if (!k) {
+		return T_UNKNOWN;
+	}
+	if (k->type == CSS_TOKEN_OPEN_PAREN) {
+		TokenReader inner;
+		r.enter_block(inner);
+		// A nested condition starts with `not` or another parenthesis.
+		if (inner.peek_ident("not") || inner.peek_type(CSS_TOKEN_OPEN_PAREN)) {
+			TokenReader copy = inner;
+			Tri t = eval_condition(copy, me, true);
+			if (copy.at_end()) {
+				return t;
+			}
+		}
+		return eval_feature(inner, me);
+	}
+	if (k->type == CSS_TOKEN_FUNCTION) {
+		TokenReader inner;
+		r.enter_block(inner);
+		return T_UNKNOWN; // <general-enclosed>
+	}
+	return T_UNKNOWN;
+}
+
+Tri eval_condition(TokenReader &r, MediaEval &me, bool p_allow_or) {
+	if (r.accept_ident("not")) {
+		return tri_not(eval_in_parens(r, me));
+	}
+	Tri result = eval_in_parens(r, me);
+	int mode = 0; // 1 and, 2 or
+	while (!r.at_end()) {
+		int m;
+		if (r.accept_ident("and")) {
+			m = 1;
+		} else if (p_allow_or && r.accept_ident("or")) {
+			m = 2;
+		} else {
+			break;
+		}
+		if (mode != 0 && mode != m) {
+			return T_UNKNOWN;
+		}
+		mode = m;
+		Tri next = eval_in_parens(r, me);
+		if (m == 1) {
+			result = (result == T_FALSE || next == T_FALSE) ? T_FALSE : (result == T_UNKNOWN || next == T_UNKNOWN ? T_UNKNOWN : T_TRUE);
+		} else {
+			result = (result == T_TRUE || next == T_TRUE) ? T_TRUE : (result == T_UNKNOWN || next == T_UNKNOWN ? T_UNKNOWN : T_FALSE);
+		}
+	}
+	return result;
+}
+
+} // namespace
+
+bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironment &p_env) {
+	MediaEval me(p_env);
+	TokenReader all(p_prelude);
+	if (all.at_end()) {
+		return true;
+	}
+	TokenReader part;
+	while (all.split_comma(part)) {
+		bool negate = false, only = false;
+		if (part.accept_ident("not")) {
+			negate = true;
+		} else if (part.accept_ident("only")) {
+			only = true;
+		}
+		(void)only;
+		Tri result;
+		const CssToken *k = part.peek();
+		if (!k) {
+			continue;
+		}
+		if (k->type == CSS_TOKEN_IDENT) {
+			String type = k->value.to_lower();
+			part.next();
+			bool type_match = type == "all" || type == "screen";
+			if (part.accept_ident("and")) {
+				Tri cond = eval_condition(part, me, false);
+				result = (type_match ? cond : T_FALSE);
+			} else {
+				result = type_match ? T_TRUE : T_FALSE;
+			}
+			if (!part.at_end()) {
+				result = T_UNKNOWN;
+			}
+			if (negate) {
+				result = tri_not(result);
+			}
+		} else {
+			if (negate) {
+				// `not (cond)` was consumed as the keyword; evaluate the rest and negate.
+				result = tri_not(eval_in_parens(part, me));
+				while (!part.at_end() && (part.accept_ident("and"))) {
+					Tri next = eval_in_parens(part, me);
+					result = (result == T_FALSE || next == T_FALSE) ? T_FALSE : (result == T_UNKNOWN || next == T_UNKNOWN ? T_UNKNOWN : T_TRUE);
+				}
+			} else {
+				result = eval_condition(part, me, true);
+			}
+			if (!part.at_end()) {
+				result = T_UNKNOWN;
+			}
+		}
+		if (result == T_TRUE) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// ---- @supports ----
+
+static Tri supports_in_parens(TokenReader &r);
+
+static Tri supports_condition(TokenReader &r) {
+	if (r.accept_ident("not")) {
+		return tri_not(supports_in_parens(r));
+	}
+	Tri result = supports_in_parens(r);
+	int mode = 0;
+	while (!r.at_end()) {
+		int m;
+		if (r.accept_ident("and")) {
+			m = 1;
+		} else if (r.accept_ident("or")) {
+			m = 2;
+		} else {
+			return T_UNKNOWN;
+		}
+		if (mode && mode != m) {
+			return T_UNKNOWN;
+		}
+		mode = m;
+		Tri next = supports_in_parens(r);
+		if (m == 1) {
+			result = (result == T_TRUE && next == T_TRUE) ? T_TRUE : T_FALSE;
+		} else {
+			result = (result == T_TRUE || next == T_TRUE) ? T_TRUE : T_FALSE;
+		}
+	}
+	return result;
+}
+
+static Tri supports_in_parens(TokenReader &r) {
+	const CssToken *k = r.peek();
+	if (!k) {
+		return T_FALSE;
+	}
+	if (k->type == CSS_TOKEN_FUNCTION) {
+		bool is_selector = css_ascii_eq(k->value, "selector");
+		TokenReader inner;
+		r.enter_block(inner);
+		if (is_selector) {
+			CssTokenList toks;
+			while (!inner.at_end()) {
+				toks.push_back(*inner.next());
+			}
+			SelectorList list;
+			return css_parse_selector_list(toks, list) ? T_TRUE : T_FALSE;
+		}
+		return T_FALSE;
+	}
+	if (k->type != CSS_TOKEN_OPEN_PAREN) {
+		return T_FALSE;
+	}
+	TokenReader inner;
+	r.enter_block(inner);
+	if (inner.peek_ident("not") || inner.peek_type(CSS_TOKEN_OPEN_PAREN)) {
+		TokenReader copy = inner;
+		Tri t = supports_condition(copy);
+		if (copy.at_end()) {
+			return t;
+		}
+	}
+	// (property: value)
+	const CssToken *name = inner.next();
+	if (!name || name->type != CSS_TOKEN_IDENT || !inner.accept(CSS_TOKEN_COLON)) {
+		return T_FALSE;
+	}
+	CssTokenList value;
+	while (!inner.at_end()) {
+		value.push_back(*inner.next());
+	}
+	// Trailing !important is allowed in the test.
+	while (!value.is_empty() && value[value.size() - 1].type == CSS_TOKEN_WHITESPACE) {
+		value.remove_at(value.size() - 1);
+	}
+	return css_declaration_is_valid(StringName(name->value.begins_with("--") ? name->value : name->value.to_lower()), value) ? T_TRUE : T_FALSE;
+}
+
+bool css_supports_condition_matches(const CssTokenList &p_prelude) {
+	TokenReader r(p_prelude);
+	Tri t = supports_condition(r);
+	return t == T_TRUE && r.at_end();
+}
+
+} // namespace HtmlUI

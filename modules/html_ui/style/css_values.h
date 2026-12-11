@@ -1,0 +1,357 @@
+/**************************************************************************/
+/*  css_values.h                                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "computed_style.h"
+#include "css_properties.gen.h"
+#include "style_engine.h"
+
+// Internal API of the style package: value parsing, computation and serialisation. Not a contract header.
+
+namespace HtmlUI {
+
+// ---- Small helpers ----
+
+// ASCII case-insensitive comparison of a token's text with a lower-case C string.
+bool css_ascii_eq(const String &p_text, const char *p_lower);
+
+struct CssKeyword {
+	const char *name;
+	int value;
+};
+// Index into p_table (count entries) of the keyword equal to p_ident, ASCII case-insensitively; -1 if none.
+int css_find_keyword(const String &p_ident, const CssKeyword *p_table, int p_count);
+template <int N>
+_FORCE_INLINE_ int css_find_keyword(const String &p_ident, const CssKeyword (&p_table)[N]) {
+	int i = css_find_keyword(p_ident, p_table, N);
+	return i < 0 ? -1 : p_table[i].value;
+}
+template <int N>
+_FORCE_INLINE_ const char *css_keyword_name(int p_value, const CssKeyword (&p_table)[N]) {
+	for (int i = 0; i < N; i++) {
+		if (p_table[i].value == p_value) {
+			return p_table[i].name;
+		}
+	}
+	return "";
+}
+
+// A cursor over a token list that skips whitespace.
+struct TokenReader {
+	const CssToken *t = nullptr;
+	int n = 0;
+	int i = 0;
+
+	TokenReader() {}
+	TokenReader(const CssTokenList &p_list) :
+			t(p_list.ptr()), n(p_list.size()) {}
+	TokenReader(const CssToken *p_tokens, int p_count) :
+			t(p_tokens), n(p_count) {}
+
+	void skip_ws() {
+		while (i < n && t[i].type == CSS_TOKEN_WHITESPACE) {
+			i++;
+		}
+	}
+	bool at_end() {
+		skip_ws();
+		return i >= n || t[i].type == CSS_TOKEN_EOF;
+	}
+	const CssToken *peek() {
+		return at_end() ? nullptr : &t[i];
+	}
+	const CssToken *next() {
+		if (at_end()) {
+			return nullptr;
+		}
+		return &t[i++];
+	}
+	bool peek_type(CssTokenType p_type) {
+		const CssToken *k = peek();
+		return k && k->type == p_type;
+	}
+	bool peek_ident(const char *p_lower) {
+		const CssToken *k = peek();
+		return k && k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, p_lower);
+	}
+	bool accept_ident(const char *p_lower) {
+		if (peek_ident(p_lower)) {
+			i++;
+			return true;
+		}
+		return false;
+	}
+	bool accept(CssTokenType p_type) {
+		if (peek_type(p_type)) {
+			i++;
+			return true;
+		}
+		return false;
+	}
+	bool peek_delim(char32_t p_c) {
+		const CssToken *k = peek();
+		return k && k->type == CSS_TOKEN_DELIM && k->value.length() == 1 && k->value[0] == p_c;
+	}
+	bool accept_delim(char32_t p_c) {
+		if (peek_delim(p_c)) {
+			i++;
+			return true;
+		}
+		return false;
+	}
+	// Positioned on a FUNCTION or OPEN_PAREN / OPEN_SQUARE token: consumes through the matching close and returns the
+	// tokens inside in r_inner.
+	bool enter_block(TokenReader &r_inner);
+	// Reads the tokens up to (not including) the next top-level comma into r_part and consumes the comma. False when
+	// the reader is at its end.
+	bool split_comma(TokenReader &r_part);
+	TokenReader rest() const {
+		return TokenReader(t + i, n - i);
+	}
+};
+
+// ---- Font metrics ----
+
+struct FontMetrics {
+	float ascent = 0.0f;
+	float descent = 0.0f;
+	float line_gap = 0.0f;
+	float x_height = 0.0f;
+	float cap_height = 0.0f;
+	float zero_advance = 0.0f; // advance of "0" ('ch')
+	float ideograph_advance = 0.0f; // 'ic'
+};
+typedef bool (*FontMetricsProvider)(const ComputedStyle &p_style, FontMetrics &r_metrics);
+// The layout package registers the real font lookup; without one, proportional estimates of a typical serif font are used.
+void css_set_font_metrics_provider(FontMetricsProvider p_provider);
+FontMetrics css_get_font_metrics(const ComputedStyle &p_style);
+
+// ---- Calc ----
+
+class CalcNode : public RefCounted {
+	GDCLASS(CalcNode, RefCounted);
+
+public:
+	enum Op : uint8_t {
+		OP_LEAF, // px + pct%
+		OP_SUM, // args[0] + args[1]
+		OP_SCALE, // args[0] * scale
+		OP_MIN, // min(args...)
+		OP_MAX, // max(args...)
+		OP_CLAMP, // max(args[0], min(args[1], args[2]))
+	};
+	Op op = OP_LEAF;
+	float px = 0.0f;
+	float pct = 0.0f;
+	float scale = 1.0f;
+	Vector<Ref<CalcNode>> args;
+
+	float eval(float p_basis) const;
+	String to_text() const; // The inside of calc(): "10px + 50%", used for serialisation.
+	static bool equal(const CalcNode *p_a, const CalcNode *p_b);
+	static Ref<CalcNode> make_leaf(float p_px, float p_pct);
+};
+
+// The result of parsing a calc()/min()/max()/clamp() (or a plain numeric token) in some value context.
+struct CalcValue {
+	enum Type : uint8_t {
+		NUMBER,
+		LENGTH_PERCENT, // <length>, <percentage> or a mix (px, pct)
+		ANGLE, // number holds degrees
+		TIME, // number holds seconds
+	};
+	Type type = NUMBER;
+	double number = 0.0;
+	float px = 0.0f;
+	float pct = 0.0f;
+	Ref<CalcNode> node; // Set when the expression cannot be reduced to px + pct.
+	bool has_length = false; // A length (px) component took part; false for a pure percentage.
+
+	bool is_linear() const { return node.is_null(); }
+};
+
+// ---- Computation context ----
+
+struct StyleContext {
+	ComputedStyle *style = nullptr; // The style being built (scratch for validation).
+	const ComputedStyle *parent = nullptr;
+	const ComputedStyle *font_basis = nullptr; // What em/ex/ch/lh refer to: style normally, parent for font-size.
+	float root_font_size = 16.0f;
+	float viewport_w = 1280.0f;
+	float viewport_h = 720.0f;
+	const String *base_path = nullptr; // For url() resolution.
+	const Dom *dom = nullptr; // For attr().
+	NodeId node = INVALID_NODE;
+	// Written by the font-size property: 0..7 for xx-small..xxx-large, 8 for any other value, -1 untouched.
+	mutable int font_size_keyword = -1;
+	// Percentages of font-size-relative values etc. never need more than this.
+	const ComputedStyle &basis() const { return font_basis ? *font_basis : *style; }
+	Color current_color() const { return style ? style->color : Color(0, 0, 0); }
+};
+
+// ---- Numbers, lengths, angles, times ----
+
+String css_format_number(double p_value); // Up to 6 significant digits, no trailing zeros, "-0" -> "0".
+
+enum LengthFlags : uint32_t {
+	LP_AUTO = 1 << 0,
+	LP_NONE = 1 << 1,
+	LP_CONTENT_KEYWORDS = 1 << 2, // min-content, max-content, fit-content
+	LP_NORMAL = 1 << 3,
+	LP_NO_PERCENT = 1 << 4,
+	LP_NON_NEGATIVE = 1 << 5,
+	LP_FIT_CONTENT_FUNCTION = 1 << 6,
+};
+
+// Converts a dimension with a length unit to px. False for an unknown unit.
+bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleContext &p_ctx, float &r_px);
+
+bool css_parse_calc(TokenReader &r_reader, const StyleContext &p_ctx, CalcValue &r_out); // At a FUNCTION token.
+Length css_length_from_calc(const CalcValue &p_value);
+
+// <length-percentage> and the keywords p_flags allow. Consumes the value on success; on failure the reader is unspecified.
+bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ctx, Length &r_out, uint32_t p_flags = 0);
+bool css_parse_length(TokenReader &r_reader, const StyleContext &p_ctx, float &r_px, bool p_non_negative = false); // Also bare 0.
+bool css_parse_number(TokenReader &r_reader, const StyleContext &p_ctx, double &r_out); // <number> or calc() to a number.
+bool css_parse_integer(TokenReader &r_reader, const StyleContext &p_ctx, int &r_out);
+bool css_parse_angle(TokenReader &r_reader, const StyleContext &p_ctx, double &r_degrees, bool p_zero_ok = false);
+bool css_parse_time(TokenReader &r_reader, const StyleContext &p_ctx, double &r_seconds);
+bool css_parse_percentage_or_number(TokenReader &r_reader, const StyleContext &p_ctx, double &r_fraction); // 50% and 0.5 -> 0.5
+bool css_parse_position(TokenReader &r_reader, const StyleContext &p_ctx, Length r_out[2], int p_max_items = 4); // <position>, 1 to 4 values.
+
+// ---- Colours ----
+
+// Named colours, hex, rgb()/rgba()/hsl()/hsla()/hwb()/lab()/lch()/oklab()/oklch()/color()/color-mix(), transparent,
+// currentcolor (resolved from p_ctx.style) and the system colours.
+bool css_parse_color(TokenReader &r_reader, const StyleContext &p_ctx, Color &r_out);
+String css_serialize_color(const Color &p_color); // "rgb(0, 0, 0)" / "rgba(0, 0, 0, 0.5)" as getComputedStyle does.
+bool css_named_color(const String &p_name, Color &r_out);
+Color css_srgb_to_linear(const Color &p_c);
+Color css_linear_to_srgb(const Color &p_c);
+
+// ---- Images ----
+
+bool css_parse_gradient(TokenReader &r_reader, const StyleContext &p_ctx, Gradient &r_out); // At a *-gradient( FUNCTION.
+String css_resolve_url(const String &p_url, const String &p_base_path);
+bool css_parse_url(TokenReader &r_reader, const StyleContext &p_ctx, String &r_url); // url(...) token or function.
+bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer); // none, url(), gradient
+
+// ---- Misc value grammars ----
+
+bool css_parse_easing(TokenReader &r_reader, const StyleContext &p_ctx, EasingFunction &r_out);
+String css_serialize_easing(const EasingFunction &p_easing);
+float css_easing_eval(const EasingFunction &p_easing, float p_t);
+bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, bool p_box, Vector<Shadow> &r_out);
+bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<TransformFunction> &r_out);
+bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx, GridTrackList &r_out, bool p_allow_line_names = true);
+bool css_parse_grid_auto_tracks(TokenReader &r_reader, const StyleContext &p_ctx, Vector<GridTrackSize> &r_out);
+bool css_parse_grid_line(TokenReader &r_reader, const StyleContext &p_ctx, GridLine &r_out);
+bool css_parse_align_value(TokenReader &r_reader, AlignValue &r_out, int p_kind); // 0 content, 1 items, 2 self
+
+// ---- Custom properties and var() ----
+
+// True when the token list contains var() (at any depth).
+bool css_has_var(const CssTokenList &p_tokens);
+bool css_has_var(const CssToken *p_tokens, int p_count);
+// Where var() looks custom properties up. lookup() returns null for a missing or invalid (guaranteed-invalid) property.
+struct VarLookup {
+	virtual const CssTokenList *lookup(const StringName &p_name) = 0;
+	virtual ~VarLookup() {}
+};
+// Substitutes var() references. False when a reference has no value and no fallback ("invalid at computed-value time").
+bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_lookup, CssTokenList &r_out, int p_depth = 0);
+String css_serialize_tokens(const CssToken *p_tokens, int p_count);
+String css_serialize_tokens(const CssTokenList &p_tokens);
+
+// ---- Property machinery (style_apply.cpp, style_shorthand.cpp) ----
+
+CssProp css_property_from_name(const StringName &p_name); // Longhands, shorthands and aliases; CSS_PROP_INVALID if unknown.
+bool css_is_inherited(CssProp p_prop);
+_FORCE_INLINE_ bool css_is_shorthand(CssProp p_prop) { return p_prop >= CSS_PROP_LONGHAND_COUNT && p_prop < CSS_PROP_COUNT; }
+const CssPropertyInfo &css_property_info(CssProp p_prop);
+
+// One longhand's value after shorthand expansion.
+struct LonghandValue {
+	CssProp prop = CSS_PROP_INVALID;
+	CssTokenList value;
+};
+// Splits a shorthand's value into per-longhand token lists (CSS Cascade: unlisted longhands get their initial value, so
+// they are included with an explicit initial). False when the value does not match the shorthand's grammar.
+bool css_expand_shorthand(CssProp p_shorthand, const CssTokenList &p_value, const StyleContext &p_ctx, Vector<LonghandValue> &r_out);
+
+// Applies one longhand's value (tokens, without !important) to p_ctx.style. CSS-wide keywords are handled by the caller.
+// False when the tokens do not match the property's grammar.
+bool css_apply_longhand(CssProp p_prop, const CssToken *p_tokens, int p_count, const StyleContext &p_ctx);
+// Copies one longhand from p_from to p_to (inherit / initial / unset / animation).
+void css_copy_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &p_to);
+// Field accessors for animation and serialisation; nullptr when the property is not stored that way.
+Length *css_length_field(CssProp p_prop, ComputedStyle &p_style);
+float *css_float_field(CssProp p_prop, ComputedStyle &p_style);
+Color *css_color_field(CssProp p_prop, ComputedStyle &p_style);
+const ComputedStyle &css_initial_style();
+void css_style_inherit_from(const ComputedStyle &p_parent, ComputedStyle &r_style); // Copies the inherited longhands.
+// Post-cascade fix-ups: border/outline widths (0 for none, snapped), blockification, overflow combinations.
+void css_style_finalize(ComputedStyle &r_style, const ComputedStyle *p_parent, bool p_is_root);
+// Applies the font-size keyword (0..7, from StyleContext::font_size_keyword) for the style's family: monospace is 13px at medium.
+void css_apply_font_size_keyword(ComputedStyle &r_style, int p_keyword);
+// Orders properties so that dependencies (font-size, color, line-height) compute first.
+const uint16_t *css_property_apply_order(int &r_count);
+
+// Bit set describing what changed between two styles.
+enum StyleDiff : uint8_t {
+	STYLE_DIFF_LAYOUT = 1,
+	STYLE_DIFF_PAINT = 2,
+	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
+};
+uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b);
+bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
+
+// ---- Serialisation (getComputedStyle) ----
+
+String css_serialize_length(const Length &p_length);
+String css_serialize_property(CssProp p_prop, const ComputedStyle &p_style); // Longhands and the common shorthands.
+const char *css_cursor_name(uint8_t p_cursor);
+const char *css_list_style_type_name(uint8_t p_type);
+
+// True when p_name is a supported property (or a custom property) and p_value parses for it. var() is taken as valid.
+bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_value);
+
+// ---- Media queries and @supports (style_media.cpp) ----
+
+bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironment &p_env);
+bool css_supports_condition_matches(const CssTokenList &p_prelude);
+
+// ---- Animation hooks used by the engine (style_animation.cpp) ----
+
+bool css_interpolate_property(CssProp p_prop, const ComputedStyle &p_from, const ComputedStyle &p_to, double p_t, ComputedStyle &r_out);
+bool css_property_is_animatable(CssProp p_prop, bool p_allow_discrete);
+
+} // namespace HtmlUI
