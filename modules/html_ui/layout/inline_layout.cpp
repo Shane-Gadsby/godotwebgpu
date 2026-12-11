@@ -745,10 +745,16 @@ void FlowCtx::free_ifc_results(BoxId p_root) {
 			bx.lines.clear();
 			paragraph_cache_release(bx.paragraph);
 			bx.paragraph = RID();
+		} else {
+			// A box the layout leaves without a place (collapsed white space, an empty inline) keeps the rectangle it has: in a
+			// layout from scratch that is none, and a layout of an old tree must not keep the last one's.
+			bx.border_rect = Rect2();
 		}
 		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 			if (b(c).type == BOX_TEXT || b(c).type == BOX_INLINE) {
 				stack.push_back(c);
+			} else if (is_out_of_flow(c)) {
+				b(c).border_rect = Rect2(); // the static position of an out-of-flow box is where the line leaves it
 			}
 		}
 	}

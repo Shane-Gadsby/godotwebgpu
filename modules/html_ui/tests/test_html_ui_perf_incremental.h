@@ -1,0 +1,730 @@
+/**************************************************************************/
+/*  test_html_ui_perf_incremental.h                                            */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/math/random_pcg.h"
+#include "core/os/os.h"
+#include "core/string/print_string.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/layout/paragraph_cache.h"
+#include "modules/html_ui/style/style_engine.h"
+#include "modules/html_ui/tests/test_html_ui_perf.h"
+
+#include <initializer_list>
+
+// Incremental layout under auto-size ancestors (TASKS.md 2.92 follow-up 3). Every check lays a document out incrementally
+// after an edit and compares the whole box tree, box for box, with a layout from scratch: fixtures of nested blocks,
+// wrapping inline text, flex, grid, tables, floats, positioned boxes and intrinsic sizing, then a randomised run of many
+// edits on each. The expectation is "equal"; the tests also count how many edits took the incremental path, so a change that
+// quietly gives up (always laying out in full) fails them.
+
+namespace TestHtmlUIIncremental {
+
+using namespace HtmlUI;
+
+static const char *BASE_CSS = R"(
+* { box-sizing: border-box; }
+body { margin: 8px; font-family: PerfInter; font-size: 14px; }
+.card { padding: 6px; margin: 4px 0; border: 1px solid #888; }
+p { margin: 6px 0; }
+.flex { display: flex; }
+.col { flex-direction: column; }
+.wrap { flex-wrap: wrap; }
+.item { padding: 4px; margin: 2px; }
+.grow { flex: 1 1 auto; }
+.grid { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
+.grid2 { display: grid; grid-template-columns: 1fr 2fr; }
+.rel { position: relative; }
+.abs { position: absolute; left: 4px; top: 4px; }
+.ib { display: inline-block; padding: 3px; border: 1px solid #444; }
+.fit { width: fit-content; }
+.mc { width: min-content; }
+.fl { float: left; width: 60px; height: 40px; }
+.big { font-size: 22px; }
+.pad { padding: 14px; }
+.hid { display: none; }
+.sc { overflow: auto; }
+.nowrap { white-space: nowrap; }
+table { border-collapse: collapse; }
+td { padding: 3px; border: 1px solid #666; }
+)";
+
+struct Fixture {
+	// One scripted edit: element id, kind and value. Kind "t" replaces the element's first text child, "c" sets the class
+	// attribute, "s" the style attribute, "a" appends a child element holding the value as text, "r" removes the last child.
+	struct Edit {
+		const char *id;
+		const char *kind;
+		const char *value;
+	};
+};
+
+struct IncPage {
+	Dom dom;
+	StyleEngine engine;
+	StyleResult result;
+	CssStyleSheetData sheet;
+	CssStyleSheetData extra_sheet;
+	LayoutTree tree;
+	LayoutEngine layout;
+	Vector2 viewport = Vector2(800, 600);
+	bool layout_was_incremental = false;
+	bool relaid_out = false;
+	int incremental_count = 0;
+	int update_count = 0;
+	double t_style = 0; // microseconds of the last update()
+	double t_layout = 0;
+
+	IncPage(const String &p_html, const String &p_css, const Vector2 &p_viewport = Vector2(800, 600)) {
+		viewport = p_viewport;
+		tree.incremental_enabled = true;
+		FontResolver::clear_font_faces();
+		FontResolver::register_font_face("PerfInter", 400, FONT_STYLE_NORMAL, TestHtmlUIPerf::Page::load_font());
+		html_parse_document("<html><body>" + p_html + "</body></html>", dom);
+		css_parse_stylesheet(String(BASE_CSS) + p_css, sheet);
+		Vector<StyleSheetEntry> sheets;
+		StyleSheetEntry e;
+		e.sheet = &sheet;
+		sheets.push_back(e);
+		engine.set_sheets(sheets);
+		MediaEnvironment env;
+		env.viewport_size = viewport;
+		engine.set_environment(env);
+		update(true);
+	}
+
+	~IncPage() {
+		tree.clear();
+		paragraph_cache_clear();
+		FontResolver::clear_font_faces();
+	}
+
+	// What HtmlView::_update does: style, then layout when anything is layout dirty.
+	void update(bool p_full = false) {
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		engine.update(dom, result, p_full);
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		uint8_t flags = 0;
+		for (uint32_t i = 0; i < dom.size(); i++) {
+			if (dom.is_alive(i)) {
+				flags |= dom.get(i).dirty;
+			}
+		}
+		relaid_out = false;
+		layout_was_incremental = false;
+		if (p_full || (flags & DIRTY_LAYOUT)) {
+			const uint32_t before = tree.incremental_layouts;
+			layout.layout(dom, result, viewport, tree);
+			relaid_out = true;
+			layout_was_incremental = tree.incremental_layouts != before;
+			update_count++;
+			incremental_count += layout_was_incremental ? 1 : 0;
+		}
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		t_style = double(t1 - t0);
+		t_layout = double(t2 - t1);
+		for (uint32_t i = 0; i < dom.size(); i++) {
+			if (dom.is_alive(i)) {
+				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+			}
+		}
+	}
+
+	NodeId id(const char *p_id) { return dom.get_element_by_id(StringName(p_id)); }
+
+	// The box tree compared with one laid out from scratch; empty when equal.
+	String diff_from_scratch() {
+		LayoutTree fresh;
+		LayoutEngine engine2;
+		engine2.layout(dom, result, viewport, fresh);
+		String d = TestHtmlUIPerf::compare_trees(tree, fresh);
+		if (d.is_empty()) {
+			d = more_differences(tree, fresh);
+		}
+		return d;
+	}
+
+	// What TestHtmlUIPerf::compare_trees leaves out: every side of the edges, and the positioned boxes of each containing block.
+	static String more_differences(const LayoutTree &p_a, const LayoutTree &p_b) {
+		struct Pair {
+			BoxId a, b;
+		};
+		LocalVector<Pair> stack;
+		stack.push_back({ 0, 0 });
+		while (!stack.is_empty()) {
+			Pair p = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const Box &x = p_a.boxes[p.a];
+			const Box &y = p_b.boxes[p.b];
+			const String where = vformat("box %d (node %d, type %d)", (int)p.a, (int)x.node, (int)x.type);
+			const float xe[12] = { x.margin.top, x.margin.right, x.margin.bottom, x.margin.left, x.padding.top, x.padding.right, x.padding.bottom, x.padding.left, x.border.top, x.border.right, x.border.bottom, x.border.left };
+			const float ye[12] = { y.margin.top, y.margin.right, y.margin.bottom, y.margin.left, y.padding.top, y.padding.right, y.padding.bottom, y.padding.left, y.border.top, y.border.right, y.border.bottom, y.border.left };
+			for (int i = 0; i < 12; i++) {
+				if (Math::abs(xe[i] - ye[i]) > 0.001f) {
+					return where + vformat(": edge %d is %f, not %f", i, xe[i], ye[i]);
+				}
+			}
+			if (x.type != BOX_TEXT && x.type != BOX_INLINE && (Math::abs(x.scroll_offset.x - y.scroll_offset.x) > 0.001f)) {
+				return where + ": scroll offset differs";
+			}
+			BoxId ca = x.first_child, cb = y.first_child;
+			LocalVector<Pair> kids;
+			while (ca != INVALID_BOX && cb != INVALID_BOX) {
+				kids.push_back({ ca, cb });
+				ca = p_a.boxes[ca].next_sibling;
+				cb = p_b.boxes[cb].next_sibling;
+			}
+			for (int i = (int)kids.size() - 1; i >= 0; i--) {
+				stack.push_back(kids[i]);
+			}
+		}
+		// The lists of positioned boxes, by node, in order.
+		HashMap<NodeId, Vector<NodeId>> fa, fb;
+		for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : p_a.positioned_children) {
+			Vector<NodeId> &v = fa[p_a.boxes[kv.key].node];
+			for (BoxId d : kv.value) {
+				v.push_back(p_a.boxes[d].node);
+			}
+		}
+		for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : p_b.positioned_children) {
+			Vector<NodeId> &v = fb[p_b.boxes[kv.key].node];
+			for (BoxId d : kv.value) {
+				v.push_back(p_b.boxes[d].node);
+			}
+		}
+		for (const KeyValue<NodeId, Vector<NodeId>> &kv : fb) {
+			if (kv.value.is_empty()) {
+				continue;
+			}
+			const Vector<NodeId> *mine = fa.getptr(kv.key);
+			if (!mine || *mine != kv.value) {
+				return vformat("positioned boxes of containing block node %d differ", (int)kv.key);
+			}
+		}
+		for (const KeyValue<NodeId, Vector<NodeId>> &kv : fa) {
+			if (kv.value.is_empty()) {
+				continue;
+			}
+			const Vector<NodeId> *theirs = fb.getptr(kv.key);
+			if (!theirs || *theirs != kv.value) {
+				return vformat("stale positioned boxes of containing block node %d", (int)kv.key);
+			}
+		}
+		return String();
+	}
+};
+
+// Applies one scripted edit.
+static void apply_edit(IncPage &p_page, const Fixture::Edit &p_edit) {
+	NodeId n = p_page.id(p_edit.id);
+	REQUIRE_MESSAGE(n != INVALID_NODE, (String("no element ") + p_edit.id));
+	const String kind = p_edit.kind;
+	const String value = p_edit.value;
+	if (kind == "t") {
+		NodeId t = p_page.dom.get(n).first_child;
+		while (t != INVALID_NODE && p_page.dom.get(t).type != NODE_TEXT) {
+			t = p_page.dom.get(t).next_sibling;
+		}
+		REQUIRE_MESSAGE(t != INVALID_NODE, (String("no text in ") + p_edit.id));
+		p_page.dom.set_text(t, value);
+	} else if (kind == "c") {
+		p_page.dom.set_attribute(n, "class", value);
+	} else if (kind == "s") {
+		p_page.dom.set_attribute(n, "style", value);
+	} else if (kind == "a") {
+		NodeId e = p_page.dom.create_element("div");
+		p_page.dom.set_attribute(e, "class", "item");
+		p_page.dom.append_child(e, p_page.dom.create_text(value));
+		p_page.dom.append_child(n, e);
+	} else if (kind == "r") {
+		NodeId last = p_page.dom.get(n).last_child;
+		if (last != INVALID_NODE) {
+			p_page.dom.destroy_subtree(last);
+		}
+	}
+	p_page.update();
+}
+
+static const char *LONG_TEXT = "a much longer piece of text that has to wrap onto several lines because the box it sits in is not wide enough to hold it on one line, and then some more words to be sure of it";
+
+// ---- Fixtures: documents whose every box is content-sized.
+
+struct Doc {
+	const char *name;
+	const char *html;
+	const char *css;
+	bool incremental_expected; // the edits below stay clear of floats, tables and sticky boxes: they must not all give up
+	Vector<Fixture::Edit> edits;
+};
+
+static Vector<Doc> make_docs() {
+	Vector<Doc> docs;
+	auto add = [&](const char *p_name, const char *p_html, const char *p_css, bool p_inc, std::initializer_list<Fixture::Edit> p_edits) {
+		Doc d;
+		d.name = p_name;
+		d.html = p_html;
+		d.css = p_css;
+		d.incremental_expected = p_inc;
+		for (const Fixture::Edit &e : p_edits) {
+			d.edits.push_back(e);
+		}
+		docs.push_back(d);
+	};
+
+	add("nested blocks",
+			"<div id='a' class='card'><div id='b' class='card'><div id='c' class='card'><p id='t1'>Hello world</p><p id='t2'>Second paragraph</p></div>"
+			"<div id='d' class='card'>tail text</div></div><div id='e' class='card'>after the nest</div></div><div id='f' class='card'>last</div>",
+			"", true,
+			{ { "t1", "t", LONG_TEXT }, { "t1", "t", "x" }, { "t2", "t", LONG_TEXT }, { "c", "s", "margin: 20px 0" }, { "a", "s", "padding: 30px" }, { "a", "s", "" }, { "d", "c", "card big" }, { "e", "a", "appended" }, { "d", "r", "" }, { "b", "s", "display: none" }, { "b", "s", "" }, { "t1", "t", "Hello world" }, { "f", "t", LONG_TEXT }, { "c", "s", "margin: -8px 0 4px" }, { "c", "s", "border: 0; padding: 0; margin: 0" }, { "t1", "s", "margin-top: 30px" } });
+
+	add("inline text wrapping",
+			"<div class='card' id='w1'>Some <span id='s1'>short</span> text with <b id='s2'>bold words</b> and <i>italic</i> and more, so it can wrap when edited.</div>"
+			"<div class='card' id='w2'><span class='ib' id='ib1'>inline block</span> <span class='ib' id='ib2'>second</span> trailing text that wraps</div>"
+			"<div id='w3' class='card nowrap'>no wrap region here</div><div id='w4' class='card'>after</div>",
+			"", true,
+			{ { "s1", "t", LONG_TEXT }, { "s1", "t", "short" }, { "s2", "t", LONG_TEXT }, { "ib1", "t", LONG_TEXT }, { "ib1", "s", "width: 200px" }, { "ib1", "s", "" }, { "ib2", "t", "b" }, { "w3", "c", "card" }, { "w3", "t", LONG_TEXT }, { "w1", "s", "font-size: 24px" }, { "w1", "s", "" }, { "w2", "t", "x" } });
+
+	add("flex row and column",
+			"<div id='fr' class='card flex'><div id='i1' class='item grow'>alpha</div><div id='i2' class='item'>beta beta</div><div id='i3' class='item grow'><div id='i3a'>nested</div></div></div>"
+			"<div id='fc' class='card flex col'><div id='j1' class='item'>one</div><div id='j2' class='item'>two</div></div>"
+			"<div id='fw' class='card flex wrap' style='width:300px'><div class='item' id='k1'>w1</div><div class='item' id='k2'>w2 w2</div><div class='item' id='k3'>w3</div>"
+			"<div class='item' id='k4'>w4 w4 w4</div><div class='item' id='k5'>w5</div><div class='item' id='k6'>w6</div></div><div id='fa' class='card'>after flex</div>",
+			"", true,
+			{ { "i1", "t", LONG_TEXT }, { "i1", "t", "alpha" }, { "i3a", "t", LONG_TEXT }, { "j2", "t", LONG_TEXT }, { "fr", "s", "align-items: center" }, { "fr", "s", "" }, { "k3", "t", "w3 with a lot more text in it" }, { "k3", "t", "w3" }, { "fr", "a", "added item" }, { "fc", "c", "card flex" }, { "fc", "c", "card flex col" }, { "i2", "s", "flex: 0 0 200px" }, { "i2", "s", "" }, { "j1", "t", LONG_TEXT }, { "fa", "t", LONG_TEXT }, { "fw", "s", "width: 180px" }, { "k4", "s", "width: 90px" }, { "fr", "r", "" } });
+
+	add("grid",
+			"<div id='g' class='card grid'><div id='g1' class='item'>1</div><div id='g2' class='item'>2 two</div><div id='g3' class='item'>3</div><div id='g4' class='item'>4</div>"
+			"<div id='g5' class='item'>5</div><div id='g6' class='item'>6 six six</div><div id='g7' class='item'>7</div></div>"
+			"<div id='gg' class='card grid2'><div id='h1' class='item'>left</div><div id='h2' class='item'>right right</div></div><div id='ga' class='card'>after grid</div>",
+			"", true,
+			{ { "g3", "t", LONG_TEXT }, { "g3", "t", "3" }, { "h2", "t", LONG_TEXT }, { "h1", "t", "left side with more words in it" }, { "g", "s", "grid-template-columns: 1fr 1fr" }, { "g", "s", "" }, { "g", "a", "eighth" }, { "g2", "s", "grid-column: span 2" }, { "g2", "s", "" }, { "gg", "s", "gap: 12px" }, { "ga", "t", LONG_TEXT }, { "g6", "r", "" } });
+
+	add("table",
+			"<table id='tb'><tr><td id='c1'>a</td><td id='c2'>bb</td></tr><tr><td id='c3'>c</td><td id='c4'>d</td></tr></table><div id='ta' class='card'>after the table</div>"
+			"<div id='tw' class='card'><span id='tx'>no table here</span></div>",
+			"", false,
+			{ { "c1", "t", LONG_TEXT }, { "c1", "t", "a" }, { "c4", "t", "dddddddddddddddddddd" }, { "c2", "s", "width: 300px" }, { "c2", "s", "" }, { "ta", "t", LONG_TEXT }, { "tx", "t", LONG_TEXT } });
+
+	add("float beside text",
+			"<div class='card' id='fc1'><div class='fl' id='fl1'></div><p id='fp'>Text beside the float, enough of it to run past the bottom of the float.</p></div>"
+			"<div class='card' id='fc2'><div id='fp2'>plain after</div></div>",
+			"", false,
+			{ { "fp", "t", LONG_TEXT }, { "fp", "t", "short" }, { "fl1", "s", "height: 90px" }, { "fl1", "s", "" }, { "fp2", "c", "fl" }, { "fp2", "c", "" }, { "fp2", "t", "x" } });
+
+	add("positioned boxes",
+			"<div id='pr' class='card rel'><div id='pa' class='abs item'>badge</div><div id='pt'>Some text in a relatively positioned card</div></div>"
+			"<div id='pr2' class='card' style='position:relative;left:5px;top:3px'><span id='pt2'>shifted</span></div>"
+			"<div id='pab' style='position:absolute;right:10px;top:10px'>toast</div><div id='psb' class='card'>after</div>"
+			"<div id='pr3' class='card' style='position:relative'><div class='card' id='pin'><div id='pdeep' class='abs'>deep</div><span id='pit'>inner</span></div></div>",
+			"", true,
+			{ { "pt", "t", LONG_TEXT }, { "pa", "t", LONG_TEXT }, { "pa", "t", "badge" }, { "pt2", "t", LONG_TEXT }, { "pab", "t", LONG_TEXT }, { "pr", "s", "position: static" }, { "pr", "s", "" }, { "pr2", "s", "position: relative; left: 15px; top: -4px" }, { "psb", "t", LONG_TEXT }, { "pit", "t", LONG_TEXT }, { "pdeep", "t", LONG_TEXT }, { "pr3", "s", "padding: 20px" }, { "pin", "c", "card big" }, { "pab", "s", "position: absolute; left: 0; top: 0" } });
+
+	add("intrinsic sizes",
+			"<div id='ib0' class='card fit'><span id='ibt'>fit content text</span></div><div id='mc' class='card mc'><span id='mct'>min content wrap words</span></div>"
+			"<div id='ibx' class='card'><div class='ib' id='ibA'>inline-block A</div><div class='ib' id='ibB'>B</div></div>"
+			"<div id='pct' class='card' style='width:50%'><div id='pct2' style='width:50%;padding:5%'>percent</div></div>"
+			"<div id='mm' class='card' style='min-width:300px;max-width:400px'><span id='mmt'>clamped</span></div>"
+			"<div class='card flex'><div id='fi' class='item' style='width:min-content'>flexed min-content text</div><div id='fj' class='item' style='flex:0 0 auto'>auto basis</div></div>",
+			"", true,
+			{ { "ibt", "t", LONG_TEXT }, { "mct", "t", LONG_TEXT }, { "ibA", "t", LONG_TEXT }, { "pct2", "t", LONG_TEXT }, { "mmt", "t", LONG_TEXT }, { "fi", "t", LONG_TEXT }, { "fj", "t", LONG_TEXT }, { "ibt", "t", "fit" }, { "ib0", "s", "width: max-content" }, { "pct", "s", "width: 80%" }, { "ibB", "t", LONG_TEXT } });
+
+	add("margin collapsing",
+			"<div id='m1' class='card' style='padding:0;border:0'><div id='m2' style='margin-top:20px'>first child margin collapses through</div></div><div id='m3' style='margin:10px 0'></div>"
+			"<div id='m4' style='margin:-5px 0 15px'><p id='m5'>negative</p></div><div id='m6'>tail</div>",
+			"", true,
+			{ { "m2", "s", "margin-top: 0" }, { "m3", "s", "height: 20px" }, { "m3", "s", "margin: 10px 0" }, { "m5", "t", LONG_TEXT }, { "m5", "t", "negative" }, { "m4", "s", "margin: 30px 0 5px" }, { "m1", "s", "padding: 8px" }, { "m6", "t", LONG_TEXT }, { "m2", "t", LONG_TEXT }, { "m3", "a", "now it has content" } });
+
+	add("lists, scrolling, replaced",
+			"<ul id='ul'><li id='li1'>one</li><li id='li2'>two</li></ul><div id='sc' class='card sc' style='max-height:60px'><p id='sct'>scroll content</p><p>more</p><p>and more</p></div>"
+			"<div id='el' style='width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>some long text that is clipped</div>"
+			"<button id='btn'>Button</button> <img id='img' style='width:30px;height:20px'><div id='after'>after</div>",
+			"", true,
+			{ { "li1", "t", LONG_TEXT }, { "sct", "t", LONG_TEXT }, { "el", "t", "short" }, { "btn", "t", LONG_TEXT }, { "img", "s", "width: 60px; height: 40px" }, { "ul", "a", "three" }, { "sc", "s", "max-height: 120px" }, { "after", "t", LONG_TEXT } });
+
+	add("fixed boxes among content-sized ones",
+			"<div id='fx' style='width:200px;height:80px;overflow:hidden'><div id='fxi'>content</div></div><div id='fy' class='card'><div style='width:120px;height:40px' id='fyi'><span id='fyt'>fixed</span></div></div>"
+			"<div id='fz' class='card'><span id='fzt'>content sized</span></div>",
+			"", true,
+			{ { "fxi", "t", LONG_TEXT }, { "fyt", "t", LONG_TEXT }, { "fzt", "t", LONG_TEXT }, { "fyi", "s", "width: 120px; height: 90px" }, { "fx", "s", "width: 100px; height: 80px; overflow: hidden" }, { "fxi", "a", "more" } });
+
+	return docs;
+}
+
+static void run_scripted(const Doc &p_doc) {
+	IncPage page(p_doc.html, p_doc.css);
+	const String base = page.diff_from_scratch();
+	CHECK_MESSAGE(base.is_empty(), vformat("%s: the first layout differs from a second one: %s", p_doc.name, base));
+	int edits = 0, incremental = 0;
+	for (const Fixture::Edit &e : p_doc.edits) {
+		const int before = page.incremental_count;
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("%s after %s %s '%s': %s", p_doc.name, e.id, e.kind, e.value, diff));
+		edits++;
+		incremental += page.incremental_count - before;
+	}
+	if (p_doc.incremental_expected) {
+		CHECK_MESSAGE(incremental * 3 >= edits * 2, vformat("%s: only %d of %d edits were laid out incrementally", p_doc.name, incremental, edits));
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] edits under content-sized ancestors equal a full layout") {
+	Vector<Doc> docs = make_docs();
+	for (const Doc &d : docs) {
+		run_scripted(d);
+	}
+}
+
+// ---- Randomised edits.
+
+static const char *WORDS[] = { "alpha", "beta", "gamma", "delta", "wrap", "a", "supercalifragilistic", "text", "x", "lorem", "ipsum", "dolor sit" };
+
+static String random_text(RandomPCG &p_rng) {
+	const int n = p_rng.rand() % 30;
+	String t;
+	for (int i = 0; i < n; i++) {
+		t += String(WORDS[p_rng.rand() % (sizeof(WORDS) / sizeof(WORDS[0]))]) + " ";
+	}
+	return t;
+}
+
+static const char *SAFE_STYLES[] = { "", "", "width: 120px", "height: 40px", "width: 80px; height: 30px", "padding: 10px", "margin: 12px 0", "margin: -4px 0 6px", "font-size: 20px", "display: none", "display: flex", "display: block", "display: inline-block", "display: grid", "display: inline", "position: relative; top: 3px; left: 2px", "position: absolute; left: 10px; top: 5px", "position: absolute; right: 3px; bottom: 3px", "min-width: 300px", "max-width: 150px", "width: 50%", "height: 50%", "flex: 1 1 0", "flex: 0 0 100px", "overflow: hidden", "overflow: auto; max-height: 40px", "line-height: 30px", "border: 3px solid red", "transform: translateX(3px)", "white-space: nowrap", "text-align: center", "width: min-content", "width: fit-content", "align-self: center", "order: 2", "gap: 6px", "flex-direction: column", "flex-wrap: wrap", "visibility: hidden", "aspect-ratio: 2 / 1; width: 100px", "margin: 0 auto; width: 100px", "position: relative", "position: fixed; top: 2px; left: 2px", "padding: 2%", "height: 0", "min-height: 50px" };
+static const char *RISKY_STYLES[] = { "float: left; width: 60px", "float: right", "position: sticky; top: 0", "display: table", "display: table-cell", "clear: both" };
+static const char *CLASSES[] = { "card", "card big", "item", "item grow", "flex", "flex col", "grid", "ib", "pad", "hid", "rel", "abs", "sc", "nowrap", "fit", "mc", "" };
+
+static void collect_nodes(IncPage &p_page, LocalVector<NodeId> &r_elements, LocalVector<NodeId> &r_texts) {
+	for (uint32_t i = 1; i < p_page.dom.size(); i++) {
+		if (!p_page.dom.is_alive(i)) {
+			continue;
+		}
+		const HtmlUI::Node &n = p_page.dom.get(i);
+		if (n.type == NODE_TEXT) {
+			r_texts.push_back(i);
+		} else if (n.type == NODE_ELEMENT && n.tag != StringName("html") && n.tag != StringName("head") && n.tag != StringName("title") && n.tag != StringName("meta") && n.tag != StringName("style")) {
+			r_elements.push_back(i);
+		}
+	}
+}
+
+static bool is_void_tag(const StringName &p_tag) {
+	return p_tag == StringName("img") || p_tag == StringName("input") || p_tag == StringName("br") || p_tag == StringName("hr") || p_tag == StringName("textarea") || p_tag == StringName("select");
+}
+
+// One random edit; returns a short description.
+static String random_edit(IncPage &p_page, RandomPCG &p_rng, bool p_risky) {
+	LocalVector<NodeId> elements, texts;
+	collect_nodes(p_page, elements, texts);
+	const int kind = p_rng.rand() % 11;
+	String what;
+	if (kind <= 2 && !texts.is_empty()) {
+		const NodeId t = texts[p_rng.rand() % texts.size()];
+		const String v = random_text(p_rng);
+		p_page.dom.set_text(t, v);
+		what = vformat("text of node %d := '%s'", (int)t, v);
+	} else if (kind <= 5 && !elements.is_empty()) {
+		const NodeId e = elements[p_rng.rand() % elements.size()];
+		const int total = (int)(sizeof(SAFE_STYLES) / sizeof(SAFE_STYLES[0])) + (p_risky ? (int)(sizeof(RISKY_STYLES) / sizeof(RISKY_STYLES[0])) : 0);
+		const int pick = p_rng.rand() % total;
+		const String v = pick < (int)(sizeof(SAFE_STYLES) / sizeof(SAFE_STYLES[0])) ? SAFE_STYLES[pick] : RISKY_STYLES[pick - (int)(sizeof(SAFE_STYLES) / sizeof(SAFE_STYLES[0]))];
+		p_page.dom.set_attribute(e, "style", v);
+		what = vformat("style of node %d := '%s'", (int)e, v);
+	} else if (kind == 6 && !elements.is_empty()) {
+		const NodeId e = elements[p_rng.rand() % elements.size()];
+		const String v = CLASSES[p_rng.rand() % (sizeof(CLASSES) / sizeof(CLASSES[0]))];
+		p_page.dom.set_attribute(e, "class", v);
+		what = vformat("class of node %d := '%s'", (int)e, v);
+	} else if (kind == 7 && !elements.is_empty()) {
+		const NodeId e = elements[p_rng.rand() % elements.size()];
+		if (!is_void_tag(p_page.dom.get(e).tag)) {
+			static const char *TAGS[] = { "div", "span", "p", "b", "div" };
+			NodeId c = p_page.dom.create_element(TAGS[p_rng.rand() % 5]);
+			p_page.dom.set_attribute(c, "class", CLASSES[p_rng.rand() % (sizeof(CLASSES) / sizeof(CLASSES[0]))]);
+			p_page.dom.append_child(c, p_page.dom.create_text(random_text(p_rng)));
+			p_page.dom.append_child(e, c);
+			what = vformat("append to node %d", (int)e);
+		}
+	} else if (kind == 8 && elements.size() > 8) {
+		const NodeId e = elements[p_rng.rand() % elements.size()];
+		if (p_page.dom.get(e).tag != StringName("body")) {
+			p_page.dom.destroy_subtree(e);
+			what = vformat("remove node %d", (int)e);
+		}
+	} else if (kind == 9 && !elements.is_empty()) {
+		const NodeId e = elements[p_rng.rand() % elements.size()];
+		if (!is_void_tag(p_page.dom.get(e).tag) && p_page.dom.get(e).tag != StringName("body")) {
+			p_page.dom.set_text_content(e, random_text(p_rng));
+			what = vformat("text content of node %d", (int)e);
+		}
+	} else if (!elements.is_empty()) {
+		// Move a leaf-ish element to the end of another one (not into its own subtree).
+		const NodeId e = elements[p_rng.rand() % elements.size()];
+		const NodeId target = elements[p_rng.rand() % elements.size()];
+		bool inside = false;
+		for (NodeId a = target; a != INVALID_NODE; a = p_page.dom.get(a).parent) {
+			inside = inside || a == e;
+		}
+		if (!inside && p_page.dom.get(e).tag != StringName("body") && !is_void_tag(p_page.dom.get(target).tag) && p_page.dom.get(e).parent != INVALID_NODE) {
+			p_page.dom.remove_child(e);
+			p_page.dom.append_child(target, e);
+			what = vformat("move node %d into %d", (int)e, (int)target);
+		}
+	}
+	return what;
+}
+
+// Both trees as text, for a failing comparison (set HTML_UI_INC_DUMP=1).
+static void dump_box(const LayoutTree &p_tree, BoxId p_id, int p_depth, String &r_out) {
+	const Box &b = p_tree.boxes[p_id];
+	r_out += String("  ").repeat(p_depth) + vformat("[%d] type %d node %d anon %d inl %d rect %s lines %d frags %d text '%s'\n", (int)p_id, (int)b.type, (int)b.node, (int)b.anonymous, (int)b.inline_level, TestHtmlUIPerf::describe_rect(b.border_rect), (int)b.lines.size(), (int)b.text_fragments.size(), b.text.left(10));
+	for (BoxId c = b.first_child; c != INVALID_BOX; c = p_tree.boxes[c].next_sibling) {
+		dump_box(p_tree, c, p_depth + 1, r_out);
+	}
+}
+
+static void dump_both(IncPage &p_page) {
+	if (OS::get_singleton()->get_environment("HTML_UI_INC_DUMP").is_empty()) {
+		return;
+	}
+	LayoutTree fresh;
+	LayoutEngine e2;
+	e2.layout(p_page.dom, p_page.result, p_page.viewport, fresh);
+	String a, b;
+	dump_box(p_page.tree, 0, 0, a);
+	dump_box(fresh, 0, 0, b);
+	print_line("INCREMENTAL\n" + a + "\nFRESH\n" + b);
+}
+
+struct RandomStats {
+	int laid_out = 0;
+	int incremental = 0;
+};
+
+static RandomStats run_random(const char *p_name, const String &p_html, uint32_t p_seed, int p_edits, bool p_risky) {
+	IncPage page(p_html, "");
+	RandomPCG rng(p_seed);
+	int laid_out = 0;
+	for (int i = 0; i < p_edits; i++) {
+		const String what = random_edit(page, rng, p_risky);
+		page.update();
+		const String diff = page.diff_from_scratch();
+		if (!diff.is_empty()) {
+			dump_both(page);
+		}
+		REQUIRE_MESSAGE(diff.is_empty(), vformat("%s seed %d edit %d (%s): %s", p_name, (int)p_seed, i, what, diff));
+		laid_out += page.relaid_out ? 1 : 0;
+	}
+	RandomStats stats;
+	stats.laid_out = laid_out;
+	stats.incremental = page.incremental_count;
+	return stats;
+}
+
+static String all_docs_html(bool p_only_incremental) {
+	Vector<Doc> docs = make_docs();
+	String h;
+	for (const Doc &d : docs) {
+		if (!p_only_incremental || d.incremental_expected) {
+			h += String("<section>") + d.html + "</section>";
+		}
+	}
+	return h;
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] random edits equal a full layout, one fixture page at a time") {
+	Vector<Doc> docs = make_docs();
+	uint32_t seed = 1;
+	int laid_out = 0, incremental = 0;
+	for (const Doc &d : docs) {
+		const RandomStats st = run_random(d.name, d.html, seed++, 120, false);
+		if (d.incremental_expected) {
+			laid_out += st.laid_out;
+			incremental += st.incremental;
+		}
+	}
+	// (A page stays on the full layout while a split inline, a float or a table is in it; the edits make those by chance.)
+	CHECK_MESSAGE(incremental * 100 >= laid_out * 40, vformat("only %d of %d layouts were incremental", incremental, laid_out));
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] random edits, floats, tables and sticky boxes included") {
+	Vector<Doc> docs = make_docs();
+	uint32_t seed = 100;
+	for (const Doc &d : docs) {
+		run_random(d.name, d.html, seed++, 80, true);
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] random edits on all the fixtures at once") {
+	const String html = all_docs_html(true);
+	int laid_out = 0, incremental = 0;
+	for (uint32_t seed = 7; seed < 11; seed++) {
+		const RandomStats st = run_random("all fixtures", html, seed, 200, false);
+		laid_out += st.laid_out;
+		incremental += st.incremental;
+	}
+	CHECK_MESSAGE(incremental * 100 >= laid_out * 30, vformat("only %d of %d layouts were incremental", incremental, laid_out));
+	run_random("all fixtures, risky", all_docs_html(false), 21, 200, true);
+}
+
+// ---- The same game UI as the Perf page, but with every box sized by its content.
+
+static String auto_css() {
+	return R"(
+:root { --accent: #ffb000; --panel: #1d2330; --slot: #2b3243; --text: #e8ecf4; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: PerfInter; font-size: 14px; color: var(--text); background: #0d1017; }
+.hud { position: relative; display: flex; flex-direction: row; justify-content: space-between; align-items: center; padding: 8px 16px; background: var(--panel); }
+.hud .panel { display: flex; align-items: center; padding: 6px 12px; border-radius: 6px; background: #151a24; border: 1px solid #333c52; }
+.hud .panel .label { color: #8a93a8; margin-right: 8px; font-size: 12px; }
+.hud .panel .value { font-weight: bold; color: var(--accent); }
+.hud .bar { width: 220px; padding: 2px; border-radius: 8px; background: #3a1f1f; }
+.hud .bar .fill { width: 70%; padding: 6px; background: #d03a3a; }
+.hud .minimap { padding: 24px; border: 2px solid var(--accent); border-radius: 24px; }
+.wrap { display: flex; flex-direction: row; gap: 16px; padding: 16px; }
+#inventory { display: grid; grid-template-columns: repeat(10, auto); gap: 4px; padding: 8px; background: var(--panel); border-radius: 8px; }
+.slot { position: relative; padding: 4px; border: 2px solid transparent; border-radius: 6px; background: var(--slot); }
+.slot.selected { border-color: #fff; background: #4a5578; }
+.slot.rare { border-color: #4a7bd0; }
+.slot .icon { width: 40px; height: 40px; margin: 4px; border-radius: 4px; background: #445; }
+.slot .count { position: absolute; right: 4px; bottom: 2px; font-size: 11px; font-weight: bold; }
+.slot .tooltip { display: none; position: absolute; left: 60px; top: 0; padding: 6px; background: #000; z-index: 5; }
+.slot.big .icon { width: 32px; height: 32px; }
+#list { flex: 1 1 auto; display: flex; flex-direction: column; background: var(--panel); border-radius: 8px; padding: 8px; }
+.row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 4px 8px; border-bottom: 1px solid #263044; }
+.row .name { flex: 1 1 auto; }
+.row .qty { min-width: 60px; text-align: right; color: var(--accent); }
+.row .tag { color: #8a93a8; font-size: 11px; margin-left: 8px; }
+.title { font-size: 18px; font-weight: bold; margin: 0 0 8px 0; }
+)";
+}
+
+static String auto_html() {
+	String h = "<div class='hud'>";
+	h += "<div class='panel'><span class='label'>HP</span><span class='value' id='hpval'>100</span></div>";
+	h += "<div class='bar'><div class='fill' id='hpfill'></div></div>";
+	h += "<div class='bar'><div class='fill'></div></div>";
+	h += "<div class='panel'><span class='label'>Score</span><span class='value' id='score'>0</span></div>";
+	h += "<div class='minimap'></div></div>";
+	h += "<div class='wrap'><div id='inventory'>";
+	const char *rarity[] = { "", " rare", "", "", "" };
+	for (int i = 0; i < 200; i++) {
+		h += vformat("<div class='slot%s' id='s%d'><div class='icon'></div><span class='count'>%d</span><div class='tooltip'>Item %d of the set</div></div>", rarity[i % 5], i, 1 + i % 99, i);
+	}
+	h += "</div><div id='list'><div class='title'>Quests</div>";
+	for (int i = 0; i < 100; i++) {
+		h += vformat("<div class='row' id='r%d'><span class='name'>Quest number %d</span><span class='tag'>lv %d</span><span class='qty'>%d</span></div>", i, i, 1 + i % 30, i * 3);
+	}
+	h += "</div></div>";
+	return h;
+}
+
+struct AutoOp {
+	const char *key;
+	const char *name;
+	int min_incremental_percent; // 100 unless the edit rebuilds so many boxes that the tree is compacted by a full layout now and then
+};
+
+static const AutoOp AUTO_OPS[] = {
+	{ "text", "row text changed, row keeps its size", 100 },
+	{ "score", "HUD counter changed, its panel changes width", 100 },
+	{ "slot", "slot icon 40 -> 32 px (a grid track changes)", 50 },
+	{ "grow", "row text wraps to a second line (list grows)", 100 },
+	{ "class", "row class toggled, colour only (no layout)", 100 },
+	{ "row", "one row appended and removed", 50 },
+};
+
+static void run_auto_op(IncPage &p_page, int p_op, int p_iter) {
+	const String key = AUTO_OPS[p_op].key;
+	if (key == "text") {
+		NodeId text = p_page.dom.get(p_page.dom.get(p_page.id("r50")).first_child).first_child;
+		p_page.dom.set_text(text, vformat("Quest number %d", 5000 + p_iter % 7));
+	} else if (key == "score") {
+		p_page.dom.set_text(p_page.dom.get(p_page.id("score")).first_child, String::num_int64((p_iter & 1) ? 7 : 1000 + p_iter * 37));
+	} else if (key == "slot") {
+		p_page.dom.set_attribute(p_page.id("s44"), "class", (p_iter & 1) == 0 ? "slot big" : "slot");
+	} else if (key == "grow") {
+		NodeId text = p_page.dom.get(p_page.dom.get(p_page.id("r61")).first_child).first_child;
+		p_page.dom.set_text(text, (p_iter & 1) == 0 ? LONG_TEXT : "Quest number 61");
+	} else if (key == "class") {
+		p_page.dom.set_attribute(p_page.id("r62"), "class", (p_iter & 1) == 0 ? "row flash" : "row");
+	} else if (key == "row") {
+		NodeId list = p_page.id("list");
+		NodeId row = p_page.dom.create_element("div");
+		p_page.dom.set_attribute(row, "class", "row");
+		NodeId name = p_page.dom.create_element("span");
+		p_page.dom.set_attribute(name, "class", "name");
+		p_page.dom.append_child(name, p_page.dom.create_text("Extra"));
+		p_page.dom.append_child(row, name);
+		p_page.dom.append_child(list, row);
+		p_page.update();
+		p_page.dom.destroy_subtree(row);
+	}
+	p_page.update();
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] localised edits on a page with no fixed sizes") {
+	IncPage page(auto_html(), auto_css(), Vector2(1280, 720));
+	CHECK(page.diff_from_scratch().is_empty());
+	// A full layout of the page, for scale.
+	{
+		LocalVector<double> full;
+		for (int i = 0; i < 20; i++) {
+			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+			LayoutTree fresh;
+			LayoutEngine engine2;
+			engine2.layout(page.dom, page.result, page.viewport, fresh);
+			full.push_back(double(OS::get_singleton()->get_ticks_usec() - t0));
+		}
+		print_line(vformat("auto page: %d boxes, full layout from scratch (box tree and layout) median %.3f ms", (int)page.tree.boxes.size(), TestHtmlUIPerf::Sample::median(full) / 1000.0));
+	}
+	print_line("| operation                                            | layout ms | style ms | incremental |");
+	for (int op = 0; op < (int)(sizeof(AUTO_OPS) / sizeof(AUTO_OPS[0])); op++) {
+		LocalVector<double> layout_times, style_times;
+		int incremental = 0, relaid = 0;
+		for (int i = 0; i < 60; i++) {
+			run_auto_op(page, op, i);
+			if (i >= 4) { // the first few warm the caches
+				layout_times.push_back(page.t_layout);
+				style_times.push_back(page.t_style);
+				relaid += page.relaid_out ? 1 : 0;
+				incremental += page.layout_was_incremental ? 1 : 0;
+			}
+		}
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("%s: %s", AUTO_OPS[op].name, diff));
+		print_line(vformat("| %-52s | %9.4f | %8.4f | %3d / %3d |", AUTO_OPS[op].name, TestHtmlUIPerf::Sample::median(layout_times) / 1000.0, TestHtmlUIPerf::Sample::median(style_times) / 1000.0, incremental, relaid));
+		CHECK_MESSAGE(incremental * 100 >= relaid * AUTO_OPS[op].min_incremental_percent, vformat("%s: %d of %d layouts were full", AUTO_OPS[op].name, relaid - incremental, relaid));
+	}
+}
+
+} // namespace TestHtmlUIIncremental
