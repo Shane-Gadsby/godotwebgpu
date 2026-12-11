@@ -281,13 +281,13 @@ TEST_CASE("[HtmlUI][Limits] css: the view's caps rule the sheets it makes and th
 }
 
 TEST_CASE("[HtmlUI][Limits] selector matching is bounded: a long descendant chain against a deep tree answers in time") {
-	// `div div div div div div div div b` against 200 nested divs and no <b> backtracks through every ordering of the ancestors
-	// (200^8 of them) unless matching stops.
+	// `section div div div div div i` against 100 nested divs and no <section> tries every choice of five ancestors out of a hundred
+	// (75 million) before it can say no, unless matching gives up after a fixed number of steps.
 	CssStyleSheetData sheet;
-	css_parse_stylesheet("div div div div div div div div div div b{color:red}", sheet);
+	css_parse_stylesheet("section div div div div div div i{color:red}", sheet);
 	REQUIRE(sheet.rules.size() == 1);
 	Dom dom;
-	html_parse_document("<body>" + repeat_html("<div>", 200) + "<i>leaf</i>" + repeat_html("</div>", 200) + "</body>", dom);
+	html_parse_document("<body>" + repeat_html("<div>", 100) + "<i>leaf</i>" + repeat_html("</div>", 100) + "</body>", dom);
 	NodeId leaf = INVALID_NODE;
 	for (NodeId n = dom.next_in_tree_order(0, 0); n != INVALID_NODE; n = dom.next_in_tree_order(n, 0)) {
 		if (dom.get(n).tag == StringName("i")) {
@@ -297,7 +297,7 @@ TEST_CASE("[HtmlUI][Limits] selector matching is bounded: a long descendant chai
 	REQUIRE(leaf != INVALID_NODE);
 	const uint64_t start = OS::get_singleton()->get_ticks_msec();
 	CHECK_FALSE(css_selector_matches(sheet.rules[0].selectors.selectors[0], dom, leaf));
-	CHECK(OS::get_singleton()->get_ticks_msec() - start < 2000);
+	CHECK(OS::get_singleton()->get_ticks_msec() - start < 300);
 }
 
 // ---- @import and files ----
