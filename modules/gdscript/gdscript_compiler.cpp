@@ -1575,6 +1575,91 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression_cond(CodeGen 
 	return result;
 }
 
+// The constant a match pattern compares the value with, when the branch can test it with jumps: a literal, or an expression
+// that is a constant (an enum value, a `const`). Everything else (binds, arrays, dictionaries, guards) goes through `_parse_match_pattern()`.
+static bool _is_constant_match_pattern(const GDScriptParser::PatternNode *p_pattern, Variant &r_constant) {
+	switch (p_pattern->pattern_type) {
+		case GDScriptParser::PatternNode::PT_LITERAL: {
+			r_constant = p_pattern->literal->value;
+			return r_constant.get_type() != Variant::OBJECT;
+		} break;
+		case GDScriptParser::PatternNode::PT_EXPRESSION: {
+			const GDScriptParser::ExpressionNode *expression = p_pattern->expression;
+			if (!expression->is_constant || (expression->type_constraint.is_meta_type && expression->type_constraint.kind == GDScriptParser::DataType::CLASS)) {
+				return false;
+			}
+			r_constant = expression->reduced_value;
+			return r_constant.get_type() != Variant::OBJECT;
+		} break;
+		default:
+			return false;
+	}
+}
+
+// Whether the static type of the matched value says that it has the type of the constant (`String` and `StringName` count as one).
+static bool _is_match_value_type_known(const GDScriptCodeGenerator::Address &p_value_addr, Variant::Type p_constant_type) {
+	if (p_value_addr.type.kind != GDScriptDataType::BUILTIN || p_value_addr.type.builtin_type == Variant::NIL) {
+		return false;
+	}
+	const Variant::Type value_type = p_value_addr.type.builtin_type;
+	const bool stringy = p_constant_type == Variant::STRING || p_constant_type == Variant::STRING_NAME;
+	return value_type == p_constant_type || (stringy && (value_type == Variant::STRING || value_type == Variant::STRING_NAME));
+}
+
+// Tests one constant pattern of a match branch with jumps, the same test `_parse_match_pattern()` makes into a boolean
+// (the value has the type of the constant, `String` and `StringName` counting as one, and is equal to it).
+// When the match is `p_is_last` in its branch, it jumps to the NOT_TAKEN branch on a mismatch and falls through on a match.
+// Otherwise it jumps to the TAKEN branch on a match and falls through to the next pattern on a mismatch.
+void GDScriptCompiler::_parse_match_constant_test(CodeGen &codegen, const Variant &p_constant, const GDScriptCodeGenerator::Address &p_value_addr, const GDScriptCodeGenerator::Address &p_type_addr, bool p_is_last) {
+	GDScriptCodeGenerator *gen = codegen.generator;
+	using BranchType = GDScriptCodeGenerator::BranchType;
+
+	const Variant::Type constant_type = p_constant.get_type();
+	const bool stringy = constant_type == Variant::STRING || constant_type == Variant::STRING_NAME;
+
+	// Equality is always a boolean.
+	GDScriptDataType equality_type;
+	equality_type.kind = GDScriptDataType::BUILTIN;
+	equality_type.builtin_type = Variant::BOOL;
+
+	// A value whose static type is the constant's type needs no run time type check.
+	const bool type_is_known = _is_match_value_type_known(p_value_addr, constant_type);
+
+	if (!p_is_last) {
+		// A mismatch goes on to the next pattern.
+		gen->start_expr_cond_buffer(BranchType::NOT_TAKEN);
+	}
+
+	if (!type_is_known) {
+		GDScriptCodeGenerator::Address type_equality_addr = codegen.add_temporary(equality_type);
+		gen->write_binary_operator(type_equality_addr, Variant::OP_EQUAL, p_type_addr, codegen.add_constant(constant_type));
+		if (stringy) {
+			// Either of the string types does.
+			gen->start_expr_cond_buffer(BranchType::TAKEN);
+			gen->write_expr_cond_jump_if(BranchType::TAKEN, type_equality_addr);
+			gen->pop_temporary();
+
+			GDScriptCodeGenerator::Address other_equality_addr = codegen.add_temporary(equality_type);
+			gen->write_binary_operator(other_equality_addr, Variant::OP_EQUAL, p_type_addr, codegen.add_constant(constant_type == Variant::STRING ? Variant::STRING_NAME : Variant::STRING));
+			gen->write_expr_cond_jump_if(BranchType::NOT_TAKEN, other_equality_addr);
+			gen->pop_temporary();
+			gen->flush_expr_cond_buffer(BranchType::TAKEN);
+		} else {
+			gen->write_expr_cond_jump_if(BranchType::NOT_TAKEN, type_equality_addr);
+			gen->pop_temporary();
+		}
+	}
+
+	GDScriptCodeGenerator::Address equality_addr = codegen.add_temporary(equality_type);
+	gen->write_binary_operator(equality_addr, Variant::OP_EQUAL, p_value_addr, codegen.add_constant(p_constant));
+	gen->write_expr_cond_jump_if(p_is_last ? BranchType::NOT_TAKEN : BranchType::TAKEN, equality_addr);
+	gen->pop_temporary();
+
+	if (!p_is_last) {
+		gen->flush_expr_cond_buffer(BranchType::NOT_TAKEN);
+	}
+}
+
 GDScriptCodeGenerator::Address GDScriptCompiler::_parse_match_pattern(CodeGen &codegen, Error &r_error, const GDScriptParser::PatternNode *p_pattern, const GDScriptCodeGenerator::Address &p_value_addr, const GDScriptCodeGenerator::Address &p_type_addr, const GDScriptCodeGenerator::Address &p_previous_test, bool p_is_first, bool p_is_nested) {
 	switch (p_pattern->pattern_type) {
 		case GDScriptParser::PatternNode::PT_LITERAL: {
@@ -2071,18 +2156,55 @@ Error GDScriptCompiler::_parse_block(CodeGen &codegen, const GDScriptParser::Sui
 				typeof_type.builtin_type = Variant::INT;
 				GDScriptCodeGenerator::Address type = codegen.add_local("@match_type", typeof_type);
 
-				Vector<GDScriptCodeGenerator::Address> typeof_args;
-				typeof_args.push_back(value);
-				gen->write_call_utility(type, "typeof", typeof_args);
+				// Which branches are tested with jumps: a branch of constants (literals, enum values), or a lone `_` or bind.
+				// Anything else (arrays, dictionaries, expressions, guards) computes a boolean first.
+				// The type of the value is only needed when a constant has to be checked against it at run time, or by those.
+				Vector<bool> tested_with_jumps;
+				Vector<Vector<Variant>> branch_constants;
+				bool type_needed = false;
+				for (uint32_t j = 0; j < match->branches.size(); j++) {
+					const GDScriptParser::MatchBranchNode *branch = match->branches[j];
+					Vector<Variant> constants;
+					bool with_jumps = false;
+					if (branch->guard_body == nullptr && branch->patterns.size() > 0) {
+						with_jumps = true;
+						for (uint32_t k = 0; k < branch->patterns.size(); k++) {
+							Variant constant;
+							if (!_is_constant_match_pattern(branch->patterns[k], constant)) {
+								with_jumps = false;
+								break;
+							}
+							constants.push_back(constant);
+						}
+						if (!with_jumps) {
+							constants.clear();
+							with_jumps = branch->patterns.size() == 1 && (branch->patterns[0]->pattern_type == GDScriptParser::PatternNode::PT_WILDCARD || branch->patterns[0]->pattern_type == GDScriptParser::PatternNode::PT_BIND);
+						}
+					}
+					if (with_jumps) {
+						for (const Variant &constant : constants) {
+							if (!_is_match_value_type_known(value, constant.get_type())) {
+								type_needed = true;
+							}
+						}
+					} else {
+						type_needed = true;
+					}
+					tested_with_jumps.push_back(with_jumps);
+					branch_constants.push_back(constants);
+				}
+
+				if (type_needed) {
+					Vector<GDScriptCodeGenerator::Address> typeof_args;
+					typeof_args.push_back(value);
+					gen->write_call_utility(type, "typeof", typeof_args);
+				}
 
 				// Now we can actually start testing.
-				// For each branch.
+				// For each branch. A branch that does not match jumps to the next one; one that matches runs its block and
+				// jumps to the end.
+				int end_jumps = 0;
 				for (uint32_t j = 0; j < match->branches.size(); j++) {
-					if (j > 0) {
-						// Use `else` to not check the next branch after matching.
-						gen->write_else();
-					}
-
 					const GDScriptParser::MatchBranchNode *branch = match->branches[j];
 
 					codegen.start_block(); // Add an extra block, since binds belong to the match branch scope.
@@ -2092,40 +2214,61 @@ Error GDScriptCompiler::_parse_block(CodeGen &codegen, const GDScriptParser::Sui
 
 					gen->write_newline(branch->start_line);
 
-					// For each pattern in branch.
-					GDScriptCodeGenerator::Address pattern_result = codegen.add_temporary();
-					for (uint32_t k = 0; k < branch->patterns.size(); k++) {
-						pattern_result = _parse_match_pattern(codegen, err, branch->patterns[k], value, type, pattern_result, k == 0, false);
-						if (err != OK) {
-							return err;
+					// TAKEN jumps to the block of the branch.
+					gen->start_expr_cond_buffer(GDScriptCodeGenerator::BranchType::TAKEN);
+					// NOT_TAKEN jumps to the next branch.
+					gen->start_expr_cond_buffer(GDScriptCodeGenerator::BranchType::NOT_TAKEN);
+
+					if (tested_with_jumps[j]) {
+						const Vector<Variant> &constants = branch_constants[j];
+						for (int k = 0; k < constants.size(); k++) {
+							_parse_match_constant_test(codegen, constants[k], value, type, k == constants.size() - 1);
+						}
+						if (constants.is_empty() && branch->patterns[0]->pattern_type == GDScriptParser::PatternNode::PT_BIND) {
+							// A lone bind matches anything and takes the value.
+							gen->write_assign(codegen.locals[branch->patterns[0]->bind->name], value);
 						}
 					}
 
-					// If there's a guard, check its condition too.
-					if (branch->guard_body != nullptr) {
-						// Do this first so the guard does not run unless the pattern matched.
-						gen->write_and_left_operand(pattern_result);
-
-						// Don't actually use the block for the guard.
-						// The binds are already in the locals and we don't want to clear the result of the guard condition before we check the actual match.
-						GDScriptCodeGenerator::Address guard_result = _parse_expression(codegen, err, static_cast<GDScriptParser::ExpressionNode *>(branch->guard_body->statements[0]));
-						if (err) {
-							return err;
+					if (!tested_with_jumps[j]) {
+						// For each pattern in branch.
+						GDScriptCodeGenerator::Address pattern_result = codegen.add_temporary();
+						for (uint32_t k = 0; k < branch->patterns.size(); k++) {
+							pattern_result = _parse_match_pattern(codegen, err, branch->patterns[k], value, type, pattern_result, k == 0, false);
+							if (err != OK) {
+								return err;
+							}
 						}
 
-						gen->write_and_right_operand(guard_result);
-						gen->write_end_and(pattern_result);
+						// If there's a guard, check its condition too.
+						if (branch->guard_body != nullptr) {
+							// Do this first so the guard does not run unless the pattern matched.
+							gen->write_and_left_operand(pattern_result);
 
-						if (guard_result.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-							codegen.generator->pop_temporary();
+							// Don't actually use the block for the guard.
+							// The binds are already in the locals and we don't want to clear the result of the guard condition before we check the actual match.
+							GDScriptCodeGenerator::Address guard_result = _parse_expression(codegen, err, static_cast<GDScriptParser::ExpressionNode *>(branch->guard_body->statements[0]));
+							if (err) {
+								return err;
+							}
+
+							gen->write_and_right_operand(guard_result);
+							gen->write_end_and(pattern_result);
+
+							if (guard_result.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
+								codegen.generator->pop_temporary();
+							}
 						}
+
+						// Check if pattern did match.
+						gen->write_expr_cond_jump_if(GDScriptCodeGenerator::BranchType::NOT_TAKEN, pattern_result);
+
+						// Remove the result from stack.
+						gen->pop_temporary();
 					}
 
-					// Check if pattern did match.
-					gen->write_if(pattern_result);
-
-					// Remove the result from stack.
-					gen->pop_temporary();
+					// The block of the branch starts here.
+					gen->flush_expr_cond_buffer(GDScriptCodeGenerator::BranchType::TAKEN);
 
 					// Parse the branch block.
 					err = _parse_block(codegen, branch->block, false); // Don't add locals again.
@@ -2136,11 +2279,19 @@ Error GDScriptCompiler::_parse_block(CodeGen &codegen, const GDScriptParser::Sui
 					_clear_block_locals(codegen, branch_locals);
 
 					codegen.end_block(); // Get out of extra block for binds.
+
+					if (j + 1 < match->branches.size()) {
+						// Do not check the next branch after matching.
+						gen->write_expr_cond_jump_end();
+						end_jumps++;
+					}
+					// The next branch starts here.
+					gen->flush_expr_cond_buffer(GDScriptCodeGenerator::BranchType::NOT_TAKEN);
 				}
 
-				// End all nested `if`s.
-				for (uint32_t j = 0; j < match->branches.size(); j++) {
-					gen->write_endif();
+				// Patch the jumps to the end of the match.
+				for (int j = 0; j < end_jumps; j++) {
+					gen->write_expr_cond_end();
 				}
 
 				codegen.end_block(); // Get out of extra block for match's @special locals.
