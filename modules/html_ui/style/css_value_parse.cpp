@@ -662,6 +662,19 @@ bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleCont
 		ComputedStyle root;
 		root.font_size = p_ctx.root_font_size;
 		r_px = (float)(v * root.computed_line_height());
+	} else if (u.begins_with("cq") && (u == "cqw" || u == "cqh" || u == "cqi" || u == "cqb" || u == "cqmin" || u == "cqmax")) {
+		// Container query units: 1% of the query container's content box; an axis without one uses the small viewport.
+		const float cw = (p_ctx.cq_width >= 0.0f ? p_ctx.cq_width : p_ctx.viewport_w) / 100.0f;
+		const float ch = (p_ctx.cq_height >= 0.0f ? p_ctx.cq_height : p_ctx.viewport_h) / 100.0f;
+		if (u == "cqw" || u == "cqi") {
+			r_px = (float)(v * cw);
+		} else if (u == "cqh" || u == "cqb") {
+			r_px = (float)(v * ch);
+		} else if (u == "cqmin") {
+			r_px = (float)(v * MIN(cw, ch));
+		} else {
+			r_px = (float)(v * MAX(cw, ch));
+		}
 	} else {
 		// Viewport units: vw, vh, vi, vb, vmin, vmax with optional s/l/d prefix.
 		String w = u;

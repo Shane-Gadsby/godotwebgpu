@@ -439,6 +439,22 @@ void HtmlView::_update(bool p_force) {
 		laid_out_size = size;
 		layout_forced = false;
 		laid_out = true;
+		// Container queries: style depends on the size of the containers, which only layout knows. Report the sizes; for the
+		// containers whose answer changed, the style engine marked their descendants, so restyle those and lay out again,
+		// until nothing changes. A container's queryable size never depends on what it contains, so this ends.
+		if (style_engine.has_container_queries()) {
+			int pass = 0;
+			while (_sync_container_sizes()) {
+				if (++pass > MAX_CONTAINER_QUERY_PASSES) {
+					queue_update(); // Not settled: carry on next frame rather than loop here.
+					break;
+				}
+				if (style_engine.update(dom, style_result, false)) {
+					animating = true;
+				}
+				layout_engine.layout(dom, style_result, size, layout_tree);
+			}
+		}
 		_apply_scroll_offsets();
 		_position_slots();
 	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
@@ -481,6 +497,26 @@ void HtmlView::_update(bool p_force) {
 	if (autofocus_pending && root != INVALID_NODE) {
 		_apply_autofocus();
 	}
+}
+
+// Tells the style engine the content box of every query container the last layout produced. True when that restyled
+// (marked for restyle) the descendants of some container.
+bool HtmlView::_sync_container_sizes() {
+	bool restyle = false;
+	for (const NodeId n : style_engine.get_query_containers()) {
+		HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(n);
+		if (!it || it->value >= layout_tree.boxes.size()) {
+			continue;
+		}
+		const Box &bx = layout_tree.boxes[it->value];
+		if (bx.node != n) {
+			continue;
+		}
+		if (style_engine.set_container_size(dom, n, bx.content_rect().size)) {
+			restyle = true;
+		}
+	}
+	return restyle;
 }
 
 void HtmlView::_frame(double p_delta) {

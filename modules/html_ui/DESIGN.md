@@ -30,6 +30,22 @@ This file is the working contract for the people (and agents) building it.
 is dirty it runs style -> layout -> paint in that order, only the stages that are dirty. Input events are hit-tested
 against the LayoutTree and dispatched through the DOM (capture, target, bubble).
 
+Container queries make style depend on layout. After layout, `HtmlView::_update()` asks `StyleEngine::get_query_containers()`
+for the elements that are query containers and reports each one's content box with `set_container_size()`. The engine
+evaluates `@container` conditions and `cq` units against the last reported size, and when a size change could change an
+answer it marks the container's descendants for restyle and returns true: the view then runs `update()` and layout again
+(at most `MAX_CONTAINER_QUERY_PASSES` rounds per frame). A rule inside `@container` carries its conditions
+(`DeclSet::container_conds`) and `each_match()` checks them per element; `container-type` also gives the box an independent
+formatting context and (inline-)size containment (`ComputedStyle::contained_axes()`, read by the block, flex, grid and
+intrinsic size code).
+
+Registered custom properties (`@property`) live in `RegisteredProperty` (syntax, inherits, computed initial value) in the
+style engine; `style/css_registered.cpp` parses `syntax` strings and computes and interpolates typed values as token lists.
+Animated custom properties are injected into the cascade through `ElementAnim::custom_applied`, so every `var()` reader and
+inheriting descendant follows them. Counters live in `layout/css_counters.{h,cpp}`, driven by the box-tree build in
+document order; `ComputedStyle` carries `counter_reset`, `counter_increment`, `counter_set` and `content_items`. A document
+with author counters lays out in full (`LayoutTree::counters_author`, `counters_exotic`); plain lists stay incremental.
+
 ## Contract headers
 
 These are shared between work packages. Change one only by asking the lead (say what and why in your report); adding a

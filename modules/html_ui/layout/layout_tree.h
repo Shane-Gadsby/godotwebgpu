@@ -230,6 +230,10 @@ public:
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
+	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
+	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
+	bool counters_author = false;
+	bool counters_exotic = false;
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	void clear(); // frees shaped text RIDs and anonymous styles

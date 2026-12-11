@@ -115,7 +115,7 @@ restyles without a restart. Script changes still need a restart, as for any scen
 ## Limits worth knowing before a jam
 
 - There is no JavaScript. `<script>` elements do nothing, and `javascript:` links do nothing.
-- Filters, 3D transforms, `:has()`, container queries and a few other things are not supported yet. The full list is in
+- Filters, 3D transforms, `:has()` and a few other things are not supported yet. The full list is in
   [CSS Support](HTML-UI-CSS-Support#not-supported-yet), so check it before you design around one.
 - Layout is not free. A screen with a few hundred elements is fine. A list of thousands of rows is not; page it, or only
   create the rows that are visible.

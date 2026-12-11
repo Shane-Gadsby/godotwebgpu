@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>counter_set_increment</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{margin:0}
+#box{counter-reset:a 5 b}
+.s{counter-increment:a -2 b 3}
+#t{counter-set:a 10}
+.s::before,#t::before{content:counter(a) "/" counter(b) " " counter(a, upper-roman) " " counter(b, lower-alpha) " " counter(a, decimal-leading-zero) " "}
+</style>
+</head>
+<body>
+<div id="box"><div class="s" id="a">x</div><div class="s" id="b">y</div><div id="t">z</div><div class="s" id="c">w</div></div>
+</body>
+</html>
