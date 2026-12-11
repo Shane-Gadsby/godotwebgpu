@@ -250,3 +250,45 @@ hash into the content), so a uniform change is a `material_set_param`, not a re-
 (CSS centres repeated tiles; `canvas_item_add_nine_patch` cannot), scaled pieces from cached region textures so neighbours
 never bleed. `TextFragment::clamped` marks lines past a line clamp. `StyleEngine::has_active_animations()` keeps the view
 ticking while a transition runs. Pixel harness against Chrome: `tests/pixel/` (README there).
+
+## Screens and input (task 194)
+
+`HtmlScreenStack` (`view/html_screens.{h,cpp}`) is a Control whose screens are separate `HtmlView`s (an HtmlView, an
+HtmlDocument, a `.html` path or a component tag), so each keeps its own DOM, focus, scroll and transitions and overlays
+compose with Godot's draw order. The root element carries `data-state` and a matching class (`-godot-screen-entering`,
+`-active`, `-inactive`, `-leaving`); a popped screen stays until its transition ends. Screens below the top are inert
+(`HtmlView.inert`) and remember their focus; actions route top-down through the active screens, and back goes to
+`request_cancel()` (closes a modal dialog, else a cancelable `cancel`, else pop).
+Focus scopes: inert is the `inert` attribute plus `STATE_INERT` on the roots a modal `<dialog>` or a covered screen leaves out;
+hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-focus-group` live in `HtmlView::_spatial_impl`
+(`view/html_view_scopes.cpp`). Device state is process-wide in `HtmlInputDevice`, mirrored as `STATE_DEVICE_*` on the
+document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
+one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
+`dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
+
+## Drag and drop, pointers and gestures (task 196)
+
+`ElementState` and `Node::state` are `uint32_t` (194 uses bits 9-14, 196 bits 15-17: `STATE_DRAGGING`, `STATE_DROP_TARGET`,
+`STATE_DRAG_IMAGE`). `HtmlUI::DragDrop` (`view/html_view_drag.cpp`) and `HtmlUI::Pointers` (`view/html_view_pointer.cpp`,
+`view/html_view_gestures.cpp`), declared in `view/html_view_interaction.h`, are friends of `HtmlView` called from fixed hook
+points in `html_view_input.cpp`. A target accepts a drop only by cancelling `dragover`; `:-godot-drop-target` marks the
+element whose listener cancelled it. The ghost is the source's part of the display list (ops selected by geometry inside
+its border box, since box ops carry no box id), captured with `:-godot-drag-image` set and drawn by a second
+`CanvasPainter` in a top-level Control. A drag leaving the view is handed to the Viewport (`force_drag`) with the
+`HtmlDataTransfer` as its data; a Control's drag arrives through `can_drop_data`/`drop_data`. Mouse is pointer 1, a touch
+`2 + index`; mouse events emulated from touch fire no pointer events. `touch-action` is intersected up the ancestors and
+touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
+(`HtmlView::process_frame_for_test(dt)` switches to a test clock).
+
+## Localisation and bidi (tasks 192, 213)
+
+The `Dom` carries a `TextLocalizer*` (`view/html_localization.{h,cpp}`); the DOM keeps the source text, and layout and form
+controls read `get_display_text()` / `get_display_attribute()` for anything shown, never `Node::text` or the attribute
+directly. Gating follows Control's `can_auto_translate()`; `translate`, `data-tr`, `data-tr-context`, `data-tr-plural` and
+`data-tr-n` are attributes (translation happens before style). Text and attributes written by bindings are not translated
+unless `translate="yes"`. `ComputedStyle` has `lang` (inherited; an element with its own `lang` is not shared) and
+`unicode_bidi`; logical longhands have no storage and map through `css_logical_to_physical()` with `StyleContext::rtl`, so
+they must stay the last longhands in `properties.json` (apply order is id order; `direction` applies first). Inline boxes
+insert bidi controls as zero-width `ITEM_BIDI` items so the TextServer's UBA isolates them, and the inline formatting context
+reorders pieces visually (`reorder_pieces`) for any paragraph with RTL text or controls. Font fallback order: page
+families, theme font, per-language list, general list, then (editor builds) the engine's Noto faces.

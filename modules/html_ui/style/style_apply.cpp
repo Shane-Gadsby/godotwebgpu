@@ -93,12 +93,56 @@ const ComputedStyle &css_initial_style() {
 	return initial;
 }
 
+CssProp css_logical_to_physical(CssProp p, bool p_rtl) {
+	if (!css_is_logical(p)) {
+		return p;
+	}
+	// Inline start is left in ltr and right in rtl; the block axis is always top to bottom.
+	const bool start_is_right = p_rtl;
+	switch (p) {
+		case CSS_PROP_MARGIN_INLINE_START:
+			return start_is_right ? CSS_PROP_MARGIN_RIGHT : CSS_PROP_MARGIN_LEFT;
+		case CSS_PROP_MARGIN_INLINE_END:
+			return start_is_right ? CSS_PROP_MARGIN_LEFT : CSS_PROP_MARGIN_RIGHT;
+		case CSS_PROP_PADDING_INLINE_START:
+			return start_is_right ? CSS_PROP_PADDING_RIGHT : CSS_PROP_PADDING_LEFT;
+		case CSS_PROP_PADDING_INLINE_END:
+			return start_is_right ? CSS_PROP_PADDING_LEFT : CSS_PROP_PADDING_RIGHT;
+		case CSS_PROP_INSET_INLINE_START:
+			return start_is_right ? CSS_PROP_RIGHT : CSS_PROP_LEFT;
+		case CSS_PROP_INSET_INLINE_END:
+			return start_is_right ? CSS_PROP_LEFT : CSS_PROP_RIGHT;
+		case CSS_PROP_BORDER_INLINE_START_WIDTH:
+			return start_is_right ? CSS_PROP_BORDER_RIGHT_WIDTH : CSS_PROP_BORDER_LEFT_WIDTH;
+		case CSS_PROP_BORDER_INLINE_END_WIDTH:
+			return start_is_right ? CSS_PROP_BORDER_LEFT_WIDTH : CSS_PROP_BORDER_RIGHT_WIDTH;
+		case CSS_PROP_BORDER_INLINE_START_STYLE:
+			return start_is_right ? CSS_PROP_BORDER_RIGHT_STYLE : CSS_PROP_BORDER_LEFT_STYLE;
+		case CSS_PROP_BORDER_INLINE_END_STYLE:
+			return start_is_right ? CSS_PROP_BORDER_LEFT_STYLE : CSS_PROP_BORDER_RIGHT_STYLE;
+		case CSS_PROP_BORDER_INLINE_START_COLOR:
+			return start_is_right ? CSS_PROP_BORDER_RIGHT_COLOR : CSS_PROP_BORDER_LEFT_COLOR;
+		case CSS_PROP_BORDER_INLINE_END_COLOR:
+			return start_is_right ? CSS_PROP_BORDER_LEFT_COLOR : CSS_PROP_BORDER_RIGHT_COLOR;
+		case CSS_PROP_BORDER_START_START_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_TOP_RIGHT_RADIUS : CSS_PROP_BORDER_TOP_LEFT_RADIUS;
+		case CSS_PROP_BORDER_START_END_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_TOP_LEFT_RADIUS : CSS_PROP_BORDER_TOP_RIGHT_RADIUS;
+		case CSS_PROP_BORDER_END_START_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS : CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS;
+		case CSS_PROP_BORDER_END_END_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS : CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS;
+		default:
+			return p;
+	}
+}
+
 const uint16_t *css_property_apply_order(int &r_count) {
 	static uint16_t order[CSS_PROP_LONGHAND_COUNT];
 	static int count = 0;
 	if (count == 0) {
 		static const uint16_t first[] = {
-			CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR,
+			CSS_PROP_DIRECTION, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
@@ -135,6 +179,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.word_break = p.word_break;
 	s.overflow_wrap = p.overflow_wrap;
 	s.direction = p.direction;
+	s.lang = p.lang;
 	s.tab_size = p.tab_size;
 	s.font_feature_settings = p.font_feature_settings;
 	s.font_kerning = p.font_kerning;
@@ -148,6 +193,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
 	s.text_rendering = p.text_rendering;
+	s.haptic = p.haptic;
 	s.image_rendering = p.image_rendering;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
@@ -202,6 +248,9 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 float *css_float_field(CssProp p, ComputedStyle &s) {
 	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
 		return &s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH];
+	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		return &s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP];
 	}
 	switch (p) {
 		case CSS_PROP_OUTLINE_WIDTH:
@@ -281,6 +330,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		to.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS] = from.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS];
 		return;
 	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		to.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP] = from.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP];
+		return;
+	}
 	switch (p) {
 #define CP(prop, field) \
 	case prop: \
@@ -336,6 +389,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_WORD_BREAK, word_break)
 			CP(CSS_PROP_OVERFLOW_WRAP, overflow_wrap)
 			CP(CSS_PROP_DIRECTION, direction)
+			CP(CSS_PROP_UNICODE_BIDI, unicode_bidi)
 			CP(CSS_PROP_TAB_SIZE, tab_size)
 			CP(CSS_PROP_FONT_FEATURE_SETTINGS, font_feature_settings)
 			CP(CSS_PROP_FONT_KERNING, font_kerning)
@@ -351,6 +405,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_CURSOR, cursor)
 			CP(CSS_PROP_POINTER_EVENTS, pointer_events)
 			CP(CSS_PROP_USER_SELECT, user_select)
+			CP(CSS_PROP_TOUCH_ACTION, touch_action)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_IMAGE_RENDERING, image_rendering)
 			CP(CSS_PROP_FORCED_COLOR_ADJUST, forced_color_adjust)
@@ -441,6 +496,11 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
+			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
+			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
+			CP(CSS_PROP__GODOT_HAPTIC, haptic)
+			CP(CSS_PROP_SCROLL_BEHAVIOR, scroll_behavior)
 #undef CP
 		default:
 			break;
@@ -1175,6 +1235,7 @@ const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
 } // namespace
 
 bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
+	p = css_logical_to_physical(p, ctx.rtl);
 	ComputedStyle &s = *ctx.style;
 	TokenReader r(p_tokens, p_count);
 	int v = 0;
@@ -1190,6 +1251,9 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 	}
 	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
 		return parse_border_width(r, ctx, s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]) && r.at_end();
+	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		return css_parse_length(r, ctx, s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]) && r.at_end();
 	}
 	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
 		if (!kw_only(r, kw_border_style, v)) {
@@ -1321,17 +1385,25 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return true;
 		}
 		case CSS_PROP_FLOAT:
-			if (!kw_only(r, kw_float, v)) {
+		case CSS_PROP_CLEAR: {
+			if (p == CSS_PROP_FLOAT ? !kw_only(r, kw_float, v) : !kw_only(r, kw_clear, v)) {
 				return false;
 			}
-			s.float_side = (uint8_t)v;
-			return true;
-		case CSS_PROP_CLEAR:
-			if (!kw_only(r, kw_clear, v)) {
-				return false;
+			// inline-start and inline-end are the sides of the containing block's direction (its parent's, in the flow).
+			if (p_count == 1 && p_tokens[0].type == CSS_TOKEN_IDENT) {
+				const bool start = css_ascii_eq(p_tokens[0].value, "inline-start");
+				if (start || css_ascii_eq(p_tokens[0].value, "inline-end")) {
+					const bool parent_rtl = ctx.parent && ctx.parent->direction == DIRECTION_RTL;
+					v = (start != parent_rtl) ? 1 : 2;
+				}
 			}
-			s.clear = (uint8_t)v;
+			if (p == CSS_PROP_FLOAT) {
+				s.float_side = (uint8_t)v;
+			} else {
+				s.clear = (uint8_t)v;
+			}
 			return true;
+		}
 
 		// ---- Text and fonts ----
 		case CSS_PROP_COLOR:
@@ -1493,6 +1565,14 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return false;
 			}
 			s.text_align = (TextAlign)v;
+			if (p_count == 1 && p_tokens[0].type == CSS_TOKEN_IDENT && css_ascii_eq(p_tokens[0].value, "match-parent")) {
+				// Like inherit, but start and end are the parent's own, as the left or right they are for its direction.
+				s.text_align = ctx.parent ? ctx.parent->text_align : TEXT_ALIGN_START;
+				if (ctx.parent && (s.text_align == TEXT_ALIGN_START || s.text_align == TEXT_ALIGN_END)) {
+					const bool parent_rtl = ctx.parent->direction == DIRECTION_RTL;
+					s.text_align = ((s.text_align == TEXT_ALIGN_START) != parent_rtl) ? TEXT_ALIGN_LEFT : TEXT_ALIGN_RIGHT;
+				}
+			}
 			return true;
 		case CSS_PROP_TEXT_ALIGN_LAST:
 			if (r.accept_ident("auto")) {
@@ -1521,6 +1601,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return false;
 			}
 			s.text_wrap_mode = (TextWrapMode)v;
+			return true;
+		case CSS_PROP_UNICODE_BIDI:
+			if (!kw_only(r, kw_unicode_bidi, v)) {
+				return false;
+			}
+			s.unicode_bidi = (UnicodeBidi)v;
 			return true;
 		case CSS_PROP_WORD_BREAK:
 			if (r.accept_ident("break-word")) {
@@ -1654,6 +1740,45 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				}
 			}
 			return false;
+		}
+		case CSS_PROP_TOUCH_ACTION: {
+			// auto | none | manipulation | [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] || pinch-zoom
+			if (r.at_end()) {
+				return false;
+			}
+			int bits = 0;
+			bool single = false;
+			int words = 0;
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				words++;
+				if (css_ascii_eq(k->value, "auto")) {
+					bits = ComputedStyle::TOUCH_ACTION_AUTO;
+					single = true;
+				} else if (css_ascii_eq(k->value, "none")) {
+					bits = 0;
+					single = true;
+				} else if (css_ascii_eq(k->value, "manipulation")) {
+					bits = ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y | ComputedStyle::TOUCH_PINCH_ZOOM;
+					single = true;
+				} else if (css_ascii_eq(k->value, "pan-x") || css_ascii_eq(k->value, "pan-left") || css_ascii_eq(k->value, "pan-right")) {
+					bits |= ComputedStyle::TOUCH_PAN_X;
+				} else if (css_ascii_eq(k->value, "pan-y") || css_ascii_eq(k->value, "pan-up") || css_ascii_eq(k->value, "pan-down")) {
+					bits |= ComputedStyle::TOUCH_PAN_Y;
+				} else if (css_ascii_eq(k->value, "pinch-zoom")) {
+					bits |= ComputedStyle::TOUCH_PINCH_ZOOM;
+				} else {
+					return false;
+				}
+			}
+			if ((single && words > 1) || (bits == 0 && !single)) {
+				return false;
+			}
+			s.touch_action = (uint8_t)bits;
+			return true;
 		}
 		case CSS_PROP_USER_SELECT:
 			if (!kw_only(r, kw_user_select, v)) {
@@ -2290,6 +2415,59 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.container_type = (ContainerType)v;
 			return true;
+		case CSS_PROP__GODOT_FOCUS_WRAP:
+			if (!kw_only(r, kw_focus_wrap, v)) {
+				return false;
+			}
+			s.focus_wrap = (uint8_t)v;
+			return true;
+		case CSS_PROP__GODOT_HAPTIC:
+			if (!kw_only(r, kw_haptic, v)) {
+				return false;
+			}
+			s.haptic = (uint8_t)v;
+			return true;
+		case CSS_PROP_SCROLL_BEHAVIOR:
+			if (!kw_only(r, kw_scroll_behavior, v)) {
+				return false;
+			}
+			s.scroll_behavior = (uint8_t)v;
+			return true;
+		case CSS_PROP__GODOT_HOLD_DURATION: {
+			double seconds = 0.0;
+			if (!css_parse_time(r, ctx, seconds) || !r.at_end() || seconds < 0.0) {
+				return false;
+			}
+			s.hold_duration = (float)seconds;
+			return true;
+		}
+		case CSS_PROP__GODOT_FOCUS_GROUP: {
+			// none | group [up | down | left | right]*: the directions are the exits.
+			uint8_t bits = 0;
+			if (r.accept_ident("none")) {
+				s.focus_group = 0;
+				return r.at_end();
+			}
+			if (!r.accept_ident("group")) {
+				return false;
+			}
+			bits = ComputedStyle::FOCUS_GROUP;
+			while (!r.at_end()) {
+				if (r.accept_ident("up")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_UP;
+				} else if (r.accept_ident("down")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_DOWN;
+				} else if (r.accept_ident("left")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_LEFT;
+				} else if (r.accept_ident("right")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_RIGHT;
+				} else {
+					return false;
+				}
+			}
+			s.focus_group = bits;
+			return true;
+		}
 		case CSS_PROP_CONTAINER_NAME: {
 			// none | <custom-ident>+
 			Vector<StringName> names;
@@ -2631,6 +2809,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(word_break)
 	LAYOUT(overflow_wrap)
 	LAYOUT(direction)
+	LAYOUT(unicode_bidi)
+	LAYOUT(lang)
 	LAYOUT(tab_size)
 	LAYOUT(font_feature_settings)
 	LAYOUT(font_kerning)
@@ -2644,6 +2824,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(cursor)
 	OTHER(pointer_events)
 	OTHER(user_select)
+	OTHER(touch_action)
 	PAINT(text_rendering)
 	PAINT(image_rendering)
 	PAINT(forced_color_adjust)
@@ -2721,6 +2902,14 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	OTHER(focus_wrap)
+	OTHER(focus_group)
+	OTHER(hold_duration)
+	OTHER(haptic)
+	OTHER(scroll_behavior)
+	for (int i = 0; i < 4; i++) {
+		OTHER(scroll_margin[i])
+	}
 	OTHER(custom_properties)
 #undef LAYOUT
 #undef PAINT

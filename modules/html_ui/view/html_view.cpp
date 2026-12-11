@@ -31,6 +31,7 @@
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
+#include "html_locale_format.h"
 #include "html_parser_decl.h"
 
 #include "core/config/project_settings.h"
@@ -61,6 +62,8 @@ HtmlView::HtmlView() {
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	style_engine.set_user_agent_sheet_enabled(true);
+	localization.init(this); // localisation
+	dom.set_localizer(&localization);
 }
 
 // A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
@@ -82,6 +85,8 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	_clear_overflow_overlay();
+	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
@@ -308,6 +313,8 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	localization.reset(); // localisation
+	localization.apply_root_attributes(dom);
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -380,6 +387,7 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 void HtmlView::update_now() {
 	_update(true);
+	_refresh_overflow_report(); // localisation
 }
 
 Dictionary HtmlView::get_update_timings() const {
@@ -419,6 +427,12 @@ void HtmlView::_update(bool p_force) {
 	update_queued = false;
 	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
+
+	// 0. What the view adds to the DOM itself: scopes, the input device, glyph prompts, the virtual cursor.
+	_sync_scopes();
+	_sync_device();
+	_sync_prompts();
+	_sync_cursor_element();
 
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
@@ -596,9 +610,19 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
+	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
+	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
+	if (HtmlInputDevice::get_serial() != device_serial_seen) {
+		queue_update(); // another view saw the player switch device
+	}
+	_hold_tick(p_delta);
+	_tick_scroll_comfort(p_delta);
+	_tick_smooth_scroll(p_delta);
+	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
 	_a11y_frame();
+	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
@@ -788,6 +812,64 @@ Size2 HtmlView::get_minimum_size() const {
 // ---------------------------------------------------------------------------------------------------------------------
 // Notifications and cursor
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Localisation
+
+void HtmlView::set_auto_lang(bool p_enabled) {
+	if (localization.auto_lang == p_enabled) {
+		return;
+	}
+	localization.auto_lang = p_enabled;
+	retranslate();
+}
+
+void HtmlView::set_auto_direction(bool p_enabled) {
+	if (localization.auto_direction == p_enabled) {
+		return;
+	}
+	localization.auto_direction = p_enabled;
+	retranslate();
+}
+
+// Everything the page shows is asked again, and the root's lang and dir follow the locale, in one update.
+void HtmlView::retranslate() {
+	localization.invalidate_all(dom);
+	localization.apply_root_attributes(dom);
+	notify_changed(String()); // bindings that format with the locale (format_number ...) are evaluated again
+	style_full = true;
+	layout_forced = true;
+	paint_forced = true;
+	min_size_cache = Size2();
+	queue_update();
+	if (min_size_requested) {
+		update_minimum_size();
+	}
+}
+
+void HtmlView::set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language) {
+	Vector<Ref<Font>> fonts;
+	for (int i = 0; i < p_fonts.size(); i++) {
+		fonts.push_back(p_fonts[i]);
+	}
+	FontResolver::set_fallback_fonts(fonts, p_language);
+}
+
+String HtmlView::format_number(double p_value, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_number(p_value, p_decimals, p_locale);
+}
+
+String HtmlView::format_percent(double p_fraction, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_percent(p_fraction, p_decimals, p_locale);
+}
+
+String HtmlView::format_date(double p_unix_time, const String &p_style, const String &p_locale) {
+	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
+}
+
+void HtmlView::clear_fallback_fonts() {
+	FontResolver::clear_fallback_fonts();
+}
+
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	gamepad_connected = Input::get_singleton() && !Input::get_singleton()->get_connected_joypads().is_empty();
 	style_full = true;
@@ -798,6 +880,8 @@ void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			set_process_internal(true);
+			ensure_input_actions();
+			set_process_input(true); // the device the player uses (HtmlInputDevice) follows every input event, focused or not
 			if (Input::get_singleton()) {
 				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
 				Input::get_singleton()->connect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
@@ -841,7 +925,7 @@ void HtmlView::_notification(int p_what) {
 			_frame(get_process_delta_time());
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
-			if (_alive(remembered_focus) && !_alive(focused)) {
+			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
 				_set_focus(remembered_focus.id, keyboard_modality);
 			}
 		} break;
@@ -854,8 +938,25 @@ void HtmlView::_notification(int p_what) {
 		case MainLoop::NOTIFICATION_OS_IME_UPDATE: {
 			forms.ime_update(*this); // forms
 		} break;
+		case NOTIFICATION_TRANSLATION_CHANGED: {
+			retranslate(); // localisation: the locale, the translations or the auto translate mode changed
+		} break;
+		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED: {
+			localization.apply_root_attributes(dom);
+			style_full = true;
+			queue_update();
+		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
+			drag_drop.mouse_exit(*this);
+		} break;
+		case NOTIFICATION_DRAG_END: {
+			drag_drop.notification(*this, p_what);
+		} break;
+		case NOTIFICATION_WM_GO_BACK_REQUEST: {
+			if (!external_action_routing && (has_focus() || _alive(focused))) {
+				request_cancel(); // the Android back button closes a modal dialog
+			}
 		} break;
 	}
 }
@@ -919,6 +1020,9 @@ static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 }
 
 Control::CursorShape HtmlView::get_cursor_shape(const Point2 &p_pos) const {
+	if (drag_drop.is_active() && !drag_drop.is_foreign() && drag_drop.get_kind() != HtmlUI::DragDrop::KIND_KEYBOARD) {
+		return drag_drop.cursor();
+	}
 	const NodeId node = _node_at(p_pos);
 	if (node == INVALID_NODE) {
 		return Control::get_cursor_shape(p_pos);
@@ -1020,6 +1124,36 @@ Dictionary HtmlView::dump_layout() {
 
 Ref<HtmlElement> HtmlView::get_focused_element() {
 	return get_element_handle(get_focused_node());
+}
+
+void HtmlView::cancel_drag() {
+	drag_drop.cancel(*this);
+}
+
+bool HtmlView::pick_up(const Ref<HtmlElement> &p_element) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), false, "The element is not valid.");
+	return drag_drop.pick_up(*this, p_element->get_node());
+}
+
+bool HtmlView::put_down() {
+	return drag_drop.put_down(*this);
+}
+
+// A drag from a Control (or one of this page's, handed to Godot's drag and drop when it left the view) is over the page.
+bool HtmlView::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
+	HtmlView *self = const_cast<HtmlView *>(this);
+	if (self->drag_drop.can_drop(*self, p_point, p_data)) {
+		return true;
+	}
+	return Control::can_drop_data(p_point, p_data);
+}
+
+void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
+	if (drag_drop.is_active() && drag_drop.is_accepting()) {
+		drag_drop.drop(*this, p_point, p_data);
+		return;
+	}
+	Control::drop_data(p_point, p_data);
 }
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
@@ -1389,6 +1523,22 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+	ClassDB::bind_method(D_METHOD("set_auto_lang", "enabled"), &HtmlView::set_auto_lang);
+	ClassDB::bind_method(D_METHOD("get_auto_lang"), &HtmlView::get_auto_lang);
+	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
+	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
+	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 
@@ -1424,14 +1574,50 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
+	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
+	ClassDB::bind_method(D_METHOD("cancel_drag"), &HtmlView::cancel_drag);
+	ClassDB::bind_method(D_METHOD("pick_up", "element"), &HtmlView::pick_up);
+	ClassDB::bind_method(D_METHOD("put_down"), &HtmlView::put_down);
+	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
+	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
 	_bind_accessibility_methods();
+	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
+	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
+	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);
+	ClassDB::bind_method(D_METHOD("set_haptics_enabled", "enabled"), &HtmlView::set_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("get_haptics_enabled"), &HtmlView::get_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("set_stick_scroll_enabled", "enabled"), &HtmlView::set_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("get_stick_scroll_enabled"), &HtmlView::get_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("set_stick_scroll_speed", "speed"), &HtmlView::set_stick_scroll_speed);
+	ClassDB::bind_method(D_METHOD("get_stick_scroll_speed"), &HtmlView::get_stick_scroll_speed);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_enabled", "enabled"), &HtmlView::set_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_enabled"), &HtmlView::get_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_speed", "speed"), &HtmlView::set_virtual_cursor_speed);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_speed"), &HtmlView::get_virtual_cursor_speed);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_position", "position"), &HtmlView::set_virtual_cursor_position);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_position"), &HtmlView::get_virtual_cursor_position);
+	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("request_cancel"), &HtmlView::request_cancel);
+	ClassDB::bind_method(D_METHOD("haptic", "preset", "device"), &HtmlView::haptic, DEFVAL(-1));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("ensure_input_actions"), &HtmlView::ensure_input_actions);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_input_device"), &HtmlView::get_input_device);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_gamepad_family"), &HtmlView::get_gamepad_family);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device", "device", "gamepad_family"), &HtmlView::set_input_device, DEFVAL("generic"));
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "inert"), "set_inert", "is_inert");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "haptics_enabled"), "set_haptics_enabled", "get_haptics_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "stick_scroll_enabled"), "set_stick_scroll_enabled", "get_stick_scroll_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "stick_scroll_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_stick_scroll_speed", "get_stick_scroll_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_cursor_enabled"), "set_virtual_cursor_enabled", "get_virtual_cursor_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_cursor_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_virtual_cursor_speed", "get_virtual_cursor_speed");
 
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
+	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);

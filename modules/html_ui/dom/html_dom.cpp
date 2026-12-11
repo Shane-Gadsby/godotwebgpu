@@ -48,6 +48,12 @@ static bool _attribute_affects_only_style(const StringName &p_name) {
 	return s.begins_with("data-") || s.begins_with("aria-");
 }
 
+// An attribute that decides whether, and how, the text below an element is translated.
+static bool _attribute_affects_localization(const StringName &p_name) {
+	static const StringName translate_name("translate");
+	return p_name == translate_name || String(p_name).begins_with("data-tr");
+}
+
 static _FORCE_INLINE_ bool _is_ascii_ws(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\f' || p_c == '\r';
 }
@@ -93,7 +99,7 @@ void Dom::clear() {
 
 // ---- Dirty marking ----
 
-void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits) {
+void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits) {
 	if (style_invalidations.size() >= 1024) {
 		invalidations_overflowed = true; // Nobody is consuming them (a Dom without a style engine): stop growing.
 		return;
@@ -253,6 +259,10 @@ NodeId Dom::get_body() const {
 NodeId Dom::create_element(const StringName &p_tag) {
 	const NodeId id = _alloc_node(NODE_ELEMENT);
 	nodes[id].tag = _lower_name(p_tag);
+	static const StringName prompt_tag("godot-input");
+	if (nodes[id].tag == prompt_tag) {
+		input_prompt_seen = true;
+	}
 	if (nodes[id].tag == StringName("bdi")) {
 		dir_auto_possible = true;
 	}
@@ -520,6 +530,10 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		}
 	}
 	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+	if (localizer && _attribute_affects_localization(name)) {
+		localization_generation++;
+		_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+	}
 	version++;
 }
 
@@ -545,6 +559,10 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 				_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 			}
 			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+			if (localizer && _attribute_affects_localization(name)) {
+				localization_generation++;
+				_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+			}
 			version++;
 			return;
 		}
@@ -581,6 +599,50 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 		_invalidate_dir_auto_from(nodes[p_node].parent);
 	}
 	version++;
+}
+
+const String &Dom::get_display_text(NodeId p_text_node) const {
+	const Node &n = nodes[p_text_node];
+	if (!localizer || n.type != NODE_TEXT || n.text.is_empty()) {
+		return n.text;
+	}
+	if (n.display_generation != localization_generation || n.display_source != n.text) {
+		n.display_generation = localization_generation;
+		n.display_source = n.text;
+		String out;
+		if (localizer->localize_text(*this, p_text_node, out)) {
+			n.display_text = out;
+		} else {
+			n.display_text = n.text;
+		}
+	}
+	return n.display_text;
+}
+
+String Dom::get_display_attribute(NodeId p_element, const StringName &p_name) const {
+	const String *a = get_attribute(p_element, p_name);
+	if (!a) {
+		return String();
+	}
+	String out;
+	if (localizer && !a->is_empty() && localizer->localize_attribute(*this, p_element, p_name, *a, out)) {
+		return out;
+	}
+	return *a;
+}
+
+String Dom::get_display_text_content(NodeId p_node) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), String());
+	if (nodes[p_node].type == NODE_TEXT) {
+		return get_display_text(p_node);
+	}
+	String out;
+	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = next_in_tree_order(n, p_node)) {
+		if (nodes[n].type == NODE_TEXT) {
+			out += get_display_text(n);
+		}
+	}
+	return out;
 }
 
 String Dom::get_text_content(NodeId p_node) const {
@@ -646,10 +708,10 @@ void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int
 	r_from_end = sibling_cache_total[p_node] - r_from_start + 1;
 }
 
-void Dom::set_state(NodeId p_node, uint16_t p_state_bits, bool p_on) {
+void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	Node &n = nodes[p_node];
-	const uint16_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
+	const uint32_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
 	if (next == n.state) {
 		return;
 	}

@@ -687,7 +687,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 
 // ---- Selector invalidation ----
 
-static uint16_t invalidation_state_bits(PseudoClass p_pseudo) {
+static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 	switch (p_pseudo) {
 		case PSEUDO_HOVER:
 			return STATE_HOVER;
@@ -708,6 +708,16 @@ static uint16_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return STATE_GAMEPAD;
+		case PSEUDO_DRAGGING:
+			return STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return STATE_DRAG_IMAGE;
+		case PSEUDO_MODAL:
+			return STATE_MODAL;
+		case PSEUDO_HOLDING:
+			return STATE_HOLDING;
 		default:
 			return 0;
 	}
@@ -740,7 +750,7 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 			}
 			break;
 		case SEL_PSEUDO_CLASS: {
-			const uint16_t bits = invalidation_state_bits(p_simple.pseudo);
+			const uint32_t bits = invalidation_state_bits(p_simple.pseudo);
 			if (bits && !p_state_indexed) {
 				if (p_flags & INV_DESCENDANTS) {
 					inv_state_descendants |= bits;
@@ -750,6 +760,14 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				}
 			}
 			switch (p_simple.pseudo) {
+				case PSEUDO_INERT:
+					// Read from the element's ancestors, whatever the compound it is in: the subtree below restyles.
+					inv_attr[StringName("inert")] |= INV_DESCENDANTS;
+					inv_state_descendants |= STATE_INERT;
+					break;
+				case PSEUDO_DEVICE:
+					inv_state_descendants |= STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH; // on the root: everything restyles
+					break;
 				case PSEUDO_CHECKED:
 				case PSEUDO_DISABLED:
 				case PSEUDO_ENABLED:
@@ -796,7 +814,7 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 		if (j < n - 1) {
 			// The state pseudo-classes of this compound go into an invalidation set of their own.
 			for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
-				const uint16_t bits = ss.type == SEL_PSEUDO_CLASS && !ss.argument ? invalidation_state_bits(ss.pseudo) : 0;
+				const uint32_t bits = ss.type == SEL_PSEUDO_CLASS && !ss.argument ? invalidation_state_bits(ss.pseudo) : 0;
 				if (bits) {
 					state_set.bits |= bits;
 				} else {
@@ -1083,6 +1101,15 @@ void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 							break;
 						case PSEUDO_GAMEPAD:
 							fp_state_mask |= STATE_GAMEPAD;
+							break;
+						case PSEUDO_DRAGGING:
+							fp_state_mask |= STATE_DRAGGING;
+							break;
+						case PSEUDO_DROP_TARGET:
+							fp_state_mask |= STATE_DROP_TARGET;
+							break;
+						case PSEUDO_DRAG_IMAGE:
+							fp_state_mask |= STATE_DRAG_IMAGE;
 							break;
 						case PSEUDO_NOT:
 						case PSEUDO_IS:
@@ -1607,6 +1634,12 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
 	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE) {
+		static const StringName lang_name("lang");
+		if (const String *lang = p_dom.get_attribute(p_node, lang_name)) {
+			s.lang = lang->strip_edges().is_empty() ? StringName() : StringName(lang->strip_edges());
+		}
+	}
 	r_kw = p_parent ? p_parent_kw : 3;
 	StyleContext ctx = make_context(s, p_parent, &p_dom, p_node);
 	if (has_cq_units) {
@@ -1672,9 +1705,19 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	CustomLookup lookup(s.custom_properties.ptr());
 	int count;
 	const uint16_t *order = css_property_apply_order(count);
+	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
+		// A logical property (margin-inline-start ...) applies as the physical one it names for this element's direction, unless
+		// a physical declaration (applied before it) is later in the cascade.
+		const CssProp pp = css_logical_to_physical(p, ctx.rtl);
+		if (w.decl && pp != p) {
+			const Winner &physical = cr.winners[pp];
+			if (physical.decl && physical.rank > w.rank) {
+				continue;
+			}
+		}
 		if (w.decl) {
 			int depth = 0;
 			const Winner *cur = &w;
@@ -1715,7 +1758,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				const ComputedStyle *unset_src = css_is_inherited(p) && p_parent ? p_parent : &css_initial_style();
 				if (failed) {
-					css_copy_property(p, *unset_src, s);
+					css_copy_property(pp, *unset_src, s);
 					if (p == CSS_PROP_FONT_SIZE) {
 						r_kw = css_is_inherited(p) && p_parent ? p_parent_kw : 3;
 					}
@@ -1733,14 +1776,14 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 						which = 2; // unset
 					}
 					const ComputedStyle *src = which == 0 ? &css_initial_style() : (which == 1 ? (p_parent ? p_parent : &css_initial_style()) : unset_src);
-					css_copy_property(p, *src, s);
+					css_copy_property(pp, *src, s);
 					if (p == CSS_PROP_FONT_SIZE) {
 						r_kw = (which == 0 || !p_parent) ? 3 : p_parent_kw;
 					}
 				} else {
 					ctx.font_size_keyword = -1;
 					if (!css_apply_longhand(p, toks, n, ctx)) {
-						css_copy_property(p, *unset_src, s);
+						css_copy_property(pp, *unset_src, s);
 						if (p == CSS_PROP_FONT_SIZE) {
 							r_kw = css_is_inherited(p) && p_parent ? p_parent_kw : 3;
 						}
@@ -1750,6 +1793,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				break;
 			}
+		}
+		if (p == CSS_PROP_DIRECTION) {
+			ctx.rtl = s.direction == DIRECTION_RTL;
 		}
 		if (p == CSS_PROP_FONT_SIZE) {
 			css_apply_font_size_keyword(s, r_kw, env.text_scale);
@@ -2093,6 +2139,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				static const StringName style_attribute("style");
 				const String *inline_style = p_dom.get_attribute(child, style_attribute);
 				shareable = !inline_style || inline_style->is_empty();
+			}
+			if (shareable) {
+				static const StringName lang_attribute("lang");
+				shareable = !p_dom.has_attribute(child, lang_attribute); // its language is its own
 			}
 			uint32_t style_class = 0;
 			bool uses_customs = false;

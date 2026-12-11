@@ -289,6 +289,27 @@
 				Dispatches a click as the mouse would, including the default action.
 			</description>
 		</method>
+		<method name="set_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Sends the pointer events (and the mouse events of the mouse) of [param pointer_id] to this element until the pointer is released, wherever the pointer goes: the way to build a slider thumb or a joystick. Call it from a [code]pointerdown[/code] listener. [code]gotpointercapture[/code] follows; [code]lostpointercapture[/code] when the pointer lifts or [method release_pointer_capture] is called. A touch is captured by the element it lands on without asking. The pointer must be down: the mouse has id 1 and a touch 2 plus its finger index.
+			</description>
+		</method>
+		<method name="release_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Ends this element's capture of [param pointer_id].
+			</description>
+		</method>
+		<method name="has_pointer_capture" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Returns [code]true[/code] when this element has captured [param pointer_id] (or has just asked to).
+			</description>
+		</method>
 		<method name="scroll_into_view">
 			<return type="void" />
 			<description>
@@ -315,6 +336,43 @@
 				Selects the characters from [param start] to [param end] of a text field and puts the caret at [param end].
 			</description>
 		</method>
+		<method name="close">
+			<return type="void" />
+			<param index="0" name="return_value" type="Variant" default="null" />
+			<description>
+				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
+			</description>
+		</method>
+		<method name="is_inert" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the element is inert: it, or an ancestor, has the [code]inert[/code] attribute, a modal dialog or [member HtmlView.inert] left it out, or its screen is below the top of an [HtmlScreenStack].
+			</description>
+		</method>
+		<method name="is_modal" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this is a [code]&lt;dialog&gt;[/code] opened with [method show_modal] (it matches [code]:modal[/code]).
+			</description>
+		</method>
+		<method name="is_open" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
+			</description>
+		</method>
+		<method name="show">
+			<return type="void" />
+			<description>
+				Opens a [code]&lt;dialog&gt;[/code] in place (sets [code]open[/code]) and focuses its first [code]autofocus[/code] element, else its first focusable one. The rest of the page stays live.
+			</description>
+		</method>
+		<method name="show_modal">
+			<return type="void" />
+			<description>
+				Opens a [code]&lt;dialog&gt;[/code] as a modal: everything outside it becomes inert (no focus, no hit testing, no events; [code]:-godot-inert[/code] matches, so a rule can dim it), Tab and the D-pad stay inside (the dialog wraps by default), and Escape, [code]ui_cancel[/code] and the back button close it. Modals stack: the last one opened is the active one. Modal dialogs are [code]position: fixed[/code] with a very high [code]z-index[/code] rather than in a top layer, so one inside an element with a [code]transform[/code] or [code]opacity[/code] is clipped and ordered by that element.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
@@ -334,6 +392,9 @@
 		</member>
 		<member name="outer_html" type="String" setter="" getter="get_outer_html">
 
+		</member>
+		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value" default="&quot;&quot;">
+			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code]close[/code] event carries it.
 		</member>
 	</members>
 </class>

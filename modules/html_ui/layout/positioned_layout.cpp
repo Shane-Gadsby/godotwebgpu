@@ -216,7 +216,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 			float v = s.height.resolve(cb_h);
 			forced_h = border_box_sizing ? MAX(v, bp_h) : v + bp_h;
 			forced_h = eng.clamp_height(p_box, forced_h, cb_h);
-		} else if (!t_auto && !b_auto) {
+		} else if (!t_auto && !b_auto && s.height.kind != Length::FIT_CONTENT && s.height.kind != Length::MIN_CONTENT && s.height.kind != Length::MAX_CONTENT) {
 			forced_h = eng.clamp_height(p_box, MAX(bp_h, cb_h - top - bottom - mt - mb), cb_h);
 		}
 		AvailableSpace lsp;

@@ -430,6 +430,13 @@ class SelectorParser {
 			{ "visited", PSEUDO_VISITED },
 			{ "placeholder-shown", PSEUDO_PLACEHOLDER_SHOWN },
 			{ "-godot-gamepad", PSEUDO_GAMEPAD },
+			{ "-godot-dragging", PSEUDO_DRAGGING },
+			{ "-godot-drop-target", PSEUDO_DROP_TARGET },
+			{ "-godot-drag-image", PSEUDO_DRAG_IMAGE },
+			{ "-godot-inert", PSEUDO_INERT },
+			{ "modal", PSEUDO_MODAL },
+			{ "-godot-modal", PSEUDO_MODAL },
+			{ "-godot-holding", PSEUDO_HOLDING },
 			{ "scope", PSEUDO_SCOPE },
 		};
 		for (const Entry &e : table) {
@@ -457,7 +464,11 @@ class SelectorParser {
 			const String name = T[j].value.to_lower();
 			PseudoElement element;
 			PseudoClass pseudo;
-			if (double_colon || name == "before" || name == "after") {
+			if (double_colon && name == "-godot-virtual-cursor") {
+				// The virtual cursor is an element the view adds (<godot-virtual-cursor>), so its pseudo-element is that tag.
+				simple.type = SEL_TYPE;
+				simple.name = StringName("godot-virtual-cursor");
+			} else if (double_colon || name == "before" || name == "after") {
 				// Single-colon ::before and ::after are the CSS 2 spelling every browser keeps.
 				if (!pseudo_element_by_name(name, element)) {
 					return false;
@@ -524,6 +535,19 @@ class SelectorParser {
 				return false;
 			}
 			simple.value = languages;
+		} else if (name == "-godot-device") {
+			simple.pseudo = PSEUDO_DEVICE;
+			int k = j + 1;
+			while (k < close && T[k].type == CSS_TOKEN_WHITESPACE) {
+				k++;
+			}
+			if (k >= close || T[k].type != CSS_TOKEN_IDENT) {
+				return false;
+			}
+			simple.value = T[k].value.to_lower();
+			if (simple.value != "keyboard" && simple.value != "gamepad" && simple.value != "touch") {
+				return false;
+			}
 		} else if (name == "dir") {
 			simple.pseudo = PSEUDO_DIR;
 			int k = j + 1;
@@ -1012,6 +1036,33 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return node.state & STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return node.state & STATE_GAMEPAD;
+		case PSEUDO_DRAGGING:
+			return node.state & STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return node.state & STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return node.state & STATE_DRAG_IMAGE;
+		case PSEUDO_MODAL:
+			return node.state & STATE_MODAL;
+		case PSEUDO_HOLDING:
+			return node.state & STATE_HOLDING;
+		case PSEUDO_INERT: {
+			static const StringName inert("inert");
+			for (NodeId n = p_element; n != INVALID_NODE && p_dom.get(n).type == NODE_ELEMENT; n = p_dom.get(n).parent) {
+				if ((p_dom.get(n).state & STATE_INERT) || p_dom.has_attribute(n, inert)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case PSEUDO_DEVICE: {
+			const NodeId root = p_dom.get_document_element();
+			if (root == INVALID_NODE) {
+				return false;
+			}
+			const uint32_t state = p_dom.get(root).state;
+			return (p_simple.value == "keyboard" && (state & STATE_DEVICE_KEYBOARD)) || (p_simple.value == "gamepad" && (state & STATE_DEVICE_GAMEPAD)) || (p_simple.value == "touch" && (state & STATE_DEVICE_TOUCH));
+		}
 		case PSEUDO_DISABLED:
 			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, "disabled"));
 		case PSEUDO_ENABLED:

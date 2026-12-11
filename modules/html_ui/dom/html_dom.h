@@ -74,7 +74,7 @@ enum DirtyFlags : uint8_t {
 };
 
 // Element state the selector engine reads (:hover, :focus, ...). Kept as bits so invalidation can diff them.
-enum ElementState : uint16_t {
+enum ElementState : uint32_t {
 	STATE_HOVER = 1 << 0,
 	STATE_ACTIVE = 1 << 1,
 	STATE_FOCUS = 1 << 2,
@@ -84,6 +84,15 @@ enum ElementState : uint16_t {
 	STATE_DISABLED = 1 << 6,
 	STATE_TARGET = 1 << 7,
 	STATE_GAMEPAD = 1 << 8, // :-godot-gamepad, focus moved by gamepad navigation.
+	STATE_INERT = 1 << 9, // :-godot-inert on the roots of subtrees a modal dialog or a screen stack made inert (the `inert` attribute is read from the DOM).
+	STATE_MODAL = 1 << 10, // :modal, a dialog opened with showModal().
+	STATE_HOLDING = 1 << 11, // :-godot-holding, a hold-to-confirm element whose hold is in progress.
+	STATE_DEVICE_KEYBOARD = 1 << 12, // On the document element only: the input device last used (:-godot-device(keyboard)).
+	STATE_DEVICE_GAMEPAD = 1 << 13,
+	STATE_DEVICE_TOUCH = 1 << 14,
+	STATE_DRAGGING = 1 << 15, // :-godot-dragging, the source element of a drag.
+	STATE_DROP_TARGET = 1 << 16, // :-godot-drop-target, the element a dragover was accepted on.
+	STATE_DRAG_IMAGE = 1 << 17, // :-godot-drag-image, only while the drag image is being captured.
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -97,7 +106,7 @@ enum InvalidationKind : uint8_t {
 struct StyleInvalidation {
 	NodeId node = INVALID_NODE;
 	InvalidationKind kind = INVALIDATE_CLASS;
-	uint16_t state_bits = 0;
+	uint32_t state_bits = 0;
 	StringName name;
 };
 
@@ -111,7 +120,7 @@ struct Attribute {
 struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
-	uint16_t state = 0;
+	uint32_t state = 0;
 	uint32_t generation = 0;
 
 	NodeId parent = INVALID_NODE;
@@ -130,24 +139,46 @@ struct Node {
 
 	// Text and comments.
 	String text;
+	// Localisation (view/html_localization.h): what a text node shows, cached against the source text it was made from and
+	// Dom::localization_generation. Reading it is Dom::get_display_text().
+	mutable String display_text;
+	mutable String display_source;
+	mutable uint32_t display_generation = 0;
 
 	// Per-node slot for the style engine (index into StyleEngine's computed style storage) and for script data.
 	int32_t style_index = -1;
 	uint64_t user_data = 0;
 };
 
+class Dom;
+
+// Translates what a page shows without touching the DOM: the text of a text node and the value of a translatable attribute
+// (placeholder, title, alt, aria-label, a button's value). The source stays in the DOM (textContent, innerHTML and the
+// editor see it); layout and the form controls read the translated form through Dom::get_display_text() and
+// Dom::get_display_attribute(). Implemented by the view (view/html_localization.cpp).
+class TextLocalizer {
+public:
+	virtual ~TextLocalizer() {}
+	// Returns true and the text to show when the node is translated; false to show the source.
+	virtual bool localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out) = 0;
+	virtual bool localize_attribute(const Dom &p_dom, NodeId p_element, const StringName &p_name, const String &p_source, String &r_out) = 0;
+};
+
 class Dom {
 	LocalVector<Node> nodes;
+	TextLocalizer *localizer = nullptr;
+	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
 	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
+	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
-	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits = 0);
+	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits = 0);
 
 	// Position of each element among its parent's element children, for :nth-child() on long lists (a walk per element is
 	// quadratic). Filled a parent at a time, thrown away when the document changes.
@@ -169,6 +200,7 @@ public:
 
 	void clear();
 	uint64_t get_version() const { return version; }
+	bool has_seen_input_prompt() const { return input_prompt_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
 	_FORCE_INLINE_ bool is_alive(NodeId p_node) const { return p_node < nodes.size() && nodes[p_node].type != NODE_FREE; }
@@ -203,9 +235,15 @@ public:
 
 	void set_text(NodeId p_node, const String &p_text); // Text and comment nodes.
 	String get_text_content(NodeId p_node) const; // Concatenated descendant text, like Node.textContent.
+	// The localisation hooks. Without a localizer (or for a node it leaves alone) these are the source.
+	void set_localizer(TextLocalizer *p_localizer) { localizer = p_localizer; }
+	void bump_localization() { localization_generation++; }
+	const String &get_display_text(NodeId p_text_node) const;
+	String get_display_attribute(NodeId p_element, const StringName &p_name) const; // Empty when the attribute is absent.
+	String get_display_text_content(NodeId p_node) const; // get_text_content() of what is shown.
 	void set_text_content(NodeId p_node, const String &p_text); // Replaces all children with one text node.
 
-	void set_state(NodeId p_node, uint16_t p_state_bits, bool p_on); // Marks style dirty on change.
+	void set_state(NodeId p_node, uint32_t p_state_bits, bool p_on); // Marks style dirty on change.
 
 	NodeId get_element_by_id(const StringName &p_id);
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.

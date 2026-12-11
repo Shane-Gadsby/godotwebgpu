@@ -1,0 +1,49 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="HtmlDocument" path="res://inventory.html" id="2"]
+[ext_resource type="Script" path="res://equip_panel.gd" id="3"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.105, 0.133, 0.22, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.17, 0.21, 0.34, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1")
+
+[node name="Row" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/separation = 0
+
+[node name="Page" type="HtmlView" parent="Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+document = ExtResource("2")
+
+[node name="Equip" type="PanelContainer" parent="Row"]
+custom_minimum_size = Vector2(240, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+script = ExtResource("3")
+
+[node name="Label" type="Label" parent="Row/Equip"]
+layout_mode = 2
+text = "Equip: drop an item here"
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3

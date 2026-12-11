@@ -42,9 +42,14 @@
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
+#include "html_input_glyphs.h"
+#include "html_localization.h" // localisation
+#include "html_view_interaction.h" // drag and drop, pointers, gestures
 
 #include "core/templates/hash_map.h"
+#include "core/variant/typed_array.h"
 #include "scene/gui/control.h"
+#include "scene/resources/font.h"
 
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
@@ -107,9 +112,12 @@ private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
+	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
+	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
+	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 
 	struct Listener {
 		StringName type;
@@ -146,7 +154,17 @@ private:
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
+	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
+	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
+	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
+	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	bool report_text_overflow = false;
+	uint64_t overflow_version = UINT64_MAX;
+	String overflow_names;
+	RID overflow_item;
+	void _refresh_overflow_report();
+	void _clear_overflow_overlay();
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -242,6 +260,80 @@ private:
 	void _a11y_frame();
 	void _a11y_notification_update();
 	static void _bind_accessibility_methods();
+	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
+	struct ModalEntry {
+		NodeRef dialog;
+		NodeRef previous_focus; // restored when the dialog closes
+	};
+	struct Hold {
+		NodeRef node;
+		StringName action; // empty: the element's own activation (accept, or the mouse)
+		bool mouse = false;
+		bool active = false;
+		bool completed = false;
+		float elapsed = 0.0f;
+		float duration = 0.0f;
+	};
+	struct SmoothScroll {
+		HtmlUI::NodeId node = HtmlUI::INVALID_NODE; // the scroll container's element; INVALID_NODE is the document
+		Vector2 target;
+	};
+	Vector<ModalEntry> modals; // showModal() order, the last one is on top
+	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show()
+	HashMap<HtmlUI::NodeId, String> dialog_return_values;
+	LocalVector<NodeRef> inert_roots; // the elements the view marked STATE_INERT
+	bool view_inert = false; // HtmlView.inert: the stack of screens uses it for the screens below the top one
+	HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
+	Hold hold;
+	bool mouse_hold_press = false; // the pressed button went down on a hold-to-confirm element: its release is not a click
+	HashMap<StringName, bool> actions_down;
+	const InputEvent *cancel_handled_event = nullptr;
+	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
+	uint32_t device_serial_seen = 0;
+	uint64_t prompts_seen_version = UINT64_MAX;
+	HashMap<HtmlUI::NodeId, String> prompt_keys;
+	bool haptics_enabled = true;
+	bool stick_scroll_enabled = true;
+	float stick_scroll_speed = 900.0f;
+	bool virtual_cursor_enabled = false;
+	float virtual_cursor_speed = 700.0f;
+	Vector2 cursor_pos;
+	bool cursor_pos_valid = false;
+	bool cursor_down = false;
+	float cursor_idle = 0.0f;
+	HtmlUI::NodeId cursor_node = HtmlUI::INVALID_NODE;
+	Vector2 cursor_style_pos = Vector2(-1e9f, -1e9f);
+	LocalVector<SmoothScroll> smooth_scrolls;
+
+	void _sync_scopes();
+	void _sync_device();
+	void _sync_prompts();
+	void _sync_cursor_element();
+	bool _is_inert(HtmlUI::NodeId p_node) const;
+	bool _blocked_by_inert(const Vector2 &p_pos);
+	void _dialog_focus_into(HtmlUI::NodeId p_dialog);
+	HtmlUI::NodeId _top_modal() const;
+	const HtmlUI::ComputedStyle *_style_of(HtmlUI::NodeId p_node) const;
+	bool _spatial_impl(Direction p_direction, bool &r_trapped);
+	HtmlUI::NodeId _wrap_target(HtmlUI::NodeId p_container, HtmlUI::NodeId p_from, Direction p_direction) const;
+	HtmlUI::NodeId _group_of(HtmlUI::NodeId p_node) const; // nearest strict ancestor with -godot-focus-group
+	HtmlUI::NodeId _wrap_container_of(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _entry_redirect(HtmlUI::NodeId p_from, HtmlUI::NodeId p_to) const;
+	void _remember_group_focus(HtmlUI::NodeId p_node);
+	bool _route_input_actions(const Ref<InputEvent> &p_event);
+	bool _cursor_joy_click(const Ref<InputEvent> &p_event);
+	bool _on_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
+	bool _hold_start(HtmlUI::NodeId p_node, const StringName &p_action, bool p_mouse);
+	void _hold_release(bool p_mouse, const StringName &p_action);
+	void _hold_cancel(bool p_fire);
+	void _hold_tick(double p_delta);
+	void _set_hold_progress(HtmlUI::NodeId p_node, float p_progress);
+	float _hold_duration_of(HtmlUI::NodeId p_node) const;
+	void _tick_scroll_comfort(double p_delta);
+	void _tick_virtual_cursor(double p_delta);
+	void _tick_smooth_scroll(double p_delta);
+	void _haptic_for(HtmlUI::NodeId p_node);
+	Ref<HtmlEvent> _new_action_event(const String &p_type, HtmlUI::NodeId p_target, const StringName &p_action, float p_strength, bool p_echo, const Ref<InputEvent> &p_input) const;
 
 	// ---- Internals ----
 	void _on_document_changed();
@@ -324,6 +416,9 @@ protected:
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
+	// Drag and drop onto the page, from a Control or from the page itself once Godot's drag and drop has it.
+	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override;
+	virtual void drop_data(const Point2 &p_point, const Variant &p_data) override;
 
 protected:
 public:
@@ -355,6 +450,23 @@ public:
 	bool get_bind_poll() const { return bindings.get_poll(); }
 	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
 	bool get_bind_preview() const { return bindings.get_preview(); }
+
+	// ---- Localisation (view/html_localization.cpp) ----
+	void set_auto_lang(bool p_enabled);
+	bool get_auto_lang() const { return localization.auto_lang; }
+	void set_auto_direction(bool p_enabled);
+	bool get_auto_direction() const { return localization.auto_direction; }
+	void retranslate();
+	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void clear_fallback_fonts();
+	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
+	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());
+	static String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String());
+	static String format_date(double p_unix_time, const String &p_style = "medium", const String &p_locale = String());
+	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
+	void set_report_text_overflow(bool p_enabled);
+	bool get_report_text_overflow() const { return report_text_overflow; }
+	Array find_text_overflows() const;
 	void notify_changed(const String &p_path = String());
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
@@ -393,6 +505,64 @@ public:
 	// Pretends the virtual keyboard is p_height pixels tall (0: hidden, -1: ask the display server again).
 	void _vk_test_set(int p_height);
 	Ref<HtmlElement> get_focused_element();
+
+	// Drag and drop (view/html_view_drag.cpp). A pick-up is the keyboard and gamepad way to drag: the element is carried,
+	// focus navigation moves between the targets that accept it, put_down() drops it and cancel_drag() gives it up.
+	bool is_dragging() const { return drag_drop.is_active(); }
+	void cancel_drag();
+	bool pick_up(const Ref<HtmlElement> &p_element);
+	bool put_down();
+	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
+	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
+	// Scopes, screens, actions, prompts and gamepad comfort (view/html_view_scopes.cpp; DESIGN.md "Screens and input").
+	void set_inert(bool p_inert);
+	bool is_inert() const { return view_inert; }
+	void set_external_action_routing(bool p_enabled) { external_action_routing = p_enabled; }
+	void set_haptics_enabled(bool p_enabled) { haptics_enabled = p_enabled; }
+	bool get_haptics_enabled() const { return haptics_enabled; }
+	void set_stick_scroll_enabled(bool p_enabled) { stick_scroll_enabled = p_enabled; }
+	bool get_stick_scroll_enabled() const { return stick_scroll_enabled; }
+	void set_stick_scroll_speed(float p_speed) { stick_scroll_speed = MAX(0.0f, p_speed); }
+	float get_stick_scroll_speed() const { return stick_scroll_speed; }
+	void set_virtual_cursor_enabled(bool p_enabled);
+	bool get_virtual_cursor_enabled() const { return virtual_cursor_enabled; }
+	void set_virtual_cursor_speed(float p_speed) { virtual_cursor_speed = MAX(0.0f, p_speed); }
+	float get_virtual_cursor_speed() const { return virtual_cursor_speed; }
+	void set_virtual_cursor_position(const Vector2 &p_position);
+	Vector2 get_virtual_cursor_position() const { return cursor_pos; }
+	// Routes an action as if the player pressed or released it: the `action` / `actionup` event reaches the focused element (or
+	// the top modal dialog) and bubbles; what nothing handles runs the built-in behaviour (hold to confirm, dialog cancel,
+	// the virtual cursor's click). True when something handled it.
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false);
+	// Escape / ui_cancel / the back button: the top modal dialog gets `cancel` and closes unless that is prevented; with none,
+	// the document element gets `cancel`. True when something handled it.
+	bool request_cancel();
+	void haptic(const String &p_preset, int p_device = -1);
+	// Adds the html_ui_scroll_* (right stick) and html_ui_cursor_* (left stick) actions to the InputMap when it lacks them.
+	static void ensure_input_actions();
+	static String get_input_device();
+	static String get_gamepad_family();
+	static void set_input_device(const String &p_device, const String &p_family = "generic");
+	bool is_animating() const { return animating; }
+	void note_input_event(const Ref<InputEvent> &p_event);
+	virtual void input(const Ref<InputEvent> &p_event) override;
+
+	// Dialogs (HtmlElement.show / show_modal / close).
+	void dialog_show(HtmlUI::NodeId p_dialog, bool p_modal);
+	void dialog_close(HtmlUI::NodeId p_dialog, const String *p_return_value = nullptr);
+	String dialog_get_return_value(HtmlUI::NodeId p_dialog) const;
+	void dialog_set_return_value(HtmlUI::NodeId p_dialog, const String &p_value);
+	bool dialog_is_open(HtmlUI::NodeId p_dialog) const;
+	bool dialog_is_modal(HtmlUI::NodeId p_dialog) const;
+	int get_modal_count() const { return modals.size(); }
+	bool is_node_inert(HtmlUI::NodeId p_node) const { return _is_inert(p_node); }
+	bool is_hold_active() const { return hold.active; }
+	// Public entry for an HtmlScreenStack, which turns the input events into actions itself.
+	bool dispatch_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
+	// Focuses the first element of the tab order (or the first `autofocus` one) when nothing is focused. The focus ring shows
+	// when p_visible.
+	void focus_first(bool p_visible);
+
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
@@ -429,6 +599,8 @@ public:
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
+	HtmlUI::DragDrop &get_drag_drop() { return drag_drop; }
+	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
@@ -470,7 +642,10 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
-	void process_frame_for_test(double p_delta) { _frame(p_delta); }
+	void process_frame_for_test(double p_delta) {
+		pointers.advance_test_clock(p_delta);
+		_frame(p_delta);
+	}
 
 	HtmlView();
 	~HtmlView();

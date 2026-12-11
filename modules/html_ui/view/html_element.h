@@ -132,6 +132,20 @@ public:
 	void blur();
 	void click();
 	void scroll_into_view();
+	void set_pointer_capture(int p_pointer_id);
+	void release_pointer_capture(int p_pointer_id);
+	bool has_pointer_capture(int p_pointer_id) const;
+
+	// <dialog> (view/html_view_scopes.cpp): show() opens it in place, show_modal() makes the rest of the page inert and traps
+	// focus inside, close() closes it and returns focus to where it was before.
+	void show();
+	void show_modal();
+	void close(const Variant &p_return_value = Variant());
+	bool is_open() const;
+	bool is_modal() const;
+	void set_return_value(const String &p_value);
+	String get_return_value() const;
+	bool is_inert() const;
 
 	~HtmlElement();
 };
