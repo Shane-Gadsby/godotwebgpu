@@ -47,6 +47,7 @@ struct DisplayListContext {
 	Vector2 viewport_size;
 	const class FormControls *forms = nullptr; // forms: paints native form controls (view/form_controls.cpp)
 	TextRenderingSettings text_rendering; // which text draws from MSDF glyphs (paint/text_rendering.h)
+	const HashMap<NodeId, HashMap<StringName, Variant>> *script_shader_params = nullptr; // HtmlElement.set_shader_parameter values, over the CSS ones
 	const HashSet<NodeId> *font_size_animating = nullptr; // elements whose font-size is being animated (StyleEngine::get_font_size_animating())
 };
 
@@ -57,5 +58,20 @@ void build_display_list(const LayoutTree &p_tree, const DisplayListContext &p_co
 // p_base_path's folder. Returns a null Ref when it does not load.
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path);
 void html_ui_clear_image_cache();
+
+// The same for -godot-stylebox (a StyleBox resource) and -godot-material (a ShaderMaterial resource); null when it does not load.
+Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path);
+Ref<ShaderMaterial> html_ui_load_material(const String &p_url, const String &p_base_path);
+
+// What a texture draws from: a CSS image can be any Texture2D resource. For an AtlasTexture that is its atlas and the region of
+// it; every other texture is whole. `size` is the size CSS sees (the texture's own width and height, margin included).
+struct ResolvedImage {
+	RID rid;
+	Vector2 size;
+	Rect2 region; // the pixels' rectangle in the texture rid names
+	Vector2 offset; // where `region` sits inside the `size` rectangle (an AtlasTexture's margin)
+	bool is_valid() const { return rid.is_valid() && size.x > 0.0f && size.y > 0.0f; }
+};
+ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture);
 
 } // namespace HtmlUI

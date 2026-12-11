@@ -122,6 +122,8 @@ private:
 	bool style_full = true;
 	bool layout_forced = true;
 	bool paint_forced = true;
+	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
+	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
 	bool update_queued = false;
 	bool updating = false;
 	bool animating = false;

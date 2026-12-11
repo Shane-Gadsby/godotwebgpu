@@ -100,6 +100,21 @@
 				Sets an inline style property; an empty value removes it.
 			</description>
 		</method>
+		<method name="set_shader_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Sets a uniform of the shader material this element has through the CSS property [code]-godot-material[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code] and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has no [code]-godot-material[/code].
+			</description>
+		</method>
+		<method name="get_shader_parameter">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the value [method set_shader_parameter] gave a uniform, or [code]null[/code] when script has not set it (the CSS value is then in effect: read it with [method get_computed_style] of [code]-godot-shader-params[/code]).
+			</description>
+		</method>
 		<method name="get_style">
 			<return type="String" />
 			<param index="0" name="property" type="String" />

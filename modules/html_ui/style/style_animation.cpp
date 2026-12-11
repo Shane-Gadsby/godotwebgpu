@@ -322,6 +322,62 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			out.border_radius[i].vertical = lerp_length(from.border_radius[i].vertical, to.border_radius[i].vertical, t);
 			return true;
 		}
+		case CSS_ANIM_SHADER_PARAMS: {
+			// Per uniform: numbers, vectors and colours blend; anything else (or a uniform only one side sets) flips halfway.
+			Vector<ShaderParam> result;
+			auto find = [](const Vector<ShaderParam> &p_list, const StringName &p_name) -> const ShaderParam * {
+				for (int i = 0; i < p_list.size(); i++) {
+					if (p_list[i].name == p_name) {
+						return &p_list[i];
+					}
+				}
+				return nullptr;
+			};
+			auto add = [&](const ShaderParam &p_param) {
+				result.push_back(p_param);
+			};
+			for (int i = 0; i < from.godot_shader_params.size(); i++) {
+				const ShaderParam &a = from.godot_shader_params[i];
+				const ShaderParam *b = find(to.godot_shader_params, a.name);
+				ShaderParam r;
+				r.name = a.name;
+				if (b && a.value.get_type() == b->value.get_type() && (a.value.get_type() == Variant::FLOAT || a.value.get_type() == Variant::VECTOR2 || a.value.get_type() == Variant::VECTOR3 || a.value.get_type() == Variant::VECTOR4 || a.value.get_type() == Variant::COLOR)) {
+					if (a.value.get_type() == Variant::COLOR) {
+						r.value = lerp_color((Color)a.value, (Color)b->value, t);
+					} else {
+						const float ft = (float)t;
+						switch (a.value.get_type()) {
+							case Variant::FLOAT:
+								r.value = (float)a.value + ((float)b->value - (float)a.value) * ft;
+								break;
+							case Variant::VECTOR2:
+								r.value = ((Vector2)a.value).lerp((Vector2)b->value, ft);
+								break;
+							case Variant::VECTOR3:
+								r.value = ((Vector3)a.value).lerp((Vector3)b->value, ft);
+								break;
+							default:
+								r.value = ((Vector4)a.value).lerp((Vector4)b->value, ft);
+								break;
+						}
+					}
+					add(r);
+				} else if (t < 0.5 || !b) {
+					if (t < 0.5) {
+						add(a);
+					}
+				} else {
+					add(*b);
+				}
+			}
+			for (int i = 0; i < to.godot_shader_params.size(); i++) {
+				if (t >= 0.5 && !find(from.godot_shader_params, to.godot_shader_params[i].name)) {
+					add(to.godot_shader_params[i]);
+				}
+			}
+			out.godot_shader_params = result;
+			return true;
+		}
 		case CSS_ANIM_LIST: {
 			if ((p == CSS_PROP_BACKGROUND_POSITION_X || p == CSS_PROP_BACKGROUND_POSITION_Y) && from.background_layers.size() == to.background_layers.size() && out.background_layers.size() == from.background_layers.size()) {
 				int axis = p == CSS_PROP_BACKGROUND_POSITION_X ? 0 : 1;

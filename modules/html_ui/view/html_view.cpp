@@ -481,6 +481,7 @@ void HtmlView::_update(bool p_force) {
 			style_engine.get_font_size_animating(font_size_animating);
 		}
 		ctx.font_size_animating = &font_size_animating;
+		ctx.script_shader_params = &script_shader_params;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);

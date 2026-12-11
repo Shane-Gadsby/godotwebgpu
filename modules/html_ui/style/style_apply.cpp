@@ -148,6 +148,11 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
 	s.text_rendering = p.text_rendering;
+	s.image_rendering = p.image_rendering;
+	s.font_variant = p.font_variant;
+	s.font_variation_settings = p.font_variation_settings;
+	s.text_wrap_style = p.text_wrap_style;
+	s.hyphens = p.hyphens;
 	s.text_shadow = p.text_shadow;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
@@ -202,6 +207,8 @@ float *css_float_field(CssProp p, ComputedStyle &s) {
 			return &s.outline_width;
 		case CSS_PROP_OUTLINE_OFFSET:
 			return &s.outline_offset;
+		case CSS_PROP__GODOT_MATERIAL_MARGIN:
+			return &s.godot_material_margin;
 		case CSS_PROP_OPACITY:
 			return &s.opacity;
 		case CSS_PROP_FONT_SIZE:
@@ -278,7 +285,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 	case prop: \
 		to.field = from.field; \
 		return;
-		CP(CSS_PROP_DISPLAY, display)
+		case CSS_PROP_DISPLAY:
+			to.display = from.display;
+			to.display_webkit_box = from.display_webkit_box;
+			return;
 		CP(CSS_PROP_POSITION, position)
 		CP(CSS_PROP_BOX_SIZING, box_sizing)
 		CP(CSS_PROP_WIDTH, width)
@@ -341,6 +351,25 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_POINTER_EVENTS, pointer_events)
 			CP(CSS_PROP_USER_SELECT, user_select)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
+			CP(CSS_PROP_IMAGE_RENDERING, image_rendering)
+			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
+			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
+			CP(CSS_PROP_HYPHENS, hyphens)
+		case CSS_PROP_FONT_VARIANT_CAPS:
+			to.font_variant.caps = from.font_variant.caps;
+			return;
+		case CSS_PROP_FONT_VARIANT_POSITION:
+			to.font_variant.position = from.font_variant.position;
+			return;
+		case CSS_PROP_FONT_VARIANT_LIGATURES:
+			to.font_variant.ligatures = from.font_variant.ligatures;
+			return;
+		case CSS_PROP_FONT_VARIANT_NUMERIC:
+			to.font_variant.numeric = from.font_variant.numeric;
+			return;
+		case CSS_PROP_FONT_VARIANT_EAST_ASIAN:
+			to.font_variant.east_asian = from.font_variant.east_asian;
+			return;
 			CP(CSS_PROP_TEXT_SHADOW, text_shadow)
 			CP(CSS_PROP_TEXT_DECORATION_LINE, text_decoration_line)
 		case CSS_PROP_TEXT_DECORATION_COLOR:
@@ -358,6 +387,20 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.transform_origin[1] = from.transform_origin[1];
 			return;
 			CP(CSS_PROP_OBJECT_FIT, object_fit)
+			CP(CSS_PROP_BORDER_IMAGE_SOURCE, border_image_source)
+			CP(CSS_PROP_BORDER_IMAGE_SLICE, border_image_slice)
+			CP(CSS_PROP_BORDER_IMAGE_WIDTH, border_image_width)
+			CP(CSS_PROP_BORDER_IMAGE_OUTSET, border_image_outset)
+		case CSS_PROP_BORDER_IMAGE_REPEAT:
+			to.border_image_repeat_x = from.border_image_repeat_x;
+			to.border_image_repeat_y = from.border_image_repeat_y;
+			return;
+			CP(CSS_PROP__GODOT_STYLEBOX, godot_stylebox)
+			CP(CSS_PROP__GODOT_MATERIAL, godot_material)
+			CP(CSS_PROP__GODOT_SHADER_PARAMS, godot_shader_params)
+			CP(CSS_PROP__GODOT_MATERIAL_MARGIN, godot_material_margin)
+			CP(CSS_PROP__WEBKIT_LINE_CLAMP, line_clamp)
+			CP(CSS_PROP__WEBKIT_BOX_ORIENT, box_orient)
 		case CSS_PROP_OBJECT_POSITION:
 			to.object_position[0] = from.object_position[0];
 			to.object_position[1] = from.object_position[1];
@@ -543,6 +586,7 @@ bool kw_only(TokenReader &r, const CssKeyword (&p_table)[N], int &r_out) {
 }
 
 bool parse_display(TokenReader &r, ComputedStyle &s) {
+	s.display_webkit_box = false;
 	Vector<String> words;
 	while (!r.at_end()) {
 		const CssToken *k = r.next();
@@ -563,10 +607,12 @@ bool parse_display(TokenReader &r, ComputedStyle &s) {
 		}
 		if (w == "-webkit-box") {
 			s.display = DISPLAY_BLOCK;
+			s.display_webkit_box = true;
 			return true;
 		}
 		if (w == "-webkit-inline-box") {
 			s.display = DISPLAY_INLINE_BLOCK;
+			s.display_webkit_box = true;
 			return true;
 		}
 		if (w == "block" || w == "inline") {
@@ -900,6 +946,226 @@ bool parse_list(TokenReader &r, Vector<T> &r_items, F p_item) {
 		r_items.push_back(item);
 	}
 	return !r_items.is_empty();
+}
+
+// font-variant-ligatures, -numeric and -east-asian: `normal` or a set of keywords, at most one of each group.
+bool parse_flag_set(TokenReader &r, const CssFlagKeyword *p_table, int p_count, bool p_ligatures, uint16_t &r_out) {
+	r_out = 0;
+	if (r.accept_ident("normal")) {
+		return r.at_end();
+	}
+	if (r.at_end()) {
+		return false;
+	}
+	while (!r.at_end()) {
+		const CssToken *k = r.next();
+		if (k->type != CSS_TOKEN_IDENT) {
+			return false;
+		}
+		int found = -1;
+		for (int i = 0; i < p_count; i++) {
+			if (css_ascii_eq(k->value, p_table[i].name)) {
+				found = i;
+				break;
+			}
+		}
+		if (found < 0) {
+			return false;
+		}
+		const CssFlagKeyword &f = p_table[found];
+		if ((r_out & f.group) || (p_ligatures && ((f.bit == LIG_NONE && r_out != 0) || (r_out & LIG_NONE)))) {
+			return false;
+		}
+		r_out |= f.bit;
+	}
+	return true;
+}
+
+// font-variation-settings: `normal` or a list of "tag" number pairs; kept as the canonical text.
+bool parse_variation_settings(TokenReader &r, const StyleContext &ctx, String &r_out) {
+	r_out = String();
+	if (r.accept_ident("normal")) {
+		return r.at_end();
+	}
+	TokenReader part;
+	bool any = false;
+	while (r.split_comma(part)) {
+		const CssToken *tag = part.next();
+		if (!tag || tag->type != CSS_TOKEN_STRING || tag->value.length() != 4) {
+			return false;
+		}
+		double d;
+		if (!css_parse_number(part, ctx, d) || !part.at_end()) {
+			return false;
+		}
+		r_out += String(any ? ", " : "") + "\"" + tag->value + "\" " + css_format_number(d);
+		any = true;
+	}
+	return any;
+}
+
+// <number [0,inf]> | <percentage [0,inf]> for border-image-slice: a number is px of the image, kept in Length::px.
+bool parse_bi_slice(TokenReader &r, BorderImageSlice &r_out) {
+	r_out = BorderImageSlice();
+	Length v[4];
+	int count = 0;
+	bool fill = false;
+	while (!r.at_end()) {
+		if (r.accept_ident("fill")) {
+			if (fill) {
+				return false;
+			}
+			fill = true;
+			continue;
+		}
+		const CssToken *k = r.next();
+		if (count >= 4 || k->number < 0.0) {
+			return false;
+		}
+		if (k->type == CSS_TOKEN_NUMBER) {
+			v[count++] = Length::make_px((float)k->number);
+		} else if (k->type == CSS_TOKEN_PERCENTAGE) {
+			v[count++] = Length::make_percent((float)k->number);
+		} else {
+			return false;
+		}
+	}
+	if (count == 0) {
+		return false;
+	}
+	for (int i = 0; i < 4; i++) {
+		// 1 value: all; 2: top/bottom, left/right; 3: top, left/right, bottom; 4: as given.
+		static const int map[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+		r_out.value[i] = v[map[count - 1][i]];
+	}
+	r_out.fill = fill;
+	return true;
+}
+
+// border-image-width (auto allowed, percentages allowed) and border-image-outset (numbers and lengths).
+bool parse_bi_edges(TokenReader &r, const StyleContext &ctx, bool p_width, BorderImageEdges &r_out) {
+	BorderImageEdge v[4];
+	int count = 0;
+	while (!r.at_end()) {
+		if (count >= 4) {
+			return false;
+		}
+		BorderImageEdge e;
+		const CssToken *k = r.peek();
+		if (p_width && r.accept_ident("auto")) {
+			e.kind = BorderImageEdge::AUTO;
+		} else if (k->type == CSS_TOKEN_NUMBER) {
+			if (k->number < 0.0) {
+				return false;
+			}
+			e.kind = BorderImageEdge::NUMBER;
+			e.number = (float)k->number;
+			r.next();
+		} else {
+			e.kind = BorderImageEdge::LENGTH;
+			if (!css_parse_length_percentage(r, ctx, e.length, LP_NON_NEGATIVE | (p_width ? 0 : LP_NO_PERCENT))) {
+				return false;
+			}
+		}
+		v[count++] = e;
+	}
+	if (count == 0) {
+		return false;
+	}
+	static const int map[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+	for (int i = 0; i < 4; i++) {
+		r_out.side[i] = v[map[count - 1][i]];
+	}
+	return true;
+}
+
+// -godot-stylebox / -godot-material: none or url().
+bool parse_url_or_none(TokenReader &r, const StyleContext &ctx, String &r_out) {
+	r_out = String();
+	if (r.accept_ident("none")) {
+		return r.at_end();
+	}
+	return css_parse_url(r, ctx, r_out) && r.at_end();
+}
+
+// -godot-shader-params: none, or `name value` pairs separated by commas. A value is a number, up to four numbers (a vector), a
+// length (px), a colour, true / false, or a url() (a texture for a sampler uniform).
+bool parse_shader_params(TokenReader &r, const StyleContext &ctx, Vector<ShaderParam> &r_out) {
+	r_out.clear();
+	if (r.accept_ident("none")) {
+		return r.at_end();
+	}
+	TokenReader part;
+	while (r.split_comma(part)) {
+		const CssToken *name = part.next();
+		if (!name || name->type != CSS_TOKEN_IDENT) {
+			return false;
+		}
+		ShaderParam sp;
+		sp.name = StringName(name->value);
+		const CssToken *k = part.peek();
+		if (!k) {
+			return false;
+		}
+		if (k->type == CSS_TOKEN_NUMBER) {
+			Vector<double> nums;
+			while (part.peek_type(CSS_TOKEN_NUMBER) && nums.size() < 4) {
+				nums.push_back(part.next()->number);
+			}
+			switch (nums.size()) {
+				case 1:
+					sp.value = (float)nums[0];
+					break;
+				case 2:
+					sp.value = Vector2(nums[0], nums[1]);
+					break;
+				case 3:
+					sp.value = Vector3(nums[0], nums[1], nums[2]);
+					break;
+				default:
+					sp.value = Vector4(nums[0], nums[1], nums[2], nums[3]);
+					break;
+			}
+		} else if (k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "url"))) {
+			String u;
+			if (!css_parse_url(part, ctx, u)) {
+				return false;
+			}
+			sp.value = u;
+		} else if (k->type == CSS_TOKEN_DIMENSION) {
+			float len;
+			if (!css_parse_length(part, ctx, len)) {
+				return false;
+			}
+			sp.value = len;
+		} else if (k->type == CSS_TOKEN_PERCENTAGE) {
+			sp.value = (float)(part.next()->number / 100.0);
+		} else if (k->type == CSS_TOKEN_IDENT && (css_ascii_eq(k->value, "true") || css_ascii_eq(k->value, "false"))) {
+			sp.value = css_ascii_eq(k->value, "true");
+			part.next();
+		} else {
+			Color c;
+			if (!css_parse_color(part, ctx, c)) {
+				return false;
+			}
+			sp.value = c;
+		}
+		if (!part.at_end()) {
+			return false;
+		}
+		// A later declaration of the same uniform wins.
+		bool replaced = false;
+		for (int i = 0; i < r_out.size(); i++) {
+			if (r_out[i].name == sp.name) {
+				r_out.write[i] = sp;
+				replaced = true;
+			}
+		}
+		if (!replaced) {
+			r_out.push_back(sp);
+		}
+	}
+	return !r_out.is_empty();
 }
 
 const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
@@ -1612,6 +1878,102 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return true;
 		}
 
+		// ---- border-image, Godot resources, text additions ----
+		case CSS_PROP_BORDER_IMAGE_SOURCE: {
+			BackgroundLayer l;
+			if (!css_parse_image(r, ctx, l) || !r.at_end()) {
+				return false;
+			}
+			s.border_image_source = l;
+			return true;
+		}
+		case CSS_PROP_BORDER_IMAGE_SLICE:
+			return parse_bi_slice(r, s.border_image_slice);
+		case CSS_PROP_BORDER_IMAGE_WIDTH:
+			return parse_bi_edges(r, ctx, true, s.border_image_width);
+		case CSS_PROP_BORDER_IMAGE_OUTSET:
+			return parse_bi_edges(r, ctx, false, s.border_image_outset);
+		case CSS_PROP_BORDER_IMAGE_REPEAT: {
+			int a = 0, b = 0;
+			if (!read_kw(r, kw_border_image_repeat, a)) {
+				return false;
+			}
+			b = a;
+			if (!r.at_end() && !read_kw(r, kw_border_image_repeat, b)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.border_image_repeat_x = (uint8_t)a;
+			s.border_image_repeat_y = (uint8_t)b;
+			return true;
+		}
+		case CSS_PROP_IMAGE_RENDERING:
+			if (!kw_only(r, kw_image_rendering, v)) {
+				return false;
+			}
+			s.image_rendering = (uint8_t)v;
+			return true;
+		case CSS_PROP__GODOT_STYLEBOX:
+			return parse_url_or_none(r, ctx, s.godot_stylebox);
+		case CSS_PROP__GODOT_MATERIAL:
+			return parse_url_or_none(r, ctx, s.godot_material);
+		case CSS_PROP__GODOT_SHADER_PARAMS:
+			return parse_shader_params(r, ctx, s.godot_shader_params);
+		case CSS_PROP__GODOT_MATERIAL_MARGIN:
+			return css_parse_length(r, ctx, s.godot_material_margin, true) && r.at_end();
+		case CSS_PROP_FONT_VARIATION_SETTINGS:
+			return parse_variation_settings(r, ctx, s.font_variation_settings);
+		case CSS_PROP_FONT_VARIANT_CAPS:
+			if (!kw_only(r, kw_font_variant_caps, v)) {
+				return false;
+			}
+			s.font_variant.caps = (uint8_t)v;
+			return true;
+		case CSS_PROP_FONT_VARIANT_POSITION:
+			if (!kw_only(r, kw_font_variant_position, v)) {
+				return false;
+			}
+			s.font_variant.position = (uint8_t)v;
+			return true;
+		case CSS_PROP_FONT_VARIANT_LIGATURES:
+			return parse_flag_set(r, kw_font_variant_ligatures, sizeof(kw_font_variant_ligatures) / sizeof(CssFlagKeyword), true, s.font_variant.ligatures);
+		case CSS_PROP_FONT_VARIANT_NUMERIC:
+			return parse_flag_set(r, kw_font_variant_numeric, sizeof(kw_font_variant_numeric) / sizeof(CssFlagKeyword), false, s.font_variant.numeric);
+		case CSS_PROP_FONT_VARIANT_EAST_ASIAN:
+			return parse_flag_set(r, kw_font_variant_east_asian, sizeof(kw_font_variant_east_asian) / sizeof(CssFlagKeyword), false, s.font_variant.east_asian);
+		case CSS_PROP_TEXT_WRAP_STYLE:
+			if (!kw_only(r, kw_text_wrap_style, v)) {
+				return false;
+			}
+			s.text_wrap_style = (uint8_t)v;
+			return true;
+		case CSS_PROP_HYPHENS:
+			if (!kw_only(r, kw_hyphens, v)) {
+				return false;
+			}
+			s.hyphens = (uint8_t)v;
+			return true;
+		case CSS_PROP__WEBKIT_LINE_CLAMP: {
+			if (r.accept_ident("none")) {
+				s.line_clamp = 0;
+				return r.at_end();
+			}
+			int n;
+			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
+				return false;
+			}
+			s.line_clamp = n;
+			return true;
+		}
+		case CSS_PROP__WEBKIT_BOX_ORIENT:
+			if (!kw_only(r, kw_box_orient, v)) {
+				return false;
+			}
+			s.box_orient = (uint8_t)v;
+			return true;
+
 		// ---- Flex and alignment ----
 		case CSS_PROP_FLEX_DIRECTION:
 			if (!kw_only(r, kw_flex_direction, v)) {
@@ -2045,6 +2407,9 @@ bool eq(const Vector<T> &a, const Vector<T> &b);
 bool eq(const Shadow &a, const Shadow &b) {
 	return a.color == b.color && a.offset_x == b.offset_x && a.offset_y == b.offset_y && a.blur == b.blur && a.spread == b.spread && a.inset == b.inset;
 }
+bool eq(const ShaderParam &a, const ShaderParam &b) {
+	return a == b;
+}
 bool eq(const BorderRadius &a, const BorderRadius &b) {
 	return a.horizontal == b.horizontal && a.vertical == b.vertical;
 }
@@ -2266,6 +2631,11 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(pointer_events)
 	OTHER(user_select)
 	PAINT(text_rendering)
+	PAINT(image_rendering)
+	LAYOUT(font_variant)
+	LAYOUT(font_variation_settings)
+	LAYOUT(text_wrap_style)
+	LAYOUT(hyphens)
 	PAINT(text_shadow)
 	PAINT(text_decoration_line)
 	PAINT(text_decoration_color)
@@ -2282,6 +2652,19 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(object_fit)
 	PAINT(object_position[0])
 	PAINT(object_position[1])
+	PAINT(border_image_source)
+	PAINT(border_image_slice)
+	PAINT(border_image_width)
+	PAINT(border_image_outset)
+	PAINT(border_image_repeat_x)
+	PAINT(border_image_repeat_y)
+	PAINT(godot_stylebox)
+	PAINT(godot_material)
+	PAINT(godot_shader_params)
+	PAINT(godot_material_margin)
+	LAYOUT(line_clamp)
+	LAYOUT(display_webkit_box)
+	LAYOUT(box_orient)
 	LAYOUT(flex_direction)
 	LAYOUT(flex_wrap)
 	LAYOUT(flex_grow)

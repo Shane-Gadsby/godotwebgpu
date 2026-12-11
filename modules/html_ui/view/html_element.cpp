@@ -279,6 +279,26 @@ void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	view->queue_update();
 }
 
+// A uniform of the element's -godot-material set from script. It wins over -godot-shader-params; a null value takes it back.
+void HtmlElement::set_shader_parameter(const String &p_name, const Variant &p_value) {
+	ELEMENT_VIEW_QUIET();
+	HashMap<StringName, Variant> &params = view->script_shader_params[node];
+	if (p_value.get_type() == Variant::NIL) {
+		params.erase(StringName(p_name));
+	} else {
+		params[StringName(p_name)] = p_value;
+	}
+	view->paint_forced = true;
+	view->queue_update();
+}
+
+Variant HtmlElement::get_shader_parameter(const String &p_name) const {
+	ELEMENT_VIEW(Variant());
+	const HashMap<StringName, Variant> *params = view->script_shader_params.getptr(node);
+	const Variant *v = params ? params->getptr(StringName(p_name)) : nullptr;
+	return v ? *v : Variant();
+}
+
 String HtmlElement::get_style(const String &p_property) const {
 	ELEMENT_VIEW(String());
 	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.to_lower()));
@@ -523,6 +543,8 @@ void HtmlElement::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "checked"), "set_checked", "is_checked");
 
 	ClassDB::bind_method(D_METHOD("set_style", "property", "value"), &HtmlElement::set_style);
+	ClassDB::bind_method(D_METHOD("set_shader_parameter", "name", "value"), &HtmlElement::set_shader_parameter);
+	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &HtmlElement::get_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "property"), &HtmlElement::get_computed_style);
 

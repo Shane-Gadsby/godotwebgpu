@@ -95,6 +95,8 @@ public:
 
 	void set_style(const String &p_property, const String &p_value);
 	String get_style(const String &p_property) const;
+	void set_shader_parameter(const String &p_name, const Variant &p_value);
+	Variant get_shader_parameter(const String &p_name) const;
 	String get_computed_style(const String &p_property) const;
 
 	Ref<HtmlElement> get_parent() const;

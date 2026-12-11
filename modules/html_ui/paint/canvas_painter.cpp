@@ -401,6 +401,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
 		stats.freed++;
 	}
+	if (rs && p_node->material.is_valid()) {
+		rs->free_rid(p_node->material);
+	}
 	_free_range(p_node->row_start, p_node->row_count);
 	memdelete(p_node);
 }
@@ -883,6 +886,54 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 	}
 }
 
+void CanvasPainter::_draw_stylebox(const PaintOp &p_op) {
+	if (!list || p_op.resource_index < 0 || p_op.resource_index >= list->styleboxes.size() || list->styleboxes[p_op.resource_index].is_null()) {
+		return;
+	}
+	list->styleboxes[p_op.resource_index]->draw(_run(), p_op.shape.rect);
+	if (record_digest) {
+		cur_digest = hbytes(hmix(cur_digest, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id()), &p_op.shape.rect, sizeof(Rect2));
+	}
+}
+
+// Gives a -godot-material layer's own RenderingServer material the uniforms of the material resource, then the ones CSS and script
+// set. Uniforms an earlier replay set that are gone now go back to the shader's default.
+void CanvasPainter::_apply_material(Node *p_node, const MaterialSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!p_node->material.is_valid() || p_spec.material.is_null() || p_spec.material->get_shader().is_null()) {
+		return;
+	}
+	HashMap<StringName, Variant> values;
+	List<PropertyInfo> uniforms;
+	p_spec.material->get_shader()->get_shader_uniform_list(&uniforms);
+	for (const PropertyInfo &pi : uniforms) {
+		const StringName name = pi.name;
+		const Variant v = p_spec.material->get_shader_parameter(name);
+		if (v.get_type() != Variant::NIL) {
+			values[name] = v;
+		}
+	}
+	for (const ShaderParam &sp : p_spec.params) {
+		values[sp.name] = sp.value;
+	}
+	for (const StringName &old : p_node->material_params) {
+		if (!values.has(old)) {
+			rs->material_set_param(p_node->material, old, Variant());
+		}
+	}
+	p_node->material_params.clear();
+	for (const KeyValue<StringName, Variant> &kv : values) {
+		Variant v = kv.value;
+		if (v.get_type() == Variant::OBJECT) {
+			Ref<Resource> res = v;
+			v = res.is_valid() ? Variant(res->get_rid()) : Variant();
+		}
+		rs->material_set_param(p_node->material, kv.key, v);
+		p_node->material_params.push_back(kv.key);
+	}
+	p_node->material_hash = p_spec.params_hash;
+}
+
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
@@ -1078,6 +1129,13 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.texture.get_id());
+			h = hmix(h, p_op.nearest ? 1 : 0);
+			break;
+		case PAINT_STYLEBOX:
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->styleboxes.size() && list->styleboxes[p_op.resource_index].is_valid()) {
+				h = hmix(h, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id());
+			}
 			break;
 		case PAINT_TEXT: {
 			h = hbytes(h, &p_op.color, sizeof(Color));
@@ -1125,6 +1183,12 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_PUSH_LAYER:
 			h = hfloat(h, p_op.opacity);
 			h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->materials.size()) {
+				const Ref<ShaderMaterial> &mat = list->materials[p_op.resource_index].material;
+				h = hmix(h, mat.is_valid() ? (uint64_t)mat->get_instance_id() : 0);
+				h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? mat->get_shader()->get_rid().get_id() : 0);
+				h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			}
 			break;
 		default:
 			break;
@@ -1295,6 +1359,9 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 			case PAINT_IMAGE:
 				_draw_image(op);
 				break;
+			case PAINT_STYLEBOX:
+				_draw_stylebox(op);
+				break;
 			case PAINT_TEXT:
 				_draw_text(op);
 				break;
@@ -1342,6 +1409,22 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	rs->canvas_item_set_transform(p_node->item, op.transform);
+	if (op.resource_index >= 0 && op.resource_index < list->materials.size() && list->materials[op.resource_index].material.is_valid() && list->materials[op.resource_index].material->get_shader().is_valid()) {
+		// -godot-material: a canvas group whose own draw (a rect over the box and the margin round it) runs the user's shader, which
+		// reads the group's picture as screen_texture. Opacity rides on the group's modulate.
+		const MaterialSpec &spec = list->materials[op.resource_index];
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
+		_apply_material(p_node, spec);
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, op.opacity));
+		rs->canvas_item_add_rect(p_node->item, op.shape.rect, Color(1, 1, 1, 1));
+		if (record_digest) {
+			p_node->digest = hbytes(hfloat(hbytes(0x1A4E2ULL, &op.transform, sizeof(Transform2D)), op.opacity), &op.shape.rect, sizeof(Rect2));
+		}
+		return;
+	}
 	if (op.opacity < 1.0f) {
 		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
@@ -1362,6 +1445,9 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	stats.created++;
 	if (spec.kind == Node::RUN) {
 		RenderingServer::get_singleton()->canvas_item_set_material(node->item, material);
+		if (spec.nearest) {
+			RenderingServer::get_singleton()->canvas_item_set_default_texture_filter(node->item, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+		}
 		_record_run(node, spec);
 	} else {
 		_record_group(node, spec);
@@ -1433,6 +1519,12 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			if (node->content != spec.content) {
 				_reconcile(node, spec_of[k]);
 				node->content = spec.content;
+				if (node->kind == Node::LAYER && node->material.is_valid()) {
+					const PaintOp &push = list->ops[spec.op_begin];
+					if (push.resource_index >= 0 && push.resource_index < list->materials.size() && node->material_hash != list->materials[push.resource_index].params_hash) {
+						_apply_material(node, list->materials[push.resource_index]);
+					}
+				}
 			} else {
 				stats.kept++;
 			}
@@ -1485,6 +1577,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		int count = 0;
 		uint64_t key = 0;
 		uint64_t acc = 0;
+		bool nearest = false;
 	};
 	tree = &p_tree;
 	list = &p_list;
@@ -1502,7 +1595,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		}
 		Spec run;
 		run.kind = Node::RUN;
-		run.key = hmix(f.key, 0xA11CE);
+		run.key = hmix(f.key, f.nearest ? 0xA11CF : 0xA11CE);
+		run.nearest = f.nearest;
 		run.content = run.key;
 		run.op_begin = f.begin;
 		run.op_end = f.end;
@@ -1517,7 +1611,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		const Frame f = frames[frames.size() - 1];
 		frames.resize(frames.size() - 1);
 		Spec &group = specs[f.spec];
-		group.content = hmix(group.key, f.acc);
+		group.content = hmix(hmix(group.key, group.extra), f.acc);
 		Frame &parent = frames[frames.size() - 1];
 		parent.acc = hmix(parent.acc, group.content);
 	};
@@ -1533,6 +1627,9 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Spec group;
 				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : Node::LAYER;
 				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
+				if (op.type == PAINT_PUSH_LAYER && op.resource_index >= 0 && op.resource_index < p_list.materials.size()) {
+					group.extra = p_list.materials[op.resource_index].params_hash;
+				}
 				group.op_begin = i;
 				group.op_end = i + 1;
 				Frame f;
@@ -1548,6 +1645,12 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 			default: {
 				const uint64_t h = _hash_op(op);
 				Frame &f = frames[frames.size() - 1];
+				// A run is drawn by one canvas item, whose texture filter is one: images that sample nearest get runs of their own.
+				const bool nearest = op.type == PAINT_IMAGE && op.nearest;
+				if (f.count > 0 && f.nearest != nearest) {
+					flush_run();
+				}
+				f.nearest = nearest;
 				if (f.count == 0) {
 					f.begin = i;
 				}
