@@ -7,6 +7,8 @@
 
 #include "core/io/file_access.h"
 #include "core/os/os.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
 #include "core/string/print_string.h"
 #include "scene/resources/font.h"
 #include "tests/test_macros.h"
@@ -616,6 +618,40 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
 	page.dom.set_state(page.id("s30"), STATE_HOVER, false);
 	page.update();
 	check("hover off");
+}
+
+// The same through the HtmlView: edits through the element handles lay out incrementally and dump what a fresh view dumps.
+TEST_CASE("[HtmlUI][Perf] HtmlView lays out edits incrementally and exactly") {
+	const String css = "body{margin:0;font:14px sans-serif} .panel{width:200px;height:60px;overflow:hidden;background:#222} .row{display:flex;gap:4px} .tip{display:none;position:absolute;width:80px} .panel:hover .tip{display:block} .panel{position:relative} .wide{width:300px}";
+	const String body = "<div id='a' class='panel'><span id='t'>score 0</span><div class='tip'>tip</div></div><div id='b' class='panel'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>";
+	auto make = [&](const String &p_body) {
+		HtmlView *v = memnew(HtmlView);
+		v->set_size(Size2(640, 480));
+		v->add_stylesheet_string(css);
+		v->load_html_string(p_body);
+		v->update_now();
+		return v;
+	};
+	HtmlView *view = make(body);
+	Ref<HtmlElement> t = view->get_element_by_id("t");
+	t->set_text_content("score 12345 and a longer text that has to wrap inside the panel box");
+	view->update_now();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	a->add_class("wide");
+	view->update_now();
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	b->get_first_child()->append_child(view->create_element("span"));
+	view->update_now();
+	t->set_text_content("again");
+	view->update_now();
+
+	String final_body = "<div id='a' class='panel wide'><span id='t'>again</span><div class='tip'>tip</div></div><div id='b' class='panel'><div class='row'><span>x</span><span>y</span><span></span></div></div><p id='p'>after</p>";
+	HtmlView *fresh = make(final_body);
+	const Dictionary d1 = view->dump_layout();
+	const Dictionary d2 = fresh->dump_layout();
+	CHECK_MESSAGE(d1.hash() == d2.hash(), "the incrementally updated view dumps another layout than a fresh one");
+	memdelete(view);
+	memdelete(fresh);
 }
 
 TEST_CASE("[HtmlUI][Perf] game UI of about 1,100 elements") {

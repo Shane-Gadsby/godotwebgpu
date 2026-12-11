@@ -329,9 +329,9 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 
 namespace {
 
-// True when the property certainly has the same value in both styles (a typed comparison where the field is easy to reach).
-// False means "do not know": callers then compare serialised values.
-bool property_certainly_equal(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
+// Whether a longhand has the same value in both styles: a typed comparison where the field is easy to reach (colours,
+// lengths, numbers), the serialised values otherwise.
+bool property_values_equal(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
 	ComputedStyle &ma = const_cast<ComputedStyle &>(a);
 	ComputedStyle &mb = const_cast<ComputedStyle &>(b);
 	if (const Color *ca = css_color_field(p, ma)) {
@@ -343,7 +343,7 @@ bool property_certainly_equal(CssProp p, const ComputedStyle &a, const ComputedS
 	if (const float *fa = css_float_field(p, ma)) {
 		return *fa == *css_float_field(p, mb);
 	}
-	return false;
+	return css_styles_equal_property(p, a, b);
 }
 
 } // namespace
@@ -557,7 +557,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				}
 			}
 			const TransitionDef *def = defs[p];
-			if (running < 0 && (!def || property_certainly_equal(p, old_base, ns))) {
+			if (running < 0 && (!def || property_values_equal(p, old_base, ns))) {
 				continue; // Not transitioning, or not changing.
 			}
 			if (!def) {
@@ -570,10 +570,10 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				continue;
 			}
 			if (running >= 0) {
-				if (css_styles_equal_property(p, ea->transitions[running].to, ns)) {
+				if (property_values_equal(p, ea->transitions[running].to, ns)) {
 					continue; // Still heading for the same value.
 				}
-			} else if (css_styles_equal_property(p, old_base, ns)) {
+			} else if (property_values_equal(p, old_base, ns)) {
 				continue;
 			}
 			float combined = MAX(def->duration, 0.0f) + def->delay;
@@ -593,7 +593,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			nt.easing = def->easing;
 			if (running >= 0) {
 				const RunningTransition &rt = ea->transitions[running];
-				if (css_styles_equal_property(p, rt.from, ns) && rt.duration > 0.0f) {
+				if (property_values_equal(p, rt.from, ns) && rt.duration > 0.0f) {
 					// Reversing: shorten by how far the old transition got (CSS Transitions 1 section 3).
 					double active = MAX(0.0, now - rt.start_time - rt.delay);
 					double progress = CLAMP(active / rt.duration, 0.0, 1.0);
