@@ -80,6 +80,10 @@ bool DLSSExportPlugin::supports_platform(const Ref<EditorExportPlatform> &p_expo
 }
 
 void DLSSExportPlugin::_get_export_options(const Ref<EditorExportPlatform> &p_export_platform, List<EditorExportPlatform::ExportOption> *r_options) const {
+	// The editor gathers every plugin's options for every platform, supported or not.
+	if (!supports_platform(p_export_platform)) {
+		return;
+	}
 	r_options->push_back(EditorExportPlatform::ExportOption(PropertyInfo(Variant::INT, "dlss/runtime_libraries", PROPERTY_HINT_ENUM, "Automatic,Always,Never"), MODE_AUTOMATIC));
 }
 
