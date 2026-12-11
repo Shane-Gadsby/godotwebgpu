@@ -1,0 +1,17 @@
+; Pixel harness project: run with --path on this folder so res://fixtures and res://art exist (a fixture's `url(../art/x.png)`
+; resolves against its own res:// path, as it does over http in Chrome).
+
+config_version=5
+
+[application]
+
+config/name="html_ui pixel"
+
+[display]
+
+window/size/viewport_width=400
+window/size/viewport_height=300
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

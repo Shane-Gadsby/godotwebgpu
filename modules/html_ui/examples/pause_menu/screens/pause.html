@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Paused</title>
+</head>
+<body>
+	<main class="screen">
+		<h1>Paused</h1>
+		<p class="eyebrow">Lantern Run, level 3</p>
+
+		<nav class="list">
+			<button id="resume" class="btn" autofocus on:click="_on_resume">Resume</button>
+			<button class="btn" on:click="_on_settings">Settings</button>
+			<!-- Hold the accept button for a second and a half; releasing early cancels. -->
+			<button class="btn hold" style="-godot-hold-duration: 1.5s" on:click="_on_restart">
+				<span class="fill"></span>
+				<span class="label">Hold to restart the run</span>
+			</button>
+			<button class="btn danger" on:click="_on_quit">Quit to desktop</button>
+		</nav>
+		<p id="note" class="note"></p>
+
+		<footer class="actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Select</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Resume</span>
+		</footer>
+	</main>
+
+	<dialog id="confirm">
+		<h2>Quit to desktop?</h2>
+		<p>Progress since the last checkpoint is lost.</p>
+		<div class="buttons">
+			<button class="btn" autofocus on:click="_on_confirm_no">Keep playing</button>
+			<button class="btn danger" on:click="_on_confirm_yes">Quit</button>
+		</div>
+	</dialog>
+</body>
+</html>

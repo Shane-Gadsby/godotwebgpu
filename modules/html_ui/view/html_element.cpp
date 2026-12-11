@@ -109,6 +109,9 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	view->dom.set_attribute(node, name, p_value);
 	view->note_node_changed(node);
 	view->components.attribute_changed(*view, node, String(name), old, p_value);
+	if (String(name).begins_with("bind:")) {
+		view->bindings.attribute_changed(*view, node, name); // binding
+	}
 }
 
 void HtmlElement::remove_attribute(const String &p_name) {
@@ -120,6 +123,9 @@ void HtmlElement::remove_attribute(const String &p_name) {
 	view->note_node_changed(node);
 	if (old_ptr) {
 		view->components.attribute_changed(*view, node, String(name), old, String());
+		if (String(name).begins_with("bind:")) {
+			view->bindings.attribute_changed(*view, node, name); // binding
+		}
 	}
 }
 
@@ -226,6 +232,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	}
 	view->note_node_changed(node);
 	view->components.expand_subtree(*view, node); // components
+	view->bindings.scan(*view, node); // binding
 }
 
 String HtmlElement::get_inner_html() const {
@@ -332,6 +339,26 @@ void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	view->queue_update();
 }
 
+// A uniform of the element's -godot-material set from script. It wins over -godot-shader-params; a null value takes it back.
+void HtmlElement::set_shader_parameter(const String &p_name, const Variant &p_value) {
+	ELEMENT_VIEW_QUIET();
+	HashMap<StringName, Variant> &params = view->script_shader_params[node];
+	if (p_value.get_type() == Variant::NIL) {
+		params.erase(StringName(p_name));
+	} else {
+		params[StringName(p_name)] = p_value;
+	}
+	view->paint_forced = true;
+	view->queue_update();
+}
+
+Variant HtmlElement::get_shader_parameter(const String &p_name) const {
+	ELEMENT_VIEW(Variant());
+	const HashMap<StringName, Variant> *params = view->script_shader_params.getptr(node);
+	const Variant *v = params ? params->getptr(StringName(p_name)) : nullptr;
+	return v ? *v : Variant();
+}
+
 String HtmlElement::get_style(const String &p_property) const {
 	ELEMENT_VIEW(String());
 	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.to_lower()));
@@ -431,6 +458,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 	}
 	view->note_node_changed(p_child->node);
 	view->components.expand_subtree(*view, p_child->node); // components
+	view->bindings.scan(*view, p_child->node); // binding
 }
 
 void HtmlElement::remove() {
@@ -482,6 +510,28 @@ bool HtmlElement::matches(const String &p_selector) const {
 Ref<RefCounted> HtmlElement::get_component() const {
 	ELEMENT_VIEW(Ref<RefCounted>());
 	return view->components.get_component(node);
+}
+
+void HtmlElement::set_model(const Variant &p_model) {
+	ELEMENT_VIEW_VOID();
+	view->bindings.set_node_model(*view, node, p_model);
+}
+
+Variant HtmlElement::get_model() const {
+	ELEMENT_VIEW(Variant());
+	return view->bindings.get_node_model(node);
+}
+
+void HtmlElement::notify_changed(const String &p_path) {
+	ELEMENT_VIEW_QUIET();
+	// The bindings whose model is this element's: its own model if set, else its component's script object.
+	view->bindings.notify_changed(*view, p_path, node, false);
+}
+
+Variant HtmlElement::get_binding_variable(const String &p_name) const {
+	ELEMENT_VIEW(Variant());
+	bool found = false;
+	return view->bindings.get_variable(*view, node, p_name, found);
 }
 
 Ref<HtmlElement> HtmlElement::closest(const String &p_selector) const {
@@ -540,6 +590,51 @@ void HtmlElement::scroll_into_view() {
 	view->scroll_node_into_view(node);
 }
 
+void HtmlElement::show() {
+	ELEMENT_VIEW_VOID();
+	view->dialog_show(node, false);
+}
+
+void HtmlElement::show_modal() {
+	ELEMENT_VIEW_VOID();
+	view->dialog_show(node, true);
+}
+
+void HtmlElement::close(const Variant &p_return_value) {
+	ELEMENT_VIEW_QUIET();
+	if (p_return_value.get_type() == Variant::NIL) {
+		view->dialog_close(node);
+	} else {
+		const String value = p_return_value;
+		view->dialog_close(node, &value);
+	}
+}
+
+bool HtmlElement::is_open() const {
+	ELEMENT_VIEW(false);
+	return view->dialog_is_open(node);
+}
+
+bool HtmlElement::is_modal() const {
+	ELEMENT_VIEW(false);
+	return view->dialog_is_modal(node);
+}
+
+void HtmlElement::set_return_value(const String &p_value) {
+	ELEMENT_VIEW_QUIET();
+	view->dialog_set_return_value(node, p_value);
+}
+
+String HtmlElement::get_return_value() const {
+	ELEMENT_VIEW(String());
+	return view->dialog_get_return_value(node);
+}
+
+bool HtmlElement::is_inert() const {
+	ELEMENT_VIEW(false);
+	return view->is_node_inert(node);
+}
+
 void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);
 	ClassDB::bind_method(D_METHOD("is_same", "other"), &HtmlElement::is_same);
@@ -584,6 +679,8 @@ void HtmlElement::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "checked"), "set_checked", "is_checked");
 
 	ClassDB::bind_method(D_METHOD("set_style", "property", "value"), &HtmlElement::set_style);
+	ClassDB::bind_method(D_METHOD("set_shader_parameter", "name", "value"), &HtmlElement::set_shader_parameter);
+	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &HtmlElement::get_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "property"), &HtmlElement::get_computed_style);
 
@@ -603,6 +700,11 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("matches", "selector"), &HtmlElement::matches);
 	ClassDB::bind_method(D_METHOD("closest", "selector"), &HtmlElement::closest);
 	ClassDB::bind_method(D_METHOD("get_component"), &HtmlElement::get_component);
+	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlElement::set_model);
+	ClassDB::bind_method(D_METHOD("get_model"), &HtmlElement::get_model);
+	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlElement::notify_changed, DEFVAL(""));
+	ClassDB::bind_method(D_METHOD("get_binding_variable", "name"), &HtmlElement::get_binding_variable);
+	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
 
 	ClassDB::bind_method(D_METHOD("add_event_listener", "type", "callback", "capture"), &HtmlElement::add_event_listener, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("remove_event_listener", "type", "callback", "capture"), &HtmlElement::remove_event_listener, DEFVAL(false));
@@ -613,4 +715,13 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
+	ClassDB::bind_method(D_METHOD("show"), &HtmlElement::show);
+	ClassDB::bind_method(D_METHOD("show_modal"), &HtmlElement::show_modal);
+	ClassDB::bind_method(D_METHOD("close", "return_value"), &HtmlElement::close, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("is_open"), &HtmlElement::is_open);
+	ClassDB::bind_method(D_METHOD("is_modal"), &HtmlElement::is_modal);
+	ClassDB::bind_method(D_METHOD("set_return_value", "value"), &HtmlElement::set_return_value);
+	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlElement::get_return_value);
+	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlElement::is_inert);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "set_return_value", "get_return_value");
 }

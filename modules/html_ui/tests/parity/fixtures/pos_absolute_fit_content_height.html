@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_absolute_fit_content_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#o{position:relative;width:400px;height:240px}
+#o>div{position:absolute;box-sizing:border-box;border:1px solid #000}
+/* A height of fit-content is not stretched by top and bottom: auto margins centre the box (a modal dialog). */
+#a{top:0;bottom:0;left:0;right:0;width:fit-content;height:fit-content;margin:auto;padding:10px}
+#b{top:0;bottom:0;left:0;width:100px;height:max-content;margin:auto 0}
+#c{top:0;bottom:0;right:0;width:100px;margin:0}
+</style>
+</head>
+<body>
+<div id="o"><div id="a">Quit to desktop?<br>Progress is lost.</div><div id="b">Two<br>lines</div><div id="c">stretched</div></div>
+</body>
+</html>

@@ -234,6 +234,10 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_meta_key"), &HtmlEvent::get_meta_key);
 	ClassDB::bind_method(D_METHOD("get_delta"), &HtmlEvent::get_delta);
 	ClassDB::bind_method(D_METHOD("get_input_event"), &HtmlEvent::get_input_event);
+	ClassDB::bind_method(D_METHOD("get_action"), &HtmlEvent::get_action);
+	ClassDB::bind_method(D_METHOD("get_strength"), &HtmlEvent::get_strength);
+	ClassDB::bind_method(D_METHOD("get_progress"), &HtmlEvent::get_progress);
+	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlEvent::get_return_value);
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "type"), "", "get_type");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "target", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_target");
@@ -257,6 +261,10 @@ void HtmlEvent::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "meta_key"), "", "get_meta_key");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "delta"), "", "get_delta");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "input_event", PROPERTY_HINT_RESOURCE_TYPE, "InputEvent"), "", "get_input_event");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "action"), "", "get_action");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "strength"), "", "get_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "progress"), "", "get_progress");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "", "get_return_value");
 
 	BIND_ENUM_CONSTANT(PHASE_NONE);
 	BIND_ENUM_CONSTANT(PHASE_CAPTURING);

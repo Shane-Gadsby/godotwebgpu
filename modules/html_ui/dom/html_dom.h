@@ -74,7 +74,7 @@ enum DirtyFlags : uint8_t {
 };
 
 // Element state the selector engine reads (:hover, :focus, ...). Kept as bits so invalidation can diff them.
-enum ElementState : uint16_t {
+enum ElementState : uint32_t {
 	STATE_HOVER = 1 << 0,
 	STATE_ACTIVE = 1 << 1,
 	STATE_FOCUS = 1 << 2,
@@ -84,13 +84,19 @@ enum ElementState : uint16_t {
 	STATE_DISABLED = 1 << 6,
 	STATE_TARGET = 1 << 7,
 	STATE_GAMEPAD = 1 << 8, // :-godot-gamepad, focus moved by gamepad navigation.
-	STATE_OPEN = 1 << 9, // :open, a select's picker is showing.
-	STATE_INVALID = 1 << 10, // :invalid (the constraint validation said so); :valid is its absence on a control that is a candidate.
-	STATE_USER_INVALID = 1 << 11, // :user-invalid, :invalid after the user interacted.
-	STATE_OUT_OF_RANGE = 1 << 12,
-	STATE_INDETERMINATE = 1 << 13,
-	STATE_SELECTED = 1 << 14, // :-godot-selected
-	STATE_USER_VALID = 1 << 15,
+	STATE_INERT = 1 << 9, // :-godot-inert on the roots of subtrees a modal dialog or a screen stack made inert (the `inert` attribute is read from the DOM).
+	STATE_MODAL = 1 << 10, // :modal, a dialog opened with showModal().
+	STATE_HOLDING = 1 << 11, // :-godot-holding, a hold-to-confirm element whose hold is in progress.
+	STATE_DEVICE_KEYBOARD = 1 << 12, // On the document element only: the input device last used (:-godot-device(keyboard)).
+	STATE_DEVICE_GAMEPAD = 1 << 13,
+	STATE_DEVICE_TOUCH = 1 << 14,
+	STATE_OPEN = 1 << 15, // :open, a select's picker is showing.
+	STATE_INVALID = 1 << 16, // :invalid (the constraint validation said so); :valid is its absence on a control that is a candidate.
+	STATE_USER_INVALID = 1 << 17, // :user-invalid, :invalid after the user interacted.
+	STATE_OUT_OF_RANGE = 1 << 18,
+	STATE_INDETERMINATE = 1 << 19,
+	STATE_SELECTED = 1 << 20, // :-godot-selected
+	STATE_USER_VALID = 1 << 21,
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -104,7 +110,7 @@ enum InvalidationKind : uint8_t {
 struct StyleInvalidation {
 	NodeId node = INVALID_NODE;
 	InvalidationKind kind = INVALIDATE_CLASS;
-	uint16_t state_bits = 0;
+	uint32_t state_bits = 0;
 	StringName name;
 };
 
@@ -118,7 +124,7 @@ struct Attribute {
 struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
-	uint16_t state = 0;
+	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
 	// is a child of its control, after the control's own children; children, innerHTML, textContent and the structural
@@ -155,10 +161,19 @@ class Dom {
 	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
+	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
+	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
+	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
-	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits = 0);
+	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits = 0);
+
+	// Position of each element among its parent's element children, for :nth-child() on long lists (a walk per element is
+	// quadratic). Filled a parent at a time, thrown away when the document changes.
+	mutable uint64_t sibling_cache_version = UINT64_MAX;
+	mutable LocalVector<int32_t> sibling_cache_position;
+	mutable LocalVector<int32_t> sibling_cache_total;
 
 	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
@@ -174,6 +189,7 @@ public:
 
 	void clear();
 	uint64_t get_version() const { return version; }
+	bool has_seen_input_prompt() const { return input_prompt_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
 	_FORCE_INLINE_ bool is_alive(NodeId p_node) const { return p_node < nodes.size() && nodes[p_node].type != NODE_FREE; }
@@ -223,9 +239,11 @@ public:
 	String get_text_content(NodeId p_node) const; // Concatenated descendant text, like Node.textContent.
 	void set_text_content(NodeId p_node, const String &p_text); // Replaces all children with one text node.
 
-	void set_state(NodeId p_node, uint16_t p_state_bits, bool p_on); // Marks style dirty on change.
+	void set_state(NodeId p_node, uint32_t p_state_bits, bool p_on); // Marks style dirty on change.
 
 	NodeId get_element_by_id(const StringName &p_id);
+	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
+	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
 
 	// Tree-order traversal helpers. p_root bounds the walk; INVALID_NODE when done.
 	NodeId next_in_tree_order(NodeId p_node, NodeId p_root) const;

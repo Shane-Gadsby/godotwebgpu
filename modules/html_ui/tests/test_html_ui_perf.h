@@ -50,6 +50,7 @@
 #include <execinfo.h>
 #include <signal.h>
 #include <sys/time.h>
+#include <time.h>
 #endif
 
 // Perf package: a realistic game UI of about 1,100 elements (an inventory grid of 200 slots, a HUD, a list of 100 rows) is
@@ -155,6 +156,8 @@ struct Page {
 
 	double t_style = 0;
 	double t_layout = 0;
+	double c_style = 0; // The same two in thread CPU time (this machine is shared: wall time includes being preempted).
+	double c_layout = 0;
 	double t_build = 0; // build_display_list
 	double t_paint = 0; // CanvasPainter::replay
 	bool painted = false;
@@ -172,13 +175,16 @@ struct Page {
 		return f;
 	}
 
-	Page() {
+	Page() :
+			Page(build_html(), build_css()) {}
+
+	Page(const String &p_body_html, const String &p_css) {
 		tree.incremental_enabled = true;
 		FontResolver::clear_font_faces();
 		FontResolver::register_font_face("PerfInter", 400, FONT_STYLE_NORMAL, load_font());
-		String body = "<html><body>" + build_html() + "</body></html>";
+		String body = "<html><body>" + p_body_html + "</body></html>";
 		html_parse_document(body, dom);
-		css_parse_stylesheet(build_css(), sheet);
+		css_parse_stylesheet(p_css, sheet);
 		Vector<StyleSheetEntry> sheets;
 		StyleSheetEntry e;
 		e.sheet = &sheet;
@@ -203,11 +209,23 @@ struct Page {
 	// What HtmlView::_update does between style and the display list: style, then layout when anything is layout dirty.
 	double anim_time = 0.0;
 	bool paint_enabled = false; // the timed rows below turn it on
+	static uint64_t cpu_usec() {
+#ifdef __linux__
+		struct timespec ts;
+		clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+		return uint64_t(ts.tv_sec) * 1000000 + uint64_t(ts.tv_nsec) / 1000;
+#else
+		return OS::get_singleton()->get_ticks_usec();
+#endif
+	}
+
 	void update(bool p_full = false) {
 		const bool p_paint = paint_enabled;
+		const uint64_t c0 = cpu_usec();
 		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		engine.update(dom, result, p_full);
 		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		const uint64_t c1 = cpu_usec();
 		uint8_t flags = 0;
 		for (uint32_t i = 0; i < dom.size(); i++) {
 			if (dom.is_alive(i)) {
@@ -223,6 +241,9 @@ struct Page {
 			layout_was_incremental = tree.incremental_layouts != before;
 		}
 		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		const uint64_t c2 = cpu_usec();
+		c_style = double(c1 - c0);
+		c_layout = double(c2 - c1);
 		// What HtmlView::_update does next: the display list and the canvas items, when layout ran or paint is dirty.
 		painted = relaid_out || (flags & DIRTY_PAINT);
 		t_build = t_paint = 0;
@@ -1012,6 +1033,62 @@ TEST_CASE("[HtmlUI][Perf] game UI of about 1,100 elements") {
 		page.update();
 	}
 	print_line("");
+}
+
+// A leaderboard of alike rows: the case style sharing is for (a list of 2,000 <li>s, 4 cells each, zebra striped).
+static String build_list_html(int p_rows) {
+	String h = "<ul id='board'>";
+	for (int i = 0; i < p_rows; i++) {
+		h += vformat("<li class='entry%s' id='e%d' data-rank='%d'><span class='rank'>%d</span><span class='who'>Player %d</span><span class='score'>%d</span><span class='badge'>x</span></li>", i % 7 == 0 ? " me" : "", i, i, i + 1, i, 100000 - i * 7);
+	}
+	h += "</ul>";
+	return h;
+}
+
+static String build_list_css() {
+	return R"(
+:root { --accent: #ffb000; }
+body { margin: 0; font-family: PerfInter; font-size: 14px; color: #e8ecf4; background: #0d1017; }
+#board { list-style: none; margin: 0; padding: 8px; width: 600px; background: #1d2330; }
+.entry { display: flex; flex-direction: row; align-items: center; height: 28px; padding: 0 8px; border-bottom: 1px solid #263044; }
+.entry:nth-child(odd) { background: #181e2b; }
+.entry:hover { background: #26304a; }
+.entry.me { color: var(--accent); font-weight: bold; }
+.entry:first-child { border-top: 1px solid #44506c; }
+.rank { width: 48px; color: #8a93a8; }
+.who { flex: 1 1 auto; }
+.score { width: 80px; text-align: right; }
+.badge { width: 16px; height: 16px; margin-left: 8px; background: #3a4560; border-radius: 8px; }
+)";
+}
+
+// Cold style and layout of whole pages, the numbers of gate G3 (1,000 elements in 2 ms in a wasm export). Not skipped by
+// the environment variable: it only prints when HTML_UI_PERF=1 and otherwise just runs the pass once.
+TEST_CASE("[HtmlUI][Perf] cold style and layout of a game UI and of a 2,000 row list") {
+	const bool print = OS::get_singleton()->get_environment("HTML_UI_PERF") == "1";
+	const int RUNS = print ? 40 : 1;
+	for (int which = 0; which < 2; which++) {
+		Page page = which == 0 ? Page() : Page(build_list_html(2000), build_list_css());
+		int elements = 0;
+		for (uint32_t i = 0; i < page.dom.size(); i++) {
+			elements += page.dom.is_alive(i) && page.dom.get(i).type == NODE_ELEMENT ? 1 : 0;
+		}
+		page.update(true); // Warm: fonts, text shaping.
+		page.engine.reset_sharing_stats();
+		page.update(true);
+		const StyleEngine::SharingStats sharing = page.engine.get_sharing_stats();
+		LocalVector<double> style, total, cpu_style, cpu_total;
+		for (int i = 0; i < RUNS; i++) {
+			page.update(true);
+			style.push_back(page.t_style);
+			total.push_back(page.t_style + page.t_layout);
+			cpu_style.push_back(page.c_style);
+			cpu_total.push_back(page.c_style + page.c_layout);
+		}
+		if (print) {
+			print_line(vformat("cold pass, %s: %d elements, style %.3f ms, style + layout %.3f ms; thread CPU time: style %.3f ms, style + layout %.3f ms (median of %d); %d elements took a shared style, %d ran the cascade", which == 0 ? "game UI" : "2,000 row list", elements, Sample::median(style) / 1000.0, Sample::median(total) / 1000.0, Sample::median(cpu_style) / 1000.0, Sample::median(cpu_total) / 1000.0, RUNS, (int)sharing.shared, (int)sharing.cascaded));
+		}
+	}
 }
 
 } // namespace TestHtmlUIPerf

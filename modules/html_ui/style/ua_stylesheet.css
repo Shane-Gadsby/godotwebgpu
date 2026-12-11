@@ -6,6 +6,11 @@ head, link, meta, script, style, title, base, template, area, datalist, noscript
 [hidden] { display: none }
 godot-slot { display: block }
 
+/* Directionality (HTML Rendering "bidirectional text"): the dir attribute, with dir=auto resolved by :dir(). unicode-bidi
+   is not implemented, so a nested dir does not isolate its text from the paragraph's bidi run. */
+[dir]:dir(ltr), bdi:dir(ltr) { direction: ltr }
+[dir]:dir(rtl), bdi:dir(rtl) { direction: rtl }
+
 address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext,
 pre, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, details, summary, fieldset, dialog, search { display: block }
 dialog:not([open]) { display: none }
@@ -74,6 +79,14 @@ meter { width: 5em }
 fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove #c0c0c0 }
 
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: #ffffff; color: #000000 }
+dialog:modal { position: fixed; top: 0; bottom: 0; z-index: 2147483647; -godot-focus-wrap: wrap }
+
+godot-input { display: inline-flex; align-items: center; vertical-align: middle }
+godot-input > .-godot-glyph { display: inline-block; box-sizing: border-box; min-width: 1.6em; height: 1.6em; padding: 0 0.4em; border: 1px solid #8a8a8a; border-bottom-width: 2px; border-radius: 0.3em; background-color: #f2f2f2; color: #202020; font-size: 0.8em; font-weight: 600; line-height: 1.45em; text-align: center; white-space: nowrap }
+godot-input[data-glyph-family=xbox] > .-godot-glyph, godot-input[data-glyph-family=playstation] > .-godot-glyph, godot-input[data-glyph-family=switch] > .-godot-glyph, godot-input[data-glyph-family=generic] > .-godot-glyph { border-radius: 1em; border-bottom-width: 1px; padding: 0 0.5em }
+godot-input > img.-godot-glyph { display: inline-block; width: auto; min-width: 0; height: 1.6em; padding: 0; border: none; border-radius: 0; background: none }
+:-godot-device(touch) godot-input { display: none }
+godot-virtual-cursor { display: block; position: fixed; left: 0; top: 0; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid #ffffff; border-radius: 50%; background-color: rgba(30, 30, 30, 0.7); pointer-events: none; z-index: 2147483647 }
 
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
 details[open] > summary:first-of-type { list-style-type: disclosure-open }

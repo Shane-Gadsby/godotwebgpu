@@ -81,6 +81,10 @@ public:
 	bool meta_key = false;
 	Vector2 delta;
 	Ref<InputEvent> input_event;
+	String action; // `action` and `actionup`: the InputMap action
+	float strength = 0.0f; // `action`: how far the input is pressed (0..1)
+	float progress = 0.0f; // `holdstart`, `holdprogress`, `holdcomplete`, `holdcancel`: 0..1
+	String return_value; // `close`: the dialog's return value
 
 protected:
 	static void _bind_methods();
@@ -125,6 +129,10 @@ public:
 	bool get_meta_key() const { return meta_key; }
 	Vector2 get_delta() const { return delta; }
 	Ref<InputEvent> get_input_event() const { return input_event; }
+	String get_action() const { return action; }
+	float get_strength() const { return strength; }
+	float get_progress() const { return progress; }
+	String get_return_value() const { return return_value; }
 
 	// DOM `key` and `code` strings for a Godot key event (UI Events: KeyboardEvent.key / .code).
 	static String dom_key_for(const Ref<InputEventKey> &p_event);

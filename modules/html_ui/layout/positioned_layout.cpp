@@ -216,7 +216,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 			float v = s.height.resolve(cb_h);
 			forced_h = border_box_sizing ? MAX(v, bp_h) : v + bp_h;
 			forced_h = eng.clamp_height(p_box, forced_h, cb_h);
-		} else if (!t_auto && !b_auto) {
+		} else if (!t_auto && !b_auto && s.height.kind != Length::FIT_CONTENT && s.height.kind != Length::MIN_CONTENT && s.height.kind != Length::MAX_CONTENT) {
 			forced_h = eng.clamp_height(p_box, MAX(bp_h, cb_h - top - bottom - mt - mb), cb_h);
 		}
 		AvailableSpace lsp;
@@ -340,6 +340,11 @@ void FlowCtx::apply_relative_offsets(BoxId p_root) {
 					}
 				}
 			}
+		}
+		// A subtree the incremental layout kept (Box::hit_pass) still has the offsets of its relative boxes applied: only the
+		// box's own offset was lost when it was moved to its place in the flow.
+		if (eng.cache_enabled && b(id).hit_pass == eng.cache_pass) {
+			continue;
 		}
 		// Children after the parent (pre-order); push in reverse to keep tree order.
 		LocalVector<BoxId> kids;

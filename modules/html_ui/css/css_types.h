@@ -141,6 +141,10 @@ enum PseudoClass : uint8_t {
 	PSEUDO_LANG,
 	PSEUDO_DIR,
 	PSEUDO_GAMEPAD, // -godot-gamepad: focus moved by gamepad navigation (extension, prefixed in CSS as :-godot-gamepad).
+	PSEUDO_INERT, // -godot-inert: the element, or an ancestor, is inert (the `inert` attribute, a modal dialog, a covered screen).
+	PSEUDO_MODAL, // modal: a dialog shown with showModal().
+	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
+	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
 	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
@@ -284,5 +288,9 @@ uint32_t css_ancestor_hash(char p_kind, const StringName &p_name);
 // Selector matching (css/selectors.cpp). p_scope is the :scope element or INVALID_NODE.
 bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
+// One attribute selector or pseudo-class of a compound on its own (what the style sharing fingerprint reads).
+bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element);
+// Running count of the sibling combinators matching has walked; the difference over a cascade says it read siblings.
+uint32_t css_selector_sibling_combinator_steps();
 
 } // namespace HtmlUI
