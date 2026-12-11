@@ -12851,8 +12851,7 @@ and 300 mixed values (empty containers, NaN, a freed object, null, Callables). `
 denormals. `match_codegen_differential.gd` compiles 37 matches three ways (jumps, `when true` on every pattern for the
 old code, a hand-written if chain). Each passes on the old binary and fails with a deliberately broken jump (a dropped
 negation, float `>=` as `>`, `typeof()` dropped, and so on). The GDScript suites (58,820 assertions) and
-`tests/braced_gdscript/run.sh --quick` pass. The generators stay out of the tree; regenerate by hand if the grammar
-changes. Bytecode is never serialised, so nothing to migrate; exports get it once the templates are rebuilt.
+`tests/braced_gdscript/run.sh --quick` pass. The generators and the benchmark are in `webgpu_tests/gdscript_codegen/` (they reproduce the committed scripts byte for byte). Bytecode is never serialised, so nothing to migrate; exports get it once the templates are rebuilt.
 
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
