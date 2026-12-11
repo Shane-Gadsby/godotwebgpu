@@ -128,6 +128,62 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 	}
 }
 
+// `method`, `method()` or `method(3, 2.5, "text", true)`: the literals are passed first, then the event when the method takes
+// one more parameter than there are literals.
+static void parse_on_value(const String &p_text, String &r_method, Vector<Variant> &r_args) {
+	const String text = p_text.strip_edges();
+	const int open = text.find_char('(');
+	if (open < 0 || !text.ends_with(")")) {
+		r_method = text;
+		return;
+	}
+	r_method = text.substr(0, open).strip_edges();
+	const String inner = text.substr(open + 1, text.length() - open - 2);
+	String current;
+	char32_t quote = 0;
+	Vector<String> parts;
+	for (int i = 0; i < inner.length(); i++) {
+		const char32_t c = inner[i];
+		if (quote) {
+			current += String::chr(c);
+			if (c == '\\' && i + 1 < inner.length()) {
+				current += String::chr(inner[++i]);
+			} else if (c == quote) {
+				quote = 0;
+			}
+		} else if (c == '"' || c == '\'') {
+			quote = c;
+			current += String::chr(c);
+		} else if (c == ',') {
+			parts.push_back(current);
+			current = String();
+		} else {
+			current += String::chr(c);
+		}
+	}
+	if (!current.strip_edges().is_empty() || !parts.is_empty()) {
+		parts.push_back(current);
+	}
+	for (const String &raw : parts) {
+		const String t = raw.strip_edges();
+		if (t.length() >= 2 && (t[0] == '"' || t[0] == '\'') && t[t.length() - 1] == t[0]) {
+			r_args.push_back(t.substr(1, t.length() - 2).replace("\\'", "'").replace("\\\"", "\""));
+		} else if (t == "true") {
+			r_args.push_back(true);
+		} else if (t == "false") {
+			r_args.push_back(false);
+		} else if (t == "null") {
+			r_args.push_back(Variant());
+		} else if (t.is_valid_int()) {
+			r_args.push_back(t.to_int());
+		} else if (t.is_valid_float()) {
+			r_args.push_back(t.to_float());
+		} else {
+			r_args.push_back(t);
+		}
+	}
+}
+
 HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &p_attr, const String &p_method) {
 	HashMap<StringName, OnHandler> &per_node = on_handlers[p_node];
 	HashMap<StringName, OnHandler>::Iterator it = per_node.find(p_attr);
@@ -136,7 +192,10 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 	}
 	OnHandler h;
 	h.method = p_method;
-	const StringName method(p_method.strip_edges());
+	String method_text;
+	parse_on_value(p_method, method_text, h.literal_args);
+	const StringName method(method_text);
+	h.method_name = method;
 	Object *target = nullptr;
 	// Own script first, then the scene owner's, like a signal connected in the editor would reach it.
 	if (get_script_instance() && get_script_instance()->has_method(method)) {
@@ -154,6 +213,30 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 	}
 	per_node[p_attr] = h;
 	return &per_node[p_attr];
+}
+
+void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event) {
+	Object *target = ObjectDB::get_instance(p_handler.object);
+	if (!target) {
+		return;
+	}
+	bool valid = false;
+	const int argc = target->get_method_argument_count(p_handler.method_name, &valid);
+	const int literals = p_handler.literal_args.size();
+	const bool pass_event = valid ? argc > literals : literals == 0;
+	Vector<Variant> values = p_handler.literal_args;
+	if (pass_event) {
+		values.push_back(p_event);
+	}
+	Vector<const Variant *> ptrs;
+	for (int i = 0; i < values.size(); i++) {
+		ptrs.push_back(&values[i]);
+	}
+	Callable::CallError ce;
+	target->callp(p_handler.method_name, ptrs.ptr(), ptrs.size(), ce);
+	if (ce.error != Callable::CallError::CALL_OK) {
+		ERR_PRINT(vformat("HtmlView: calling %s for '%s' failed.", String(p_handler.method_name), p_event->type));
+	}
 }
 
 void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_on_attr, int p_phase) {
@@ -179,7 +262,7 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 			if (method && !method->strip_edges().is_empty()) {
 				OnHandler *h = _get_on_handler(p_node, p_on_attr, *method);
 				if (h && h->callable.is_valid()) {
-					_call_listener(h->callable, p_event);
+					_call_on_handler(*h, p_event);
 					if (p_event->immediate_propagation_stopped) {
 						return;
 					}

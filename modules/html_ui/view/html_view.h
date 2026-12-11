@@ -76,6 +76,8 @@ private:
 		String method; // The attribute value this was resolved from.
 		Callable callable; // Invalid when the method was not found (warned once).
 		ObjectID object;
+		StringName method_name; // `_on_level(3)` -> `_on_level`
+		Vector<Variant> literal_args; // ... and 3
 	};
 
 	// ---- Properties ----
@@ -146,6 +148,11 @@ private:
 	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
 	bool slots_checked = false;
 	bool keyboard_modality = false;
+	bool mouse_passthrough_empty = true;
+	bool autofocus_pending = false;
+	HashSet<ObjectID> warned_children;
+	void _register_font_faces();
+	void _apply_autofocus();
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
 
@@ -177,6 +184,7 @@ private:
 	// Events (html_view_input.cpp)
 	Ref<HtmlEvent> _new_event(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable) const;
 	void _call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event);
+	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
@@ -220,6 +228,7 @@ protected:
 	void _notification(int p_what);
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
+	virtual bool has_point(const Point2 &p_point) const override;
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
@@ -235,6 +244,9 @@ public:
 	void set_user_agent_stylesheet(bool p_enabled);
 	bool get_user_agent_stylesheet() const { return user_agent_stylesheet; }
 	void set_focus_on_click(bool p_enabled) { focus_on_click = p_enabled; }
+	void set_mouse_passthrough_empty(bool p_enabled) { mouse_passthrough_empty = p_enabled; }
+	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
+	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 
 	void load_html_string(const String &p_html, const String &p_base_path = "");
