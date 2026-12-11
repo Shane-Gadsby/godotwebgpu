@@ -390,6 +390,26 @@ struct TransformFunction {
 	float matrix[6] = { 1, 0, 0, 1, 0, 0 };
 };
 
+// counter-reset / counter-increment / counter-set: one counter name and its integer.
+struct CounterOp {
+	StringName name;
+	int value = 0;
+};
+
+// One piece of a `content` value that cannot be flattened to text at style time: a counter() or counters() (CSS Lists 3).
+// The layout evaluates it against the counters in scope.
+struct ContentItem {
+	enum Kind : uint8_t {
+		TEXT,
+		COUNTER,
+		COUNTERS,
+	};
+	Kind kind = TEXT;
+	String text; // TEXT: the string. COUNTERS: the separator.
+	StringName name; // COUNTER, COUNTERS: the counter's name.
+	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type.
+};
+
 // Transitions and animations.
 struct EasingFunction {
 	enum Kind : uint8_t {
@@ -546,7 +566,13 @@ struct ComputedStyle {
 
 	// Generated content (::before/::after): `content` as a list of strings/attr()/counters, flattened to text here.
 	bool content_none = true; // `none`/`normal`: no box.
-	String content_text;
+	String content_text; // The strings and attr() values joined; counters add nothing here (see content_items).
+	Vector<ContentItem> content_items; // Only when the value has a counter() or counters(): every piece, in order.
+
+	// CSS Lists 3 counters.
+	Vector<CounterOp> counter_reset;
+	Vector<CounterOp> counter_increment;
+	Vector<CounterOp> counter_set;
 
 	Ref<CustomPropertyMap> custom_properties;
 

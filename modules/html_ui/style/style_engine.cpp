@@ -91,6 +91,32 @@ struct CustomResolver : VarLookup {
 	HashMap<StringName, int> state;
 	HashSet<StringName> invalid;
 	Vector<StringName> stack;
+	// Registered properties (@property): the registry, and the context their values are computed in.
+	const HashMap<StringName, RegisteredProperty> *registered = nullptr;
+	const StyleContext *ctx = nullptr;
+	// Registered values with font relative units, as they were declared: computed again once font-size is known.
+	HashMap<StringName, CssTokenList> font_dependent;
+
+	// The value of a registered property that is not declared, invalid or does not match its syntax.
+	void set_initial(const StringName &p_name, const RegisteredProperty &p_rp) {
+		if (p_rp.has_initial) {
+			out->values[p_name] = p_rp.initial;
+		} else {
+			out->values.erase(p_name);
+		}
+	}
+
+	// Computes every font dependent registered value again against the element's own font (call after font-size).
+	void recompute_font_dependent() {
+		for (const KeyValue<StringName, CssTokenList> &kv : font_dependent) {
+			const RegisteredProperty *rp = registered->getptr(kv.key);
+			CssTokenList computed;
+			if (!rp || !css_syntax_compute(rp->syntax, kv.value, *ctx, computed)) {
+				continue;
+			}
+			out->values[kv.key] = computed;
+		}
+	}
 
 	const CssTokenList *lookup(const StringName &p_name) override {
 		const Winner *w = raw->getptr(p_name);
@@ -142,6 +168,27 @@ struct CustomResolver : VarLookup {
 			ok = false;
 		}
 		state[p_name] = 2;
+		const RegisteredProperty *rp = registered ? registered->getptr(p_name) : nullptr;
+		if (rp) {
+			if (ok && which == 2 && !rp->inherits) {
+				ok = false; // unset on a property that does not inherit: its initial value.
+			}
+			if (ok && !rp->syntax.universal) {
+				CssTokenList computed;
+				if (css_syntax_compute(rp->syntax, value, *ctx, computed)) {
+					if (css_value_has_font_relative_units(value)) {
+						font_dependent[p_name] = value;
+					}
+					value = computed;
+				} else {
+					ok = false; // Invalid at computed-value time: the initial value.
+				}
+			}
+			if (!ok) {
+				set_initial(p_name, *rp);
+				return;
+			}
+		}
 		if (ok) {
 			out->values[p_name] = value;
 		} else {
@@ -842,14 +889,52 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			font_faces.push_back(&r);
 			break;
 		case CSS_RULE_PROPERTY: {
+			// A registration missing `syntax` or `inherits`, with a syntax or initial-value that does not parse, or without an
+			// initial-value for a typed syntax is ignored whole, as Chrome does (the earlier registration of the name stays).
 			RegisteredProperty rp;
+			bool has_syntax = false, has_inherits = false, has_initial = false;
+			CssTokenList initial;
 			for (const CssDeclaration &d : r.declarations) {
-				if (d.name == StringName("inherits")) {
-					rp.inherits = !(d.value.size() > 0 && css_ascii_eq(d.value[0].value, "false"));
+				if (d.name == StringName("syntax")) {
+					has_syntax = false;
+					if (d.value.size() == 1 && d.value[0].type == CSS_TOKEN_STRING && css_parse_syntax(d.value[0].value, rp.syntax)) {
+						has_syntax = true;
+					}
+					if (!has_syntax) {
+						return;
+					}
+				} else if (d.name == StringName("inherits")) {
+					if (d.value.size() == 1 && d.value[0].type == CSS_TOKEN_IDENT && (css_ascii_eq(d.value[0].value, "true") || css_ascii_eq(d.value[0].value, "false"))) {
+						rp.inherits = css_ascii_eq(d.value[0].value, "true");
+						has_inherits = true;
+					} else {
+						return;
+					}
 				} else if (d.name == StringName("initial-value")) {
-					rp.has_initial = true;
-					rp.initial = d.value;
+					has_initial = true;
+					initial = d.value;
 				}
+			}
+			if (!has_syntax || !has_inherits) {
+				return;
+			}
+			if (has_initial) {
+				if (rp.syntax.universal) {
+					if (css_has_var(initial)) {
+						return;
+					}
+					rp.has_initial = !initial.is_empty();
+					rp.initial = initial;
+				} else {
+					ComputedStyle scratch;
+					StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
+					if (!css_value_is_computationally_independent(initial) || !css_syntax_compute(rp.syntax, initial, ctx, rp.initial)) {
+						return;
+					}
+					rp.has_initial = true;
+				}
+			} else if (!rp.syntax.universal) {
+				return;
 			}
 			registered[StringName(r.name)] = rp;
 			break;
@@ -1063,7 +1148,14 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 
 	// Custom properties.
-	bool build_custom = !cr.custom.is_empty() || (!p_parent && !registered.is_empty());
+	const ElementAnim *custom_anim = nullptr; // Values transitions and animations of custom properties currently give.
+	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
+		const ElementAnim *ea = anims.getptr(p_node);
+		if (ea && !ea->custom_applied.is_empty()) {
+			custom_anim = ea;
+		}
+	}
+	bool build_custom = !cr.custom.is_empty() || (!p_parent && !registered.is_empty()) || custom_anim;
 	if (!build_custom && p_parent && !registered.is_empty()) {
 		for (const KeyValue<StringName, RegisteredProperty> &kv : registered) {
 			if (!kv.value.inherits) {
@@ -1072,11 +1164,13 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			}
 		}
 	}
+	CustomResolver cres;
 	if (build_custom) {
-		CustomResolver cres;
 		cres.raw = &cr.custom;
 		cres.parent = p_parent && p_parent->custom_properties.is_valid() ? p_parent->custom_properties.ptr() : nullptr;
 		cres.out.instantiate();
+		cres.registered = &registered;
+		cres.ctx = &ctx;
 		if (cres.parent) {
 			cres.out->values = cres.parent->values;
 		}
@@ -1090,6 +1184,17 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		}
 		for (const KeyValue<StringName, Winner> &kv : cr.custom) {
 			cres.resolve(kv.key, kv.value);
+		}
+		if (custom_anim) {
+			// What the animations give replaces the cascaded value; the cascaded one is what the next style change compares with.
+			inject_base.clear();
+			for (const KeyValue<StringName, CssTokenList> &kv : custom_anim->custom_applied) {
+				const CssTokenList *base = cres.out->values.getptr(kv.key);
+				if (base) {
+					inject_base[kv.key] = *base;
+				}
+				cres.out->values[kv.key] = kv.value;
+			}
 		}
 		s.custom_properties = cres.out;
 	}
@@ -1181,6 +1286,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			if (is_root) {
 				ctx.root_font_size = s.font_size;
 				root_font_size = s.font_size;
+			}
+			if (!cres.font_dependent.is_empty()) {
+				cres.recompute_font_dependent(); // em in a registered length means this element's font size.
 			}
 		} else if (p == CSS_PROP_COLOR) {
 			for (int i = 0; i < 4; i++) {
@@ -1374,6 +1482,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			uint64_t share_key = 0;
 			bool shareable = parent_style && !I.has_inherit_keyword;
 			if (shareable) {
+				const ElementAnim *custom_anim = I.anims.getptr(child);
+				shareable = !custom_anim || custom_anim->custom_applied.is_empty(); // Its animated custom properties make its style its own.
+			}
+			if (shareable) {
 				const String *inline_style = p_dom.get_attribute(child, StringName("style"));
 				shareable = !inline_style || inline_style->is_empty();
 			}
@@ -1408,6 +1520,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			bool had_old = slot >= 0;
 			uint8_t diff;
 			I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+			I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
 			if (const ElementAnim *running = I.anims.getptr(child)) {
 				if (!running->transitions.is_empty() || !running->animations.is_empty()) {
 					style_class = I.next_style_class++; // Transitions and animations made it its own.

@@ -387,7 +387,11 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		case CSS_PROP_CONTENT:
 			to.content_none = from.content_none;
 			to.content_text = from.content_text;
+			to.content_items = from.content_items;
 			return;
+			CP(CSS_PROP_COUNTER_RESET, counter_reset)
+			CP(CSS_PROP_COUNTER_INCREMENT, counter_increment)
+			CP(CSS_PROP_COUNTER_SET, counter_set)
 #undef CP
 		default:
 			break;
@@ -662,18 +666,73 @@ bool parse_font_family(TokenReader &r, Vector<String> &r_out) {
 	return !r_out.is_empty();
 }
 
+// The style keyword a counter style name stands for (list-style-type's table), -1 when unknown.
+int counter_style_value(const String &p_ident) {
+	return css_find_keyword(p_ident, kw_list_style_type);
+}
+
+// counter(<name> [, <style>]) and counters(<name>, <string> [, <style>]); the reader is at the function.
+bool parse_counter_function(TokenReader &r, ContentItem &r_item) {
+	const CssToken *fn = r.peek();
+	const bool plural = css_ascii_eq(fn->value, "counters");
+	TokenReader inner;
+	if (!r.enter_block(inner)) {
+		return false;
+	}
+	const CssToken *name = inner.next();
+	if (!name || name->type != CSS_TOKEN_IDENT || css_ascii_eq(name->value, "none")) {
+		return false;
+	}
+	r_item.kind = plural ? ContentItem::COUNTERS : ContentItem::COUNTER;
+	r_item.name = StringName(name->value);
+	if (plural) {
+		const CssToken *comma = inner.next();
+		const CssToken *sep = inner.next();
+		if (!comma || comma->type != CSS_TOKEN_COMMA || !sep || sep->type != CSS_TOKEN_STRING) {
+			return false;
+		}
+		r_item.text = sep->value;
+	}
+	if (!inner.at_end()) {
+		const CssToken *comma = inner.next();
+		const CssToken *style = inner.next();
+		if (!comma || comma->type != CSS_TOKEN_COMMA || !style || style->type != CSS_TOKEN_IDENT) {
+			return false;
+		}
+		const int v = counter_style_value(style->value);
+		if (v < 0) {
+			return false;
+		}
+		r_item.style = (uint8_t)v;
+	}
+	return inner.at_end();
+}
+
 bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	if (r.accept_ident("none") || r.accept_ident("normal")) {
 		s.content_none = true;
 		s.content_text = String();
+		s.content_items.clear();
 		return r.at_end();
 	}
 	String text;
+	Vector<ContentItem> items;
+	bool counters = false;
 	bool any = false;
+	auto add_text = [&](const String &p_text) {
+		text += p_text;
+		if (!items.is_empty() && items[items.size() - 1].kind == ContentItem::TEXT) {
+			items.write[items.size() - 1].text += p_text;
+		} else {
+			ContentItem it;
+			it.text = p_text;
+			items.push_back(it);
+		}
+	};
 	while (!r.at_end()) {
 		const CssToken *k = r.peek();
 		if (k->type == CSS_TOKEN_STRING) {
-			text += k->value;
+			add_text(k->value);
 			r.next();
 		} else if (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "attr")) {
 			TokenReader inner;
@@ -685,17 +744,21 @@ bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 			if (ctx.dom && ctx.node != INVALID_NODE) {
 				const String *v = ctx.dom->get_attribute(ctx.node, StringName(n->value.to_lower()));
 				if (v) {
-					text += *v;
+					add_text(*v);
 				}
 			}
 		} else if (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "counter") || css_ascii_eq(k->value, "counters"))) {
-			TokenReader inner;
-			r.enter_block(inner); // Counters are not implemented: they produce no text.
+			ContentItem it;
+			if (!parse_counter_function(r, it)) {
+				return false;
+			}
+			items.push_back(it);
+			counters = true;
 		} else if (k->type == CSS_TOKEN_IDENT) {
 			if (css_ascii_eq(k->value, "open-quote")) {
-				text += String::chr(0x201C);
+				add_text(String::chr(0x201C));
 			} else if (css_ascii_eq(k->value, "close-quote")) {
-				text += String::chr(0x201D);
+				add_text(String::chr(0x201D));
 			} else if (css_ascii_eq(k->value, "no-open-quote") || css_ascii_eq(k->value, "no-close-quote")) {
 			} else {
 				return false;
@@ -719,6 +782,40 @@ bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	}
 	s.content_none = false;
 	s.content_text = text;
+	s.content_items = counters ? items : Vector<ContentItem>();
+	return true;
+}
+
+// counter-reset, counter-increment and counter-set: `none` or one or more <counter-name> <integer>? pairs.
+bool parse_counter_ops(TokenReader &r, const StyleContext &ctx, int p_default, Vector<CounterOp> &r_out) {
+	r_out.clear();
+	if (r.accept_ident("none")) {
+		return r.at_end();
+	}
+	Vector<CounterOp> ops;
+	while (!r.at_end()) {
+		const CssToken *name = r.peek();
+		if (name->type != CSS_TOKEN_IDENT || css_ascii_eq(name->value, "none") || css_ascii_eq(name->value, "inherit") || css_ascii_eq(name->value, "initial") || css_ascii_eq(name->value, "unset") || css_ascii_eq(name->value, "default")) {
+			return false;
+		}
+		r.next();
+		CounterOp op;
+		op.name = StringName(name->value);
+		op.value = p_default;
+		const CssToken *next = r.peek();
+		if (next && (next->type == CSS_TOKEN_NUMBER || next->type == CSS_TOKEN_FUNCTION)) {
+			int v;
+			if (!css_parse_integer(r, ctx, v)) {
+				return false;
+			}
+			op.value = v;
+		}
+		ops.push_back(op);
+	}
+	if (ops.is_empty()) {
+		return false;
+	}
+	r_out = ops;
 	return true;
 }
 
@@ -1791,6 +1888,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 		}
 		case CSS_PROP_CONTENT:
 			return parse_content(r, ctx, s);
+		case CSS_PROP_COUNTER_RESET:
+			return parse_counter_ops(r, ctx, 0, s.counter_reset);
+		case CSS_PROP_COUNTER_INCREMENT:
+			return parse_counter_ops(r, ctx, 1, s.counter_increment);
+		case CSS_PROP_COUNTER_SET:
+			return parse_counter_ops(r, ctx, 0, s.counter_set);
 		default:
 			return false;
 	}
@@ -1963,6 +2066,12 @@ bool eq(const TransformFunction &a, const TransformFunction &b) {
 }
 bool eq(const TransitionDef &a, const TransitionDef &b) {
 	return a.property == b.property && a.duration == b.duration && a.delay == b.delay && a.allow_discrete == b.allow_discrete && eq(a.easing, b.easing);
+}
+bool eq(const CounterOp &a, const CounterOp &b) {
+	return a.name == b.name && a.value == b.value;
+}
+bool eq(const ContentItem &a, const ContentItem &b) {
+	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style;
 }
 bool eq(const AnimationDef &a, const AnimationDef &b) {
 	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing);
@@ -2159,6 +2268,10 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(animations)
 	LAYOUT(content_none)
 	LAYOUT(content_text)
+	LAYOUT(content_items)
+	LAYOUT(counter_reset)
+	LAYOUT(counter_increment)
+	LAYOUT(counter_set)
 	OTHER(custom_properties)
 #undef LAYOUT
 #undef PAINT

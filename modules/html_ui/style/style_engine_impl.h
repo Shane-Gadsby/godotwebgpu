@@ -113,15 +113,22 @@ struct CascadeResult {
 	}
 };
 
+// A valid @property registration (CSS Properties and Values API Level 1). `initial` is already a computed value.
 struct RegisteredProperty {
 	bool inherits = true;
 	bool has_initial = false;
 	CssTokenList initial;
+	CssSyntax syntax;
 };
 
 // Running transitions and animations of one element (style_animation.cpp).
 struct RunningTransition {
-	CssProp prop = CSS_PROP_INVALID;
+	CssProp prop = CSS_PROP_INVALID; // CSS_PROP_CUSTOM for a custom property: `custom` names it, custom_from/custom_to are its values.
+	StringName custom;
+	CssTokenList custom_from;
+	CssTokenList custom_to;
+	bool custom_has_from = false;
+	bool custom_has_to = false;
 	ComputedStyle from;
 	ComputedStyle to;
 	double start_time = 0.0;
@@ -138,6 +145,7 @@ struct KeyframeStyle {
 	EasingFunction easing; // Timing function of the interval that starts at this keyframe.
 	bool has_easing = false;
 	LocalVector<uint16_t> props; // Longhands the keyframe declares.
+	HashMap<StringName, CssTokenList> customs; // Custom properties the keyframe declares (computed when registered).
 };
 
 struct RunningAnimation {
@@ -149,10 +157,17 @@ struct RunningAnimation {
 	bool ended = false; // animationend sent (or not needed).
 	Vector<KeyframeStyle> keyframes; // Sorted by offset, with implicit 0 and 1 keyframes.
 	LocalVector<uint16_t> props; // Union of animated longhands.
+	Vector<StringName> custom_props; // Union of animated custom properties.
 };
 
 struct ElementAnim {
 	ComputedStyle base; // The cascade result, without animation values.
+	// Custom properties: transitions and animations feed their values into the cascade of the element (a var() reading one
+	// sees it, and so do the descendants that inherit it), so the element restyles whenever they change.
+	HashMap<StringName, CssTokenList> base_custom; // The cascaded values of the properties that can animate, as of the last style change.
+	HashMap<StringName, CssTokenList> custom_values; // What the animations give now.
+	HashMap<StringName, CssTokenList> custom_applied; // What the element's style was last computed with.
+	bool custom_restyle = false; // The next style change is only the animated custom properties moving: no transition starts from it.
 	Vector<RunningTransition> transitions;
 	Vector<RunningAnimation> animations;
 };
@@ -217,6 +232,7 @@ struct StyleEngine::Impl {
 	HashMap<StringName, const CssRule *> keyframes;
 	Vector<const CssRule *> font_faces;
 	HashMap<StringName, RegisteredProperty> registered;
+	HashMap<StringName, CssTokenList> inject_base; // compute_style(): the cascaded values animated custom properties replaced.
 
 	// Inline style cache.
 	struct InlineEntry {
@@ -282,6 +298,10 @@ struct StyleEngine::Impl {
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
 	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out);
+	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
+	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.
+	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim);
 };
 

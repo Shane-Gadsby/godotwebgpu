@@ -163,6 +163,18 @@ bool lerp_transforms(const Vector<TransformFunction> &a, const Vector<TransformF
 
 } // namespace
 
+Color css_lerp_color(const Color &p_a, const Color &p_b, double p_t) {
+	return lerp_color(p_a, p_b, p_t);
+}
+
+Length css_lerp_length(const Length &p_a, const Length &p_b, double p_t) {
+	return lerp_length(p_a, p_b, p_t);
+}
+
+bool css_lerp_transforms(const Vector<TransformFunction> &p_a, const Vector<TransformFunction> &p_b, double p_t, Vector<TransformFunction> &r_out) {
+	return lerp_transforms(p_a, p_b, p_t, r_out);
+}
+
 bool css_property_is_animatable(CssProp p, bool p_allow_discrete) {
 	if (p >= CSS_PROP_LONGHAND_COUNT) {
 		return false;
@@ -346,10 +358,60 @@ bool property_values_equal(CssProp p, const ComputedStyle &a, const ComputedStyl
 	return css_styles_equal_property(p, a, b);
 }
 
+// ---- Custom properties ----
+
+bool custom_values_equal(const CssTokenList *p_a, const CssTokenList *p_b) {
+	if (!p_a || !p_b) {
+		return !p_a && !p_b;
+	}
+	return css_serialize_tokens(*p_a) == css_serialize_tokens(*p_b);
+}
+
+bool custom_maps_equal(const HashMap<StringName, CssTokenList> &p_a, const HashMap<StringName, CssTokenList> &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (const KeyValue<StringName, CssTokenList> &kv : p_a) {
+		if (!custom_values_equal(&kv.value, p_b.getptr(kv.key))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// var() inside a keyframe's custom property value reads the element's cascaded values.
+struct MapLookup : VarLookup {
+	const HashMap<StringName, CssTokenList> *map = nullptr;
+	const CssTokenList *lookup(const StringName &p_name) override {
+		return map ? map->getptr(p_name) : nullptr;
+	}
+};
+
 } // namespace
+
+// The value of a custom property between two (computed) values: typed for a registered syntax, discrete (switching at 50%) for
+// the rest. False when there is no value, which a keyframe's missing underlying value can cause.
+bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out) {
+	if (!p_from || !p_to) {
+		const CssTokenList *only = p_t < 0.5 ? p_from : p_to;
+		if (!only) {
+			return false;
+		}
+		r_out = *only;
+		return true;
+	}
+	const RegisteredProperty *rp = registered.getptr(p_name);
+	if (rp && !rp->syntax.universal) {
+		css_syntax_interpolate(rp->syntax, *p_from, *p_to, p_t, p_current, r_out);
+	} else {
+		r_out = p_t < 0.5 ? *p_from : *p_to;
+	}
+	return true;
+}
 
 void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, ComputedStyle &out) {
 	out = ea.base;
+	ea.custom_values.clear();
 	// Keyframe animations, in animation-name order (later ones win).
 	for (RunningAnimation &ra : ea.animations) {
 		const AnimationDef &def = ra.def;
@@ -470,6 +532,43 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			double eased = css_easing_eval(*segs[seg].easing, (float)seg_t);
 			css_interpolate_property((CssProp)prop, *segs[seg].style, *segs[seg + 1].style, eased, out);
 		}
+		for (const StringName &cname : ra.custom_props) {
+			struct CustomSeg {
+				double offset;
+				const CssTokenList *value; // null: the underlying value, which may not exist.
+				const EasingFunction *easing;
+			};
+			LocalVector<CustomSeg> csegs;
+			const CssTokenList *under = ea.base_custom.getptr(cname);
+			for (const KeyframeStyle &k : ra.keyframes) {
+				const CssTokenList *v = k.customs.getptr(cname);
+				if (v) {
+					csegs.push_back({ k.offset, v, k.has_easing ? &k.easing : &def.easing });
+				}
+			}
+			if (csegs.is_empty()) {
+				continue;
+			}
+			if (csegs[0].offset > 0.0) {
+				csegs.insert(0, { 0.0, under, &def.easing });
+			}
+			if (csegs[csegs.size() - 1].offset < 1.0) {
+				csegs.push_back({ 1.0, under, &def.easing });
+			}
+			int cseg = 0;
+			for (uint32_t i = 0; i + 1 < csegs.size(); i++) {
+				if (progress >= csegs[i].offset) {
+					cseg = i;
+				}
+			}
+			const double cspan = csegs[cseg + 1].offset - csegs[cseg].offset;
+			const double cseg_t = cspan > 0.0 ? CLAMP((progress - csegs[cseg].offset) / cspan, 0.0, 1.0) : 1.0;
+			const double ceased = css_easing_eval(*csegs[cseg].easing, (float)cseg_t);
+			CssTokenList value;
+			if (anim_interpolate_custom(cname, csegs[cseg].value, csegs[cseg + 1].value, ceased, ea.base.color, value)) {
+				ea.custom_values[cname] = value;
+			}
+		}
 	}
 	// Transitions override animations.
 	for (RunningTransition &rt : ea.transitions) {
@@ -477,24 +576,40 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			continue;
 		}
 		double elapsed = now - rt.start_time;
+		const bool custom = rt.prop == CSS_PROP_CUSTOM;
 		if (elapsed < rt.delay) {
-			css_copy_property(rt.prop, rt.from, out);
+			if (custom) {
+				if (rt.custom_has_from) {
+					ea.custom_values[rt.custom] = rt.custom_from;
+				}
+			} else {
+				css_copy_property(rt.prop, rt.from, out);
+			}
 			continue;
 		}
 		double active = elapsed - rt.delay;
 		if (rt.duration <= 0.0f || active >= rt.duration) {
 			rt.finished = true;
-			css_copy_property(rt.prop, rt.to, out);
+			if (!custom) {
+				css_copy_property(rt.prop, rt.to, out);
+			}
 			StyleEvent ev;
 			ev.node = p_node;
 			ev.type = StringName("transitionend");
-			ev.name = StringName(css_property_table[rt.prop].name);
+			ev.name = custom ? rt.custom : StringName(css_property_table[rt.prop].name);
 			ev.elapsed_time = rt.duration;
 			events.push_back(ev);
 			continue;
 		}
 		double eased = css_easing_eval(rt.easing, (float)(active / rt.duration));
-		css_interpolate_property(rt.prop, rt.from, rt.to, eased, out);
+		if (custom) {
+			CssTokenList value;
+			if (anim_interpolate_custom(rt.custom, rt.custom_has_from ? &rt.custom_from : nullptr, rt.custom_has_to ? &rt.custom_to : nullptr, eased, ea.base.color, value)) {
+				ea.custom_values[rt.custom] = value;
+			}
+		} else {
+			css_interpolate_property(rt.prop, rt.from, rt.to, eased, out);
+		}
 	}
 	for (int i = ea.transitions.size() - 1; i >= 0; i--) {
 		if (ea.transitions[i].finished) {
@@ -525,7 +640,10 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 
 	// Transitions: compare before-change and after-change styles. Nothing can start when nothing changed.
 	const bool unchanged = have_old && ea->transitions.is_empty() && css_diff_styles(old_base, ns) == 0;
-	if (have_old && !unchanged) {
+	// A restyle that only follows the animated custom properties is what the animations already show, not a change to transition.
+	const bool animation_driven = existed && ea->custom_restyle;
+	ea->custom_restyle = false;
+	if (have_old && !unchanged && !animation_driven) {
 		// The transition entry of every longhand, the way match_transition() finds it, in one pass over the entries.
 		const TransitionDef *defs[CSS_PROP_LONGHAND_COUNT] = {};
 		for (const TransitionDef &d : ns.transitions) {
@@ -607,6 +725,11 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			}
 			ea->transitions.push_back(nt);
 		}
+	}
+
+	// Transitions of custom properties.
+	if (have_old && !animation_driven) {
+		anim_custom_transitions(*ea, existed, ns, p_old_displayed);
 	}
 
 	// Keyframe animations.
@@ -692,6 +815,34 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 						ra.props.push_back(pr);
 					}
 				}
+				for (const CssDeclaration &d : kf.declarations) {
+					if (!String(d.name).begins_with("--")) {
+						continue;
+					}
+					CssTokenList value = d.value;
+					if (css_has_var(value)) {
+						MapLookup lk;
+						lk.map = ns.custom_properties.is_valid() ? &ns.custom_properties->values : nullptr;
+						CssTokenList substituted;
+						if (!css_substitute_var(value.ptr(), value.size(), lk, substituted)) {
+							continue;
+						}
+						value = substituted;
+					}
+					const RegisteredProperty *rp = registered.getptr(d.name);
+					if (rp && !rp->syntax.universal) {
+						StyleContext cctx = make_context(ks.style, p_parent, &p_dom, p_node);
+						CssTokenList computed;
+						if (!css_syntax_compute(rp->syntax, value, cctx, computed)) {
+							continue;
+						}
+						value = computed;
+					}
+					ks.customs[d.name] = value;
+					if (!ra.custom_props.has(d.name)) {
+						ra.custom_props.push_back(d.name);
+					}
+				}
 				ra.keyframes.push_back(ks);
 			}
 		}
@@ -708,9 +859,134 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 		anims.erase(p_node);
 		return;
 	}
+	// What the custom properties that can animate cascade to now (the next style change compares with it, and a keyframe
+	// without a declaration at an end animates from or to it).
+	ea->base_custom.clear();
+	{
+		auto snapshot = [&](const StringName &p_name) {
+			const CssTokenList *v = ea->custom_applied.has(p_name) ? inject_base.getptr(p_name) : (ns.custom_properties.is_valid() ? ns.custom_properties->values.getptr(p_name) : nullptr);
+			if (v) {
+				ea->base_custom[p_name] = *v;
+			}
+		};
+		for (const KeyValue<StringName, RegisteredProperty> &kv : registered) {
+			snapshot(kv.key);
+		}
+		for (const TransitionDef &d : ns.transitions) {
+			if (String(d.property).begins_with("--")) {
+				snapshot(d.property);
+			}
+		}
+		for (const RunningAnimation &ra : ea->animations) {
+			for (const StringName &n : ra.custom_props) {
+				snapshot(n);
+			}
+		}
+	}
 	ComputedStyle displayed;
 	anim_apply_overlay(p_node, *ea, displayed);
 	ns = displayed;
+}
+
+void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed, const ComputedStyle &ns, const ComputedStyle *p_old_displayed) {
+	LocalVector<StringName> names;
+	for (const KeyValue<StringName, RegisteredProperty> &kv : registered) {
+		names.push_back(kv.key);
+	}
+	for (const TransitionDef &d : ns.transitions) {
+		if (String(d.property).begins_with("--") && !names.has(d.property)) {
+			names.push_back(d.property);
+		}
+	}
+	for (const StringName &name : names) {
+		const TransitionDef *def = nullptr;
+		for (const TransitionDef &d : ns.transitions) {
+			if (d.property == StringName("all") || d.property == name) {
+				def = &d;
+			}
+		}
+		const CssTokenList *nv = ea.custom_applied.has(name) ? inject_base.getptr(name) : (ns.custom_properties.is_valid() ? ns.custom_properties->values.getptr(name) : nullptr);
+		const CssTokenList *ov = p_existed ? ea.base_custom.getptr(name) : (p_old_displayed && p_old_displayed->custom_properties.is_valid() ? p_old_displayed->custom_properties->values.getptr(name) : nullptr);
+		int running = -1;
+		for (int i = 0; i < ea.transitions.size(); i++) {
+			if (ea.transitions[i].prop == CSS_PROP_CUSTOM && ea.transitions[i].custom == name && !ea.transitions[i].finished) {
+				running = i;
+			}
+		}
+		const bool changed = !custom_values_equal(ov, nv);
+		if (running < 0 && (!def || !changed)) {
+			continue;
+		}
+		if (!def) {
+			ea.transitions.remove_at(running);
+			continue;
+		}
+		const RegisteredProperty *rp = registered.getptr(name);
+		const bool typed = rp && !rp->syntax.universal;
+		if (!def->allow_discrete && !(typed && ov && nv)) {
+			continue; // Only a typed property transitions smoothly; the others are discrete and need transition-behavior: allow-discrete.
+		}
+		if (running >= 0) {
+			const RunningTransition &rt = ea.transitions[running];
+			if (rt.custom_has_to == (nv != nullptr) && (!nv || custom_values_equal(&rt.custom_to, nv))) {
+				continue; // Still heading for the same value.
+			}
+		} else if (!changed) {
+			continue;
+		}
+		const float combined = MAX(def->duration, 0.0f) + def->delay;
+		if (combined <= 0.0f) {
+			if (running >= 0) {
+				ea.transitions.remove_at(running);
+			}
+			continue;
+		}
+		const CssTokenList *shown = p_existed ? ea.custom_applied.getptr(name) : nullptr;
+		const CssTokenList *from = shown ? shown : ov;
+		RunningTransition nt;
+		nt.prop = CSS_PROP_CUSTOM;
+		nt.custom = name;
+		nt.custom_has_from = from != nullptr;
+		if (from) {
+			nt.custom_from = *from;
+		}
+		nt.custom_has_to = nv != nullptr;
+		if (nv) {
+			nt.custom_to = *nv;
+		}
+		nt.start_time = now;
+		nt.duration = MAX(def->duration, 0.0f);
+		nt.delay = def->delay;
+		nt.easing = def->easing;
+		if (running >= 0) {
+			const RunningTransition &rt = ea.transitions[running];
+			if (rt.custom_has_from && nv && custom_values_equal(&rt.custom_from, nv) && rt.duration > 0.0f) {
+				// Reversing: shorten by how far the old transition got (CSS Transitions 1 section 3).
+				double active = MAX(0.0, now - rt.start_time - rt.delay);
+				double progress = CLAMP(active / rt.duration, 0.0, 1.0);
+				double eased = css_easing_eval(rt.easing, (float)progress);
+				float factor = (float)CLAMP(eased * rt.reversing_factor + (1.0 - rt.reversing_factor), 0.0, 1.0);
+				nt.duration = nt.duration * factor;
+				nt.delay = nt.delay < 0.0f ? nt.delay * factor : nt.delay;
+				nt.reversing_factor = factor;
+			}
+			ea.transitions.remove_at(running);
+		}
+		ea.transitions.push_back(nt);
+	}
+}
+
+void StyleEngine::Impl::anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw) {
+	ElementAnim *ea = anims.getptr(p_node);
+	if (!ea || custom_maps_equal(ea->custom_values, ea->custom_applied)) {
+		return;
+	}
+	ea->custom_applied = ea->custom_values;
+	compute_style(p_dom, p_node, p_parent, p_parent_kw, PSEUDO_ELEMENT_NONE, p_cascade, r_style, r_kw);
+	ea->base = r_style;
+	ComputedStyle displayed;
+	anim_apply_overlay(p_node, *ea, displayed);
+	r_style = displayed;
 }
 
 bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea) {
@@ -720,6 +996,12 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	}
 	ComputedStyle displayed;
 	anim_apply_overlay(p_node, ea, displayed);
+	if (!custom_maps_equal(ea.custom_values, ea.custom_applied)) {
+		// An animated custom property moved: the element (and what inherits it) computes its style again.
+		ea.custom_applied = ea.custom_values;
+		ea.custom_restyle = true;
+		p_dom.mark_dirty(p_node, DIRTY_STYLE);
+	}
 	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
 	if (diff) {
 		r_result.styles.write[slot] = displayed;

@@ -828,8 +828,48 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
-		case CSS_PROP_CONTENT:
-			return s.content_none ? String("normal") : quote(s.content_text);
+		case CSS_PROP_CONTENT: {
+			if (s.content_none) {
+				return "normal";
+			}
+			if (s.content_items.is_empty()) {
+				return quote(s.content_text);
+			}
+			String r;
+			for (int i = 0; i < s.content_items.size(); i++) {
+				const ContentItem &it = s.content_items[i];
+				if (i > 0) {
+					r += " ";
+				}
+				if (it.kind == ContentItem::TEXT) {
+					r += quote(it.text);
+					continue;
+				}
+				r += it.kind == ContentItem::COUNTER ? "counter(" : "counters(";
+				r += String(it.name);
+				if (it.kind == ContentItem::COUNTERS) {
+					r += ", " + quote(it.text);
+				}
+				if (it.style != 3) {
+					r += String(", ") + css_list_style_type_name(it.style);
+				}
+				r += ")";
+			}
+			return r;
+		}
+		case CSS_PROP_COUNTER_RESET:
+		case CSS_PROP_COUNTER_INCREMENT:
+		case CSS_PROP_COUNTER_SET: {
+			const Vector<CounterOp> &ops = p == CSS_PROP_COUNTER_RESET ? s.counter_reset : (p == CSS_PROP_COUNTER_INCREMENT ? s.counter_increment : s.counter_set);
+			if (ops.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < ops.size(); i++) {
+				r += (i > 0 ? " " : "") + String(ops[i].name) + " " + itos(ops[i].value);
+			}
+			return r;
+		}
 
 		// ---- Shorthands ----
 		case CSS_PROP_MARGIN: {

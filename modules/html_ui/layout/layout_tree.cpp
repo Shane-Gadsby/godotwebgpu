@@ -69,6 +69,8 @@ void LayoutTree::clear() {
 	retained_styles = nullptr;
 	retained_viewport = Vector2();
 	dead_boxes = 0;
+	counters_author = false;
+	counters_exotic = false;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
