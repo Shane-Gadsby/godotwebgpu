@@ -36,6 +36,7 @@
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
+#include "html_binding.h" // binding
 #include "html_component.h" // components
 #include "html_document.h"
 #include "html_element.h"
@@ -74,6 +75,7 @@ private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
+	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 
 	struct Listener {
 		StringName type;
@@ -110,6 +112,7 @@ private:
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
+	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -124,6 +127,9 @@ private:
 	bool paint_forced = true;
 	bool update_queued = false;
 	bool updating = false;
+	struct UpdateTimings {
+		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
+	} update_timings;
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -281,6 +287,20 @@ public:
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
 	bool get_script_handlers_enabled() const { return script_handlers_enabled; }
 
+	// Data binding (view/html_binding.cpp; DESIGN.md "Data binding").
+	void set_model(const Variant &p_model);
+	Variant get_model() const { return bindings.get_model(); }
+	void set_bind_poll(bool p_poll) { bindings.set_poll(p_poll); }
+	bool get_bind_poll() const { return bindings.get_poll(); }
+	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
+	bool get_bind_preview() const { return bindings.get_preview(); }
+	void notify_changed(const String &p_path = String());
+	Dictionary get_binding_stats() const;
+	HtmlUI::ViewBindings &get_bindings() { return bindings; }
+	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
+	void drop_interaction(HtmlUI::NodeId p_root);
+
 	// Components (view/html_component.cpp; DESIGN.md "Components"). The registry is process-wide.
 	static void register_component(const String &p_tag, const String &p_html_path, const String &p_script_path = "");
 	static void register_component_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script = Ref<Script>());
@@ -301,6 +321,7 @@ public:
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
 	Dictionary dump_layout();
 	void update_now();
+	Dictionary get_update_timings() const;
 	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
 	void _set_text(const String &p_text, bool p_emit_signal = false);
 	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send

@@ -204,6 +204,20 @@
 				The script instance of a component element, or [code]null[/code] when the element is not a component or its component has no script.
 			</description>
 		</method>
+		<method name="notify_changed">
+			<return type="void" />
+			<param index="0" name="path" type="String" default="&quot;&quot;" />
+			<description>
+				Like [method HtmlView.notify_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
+			</description>
+		</method>
+		<method name="get_binding_variable">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The value of a [code]bind:for[/code] row variable visible at this element: the item (named in [code]bind:for="item in list"[/code]), [code]index[/code], or the alias given as [code]bind:for="item, i in list"[/code]. Returns [code]null[/code] outside a row or for an unknown name. This is how an [code]on:click[/code] handler learns which row was clicked: [code]event.current_target.get_binding_variable("item")[/code].
+			</description>
+		</method>
 		<method name="closest">
 			<return type="HtmlElement" />
 			<param index="0" name="selector" type="String" />
@@ -288,6 +302,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
+			A model for the bindings of this element's descendants, taking the place of the view's [member HtmlView.model] there (and of nothing for the element's own attributes, which belong to the scope around it). A component element already uses its script object as the model of its template; setting this on it overrides that. Set it to [code]null[/code] to remove it. Its bindings are re-read when it is set.
+		</member>
 		<member name="value" type="String" setter="set_value" getter="get_value">
 			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
 		</member>
