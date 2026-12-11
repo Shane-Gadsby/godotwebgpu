@@ -615,6 +615,11 @@ void HtmlElement::show_modal() {
 	view->dialog_show(node, true);
 }
 
+bool HtmlElement::play_sound(const String &p_event) {
+	ELEMENT_VIEW(false);
+	return view->play_element_sound(node, p_event);
+}
+
 void HtmlElement::close(const Variant &p_return_value) {
 	ELEMENT_VIEW_QUIET();
 	if (p_return_value.get_type() == Variant::NIL) {
@@ -735,6 +740,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_pointer_capture", "pointer_id"), &HtmlElement::has_pointer_capture);
 	ClassDB::bind_method(D_METHOD("show"), &HtmlElement::show);
 	ClassDB::bind_method(D_METHOD("show_modal"), &HtmlElement::show_modal);
+	ClassDB::bind_method(D_METHOD("play_sound", "event"), &HtmlElement::play_sound);
 	ClassDB::bind_method(D_METHOD("close", "return_value"), &HtmlElement::close, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("is_open"), &HtmlElement::is_open);
 	ClassDB::bind_method(D_METHOD("is_modal"), &HtmlElement::is_modal);

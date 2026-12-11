@@ -369,6 +369,21 @@
 				Vibrates the gamepad [param device] (the one used last when [code]-1[/code]) with one of the presets [code]"tick"[/code], [code]"light"[/code], [code]"medium"[/code], [code]"heavy"[/code] or [code]"rumble"[/code], and emits [signal haptic_requested]. Activating an element whose [code]-godot-haptic[/code] names a preset calls this when the player is on a gamepad.
 			</description>
 		</method>
+		<method name="play_ui_sound">
+			<return type="bool" />
+			<param index="0" name="sound" type="String" />
+			<param index="1" name="volume_db" type="float" default="0.0" />
+			<param index="2" name="pitch_scale" type="float" default="1.0" />
+			<description>
+				Plays a UI sound on the UI bus: [param sound] is a name in [member sound_theme] (or the project's default theme) or a [code]res://[/code], [code]uid://[/code] or [code]user://[/code] path to an [AudioStream]. It is announced by [signal ui_sound_requested] whether or not a sound is found. A call from a script ignores the theme's [member HtmlSoundTheme.min_interval], but not its [member HtmlSoundTheme.max_polyphony]. Returns [code]true[/code] when it was requested. Nothing plays while [member sounds_enabled] is [code]false[/code] or the view is outside the scene tree.
+			</description>
+		</method>
+		<method name="get_ui_sound_bus" qualifiers="const">
+			<return type="StringName" />
+			<description>
+				The audio bus the UI sounds play on: [member sound_bus] if the project has a bus of that name, else the theme's [member HtmlSoundTheme.bus], else the project setting [code]html_ui/audio/bus[/code] (default [code]"UI"[/code]), else [code]"Master"[/code]. Give the project a bus called UI and its volume is the players' UI volume.
+			</description>
+		</method>
 		<method name="request_cancel">
 			<return type="bool" />
 			<description>
@@ -495,6 +510,15 @@
 		<member name="inert" type="bool" setter="set_inert" getter="is_inert" default="false">
 			Makes the whole view inert: it takes no input, nothing in it can be focused, and the document element matches [code]:-godot-inert[/code]. The focus it had is kept and comes back when it is not inert any more. [HtmlScreenStack] uses this for the screens below the top one.
 		</member>
+		<member name="sound_bus" type="StringName" setter="set_sound_bus" getter="get_sound_bus" default="&amp;&quot;&quot;">
+			The audio bus this view plays its UI sounds on, when the project has one of that name. Empty uses the theme's bus, then the project setting [code]html_ui/audio/bus[/code] (default [code]"UI"[/code]), then [code]Master[/code]; see [method get_ui_sound_bus].
+		</member>
+		<member name="sound_theme" type="HtmlSoundTheme" setter="set_sound_theme" getter="get_sound_theme">
+			The [HtmlSoundTheme] that names the sounds [code]-godot-sound-*[/code] asks for. Without one the project's default (the setting [code]html_ui/audio/sound_theme[/code]) is used; a name found in neither plays nothing. A [code]url()[/code] needs no theme.
+		</member>
+		<member name="sounds_enabled" type="bool" setter="set_sounds_enabled" getter="get_sounds_enabled" default="true">
+			When [code]false[/code], the [code]-godot-sound-*[/code] properties play nothing in this view; [signal ui_sound_requested] is still emitted, so a game can route the sounds to its own audio.
+		</member>
 		<member name="stick_scroll_enabled" type="bool" setter="set_stick_scroll_enabled" getter="get_stick_scroll_enabled" default="true">
 			When [code]true[/code], the right stick (the [code]html_ui_scroll_*[/code] actions) scrolls the scroll container the focused element is in, or the document: the speed grows with the square of how far the stick is pushed, past the actions' own dead zone.
 		</member>
@@ -520,6 +544,16 @@
 			<param index="0" name="event" type="HtmlEvent" />
 			<description>
 				Emitted for every dispatched event after DOM dispatch, unless a listener stopped its propagation.
+			</description>
+		</signal>
+		<signal name="ui_sound_requested">
+			<param index="0" name="sound" type="String" />
+			<param index="1" name="event" type="String" />
+			<param index="2" name="element" type="HtmlElement" />
+			<param index="3" name="volume_db" type="float" />
+			<param index="4" name="pitch_scale" type="float" />
+			<description>
+				Emitted for every UI sound that passed the rate limit, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
 			</description>
 		</signal>
 		<signal name="haptic_requested">

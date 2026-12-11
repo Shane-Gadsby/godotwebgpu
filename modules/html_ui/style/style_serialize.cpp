@@ -1012,6 +1012,26 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
 		case CSS_PROP__GODOT_HAPTIC:
 			return css_keyword_name(s.haptic, kw_haptic);
+		case CSS_PROP__GODOT_SOUND_HOVER:
+		case CSS_PROP__GODOT_SOUND_PRESS:
+		case CSS_PROP__GODOT_SOUND_FOCUS:
+		case CSS_PROP__GODOT_SOUND_OPEN:
+		case CSS_PROP__GODOT_SOUND_CLOSE:
+		case CSS_PROP__GODOT_SOUND_CHANGE:
+		case CSS_PROP__GODOT_SOUND_DRAG:
+		case CSS_PROP__GODOT_SOUND_DROP:
+		case CSS_PROP__GODOT_SOUND_ERROR: {
+			const StringName &sound = s.sound[p - CSS_PROP__GODOT_SOUND_HOVER];
+			if (sound == StringName()) {
+				return "none";
+			}
+			const String text = sound;
+			return text.contains("://") ? "url(" + quote(text) + ")" : text;
+		}
+		case CSS_PROP__GODOT_SOUND_VOLUME:
+			return String::num(s.sound_volume, 3);
+		case CSS_PROP__GODOT_SOUND_PITCH:
+			return s.sound_pitch_min == s.sound_pitch_max ? String::num(s.sound_pitch_min, 3) : String::num(s.sound_pitch_min, 3) + " " + String::num(s.sound_pitch_max, 3);
 		case CSS_PROP_SCROLL_BEHAVIOR:
 			return css_keyword_name(s.scroll_behavior, kw_scroll_behavior);
 		case CSS_PROP__GODOT_HOLD_DURATION:
