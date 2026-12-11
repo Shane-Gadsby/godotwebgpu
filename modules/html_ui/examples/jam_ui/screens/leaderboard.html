@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Leaderboard</title>
+	<link rel="stylesheet" href="../css/theme.css">
+	<link rel="stylesheet" href="leaderboard.css">
+</head>
+<body>
+	<main class="page">
+		<section class="panel">
+			<header class="screen-head">
+				<h1>Leaderboard</h1>
+				<div class="head-buttons">
+					<button class="btn" on:click="_on_find_me">Find me</button>
+					<button class="btn" on:click="_on_back">Back</button>
+				</div>
+			</header>
+
+			<div class="cols head">
+				<span>Rank</span>
+				<span>Player</span>
+				<span class="num">Score</span>
+			</div>
+
+			<!-- This is the scrolling part: a fixed height with overflow-y: auto. The script adds the rows. -->
+			<ol class="rows" id="rows"></ol>
+		</section>
+	</main>
+</body>
+</html>
