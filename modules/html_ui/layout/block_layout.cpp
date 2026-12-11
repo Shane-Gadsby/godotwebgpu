@@ -466,7 +466,7 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 			FontMetricsPx fm = font_metrics(s);
 			float content_h = bx.border_rect.size.y - bp_h;
 			float top = bx.border.top + bx.padding.top;
-			bx.first_baseline = top + MAX(0.0f, (content_h - (fm.ascent + fm.descent)) / 2.0f) + fm.ascent;
+			bx.first_baseline = top + (content_h - (fm.ascent + fm.descent)) / 2.0f + fm.ascent; // may be negative: the text overflows, still centred
 			bx.last_baseline = bx.first_baseline;
 		}
 	}

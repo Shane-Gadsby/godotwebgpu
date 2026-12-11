@@ -380,6 +380,7 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	m.font = FontResolver::resolve(p_style);
 	if (m.font.is_null()) {
 		m.ascent = Math::round(fs * 0.9f);
+		m.ascent_exact = fs * 0.9f;
 		m.descent = Math::round(fs * 0.2f);
 		m.x_height = fs * 0.5f;
 		m.cap_height = fs * 0.7f;
@@ -410,6 +411,7 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	// Chrome (Linux, headless) does not borrow a pixel from the ascent when the descent rounds down: that needs sub-pixel
 	// text positioning in the font render style, which the parity references show it is not using.
 	m.ascent = ra;
+	m.ascent_exact = a;
 	m.descent = rd;
 	m.x_height = glyph_top(m.font, 'x', S) * k;
 	m.cap_height = glyph_top(m.font, 'H', S) * k;

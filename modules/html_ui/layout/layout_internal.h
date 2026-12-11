@@ -84,6 +84,7 @@ struct BlockMargins {
 struct FontMetricsPx {
 	float ascent = 0.0f;
 	float descent = 0.0f;
+	float ascent_exact = 0.0f; // before rounding
 	float x_height = 0.0f;
 	float cap_height = 0.0f;
 	float zero_advance = 0.0f;
