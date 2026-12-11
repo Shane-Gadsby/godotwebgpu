@@ -28,7 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "layout_internal.h"
 #include "layout_tree.h"
+#include "../style/css_values.h"
 
 #include "core/os/os.h"
 #include "scene/resources/font.h"
@@ -244,6 +246,7 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 	}
 	s.faces[p_family.strip_edges().to_lower()].push_back(e);
 	s.cache.clear();
+	clear_font_metrics_cache();
 }
 
 void FontResolver::clear_font_faces() {
@@ -251,6 +254,7 @@ void FontResolver::clear_font_faces() {
 	s.faces.clear();
 	s.cache.clear();
 	s.system_family_exists.clear();
+	clear_font_metrics_cache();
 }
 
 Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
@@ -329,5 +333,112 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	s.cache[key] = result;
 	return result;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Font metrics: what Chrome (Skia on Linux) reads from a font. Ascent and descent come from hhea (or typo metrics with
+// USE_TYPO_METRICS) at the fractional font size and are rounded to whole pixels; x-height, cap height and the advance of "0"
+// stay fractional.
+
+namespace {
+
+HashMap<uint64_t, FontMetricsPx> &metrics_cache() {
+	static HashMap<uint64_t, FontMetricsPx> *c = memnew((HashMap<uint64_t, FontMetricsPx>));
+	return *c;
+}
+
+// Highest y of a glyph's outline (px above the baseline at p_size), 0 when the font has no outline for it.
+float glyph_top(const Ref<Font> &p_font, char32_t p_char, int p_size) {
+	TypedArray<RID> rids = p_font->get_rids();
+	if (rids.is_empty()) {
+		return 0.0f;
+	}
+	TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+	RID rid = rids[0];
+	int64_t gi = ts->font_get_glyph_index(rid, p_size, p_char, 0);
+	if (gi == 0) {
+		return 0.0f;
+	}
+	Dictionary c = ts->font_get_glyph_contours(rid, p_size, gi);
+	PackedVector3Array pts = c.has("points") ? PackedVector3Array(c["points"]) : PackedVector3Array();
+	float top = 0.0f;
+	for (int i = 0; i < pts.size(); i++) {
+		top = MAX(top, -pts[i].y);
+	}
+	return top;
+}
+
+} // namespace
+
+void clear_font_metrics_cache() {
+	metrics_cache().clear();
+}
+
+FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
+	FontMetricsPx m;
+	const float fs = p_style.font_size;
+	m.size = MAX(1, (int)Math::round(fs));
+	m.font = FontResolver::resolve(p_style);
+	if (m.font.is_null()) {
+		m.ascent = Math::round(fs * 0.9f);
+		m.descent = Math::round(fs * 0.2f);
+		m.x_height = fs * 0.5f;
+		m.cap_height = fs * 0.7f;
+		m.zero_advance = fs * 0.5f;
+		return m;
+	}
+	uint64_t key = (uint64_t)(uintptr_t)m.font.ptr() * 1000003ull + (uint64_t)Math::round(fs * 64.0f);
+	const FontMetricsPx *cached = metrics_cache().getptr(key);
+	if (cached) {
+		return *cached;
+	}
+	const int S = 1000; // Unhinted metrics are linear in the size: measure big, scale to the fractional size.
+	const float k = fs / (float)S;
+	float a = m.font->get_ascent(S) * k;
+	float d = (m.font->get_height(S) - m.font->get_ascent(S)) * k;
+	float ra = Math::round(a);
+	float rd = Math::round(d);
+	// SimpleFontData::PlatformInit: on Linux with sub-pixel positioning the descent borrows a pixel from the ascent when
+	// it was rounded down.
+	if (rd < d && ra >= 1.0f) {
+		rd += 1.0f;
+		ra -= 1.0f;
+	}
+	m.ascent = ra;
+	m.descent = rd;
+	m.x_height = glyph_top(m.font, 'x', S) * k;
+	m.cap_height = glyph_top(m.font, 'H', S) * k;
+	m.zero_advance = m.font->get_char_size('0', S).x * k;
+	if (m.x_height <= 0.0f) {
+		m.x_height = fs * 0.5f;
+	}
+	metrics_cache()[key] = m;
+	return m;
+}
+
+namespace {
+
+bool style_font_metrics_provider(const ComputedStyle &p_style, FontMetrics &r_metrics) {
+	FontMetricsPx m = measure_font_metrics(p_style);
+	if (m.font.is_null()) {
+		return false;
+	}
+	r_metrics.ascent = m.ascent;
+	r_metrics.descent = m.descent;
+	r_metrics.line_gap = 0.0f; // Chrome's normal line height is the rounded ascent + descent (+ lineGap, 0 for Inter).
+	r_metrics.x_height = m.x_height;
+	r_metrics.cap_height = m.cap_height;
+	r_metrics.zero_advance = m.zero_advance;
+	r_metrics.ideograph_advance = p_style.font_size;
+	return true;
+}
+
+// Registered when the module's layout code is loaded: the provider is a plain function pointer, so this needs no
+// ordering with the style engine's statics.
+struct ProviderInstaller {
+	ProviderInstaller() { css_set_font_metrics_provider(style_font_metrics_provider); }
+};
+ProviderInstaller provider_installer;
+
+} // namespace
 
 } // namespace HtmlUI

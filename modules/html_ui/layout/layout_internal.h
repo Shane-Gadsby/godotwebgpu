@@ -85,9 +85,16 @@ struct FontMetricsPx {
 	float ascent = 0.0f;
 	float descent = 0.0f;
 	float x_height = 0.0f;
+	float cap_height = 0.0f;
+	float zero_advance = 0.0f;
 	int size = 16; // The integer size handed to the TextServer.
 	Ref<Font> font;
 };
+
+// Measures the font a style resolves to (cached per family/weight/style/size). Shared by layout and the style engine's
+// font metrics provider (ex, ch, cap, lh and line-height: normal).
+FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
+void clear_font_metrics_cache();
 
 enum IntrinsicMode : uint8_t {
 	INTRINSIC_MIN,

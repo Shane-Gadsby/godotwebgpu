@@ -58,29 +58,7 @@ Rect2 Box::margin_rect() const {
 // FlowCtx helpers
 
 FontMetricsPx FlowCtx::font_metrics(const ComputedStyle &p_style) {
-	FontMetricsPx m;
-	m.size = MAX(1, (int)Math::round(p_style.font_size));
-	m.font = FontResolver::resolve(p_style);
-	if (m.font.is_null()) {
-		m.ascent = Math::round(p_style.font_size * 0.9f);
-		m.descent = Math::round(p_style.font_size * 0.2f);
-		m.x_height = p_style.font_size * 0.5f;
-		return m;
-	}
-	// Chrome rounds ascent and descent to whole pixels; on Linux with sub-pixel positioning it borrows a pixel from the
-	// ascent when the descent was rounded down (SimpleFontData::PlatformInit).
-	float a = m.font->get_ascent(m.size);
-	float d = m.font->get_descent(m.size);
-	float ra = Math::round(a);
-	float rd = Math::round(d);
-	if (rd < d && ra >= 1.0f) {
-		rd += 1.0f;
-		ra -= 1.0f;
-	}
-	m.ascent = ra;
-	m.descent = rd;
-	m.x_height = p_style.font_size * 0.52f;
-	return m;
+	return measure_font_metrics(p_style);
 }
 
 float FlowCtx::used_aspect_ratio(BoxId p_box) {
