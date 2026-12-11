@@ -36,6 +36,8 @@
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "tests/test_macros.h"
 
 #include "modules/gdscript/gdscript.h"
@@ -45,8 +47,6 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_event.h"
 #include "modules/html_ui/view/html_view.h"
-#include "scene/main/scene_tree.h"
-#include "scene/main/window.h"
 
 // The view package: handles, events, focus, navigation, hot reload, slots and the display list's op order. Painting itself
 // cannot be seen headless, so the canvas replay is covered by checking what the builder emits.
