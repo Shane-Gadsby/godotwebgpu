@@ -122,6 +122,60 @@ void HtmlInputDevice::set_device(Device p_device, Family p_family, int p_joypad)
 	}
 }
 
+static bool action_has_gamepad_event(const StringName &p_action) {
+	InputMap *map = InputMap::get_singleton();
+	const List<Ref<InputEvent>> *events = map && map->has_action(p_action) ? map->action_get_events(p_action) : nullptr;
+	if (events) {
+		for (const Ref<InputEvent> &e : *events) {
+			if (e->is_class("InputEventJoypadButton") || e->is_class("InputEventJoypadMotion")) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+Ref<InputEvent> HtmlInputDevice::implied_gamepad_event(const StringName &p_action) {
+	JoyButton button;
+	if (p_action == SNAME("ui_accept")) {
+		button = JoyButton::A;
+	} else if (p_action == SNAME("ui_cancel")) {
+		button = JoyButton::B;
+	} else {
+		return Ref<InputEvent>();
+	}
+	if (action_has_gamepad_event(p_action)) {
+		return Ref<InputEvent>();
+	}
+	Ref<InputEventJoypadButton> jb;
+	jb.instantiate();
+	jb->set_button_index(button);
+	return jb;
+}
+
+void HtmlInputDevice::actions_for_event(const Ref<InputEvent> &p_event, Vector<StringName> &r_actions) {
+	InputMap *map = InputMap::get_singleton();
+	if (!map || p_event.is_null()) {
+		return;
+	}
+	const TypedArray<StringName> names = map->get_actions();
+	for (int i = 0; i < names.size(); i++) {
+		if (p_event->is_action(names[i])) {
+			r_actions.push_back(names[i]);
+		}
+	}
+	Ref<InputEventJoypadButton> jb = p_event;
+	if (jb.is_valid()) {
+		static const StringName implied[2] = { SNAME("ui_accept"), SNAME("ui_cancel") };
+		const JoyButton buttons[2] = { JoyButton::A, JoyButton::B };
+		for (int i = 0; i < 2; i++) {
+			if (jb->get_button_index() == buttons[i] && !r_actions.has(implied[i]) && !action_has_gamepad_event(implied[i])) {
+				r_actions.push_back(implied[i]);
+			}
+		}
+	}
+}
+
 HtmlInputDevice::Family HtmlInputDevice::family_for(const String &p_name, const String &p_guid) {
 	const String name = p_name.to_lower();
 	// SDL GUIDs hold the USB vendor id little endian in bytes 4 and 5: "030000005e040000..." is Microsoft's 045e.
@@ -150,6 +204,16 @@ HtmlInputDevice::Family HtmlInputDevice::family_for_joypad(int p_device) {
 	return family_for(input->get_joy_name(p_device), input->get_joy_guid(p_device));
 }
 
+// The family of the pad an event came from; a pad the engine does not know (a synthetic event, a pad that has gone) leaves
+// the family as it was.
+static HtmlInputDevice::Family joypad_family(int p_device) {
+	Input *input = Input::get_singleton();
+	if (input && p_device >= 0 && input->get_connected_joypads().has(p_device)) {
+		return HtmlInputDevice::family_for_joypad(p_device);
+	}
+	return HtmlInputDevice::get_family();
+}
+
 bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event) {
 	if (p_event.is_null()) {
 		return false;
@@ -158,14 +222,14 @@ bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventJoypadButton> jb = p_event;
 	if (jb.is_valid()) {
 		if (jb->is_pressed()) {
-			set_device(DEVICE_GAMEPAD, family_for_joypad(jb->get_device()), jb->get_device());
+			set_device(DEVICE_GAMEPAD, joypad_family(jb->get_device()), jb->get_device());
 		}
 		return g_serial != before;
 	}
 	Ref<InputEventJoypadMotion> jm = p_event;
 	if (jm.is_valid()) {
 		if (Math::abs(jm->get_axis_value()) > 0.5f) { // stick drift is not the player
-			set_device(DEVICE_GAMEPAD, family_for_joypad(jm->get_device()), jm->get_device());
+			set_device(DEVICE_GAMEPAD, joypad_family(jm->get_device()), jm->get_device());
 		}
 		return g_serial != before;
 	}
@@ -464,6 +528,9 @@ Dictionary HtmlInputGlyphs::describe_action(const String &p_action, const String
 				fallback = e;
 			}
 		}
+	}
+	if (chosen.is_null() && want_gamepad) {
+		chosen = HtmlInputDevice::implied_gamepad_event(p_action);
 	}
 	if (chosen.is_null()) {
 		chosen = fallback; // an action with no binding for this device shows the other one rather than nothing

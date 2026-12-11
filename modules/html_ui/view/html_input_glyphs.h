@@ -64,6 +64,12 @@ public:
 	static void set_device(Device p_device, Family p_family = FAMILY_GENERIC, int p_joypad = -1);
 	// Looks at an input event and switches the device when it says the player moved to another one. True when it changed.
 	static bool note_event(const Ref<InputEvent> &p_event);
+	// The InputMap actions an input event presses or releases. The engine's default map has no gamepad button for `ui_accept` and
+	// `ui_cancel`, so while the project has none either, the bottom face button counts as `ui_accept` and the right one as
+	// `ui_cancel`, as HtmlView has always treated the bottom one.
+	static void actions_for_event(const Ref<InputEvent> &p_event, Vector<StringName> &r_actions);
+	// The button that stands for an action without a gamepad binding of its own, or null.
+	static Ref<InputEvent> implied_gamepad_event(const StringName &p_action);
 	// Family from a joypad's name and its SDL GUID (vendor id in bytes 4 and 5).
 	static Family family_for(const String &p_name, const String &p_guid);
 	static Family family_for_joypad(int p_device);

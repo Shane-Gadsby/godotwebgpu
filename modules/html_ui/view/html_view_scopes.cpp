@@ -664,13 +664,10 @@ bool HtmlView::_route_input_actions(const Ref<InputEvent> &p_event) {
 		return false;
 	}
 	bool consumed = false;
-	const TypedArray<StringName> names = map->get_actions();
-	for (int i = 0; i < names.size(); i++) {
-		const StringName name = names[i];
-		if (!p_event->is_action(name)) {
-			continue;
-		}
-		const bool now = p_event->is_action_pressed(name, true);
+	Vector<StringName> names;
+	HtmlInputDevice::actions_for_event(p_event, names);
+	for (const StringName &name : names) {
+		const bool now = p_event->is_action(name) ? p_event->is_action_pressed(name, true) : p_event->is_pressed();
 		const bool was = actions_down.has(name) && actions_down[name];
 		bool echo = false;
 		if (now && was) {
@@ -682,7 +679,7 @@ bool HtmlView::_route_input_actions(const Ref<InputEvent> &p_event) {
 			continue;
 		}
 		actions_down[name] = now;
-		if (_on_action(name, now, echo, p_event->get_action_strength(name), p_event)) {
+		if (_on_action(name, now, echo, p_event->is_action(name) ? p_event->get_action_strength(name) : (now ? 1.0f : 0.0f), p_event)) {
 			consumed = true;
 		}
 	}

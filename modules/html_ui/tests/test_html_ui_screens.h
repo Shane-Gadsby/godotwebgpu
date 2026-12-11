@@ -539,6 +539,52 @@ TEST_CASE("[HtmlUI][Screens] actions: an InputMap action pressed by a key or a b
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Screens] without gamepad bindings the bottom button accepts and the right one cancels") {
+	ActionGuard guard;
+	Ref<HtmlInputGlyphs> g;
+	g.instantiate();
+	CHECK(String(g->describe_action("ui_accept", "gamepad", "xbox")["label"]) == "A");
+	CHECK(String(g->describe_action("ui_cancel", "gamepad", "playstation")["label"]) == "Circle");
+	CHECK(String(g->describe_action("ui_cancel", "keyboard", "playstation")["label"]) == "Escape");
+
+	HtmlView *view = make_view(vformat("<style>button { %s }</style><button id='b'>b</button><dialog id='d'><button id='x'>x</button></dialog>", BUTTON_STYLE), Size2(400, 300));
+	Ref<HtmlElement> d = view->get_element_by_id("d");
+	view->get_element_by_id("b")->focus();
+	d->show_modal();
+	CHECK(d->is_open());
+	view->gui_input(joy_button(JoyButton::B, true));
+	view->gui_input(joy_button(JoyButton::B, false));
+	CHECK_FALSE(d->is_open()); // B is ui_cancel
+	CHECK(focused_id(view) == "b");
+	Recorder rec;
+	view->get_element_by_id("b")->add_event_listener("action", callable_mp(&rec, &Recorder::on).bind("action"));
+	view->get_element_by_id("b")->add_event_listener("click", callable_mp(&rec, &Recorder::on).bind("click"));
+	view->gui_input(joy_button(JoyButton::A, true));
+	view->gui_input(joy_button(JoyButton::A, false));
+	CHECK(rec.joined() == "action,click"); // A is ui_accept
+	HtmlView::set_input_device("keyboard");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Screens] the back button of the platform goes back like ui_cancel") {
+	ActionGuard guard;
+	HtmlScreenStack *stack = memnew(HtmlScreenStack);
+	stack->set_size(Size2(400, 300));
+	Ref<HtmlDocument> doc;
+	doc.instantiate();
+	doc->set_source("<button id='a'>a</button>");
+	stack->push(doc);
+	stack->push(doc);
+	CHECK(stack->get_depth() == 2);
+	stack->notification(::Node::NOTIFICATION_WM_GO_BACK_REQUEST);
+	CHECK(stack->get_depth() == 1);
+	stack->set_handle_back(false);
+	stack->notification(::Node::NOTIFICATION_WM_GO_BACK_REQUEST);
+	CHECK(stack->get_depth() == 1);
+	stack->clear();
+	memdelete(stack);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // hold to confirm
 
@@ -656,8 +702,11 @@ TEST_CASE("[HtmlUI][Screens] <godot-input> shows the glyph of the device in use 
 	HtmlView::set_input_device("gamepad", "switch");
 	view->update_now();
 	CHECK(prompt->get_text_content() == "B"); // the Switch's bottom button is B
-	view->gui_input(joy_button(JoyButton::B, true, 0)); // a real event: no name, so generic
+	view->gui_input(joy_button(JoyButton::B, true, 0)); // a pad press from a pad the engine does not know keeps the family
 	CHECK(HtmlView::get_input_device() == "gamepad");
+	CHECK(HtmlView::get_gamepad_family() == "switch");
+	HtmlView::set_input_device("keyboard");
+	view->gui_input(joy_button(JoyButton::B, true, 0));
 	CHECK(HtmlView::get_gamepad_family() == "generic");
 	view->update_now();
 	CHECK(prompt->get_text_content() == "A");
