@@ -826,6 +826,113 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
 	check("hover off");
 }
 
+// A state flipped on an element and its ancestors, with rules that read the state from a compound that is not the subject
+// (`.a:hover .b`...): the style engine restyles only what such a rule can reach, and must still give what a full restyle gives.
+TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle: state on the ancestor chain") {
+	const String html = "<html><body><div id='r'>"
+						"<div id='a1' class='a'><span id='s1' class='b'><i id='c1' class='c'></i><i id='c1b' class='c'></i></span><span id='s2' class='b'></span><p id='p1' class='b'></p></div>"
+						"<div id='a2' class='a'><div id='in' class='x'><b id='bb' class='b'><i id='c2' class='c'></i></b></div></div>"
+						"<div id='sib' class='b'></div><div id='sib2' class='x'></div></div><div id='other' class='b'></div></body></html>";
+	// Each rule alone (so that no other rule's wider invalidation hides a miss), then all of them together.
+	Vector<String> sheets_css;
+	sheets_css.push_back(".a:hover .b { width: 11px }");
+	sheets_css.push_back(".a:hover > .b { margin-left: 3px }");
+	sheets_css.push_back(".a:hover + .b { padding-left: 4px }");
+	sheets_css.push_back(".a:hover ~ .b { padding-top: 5px }");
+	sheets_css.push_back(".a:hover ~ .x { padding-right: 6px }");
+	sheets_css.push_back(":hover > i { min-width: 7px }");
+	sheets_css.push_back(".a:hover .b .c { margin-top: 9px }");
+	sheets_css.push_back(":is(.a:hover) .b { margin-bottom: 2px }");
+	sheets_css.push_back(":not(:hover) .b { min-height: 6px }");
+	sheets_css.push_back(".a:focus .b { max-width: 50px }");
+	sheets_css.push_back(".x:hover > .b { min-width: 13px }");
+	sheets_css.push_back(".a:hover + .b .c { margin-right: 8px }");
+	sheets_css.push_back(":hover > * { max-height: 70px }");
+	sheets_css.push_back("#in:hover .c { border-top-width: 3px; border-top-style: solid }");
+	sheets_css.push_back("div:hover b { margin-top: 4px } .a:hover + * { margin-top: 5px }");
+	String all;
+	for (const String &s : sheets_css) {
+		all += s + " ";
+	}
+	sheets_css.push_back(all);
+
+	for (const String &css : sheets_css) {
+		Dom dom;
+		StyleEngine engine;
+		StyleResult result;
+		CssStyleSheetData sheet;
+		html_parse_document(html, dom);
+		css_parse_stylesheet(css, sheet);
+		Vector<StyleSheetEntry> sheets;
+		StyleSheetEntry se;
+		se.sheet = &sheet;
+		sheets.push_back(se);
+		engine.set_sheets(sheets);
+		MediaEnvironment env;
+		engine.set_environment(env);
+		engine.update(dom, result, true);
+
+		auto chain = [&](const char *p_id, uint16_t p_bit, bool p_on) {
+			for (NodeId n = dom.get_element_by_id(StringName(p_id)); n != INVALID_NODE && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+				dom.set_state(n, p_bit, p_on);
+			}
+		};
+		auto check = [&](const String &p_what) {
+			engine.update(dom, result);
+			StyleEngine fresh_engine;
+			StyleResult fresh;
+			fresh_engine.set_sheets(sheets);
+			fresh_engine.set_environment(env);
+			fresh_engine.update(dom, fresh, true);
+			int bad = 0;
+			for (uint32_t i = 0; i < dom.size(); i++) {
+				if (!dom.is_alive(i) || dom.get(i).type != NODE_ELEMENT) {
+					continue;
+				}
+				const ComputedStyle *a = result.get(dom, i);
+				const ComputedStyle *b = fresh.get(dom, i);
+				REQUIRE(a != nullptr);
+				REQUIRE(b != nullptr);
+				if (css_diff_styles(*a, *b) != 0) {
+					bad++;
+					MESSAGE(css, " | ", p_what, ": <", String(dom.get(i).tag), " id=", String(dom.get(i).id), "> differs, diff bits ", (int)css_diff_styles(*a, *b));
+				}
+			}
+			CHECK_MESSAGE(bad == 0, css, " | ", p_what);
+			for (uint32_t i = 0; i < dom.size(); i++) {
+				if (dom.is_alive(i)) {
+					dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
+				}
+			}
+		};
+		const char *targets[] = { "a1", "c1", "s2", "p1", "a2", "in", "bb", "c2", "sib", "other", "r" };
+		for (const char *id : targets) {
+			chain(id, STATE_HOVER, true);
+			check(String("hover on ") + id);
+			chain(id, STATE_HOVER, false);
+			check(String("hover off ") + id);
+		}
+		// Hover moving from one chain to another in one update.
+		chain("c1", STATE_HOVER, true);
+		check("hover c1");
+		chain("c1", STATE_HOVER, false);
+		chain("bb", STATE_HOVER, true);
+		check("hover moved to bb");
+		chain("bb", STATE_HOVER, false);
+		chain("a1", STATE_FOCUS, true);
+		check("focus on a1");
+		chain("a1", STATE_FOCUS, false);
+		check("focus off a1");
+		// A state and a class flipping together.
+		dom.set_state(dom.get_element_by_id("a1"), STATE_HOVER, true);
+		dom.set_attribute(dom.get_element_by_id("a1"), "class", "a q");
+		check("hover and class on a1");
+		dom.set_attribute(dom.get_element_by_id("a1"), "class", "a");
+		dom.set_state(dom.get_element_by_id("a1"), STATE_HOVER, false);
+		check("and back");
+	}
+}
+
 // The same through the HtmlView: edits through the element handles lay out incrementally and dump what a fresh view dumps.
 TEST_CASE("[HtmlUI][Perf] HtmlView lays out edits incrementally and exactly") {
 	const String css = "body{margin:0;font:14px sans-serif} .panel{width:200px;height:60px;overflow:hidden;background:#222} .row{display:flex;gap:4px} .tip{display:none;position:absolute;width:80px} .panel:hover .tip{display:block} .panel{position:relative} .wide{width:300px}";
