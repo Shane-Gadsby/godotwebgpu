@@ -526,6 +526,14 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_list_style_type_name(s.list_style_type);
 		case CSS_PROP_LIST_STYLE_POSITION:
 			return css_keyword_name(s.list_style_position, kw_list_style_position);
+		case CSS_PROP_BORDER_COLLAPSE:
+			return s.border_collapse ? "collapse" : "separate";
+		case CSS_PROP_CAPTION_SIDE:
+			return s.caption_bottom ? "bottom" : "top";
+		case CSS_PROP_TABLE_LAYOUT:
+			return s.table_layout_fixed ? "fixed" : "auto";
+		case CSS_PROP_BORDER_SPACING:
+			return px(s.border_spacing_h) + " " + px(s.border_spacing_v);
 		case CSS_PROP_CURSOR:
 			return css_cursor_name(s.cursor);
 		case CSS_PROP_POINTER_EVENTS:

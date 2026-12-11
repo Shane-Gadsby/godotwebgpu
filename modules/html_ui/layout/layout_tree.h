@@ -180,6 +180,11 @@ struct Box {
 	float last_forced_height = -1.0f;
 	bool has_last_input = false;
 
+	// Tables (layout/table_layout.cpp): the used border widths of a cell or collapsed-borders table, which come from the
+	// collapsed grid lines and not from the box's own style (set when the box tree is built).
+	EdgeSizes border_override;
+	bool has_border_override = false;
+
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
 	Rect2 margin_rect() const;

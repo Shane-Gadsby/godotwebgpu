@@ -258,6 +258,15 @@ public:
 	void inline_intrinsic(BoxId p_ifc_root, float &r_min, float &r_max);
 	void free_ifc_results(BoxId p_ifc_root);
 
+	// ---- table_layout.cpp ----
+	bool is_table_box(BoxId p_box); // display: table / inline-table
+	// Lays out the table's grid, captions, rows and cells inside its already sized border box (border_rect.size.x is set, the
+	// box's frame has its border box at the origin). Returns the content height (captions included). p_min_height: the
+	// content height the table's own `height` asks for, or -1.
+	float layout_table(BoxId p_table, float p_min_height);
+	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode); // border box
+	void resolve_collapsed_borders(BoxId p_table); // sets border_override on a border-collapse: collapse table and its cells
+
 	// ---- positioned_layout.cpp ----
 	void layout_positioned(BoxId p_cb);
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);

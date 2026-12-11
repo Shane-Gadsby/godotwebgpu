@@ -250,7 +250,9 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 				// A box that establishes a block formatting context does not overlap the floats beside it (section 9.5):
 				// it narrows to the space between them, or moves down until it fits.
 				const bool width_auto = b(c).style->width.kind == Length::AUTO;
-				const float ml = b(c).margin.left, mr = b(c).margin.right;
+				// Auto margins were resolved against the whole containing block; beside floats they share the band that is left.
+				const bool ml_auto = b(c).style->margin[3].kind == Length::AUTO, mr_auto = b(c).style->margin[1].kind == Length::AUTO;
+				const float ml = ml_auto ? 0.0f : b(c).margin.left, mr = mr_auto ? 0.0f : b(c).margin.right;
 				for (int guard = 0; guard < 64; guard++) {
 					float l = fo.x + p_content_left, r = fo.x + p_content_left + p_content_width;
 					const float cl = l, cr = r;
@@ -279,7 +281,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 							layout_positioned(c);
 						}
 					}
-					x = l - fo.x + b(c).margin.left;
+					x = (ml_auto || mr_auto) ? child_x_for(c, l - fo.x, r - l) : l - fo.x + b(c).margin.left;
 					break;
 				}
 			}
@@ -449,7 +451,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
 			} else if (p_space.width_kind == AvailableSpace::MAX_CONTENT || p_space.width < 0.0f) {
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
-			} else if (bx.inline_level || s.float_side != 0) {
+			} else if (bx.inline_level || s.float_side != 0 || is_table_box(p_box)) {
 				float avail = MAX(0.0f, p_space.width - mar_w);
 				border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
 			} else {
@@ -464,6 +466,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			}
 		}
 		border_w = eng.clamp_width(p_box, border_w, p_cb_width);
+		if (is_table_box(p_box)) {
+			border_w = MAX(border_w, intrinsic_border_width(p_box, INTRINSIC_MIN)); // a table is never narrower than its columns
+		}
 	}
 	border_w = snap_lu(border_w);
 	bx.border_rect.size.x = border_w;
@@ -499,6 +504,12 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		spec_h = border_box_sizing ? MAX(v, bp_h) : v + bp_h;
 		spec_h = eng.clamp_height(p_box, spec_h, p_cb_height);
 	}
+	// A table's height is a minimum: the rows grow to it (CSS 2 section 17.5.3).
+	const bool table_box = is_table_box(p_box);
+	const float table_min_h = table_box ? spec_h : -1.0f;
+	if (table_box) {
+		spec_h = -1.0f;
+	}
 	const bool height_auto = spec_h < 0.0f;
 	const float child_cb_h = height_auto ? -1.0f : MAX(0.0f, spec_h - bp_h);
 
@@ -510,7 +521,10 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	BlockMargins inner;
 	bool empty = true;
 	float content_h = 0.0f;
-	if (bx.has_inline_children) {
+	if (table_box) {
+		content_h = layout_table(p_box, table_min_h >= 0.0f ? MAX(0.0f, table_min_h - bp_h) : -1.0f);
+		empty = false;
+	} else if (bx.has_inline_children) {
 		eng.layout_inline_content(p_box, content_w, child_cb_h);
 		Box &b2 = b(p_box);
 		if (!b2.lines.is_empty()) {

@@ -75,8 +75,16 @@ fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove #c0
 
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: #ffffff; color: #000000 }
 
-table { display: table; box-sizing: border-box }
+table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; text-indent: 0 }
+thead { display: table-header-group; vertical-align: middle }
+tbody { display: table-row-group; vertical-align: middle }
+tfoot { display: table-footer-group; vertical-align: middle }
+tr { display: table-row; vertical-align: inherit }
+td, th { display: table-cell; vertical-align: inherit; padding: 1px }
 th { font-weight: bold; text-align: center }
+caption { display: table-caption; text-align: center }
+col { display: table-column }
+colgroup { display: table-column-group }
 /* forms: the rest of Chrome's form control defaults (view/form_controls.cpp draws the controls themselves) */
 input[type=button], input[type=submit], input[type=reset] { text-align: center }
 input::placeholder, textarea::placeholder { color: #757575 }

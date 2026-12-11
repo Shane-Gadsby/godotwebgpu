@@ -1,0 +1,158 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t",
+   "tag": "table",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 1,
+   "y": 1,
+   "w": 398,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "r1",
+   "tag": "tr",
+   "x": 1,
+   "y": 1,
+   "w": 398,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "a",
+   "tag": "td",
+   "x": 1,
+   "y": 1,
+   "w": 162,
+   "h": 32,
+   "text": [
+    [
+     7,
+     7,
+     71.031,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "b",
+   "tag": "td",
+   "x": 163,
+   "y": 1,
+   "w": 236,
+   "h": 32,
+   "text": [
+    [
+     169,
+     7,
+     35.172,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "r2",
+   "tag": "tr",
+   "x": 1,
+   "y": 33,
+   "w": 398,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "c",
+   "tag": "td",
+   "x": 1,
+   "y": 33,
+   "w": 81,
+   "h": 32,
+   "text": [
+    [
+     7,
+     39,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(2)",
+   "id": "d",
+   "tag": "td",
+   "x": 82,
+   "y": 33,
+   "w": 81,
+   "h": 32,
+   "text": [
+    [
+     88,
+     39,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(3)",
+   "id": "e",
+   "tag": "td",
+   "x": 163,
+   "y": 33,
+   "w": 236,
+   "h": 32,
+   "text": [
+    [
+     169,
+     39,
+     9.891,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "table_spans_fixed",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

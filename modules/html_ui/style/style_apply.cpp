@@ -140,6 +140,10 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.font_kerning = p.font_kerning;
 	s.list_style_type = p.list_style_type;
 	s.list_style_position = p.list_style_position;
+	s.border_collapse = p.border_collapse;
+	s.border_spacing_h = p.border_spacing_h;
+	s.border_spacing_v = p.border_spacing_v;
+	s.caption_bottom = p.caption_bottom;
 	s.cursor = p.cursor;
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
@@ -325,6 +329,13 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		CP(CSS_PROP_FONT_KERNING, font_kerning)
 		CP(CSS_PROP_LIST_STYLE_TYPE, list_style_type)
 		CP(CSS_PROP_LIST_STYLE_POSITION, list_style_position)
+		CP(CSS_PROP_BORDER_COLLAPSE, border_collapse)
+		CP(CSS_PROP_CAPTION_SIDE, caption_bottom)
+		CP(CSS_PROP_TABLE_LAYOUT, table_layout_fixed)
+		case CSS_PROP_BORDER_SPACING:
+			to.border_spacing_h = from.border_spacing_h;
+			to.border_spacing_v = from.border_spacing_v;
+			return;
 		CP(CSS_PROP_CURSOR, cursor)
 		CP(CSS_PROP_POINTER_EVENTS, pointer_events)
 		CP(CSS_PROP_USER_SELECT, user_select)
@@ -542,10 +553,6 @@ bool parse_display(TokenReader &r, ComputedStyle &s) {
 			s.display = (Display)kw_display[v].value;
 			return true;
 		}
-		if (w == "inline-table") {
-			s.display = DISPLAY_TABLE;
-			return true;
-		}
 		if (w == "-webkit-box") {
 			s.display = DISPLAY_BLOCK;
 			return true;
@@ -553,15 +560,6 @@ bool parse_display(TokenReader &r, ComputedStyle &s) {
 		if (w == "-webkit-inline-box") {
 			s.display = DISPLAY_INLINE_BLOCK;
 			return true;
-		}
-		if (w.begins_with("table-")) {
-			static const char *parts[] = { "table-row-group", "table-header-group", "table-footer-group", "table-row", "table-cell", "table-column-group", "table-column", "table-caption" };
-			for (const char *p : parts) {
-				if (w == p) {
-					s.display = DISPLAY_BLOCK; // Tables are laid out as blocks for now.
-					return true;
-				}
-			}
 		}
 		if (w == "block" || w == "inline") {
 			return false; // Handled above.
@@ -604,7 +602,7 @@ bool parse_display(TokenReader &r, ComputedStyle &s) {
 	} else if (inner == "grid") {
 		s.display = outer_block ? DISPLAY_GRID : DISPLAY_INLINE_GRID;
 	} else {
-		s.display = DISPLAY_TABLE;
+		s.display = outer_block ? DISPLAY_TABLE : DISPLAY_INLINE_TABLE;
 	}
 	return true;
 }
@@ -1203,6 +1201,46 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.list_style_position = (uint8_t)v;
 			return true;
+		case CSS_PROP_BORDER_COLLAPSE: {
+			static const CssKeyword kw[] = { { "separate", 0 }, { "collapse", 1 } };
+			if (!kw_only(r, kw, v)) {
+				return false;
+			}
+			s.border_collapse = v == 1;
+			return true;
+		}
+		case CSS_PROP_CAPTION_SIDE: {
+			static const CssKeyword kw[] = { { "top", 0 }, { "bottom", 1 } };
+			if (!kw_only(r, kw, v)) {
+				return false;
+			}
+			s.caption_bottom = v == 1;
+			return true;
+		}
+		case CSS_PROP_TABLE_LAYOUT: {
+			static const CssKeyword kw[] = { { "auto", 0 }, { "fixed", 1 } };
+			if (!kw_only(r, kw, v)) {
+				return false;
+			}
+			s.table_layout_fixed = v == 1;
+			return true;
+		}
+		case CSS_PROP_BORDER_SPACING: {
+			Length h, vv;
+			if (!css_parse_length_percentage(r, ctx, h, LP_NON_NEGATIVE) || h.kind != Length::FIXED || h.has_percent()) {
+				return false;
+			}
+			vv = h;
+			if (!r.at_end() && (!css_parse_length_percentage(r, ctx, vv, LP_NON_NEGATIVE) || vv.kind != Length::FIXED || vv.has_percent())) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.border_spacing_h = h.px;
+			s.border_spacing_v = vv.px;
+			return true;
+		}
 		case CSS_PROP_CURSOR: {
 			TokenReader part;
 			Vector<TokenReader> parts;
@@ -1769,6 +1807,17 @@ static Display _blockify(Display d) {
 			return DISPLAY_FLEX;
 		case DISPLAY_INLINE_GRID:
 			return DISPLAY_GRID;
+		case DISPLAY_INLINE_TABLE:
+			return DISPLAY_TABLE;
+		case DISPLAY_TABLE_ROW_GROUP:
+		case DISPLAY_TABLE_HEADER_GROUP:
+		case DISPLAY_TABLE_FOOTER_GROUP:
+		case DISPLAY_TABLE_ROW:
+		case DISPLAY_TABLE_CELL:
+		case DISPLAY_TABLE_COLUMN_GROUP:
+		case DISPLAY_TABLE_COLUMN:
+		case DISPLAY_TABLE_CAPTION:
+			return DISPLAY_BLOCK;
 		default:
 			return d;
 	}
@@ -2058,6 +2107,11 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(font_kerning)
 	LAYOUT(list_style_type)
 	LAYOUT(list_style_position)
+	LAYOUT(border_collapse)
+	LAYOUT(border_spacing_h)
+	LAYOUT(border_spacing_v)
+	LAYOUT(caption_bottom)
+	LAYOUT(table_layout_fixed)
 	OTHER(cursor)
 	OTHER(pointer_events)
 	OTHER(user_select)

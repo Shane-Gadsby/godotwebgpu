@@ -49,7 +49,8 @@
 // - An inline element that has in-flow block-level children is split around them (CSS 2 section 9.2.1.1, `hoist_block`):
 //   the pieces and the blocks become siblings in the enclosing block container, and the pieces' runs get anonymous
 //   blocks in fix_up_container() as any inline run next to a block.
-// - display: table is a block container (tables are a later phase).
+// - Tables: table boxes and their parts are block containers told apart by their style's display; fix_up_container() adds the
+//   anonymous table boxes of CSS 2 section 17.2.1 and layout/table_layout.cpp lays them out.
 // - ::marker: `outside` markers are a separate out-of-flow-like child box the list item positions after its first line is
 //   known; `inside` markers are the first inline child.
 
@@ -62,7 +63,12 @@ struct BuildState {
 };
 
 bool is_block_level_display(Display p_display) {
-	return p_display == DISPLAY_BLOCK || p_display == DISPLAY_FLEX || p_display == DISPLAY_GRID || p_display == DISPLAY_FLOW_ROOT || p_display == DISPLAY_LIST_ITEM || p_display == DISPLAY_TABLE;
+	return p_display == DISPLAY_BLOCK || p_display == DISPLAY_FLEX || p_display == DISPLAY_GRID || p_display == DISPLAY_FLOW_ROOT || p_display == DISPLAY_LIST_ITEM || p_display == DISPLAY_TABLE || (p_display >= DISPLAY_TABLE_ROW_GROUP && p_display <= DISPLAY_TABLE_CAPTION);
+}
+
+// Every display value that lays out through the table algorithm or is a part of a table.
+bool is_table_display(Display p_display) {
+	return p_display >= DISPLAY_TABLE && p_display <= DISPLAY_TABLE_CAPTION;
 }
 
 Display blockify(Display p_display) {
@@ -75,6 +81,17 @@ Display blockify(Display p_display) {
 			return DISPLAY_FLEX;
 		case DISPLAY_INLINE_GRID:
 			return DISPLAY_GRID;
+		case DISPLAY_INLINE_TABLE:
+			return DISPLAY_TABLE;
+		case DISPLAY_TABLE_ROW_GROUP:
+		case DISPLAY_TABLE_HEADER_GROUP:
+		case DISPLAY_TABLE_FOOTER_GROUP:
+		case DISPLAY_TABLE_ROW:
+		case DISPLAY_TABLE_CELL:
+		case DISPLAY_TABLE_COLUMN_GROUP:
+		case DISPLAY_TABLE_COLUMN:
+		case DISPLAY_TABLE_CAPTION:
+			return DISPLAY_BLOCK;
 		default:
 			return p_display;
 	}
@@ -481,6 +498,9 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 			type = BOX_GRID;
 			inline_level = true;
 			break;
+		case DISPLAY_INLINE_TABLE:
+			inline_level = true;
+			break;
 		default:
 			break;
 	}
@@ -623,6 +643,9 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 			type = BOX_GRID;
 			inline_level = true;
 			break;
+		case DISPLAY_INLINE_TABLE:
+			inline_level = true;
+			break;
 		default:
 			break;
 	}
@@ -633,7 +656,7 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	append_child_box(p_ctx, p_parent, id);
@@ -740,9 +763,152 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	}
 }
 
+bool is_ignorable_whitespace_box(FlowCtx &p_ctx, BoxId p_box) {
+	const Box &bx = p_ctx.b(p_box);
+	if (bx.type != BOX_TEXT || bx.pseudo != PSEUDO_ELEMENT_NONE || bx.node == INVALID_NODE || !bx.style) {
+		return false;
+	}
+	return bx.style->white_space_collapse == WS_COLLAPSE && is_collapsible_whitespace_only(p_ctx.dom.get(bx.node).text);
+}
+
+BoxId make_anonymous_table_box(FlowCtx &p_ctx, const ComputedStyle *p_parent_style, Display p_display, const LocalVector<BoxId> &p_children) {
+	ComputedStyle *as = p_ctx.make_anonymous_style(p_parent_style, p_display);
+	BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
+	p_ctx.b(anon).establishes_bfc = true;
+	relink_children(p_ctx, anon, p_children);
+	return anon;
+}
+
+void fix_up_container(FlowCtx &p_ctx, BoxId p_box);
+
+// CSS 2 section 17.2.1: children a table, row group or row cannot have are wrapped in anonymous rows and cells; collapsible
+// whitespace between the parts generates nothing.
+void fix_up_table_container(FlowCtx &p_ctx, BoxId p_box) {
+	const Display pd = p_ctx.b(p_box).style->display;
+	LocalVector<BoxId> kids;
+	collect_children(p_ctx, p_box, kids);
+	LocalVector<BoxId> result;
+	LocalVector<BoxId> run;
+	const bool is_row = pd == DISPLAY_TABLE_ROW;
+	const bool is_table = pd == DISPLAY_TABLE || pd == DISPLAY_INLINE_TABLE;
+	auto allowed = [&](BoxId k) {
+		const Box &kb = p_ctx.b(k);
+		if (!kb.style || kb.type == BOX_TEXT) {
+			return false;
+		}
+		const Display d = kb.style->display;
+		if (is_row) {
+			return d == DISPLAY_TABLE_CELL;
+		}
+		if (is_table) {
+			return d == DISPLAY_TABLE_CAPTION || d == DISPLAY_TABLE_COLUMN || d == DISPLAY_TABLE_COLUMN_GROUP || d == DISPLAY_TABLE_ROW || d == DISPLAY_TABLE_ROW_GROUP || d == DISPLAY_TABLE_HEADER_GROUP || d == DISPLAY_TABLE_FOOTER_GROUP;
+		}
+		return d == DISPLAY_TABLE_ROW;
+	};
+	auto flush = [&]() {
+		if (run.is_empty()) {
+			return;
+		}
+		BoxId anon = make_anonymous_table_box(p_ctx, p_ctx.b(p_box).style, is_row ? DISPLAY_TABLE_CELL : DISPLAY_TABLE_ROW, run);
+		for (BoxId r : run) {
+			if (p_ctx.is_float(r) || p_ctx.b(r).contains_float) {
+				p_ctx.b(anon).contains_float = true;
+			}
+		}
+		fix_up_container(p_ctx, anon);
+		result.push_back(anon);
+		run.clear();
+	};
+	for (BoxId k : kids) {
+		if (is_ignorable_whitespace_box(p_ctx, k)) {
+			continue;
+		}
+		if (allowed(k) || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k))) {
+			flush();
+			result.push_back(k);
+		} else {
+			run.push_back(k);
+		}
+	}
+	flush();
+	relink_children(p_ctx, p_box, result);
+	p_ctx.b(p_box).has_inline_children = false;
+}
+
+// A table part whose parent is not a table (a loose display: table-cell, or a <td> outside any <table>): runs of them are
+// wrapped in an anonymous table (CSS 2 section 17.2.1, stage 3), which then gets its own anonymous rows and cells.
+void wrap_loose_table_parts(FlowCtx &p_ctx, BoxId p_box) {
+	LocalVector<BoxId> kids;
+	collect_children(p_ctx, p_box, kids);
+	auto is_part = [&](BoxId k) {
+		const Box &kb = p_ctx.b(k);
+		return kb.style && kb.type != BOX_TEXT && kb.style->display >= DISPLAY_TABLE_ROW_GROUP && kb.style->display <= DISPLAY_TABLE_COLUMN;
+	};
+	bool any = false;
+	for (BoxId k : kids) {
+		any = any || is_part(k);
+	}
+	if (!any) {
+		return;
+	}
+	LocalVector<BoxId> result;
+	LocalVector<BoxId> run;
+	LocalVector<BoxId> pending_ws;
+	auto flush = [&]() {
+		if (!run.is_empty()) {
+			BoxId anon = make_anonymous_table_box(p_ctx, p_ctx.b(p_box).style, DISPLAY_TABLE, run);
+			fix_up_container(p_ctx, anon);
+			result.push_back(anon);
+			run.clear();
+		}
+		for (BoxId w : pending_ws) {
+			result.push_back(w);
+		}
+		pending_ws.clear();
+	};
+	for (BoxId k : kids) {
+		if (is_part(k)) {
+			pending_ws.clear();
+			run.push_back(k);
+		} else if (!run.is_empty() && is_ignorable_whitespace_box(p_ctx, k)) {
+			pending_ws.push_back(k);
+		} else {
+			flush();
+			result.push_back(k);
+		}
+	}
+	flush();
+	relink_children(p_ctx, p_box, result);
+}
+
 // Wraps runs of inline-level children of a block container that also has block-level children into anonymous blocks, and
 // flags containers whose children are all inline-level as inline formatting context roots.
 void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
+	{
+		const Box &tb = p_ctx.b(p_box);
+		if (tb.type == BOX_BLOCK_CONTAINER && tb.style && tb.pseudo == PSEUDO_ELEMENT_NONE) {
+			const Display td = tb.style->display;
+			if (td == DISPLAY_TABLE || td == DISPLAY_INLINE_TABLE || td == DISPLAY_TABLE_ROW_GROUP || td == DISPLAY_TABLE_HEADER_GROUP || td == DISPLAY_TABLE_FOOTER_GROUP || td == DISPLAY_TABLE_ROW) {
+				fix_up_table_container(p_ctx, p_box);
+				return;
+			}
+			if (td == DISPLAY_TABLE_COLUMN_GROUP) {
+				LocalVector<BoxId> cols;
+				collect_children(p_ctx, p_box, cols);
+				LocalVector<BoxId> keep;
+				for (BoxId c : cols) {
+					if (!is_ignorable_whitespace_box(p_ctx, c)) {
+						keep.push_back(c);
+					}
+				}
+				relink_children(p_ctx, p_box, keep);
+				return;
+			}
+		}
+	}
+	if (p_ctx.b(p_box).type == BOX_BLOCK_CONTAINER || p_box == 0) {
+		wrap_loose_table_parts(p_ctx, p_box);
+	}
 	Box &bx = p_ctx.b(p_box);
 	if (bx.type == BOX_BLOCK_CONTAINER || p_box == 0) {
 		LocalVector<BoxId> kids;
@@ -912,6 +1078,13 @@ void FlowCtx::build() {
 	uint32_t count = tree.boxes.size();
 	for (uint32_t i = 0; i < count; i++) {
 		fix_up_container(*this, i);
+	}
+
+	// Border-collapse tables: the grid lines' widths, from the styles alone.
+	for (uint32_t i = 0; i < count; i++) {
+		if (is_table_box(i) && b(i).style->border_collapse) {
+			resolve_collapsed_borders(i);
+		}
 	}
 
 	// Containing blocks of absolutely and fixed positioned boxes.

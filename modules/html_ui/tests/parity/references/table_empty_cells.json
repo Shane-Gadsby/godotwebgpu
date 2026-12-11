@@ -1,0 +1,130 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 70,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 70,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t",
+   "tag": "table",
+   "x": 0,
+   "y": 0,
+   "w": 26.734,
+   "h": 70,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 2,
+   "y": 2,
+   "w": 22.734,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "r1",
+   "tag": "tr",
+   "x": 2,
+   "y": 2,
+   "w": 22.734,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "a",
+   "tag": "td",
+   "x": 2,
+   "y": 2,
+   "w": 6,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "b",
+   "tag": "td",
+   "x": 10,
+   "y": 2,
+   "w": 14.734,
+   "h": 26,
+   "text": [
+    [
+     13,
+     5,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "r2",
+   "tag": "tr",
+   "x": 2,
+   "y": 30,
+   "w": 22.734,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "c",
+   "tag": "td",
+   "x": 2,
+   "y": 30,
+   "w": 6,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(2)",
+   "id": "d",
+   "tag": "td",
+   "x": 10,
+   "y": 30,
+   "w": 14.734,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(3)",
+   "id": "r3",
+   "tag": "tr",
+   "x": 2,
+   "y": 68,
+   "w": 22.734,
+   "h": 0,
+   "text": []
+  }
+ ],
+ "fixture": "table_empty_cells",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

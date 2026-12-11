@@ -99,7 +99,16 @@ enum Display : uint8_t {
 	DISPLAY_INLINE_GRID,
 	DISPLAY_FLOW_ROOT,
 	DISPLAY_LIST_ITEM,
-	DISPLAY_TABLE, // Later: laid out as block until tables land.
+	DISPLAY_TABLE,
+	DISPLAY_INLINE_TABLE,
+	DISPLAY_TABLE_ROW_GROUP,
+	DISPLAY_TABLE_HEADER_GROUP,
+	DISPLAY_TABLE_FOOTER_GROUP,
+	DISPLAY_TABLE_ROW,
+	DISPLAY_TABLE_CELL,
+	DISPLAY_TABLE_COLUMN_GROUP,
+	DISPLAY_TABLE_COLUMN,
+	DISPLAY_TABLE_CAPTION,
 };
 
 enum Position : uint8_t {
@@ -107,7 +116,7 @@ enum Position : uint8_t {
 	POSITION_RELATIVE,
 	POSITION_ABSOLUTE,
 	POSITION_FIXED,
-	POSITION_STICKY, // Later: treated as relative.
+	POSITION_STICKY, // Laid out as relative; the view applies the scroll-dependent offset.
 };
 
 enum BoxSizing : uint8_t {
@@ -478,6 +487,11 @@ struct ComputedStyle {
 	bool font_kerning = true;
 	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...
 	uint8_t list_style_position = 0; // 0 outside, 1 inside
+	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
+	bool border_collapse = false;
+	float border_spacing_h = 0.0f;
+	float border_spacing_v = 0.0f;
+	bool caption_bottom = false;
 	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
@@ -490,6 +504,7 @@ struct ComputedStyle {
 	Length text_decoration_thickness = Length::make(Length::AUTO);
 	TextOverflow text_overflow = TEXT_OVERFLOW_CLIP;
 	VerticalAlign vertical_align;
+	bool table_layout_fixed = false; // table-layout: fixed (not inherited)
 
 	// Background and effects.
 	Color background_color = Color(0, 0, 0, 0);
@@ -536,6 +551,7 @@ struct ComputedStyle {
 	Ref<CustomPropertyMap> custom_properties;
 
 	// Helpers used by layout.
+	bool is_table_part() const { return display >= DISPLAY_TABLE_ROW_GROUP && display <= DISPLAY_TABLE_CAPTION; } // not table / inline-table themselves
 	bool is_out_of_flow() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED || float_side != 0; }
 	bool is_inline_level() const { return display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
 	bool establishes_flex() const { return display == DISPLAY_FLEX || display == DISPLAY_INLINE_FLEX; }

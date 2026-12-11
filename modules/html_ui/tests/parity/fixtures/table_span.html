@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_span</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+table{margin:6px;border-spacing:3px}td{padding:2px 5px;border:1px solid blue}
+</style>
+</head>
+<body>
+<table id="t"><tr id="r1"><td id="a" colspan="2">Wide cell spanning</td><td id="b" rowspan="2">Tall<br>cell</td></tr><tr id="r2"><td id="c">One</td><td id="d">Two longer</td></tr><tr id="r3"><td id="e">A</td><td id="f" colspan="2">Bee cee</td></tr></table>
+</body>
+</html>

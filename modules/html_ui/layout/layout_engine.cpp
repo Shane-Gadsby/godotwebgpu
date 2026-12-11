@@ -87,6 +87,9 @@ void FlowCtx::resolve_edges(BoxId p_box, float p_cb_width) {
 		// Chrome floors border widths to whole pixels (a visible border is at least 1px).
 		*bw[i] = w > 0.0f ? (w < 1.0f ? 1.0f : Math::floor(w)) : 0.0f;
 	}
+	if (bx.has_border_override) {
+		bx.border = bx.border_override;
+	}
 }
 
 namespace {
@@ -145,6 +148,10 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 		} break;
 		case BOX_BLOCK_CONTAINER: {
 			float content = 0.0f;
+			if (is_table_box(p_box)) {
+				result = table_intrinsic_width(p_box, p_mode);
+				break;
+			}
 			if (b(p_box).first_child == INVALID_BOX && b(p_box).intrinsic_size.x >= 0.0f) {
 				content = b(p_box).intrinsic_size.x; // a leaf with a content size of its own
 			} else if (b(p_box).has_inline_children) {
@@ -607,6 +614,11 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 	for (uint32_t i = 0; i < r_tree.boxes.size(); i++) {
 		if (r_tree.boxes[i].contains_float) {
+			return false;
+		}
+		// Tables size their columns from every cell, and sticky boxes move with the scroll position: lay these out in full.
+		const ComputedStyle *bs = r_tree.boxes[i].style;
+		if (bs && r_tree.boxes[i].type != BOX_TEXT && ((bs->display >= DISPLAY_TABLE && bs->display <= DISPLAY_TABLE_CAPTION) || bs->position == POSITION_STICKY)) {
 			return false;
 		}
 	}
