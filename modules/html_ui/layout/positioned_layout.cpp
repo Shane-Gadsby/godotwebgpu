@@ -291,8 +291,30 @@ void FlowCtx::apply_relative_offsets() {
 			const ComputedStyle &s = *bx.style;
 			float left = inset_value(s.inset[3], cbc.size.x);
 			float right = inset_value(s.inset[1], cbc.size.x);
+			// A percentage of an indefinite height (the containing block's height is auto) behaves as auto (CSS 2 9.3.2).
+			bool cb_h_definite = a == INVALID_BOX || a == 0 || b(a).forced_height >= 0.0f;
+			for (BoxId q = a; !cb_h_definite && q != INVALID_BOX && q != 0 && b(q).style;) {
+				const Length &h = b(q).style->height;
+				if (h.kind == Length::FIXED && h.percent == 0.0f) {
+					cb_h_definite = true;
+					break;
+				}
+				if (h.kind != Length::FIXED) {
+					break;
+				}
+				q = b(q).parent;
+				cb_h_definite = q == 0;
+			}
 			float top = inset_value(s.inset[0], cbc.size.y);
 			float bottom = inset_value(s.inset[2], cbc.size.y);
+			if (!cb_h_definite) {
+				if (s.inset[0].kind == Length::FIXED && s.inset[0].percent != 0.0f) {
+					top = AUTO_INSET;
+				}
+				if (s.inset[2].kind == Length::FIXED && s.inset[2].percent != 0.0f) {
+					bottom = AUTO_INSET;
+				}
+			}
 			bool rtl = a != INVALID_BOX && b(a).style && b(a).style->direction == DIRECTION_RTL;
 			float dx = 0.0f;
 			if (!Math::is_nan(left) && !(rtl && !Math::is_nan(right))) {

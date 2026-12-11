@@ -272,7 +272,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = boxes[id];
-		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
+		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
 			Dictionary e;
 			e["path"] = element_path(p_dom, bx.node);
 			e["id"] = String(p_dom.get(bx.node).id);
