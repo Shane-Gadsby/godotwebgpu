@@ -1,0 +1,1502 @@
+/**************************************************************************/
+/*  inline_layout.cpp                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "layout_internal.h"
+
+#include "servers/text/text_server.h"
+
+// Inline formatting context (CSS 2 section 9.4.2 / 10.8, CSS Inline 3, CSS Text 3).
+//
+// One shaped paragraph per IFC root, shaped by Godot's TextServer, with one span per text run (each in its own font) and an
+// embedded object per atomic inline. Inline boxes (<span>) contribute no characters; their start/end edges are widths
+// that the line breaker adds at the right offsets. Lines are broken here (greedy, CSS Text 3 section 5) from the break
+// opportunities the TextServer reports (ICU line breaking), with word-break / overflow-wrap / white-space applied per
+// character. Each line is then cut into text fragments with TextServer::shaped_text_substr().
+//
+// Known limits: fractional font sizes are rounded to whole pixels (the TextServer takes integers); letter-spacing and
+// word-spacing are rounded to whole pixels too and taken from the IFC root's style for the whole paragraph; BiDi inside a
+// line is handled per fragment, and a right-to-left paragraph mirrors the whole line (correct for pure RTL text).
+
+namespace HtmlUI {
+
+namespace {
+
+enum ItemKind : uint8_t {
+	ITEM_TEXT,
+	ITEM_OPEN,
+	ITEM_CLOSE,
+	ITEM_ATOMIC,
+	ITEM_BREAK,
+	ITEM_OOF,
+};
+
+struct Item {
+	ItemKind kind = ITEM_TEXT;
+	BoxId box = INVALID_BOX;
+	int start = 0; // paragraph offsets
+	int end = 0;
+	float edge = 0.0f; // OPEN/CLOSE: margin + border + padding on that side
+	float w = 0.0f; // ATOMIC: margin box
+	float h = 0.0f;
+	float asc = 0.0f; // ATOMIC: margin-box top to baseline
+};
+
+enum CharFlag : uint8_t {
+	F_TRIM = 1 << 0, // collapsible space: removed at the end of a line
+	F_HANG = 1 << 1, // preserved space that hangs at the end of a wrapped line (pre-wrap)
+	F_NL = 1 << 2, // forced line break
+	F_NOWRAP = 1 << 3, // no soft wrap opportunity after this character
+	F_BREAKALL = 1 << 4, // word-break: break-all
+	F_EMERGENCY = 1 << 5, // overflow-wrap: break-word / anywhere
+	F_JUST = 1 << 6, // a justification opportunity (a space)
+	F_ANYWHERE = 1 << 7, // overflow-wrap: anywhere (counts for min-content)
+};
+
+struct InlineMetrics {
+	float asc = 0.0f; // leaded ascent A' (above the box's baseline)
+	float desc = 0.0f; // leaded descent D'
+	float font_asc = 0.0f; // content area ascent (unleaded)
+	float font_desc = 0.0f;
+	float x_height = 0.0f;
+	float font_size = 16.0f;
+	float line_height = 0.0f;
+	float shift = 0.0f; // the box's baseline below the root baseline (y down)
+	uint8_t align_kind = 0; // 0 normal, 1 top, 2 bottom
+};
+
+struct Ifc {
+	BoxId root = INVALID_BOX;
+	bool rtl = false;
+	float cb_width = 0.0f;
+	LocalVector<Item> items;
+	String text;
+	LocalVector<float> adv;
+	LocalVector<uint8_t> flags;
+	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
+	LocalVector<uint8_t> gend; // grapheme boundary at this offset
+	LocalVector<float> start_edge; // sum of OPEN edges at an offset
+	LocalVector<float> end_edge; // sum of CLOSE edges at an offset
+	LocalVector<float> cum; // cum[o] = width of [0, o) including edges (see line_width())
+	RID para;
+	HashMap<BoxId, InlineMetrics> metrics;
+	// text-processing state
+	bool last_was_space = false;
+	bool at_line_start = true;
+	int column = 0;
+	bool prev_letter = false;
+};
+
+enum BuildMode : uint8_t {
+	BUILD_LAYOUT,
+	BUILD_MIN,
+	BUILD_MAX,
+};
+
+bool is_css_space(char32_t p_c) {
+	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\r' || p_c == '\f';
+}
+
+// CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
+Dictionary parse_features(const ComputedStyle &p_s) {
+	Dictionary d;
+	if (!p_s.font_kerning) {
+		d["kern"] = 0;
+	}
+	if (p_s.font_feature_settings.is_empty()) {
+		return d;
+	}
+	Vector<String> parts = p_s.font_feature_settings.split(",", false);
+	for (const String &part : parts) {
+		String t = part.strip_edges();
+		int q1 = t.find_char('"');
+		if (q1 < 0) {
+			q1 = t.find_char('\'');
+		}
+		if (q1 < 0 || q1 + 5 > t.length()) {
+			continue;
+		}
+		String tag = t.substr(q1 + 1, 4);
+		String rest = t.substr(q1 + 6).strip_edges();
+		int value = 1;
+		if (rest == "off") {
+			value = 0;
+		} else if (rest.is_valid_int()) {
+			value = rest.to_int();
+		}
+		d[tag] = value;
+	}
+	return d;
+}
+
+float resolve_line_height(const ComputedStyle &p_s, const FontMetricsPx &p_fm) {
+	switch (p_s.line_height.kind) {
+		case LineHeight::NUMBER:
+			return snap_lu(p_s.line_height.value * p_s.font_size);
+		case LineHeight::LENGTH:
+			return snap_lu(p_s.line_height.value);
+		default:
+			return p_fm.ascent + p_fm.descent;
+	}
+}
+
+// Blink's CalculateLeadingSpace(): the ascent side gets the floor of the half-leading, the descent side the rest.
+void leaded_extents(float p_line_height, float p_ascent, float p_descent, float &r_asc, float &r_desc) {
+	float half = Math::floor((p_line_height - (p_ascent + p_descent)) / 2.0f);
+	r_asc = p_ascent + half;
+	r_desc = p_line_height - r_asc;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct InlineBuilder {
+	FlowCtx &ctx;
+	Ifc &ifc;
+	BuildMode mode;
+	Ref<TextServer> ts;
+
+	InlineBuilder(FlowCtx &p_ctx, Ifc &p_ifc, BuildMode p_mode) :
+			ctx(p_ctx), ifc(p_ifc), mode(p_mode) {
+		ts = TextServerManager::get_singleton()->get_primary_interface();
+	}
+
+	void push_char(char32_t p_c, uint8_t p_flags, String &r_out) {
+		r_out += String::chr(p_c);
+		ifc.flags.push_back(p_flags);
+	}
+
+	uint8_t style_flags(const ComputedStyle &p_s) {
+		uint8_t f = 0;
+		if (p_s.text_wrap_mode == TEXT_NOWRAP) {
+			f |= F_NOWRAP;
+		}
+		if (p_s.word_break == WORD_BREAK_BREAK_ALL) {
+			f |= F_BREAKALL;
+		}
+		if (p_s.overflow_wrap != OVERFLOW_WRAP_NORMAL) {
+			f |= F_EMERGENCY;
+		}
+		if (p_s.overflow_wrap == OVERFLOW_WRAP_ANYWHERE) {
+			f |= F_ANYWHERE;
+		}
+		return f;
+	}
+
+	// CSS Text 3 section 4.1: white space processing of one text run.
+	String process_text(BoxId p_box) {
+		Box &bx = ctx.b(p_box);
+		const ComputedStyle &s = *bx.style;
+		String raw;
+		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && ctx.dom.is_alive(bx.node) && ctx.dom.get(bx.node).type == NODE_TEXT) {
+			raw = ctx.dom.get(bx.node).text;
+		} else {
+			raw = bx.text;
+		}
+		uint8_t base = style_flags(s);
+		String out;
+		const int len = raw.length();
+		for (int i = 0; i < len; i++) {
+			char32_t c = raw[i];
+			// text-transform
+			if (s.text_transform == TEXT_TRANSFORM_UPPERCASE) {
+				c = String::chr(c).to_upper()[0];
+			} else if (s.text_transform == TEXT_TRANSFORM_LOWERCASE) {
+				c = String::chr(c).to_lower()[0];
+			} else if (s.text_transform == TEXT_TRANSFORM_CAPITALIZE) {
+				bool letter = (c >= '0' && c <= '9') || String::chr(c).to_upper() != String::chr(c).to_lower() || c > 0x7f;
+				if (letter && !ifc.prev_letter) {
+					c = String::chr(c).to_upper()[0];
+				}
+				ifc.prev_letter = letter && !is_css_space(c);
+			}
+			switch (s.white_space_collapse) {
+				case WS_COLLAPSE: {
+					if (is_css_space(c)) {
+						if (!ifc.last_was_space && !ifc.at_line_start) {
+							push_char(' ', base | F_TRIM | F_JUST, out);
+							ifc.last_was_space = true;
+						}
+						continue;
+					}
+					push_char(c, base, out);
+					ifc.last_was_space = false;
+					ifc.at_line_start = false;
+				} break;
+				case WS_PRESERVE_BREAKS: {
+					if (c == '\n') {
+						if (ifc.last_was_space && !out.is_empty() && out[out.length() - 1] == ' ') {
+							out = out.substr(0, out.length() - 1);
+							ifc.flags.resize(ifc.flags.size() - 1);
+						}
+						push_char('\n', base | F_NL, out);
+						ifc.last_was_space = false;
+						ifc.at_line_start = true;
+						continue;
+					}
+					if (is_css_space(c)) {
+						if (!ifc.last_was_space && !ifc.at_line_start) {
+							push_char(' ', base | F_TRIM | F_JUST, out);
+							ifc.last_was_space = true;
+						}
+						continue;
+					}
+					push_char(c, base, out);
+					ifc.last_was_space = false;
+					ifc.at_line_start = false;
+				} break;
+				default: { // WS_PRESERVE, WS_BREAK_SPACES
+					uint8_t space_flags = base | F_JUST | (s.white_space_collapse == WS_PRESERVE && s.text_wrap_mode == TEXT_WRAP ? F_HANG : 0);
+					if (c == '\n') {
+						push_char('\n', base | F_NL, out);
+						ifc.column = 0;
+					} else if (c == '\r') {
+						continue;
+					} else if (c == '\t') {
+						int tab = MAX(1, (int)s.tab_size);
+						int n = tab - (ifc.column % tab);
+						for (int k = 0; k < n; k++) {
+							push_char(' ', space_flags & ~F_JUST, out);
+						}
+						ifc.column += n;
+					} else if (c == ' ') {
+						push_char(' ', space_flags, out);
+						ifc.column++;
+					} else {
+						push_char(c, base, out);
+						ifc.column++;
+					}
+					ifc.last_was_space = false;
+					ifc.at_line_start = c == '\n';
+				} break;
+			}
+		}
+		return out;
+	}
+
+	void add_edge_items(BoxId p_box, bool p_open) {
+		Box &bx = ctx.b(p_box);
+		float ml = bx.margin.left, mr = bx.margin.right;
+		float bl = bx.border.left, br = bx.border.right;
+		float pl = bx.padding.left, pr = bx.padding.right;
+		float start = ml + bl + pl;
+		float end = mr + br + pr;
+		if (ifc.rtl) {
+			SWAP(start, end);
+		}
+		Item it;
+		it.kind = p_open ? ITEM_OPEN : ITEM_CLOSE;
+		it.box = p_box;
+		it.start = it.end = ifc.text.length();
+		it.edge = p_open ? start : end;
+		ifc.items.push_back(it);
+	}
+
+	void collect(BoxId p_parent) {
+		for (BoxId c = ctx.b(p_parent).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+			Box &cb = ctx.b(c);
+			if (ctx.is_outside_marker(c)) {
+				continue;
+			}
+			if (ctx.is_out_of_flow(c)) {
+				Item it;
+				it.kind = ITEM_OOF;
+				it.box = c;
+				it.start = it.end = ifc.text.length();
+				ifc.items.push_back(it);
+				continue;
+			}
+			switch (cb.type) {
+				case BOX_TEXT: {
+					String t = process_text(c);
+					Item it;
+					it.kind = ITEM_TEXT;
+					it.box = c;
+					it.start = ifc.text.length();
+					ifc.text += t;
+					it.end = ifc.text.length();
+					ctx.b(c).text = t;
+					ifc.items.push_back(it);
+				} break;
+				case BOX_INLINE: {
+					ctx.resolve_edges(c, ifc.cb_width);
+					add_edge_items(c, true);
+					collect(c);
+					add_edge_items(c, false);
+				} break;
+				case BOX_LINE_BREAK: {
+					Item it;
+					it.kind = ITEM_BREAK;
+					it.box = c;
+					it.start = ifc.text.length();
+					ifc.text += "\n";
+					it.end = ifc.text.length();
+					ifc.flags.push_back(style_flags(*cb.style) | F_NL);
+					ifc.items.push_back(it);
+					ifc.last_was_space = false;
+					ifc.at_line_start = true;
+					ifc.column = 0;
+				} break;
+				default: {
+					// Atomic inline: inline-block, inline-flex/grid, replaced.
+					Item it;
+					it.kind = ITEM_ATOMIC;
+					it.box = c;
+					it.start = ifc.text.length();
+					ifc.text += String::chr(0xFFFC);
+					it.end = ifc.text.length();
+					ifc.flags.push_back(style_flags(*cb.style));
+					measure_atomic(it);
+					ifc.items.push_back(it);
+					ifc.last_was_space = false;
+					ifc.at_line_start = false;
+				} break;
+			}
+		}
+	}
+
+	void measure_atomic(Item &r_item) {
+		BoxId c = r_item.box;
+		Box &cb = ctx.b(c);
+		if (mode == BUILD_LAYOUT) {
+			AvailableSpace sp;
+			sp.width = ifc.cb_width;
+			ctx.eng.layout_box(c, sp, ifc.cb_width, -1.0f);
+			Box &lb = ctx.b(c);
+			if (lb.type == BOX_REPLACED || lb.type == BOX_FLEX || lb.type == BOX_GRID) {
+				ctx.resolve_edges(c, ifc.cb_width);
+			}
+			Box &rb = ctx.b(c);
+			r_item.w = rb.border_rect.size.x + rb.margin.left + rb.margin.right;
+			r_item.h = rb.border_rect.size.y + rb.margin.top + rb.margin.bottom;
+			// Baseline: the last line box for inline-block (first for flex/grid), the bottom margin edge otherwise.
+			float base_rel = NAN;
+			if (rb.style->overflow_x == OVERFLOW_VISIBLE && rb.style->overflow_y == OVERFLOW_VISIBLE) {
+				if (rb.type == BOX_BLOCK_CONTAINER) {
+					base_rel = rb.last_baseline;
+				} else if (rb.type == BOX_FLEX || rb.type == BOX_GRID) {
+					base_rel = Math::is_nan(rb.first_baseline) ? rb.last_baseline : rb.first_baseline;
+				} else if (rb.type == BOX_REPLACED) {
+					base_rel = rb.first_baseline;
+				}
+			}
+			if (Math::is_nan(base_rel)) {
+				r_item.asc = r_item.h;
+			} else {
+				r_item.asc = rb.margin.top + (base_rel - rb.border_rect.position.y);
+			}
+		} else {
+			ctx.resolve_edges(c, ifc.cb_width);
+			r_item.w = ctx.intrinsic_contribution(c, mode == BUILD_MIN ? INTRINSIC_MIN : INTRINSIC_MAX, ifc.cb_width);
+			r_item.h = 0.0f;
+			r_item.asc = 0.0f;
+		}
+		(void)cb;
+	}
+
+	// ---- Shaping and the per-character tables.
+	void shape() {
+		const ComputedStyle &rs = ctx.st(ifc.root);
+		ifc.para = ts->create_shaped_text(ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+		ts->shaped_text_set_spacing(ifc.para, TextServer::SPACING_GLYPH, (int64_t)Math::round(rs.letter_spacing));
+		ts->shaped_text_set_spacing(ifc.para, TextServer::SPACING_SPACE, (int64_t)Math::round(rs.word_spacing));
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_TEXT) {
+				if (it.end == it.start) {
+					continue;
+				}
+				const ComputedStyle &s = ctx.st(it.box);
+				FontMetricsPx fm = ctx.font_metrics(s);
+				if (fm.font.is_null()) {
+					continue;
+				}
+				ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text, fm.font->get_rids(), fm.size, parse_features(s), String());
+			} else if (it.kind == ITEM_ATOMIC) {
+				ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
+			} else if (it.kind == ITEM_BREAK) {
+				const ComputedStyle &s = ctx.st(it.box);
+				FontMetricsPx fm = ctx.font_metrics(s);
+				if (fm.font.is_valid()) {
+					ts->shaped_text_add_string(ifc.para, "\n", fm.font->get_rids(), fm.size, Dictionary(), String());
+				}
+			}
+		}
+		const int n = ifc.text.length();
+		ifc.adv.resize(n + 1);
+		ifc.brk.resize(n + 1);
+		ifc.gend.resize(n + 1);
+		for (int i = 0; i <= n; i++) {
+			ifc.adv[i] = 0.0f;
+			ifc.brk[i] = 0;
+			ifc.gend[i] = 0;
+		}
+		if (n == 0) {
+			return;
+		}
+		ts->shaped_text_update_breaks(ifc.para);
+		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
+		int gc = ts->shaped_text_get_glyph_count(ifc.para);
+		for (int i = 0; i < gc; i++) {
+			const Glyph &g = glyphs[i];
+			if (g.start < 0 || g.start >= n) {
+				continue;
+			}
+			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+				ifc.adv[g.start] += g.advance * g.repeat;
+			}
+			if (g.flags & TextServer::GRAPHEME_IS_BREAK_SOFT) {
+				if (g.end >= 0 && g.end <= n) {
+					ifc.brk[g.end] = 1;
+				}
+			}
+			if (g.count > 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL) && g.end >= 0 && g.end <= n) {
+				ifc.gend[g.end] = 1;
+			}
+		}
+		// Our own widths override the TextServer's for objects and newlines.
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_ATOMIC) {
+				ifc.adv[it.start] = it.w;
+				// A line may break before and after an atomic inline (ICU gives none between two object characters).
+				ifc.brk[it.start] = 1;
+				ifc.brk[it.end] = 1;
+			} else if (it.kind == ITEM_BREAK) {
+				ifc.adv[it.start] = 0.0f;
+			}
+		}
+		for (int i = 0; i < n; i++) {
+			if (ifc.flags[i] & F_NL) {
+				ifc.adv[i] = 0.0f;
+			}
+		}
+	}
+
+	void compute_cumulative() {
+		const int n = ifc.text.length();
+		ifc.start_edge.resize(n + 2);
+		ifc.end_edge.resize(n + 2);
+		for (int i = 0; i < n + 2; i++) {
+			ifc.start_edge[i] = 0.0f;
+			ifc.end_edge[i] = 0.0f;
+		}
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_OPEN) {
+				ifc.start_edge[it.start] += it.edge;
+			} else if (it.kind == ITEM_CLOSE) {
+				ifc.end_edge[it.start] += it.edge;
+			}
+		}
+		ifc.cum.resize(n + 1);
+		ifc.cum[0] = 0.0f;
+		for (int i = 0; i < n; i++) {
+			ifc.cum[i + 1] = ifc.cum[i] + ifc.start_edge[i] + ifc.adv[i] + ifc.end_edge[i + 1];
+		}
+	}
+
+	bool build(float p_content_width) {
+		ifc.cb_width = p_content_width;
+		ifc.rtl = ctx.st(ifc.root).direction == DIRECTION_RTL;
+		const ComputedStyle &rs = ctx.st(ifc.root);
+		ifc.at_line_start = true;
+		(void)rs;
+		collect(ifc.root);
+		shape();
+		compute_cumulative();
+		return true;
+	}
+};
+
+// Width of [s, e) minus the trailing spaces that disappear or hang at the line end.
+float trim_width(const Ifc &p_ifc, int p_s, int p_e) {
+	float w = 0.0f;
+	for (int i = p_e - 1; i >= p_s; i--) {
+		if (p_ifc.flags[i] & (F_TRIM | F_HANG | F_NL)) {
+			w += p_ifc.adv[i];
+		} else {
+			break;
+		}
+	}
+	return w;
+}
+
+float line_width(const Ifc &p_ifc, int p_s, int p_e) {
+	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e);
+}
+
+bool allowed_break(const Ifc &p_ifc, int p_o) {
+	uint8_t f = p_ifc.flags[p_o - 1];
+	if (f & F_NOWRAP) {
+		return false;
+	}
+	if (p_ifc.brk[p_o]) {
+		return true;
+	}
+	if ((f & F_BREAKALL) && p_ifc.gend[p_o]) {
+		return true;
+	}
+	return false;
+}
+
+// Greedy line breaking (CSS Text 3 section 5): the end offset of the line starting at p_s.
+int find_line_end(const Ifc &p_ifc, int p_s, float p_avail) {
+	const int n = p_ifc.text.length();
+	const float eps = 1.0f / 64.0f;
+	int best = -1;
+	for (int o = p_s + 1; o <= n; o++) {
+		bool hard = (p_ifc.flags[o - 1] & F_NL) != 0;
+		bool opp = o == n || hard || allowed_break(p_ifc, o);
+		if (!opp) {
+			continue;
+		}
+		float w = line_width(p_ifc, p_s, o);
+		if (w <= p_avail + eps) {
+			best = o;
+			if (hard || o == n) {
+				return o;
+			}
+			continue;
+		}
+		if (best > p_s) {
+			return best;
+		}
+		// Nothing fits: break inside the word when overflow-wrap allows, else let it overflow.
+		if (p_ifc.flags[o - 1] & F_EMERGENCY) {
+			int g_best = -1;
+			int g_first = -1;
+			for (int g = p_s + 1; g < o; g++) {
+				if (!p_ifc.gend[g]) {
+					continue;
+				}
+				if (g_first < 0) {
+					g_first = g;
+				}
+				if (line_width(p_ifc, p_s, g) <= p_avail + eps) {
+					g_best = g;
+				} else {
+					break;
+				}
+			}
+			if (g_best > p_s) {
+				return g_best;
+			}
+			if (g_first > p_s) {
+				return g_first;
+			}
+		}
+		return o;
+	}
+	return n;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+void FlowCtx::free_ifc_results(BoxId p_root) {
+	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	LocalVector<BoxId> stack;
+	stack.push_back(p_root);
+	while (!stack.is_empty()) {
+		BoxId id = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		Box &bx = b(id);
+		for (int i = 0; i < bx.text_fragments.size(); i++) {
+			if (bx.text_fragments[i].shaped.is_valid() && ts.is_valid()) {
+				ts->free_rid(bx.text_fragments[i].shaped);
+			}
+		}
+		bx.text_fragments.clear();
+		bx.inline_fragments.clear();
+		if (id == p_root) {
+			bx.lines.clear();
+			if (bx.paragraph.is_valid() && ts.is_valid()) {
+				ts->free_rid(bx.paragraph);
+			}
+			bx.paragraph = RID();
+		}
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+			if (b(c).type == BOX_TEXT || b(c).type == BOX_INLINE) {
+				stack.push_back(c);
+			}
+		}
+	}
+}
+
+void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
+	r_min = 0.0f;
+	r_max = 0.0f;
+	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	if (ts.is_null()) {
+		return;
+	}
+	// Both sizes come from one paragraph; atomic inlines contribute their max-content width to the max side and their
+	// min-content width to the min side, so the paragraph is built with the min contributions and the atomics' max widths
+	// are swapped in below.
+	Ifc ifc;
+	ifc.root = p_root;
+	{
+		// Build twice only when atomic inlines exist.
+		InlineBuilder bmin(*this, ifc, BUILD_MIN);
+		bmin.build(0.0f);
+	}
+	bool has_atomic = false;
+	for (const Item &it : ifc.items) {
+		if (it.kind == ITEM_ATOMIC) {
+			has_atomic = true;
+			break;
+		}
+	}
+	const int n = ifc.text.length();
+	const ComputedStyle &rs = st(p_root);
+	float indent = rs.text_indent.kind == Length::FIXED ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
+
+	// ---- min-content: the widest chunk between break opportunities.
+	{
+		float widest = 0.0f;
+		int s = 0;
+		for (int o = 1; o <= n; o++) {
+			bool hard = (ifc.flags[o - 1] & F_NL) != 0;
+			bool anywhere = (ifc.flags[o - 1] & F_ANYWHERE) && ifc.gend[o];
+			if (o == n || hard || anywhere || allowed_break(ifc, o)) {
+				widest = MAX(widest, line_width(ifc, s, o));
+				s = o;
+			}
+		}
+		// Atomics' own widths are already min contributions in this build; edges of empty spans at the very end.
+		r_min = widest;
+	}
+	if (has_atomic) {
+		Ifc ifc_max;
+		ifc_max.root = p_root;
+		InlineBuilder bmax(*this, ifc_max, BUILD_MAX);
+		bmax.build(0.0f);
+		// max-content: the widest forced-break-separated segment.
+		float widest = 0.0f;
+		int s = 0;
+		const int nm = ifc_max.text.length();
+		for (int o = 1; o <= nm; o++) {
+			if (o == nm || (ifc_max.flags[o - 1] & F_NL)) {
+				widest = MAX(widest, line_width(ifc_max, s, o));
+				s = o;
+			}
+		}
+		r_max = widest + indent;
+		if (ifc_max.para.is_valid()) {
+			ts->free_rid(ifc_max.para);
+		}
+	} else {
+		float widest = 0.0f;
+		int s = 0;
+		for (int o = 1; o <= n; o++) {
+			if (o == n || (ifc.flags[o - 1] & F_NL)) {
+				widest = MAX(widest, line_width(ifc, s, o));
+				s = o;
+			}
+		}
+		r_max = widest + indent;
+	}
+	if (ifc.para.is_valid()) {
+		ts->free_rid(ifc.para);
+	}
+	// Collapsed whitespace left the min/max sizes of text-less boxes at their edges only.
+	r_min = MAX(0.0f, r_min);
+	r_max = MAX(r_min, r_max);
+	// Items were measured against Box::text of the text boxes: restore nothing (text is rebuilt by layout_inline()).
+}
+
+float LayoutEngine::inline_min_content(BoxId p_ifc_root) {
+	FlowCtx ctx(*this);
+	float mn, mx;
+	ctx.inline_intrinsic(p_ifc_root, mn, mx);
+	return mn;
+}
+
+float LayoutEngine::inline_max_content(BoxId p_ifc_root) {
+	FlowCtx ctx(*this);
+	float mn, mx;
+	ctx.inline_intrinsic(p_ifc_root, mn, mx);
+	return mx;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Layout of the lines
+
+namespace {
+
+enum PieceKind : uint8_t {
+	PK_TEXT,
+	PK_ATOMIC,
+	PK_OPEN,
+	PK_CLOSE,
+	PK_OOF,
+	PK_BREAK,
+};
+
+struct Piece {
+	PieceKind kind = PK_TEXT;
+	BoxId box = INVALID_BOX;
+	int item = -1;
+	int lo = 0; // paragraph offsets (TEXT)
+	int hi = 0;
+	float x = 0.0f; // logical position from the line's start edge
+	float w = 0.0f;
+	float extra = 0.0f; // justification added to the width
+	bool ellipsis = false;
+};
+
+struct LineFragmentRec {
+	BoxId box;
+	float x0; // logical
+	float x1;
+	bool first;
+	bool last;
+};
+
+} // namespace
+
+void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
+	free_ifc_results(p_root);
+	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	if (ts.is_null()) {
+		return;
+	}
+	const ComputedStyle &rs = st(p_root);
+	Ifc ifc;
+	ifc.root = p_root;
+	InlineBuilder builder(*this, ifc, BUILD_LAYOUT);
+	builder.build(p_content_width);
+	b(p_root).paragraph = ifc.para;
+
+	const int n = ifc.text.length();
+	const bool rtl = ifc.rtl;
+	const float content_left = b(p_root).border_rect.position.x + b(p_root).border.left + b(p_root).padding.left;
+	const float content_top = b(p_root).border_rect.position.y + b(p_root).border.top + b(p_root).padding.top;
+
+	// text-indent (percentages of the content width), applies to the first line only.
+	float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_content_width) : 0.0f;
+
+	// ---- Break into lines.
+	struct LineSpan {
+		int s, e;
+	};
+	LocalVector<LineSpan> spans;
+	{
+		int s = 0;
+		bool first = true;
+		while (s < n) {
+			float avail = MAX(0.0f, p_content_width - (first ? indent : 0.0f));
+			int e = find_line_end(ifc, s, avail);
+			if (e <= s) {
+				e = n; // Safety: never loop.
+			}
+			spans.push_back({ s, e });
+			s = e;
+			first = false;
+		}
+		if (spans.is_empty()) {
+			// Possibly only items without characters (empty spans, out-of-flow boxes).
+			spans.push_back({ 0, 0 });
+		}
+	}
+
+	// ---- Inline box metrics (per box, shared by all lines).
+	auto get_metrics = [&](BoxId p_box, auto &&self) -> const InlineMetrics & {
+		const InlineMetrics *found = ifc.metrics.getptr(p_box);
+		if (found) {
+			return *found;
+		}
+		const ComputedStyle &s = st(p_box);
+		FontMetricsPx fm = font_metrics(s);
+		InlineMetrics m;
+		m.font_asc = fm.ascent;
+		m.font_desc = fm.descent;
+		m.x_height = fm.x_height;
+		m.font_size = s.font_size;
+		m.line_height = resolve_line_height(s, fm);
+		leaded_extents(m.line_height, fm.ascent, fm.descent, m.asc, m.desc);
+		if (p_box != p_root) {
+			BoxId parent = b(p_box).parent;
+			const InlineMetrics pm = self(parent, self);
+			const VerticalAlign &va = s.vertical_align;
+			float rel = 0.0f;
+			switch (va.kind) {
+				case VerticalAlign::BASELINE:
+					break;
+				case VerticalAlign::SUB:
+					rel = Math::floor(pm.font_size / 5.0f) + 1.0f;
+					break;
+				case VerticalAlign::SUPER:
+					rel = -(Math::floor(pm.font_size / 3.0f) + 1.0f);
+					break;
+				case VerticalAlign::TEXT_TOP:
+					rel = m.asc - pm.font_asc;
+					break;
+				case VerticalAlign::TEXT_BOTTOM:
+					rel = pm.font_desc - m.desc;
+					break;
+				case VerticalAlign::MIDDLE:
+					rel = -pm.x_height / 2.0f + (m.asc - m.desc) / 2.0f;
+					break;
+				case VerticalAlign::LENGTH:
+					rel = -resolve_len(va.length, m.line_height);
+					break;
+				case VerticalAlign::TOP:
+					m.align_kind = 1;
+					break;
+				case VerticalAlign::BOTTOM:
+					m.align_kind = 2;
+					break;
+			}
+			m.shift = pm.shift + rel;
+		}
+		ifc.metrics[p_box] = m;
+		return *ifc.metrics.getptr(p_box);
+	};
+	get_metrics(p_root, get_metrics);
+
+	// ---- Walk the lines.
+	int item_cursor = 0;
+	LocalVector<BoxId> open_stack;
+	float y_cursor = content_top;
+	LocalVector<float> unused;
+	const int item_count = ifc.items.size();
+	const float ell_w = (rs.text_overflow == TEXT_OVERFLOW_ELLIPSIS && (rs.overflow_x != OVERFLOW_VISIBLE)) ? [&]() {
+		FontMetricsPx fm = font_metrics(rs);
+		return fm.font.is_valid() ? fm.font->get_string_size(String::chr(0x2026), HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
+	}() : -1.0f;
+
+	Vector<LineBox> lines_out;
+	// Boxes whose first fragment must be reported (for union rects).
+	HashMap<BoxId, Rect2> inline_union;
+	HashMap<BoxId, Rect2> text_union;
+	LocalVector<BoxId> positioned_inline_cbs;
+
+	for (int li = 0; li < (int)spans.size(); li++) {
+		const int s = spans[li].s;
+		const int e = spans[li].e;
+		const bool is_last_line = li == (int)spans.size() - 1;
+		const bool forced_end = e > s && (ifc.flags[e - 1] & F_NL);
+
+		// Content end (trailing collapsible spaces removed).
+		int ce = e;
+		while (ce > s && (ifc.flags[ce - 1] & (F_TRIM | F_HANG | F_NL))) {
+			ce--;
+		}
+
+		// ---- Pieces of this line.
+		LocalVector<Piece> pieces;
+		LocalVector<BoxId> line_open_at_start;
+		for (BoxId ob : open_stack) {
+			line_open_at_start.push_back(ob);
+		}
+		bool cut_done = false;
+		while (item_cursor < item_count && !cut_done) {
+			const Item &it = ifc.items[item_cursor];
+			bool belongs = false;
+			if (it.kind == ITEM_CLOSE) {
+				belongs = it.start <= e;
+			} else if (it.kind == ITEM_OPEN || it.kind == ITEM_OOF) {
+				belongs = it.start < e || (li == (int)spans.size() - 1);
+			} else {
+				belongs = it.start < e;
+			}
+			if (!belongs) {
+				break;
+			}
+			if (it.kind == ITEM_CLOSE && it.start < s) {
+				// A close belonging to an earlier line cannot happen; treat as this line's.
+			}
+			Piece p;
+			p.item = item_cursor;
+			p.box = it.box;
+			switch (it.kind) {
+				case ITEM_TEXT: {
+					int lo = MAX(it.start, s);
+					int hi = MIN(it.end, ce);
+					if (hi > lo) {
+						p.kind = PK_TEXT;
+						p.lo = lo;
+						p.hi = hi;
+						for (int i = lo; i < hi; i++) {
+							p.w += ifc.adv[i];
+						}
+						pieces.push_back(p);
+					}
+					if (it.end > e) {
+						cut_done = true; // The item continues on the next line.
+					}
+				} break;
+				case ITEM_ATOMIC:
+					p.kind = PK_ATOMIC;
+					p.lo = it.start;
+					p.hi = it.end;
+					p.w = it.w;
+					pieces.push_back(p);
+					break;
+				case ITEM_OPEN:
+					p.kind = PK_OPEN;
+					p.w = it.edge;
+					pieces.push_back(p);
+					break;
+				case ITEM_CLOSE:
+					p.kind = PK_CLOSE;
+					p.w = it.edge;
+					pieces.push_back(p);
+					break;
+				case ITEM_OOF:
+					p.kind = PK_OOF;
+					pieces.push_back(p);
+					break;
+				case ITEM_BREAK:
+					p.kind = PK_BREAK;
+					pieces.push_back(p);
+					break;
+			}
+			item_cursor++;
+		}
+		// Ends of items processed (the item that straddles the end stays for the next line).
+		if (cut_done && item_cursor < item_count && ifc.items[item_cursor].kind == ITEM_TEXT && ifc.items[item_cursor].end > e) {
+			// Not consumed: the next line starts inside this item. Re-run it by not advancing past it.
+		}
+
+		// Items that straddle a break are re-visited: they are consumed when their end <= the line end. Handle by
+		// stepping back for the straddling text item.
+		// (The loop above consumed it; correct that so the next line sees it.)
+		if (cut_done) {
+			item_cursor--; // the straddling item is re-examined on the next line
+		}
+
+		// ---- Widths and ellipsis.
+		const bool first_line = li == 0;
+		const float line_avail_full = p_content_width;
+		const float avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
+		float used = 0.0f;
+		for (const Piece &p : pieces) {
+			used += p.w;
+		}
+		bool ellipsized = false;
+		if (ell_w >= 0.0f && used > avail + 0.01f) {
+			// text-overflow: ellipsis: cut the pieces so that the rest plus the ellipsis fits.
+			float limit = avail - ell_w;
+			float acc = 0.0f;
+			int cut_piece = -1;
+			for (int pi = 0; pi < (int)pieces.size(); pi++) {
+				Piece &p = pieces[pi];
+				if (p.kind == PK_TEXT) {
+					if (acc + p.w > limit) {
+						// Find the character offset where the limit is reached.
+						float a2 = acc;
+						int c = p.lo;
+						while (c < p.hi && a2 + ifc.adv[c] <= limit) {
+							a2 += ifc.adv[c];
+							c++;
+						}
+						while (c > p.lo && !ifc.gend[c]) {
+							c--;
+						}
+						p.hi = c;
+						p.w = a2 - acc;
+						// Recompute width for [lo, hi).
+						p.w = 0.0f;
+						for (int i = p.lo; i < p.hi; i++) {
+							p.w += ifc.adv[i];
+						}
+						p.ellipsis = true;
+						cut_piece = pi;
+						break;
+					}
+					acc += p.w;
+				} else if (p.kind == PK_ATOMIC) {
+					if (acc + p.w > limit) {
+						cut_piece = pi - 1;
+						break;
+					}
+					acc += p.w;
+				} else {
+					acc += p.w;
+				}
+			}
+			if (cut_piece >= 0 || acc > limit) {
+				// Drop text/atomic pieces after the cut (keep close edges so inline boxes stay balanced).
+				LocalVector<Piece> kept;
+				bool dropping = false;
+				for (int pi = 0; pi < (int)pieces.size(); pi++) {
+					Piece &p = pieces[pi];
+					if (pi > cut_piece && (p.kind == PK_TEXT || p.kind == PK_ATOMIC)) {
+						dropping = true;
+						continue;
+					}
+					if (pi == cut_piece && p.kind == PK_TEXT && p.hi <= p.lo) {
+						continue;
+					}
+					if (dropping && (p.kind == PK_OPEN)) {
+						p.w = 0.0f;
+					}
+					kept.push_back(p);
+				}
+				// Make sure the last text piece carries the ellipsis even when the cut fell on an atomic.
+				for (int pi = (int)kept.size() - 1; pi >= 0; pi--) {
+					if (kept[pi].kind == PK_TEXT) {
+						kept[pi].ellipsis = true;
+						break;
+					}
+				}
+				pieces = kept;
+				used = 0.0f;
+				for (const Piece &p : pieces) {
+					used += p.w;
+				}
+				used += ell_w;
+				ellipsized = true;
+			}
+		}
+
+		// ---- Alignment (CSS Text 3 section 7).
+		TextAlign align = rs.text_align;
+		bool last_like = is_last_line || forced_end;
+		if (last_like && rs.text_align_last != TEXT_ALIGN_START) {
+			align = rs.text_align_last;
+		} else if (last_like && align == TEXT_ALIGN_JUSTIFY) {
+			align = TEXT_ALIGN_START;
+		}
+		float line_left = content_left + ((first_line && !rtl) ? indent : 0.0f);
+		float line_width_avail = avail;
+		float offset = 0.0f;
+		bool justify = false;
+		switch (align) {
+			case TEXT_ALIGN_START:
+				offset = rtl ? MAX(0.0f, line_width_avail - used) : 0.0f;
+				break;
+			case TEXT_ALIGN_END:
+				offset = rtl ? 0.0f : MAX(0.0f, line_width_avail - used);
+				break;
+			case TEXT_ALIGN_LEFT:
+				offset = 0.0f;
+				break;
+			case TEXT_ALIGN_RIGHT:
+				offset = MAX(0.0f, line_width_avail - used);
+				break;
+			case TEXT_ALIGN_CENTER:
+				offset = MAX(0.0f, floor_lu((line_width_avail - used) / 2.0f));
+				break;
+			case TEXT_ALIGN_JUSTIFY:
+				justify = true;
+				offset = rtl ? MAX(0.0f, line_width_avail - used) : 0.0f;
+				break;
+		}
+		if (justify) {
+			int spaces = 0;
+			for (const Piece &p : pieces) {
+				if (p.kind == PK_TEXT) {
+					for (int i = p.lo; i < p.hi; i++) {
+						if (ifc.flags[i] & F_JUST) {
+							spaces++;
+						}
+					}
+				}
+			}
+			float slack = line_width_avail - used;
+			if (spaces > 0 && slack > 0.0f && !ellipsized) {
+				float per = slack / spaces;
+				for (Piece &p : pieces) {
+					if (p.kind == PK_TEXT) {
+						int cnt = 0;
+						for (int i = p.lo; i < p.hi; i++) {
+							if (ifc.flags[i] & F_JUST) {
+								cnt++;
+							}
+						}
+						p.extra = per * cnt;
+						p.w += p.extra;
+					}
+				}
+				used = line_width_avail;
+				offset = 0.0f;
+			}
+		}
+		// Logical x positions from the line's start edge.
+		float x = 0.0f;
+		for (Piece &p : pieces) {
+			p.x = x;
+			x += p.w;
+		}
+		const float total = x + (ellipsized ? ell_w : 0.0f);
+		(void)total;
+		const float x_start = line_left + offset;
+		auto phys_x = [&](float p_logical, float p_w) -> float {
+			if (!rtl) {
+				return x_start + p_logical;
+			}
+			return x_start + (used - p_logical - p_w);
+		};
+
+		// ---- Vertical metrics of the line.
+		bool has_content = false;
+		HashMap<BoxId, bool> active;
+		active[p_root] = true;
+		auto mark_chain = [&](BoxId p_from) {
+			for (BoxId a = p_from; a != INVALID_BOX && a != p_root; a = b(a).parent) {
+				active[a] = true;
+			}
+		};
+		float top_rel = 0.0f;
+		float bottom_rel = 0.0f;
+		{
+			const InlineMetrics &rm = ifc.metrics[p_root];
+			top_rel = -rm.asc;
+			bottom_rel = rm.desc;
+		}
+		struct AlignedBox {
+			float height;
+			uint8_t kind;
+			BoxId box;
+			int piece;
+		};
+		LocalVector<AlignedBox> aligned;
+		// Atomic placements need their own shift; keep per piece.
+		LocalVector<float> atomic_shift;
+		atomic_shift.resize(pieces.size());
+		for (int pi = 0; pi < (int)pieces.size(); pi++) {
+			atomic_shift[pi] = 0.0f;
+			Piece &p = pieces[pi];
+			switch (p.kind) {
+				case PK_TEXT: {
+					has_content = true;
+					mark_chain(b(p.box).parent);
+				} break;
+				case PK_OPEN:
+				case PK_CLOSE: {
+					mark_chain(p.box);
+					if (p.w > 0.0f) {
+						has_content = true;
+					}
+				} break;
+				case PK_BREAK: {
+					has_content = true;
+					mark_chain(b(p.box).parent);
+				} break;
+				case PK_ATOMIC: {
+					has_content = true;
+					mark_chain(b(p.box).parent);
+					const Item &it = ifc.items[p.item];
+					const InlineMetrics &pm = get_metrics(b(p.box).parent, get_metrics);
+					const ComputedStyle &as = st(p.box);
+					float A = it.asc;
+					float D = it.h - it.asc;
+					float rel = 0.0f;
+					uint8_t kind = 0;
+					switch (as.vertical_align.kind) {
+						case VerticalAlign::BASELINE:
+							break;
+						case VerticalAlign::SUB:
+							rel = Math::floor(pm.font_size / 5.0f) + 1.0f;
+							break;
+						case VerticalAlign::SUPER:
+							rel = -(Math::floor(pm.font_size / 3.0f) + 1.0f);
+							break;
+						case VerticalAlign::TEXT_TOP:
+							rel = A - pm.font_asc;
+							break;
+						case VerticalAlign::TEXT_BOTTOM:
+							rel = pm.font_desc - D;
+							break;
+						case VerticalAlign::MIDDLE:
+							rel = -pm.x_height / 2.0f + (A - D) / 2.0f;
+							break;
+						case VerticalAlign::LENGTH: {
+							FontMetricsPx fm = font_metrics(as);
+							rel = -resolve_len(as.vertical_align.length, resolve_line_height(as, fm));
+						} break;
+						case VerticalAlign::TOP:
+							kind = 1;
+							break;
+						case VerticalAlign::BOTTOM:
+							kind = 2;
+							break;
+					}
+					if (kind == 0) {
+						float sh = pm.shift + rel;
+						atomic_shift[pi] = sh;
+						top_rel = MIN(top_rel, sh - A);
+						bottom_rel = MAX(bottom_rel, sh + D);
+					} else {
+						aligned.push_back({ it.h, kind, p.box, pi });
+					}
+				} break;
+				case PK_OOF:
+					break;
+			}
+		}
+		if (has_content) {
+			for (const KeyValue<BoxId, bool> &kv : active) {
+				if (kv.key == p_root) {
+					continue;
+				}
+				const InlineMetrics &m = get_metrics(kv.key, get_metrics);
+				if (m.align_kind == 0) {
+					top_rel = MIN(top_rel, m.shift - m.asc);
+					bottom_rel = MAX(bottom_rel, m.shift + m.desc);
+				} else {
+					aligned.push_back({ m.asc + m.desc, m.align_kind, kv.key, -1 });
+				}
+			}
+			for (const AlignedBox &ab : aligned) {
+				if (ab.kind == 1) {
+					bottom_rel = MAX(bottom_rel, top_rel + ab.height);
+				} else {
+					top_rel = MIN(top_rel, bottom_rel - ab.height);
+				}
+			}
+		}
+		if (forced_end) {
+			has_content = true; // A line that ends with a preserved newline or <br> is never empty.
+		}
+		// A line with nothing in it is not a line box (CSS 2 section 9.4.2).
+		bool empty_line = !has_content;
+		float line_h = empty_line ? 0.0f : snap_lu(bottom_rel - top_rel);
+		float baseline_rel = -top_rel; // from the line top
+		float line_top = y_cursor;
+		float baseline_y = line_top + baseline_rel;
+		float line_bottom = line_top + line_h;
+
+		// ---- Place the pieces: fragments, atomics, static positions.
+		LocalVector<LineFragmentRec> frag_recs;
+		struct OpenRec {
+			BoxId box;
+			float x0;
+			bool first;
+		};
+		LocalVector<OpenRec> open_recs;
+		for (BoxId ob : open_stack) {
+			open_recs.push_back({ ob, 0.0f, false });
+		}
+		const float mid_x = 0.0f;
+		(void)mid_x;
+		bool ellipsis_placed = false;
+
+		auto box_baseline = [&](BoxId p_box) -> float {
+			const InlineMetrics &m = get_metrics(p_box, get_metrics);
+			if (m.align_kind == 1) {
+				return line_top + m.asc;
+			}
+			if (m.align_kind == 2) {
+				return line_bottom - m.desc;
+			}
+			return baseline_y + m.shift;
+		};
+
+		for (int pi = 0; pi < (int)pieces.size(); pi++) {
+			Piece &p = pieces[pi];
+			switch (p.kind) {
+				case PK_OPEN: {
+					open_stack.push_back(p.box);
+					open_recs.push_back({ p.box, p.x, true });
+				} break;
+				case PK_CLOSE: {
+					// Pop the box from the stack (it is the innermost open one in well-formed content).
+					for (int k = (int)open_recs.size() - 1; k >= 0; k--) {
+						if (open_recs[k].box == p.box) {
+							frag_recs.push_back({ p.box, open_recs[k].x0, p.x + p.w, open_recs[k].first, true });
+							open_recs.remove_at(k);
+							break;
+						}
+					}
+					for (int k = (int)open_stack.size() - 1; k >= 0; k--) {
+						if (open_stack[k] == p.box) {
+							open_stack.remove_at(k);
+							break;
+						}
+					}
+				} break;
+				case PK_TEXT: {
+					Box &tb = b(p.box);
+					const Item &it = ifc.items[p.item];
+					const InlineMetrics &m = get_metrics(tb.parent, get_metrics);
+					float by = box_baseline(tb.parent);
+					TextFragment f;
+					f.shaped = ts->shaped_text_substr(ifc.para, p.lo, p.hi - p.lo);
+					if (p.extra > 0.0f && f.shaped.is_valid()) {
+						float natural = p.w - p.extra;
+						ts->shaped_text_fit_to_width(f.shaped, natural + p.extra, TextServer::JUSTIFICATION_WORD_BOUND);
+					}
+					float fx = phys_x(p.x, p.w);
+					f.rect = Rect2(fx, by - m.font_asc, ceil_lu(p.w), m.font_asc + m.font_desc);
+					f.baseline = by;
+					f.text_start = p.lo - it.start;
+					f.text_end = p.hi - it.start;
+					f.ellipsis = p.ellipsis;
+					tb.text_fragments.push_back(f);
+					Rect2 *u = text_union.getptr(p.box);
+					if (u) {
+						*u = u->merge(f.rect);
+					} else {
+						text_union[p.box] = f.rect;
+					}
+					if (p.ellipsis) {
+						ellipsis_placed = true;
+					}
+				} break;
+				case PK_ATOMIC: {
+					const Item &it = ifc.items[p.item];
+					Box &ab = b(p.box);
+					const InlineMetrics &pm = get_metrics(ab.parent, get_metrics);
+					(void)pm;
+					float base_y;
+					bool aligned_top = false;
+					bool aligned_bottom = false;
+					for (const AlignedBox &abx : aligned) {
+						if (abx.piece == pi) {
+							aligned_top = abx.kind == 1;
+							aligned_bottom = abx.kind == 2;
+						}
+					}
+					float margin_top_y;
+					if (aligned_top) {
+						margin_top_y = line_top;
+					} else if (aligned_bottom) {
+						margin_top_y = line_bottom - it.h;
+					} else {
+						base_y = baseline_y + atomic_shift[pi];
+						margin_top_y = base_y - it.asc;
+					}
+					float fx = phys_x(p.x, p.w);
+					Vector2 target(fx + ab.margin.left, margin_top_y + ab.margin.top);
+					eng.move_box(p.box, target - ab.border_rect.position);
+				} break;
+				case PK_BREAK: {
+					Box &bb = b(p.box);
+					float fx = phys_x(p.x, 0.0f);
+					bb.border_rect = Rect2(fx, line_top, 0, line_h);
+				} break;
+				case PK_OOF: {
+					Box &ob = b(p.box);
+					float fx = phys_x(p.x, 0.0f);
+					ob.border_rect = Rect2(fx, line_top, 0, 0);
+				} break;
+			}
+		}
+		// Boxes still open at the end of the line continue on the next one.
+		for (const OpenRec &orc : open_recs) {
+			frag_recs.push_back({ orc.box, orc.x0, used - 0.0f, orc.first, false });
+		}
+		if (ellipsized && !ellipsis_placed) {
+			// Nothing to attach the ellipsis to; ignore.
+		}
+		// Boxes that were open when the line started and had no OPEN piece on it start at the line start.
+		for (LineFragmentRec &fr : frag_recs) {
+			bool opened_here = false;
+			for (const Piece &p : pieces) {
+				if (p.kind == PK_OPEN && p.box == fr.box) {
+					opened_here = true;
+					break;
+				}
+			}
+			if (!opened_here) {
+				fr.x0 = 0.0f;
+				fr.first = false;
+			}
+		}
+		for (const LineFragmentRec &fr : frag_recs) {
+			if (!active.has(fr.box) && !(fr.x1 > fr.x0)) {
+				continue;
+			}
+			Box &ib = b(fr.box);
+			const InlineMetrics &m = get_metrics(fr.box, get_metrics);
+			float by = box_baseline(fr.box);
+			float l_edge = rtl ? ib.margin.right : ib.margin.left;
+			float r_edge = rtl ? ib.margin.left : ib.margin.right;
+			float x0 = fr.x0 + (fr.first ? l_edge : 0.0f);
+			float x1 = fr.x1 - (fr.last ? r_edge : 0.0f);
+			if (x1 < x0) {
+				x1 = x0;
+			}
+			float pt = ib.padding.top + ib.border.top;
+			float pb = ib.padding.bottom + ib.border.bottom;
+			float px0, px1;
+			if (!rtl) {
+				px0 = x_start + x0;
+				px1 = x_start + x1;
+			} else {
+				px0 = x_start + (used - x1);
+				px1 = x_start + (used - x0);
+			}
+			InlineFragment inf;
+			inf.border_rect = Rect2(px0, by - m.font_asc - pt, px1 - px0, m.font_asc + m.font_desc + pt + pb);
+			inf.first = fr.first;
+			inf.last = fr.last;
+			ib.inline_fragments.push_back(inf);
+			Rect2 *u = inline_union.getptr(fr.box);
+			if (u) {
+				*u = u->merge(inf.border_rect);
+			} else {
+				inline_union[fr.box] = inf.border_rect;
+			}
+		}
+
+		if (!empty_line) {
+			LineBox lb;
+			lb.rect = Rect2(content_left, line_top, p_content_width, line_h);
+			lb.baseline = baseline_y;
+			lines_out.push_back(lb);
+			y_cursor += line_h;
+		}
+	}
+
+	// ---- Results on the boxes.
+	Box &root = b(p_root);
+	root.lines = lines_out;
+	for (const KeyValue<BoxId, Rect2> &kv : text_union) {
+		b(kv.key).border_rect = kv.value;
+	}
+	for (const KeyValue<BoxId, Rect2> &kv : inline_union) {
+		b(kv.key).border_rect = kv.value;
+	}
+	// Out-of-flow boxes with no line to sit on: the start of the content box.
+	for (const Item &it : ifc.items) {
+		if (it.kind == ITEM_OOF && b(it.box).border_rect.size == Vector2() && b(it.box).border_rect.position == Vector2()) {
+			b(it.box).border_rect.position = Vector2(content_left, content_top);
+		}
+	}
+	// Positioned inline boxes are containing blocks for their absolutely positioned descendants.
+	for (const KeyValue<BoxId, Rect2> &kv : inline_union) {
+		if (establishes_positioned_cb(kv.key) && tree.positioned_children.has(kv.key)) {
+			layout_positioned(kv.key);
+		}
+	}
+}
+
+void LayoutEngine::layout_inline_content(BoxId p_ifc_root, float p_content_width) {
+	FlowCtx ctx(*this);
+	ctx.layout_inline(p_ifc_root, p_content_width);
+}
+
+} // namespace HtmlUI

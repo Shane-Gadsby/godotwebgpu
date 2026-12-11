@@ -33,7 +33,7 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
-#include "modules/html_ui/layout/standin_flow.h" // STAND-IN until flow lands: leaf behaviour and engine attach.
+#include "scene/resources/font.h"
 
 // Flex and grid layout (flexgrid work package). Every expected number is worked out by hand from the CSS Flexbox 1 and
 // CSS Grid 2 algorithms; the comment above each case shows the arithmetic.
@@ -45,15 +45,47 @@ using namespace HtmlUI;
 #define CHECK_NEAR(m_got, m_want) CHECK_MESSAGE(Math::abs((float)(m_got) - (float)(m_want)) < 0.02f, "got ", (float)(m_got), ", expected ", (float)(m_want))
 
 struct Scene {
+	Dom dom;
+	StyleResult styles;
 	LayoutTree tree;
 	LayoutEngine engine;
 
 	Scene() {
-		StandIn::reset();
 		Box root;
 		root.style = new_style();
 		tree.boxes.push_back(root);
-		StandIn::attach(engine, tree);
+		engine.attach(tree, dom, styles);
+	}
+	~Scene() {
+		tree.clear();
+		FontResolver::clear_font_faces();
+	}
+
+	// A leaf holding real text in a monospace font (JetBrains Mono: 0.6 em per character) at 10px, line height 20: every
+	// character is 6px wide. The box wraps like text and its min-content is its longest word.
+	BoxId text_leaf(BoxId p_parent, const String &p_text) {
+		Ref<FontFile> f;
+		f.instantiate();
+		CHECK(f->load_dynamic_font("thirdparty/fonts/JetBrainsMono_Regular.woff2") == OK);
+		FontResolver::register_font_face("htmlui-mono", 400, FONT_STYLE_NORMAL, f);
+		const BoxId id = add(p_parent);
+		B(id).has_inline_children = true;
+		ComputedStyle &st = S(id);
+		st.font_family.push_back("htmlui-mono");
+		st.font_size = 10;
+		st.line_height.kind = LineHeight::LENGTH;
+		st.line_height.value = 20;
+		Box t;
+		t.type = BOX_TEXT;
+		t.inline_level = true;
+		t.style = &st;
+		t.text = p_text;
+		t.parent = id;
+		const BoxId tid = tree.boxes.size();
+		tree.boxes.push_back(t);
+		tree.boxes[id].first_child = tid;
+		tree.boxes[id].last_child = tid;
+		return id;
 	}
 
 	ComputedStyle *new_style() {
@@ -449,8 +481,8 @@ TEST_CASE("[HtmlUI][FlexGrid] baseline alignment and the container baseline") {
 	sc.S(c).align_items.value = ALIGN_BASELINE;
 	const BoxId a = sc.item(c, 50, 20);
 	const BoxId b = sc.item(c, 50, 40);
-	StandIn::baseline[a] = 15;
-	StandIn::baseline[b] = 10;
+	sc.B(a).intrinsic_baseline = 15;
+	sc.B(b).intrinsic_baseline = 10;
 	sc.run(c, 400, 100);
 	CHECK_NEAR(sc.R(a).position.y, 0);
 	CHECK_NEAR(sc.R(b).position.y, 5);
@@ -1002,9 +1034,7 @@ TEST_CASE("[HtmlUI][FlexGrid] row height from the item's content at its column w
 	const BoxId g = sc.grid();
 	sc.S(g).grid_template_columns = track_list({ t_auto(), t_px(50) });
 	sc.S(g).justify_content.value = ALIGN_START;
-	const BoxId t = sc.item(g, -1, -1, Vector2(200, 20));
-	StandIn::text_leaf.insert(t);
-	StandIn::min_content[t] = 50;
+	const BoxId t = sc.text_leaf(g, "aaaaaaaa bbbbbbbb"); // 48px words, 102px on one line
 	sc.item(g, -1, -1, Vector2(0, 5));
 	sc.run(g, 150);
 	CHECK_NEAR(sc.R(t).size.x, 100);
@@ -1072,8 +1102,8 @@ TEST_CASE("[HtmlUI][FlexGrid] grid baseline alignment") {
 	sc.S(g).align_items.value = ALIGN_BASELINE;
 	const BoxId a = sc.item(g, 50, 20);
 	const BoxId b = sc.item(g, 50, 40);
-	StandIn::baseline[a] = 15;
-	StandIn::baseline[b] = 10;
+	sc.B(a).intrinsic_baseline = 15;
+	sc.B(b).intrinsic_baseline = 10;
 	sc.run(g, 200);
 	CHECK_NEAR(sc.R(a).position.y, 0);
 	CHECK_NEAR(sc.R(b).position.y, 5);

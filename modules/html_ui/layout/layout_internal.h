@@ -1,0 +1,148 @@
+/**************************************************************************/
+/*  layout_internal.h                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "layout_tree.h"
+
+#include "core/math/math_funcs.h"
+#include "scene/resources/font.h"
+
+// Internal declarations shared by the flow work package's layout files (box_tree.cpp, layout_engine.cpp, block_layout.cpp,
+// inline_layout.cpp, positioned_layout.cpp). Not a contract header: nothing outside layout/ includes it.
+//
+// Conventions (see also layout_tree.h):
+// - layout_box() lays a box out with its border box's top-left at (0, 0); descendants are in the same frame, and the
+//   caller then moves the box into place with move_box(). Every layout function therefore starts by resetting
+//   border_rect.position to the origin.
+// - Sizes are snapped to 1/64 px like Chrome's LayoutUnit where it matters.
+
+namespace HtmlUI {
+
+_FORCE_INLINE_ float snap_lu(float p_v) { return Math::round(p_v * 64.0f) / 64.0f; }
+_FORCE_INLINE_ float floor_lu(float p_v) { return Math::floor(p_v * 64.0f) / 64.0f; }
+_FORCE_INLINE_ float ceil_lu(float p_v) { return Math::ceil(p_v * 64.0f - 0.01f) / 64.0f; }
+
+// Resolves a <length-percentage> (FIXED kind only; keywords give 0) against a basis; basis < 0 counts percentages as 0.
+_FORCE_INLINE_ float resolve_len(const Length &p_len, float p_basis) {
+	return p_len.kind == Length::FIXED ? p_len.resolve(p_basis) : 0.0f;
+}
+
+// CSS 2 section 8.3.1: a collapsing margin is the largest positive plus the most negative of the adjoining margins.
+struct MarginStrut {
+	float pos = 0.0f;
+	float neg = 0.0f;
+	void add(float p_margin) {
+		if (p_margin >= 0.0f) {
+			pos = MAX(pos, p_margin);
+		} else {
+			neg = MIN(neg, p_margin);
+		}
+	}
+	void merge(const MarginStrut &p_other) {
+		pos = MAX(pos, p_other.pos);
+		neg = MIN(neg, p_other.neg);
+	}
+	float value() const { return pos + neg; }
+};
+
+// What a block box tells its parent about its margins.
+struct BlockMargins {
+	MarginStrut top; // the box's own top margin collapsed with its first in-flow child's, when they are adjoining
+	MarginStrut bottom; // likewise at the bottom
+	bool through = false; // top and bottom margins are adjoining (an empty box): they collapse together
+};
+
+// Font metrics the way Chrome rounds them: ascent and descent are whole pixels.
+struct FontMetricsPx {
+	float ascent = 0.0f;
+	float descent = 0.0f;
+	float x_height = 0.0f;
+	int size = 16; // The integer size handed to the TextServer.
+	Ref<Font> font;
+};
+
+enum IntrinsicMode : uint8_t {
+	INTRINSIC_MIN,
+	INTRINSIC_MAX,
+};
+
+class FlowCtx {
+public:
+	LayoutEngine &eng;
+	LayoutTree &tree;
+	const Dom &dom;
+	const StyleResult &styles;
+
+	explicit FlowCtx(LayoutEngine &p_engine) :
+			eng(p_engine), tree(p_engine.get_tree()), dom(p_engine.get_dom()), styles(p_engine.get_styles()) {}
+
+	_FORCE_INLINE_ Box &b(BoxId p_id) { return tree.boxes[p_id]; }
+	_FORCE_INLINE_ const ComputedStyle &st(BoxId p_id) { return *tree.boxes[p_id].style; }
+
+	// ---- box_tree.cpp ----
+	void build();
+	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
+
+	// ---- layout_engine.cpp ----
+	void layout_everything(const Vector2 &p_viewport);
+	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	void shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_foreign_positioned);
+	float intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode);
+	float intrinsic_contribution(BoxId p_box, IntrinsicMode p_mode, float p_cb_width); // outer (with margins), for parents
+	void resolve_edges(BoxId p_box, float p_cb_width);
+	bool is_out_of_flow(BoxId p_box); // abs/fixed or an outside list marker
+	bool is_outside_marker(BoxId p_box);
+	bool establishes_positioned_cb(BoxId p_box); // position != static or has a transform
+	float used_aspect_ratio(BoxId p_box); // 0 = none; width / height of the box-sizing box
+	FontMetricsPx font_metrics(const ComputedStyle &p_style);
+
+	// ---- block_layout.cpp ----
+	BlockMargins layout_block(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	// Lays out the block-level children of p_box (content box at p_content_left/top in the box's own frame). Returns the
+	// content height. p_top_adjoin / p_bottom_adjoin: whether the first/last child's margins may collapse through p_box.
+	float layout_block_children(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, bool p_top_adjoin, bool p_bottom_adjoin, BlockMargins &r_margins, bool &r_empty);
+	void layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	void place_outside_marker(BoxId p_marker, BoxId p_item);
+	// Block-level child placement helper shared with the ICB: resolves auto margins and returns the child's x.
+	float child_x_for(BoxId p_child, float p_content_left, float p_content_width);
+
+	// ---- inline_layout.cpp ----
+	void layout_inline(BoxId p_ifc_root, float p_content_width);
+	void inline_intrinsic(BoxId p_ifc_root, float &r_min, float &r_max);
+	void free_ifc_results(BoxId p_ifc_root);
+
+	// ---- positioned_layout.cpp ----
+	void layout_positioned(BoxId p_cb);
+	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
+	void apply_relative_offsets();
+};
+
+} // namespace HtmlUI

@@ -1,0 +1,888 @@
+/**************************************************************************/
+/*  box_tree.cpp                                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "layout_internal.h"
+
+#include "core/io/resource_loader.h"
+#include "scene/resources/texture.h"
+
+// Box generation: the DOM and its computed styles become the box tree layout works on.
+//
+// Follows CSS Display 3 (display: none / contents, blockification of flex/grid items and out-of-flow boxes), CSS 2
+// section 9.2.1.1 (anonymous block boxes around inline content in a block container that also has block children) and
+// CSS Text 3 section 4.1 (whitespace-only runs between blocks generate nothing).
+//
+// Decisions (see also the package report):
+// - Replaced boxes (BOX_REPLACED): img, svg, canvas, video, iframe, embed, object, godot-slot, and the form controls
+//   input, textarea, select, progress, meter. Their intrinsic size is computed here (images from their texture when the
+//   src is a loadable resource path, else from the width/height attributes; form controls from the font). `button` is
+//   an ordinary inline-block box with its children; the UA stylesheet gives it its padding and border.
+// - An inline element that has in-flow block-level children is generated as a block container (a simplification of
+//   the spec's block-in-inline splitting; the block-level child gets the same position either way).
+// - display: table is a block container (tables are a later phase).
+// - ::marker: `outside` markers are a separate out-of-flow-like child box the list item positions after its first line is
+//   known; `inside` markers are the first inline child.
+
+namespace HtmlUI {
+
+namespace {
+
+struct BuildState {
+	FlowCtx *ctx;
+};
+
+bool is_block_level_display(Display p_display) {
+	return p_display == DISPLAY_BLOCK || p_display == DISPLAY_FLEX || p_display == DISPLAY_GRID || p_display == DISPLAY_FLOW_ROOT || p_display == DISPLAY_LIST_ITEM || p_display == DISPLAY_TABLE;
+}
+
+Display blockify(Display p_display) {
+	switch (p_display) {
+		case DISPLAY_INLINE:
+			return DISPLAY_BLOCK;
+		case DISPLAY_INLINE_BLOCK:
+			return DISPLAY_FLOW_ROOT;
+		case DISPLAY_INLINE_FLEX:
+			return DISPLAY_FLEX;
+		case DISPLAY_INLINE_GRID:
+			return DISPLAY_GRID;
+		default:
+			return p_display;
+	}
+}
+
+// The display a box is generated with (CSS Display 3 section 2.7: blockification).
+Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or_grid, bool p_is_root) {
+	Display d = p_style.display;
+	if (d == DISPLAY_NONE || d == DISPLAY_CONTENTS) {
+		return d;
+	}
+	if (p_style.position == POSITION_ABSOLUTE || p_style.position == POSITION_FIXED || p_style.float_side != 0 || p_parent_is_flex_or_grid || p_is_root) {
+		d = blockify(d);
+	}
+	return d;
+}
+
+bool is_replaced_tag(const StringName &p_tag) {
+	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "input", "textarea", "select", "progress", "meter", nullptr };
+	for (int i = 0; tags[i]; i++) {
+		if (p_tag == StringName(tags[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool parse_px_attr(const String &p_value, float &r_out) {
+	String v = p_value.strip_edges();
+	if (v.is_empty() || v.ends_with("%")) {
+		return false;
+	}
+	if (v.ends_with("px")) {
+		v = v.substr(0, v.length() - 2);
+	}
+	if (!v.is_valid_float()) {
+		return false;
+	}
+	float f = v.to_float();
+	if (f < 0) {
+		return false;
+	}
+	r_out = f;
+	return true;
+}
+
+String attr_or_empty(const Dom &p_dom, NodeId p_node, const char *p_name) {
+	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+	return v ? *v : String();
+}
+
+bool is_collapsible_whitespace_only(const String &p_text) {
+	for (int i = 0; i < p_text.length(); i++) {
+		char32_t c = p_text[i];
+		if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f') {
+			return false;
+		}
+	}
+	return true;
+}
+
+} // namespace
+
+ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Display p_display) {
+	ComputedStyle *a = memnew(ComputedStyle);
+	if (p_parent) {
+		*a = *p_parent;
+	}
+	// Reset everything that is not inherited (CSS 2 section 9.2.1.1: anonymous boxes inherit, and get initial values for
+	// the rest).
+	ComputedStyle initial;
+	a->display = p_display;
+	a->position = POSITION_STATIC;
+	a->box_sizing = initial.box_sizing;
+	for (int i = 0; i < 4; i++) {
+		a->inset[i] = initial.inset[i];
+		a->margin[i] = initial.margin[i];
+		a->padding[i] = initial.padding[i];
+		a->border_width[i] = 0;
+		a->border_style[i] = BORDER_NONE;
+		a->border_radius[i] = initial.border_radius[i];
+	}
+	a->width = initial.width;
+	a->height = initial.height;
+	a->min_width = initial.min_width;
+	a->min_height = initial.min_height;
+	a->max_width = initial.max_width;
+	a->max_height = initial.max_height;
+	a->aspect_ratio = 0.0f;
+	a->outline_width = 0.0f;
+	a->outline_style = BORDER_NONE;
+	a->overflow_x = OVERFLOW_VISIBLE;
+	a->overflow_y = OVERFLOW_VISIBLE;
+	a->z_index = 0;
+	a->z_index_auto = true;
+	a->opacity = 1.0f;
+	a->float_side = 0;
+	a->clear = 0;
+	a->text_decoration_line = 0;
+	a->text_overflow = TEXT_OVERFLOW_CLIP;
+	a->vertical_align = VerticalAlign();
+	a->background_color = Color(0, 0, 0, 0);
+	a->background_layers.clear();
+	a->box_shadow.clear();
+	a->transform.clear();
+	a->transitions.clear();
+	a->animations.clear();
+	a->content_none = true;
+	a->content_text = String();
+	a->flex_direction = initial.flex_direction;
+	a->flex_wrap = initial.flex_wrap;
+	a->flex_grow = 0.0f;
+	a->flex_shrink = 1.0f;
+	a->flex_basis = initial.flex_basis;
+	a->order = 0;
+	a->align_self = initial.align_self;
+	a->justify_self = initial.justify_self;
+	tree.anonymous_styles.push_back(a);
+	return a;
+}
+
+namespace {
+
+BoxId add_box(FlowCtx &p_ctx, BoxType p_type, NodeId p_node, const ComputedStyle *p_style, PseudoElement p_pseudo, bool p_anonymous) {
+	Box nb;
+	nb.type = p_type;
+	nb.node = p_node;
+	nb.style = p_style;
+	nb.pseudo = p_pseudo;
+	nb.anonymous = p_anonymous;
+	p_ctx.tree.boxes.push_back(nb);
+	return p_ctx.tree.boxes.size() - 1;
+}
+
+void append_child_box(FlowCtx &p_ctx, BoxId p_parent, BoxId p_child) {
+	Box &p = p_ctx.b(p_parent);
+	Box &c = p_ctx.b(p_child);
+	c.parent = p_parent;
+	c.next_sibling = INVALID_BOX;
+	if (p.last_child == INVALID_BOX) {
+		p.first_child = p_child;
+	} else {
+		p_ctx.b(p.last_child).next_sibling = p_child;
+	}
+	p.last_child = p_child;
+}
+
+void relink_children(FlowCtx &p_ctx, BoxId p_parent, const LocalVector<BoxId> &p_children) {
+	Box &p = p_ctx.b(p_parent);
+	p.first_child = INVALID_BOX;
+	p.last_child = INVALID_BOX;
+	BoxId prev = INVALID_BOX;
+	for (BoxId c : p_children) {
+		Box &cb = p_ctx.b(c);
+		cb.parent = p_parent;
+		cb.next_sibling = INVALID_BOX;
+		if (prev == INVALID_BOX) {
+			p_ctx.b(p_parent).first_child = c;
+		} else {
+			p_ctx.b(prev).next_sibling = c;
+		}
+		prev = c;
+	}
+	p_ctx.b(p_parent).last_child = prev;
+}
+
+void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out) {
+	for (BoxId c = p_ctx.b(p_parent).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		r_out.push_back(c);
+	}
+}
+
+// Intrinsic size and ratio of a replaced element (content box, px).
+void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
+	const Dom &dom = p_ctx.dom;
+	const StringName &tag = dom.get(p_node).tag;
+	const ComputedStyle &s = *p_ctx.b(p_box).style;
+	FontMetricsPx fm = p_ctx.font_metrics(s);
+	Vector2 size(-1, -1);
+	float ratio = 0.0f;
+	float aw = -1, ah = -1;
+	bool has_aw = parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
+	bool has_ah = parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
+
+	if (tag == StringName("img")) {
+		Vector2 natural(-1, -1);
+		String src = attr_or_empty(dom, p_node, "src");
+		if (src.begins_with("res://") || src.begins_with("uid://") || src.begins_with("user://")) {
+			Ref<Texture2D> tex = ResourceLoader::load(src, "Texture2D");
+			if (tex.is_valid()) {
+				natural = Vector2(tex->get_width(), tex->get_height());
+			}
+		}
+		if (natural.x >= 0) {
+			size = natural;
+			ratio = natural.y > 0 ? natural.x / natural.y : 0.0f;
+		}
+		// width/height attributes are presentational hints: they replace the natural size (and give a ratio when the
+		// image has none yet).
+		if (has_aw && has_ah) {
+			size = Vector2(aw, ah);
+			if (ah > 0) {
+				ratio = aw / ah;
+			}
+		} else if (has_aw) {
+			size.x = aw;
+			size.y = ratio > 0 ? aw / ratio : (natural.x >= 0 ? natural.y : 0.0f);
+		} else if (has_ah) {
+			size.y = ah;
+			size.x = ratio > 0 ? ah * ratio : (natural.x >= 0 ? natural.x : 0.0f);
+		} else if (natural.x < 0) {
+			size = Vector2(0, 0); // Broken image without alt text.
+		}
+	} else if (tag == StringName("svg")) {
+		float vb[4] = { 0, 0, 0, 0 };
+		String vbs = attr_or_empty(dom, p_node, "viewbox");
+		Vector<String> parts = vbs.replace(",", " ").split(" ", false);
+		bool has_vb = parts.size() == 4;
+		if (has_vb) {
+			for (int i = 0; i < 4; i++) {
+				vb[i] = parts[i].to_float();
+			}
+			if (vb[3] > 0) {
+				ratio = vb[2] / vb[3];
+			}
+		}
+		if (has_aw) {
+			size.x = aw;
+		}
+		if (has_ah) {
+			size.y = ah;
+		}
+		if (has_aw && has_ah && ah > 0) {
+			ratio = aw / ah;
+		}
+		if (!has_aw && !has_ah && !has_vb) {
+			size = Vector2(300, 150);
+		}
+	} else if (tag == StringName("input")) {
+		String type = attr_or_empty(dom, p_node, "type").to_lower();
+		float line = fm.ascent + fm.descent;
+		if (type == "checkbox" || type == "radio") {
+			size = Vector2(13, 13);
+		} else if (type == "range") {
+			size = Vector2(129, 16);
+		} else if (type == "color") {
+			size = Vector2(50, 27);
+		} else if (type == "button" || type == "submit" || type == "reset") {
+			String label = attr_or_empty(dom, p_node, "value");
+			if (label.is_empty()) {
+				label = type == "submit" ? "Submit" : (type == "reset" ? "Reset" : "");
+			}
+			float w = fm.font.is_valid() ? fm.font->get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
+			size = Vector2(Math::ceil(w), line);
+		} else {
+			// Text-like fields: `size` (default 20) characters at the font's average width (about 0.544 em in Chrome's UA
+			// layout, border and padding excluded).
+			float chars = 20.0f;
+			float sz = 0;
+			if (parse_px_attr(attr_or_empty(dom, p_node, "size"), sz) && sz > 0) {
+				chars = sz;
+			}
+			size = Vector2(Math::round(chars * 0.544f * s.font_size), line);
+		}
+	} else if (tag == StringName("textarea")) {
+		float cols = 20, rows = 2, v = 0;
+		if (parse_px_attr(attr_or_empty(dom, p_node, "cols"), v) && v > 0) {
+			cols = v;
+		}
+		if (parse_px_attr(attr_or_empty(dom, p_node, "rows"), v) && v > 0) {
+			rows = v;
+		}
+		float zero_w = fm.font.is_valid() ? fm.font->get_string_size("0", HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : s.font_size * 0.5f;
+		size = Vector2(Math::round(cols * zero_w) + 15.0f, rows * (fm.ascent + fm.descent));
+	} else if (tag == StringName("select")) {
+		float w = 0;
+		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("option")) {
+				String t = dom.get_text_content(c).strip_edges();
+				if (fm.font.is_valid()) {
+					w = MAX(w, fm.font->get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x);
+				}
+			}
+		}
+		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent);
+	} else if (tag == StringName("progress")) {
+		size = Vector2(10 * s.font_size, s.font_size);
+	} else if (tag == StringName("meter")) {
+		size = Vector2(5 * s.font_size, s.font_size);
+	} else {
+		// canvas, video, iframe, embed, object, godot-slot: width/height attributes or the 300x150 default (CSS 2 10.3.2).
+		size = Vector2(has_aw ? aw : 300, has_ah ? ah : 150);
+		if (size.y > 0) {
+			ratio = size.x / size.y;
+		}
+	}
+	Box &bx = p_ctx.b(p_box);
+	bx.intrinsic_size = size;
+	bx.intrinsic_ratio = ratio;
+	if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
+		bx.intrinsic_ratio = size.x / size.y;
+	}
+}
+
+String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style) {
+	switch (p_style.list_style_type) {
+		case 0:
+			return String::chr(0x2022) + " ";
+		case 1:
+			return String::chr(0x25E6) + " ";
+		case 2:
+			return String::chr(0x25AA) + " ";
+		case 4:
+			return String();
+		default:
+			break;
+	}
+	// Decimal: count the list items before this one (CSS Lists 3 list-item counter, with <ol start/reversed> and <li value>).
+	const Dom &dom = p_ctx.dom;
+	NodeId parent = dom.get(p_li).parent;
+	int start = 1;
+	bool reversed = false;
+	int step = 1;
+	if (parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT) {
+		if (dom.has_attribute(parent, StringName("reversed"))) {
+			reversed = true;
+			step = -1;
+		}
+		const String *sv = dom.get_attribute(parent, StringName("start"));
+		if (sv && sv->is_valid_int()) {
+			start = sv->to_int();
+		} else if (reversed) {
+			start = 0;
+			for (NodeId c = dom.get(parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+				const ComputedStyle *cs = dom.get(c).type == NODE_ELEMENT ? p_ctx.styles.get(dom, c) : nullptr;
+				if (cs && cs->display == DISPLAY_LIST_ITEM) {
+					start++;
+				}
+			}
+		}
+	}
+	int counter = start - step;
+	if (parent != INVALID_NODE) {
+		for (NodeId c = dom.get(parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type != NODE_ELEMENT) {
+				continue;
+			}
+			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+			if (!cs || cs->display != DISPLAY_LIST_ITEM) {
+				continue;
+			}
+			counter += step;
+			const String *v = dom.get_attribute(c, StringName("value"));
+			if (v && v->is_valid_int()) {
+				counter = v->to_int();
+			}
+			if (c == p_li) {
+				break;
+			}
+		}
+	}
+	return itos(counter) + ". ";
+}
+
+void build_children(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, bool p_parent_flex_or_grid);
+
+BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root);
+
+void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElement p_which, bool p_parent_flex_or_grid) {
+	const ComputedStyle *ps = p_ctx.styles.get_pseudo(p_element, p_which);
+	if (!ps || ps->content_none) {
+		return;
+	}
+	Display d = effective_display(*ps, p_parent_flex_or_grid, false);
+	if (d == DISPLAY_NONE || d == DISPLAY_CONTENTS) {
+		return;
+	}
+	BoxType type = BOX_BLOCK_CONTAINER;
+	bool inline_level = false;
+	switch (d) {
+		case DISPLAY_INLINE:
+			type = BOX_INLINE;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_BLOCK:
+			inline_level = true;
+			break;
+		case DISPLAY_FLEX:
+			type = BOX_FLEX;
+			break;
+		case DISPLAY_INLINE_FLEX:
+			type = BOX_FLEX;
+			inline_level = true;
+			break;
+		case DISPLAY_GRID:
+			type = BOX_GRID;
+			break;
+		case DISPLAY_INLINE_GRID:
+			type = BOX_GRID;
+			inline_level = true;
+			break;
+		default:
+			break;
+	}
+	BoxId id = add_box(p_ctx, type, p_element, ps, p_which, false);
+	p_ctx.b(id).inline_level = inline_level;
+	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || ps->overflow_x == OVERFLOW_HIDDEN || ps->overflow_x == OVERFLOW_SCROLL || ps->overflow_x == OVERFLOW_AUTO || ps->position == POSITION_ABSOLUTE || ps->position == POSITION_FIXED;
+	append_child_box(p_ctx, p_parent, id);
+	if (!ps->content_text.is_empty()) {
+		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ps, p_which, true);
+		p_ctx.b(t).inline_level = true;
+		p_ctx.b(t).text = ps->content_text;
+		append_child_box(p_ctx, id, t);
+	}
+}
+
+void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const ComputedStyle *p_li_style) {
+	const ComputedStyle *ms = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER);
+	if (!ms) {
+		ms = p_li_style;
+	}
+	String text = list_marker_text(p_ctx, p_li, *p_li_style);
+	if (text.is_empty()) {
+		return;
+	}
+	if (p_li_style->list_style_position == 1) {
+		// inside: the first inline child of the item.
+		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, ms, PSEUDO_ELEMENT_MARKER, false);
+		p_ctx.b(inl).inline_level = true;
+		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ms, PSEUDO_ELEMENT_MARKER, true);
+		p_ctx.b(t).inline_level = true;
+		p_ctx.b(t).text = text;
+		append_child_box(p_ctx, inl, t);
+		append_child_box(p_ctx, p_item_box, inl);
+	} else {
+		ComputedStyle *as = p_ctx.make_anonymous_style(ms, DISPLAY_BLOCK);
+		as->white_space_collapse = WS_PRESERVE; // Never collapse or wrap the marker.
+		as->text_wrap_mode = TEXT_NOWRAP;
+		BoxId blk = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
+		p_ctx.b(blk).establishes_bfc = true;
+		p_ctx.b(blk).has_inline_children = true;
+		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, as, PSEUDO_ELEMENT_MARKER, true);
+		p_ctx.b(t).inline_level = true;
+		p_ctx.b(t).text = text;
+		append_child_box(p_ctx, blk, t);
+		append_child_box(p_ctx, p_item_box, blk);
+	}
+}
+
+bool has_block_level_child(FlowCtx &p_ctx, NodeId p_element) {
+	const Dom &dom = p_ctx.dom;
+	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		if (dom.get(c).type != NODE_ELEMENT) {
+			continue;
+		}
+		const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+		if (!cs) {
+			continue;
+		}
+		if (cs->display == DISPLAY_CONTENTS) {
+			if (has_block_level_child(p_ctx, c)) {
+				return true;
+			}
+			continue;
+		}
+		if (cs->position == POSITION_ABSOLUTE || cs->position == POSITION_FIXED || cs->float_side != 0) {
+			continue;
+		}
+		if (is_block_level_display(cs->display)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
+	const Dom &dom = p_ctx.dom;
+	const StringName &tag = dom.get(p_node).tag;
+	bool replaced = is_replaced_tag(tag);
+	if (replaced && tag == StringName("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
+		return INVALID_BOX;
+	}
+	Display d = p_display;
+	if (d == DISPLAY_INLINE && !replaced && has_block_level_child(p_ctx, p_node)) {
+		d = DISPLAY_BLOCK; // Block-in-inline simplification (see the file comment).
+	}
+	BoxType type = BOX_BLOCK_CONTAINER;
+	bool inline_level = false;
+	switch (d) {
+		case DISPLAY_INLINE:
+			type = BOX_INLINE;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_BLOCK:
+			inline_level = true;
+			break;
+		case DISPLAY_FLEX:
+			type = BOX_FLEX;
+			break;
+		case DISPLAY_INLINE_FLEX:
+			type = BOX_FLEX;
+			inline_level = true;
+			break;
+		case DISPLAY_GRID:
+			type = BOX_GRID;
+			break;
+		case DISPLAY_INLINE_GRID:
+			type = BOX_GRID;
+			inline_level = true;
+			break;
+		default:
+			break;
+	}
+	if (replaced) {
+		type = BOX_REPLACED;
+	}
+	BoxId id = add_box(p_ctx, type, p_node, p_style, PSEUDO_ELEMENT_NONE, false);
+	{
+		Box &bx = p_ctx.b(id);
+		bx.inline_level = inline_level;
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
+	}
+	p_ctx.tree.node_to_box[p_node] = id;
+	append_child_box(p_ctx, p_parent, id);
+
+	if (replaced) {
+		compute_replaced_intrinsics(p_ctx, id, p_node);
+		return id;
+	}
+	if (tag == StringName("br")) {
+		p_ctx.b(id).type = BOX_LINE_BREAK;
+		p_ctx.b(id).inline_level = true;
+		return id;
+	}
+	if (tag == StringName("wbr")) {
+		p_ctx.b(id).type = BOX_TEXT;
+		p_ctx.b(id).inline_level = true;
+		p_ctx.b(id).text = String::chr(0x200B);
+		return id;
+	}
+
+	bool flex_or_grid = type == BOX_FLEX || type == BOX_GRID;
+	if (d == DISPLAY_LIST_ITEM) {
+		build_list_marker(p_ctx, id, p_node, p_style);
+	}
+	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);
+	build_children(p_ctx, id, p_node, flex_or_grid);
+	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
+	return id;
+}
+
+void build_children(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, bool p_parent_flex_or_grid) {
+	const Dom &dom = p_ctx.dom;
+	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
+	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		const Node &cn = dom.get(c);
+		if (cn.type == NODE_TEXT) {
+			if (cn.text.is_empty()) {
+				continue;
+			}
+			const ComputedStyle *ts = p_ctx.styles.get(dom, c);
+			if (!ts) {
+				continue;
+			}
+			if (p_parent_flex_or_grid) {
+				if (open_run == INVALID_BOX) {
+					const ComputedStyle *parent_style = p_ctx.b(p_parent).style;
+					ComputedStyle *as = p_ctx.make_anonymous_style(parent_style, DISPLAY_BLOCK);
+					open_run = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
+					p_ctx.b(open_run).establishes_bfc = true;
+					p_ctx.b(open_run).has_inline_children = true;
+					append_child_box(p_ctx, p_parent, open_run);
+				}
+				BoxId t = add_box(p_ctx, BOX_TEXT, c, ts, PSEUDO_ELEMENT_NONE, false);
+				p_ctx.b(t).inline_level = true;
+				p_ctx.tree.node_to_box[c] = t;
+				append_child_box(p_ctx, open_run, t);
+			} else {
+				BoxId t = add_box(p_ctx, BOX_TEXT, c, ts, PSEUDO_ELEMENT_NONE, false);
+				p_ctx.b(t).inline_level = true;
+				p_ctx.tree.node_to_box[c] = t;
+				append_child_box(p_ctx, p_parent, t);
+			}
+			continue;
+		}
+		if (cn.type != NODE_ELEMENT) {
+			continue;
+		}
+		const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+		if (!cs) {
+			continue;
+		}
+		Display d = effective_display(*cs, p_parent_flex_or_grid, false);
+		if (d == DISPLAY_NONE) {
+			continue;
+		}
+		if (d == DISPLAY_CONTENTS) {
+			// The element generates no box of its own; its children (and pseudo-elements) are the parent's.
+			build_pseudo(p_ctx, p_parent, c, PSEUDO_ELEMENT_BEFORE, p_parent_flex_or_grid);
+			build_children(p_ctx, p_parent, c, p_parent_flex_or_grid);
+			build_pseudo(p_ctx, p_parent, c, PSEUDO_ELEMENT_AFTER, p_parent_flex_or_grid);
+			continue;
+		}
+		open_run = INVALID_BOX;
+		build_element_box(p_ctx, p_parent, c, cs, d, p_parent_flex_or_grid, false);
+	}
+}
+
+// Wraps runs of inline-level children of a block container that also has block-level children into anonymous blocks, and
+// flags containers whose children are all inline-level as inline formatting context roots.
+void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
+	Box &bx = p_ctx.b(p_box);
+	if (bx.type == BOX_BLOCK_CONTAINER || p_box == 0) {
+		LocalVector<BoxId> kids;
+		collect_children(p_ctx, p_box, kids);
+		bool has_block = false;
+		bool has_inline = false;
+		for (BoxId k : kids) {
+			Box &kb = p_ctx.b(k);
+			if (p_ctx.is_out_of_flow(k)) {
+				continue;
+			}
+			if (kb.inline_level) {
+				has_inline = true;
+			} else {
+				has_block = true;
+			}
+		}
+		if (!has_block) {
+			p_ctx.b(p_box).has_inline_children = has_inline;
+		} else if (has_inline) {
+			LocalVector<BoxId> result;
+			LocalVector<BoxId> run;
+			auto flush = [&]() {
+				if (run.is_empty()) {
+					return;
+				}
+				// A run of only collapsible whitespace (and out-of-flow boxes) generates no anonymous block.
+				bool real = false;
+				for (BoxId r : run) {
+					Box &rb = p_ctx.b(r);
+					if (p_ctx.is_out_of_flow(r)) {
+						continue;
+					}
+					if (rb.type == BOX_TEXT && rb.pseudo == PSEUDO_ELEMENT_NONE && rb.node != INVALID_NODE) {
+						const ComputedStyle &ts = *rb.style;
+						if (ts.white_space_collapse == WS_COLLAPSE && is_collapsible_whitespace_only(p_ctx.dom.get(rb.node).text)) {
+							continue;
+						}
+					}
+					real = true;
+					break;
+				}
+				if (!real) {
+					for (BoxId r : run) {
+						if (p_ctx.is_out_of_flow(r)) {
+							result.push_back(r);
+						}
+					}
+					run.clear();
+					return;
+				}
+				ComputedStyle *as = p_ctx.make_anonymous_style(p_ctx.b(p_box).style, DISPLAY_BLOCK);
+				BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
+				p_ctx.b(anon).has_inline_children = true;
+				relink_children(p_ctx, anon, run);
+				result.push_back(anon);
+				run.clear();
+			};
+			for (BoxId k : kids) {
+				Box &kb = p_ctx.b(k);
+				bool in_run = kb.inline_level || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k));
+				if (in_run) {
+					run.push_back(k);
+				} else {
+					flush();
+					result.push_back(k);
+				}
+			}
+			flush();
+			relink_children(p_ctx, p_box, result);
+		}
+	} else if (bx.type == BOX_FLEX || bx.type == BOX_GRID) {
+		// Anonymous items that only hold whitespace generate nothing (CSS Flexbox 1 section 4).
+		LocalVector<BoxId> kids;
+		collect_children(p_ctx, p_box, kids);
+		LocalVector<BoxId> result;
+		for (BoxId k : kids) {
+			Box &kb = p_ctx.b(k);
+			if (kb.anonymous && kb.node == INVALID_NODE && kb.type == BOX_BLOCK_CONTAINER && kb.pseudo == PSEUDO_ELEMENT_NONE) {
+				bool real = false;
+				for (BoxId t = kb.first_child; t != INVALID_BOX; t = p_ctx.b(t).next_sibling) {
+					Box &tb = p_ctx.b(t);
+					if (tb.node != INVALID_NODE && p_ctx.dom.get(tb.node).type == NODE_TEXT && is_collapsible_whitespace_only(p_ctx.dom.get(tb.node).text) && tb.style->white_space_collapse == WS_COLLAPSE) {
+						continue;
+					}
+					real = true;
+					break;
+				}
+				if (!real) {
+					continue;
+				}
+			}
+			result.push_back(k);
+		}
+		if (result.size() != kids.size()) {
+			relink_children(p_ctx, p_box, result);
+		}
+	}
+}
+
+} // namespace
+
+bool FlowCtx::is_outside_marker(BoxId p_box) {
+	const Box &bx = tree.boxes[p_box];
+	return bx.pseudo == PSEUDO_ELEMENT_MARKER && bx.type == BOX_BLOCK_CONTAINER && !bx.inline_level;
+}
+
+bool FlowCtx::is_out_of_flow(BoxId p_box) {
+	const Box &bx = tree.boxes[p_box];
+	if (bx.style && (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) && bx.type != BOX_TEXT) {
+		return true;
+	}
+	return is_outside_marker(p_box);
+}
+
+bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
+	const Box &bx = tree.boxes[p_box];
+	if (!bx.style || bx.type == BOX_TEXT) {
+		return false;
+	}
+	return bx.style->position != POSITION_STATIC || !bx.style->transform.is_empty();
+}
+
+void FlowCtx::build() {
+	// Reset.
+	tree.boxes.clear();
+	tree.node_to_box.clear();
+	tree.positioned_children.clear();
+	// The initial containing block.
+	ComputedStyle *icb_style = make_anonymous_style(nullptr, DISPLAY_BLOCK);
+	BoxId icb = add_box(*this, BOX_BLOCK_CONTAINER, INVALID_NODE, icb_style, PSEUDO_ELEMENT_NONE, true);
+	b(icb).establishes_bfc = true;
+	b(icb).border_rect = Rect2(0, 0, tree.viewport_width, tree.viewport_height);
+
+	NodeId root = dom.get_document_element();
+	if (root == INVALID_NODE || !dom.is_alive(root)) {
+		return;
+	}
+	const ComputedStyle *rs = styles.get(dom, root);
+	if (!rs) {
+		return;
+	}
+	Display d = effective_display(*rs, false, true);
+	if (d == DISPLAY_NONE) {
+		return;
+	}
+	if (d == DISPLAY_CONTENTS) {
+		d = DISPLAY_BLOCK;
+	}
+	build_element_box(*this, icb, root, rs, d, false, true);
+
+	// Box-tree fix-ups in tree order (anonymous wrapping creates new boxes, which need no further fix-up).
+	uint32_t count = tree.boxes.size();
+	for (uint32_t i = 0; i < count; i++) {
+		fix_up_container(*this, i);
+	}
+
+	// Containing blocks of absolutely and fixed positioned boxes.
+	struct Frame {
+		BoxId box;
+		BoxId abs_cb;
+		BoxId fixed_cb;
+	};
+	LocalVector<Frame> stack;
+	stack.push_back({ icb, icb, icb });
+	while (!stack.is_empty()) {
+		Frame f = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		BoxId abs_cb = f.abs_cb;
+		BoxId fixed_cb = f.fixed_cb;
+		Box &bx = b(f.box);
+		if (f.box != icb && bx.style && bx.type != BOX_TEXT) {
+			if (bx.style->position == POSITION_ABSOLUTE) {
+				bx.containing_block = f.abs_cb;
+				tree.positioned_children[f.abs_cb].push_back(f.box);
+			} else if (bx.style->position == POSITION_FIXED) {
+				bx.containing_block = f.fixed_cb;
+				tree.positioned_children[f.fixed_cb].push_back(f.box);
+			}
+			if (establishes_positioned_cb(f.box)) {
+				abs_cb = f.box;
+				if (!bx.style->transform.is_empty()) {
+					fixed_cb = f.box;
+				}
+			}
+		}
+		// Push children in reverse so positioned_children keeps tree order.
+		LocalVector<BoxId> kids;
+		for (BoxId c = b(f.box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+			kids.push_back(c);
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back({ kids[i], abs_cb, fixed_cb });
+		}
+	}
+}
+
+void LayoutEngine::build_box_tree() {
+	FlowCtx ctx(*this);
+	ctx.build();
+}
+
+} // namespace HtmlUI

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  standin_flow.h                                                        */
+/*  standin_style_dom.cpp                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,25 +28,60 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#pragma once
+// STAND-IN until the style work package lands (StyleResult, Length, ComputedStyle): delete this file then.
+// Minimal, weak definitions of just what the flow package's code and tests call, so the module links on its own.
 
-#include "layout_tree.h"
+#include "layout_internal.h"
 
-#include "core/templates/hash_set.h"
-
-// STAND-IN until the flow package lands: test hooks for the leaf behaviour of standin_flow.cpp.
-// DELETE this file and standin_flow.cpp at merge (the flexgrid tests then need flow's own leaf content model).
+#define HU_WEAK __attribute__((weak))
 
 namespace HtmlUI {
-namespace StandIn {
 
-// Per leaf box: the content-box size of the box's own content comes from Box::intrinsic_size. These refine it.
-extern HashMap<BoxId, float> min_content; // min-content content-box width when it differs from intrinsic_size.x
-extern HashMap<BoxId, float> baseline; // first baseline, from the content box top
-extern HashSet<BoxId> text_leaf; // wraps like text: height(w) = intrinsic_size.y * ceil(intrinsic_size.x / content width)
-void reset();
-// Points a LayoutEngine at a hand-built LayoutTree (the engine's own layout() would need a Dom and styles).
-void attach(LayoutEngine &p_engine, LayoutTree &p_tree);
+// ---- Length / ComputedStyle / StyleResult ----
 
-} // namespace StandIn
+HU_WEAK bool Length::operator==(const Length &p_other) const {
+	return kind == p_other.kind && px == p_other.px && percent == p_other.percent;
+}
+
+HU_WEAK float Length::resolve(float p_basis) const {
+	if (kind != FIXED) {
+		return 0.0f;
+	}
+	return px + (p_basis > 0.0f ? p_basis * percent / 100.0f : 0.0f);
+}
+
+HU_WEAK float ComputedStyle::computed_line_height() const {
+	switch (line_height.kind) {
+		case LineHeight::NUMBER:
+			return line_height.value * font_size;
+		case LineHeight::LENGTH:
+			return line_height.value;
+		default:
+			return font_size * 1.15f;
+	}
+}
+
+HU_WEAK const ComputedStyle *StyleResult::get(const Dom &p_dom, NodeId p_node) const {
+	if (!p_dom.is_alive(p_node)) {
+		return nullptr;
+	}
+	const Node &n = p_dom.get(p_node);
+	if (n.type == NODE_TEXT || n.type == NODE_COMMENT) {
+		return n.parent == INVALID_NODE ? nullptr : get(p_dom, n.parent);
+	}
+	if (n.style_index < 0 || n.style_index >= styles.size()) {
+		return nullptr;
+	}
+	return &styles[n.style_index];
+}
+
+HU_WEAK const ComputedStyle *StyleResult::get_pseudo(NodeId p_element, PseudoElement p_which) const {
+	for (int i = 0; i < pseudo_styles.size(); i++) {
+		if (pseudo_styles[i].element == p_element && pseudo_styles[i].which == p_which && pseudo_styles[i].style_index >= 0) {
+			return &styles[pseudo_styles[i].style_index];
+		}
+	}
+	return nullptr;
+}
+
 } // namespace HtmlUI
