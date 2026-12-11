@@ -118,6 +118,12 @@ private:
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	bool report_text_overflow = false;
+	uint64_t overflow_version = UINT64_MAX;
+	String overflow_names;
+	RID overflow_item;
+	void _refresh_overflow_report();
+	void _clear_overflow_overlay();
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -308,6 +314,14 @@ public:
 	void retranslate();
 	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
 	static void clear_fallback_fonts();
+	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
+	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());
+	static String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String());
+	static String format_date(double p_unix_time, const String &p_style = "medium", const String &p_locale = String());
+	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
+	void set_report_text_overflow(bool p_enabled);
+	bool get_report_text_overflow() const { return report_text_overflow; }
+	Array find_text_overflows() const;
 	void notify_changed(const String &p_path = String());
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }

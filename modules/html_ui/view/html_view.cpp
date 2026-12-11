@@ -30,6 +30,8 @@
 
 #include "html_view.h"
 
+#include "html_locale_format.h"
+
 #include "../paint/display_list_builder.h"
 #include "html_parser_decl.h"
 
@@ -83,6 +85,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	_clear_overflow_overlay();
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
@@ -381,6 +384,7 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 void HtmlView::update_now() {
 	_update(true);
+	_refresh_overflow_report(); // localisation
 }
 
 Dictionary HtmlView::get_update_timings() const {
@@ -595,6 +599,7 @@ void HtmlView::_frame(double p_delta) {
 	forms.tick(*this, p_delta); // forms: caret blink
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
@@ -807,6 +812,7 @@ void HtmlView::set_auto_direction(bool p_enabled) {
 void HtmlView::retranslate() {
 	localization.invalidate_all(dom);
 	localization.apply_root_attributes(dom);
+	notify_changed(String()); // bindings that format with the locale (format_number ...) are evaluated again
 	style_full = true;
 	layout_forced = true;
 	paint_forced = true;
@@ -823,6 +829,18 @@ void HtmlView::set_fallback_fonts(const TypedArray<Font> &p_fonts, const String 
 		fonts.push_back(p_fonts[i]);
 	}
 	FontResolver::set_fallback_fonts(fonts, p_language);
+}
+
+String HtmlView::format_number(double p_value, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_number(p_value, p_decimals, p_locale);
+}
+
+String HtmlView::format_percent(double p_fraction, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_percent(p_fraction, p_decimals, p_locale);
+}
+
+String HtmlView::format_date(double p_unix_time, const String &p_style, const String &p_locale) {
+	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
 }
 
 void HtmlView::clear_fallback_fonts() {
@@ -1430,8 +1448,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
 	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
 	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");

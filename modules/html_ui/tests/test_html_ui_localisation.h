@@ -36,6 +36,7 @@
 #include "core/string/translation.h"
 #include "core/string/translation_server.h"
 #include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_locale_format.h"
 #include "modules/html_ui/view/html_view.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -313,6 +314,77 @@ TEST_CASE("[HtmlUI][Localisation] pseudolocalisation reaches the page's text") {
 	CHECK(shown(view, "a") != "Welcome");
 	CHECK(shown(view, "a").length() >= 7);
 	CHECK(shown(view, "b") == "Welcome");
+	memdelete(view);
+}
+
+
+TEST_CASE("[HtmlUI][Localisation] number, percent and date formats follow the locale") {
+	CHECK(HtmlView::format_number(1234567.891, 2, "en") == "1,234,567.89");
+	CHECK(HtmlView::format_number(1234567.891, 2, "de") == "1.234.567,89");
+	CHECK(HtmlView::format_number(1234567.891, 2, "fr") == String("1") + String::chr(0x202F) + "234" + String::chr(0x202F) + "567,89");
+	CHECK(HtmlView::format_number(1234567.891, 2, "ru_RU") == String("1") + String::chr(0xA0) + "234" + String::chr(0xA0) + "567,89");
+	CHECK(HtmlView::format_number(1234567.891, 2, "hi") == "12,34,567.89");
+	CHECK(HtmlView::format_number(1234567.891, 2, "en_IN") == "12,34,567.89");
+	CHECK(HtmlView::format_number(999, -1, "en") == "999");
+	CHECK(HtmlView::format_number(1000.5, -1, "en") == "1,000.5");
+	CHECK(HtmlView::format_number(-1234.5, 1, "en") == "-1,234.5");
+	CHECK(HtmlView::format_number(1234.5, 1, "ar") == String::utf8("١٬٢٣٤٫٥")); // Arabic-Indic digits and separators
+	CHECK(HtmlView::format_percent(0.256, 0, "en") == "26%");
+	CHECK(HtmlView::format_percent(0.256, 1, "de") == String("25,6") + String::chr(0xA0) + "%");
+	// UTC: 2026-12-12 15:04:00
+	const double stamp = 1797087840.0;
+	CHECK(LocaleFormat::format_date(stamp, "iso", "en", false) == "2026-12-12");
+	CHECK(LocaleFormat::format_date(stamp, "short", "en_US", false) == "12/12/2026");
+	CHECK(LocaleFormat::format_date(stamp, "short", "en_GB", false) == "12/12/2026");
+	CHECK(LocaleFormat::format_date(stamp, "short", "de", false) == "12.12.2026");
+	CHECK(LocaleFormat::format_date(stamp, "short", "ja", false) == "2026/12/12");
+	CHECK(LocaleFormat::format_date(stamp, "long", "en", false) == "December 12, 2026");
+	CHECK(LocaleFormat::format_date(stamp, "long", "fr", false) == "12 December 2026"); // month names come from the catalogue
+	CHECK(LocaleFormat::format_date(stamp, "time", "en", false) == "3:04 PM");
+	CHECK(LocaleFormat::format_date(stamp, "time", "de", false) == "15:04");
+}
+
+TEST_CASE("[HtmlUI][Localisation] bindings call the format helpers, and a locale switch evaluates them again") {
+	Catalogue cat;
+	TranslationServer::get_singleton()->set_locale("en");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(800, 600));
+	Dictionary model;
+	model["score"] = 1234567;
+	model["hp"] = 0.5;
+	view->set_model(model);
+	view->load_html_string("<p id='a' bind:text='format_number(score)'></p><p id='b' bind:text='format_percent(hp)'></p>");
+	view->update_now();
+	CHECK(shown(view, "a") == "1,234,567");
+	CHECK(shown(view, "b") == "50%");
+	TranslationServer::get_singleton()->set_locale("de");
+	view->retranslate();
+	view->update_now();
+	CHECK(shown(view, "a") == "1.234.567");
+	CHECK(shown(view, "b") == String("50") + String::chr(0xA0) + "%");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Localisation] text that does not fit its box is found, for checking a layout against longer translations") {
+	Catalogue cat;
+	TranslationServer::get_singleton()->set_locale("en");
+	HtmlView *view = make_view(
+			"<style>body{margin:0;font:16px sans-serif} .box{width:60px;height:24px;overflow:hidden} .fixed{width:60px} .ok{width:300px}</style>"
+			"<div id='a' class='box'>Short</div><div id='b' class='box'>A considerably longer label than fits</div>"
+			"<div id='c' class='fixed'><span style='white-space:nowrap'>No wrapping in this one</span></div><div id='d' class='ok'>Plenty of room</div>"
+			"<div id='e' style='width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>Cut off with dots</div>");
+	const Array list = view->find_text_overflows();
+	HashSet<String> ids;
+	for (int i = 0; i < list.size(); i++) {
+		const Dictionary d = list[i];
+		const Ref<HtmlElement> e = d["element"];
+		ids.insert(e->get_attribute("id"));
+	}
+	CHECK_FALSE(ids.has("a"));
+	CHECK(ids.has("b"));
+	CHECK(ids.has("c"));
+	CHECK_FALSE(ids.has("d"));
+	CHECK(ids.has("e"));
 	memdelete(view);
 }
 
