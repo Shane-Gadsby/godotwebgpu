@@ -33,7 +33,9 @@
 // Block formatting context: CSS 2 sections 10.3.3 (block width), 10.6.3 (block height), 8.3.1 (margin collapsing),
 // and replaced elements (10.3.2 / 10.6.2) plus aspect-ratio (CSS Sizing 4).
 //
-// Floats and clearance are a later phase (design decision D3); `clear` is ignored.
+// Floats (CSS 2 section 9.5) live in a FloatContext per block formatting context, in the frame of its root box; a block
+// is laid out in its own frame and moved afterwards, so a child's frame offset is guessed beforehand and the subtree laid
+// out again when the guess missed (only where floats are involved: Box::contains_float, FloatContext::floats).
 
 namespace HtmlUI {
 
@@ -509,7 +511,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	bool empty = true;
 	float content_h = 0.0f;
 	if (bx.has_inline_children) {
-		eng.layout_inline_content(p_box, content_w);
+		eng.layout_inline_content(p_box, content_w, child_cb_h);
 		Box &b2 = b(p_box);
 		if (!b2.lines.is_empty()) {
 			content_h = b2.lines[b2.lines.size() - 1].rect.position.y + b2.lines[b2.lines.size() - 1].rect.size.y - content_top;

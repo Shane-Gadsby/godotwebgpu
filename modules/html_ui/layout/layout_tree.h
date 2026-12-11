@@ -250,7 +250,7 @@ public:
 	// ---- Per formatting context ----
 	void build_box_tree(); // box_tree.cpp (flow)
 	void layout_block_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
-	void layout_inline_content(BoxId p_ifc_root, float p_content_width); // inline_layout.cpp (flow): fills lines/fragments
+	void layout_inline_content(BoxId p_ifc_root, float p_content_width, float p_content_height = -1.0f); // inline_layout.cpp (flow): fills lines/fragments
 	float inline_min_content(BoxId p_ifc_root); // inline_layout.cpp
 	float inline_max_content(BoxId p_ifc_root);
 	void layout_positioned_descendants(BoxId p_containing_block); // positioned_layout.cpp (flow): abs/fixed/relative

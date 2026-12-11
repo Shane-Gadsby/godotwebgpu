@@ -10,7 +10,7 @@ This file is the working contract for the people (and agents) building it.
 - D2: module `html_ui`; node `HtmlView` (a Control); resources `HtmlDocument` (`.html`) and `CssStyleSheet` (`.css`);
   element handle `HtmlElement` (RefCounted: view + node id + generation); event object `HtmlEvent`; slot tag
   `<godot-slot name="...">`; handler attribute `on:click="_method"` (any event type after `on:`).
-- D3: tables and floats later (`display: table` lays out as block).
+- D3: tables later (`display: table` lays out as block). Floats are done (layout/block_layout.cpp, inline_layout.cpp).
 - D4: no GDScript parser changes in v1.
 - D5: fork-only for now, but kept self-contained in this module plus small tagged hooks.
 

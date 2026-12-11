@@ -846,7 +846,7 @@ struct LineFragmentRec {
 
 } // namespace
 
-void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
+void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content_height) {
 	free_ifc_results(p_root);
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
 	if (ts.is_null()) {
@@ -968,7 +968,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 				// Floats that come before the line's first character sit at the top of this line.
 				while (float_cursor < (int)float_items.size() && ifc.items[float_items[float_cursor]].start <= s) {
 					BoxId fb = ifc.items[float_items[float_cursor]].box;
-					place_float(fb, content_left, content_left + p_content_width, line_y, p_content_width, -1.0f);
+					place_float(fb, content_left, content_left + p_content_width, line_y, p_content_width, p_content_height);
 					float_cursor++;
 				}
 			}
@@ -996,7 +996,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 					if (!(fi.start < e || (last && fi.start <= e))) {
 						break;
 					}
-					const Vector2 outer = layout_float(fi.box, p_content_width, -1.0f);
+					const Vector2 outer = layout_float(fi.box, p_content_width, p_content_height);
 					const float before = fi.start > s ? ifc.cum[fi.start] - ifc.cum[s] : 0.0f;
 					const bool fits = before + outer.x <= line_avail_full + 0.01f;
 					const float y_min = fits ? line_y : line_y + est_line_h;
@@ -1688,9 +1688,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 	}
 }
 
-void LayoutEngine::layout_inline_content(BoxId p_ifc_root, float p_content_width) {
+void LayoutEngine::layout_inline_content(BoxId p_ifc_root, float p_content_width, float p_content_height) {
 	FlowCtx ctx(*this);
-	ctx.layout_inline(p_ifc_root, p_content_width);
+	ctx.layout_inline(p_ifc_root, p_content_width, p_content_height);
 }
 
 } // namespace HtmlUI

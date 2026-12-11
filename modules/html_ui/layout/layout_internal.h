@@ -233,7 +233,7 @@ public:
 	float child_x_for(BoxId p_child, float p_content_left, float p_content_width);
 
 	// ---- inline_layout.cpp ----
-	void layout_inline(BoxId p_ifc_root, float p_content_width);
+	void layout_inline(BoxId p_ifc_root, float p_content_width, float p_content_height = -1.0f); // the height: -1 = auto, for floats' percentages
 	// Floats (block_layout.cpp). The frame of the box being laid out sits at eng.float_origin in the float context's frame;
 	// p_cb_left/right and p_y_min are in the former. layout_float() lays a float out at its shrink-to-fit size and returns
 	// its margin box size; place_laid_out_float() puts it beside the earlier floats, no higher than p_y_min.
