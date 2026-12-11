@@ -465,6 +465,23 @@ TEST_CASE("[Modules][GDScript] Converter between .gd and .gdb") {
 		CHECK(GDScriptFormatter::convert("func f(:\n", "res://a.gd", true, GDScriptFormatter::get_preset("godot")).error != OK);
 		CHECK(GDScriptFormatter::convert("func f() {\n", "res://a.gdb", false, GDScriptFormatter::get_preset("godot")).error != OK);
 	}
+
+	SUBCASE("A negative number pattern after a branch") {
+		// The block's "}" ends a statement, so `-1` after it is one number however the braces are laid out; it used
+		// to read as a minus and a number after `r = 1 }`, and the formatter refused the conversion.
+		const String source =
+				"func f(v):\n"
+				"\tvar r = 0\n"
+				"\tmatch v:\n"
+				"\t\t3.0:\n"
+				"\t\t\tr = 1\n"
+				"\t\t-1:\n"
+				"\t\t\tr = 2\n"
+				"\treturn r\n";
+		const GDScriptFormatter::Result result = GDScriptFormatter::convert(source, "res://a.gd", false, GDScriptFormatter::get_preset("godot"));
+		CHECK_MESSAGE(result.error == OK, result.message);
+		CHECK(result.output.contains("\t\t-1 {\n"));
+	}
 }
 
 #ifdef TOOLS_ENABLED

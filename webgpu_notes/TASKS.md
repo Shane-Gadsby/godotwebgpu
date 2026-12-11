@@ -12851,7 +12851,15 @@ and 300 mixed values (empty containers, NaN, a freed object, null, Callables). `
 denormals. `match_codegen_differential.gd` compiles 37 matches three ways (jumps, `when true` on every pattern for the
 old code, a hand-written if chain). Each passes on the old binary and fails with a deliberately broken jump (a dropped
 negation, float `>=` as `>`, `typeof()` dropped, and so on). The GDScript suites (58,820 assertions) and
-`tests/braced_gdscript/run.sh --quick` pass. The generators and the benchmark are in `webgpu_tests/gdscript_codegen/` (they reproduce the committed scripts byte for byte). Bytecode is never serialised, so nothing to migrate; exports get it once the templates are rebuilt.
+`tests/braced_gdscript/run.sh --quick` pass. The generators and the benchmark are in `webgpu_tests/gdscript_codegen/` (they reproduce the committed scripts byte for byte).
+
+The full braced suite then found an older braced tokenizer bug through `match_codegen_differential.gd`: converting a
+`match` with a negative-number pattern after another branch (`3.0:` ... `-1:`) to `.gdb` was refused ("the formatted
+code would not mean the same thing"). A block's `}` returns synthetic NEWLINE / DEDENT tokens that never became
+`last_token`, so after `r = 1 }` the literal was still the last token and `-1` read as a minus and a number, while on a
+line of its own it is one number literal. `_brace_close()` now makes the DEDENT the last token. Same parse either way
+(a unary minus on a literal), so no grammar version bump; `Converter between .gd and .gdb` gains the case (fails without
+the fix). Bytecode is never serialised, so nothing to migrate; exports get it once the templates are rebuilt.
 
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
