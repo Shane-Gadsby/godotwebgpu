@@ -135,7 +135,7 @@
 		</method>
 		<method name="press_key">
 			<return type="bool" />
-			<param index="0" name="keycode" type="Key" />
+			<param index="0" name="keycode" type="int" enum="Key" />
 			<param index="1" name="shift" type="bool" default="false" />
 			<param index="2" name="ctrl" type="bool" default="false" />
 			<param index="3" name="alt" type="bool" default="false" />
@@ -200,7 +200,7 @@
 		<method name="cancel">
 			<return type="bool" />
 			<description>
-				Escape: the top modal dialog or the page gets [code]cancel[/code] ([method HtmlView.request_cancel]).
+				Escape: the top modal dialog or the page gets a [code skip-lint]cancel[/code] event ([method HtmlView.request_cancel]).
 			</description>
 		</method>
 		<method name="set_frame_time">
