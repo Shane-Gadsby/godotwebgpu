@@ -60,6 +60,8 @@ HtmlView::HtmlView() {
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	style_engine.set_user_agent_sheet_enabled(true);
+	localization.init(this); // localisation
+	dom.set_localizer(&localization);
 }
 
 // A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
@@ -307,6 +309,8 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	localization.reset(); // localisation
+	localization.apply_root_attributes(dom);
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -780,6 +784,39 @@ Size2 HtmlView::get_minimum_size() const {
 // ---------------------------------------------------------------------------------------------------------------------
 // Notifications and cursor
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Localisation
+
+void HtmlView::set_auto_lang(bool p_enabled) {
+	if (localization.auto_lang == p_enabled) {
+		return;
+	}
+	localization.auto_lang = p_enabled;
+	retranslate();
+}
+
+void HtmlView::set_auto_direction(bool p_enabled) {
+	if (localization.auto_direction == p_enabled) {
+		return;
+	}
+	localization.auto_direction = p_enabled;
+	retranslate();
+}
+
+// Everything the page shows is asked again, and the root's lang and dir follow the locale, in one update.
+void HtmlView::retranslate() {
+	localization.invalidate_all(dom);
+	localization.apply_root_attributes(dom);
+	style_full = true;
+	layout_forced = true;
+	paint_forced = true;
+	min_size_cache = Size2();
+	queue_update();
+	if (min_size_requested) {
+		update_minimum_size();
+	}
+}
+
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	gamepad_connected = Input::get_singleton() && !Input::get_singleton()->get_connected_joypads().is_empty();
 	style_full = true;
@@ -832,6 +869,14 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case MainLoop::NOTIFICATION_OS_IME_UPDATE: {
 			forms.ime_update(*this); // forms
+		} break;
+		case NOTIFICATION_TRANSLATION_CHANGED: {
+			retranslate(); // localisation: the locale, the translations or the auto translate mode changed
+		} break;
+		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED: {
+			localization.apply_root_attributes(dom);
+			style_full = true;
+			queue_update();
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
@@ -1368,6 +1413,13 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+	ClassDB::bind_method(D_METHOD("set_auto_lang", "enabled"), &HtmlView::set_auto_lang);
+	ClassDB::bind_method(D_METHOD("get_auto_lang"), &HtmlView::get_auto_lang);
+	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
+	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
+	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 

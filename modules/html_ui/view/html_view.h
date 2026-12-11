@@ -41,6 +41,7 @@
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
+#include "html_localization.h" // localisation
 
 #include "core/templates/hash_map.h"
 #include "scene/gui/control.h"
@@ -76,6 +77,7 @@ private:
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
+	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 
 	struct Listener {
 		StringName type;
@@ -113,6 +115,7 @@ private:
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
+	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -294,6 +297,13 @@ public:
 	bool get_bind_poll() const { return bindings.get_poll(); }
 	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
 	bool get_bind_preview() const { return bindings.get_preview(); }
+
+	// ---- Localisation (view/html_localization.cpp) ----
+	void set_auto_lang(bool p_enabled);
+	bool get_auto_lang() const { return localization.auto_lang; }
+	void set_auto_direction(bool p_enabled);
+	bool get_auto_direction() const { return localization.auto_direction; }
+	void retranslate();
 	void notify_changed(const String &p_path = String());
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }

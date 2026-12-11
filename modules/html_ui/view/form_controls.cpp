@@ -675,11 +675,11 @@ String FormControls::option_value(const Dom &p_dom, NodeId p_option) {
 }
 
 String FormControls::option_label(const Dom &p_dom, NodeId p_option) {
-	const String l = attr_of(p_dom, p_option, names().label_attr);
+	const String l = p_dom.get_display_attribute(p_option, names().label_attr); // localisation
 	if (!l.is_empty()) {
 		return l;
 	}
-	return collapse_whitespace(p_dom.get_text_content(p_option));
+	return collapse_whitespace(p_dom.get_display_text_content(p_option));
 }
 
 bool FormControls::select_option(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_fire) {
@@ -2064,7 +2064,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			value = _get_text_value(p_dom, p_node);
 			break;
 		case KIND_BUTTON: {
-			value = attr_of(p_dom, p_node, names().value);
+			value = p_dom.get_display_attribute(p_node, names().value); // localisation
 			if (value.is_empty()) {
 				const String t = attr_of(p_dom, p_node, names().type).strip_edges().to_lower();
 				value = t == "submit" ? "Submit" : (t == "reset" ? "Reset" : "");
@@ -2079,11 +2079,11 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	st.caret = CLAMP(st.caret, 0, vlen);
 	st.anchor = CLAMP(st.anchor, 0, vlen);
 	st.has_ime = editable && focused && !st.ime_text.is_empty();
-	st.placeholder_shown = editable && vlen == 0 && !st.has_ime && !attr_of(p_dom, p_node, names().placeholder).is_empty();
+	st.placeholder_shown = editable && vlen == 0 && !st.has_ime && !p_dom.get_display_attribute(p_node, names().placeholder).is_empty();
 	String shown;
 	int ime_at = 0;
 	if (st.placeholder_shown) {
-		shown = attr_of(p_dom, p_node, names().placeholder);
+		shown = p_dom.get_display_attribute(p_node, names().placeholder); // localisation
 	} else {
 		shown = editable ? _display_string(p_dom, p_node, value) : value;
 		if (st.has_ime) {
