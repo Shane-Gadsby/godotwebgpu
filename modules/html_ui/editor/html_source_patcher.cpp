@@ -233,6 +233,10 @@ bool _is_inline_content_tag(const String &p_tag) {
 
 } // namespace
 
+int HtmlSourcePatcher::get_start_tag_name_end(const String &p_source, const HtmlSourceNode &p_node) {
+	return _tag_name_end(p_source, p_node.start_tag_span);
+}
+
 Vector<SourceEdit> HtmlSourcePatcher::set_attribute(const String &p_source, const HtmlSourceTree &p_tree, int p_node, const String &p_name, const String &p_value, String *r_error) {
 	if (!p_tree.is_valid_node(p_node) || p_tree.get(p_node).type != HtmlSourceNode::ELEMENT) {
 		return _fail(r_error, "Not an element.");

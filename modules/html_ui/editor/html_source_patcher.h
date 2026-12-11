@@ -64,6 +64,9 @@ public:
 	// Moves an element (its text re-indented) to be a child of p_new_parent before p_before (-1 appends).
 	static Vector<SourceEdit> move_element(const String &p_source, const HtmlSourceTree &p_tree, int p_node, int p_new_parent, int p_before, String *r_error = nullptr);
 
+	// Where the tag name of a start tag ends, i.e. where a new first attribute would go.
+	static int get_start_tag_name_end(const String &p_source, const HtmlSourceNode &p_node);
+
 	static String apply_edits(const String &p_source, const Vector<SourceEdit> &p_edits) { return SourceText::apply_edits(p_source, p_edits); }
 
 	// Escaping used for attribute values (p_quote '"' or '\'') and for text content.

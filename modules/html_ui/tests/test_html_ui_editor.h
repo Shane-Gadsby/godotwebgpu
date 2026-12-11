@@ -34,7 +34,10 @@
 
 #include "../editor/css_source_patcher.h"
 #include "../editor/html_source_patcher.h"
+#include "../editor/html_ui_editor_plugin.h"
 
+#include "core/io/file_access.h"
+#include "core/io/resource.h"
 #include "core/math/random_pcg.h"
 #include "tests/test_macros.h"
 
@@ -757,6 +760,29 @@ TEST_CASE("[HtmlUI][Editor] Overlapping edits are rejected") {
 	ERR_PRINT_OFF;
 	CHECK_EQ(SourceText::apply_edits("0123456789", edits), String("0123456789"));
 	ERR_PRINT_ON;
+}
+
+// ---- The editor dock, without a preview (no HtmlView in this build or in the test) ----
+
+TEST_CASE("[SceneTree][HtmlUI][Editor] The editor dock opens a document and follows a text change") {
+	const String file = "user://html_ui_editor_test.html";
+	{
+		Ref<FileAccess> f = FileAccess::open(file, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("<body>\n\t<div id=\"a\">\n\t\t<p>x</p>\n\t</div>\n</body>\n");
+	}
+	HtmlUIEditor *editor = memnew(HtmlUIEditor);
+	Ref<Resource> doc;
+	doc.instantiate();
+	doc->set_path(file, true);
+	editor->edit_document(doc);
+	CHECK(editor->is_editing(doc.ptr()));
+	// The path a patch writes to is the document's; a changed text lands in the file.
+	editor->call("set_file_text", file, String("<body>\n\t<div id=\"b\">\n\t</div>\n</body>\n"));
+	CHECK_EQ(FileAccess::get_file_as_string(file), String("<body>\n\t<div id=\"b\">\n\t</div>\n</body>\n"));
+	editor->clear_document();
+	CHECK_FALSE(editor->is_editing(doc.ptr()));
+	memdelete(editor);
 }
 
 } // namespace TestHtmlUIEditor
