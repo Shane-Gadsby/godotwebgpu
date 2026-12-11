@@ -595,6 +595,71 @@ TEST_CASE("[HtmlUI][Perf] incremental layout equals a full layout") {
 	print_line(vformat("incremental layout checked: %d incremental layouts, %d full", incremental, (int)page.tree.full_layouts));
 }
 
+// ---- An incremental paint must record what a fresh paint records.
+
+TEST_CASE("[HtmlUI][Perf] incremental paint records what a fresh paint records") {
+	Page page;
+	page.paint_enabled = true;
+	page.painter.set_record_digest(true);
+	page.update(true);
+	String error;
+	CHECK_MESSAGE(page.painter.check_integrity(error), error);
+
+	const char *keys[] = { "b1", "b2t", "b3", "b5", "b6", "c", "c2", "d", "e", "b5", "b1" };
+	int step = 0;
+	int cheap = 0;
+	for (const char *key : keys) {
+		int op = -1;
+		for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
+			if (String(key) == OPS[o].key) {
+				op = o;
+			}
+		}
+		REQUIRE(op >= 0);
+		for (int iter = 0; iter < 3; iter++) {
+			run_op(page, op, iter);
+			const String where = vformat("%s, run %d (step %d)", key, iter, step++);
+			CHECK_MESSAGE(page.painter.check_integrity(error), (where + ": " + error));
+			// A fresh painter records the same display list from nothing.
+			CanvasPainter fresh;
+			fresh.set_record_digest(true);
+			RID fresh_item = RenderingServer::get_singleton()->canvas_item_create();
+			fresh.replay(page.tree, page.display_list, fresh_item);
+			CHECK_MESSAGE(page.painter.get_recorded_digest() == fresh.get_recorded_digest(), (where + ": the incremental paint differs from a fresh one"));
+			CHECK_MESSAGE(fresh.check_integrity(error), (where + ": fresh: " + error));
+			if (page.painter.get_stats().created * 4 < fresh.get_stats().created) {
+				cheap++;
+			}
+			fresh.clear();
+			RenderingServer::get_singleton()->free_rid(fresh_item);
+		}
+	}
+	// Edits that paint only a little record only a little: hover, class toggles and text changes of a fixed size box.
+	CHECK_MESSAGE(cheap >= 12, vformat("only %d of the edits recorded under a quarter of the items", cheap));
+}
+
+// A painter fed the same list twice records nothing the second time, and a changed list re-records only what changed.
+TEST_CASE("[HtmlUI][Perf] painter keeps what did not change") {
+	Page page;
+	page.paint_enabled = true;
+	page.update(true);
+	const CanvasPainter::Stats first = page.painter.get_stats();
+	page.painter.replay(page.tree, page.display_list, page.canvas_item);
+	CHECK(page.painter.get_stats().created == 0);
+	CHECK_FALSE(page.painter.get_stats().uploaded);
+	page.dom.set_state(page.id("r60"), STATE_HOVER, true);
+	page.update();
+	const CanvasPainter::Stats hover = page.painter.get_stats();
+	CHECK(hover.created > 0);
+	CHECK(hover.created * 2 < first.created);
+	CHECK_FALSE(hover.full);
+	CHECK(hover.uploaded);
+	// Everything again from scratch when asked to.
+	page.painter.replay(page.tree, page.display_list, page.canvas_item, true);
+	CHECK(page.painter.get_stats().full);
+	CHECK(page.painter.get_stats().created == first.created);
+}
+
 // ---- Incremental style must give exactly what a full restyle gives.
 
 TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {

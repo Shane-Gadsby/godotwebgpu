@@ -389,6 +389,9 @@ void HtmlView::_update(bool p_force) {
 		style_full = true;
 	}
 
+	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
+	const bool repaint_all = style_full || layout_forced;
+
 	// 3. Style.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
 		const bool changed = style_engine.update(dom, style_result, style_full);
@@ -436,7 +439,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.forms = &forms; // forms
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
-		painter.replay(layout_tree, display_list, get_canvas_item());
+		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
 	_scan_and_clear_dirty(flags, true);

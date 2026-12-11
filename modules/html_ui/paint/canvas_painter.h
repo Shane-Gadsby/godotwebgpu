@@ -128,8 +128,6 @@ private:
 
 	bool record_digest = false;
 	uint64_t cur_digest = 0;
-	LocalVector<int> rec_rows; // first row of each allocation made while recording a node (digest only)
-	LocalVector<int> rec_counts;
 
 	RID _new_item(RID p_parent);
 	RID _run();
@@ -143,6 +141,7 @@ private:
 	void _begin_record(RID p_item, int p_start, int p_count);
 	void _end_record(Node *p_node);
 	uint64_t _rows_digest(int p_start, int p_count) const;
+	int _count_rows_used() const;
 
 	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
 	int _add_spec(int p_parent, const Spec &p_spec);

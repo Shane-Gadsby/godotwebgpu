@@ -386,25 +386,40 @@ void CanvasPainter::free_resources() {
 }
 
 void CanvasPainter::clear() {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	if (rs) {
-		// Children first is not required: freeing an item detaches its children, which are freed in the same loop.
-		for (const RID &item : items) {
-			rs->free_rid(item);
-		}
-	}
-	items.clear();
+	_clear_tree();
 	stack.clear();
+	parent_item = RID();
+	stats = Stats();
+}
+
+void CanvasPainter::_free_node(Node *p_node) {
+	for (Node *child : p_node->children) {
+		_free_node(child);
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs && p_node->item.is_valid()) {
+		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
+		stats.freed++;
+	}
+	_free_range(p_node->row_start, p_node->row_count);
+	memdelete(p_node);
+}
+
+void CanvasPainter::_clear_tree() {
+	if (root) {
+		_free_node(root);
+		root = nullptr;
+	}
+	for (uint32_t i = 0; i < row_used.size(); i++) {
+		row_used[i] = 0;
+	}
+	row_hint = 0;
 }
 
 RID CanvasPainter::_new_item(RID p_parent) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	RID item = rs->canvas_item_create();
 	rs->canvas_item_set_parent(item, p_parent);
-	// Sibling canvas items are sorted by draw index (unstable otherwise): keep creation order, or clip/layer items
-	// created later can draw under earlier siblings.
-	rs->canvas_item_set_draw_index(item, (int)items.size());
-	items.push_back(item);
 	return item;
 }
 
@@ -422,15 +437,15 @@ RID CanvasPainter::_run() {
 
 void CanvasPainter::_ensure_capacity(int p_rows) {
 	p_rows = MAX(p_rows, 1);
+	if (ops_texture.is_valid() && p_rows <= tex_rows * tex_pages) {
+		return; // Never shrinks: the item quads hold the texture width, and a smaller one saves little.
+	}
 	int rows_per_page = 64;
 	while (rows_per_page < p_rows && rows_per_page < 4096) {
 		rows_per_page *= 2;
 	}
 	const int pages = (p_rows + rows_per_page - 1) / rows_per_page;
-	if (ops_texture.is_valid() && rows_per_page == tex_rows && pages == tex_pages) {
-		return;
-	}
-	// A bigger (or first) texture: recreate it. Items from before are gone: replay() always starts from clear().
+	// A bigger (or first) texture: recreate it. Only called with the tree cleared, since the quads hold the texture width.
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (ops_texture.is_valid()) {
 		rs->free_rid(ops_texture);
@@ -440,6 +455,11 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	const int width = 64 * tex_pages;
 	ops_bytes.resize((int64_t)width * tex_rows * 4);
 	ops_bytes.fill(0);
+	row_used.resize((uint32_t)tex_rows * tex_pages);
+	for (uint32_t i = 0; i < row_used.size(); i++) {
+		row_used[i] = 0;
+	}
+	row_hint = 0;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
 	if (!material.is_valid()) {
@@ -452,14 +472,55 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	}
 }
 
+// First fit over the rows of the texture; -1 when no run of p_count free rows is left.
+int CanvasPainter::_alloc_range(int p_count) {
+	if (p_count <= 0) {
+		return 0;
+	}
+	const int total = (int)row_used.size();
+	int run = 0;
+	for (int i = row_hint; i < total; i++) {
+		if (row_used[i]) {
+			run = 0;
+			continue;
+		}
+		run++;
+		if (run == p_count) {
+			const int start = i - p_count + 1;
+			for (int r = start; r <= i; r++) {
+				row_used[r] = 1;
+			}
+			while (row_hint < total && row_used[row_hint]) {
+				row_hint++;
+			}
+			return start;
+		}
+	}
+	return -1;
+}
+
+void CanvasPainter::_free_range(int p_start, int p_count) {
+	for (int r = p_start; r < p_start + p_count && r < (int)row_used.size(); r++) {
+		row_used[r] = 0;
+	}
+	if (p_count > 0) {
+		row_hint = MIN(row_hint, p_start);
+	}
+}
+
 float *CanvasPainter::_alloc_rows(int p_count, int &r_row) {
 	// A two-row op must not straddle a page boundary.
 	if (p_count > 1 && (next_row % tex_rows) + p_count > tex_rows) {
 		next_row += tex_rows - (next_row % tex_rows);
 	}
-	ERR_FAIL_COND_V_MSG(next_row + p_count > tex_rows * tex_pages, nullptr, "html_ui: display list exceeds the ops texture.");
+	if (next_row + p_count > row_limit) {
+		ERR_PRINT_ONCE("html_ui: a painter node needs more rows than its bound.");
+		alloc_failed = true;
+		return nullptr;
+	}
 	r_row = next_row;
 	next_row += p_count;
+	rows_dirty = true;
 	const int width = 64 * tex_pages;
 	const int page = r_row / tex_rows;
 	const int y = r_row % tex_rows;
@@ -472,6 +533,67 @@ float *CanvasPainter::_alloc_rows(int p_count, int &r_row) {
 		}
 	}
 	return base;
+}
+
+// ---- Keys and digests
+
+static _FORCE_INLINE_ uint64_t hmix(uint64_t p_h, uint64_t p_w) {
+	p_h = (p_h ^ p_w) * 0x9E3779B97F4A7C15ULL;
+	return p_h ^ (p_h >> 32);
+}
+
+static uint64_t hbytes(uint64_t p_h, const void *p_data, size_t p_size) {
+	const uint8_t *b = static_cast<const uint8_t *>(p_data);
+	while (p_size >= 8) {
+		uint64_t w;
+		memcpy(&w, b, 8);
+		p_h = hmix(p_h, w);
+		b += 8;
+		p_size -= 8;
+	}
+	if (p_size > 0) {
+		uint64_t w = 0;
+		memcpy(&w, b, p_size);
+		p_h = hmix(p_h, w ^ ((uint64_t)p_size << 56));
+	}
+	return p_h;
+}
+
+static _FORCE_INLINE_ uint64_t hfloat(uint64_t p_h, float p_v) {
+	uint32_t bits;
+	memcpy(&bits, &p_v, 4);
+	return hmix(p_h, bits);
+}
+
+static uint64_t hshadow(uint64_t p_h, const Shadow &p_s) {
+	p_h = hbytes(p_h, &p_s.color, sizeof(Color));
+	p_h = hfloat(p_h, p_s.offset_x);
+	p_h = hfloat(p_h, p_s.offset_y);
+	p_h = hfloat(p_h, p_s.blur);
+	p_h = hfloat(p_h, p_s.spread);
+	return hmix(p_h, p_s.inset ? 1 : 0);
+}
+
+static uint64_t hlength(uint64_t p_h, const Length &p_l) {
+	p_h = hmix(p_h, (uint64_t)p_l.kind);
+	p_h = hfloat(p_h, p_l.px);
+	p_h = hfloat(p_h, p_l.percent);
+	return hmix(p_h, p_l.calc.is_valid() ? (uint64_t)p_l.calc->get_instance_id() : 0);
+}
+
+static uint64_t hgradient(uint64_t p_h, const Gradient &p_g) {
+	p_h = hmix(p_h, (uint64_t)p_g.kind | ((uint64_t)p_g.repeating << 8) | ((uint64_t)p_g.to_corner << 16) | ((uint64_t)p_g.radial_circle << 24) | ((uint64_t)p_g.radial_extent << 32));
+	p_h = hfloat(p_h, p_g.angle_deg);
+	for (int i = 0; i < 2; i++) {
+		p_h = hlength(p_h, p_g.radial_size[i]);
+		p_h = hlength(p_h, p_g.center[i]);
+	}
+	for (const ColorStop &cs : p_g.stops) {
+		p_h = hbytes(p_h, &cs.color, sizeof(Color));
+		p_h = hlength(p_h, cs.position);
+		p_h = hmix(p_h, cs.is_hint ? 1 : 0);
+	}
+	return hmix(p_h, (uint64_t)p_g.stops.size());
 }
 
 static _FORCE_INLINE_ void put4(float *p_row, int p_slot, float a, float b, float c, float d) {
@@ -501,6 +623,9 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 	// address. Left of 4 * width means "an op": plain draws have UV in [0, 1].
 	const Rect2 src(Vector2(4.0f * width + page * 64, (float)y), Vector2());
 	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, ops_texture, src, Color(1, 1, 1, 1));
+	if (record_digest) { // not the row: where the data went is the allocator's business
+		cur_digest = hbytes(cur_digest, &p_rect, sizeof(Rect2));
+	}
 }
 
 void CanvasPainter::_draw_box(const PaintOp &p_op) {
@@ -752,6 +877,10 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 		return;
 	}
 	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, p_op.color);
+	if (record_digest) {
+		cur_digest = hbytes(hmix(cur_digest, p_op.texture.get_id()), &p_op.shape.rect, sizeof(Rect2));
+		cur_digest = hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &p_op.color, sizeof(Color));
+	}
 }
 
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
@@ -765,6 +894,24 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	const ComputedStyle *style = box.style;
 	RID run = _run();
 	const Vector2 origin(frag.rect.position.x, frag.baseline);
+	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
+		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
+		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
+		const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
+		const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
+		for (int64_t g = 0; g < glyph_count; g++) {
+			cur_digest = hmix(cur_digest, (uint64_t)glyphs[g].index | ((uint64_t)glyphs[g].count << 32) | ((uint64_t)glyphs[g].repeat << 48));
+			cur_digest = hmix(cur_digest, glyphs[g].font_rid.get_id());
+			cur_digest = hfloat(hfloat(hfloat(cur_digest, glyphs[g].advance), glyphs[g].x_off), glyphs[g].y_off);
+			cur_digest = hmix(cur_digest, (uint64_t)glyphs[g].font_size);
+		}
+		if (style) {
+			for (const Shadow &sh : style->text_shadow) {
+				cur_digest = hshadow(cur_digest, sh);
+			}
+			cur_digest = hmix(cur_digest, style->text_decoration_line);
+		}
+	}
 	// Layout measures letter- and word-spacing itself (inline_layout.cpp keeps the TextServer's spacing at 0), so the glyphs
 	// are given the same spacing here, rounded to whole pixels as the TextServer takes it; the stretch below absorbs the rest.
 	if (style && (style->letter_spacing != 0.0f || style->word_spacing != 0.0f)) {
@@ -822,71 +969,96 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 }
 
-void CanvasPainter::_push_clip(const PaintOp &p_op) {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	Level &top = stack[stack.size() - 1];
-	top.run = RID();
-	RID item = _new_item(top.item);
-	Level lv;
-	lv.item = item;
-	if (!p_op.shape.is_rounded()) {
-		// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
-		rs->canvas_item_set_clip(item, true);
-		rs->canvas_item_set_custom_rect(item, true, p_op.shape.rect);
-	} else {
-		// A rounded clip: the item draws the shape itself and, as a clip-only canvas group, masks its children with it.
-		if (!mask_material.is_valid()) {
-			mask_material = rs->material_create();
-			rs->material_set_shader(mask_material, get_shared_mask_shader());
-			rs->material_set_param(mask_material, "ops", ops_texture);
-		}
-		rs->canvas_item_set_material(item, mask_material);
-		rs->canvas_item_set_canvas_group_mode(item, RSE::CANVAS_GROUP_MODE_CLIP_ONLY, 5.0f, false, 0.0f, false);
-		PaintOp mask;
-		mask.shape = p_op.shape;
-		mask.color = Color(1, 1, 1, 1);
-		lv.draws_on_item = true;
-		stack.push_back(lv);
-		_draw_box(mask);
-		stack[stack.size() - 1].draws_on_item = false;
-		return;
+
+// Everything a draw op puts on the canvas, and nothing else (no box ids, no list positions), so that the key of a run of ops
+// stays the same when the ops around it come and go.
+uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
+	uint64_t h = hmix(0x51ED270B0A5D4C3BULL, (uint64_t)p_op.type);
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_OUTLINE:
+		case PAINT_FOCUS_RING:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hbytes(h, &p_op.color, sizeof(Color));
+			h = hbytes(h, p_op.border_widths, sizeof(p_op.border_widths));
+			h = hbytes(h, p_op.border_colors, sizeof(p_op.border_colors));
+			h = hbytes(h, p_op.border_styles, sizeof(p_op.border_styles));
+			break;
+		case PAINT_SHADOW:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hshadow(h, p_op.shadow);
+			break;
+		case PAINT_GRADIENT:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
+			h = hmix(h, p_op.repeat_flags);
+			if (list && p_op.gradient_index >= 0 && p_op.gradient_index < list->gradients.size()) {
+				h = hgradient(h, list->gradients[p_op.gradient_index]);
+			}
+			break;
+		case PAINT_IMAGE:
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
+			h = hbytes(h, &p_op.color, sizeof(Color));
+			h = hmix(h, p_op.texture.get_id());
+			break;
+		case PAINT_TEXT: {
+			h = hbytes(h, &p_op.color, sizeof(Color));
+			if (!tree || p_op.box < 0 || p_op.box >= (BoxId)tree->boxes.size()) {
+				break;
+			}
+			const Box &box = tree->boxes[p_op.box];
+			if (p_op.text_fragment < 0 || p_op.text_fragment >= box.text_fragments.size()) {
+				break;
+			}
+			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
+			h = hbytes(h, &frag.rect, sizeof(Rect2));
+			h = hfloat(h, frag.baseline);
+			h = hmix(h, frag.ellipsis ? 1 : 0);
+			// The glyphs themselves, not the shaped text's RID: a layout from scratch makes every RID new and draws the same.
+			if (frag.shaped.is_valid()) {
+				const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
+				const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
+				for (int64_t g = 0; g < glyph_count; g++) {
+					const Glyph &gl = glyphs[g];
+					h = hmix(h, (uint64_t)(uint32_t)gl.index | ((uint64_t)(uint32_t)gl.count << 32));
+					h = hmix(h, gl.font_rid.get_id());
+					h = hmix(h, (uint64_t)(uint32_t)gl.font_size | ((uint64_t)(uint32_t)gl.repeat << 32));
+					h = hmix(h, (uint64_t)gl.flags);
+					h = hfloat(hfloat(hfloat(h, gl.advance), gl.x_off), gl.y_off);
+				}
+			}
+			if (const ComputedStyle *style = box.style) {
+				h = hfloat(h, style->letter_spacing);
+				h = hfloat(h, style->word_spacing);
+				for (const Shadow &sh : style->text_shadow) {
+					h = hshadow(h, sh);
+				}
+				h = hmix(h, style->text_decoration_line);
+				if (style->text_decoration_line != 0) {
+					h = hbytes(h, &style->text_decoration_color, sizeof(Color));
+					h = hlength(h, style->text_decoration_thickness);
+				}
+			}
+		} break;
+		case PAINT_PUSH_CLIP:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			break;
+		case PAINT_PUSH_LAYER:
+			h = hfloat(h, p_op.opacity);
+			h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+			break;
+		default:
+			break;
 	}
-	stack.push_back(lv);
+	return h;
 }
 
-void CanvasPainter::_push_layer(const PaintOp &p_op) {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	Level &top = stack[stack.size() - 1];
-	top.run = RID();
-	RID item = _new_item(top.item);
-	rs->canvas_item_set_transform(item, p_op.transform);
-	if (p_op.opacity < 1.0f) {
-		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
-		rs->canvas_item_set_canvas_group_mode(item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
-		rs->canvas_item_set_modulate(item, Color(1, 1, 1, p_op.opacity));
-	}
-	Level lv;
-	lv.item = item;
-	stack.push_back(lv);
-}
-
-void CanvasPainter::_pop() {
-	if (stack.size() > 1) {
-		stack.remove_at(stack.size() - 1);
-	}
-}
-
-void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent) {
-	clear();
-	tree = &p_tree;
-	list = &p_list;
-	parent_item = p_parent;
-	if (!is_available() || !p_parent.is_valid()) {
-		return;
-	}
-	int rows = 1;
-	for (const PaintOp &op : p_list.ops) {
-		switch (op.type) {
+// The rows a run of ops can need at most (a gradient takes two, and one more for the page boundary it may not straddle).
+int CanvasPainter::_run_rows(int p_begin, int p_end) const {
+	int rows = 0;
+	for (int i = p_begin; i < p_end; i++) {
+		switch (list->ops[i].type) {
 			case PAINT_BOX:
 			case PAINT_SHADOW:
 			case PAINT_OUTLINE:
@@ -894,23 +1066,142 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 				rows += 1;
 				break;
 			case PAINT_GRADIENT:
-				rows += 3; // two rows, plus possible padding to a page boundary
-				break;
-			case PAINT_PUSH_CLIP:
-				rows += 1;
+				rows += 3;
 				break;
 			default:
 				break;
 		}
 	}
-	_ensure_capacity(rows);
-	next_row = 0;
+	return rows;
+}
 
-	Level root;
-	root.item = _new_item(p_parent);
-	stack.push_back(root);
+uint64_t CanvasPainter::_rows_digest(int p_start, int p_count) const {
+	uint64_t h = 0xD16E57ULL;
+	const int width = 64 * tex_pages;
+	const float *base = reinterpret_cast<const float *>(ops_bytes.ptr());
+	for (int r = p_start; r < p_start + p_count; r++) {
+		const float *row = base + (size_t)(r % tex_rows) * width + (size_t)(r / tex_rows) * 64;
+		bool zero = true;
+		for (int i = 0; i < 64 && zero; i++) {
+			zero = row[i] == 0.0f && !Math::is_nan(row[i]);
+		}
+		if (!zero) { // Padding rows (a gradient that may not straddle a page) are zero, wherever they fall.
+			h = hbytes(h, row, 64 * sizeof(float));
+		}
+	}
+	return h;
+}
 
-	for (const PaintOp &op : p_list.ops) {
+uint64_t CanvasPainter::_fold_digest(const Node *p_node) const {
+	uint64_t h = hmix((uint64_t)p_node->kind + 1, p_node->digest);
+	h = hmix(h, (uint64_t)p_node->children.size());
+	for (const Node *child : p_node->children) {
+		h = hmix(h, _fold_digest(child));
+	}
+	return h;
+}
+
+uint64_t CanvasPainter::get_recorded_digest() const {
+	return root ? _fold_digest(root) : 0;
+}
+
+bool CanvasPainter::_check_node(const Node *p_node, LocalVector<int> &r_owner, int p_depth, String &r_error) const {
+	if (p_node->row_count > 0) {
+		if (p_node->row_start < 0 || p_node->row_start + p_node->row_count > (int)row_used.size()) {
+			r_error = "a node's rows lie outside the texture";
+			return false;
+		}
+		for (int r = p_node->row_start; r < p_node->row_start + p_node->row_count; r++) {
+			if (!row_used[r]) {
+				r_error = vformat("row %d of a node is not marked used", r);
+				return false;
+			}
+			if (r_owner[r]) {
+				r_error = vformat("row %d is owned twice", r);
+				return false;
+			}
+			r_owner[r] = 1;
+		}
+		if (record_digest && p_node->rows_digest != _rows_digest(p_node->row_start, p_node->row_count)) {
+			r_error = vformat("the rows %d..%d changed after their node was recorded", p_node->row_start, p_node->row_start + p_node->row_count - 1);
+			return false;
+		}
+	}
+	int k = 0;
+	for (const Node *child : p_node->children) {
+		if (child->index != k) {
+			r_error = vformat("a child has draw index %d, expected %d", child->index, k);
+			return false;
+		}
+		k++;
+		if (!_check_node(child, r_owner, p_depth + 1, r_error)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CanvasPainter::check_integrity(String &r_error) const {
+	if (!root) {
+		return true;
+	}
+	LocalVector<int> owner;
+	owner.resize(row_used.size());
+	for (uint32_t i = 0; i < owner.size(); i++) {
+		owner[i] = 0;
+	}
+	if (!_check_node(root, owner, 0, r_error)) {
+		return false;
+	}
+	for (uint32_t i = 0; i < owner.size(); i++) {
+		if (row_used[i] && !owner[i]) {
+			r_error = vformat("row %d is marked used and no node owns it", (int)i);
+			return false;
+		}
+	}
+	return true;
+}
+
+// ---- Recording
+
+void CanvasPainter::_begin_record(RID p_item, int p_start, int p_count) {
+	stack.clear();
+	Level lv;
+	lv.item = p_item;
+	lv.run = p_item;
+	lv.draws_on_item = true;
+	stack.push_back(lv);
+	next_row = p_start;
+	row_limit = p_start + p_count;
+	cur_digest = 0xC0FFEEULL;
+}
+
+// Gives back the rows the node did not use and, for the tests, digests what it recorded.
+void CanvasPainter::_end_record(Node *p_node) {
+	const int used = next_row - p_node->row_start;
+	if (used < p_node->row_count) {
+		_free_range(p_node->row_start + used, p_node->row_count - used);
+		p_node->row_count = used;
+	}
+	if (record_digest) {
+		p_node->rows_digest = _rows_digest(p_node->row_start, p_node->row_count);
+		p_node->digest = hmix(cur_digest, p_node->rows_digest);
+	}
+	stack.clear();
+}
+
+void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
+	const int rows = _run_rows(p_spec.op_begin, p_spec.op_end);
+	const int start = _alloc_range(rows);
+	if (start < 0) {
+		alloc_failed = true;
+		return;
+	}
+	p_node->row_start = start;
+	p_node->row_count = rows;
+	_begin_record(p_node->item, start, rows);
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		const PaintOp &op = list->ops[i];
 		switch (op.type) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
@@ -929,23 +1220,332 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			case PAINT_TEXT:
 				_draw_text(op);
 				break;
+			default:
+				break; // PAINT_SLOT: the view positions the Control; nothing is drawn.
+		}
+	}
+	_end_record(p_node);
+}
+
+void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (p_spec.kind == Node::CLIP) {
+		if (!op.shape.is_rounded()) {
+			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
+			rs->canvas_item_set_clip(p_node->item, true);
+			rs->canvas_item_set_custom_rect(p_node->item, true, op.shape.rect);
+			if (record_digest) {
+				p_node->digest = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
+			}
+			return;
+		}
+		// A rounded clip: the item draws the shape itself and, as a clip-only canvas group, masks its children with it.
+		if (!mask_material.is_valid()) {
+			mask_material = rs->material_create();
+			rs->material_set_shader(mask_material, get_shared_mask_shader());
+			rs->material_set_param(mask_material, "ops", ops_texture);
+		}
+		rs->canvas_item_set_material(p_node->item, mask_material);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_CLIP_ONLY, 5.0f, false, 0.0f, false);
+		const int start = _alloc_range(1);
+		if (start < 0) {
+			alloc_failed = true;
+			return;
+		}
+		p_node->row_start = start;
+		p_node->row_count = 1;
+		PaintOp mask;
+		mask.shape = op.shape;
+		mask.color = Color(1, 1, 1, 1);
+		_begin_record(p_node->item, start, 1);
+		_draw_box(mask);
+		_end_record(p_node);
+		return;
+	}
+	rs->canvas_item_set_transform(p_node->item, op.transform);
+	if (op.opacity < 1.0f) {
+		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, op.opacity));
+	}
+	if (record_digest) {
+		p_node->digest = hfloat(hbytes(0x1A4E2ULL, &op.transform, sizeof(Transform2D)), op.opacity);
+	}
+}
+
+CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
+	const Spec &spec = specs[p_spec];
+	Node *node = memnew(Node);
+	node->kind = spec.kind;
+	node->key = spec.key;
+	node->content = spec.content;
+	node->item = _new_item(p_parent->item);
+	stats.created++;
+	if (spec.kind == Node::RUN) {
+		RenderingServer::get_singleton()->canvas_item_set_material(node->item, material);
+		_record_run(node, spec);
+	} else {
+		_record_group(node, spec);
+		_reconcile(node, p_spec);
+	}
+	return node;
+}
+
+// Makes p_node's children the nodes of spec p_spec: nodes with the same key are kept, the rest are freed or recorded.
+void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
+	LocalVector<Node *> old;
+	for (Node *child : p_node->children) {
+		old.push_back(child);
+	}
+	p_node->children.clear();
+	LocalVector<uint8_t> taken;
+	taken.resize(old.size());
+	for (uint32_t i = 0; i < taken.size(); i++) {
+		taken[i] = 0;
+	}
+	LocalVector<Node *> matched;
+	LocalVector<int> spec_of;
+	HashMap<uint64_t, LocalVector<int>> by_key;
+	bool indexed = false;
+	uint32_t cursor = 0;
+	for (int s = specs[p_spec].first_child; s >= 0; s = specs[s].next) {
+		const uint64_t key = specs[s].key;
+		Node *match = nullptr;
+		while (cursor < old.size() && taken[cursor]) {
+			cursor++;
+		}
+		if (cursor < old.size() && old[cursor]->key == key) {
+			match = old[cursor];
+			taken[cursor] = 1;
+			cursor++;
+		} else if (old.size() > 0) {
+			if (!indexed) {
+				for (uint32_t i = 0; i < old.size(); i++) {
+					if (!taken[i]) {
+						by_key[old[i]->key].push_back((int)i);
+					}
+				}
+				indexed = true;
+			}
+			if (LocalVector<int> *candidates = by_key.getptr(key)) {
+				for (int idx : *candidates) {
+					if (!taken[idx]) {
+						taken[idx] = 1;
+						match = old[idx];
+						break;
+					}
+				}
+			}
+		}
+		matched.push_back(match);
+		spec_of.push_back(s);
+	}
+	// Free before recording, so the rows of what goes can be taken by what comes.
+	for (uint32_t i = 0; i < old.size(); i++) {
+		if (!taken[i]) {
+			_free_node(old[i]);
+		}
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (uint32_t k = 0; k < matched.size(); k++) {
+		Node *node = matched[k];
+		const Spec &spec = specs[spec_of[k]];
+		if (node) {
+			if (node->content != spec.content) {
+				_reconcile(node, spec_of[k]);
+				node->content = spec.content;
+			} else {
+				stats.kept++;
+			}
+		} else {
+			node = _create_node(p_node, spec_of[k]);
+		}
+		if (node->index != (int)k) {
+			// Sibling canvas items are sorted by draw index (unstable otherwise): keep the list's order.
+			rs->canvas_item_set_draw_index(node->item, (int)k);
+			node->index = (int)k;
+		}
+		p_node->children.push_back(node);
+		if (alloc_failed) {
+			// The caller starts again with a bigger texture. Nodes not reached yet are freed with the tree.
+			for (uint32_t j = k + 1; j < matched.size(); j++) {
+				if (matched[j]) {
+					p_node->children.push_back(matched[j]);
+				}
+			}
+			return;
+		}
+	}
+}
+
+// ---- Cutting the display list into nodes
+
+int CanvasPainter::_add_spec(int p_parent, const Spec &p_spec) {
+	const int idx = (int)specs.size();
+	specs.push_back(p_spec);
+	Spec &parent = specs[p_parent];
+	if (parent.last_child >= 0) {
+		specs[parent.last_child].next = idx;
+	} else {
+		parent.first_child = idx;
+	}
+	specs[p_parent].last_child = idx;
+	return idx;
+}
+
+void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_list) {
+	// Runs end where the op's own hash says so (about one op in 32, after at least 8), so the cuts find their places again
+	// after an op is inserted or removed; and they end at RUN_MAX in any case.
+	static const int RUN_MIN = 8;
+	static const int RUN_MAX = 128;
+	static const uint64_t RUN_MASK = 31;
+	struct Frame {
+		int spec = 0;
+		int begin = -1;
+		int end = -1;
+		int count = 0;
+		uint64_t key = 0;
+		uint64_t acc = 0;
+	};
+	tree = &p_tree;
+	list = &p_list;
+	specs.clear();
+	Spec root_spec;
+	root_spec.kind = Node::ROOT;
+	specs.push_back(root_spec);
+	LocalVector<Frame> frames;
+	frames.push_back(Frame());
+
+	auto flush_run = [&]() {
+		Frame &f = frames[frames.size() - 1];
+		if (f.count == 0) {
+			return;
+		}
+		Spec run;
+		run.kind = Node::RUN;
+		run.key = hmix(f.key, 0xA11CE);
+		run.content = run.key;
+		run.op_begin = f.begin;
+		run.op_end = f.end;
+		_add_spec(f.spec, run);
+		f.acc = hmix(f.acc, run.content);
+		f.begin = -1;
+		f.count = 0;
+		f.key = 0;
+	};
+	auto close_group = [&]() {
+		flush_run();
+		const Frame f = frames[frames.size() - 1];
+		frames.resize(frames.size() - 1);
+		Spec &group = specs[f.spec];
+		group.content = hmix(group.key, f.acc);
+		Frame &parent = frames[frames.size() - 1];
+		parent.acc = hmix(parent.acc, group.content);
+	};
+
+	for (int i = 0; i < p_list.ops.size(); i++) {
+		const PaintOp &op = p_list.ops[i];
+		switch (op.type) {
+			case PAINT_SLOT:
+				break;
 			case PAINT_PUSH_CLIP:
-				_push_clip(op);
-				break;
-			case PAINT_PUSH_LAYER:
-				_push_layer(op);
-				break;
+			case PAINT_PUSH_LAYER: {
+				flush_run();
+				Spec group;
+				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : Node::LAYER;
+				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
+				group.op_begin = i;
+				group.op_end = i + 1;
+				Frame f;
+				f.spec = _add_spec(frames[frames.size() - 1].spec, group);
+				frames.push_back(f);
+			} break;
 			case PAINT_POP_CLIP:
 			case PAINT_POP_LAYER:
-				_pop();
+				if (frames.size() > 1) {
+					close_group();
+				}
 				break;
-			case PAINT_SLOT:
-				break; // The view positions the Control; nothing is drawn.
+			default: {
+				const uint64_t h = _hash_op(op);
+				Frame &f = frames[frames.size() - 1];
+				if (f.count == 0) {
+					f.begin = i;
+				}
+				f.end = i + 1;
+				f.count++;
+				f.key = hmix(f.key, h);
+				if (f.count >= RUN_MAX || (f.count >= RUN_MIN && (h >> 7 & RUN_MASK) == 0)) {
+					flush_run();
+				}
+			} break;
 		}
 	}
 	// Anything left open (an unbalanced list) closes with the replay.
+	while (frames.size() > 1) {
+		close_group();
+	}
+	flush_run();
+	Frame &top = frames[0];
+	specs[0].content = hmix(top.acc, 0x2007);
+}
+
+// ---- Replay
+
+void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent, bool p_full) {
+	tree = &p_tree;
+	list = &p_list;
+	if (!is_available() || !p_parent.is_valid()) {
+		clear();
+		return;
+	}
+	_build_specs(p_tree, p_list);
+	stats = Stats();
+	bool full = p_full || !root || parent_item != p_parent || !ops_texture.is_valid();
+	parent_item = p_parent;
+	rows_dirty = false;
+	alloc_failed = false;
+	if (!full) {
+		if (root->content == specs[0].content) {
+			stats.rows = _count_rows_used(); // Nothing changed: no item is touched, nothing is uploaded.
+			return;
+		}
+		_reconcile(root, 0);
+		root->content = specs[0].content;
+		full = alloc_failed;
+	}
+	if (full) {
+		_clear_tree();
+		stats = Stats();
+		stats.full = true;
+		alloc_failed = false;
+		int rows = 1;
+		for (const Spec &spec : specs) {
+			rows += spec.kind == Node::RUN ? _run_rows(spec.op_begin, spec.op_end) : (spec.kind == Node::CLIP ? 1 : 0);
+		}
+		_ensure_capacity(rows + rows / 4 + 16);
+		root = memnew(Node);
+		root->kind = Node::ROOT;
+		root->item = _new_item(p_parent);
+		root->content = specs[0].content;
+		stats.created++;
+		_reconcile(root, 0);
+		ERR_FAIL_COND_MSG(alloc_failed, "html_ui: display list exceeds the ops texture.");
+	}
 	stack.clear();
-	_upload();
+	stats.rows = _count_rows_used();
+	if (rows_dirty) {
+		_upload();
+	}
+}
+
+int CanvasPainter::_count_rows_used() const {
+	int n = 0;
+	for (uint32_t i = 0; i < row_used.size(); i++) {
+		n += row_used[i] ? 1 : 0;
+	}
+	return n;
 }
 
 void CanvasPainter::_upload() {
@@ -955,6 +1555,8 @@ void CanvasPainter::_upload() {
 	const int width = 64 * tex_pages;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	RenderingServer::get_singleton()->texture_2d_update(ops_texture, img);
+	stats.uploaded = true;
+	rows_dirty = false;
 }
 
 } // namespace HtmlUI
