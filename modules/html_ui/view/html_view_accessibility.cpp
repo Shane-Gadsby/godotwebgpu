@@ -290,13 +290,13 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	r_env.min_font_size = MAX(min_font_size, project_a11y.min_font_size);
 }
 
-#define A11Y_SETTER(m_name, m_type, m_var)       \
+#define A11Y_SETTER(m_name, m_type, m_var) \
 	void HtmlView::set_##m_name(m_type p_value) { \
-		if (m_var == p_value) {                   \
-			return;                               \
-		}                                         \
-		m_var = p_value;                          \
-		queue_update();                           \
+		if (m_var == p_value) { \
+			return; \
+		} \
+		m_var = p_value; \
+		queue_update(); \
 	}
 
 A11Y_SETTER(color_scheme, ColorScheme, color_scheme)

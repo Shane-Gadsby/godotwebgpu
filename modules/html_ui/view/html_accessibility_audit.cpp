@@ -29,7 +29,6 @@
 /**************************************************************************/
 
 #include "html_accessibility.h"
-
 #include "html_view.h"
 
 #include "core/math/math_funcs.h"

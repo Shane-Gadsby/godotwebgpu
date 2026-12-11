@@ -28,9 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "css_values.h"
-
 #include "../dom/html_dom.h"
+#include "css_values.h"
 
 // Forced colours mode (CSS Color Adjust 1, section 3; media query `forced-colors: active`). The page's colours are replaced
 // by a small system palette, as Windows High Contrast does: text takes CanvasText (LinkText on links, GrayText when disabled,

@@ -161,8 +161,14 @@ String normalise(const String &p_text) {
 
 struct Hasher {
 	uint64_t h = 0xcbf29ce484222325ull;
-	void add(uint64_t p_v) { h = (h ^ p_v) * 0x100000001b3ull; h ^= h >> 29; }
-	void add(const String &p_s) { add((uint64_t)p_s.hash()); add((uint64_t)p_s.length()); }
+	void add(uint64_t p_v) {
+		h = (h ^ p_v) * 0x100000001b3ull;
+		h ^= h >> 29;
+	}
+	void add(const String &p_s) {
+		add((uint64_t)p_s.hash());
+		add((uint64_t)p_s.length());
+	}
 	void add(double p_v) { add((uint64_t)(int64_t)Math::round(p_v * 100.0)); }
 	void add(const Rect2 &p_r) {
 		add((uint64_t)(int64_t)Math::round(p_r.position.x * 2.0));
