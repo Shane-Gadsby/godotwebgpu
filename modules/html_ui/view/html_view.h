@@ -138,6 +138,17 @@ private:
 	Size2 min_size_cache;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
+	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
+	// is a portal call on Linux) and almost never change: they are asked once a second, not on every update.
+	struct SystemEnv {
+		uint64_t polled_usec = 0;
+		bool valid = false;
+		float device_pixel_ratio = 1.0f;
+		bool prefers_dark = false;
+		bool prefers_reduced_motion = false;
+		bool touch_only = false;
+	};
+	mutable SystemEnv system_env;
 	bool gamepad_connected = false;
 	Size2 laid_out_size = Size2(-1, -1);
 

@@ -310,19 +310,30 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	env.viewport_size = get_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds) {
-		int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
-		if (is_inside_tree() && get_window()) {
-			screen = ds->window_get_current_screen(get_window()->get_window_id());
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (!system_env.valid || now - system_env.polled_usec > 1000000) {
+		DisplayServer *ds = DisplayServer::get_singleton();
+		SystemEnv sys;
+		sys.valid = true;
+		sys.polled_usec = now;
+		if (ds) {
+			int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
+			if (is_inside_tree() && get_window()) {
+				screen = ds->window_get_current_screen(get_window()->get_window_id());
+			}
+			sys.device_pixel_ratio = ds->screen_get_scale(screen);
+			sys.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
+			sys.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
+			sys.touch_only = ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE);
 		}
-		env.device_pixel_ratio = ds->screen_get_scale(screen);
-		env.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
-		env.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
-		if (ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE)) {
-			env.hover = false;
-			env.pointer_fine = false;
-		}
+		system_env = sys;
+	}
+	env.device_pixel_ratio = system_env.device_pixel_ratio;
+	env.prefers_dark = system_env.prefers_dark;
+	env.prefers_reduced_motion = system_env.prefers_reduced_motion;
+	if (system_env.touch_only) {
+		env.hover = false;
+		env.pointer_fine = false;
 	}
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
@@ -782,6 +793,7 @@ void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+			system_env.valid = false; // Another window or screen may answer differently.
 			set_process_internal(true);
 			if (Input::get_singleton()) {
 				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
