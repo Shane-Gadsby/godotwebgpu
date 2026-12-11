@@ -30,10 +30,10 @@
 
 #pragma once
 
+#include "scene/resources/font.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
-#include "scene/resources/font.h"
 
 // Flex and grid layout (flexgrid work package). Every expected number is worked out by hand from the CSS Flexbox 1 and
 // CSS Grid 2 algorithms; the comment above each case shows the arithmetic.

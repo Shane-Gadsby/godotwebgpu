@@ -1,0 +1,148 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 166,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 6,
+   "w": 800,
+   "h": 154,
+   "text": []
+  },
+  {
+   "path": "html>body>details:nth-child(1)",
+   "id": "d1",
+   "tag": "details",
+   "x": 6,
+   "y": 6,
+   "w": 788,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>details:nth-child(1)>summary:nth-child(1)",
+   "id": "s1",
+   "tag": "summary",
+   "x": 6,
+   "y": 6,
+   "w": 788,
+   "h": 24,
+   "text": [
+    [
+     24.938,
+     8,
+     112.297,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>details:nth-child(2)",
+   "id": "d2",
+   "tag": "details",
+   "x": 6,
+   "y": 36,
+   "w": 788,
+   "h": 84,
+   "text": []
+  },
+  {
+   "path": "html>body>details:nth-child(2)>summary:nth-child(1)",
+   "id": "s2",
+   "tag": "summary",
+   "x": 6,
+   "y": 36,
+   "w": 788,
+   "h": 24,
+   "text": [
+    [
+     24.938,
+     38,
+     100.391,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>details:nth-child(2)>div:nth-child(2)",
+   "id": "c",
+   "tag": "div",
+   "x": 22,
+   "y": 64,
+   "w": 772,
+   "h": 20,
+   "text": [
+    [
+     22,
+     64,
+     123.781,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>details:nth-child(2)>p:nth-child(3)",
+   "id": "p2",
+   "tag": "p",
+   "x": 6,
+   "y": 100,
+   "w": 788,
+   "h": 20,
+   "text": [
+    [
+     6,
+     100,
+     55.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>details:nth-child(3)",
+   "id": "d3",
+   "tag": "details",
+   "x": 6,
+   "y": 136,
+   "w": 788,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>details:nth-child(3)>summary:nth-child(1)",
+   "id": "s3",
+   "tag": "summary",
+   "x": 6,
+   "y": 136,
+   "w": 788,
+   "h": 24,
+   "text": [
+    [
+     24.938,
+     138,
+     114.813,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "display_details",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

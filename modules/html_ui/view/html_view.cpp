@@ -56,6 +56,7 @@ HtmlView::HtmlView() {
 }
 
 HtmlView::~HtmlView() {
+	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
@@ -207,6 +208,13 @@ void HtmlView::_collect_document_sheets() {
 void HtmlView::_rebuild_sheet_entries() {
 	sheet_entries.clear();
 	int order = 0;
+	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
+		StyleSheetEntry e;
+		e.sheet = &s->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		StyleSheetEntry e;
 		e.sheet = &s->get_data();
@@ -231,6 +239,7 @@ void HtmlView::_rebuild_sheet_entries() {
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
@@ -269,6 +278,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
 	}
+	components.expand_all(*this); // components
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -503,6 +513,7 @@ void HtmlView::_apply_scroll_offsets() {
 			it->value = b.scroll_offset;
 		}
 	}
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 }
 
 Vector2 HtmlView::_max_scroll(BoxId p_box) const {
@@ -611,7 +622,20 @@ void HtmlView::_update_min_size() {
 	}
 }
 
+void HtmlView::set_content_minimum_size(bool p_enabled) {
+	if (content_minimum_size == p_enabled) {
+		return;
+	}
+	content_minimum_size = p_enabled;
+	min_size_cache = Size2();
+	min_size_requested = false;
+	update_minimum_size();
+}
+
 Size2 HtmlView::get_minimum_size() const {
+	if (!content_minimum_size) {
+		return Control::get_minimum_size();
+	}
 	HtmlView *self = const_cast<HtmlView *>(this);
 	if (!min_size_requested) {
 		self->min_size_requested = true;
@@ -852,6 +876,7 @@ void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	if (!layout_tree.boxes.is_empty()) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
 	}
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	_position_slots();
 	paint_forced = true;
 	queue_update();
@@ -925,7 +950,20 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 	Array result;
 	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), result, "The element is not valid.");
 	update_now();
+	// The engine lists one entry per longhand a declaration expands to (`gap: 8px` is row-gap and column-gap): one row per
+	// declaration as written, overridden only when every longhand of it is.
+	HashMap<String, int> by_declaration;
 	for (const MatchedDeclaration &m : style_engine.get_matched_declarations(dom, p_element->node)) {
+		if (m.declaration_index >= 0) {
+			const String key = vformat("%s:%d:%d:%d", itos((int64_t)(intptr_t)m.sheet), m.rule_index, m.declaration_index, (int)m.origin);
+			HashMap<String, int>::Iterator it = by_declaration.find(key);
+			if (it) {
+				Dictionary first = result[it->value];
+				first["overridden"] = bool(first["overridden"]) && m.overridden;
+				continue;
+			}
+			by_declaration[key] = result.size();
+		}
 		Dictionary d;
 		String kind = "ua";
 		String selector, sheet_path, property, value;
@@ -948,6 +986,23 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 					if (sh->get_path().is_empty()) {
 						n++;
 					}
+				}
+			}
+		}
+		if (!m.sheet && m.origin == ORIGIN_INLINE && m.declaration_index >= 0) {
+			// The style attribute: the engine keeps no sheet for it, so read the declaration from the attribute's text.
+			const String *style_text = dom.get_attribute(p_element->node, StringName("style"));
+			if (style_text) {
+				Vector<CssDeclaration> decls;
+				css_parse_declaration_list(*style_text, decls);
+				if (m.declaration_index < decls.size()) {
+					const CssDeclaration &decl = decls[m.declaration_index];
+					property = String(decl.name);
+					important = decl.important;
+					if (decl.value_span.is_valid()) {
+						value = style_text->substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
+					}
+					selector = "element.style";
 				}
 			}
 		}
@@ -1077,19 +1132,30 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_stylesheets"), &HtmlView::get_stylesheets);
 	ClassDB::bind_method(D_METHOD("set_user_agent_stylesheet", "enabled"), &HtmlView::set_user_agent_stylesheet);
 	ClassDB::bind_method(D_METHOD("get_user_agent_stylesheet"), &HtmlView::get_user_agent_stylesheet);
+	ClassDB::bind_method(D_METHOD("set_script_handlers_enabled", "enabled"), &HtmlView::set_script_handlers_enabled);
+	ClassDB::bind_method(D_METHOD("get_script_handlers_enabled"), &HtmlView::get_script_handlers_enabled);
 	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView::set_focus_on_click);
 	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView::get_focus_on_click);
 	ClassDB::bind_method(D_METHOD("set_mouse_passthrough_empty", "enabled"), &HtmlView::set_mouse_passthrough_empty);
 	ClassDB::bind_method(D_METHOD("get_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
+	ClassDB::bind_method(D_METHOD("set_content_minimum_size", "enabled"), &HtmlView::set_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("get_content_minimum_size"), &HtmlView::get_content_minimum_size);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "user_agent_stylesheet"), "set_user_agent_stylesheet", "get_user_agent_stylesheet");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "get_focus_on_click");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component_source", "tag", "html", "script"), &HtmlView::register_component_source, DEFVAL(Ref<Script>()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("unregister_component", "tag"), &HtmlView::unregister_component);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 

@@ -28,9 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "layout_internal.h"
-
 #include "../paint/display_list_builder.h"
+#include "layout_internal.h"
 
 #include "core/io/resource_loader.h"
 #include "scene/resources/texture.h"
@@ -49,7 +48,8 @@
 // - An inline element that has in-flow block-level children is split around them (CSS 2 section 9.2.1.1, `hoist_block`):
 //   the pieces and the blocks become siblings in the enclosing block container, and the pieces' runs get anonymous
 //   blocks in fix_up_container() as any inline run next to a block.
-// - display: table is a block container (tables are a later phase).
+// - Tables: table boxes and their parts are block containers told apart by their style's display; fix_up_container() adds the
+//   anonymous table boxes of CSS 2 section 17.2.1 and layout/table_layout.cpp lays them out.
 // - ::marker: `outside` markers are a separate out-of-flow-like child box the list item positions after its first line is
 //   known; `inside` markers are the first inline child.
 
@@ -62,7 +62,12 @@ struct BuildState {
 };
 
 bool is_block_level_display(Display p_display) {
-	return p_display == DISPLAY_BLOCK || p_display == DISPLAY_FLEX || p_display == DISPLAY_GRID || p_display == DISPLAY_FLOW_ROOT || p_display == DISPLAY_LIST_ITEM || p_display == DISPLAY_TABLE;
+	return p_display == DISPLAY_BLOCK || p_display == DISPLAY_FLEX || p_display == DISPLAY_GRID || p_display == DISPLAY_FLOW_ROOT || p_display == DISPLAY_LIST_ITEM || p_display == DISPLAY_TABLE || (p_display >= DISPLAY_TABLE_ROW_GROUP && p_display <= DISPLAY_TABLE_CAPTION);
+}
+
+// Every display value that lays out through the table algorithm or is a part of a table.
+bool is_table_display(Display p_display) {
+	return p_display >= DISPLAY_TABLE && p_display <= DISPLAY_TABLE_CAPTION;
 }
 
 Display blockify(Display p_display) {
@@ -75,6 +80,17 @@ Display blockify(Display p_display) {
 			return DISPLAY_FLEX;
 		case DISPLAY_INLINE_GRID:
 			return DISPLAY_GRID;
+		case DISPLAY_INLINE_TABLE:
+			return DISPLAY_TABLE;
+		case DISPLAY_TABLE_ROW_GROUP:
+		case DISPLAY_TABLE_HEADER_GROUP:
+		case DISPLAY_TABLE_FOOTER_GROUP:
+		case DISPLAY_TABLE_ROW:
+		case DISPLAY_TABLE_CELL:
+		case DISPLAY_TABLE_COLUMN_GROUP:
+		case DISPLAY_TABLE_COLUMN:
+		case DISPLAY_TABLE_CAPTION:
+			return DISPLAY_BLOCK;
 		default:
 			return p_display;
 	}
@@ -315,7 +331,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		}
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
-		float line = fm.ascent + fm.descent;
+		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
 		if (type == "checkbox" || type == "radio") {
 			size = Vector2(13, 13);
 		} else if (type == "range") {
@@ -330,14 +346,24 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			float w = fm.font.is_valid() ? fm.font->get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
 			size = Vector2(Math::ceil(w), line);
 		} else {
-			// Text-like fields: `size` (default 20) characters at the font's average width (about 0.544 em in Chrome's UA
-			// layout, border and padding excluded).
+			// Text-like fields (LayoutTextControlSingleLine::PreferredContentLogicalWidth): `size` (default 20) characters at the
+			// font's average character width, plus how much the widest glyph box is wider than that average. Blink reads them
+			// from the font's OS/2 xAvgCharWidth and head bounding box, which the TextServer does not expose, so they are
+			// estimated: the average as 1.14 times the mean advance of printable ASCII, the widest as 3.3055 em (both
+			// calibrated on Inter, where they give the 16 and 24 px widths of Chrome exactly; other sizes are within 5 px).
 			float chars = 20.0f;
 			float sz = 0;
 			if (parse_px_attr(attr_or_empty(dom, p_node, "size"), sz) && sz > 0) {
 				chars = sz;
 			}
-			size = Vector2(Math::round(chars * 0.544f * s.font_size), line);
+			float ascii_sum = 0.0f;
+			for (char32_t ch = 0x20; ch < 0x7F && fm.font.is_valid(); ch++) {
+				ascii_sum += fm.font->get_char_size(ch, fm.size).x;
+			}
+			const float scale = fm.size > 0 ? s.font_size / (float)fm.size : 1.0f;
+			const float avg = fm.font.is_valid() ? 1.14f * ascii_sum / 95.0f * scale : 0.544f * s.font_size;
+			const float widest = Math::round(3.3055f * s.font_size);
+			size = Vector2(Math::ceil(chars * avg + widest - avg), line);
 		}
 	} else if (tag == StringName("textarea")) {
 		float cols = 20, rows = 2, v = 0;
@@ -394,6 +420,10 @@ String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_styl
 			return String::chr(0x25AA) + " ";
 		case 4:
 			return String();
+		case 13:
+			return String::chr(0x25B8) + " ";
+		case 14:
+			return String::chr(0x25BE) + " ";
 		default:
 			break;
 	}
@@ -481,6 +511,9 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 			type = BOX_GRID;
 			inline_level = true;
 			break;
+		case DISPLAY_INLINE_TABLE:
+			inline_level = true;
+			break;
 		default:
 			break;
 	}
@@ -508,7 +541,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
 		const ComputedStyle *inl_style = ms;
-		if (p_li_style->list_style_type <= 2) {
+		if (p_li_style->list_style_type <= 2 || p_li_style->list_style_type >= 13) {
 			// A symbol marker is as wide as Blink makes it: the bullet (ascent * 2/3 + 1) / 2 + 2 wide, a -1 start margin and
 			// a font-size end margin (measured against Chrome at 10, 16 and 24 px). Draw the bullet alone and let the
 			// margin make up the width.
@@ -518,7 +551,10 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			float symbol_w = (float)(((asc * 2 / 3) + 1) / 2 + 2);
 			float bullet_w = fm.font.is_valid() ? fm.font->get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x * ms->font_size / (float)fm.size : symbol_w;
 			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
-			is->margin[1] = Length::make_px(MAX(0.0f, symbol_w - 1.0f + ms->font_size - bullet_w));
+			// A disclosure triangle is a text marker in Blink ("▸ " in a fallback font, the 16.94 px of Chrome at 16 px, plus the glyph box the shaper adds); its advance is
+			// fixed here so it does not depend on which font the platform falls back to.
+			const float total = p_li_style->list_style_type >= 13 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
+			is->margin[1] = Length::make_px(MAX(0.0f, total - bullet_w));
 			inl_style = is;
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
@@ -623,6 +659,9 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 			type = BOX_GRID;
 			inline_level = true;
 			break;
+		case DISPLAY_INLINE_TABLE:
+			inline_level = true;
+			break;
 		default:
 			break;
 	}
@@ -633,7 +672,7 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	append_child_box(p_ctx, p_parent, id);
@@ -677,8 +716,23 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	const Dom &dom = p_ctx.dom;
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
+	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
+	NodeId only_child = INVALID_NODE;
+	bool closed_details = false;
+	if (dom.get(p_element).tag == StringName("details") && !dom.has_attribute(p_element, StringName("open"))) {
+		closed_details = true;
+		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("summary")) {
+				only_child = c;
+				break;
+			}
+		}
+	}
 	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
+		if (closed_details && c != only_child) {
+			continue;
+		}
 		const Node &cn = dom.get(c);
 		if (cn.type == NODE_TEXT) {
 			if (cn.text.is_empty()) {
@@ -740,9 +794,152 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	}
 }
 
+bool is_ignorable_whitespace_box(FlowCtx &p_ctx, BoxId p_box) {
+	const Box &bx = p_ctx.b(p_box);
+	if (bx.type != BOX_TEXT || bx.pseudo != PSEUDO_ELEMENT_NONE || bx.node == INVALID_NODE || !bx.style) {
+		return false;
+	}
+	return bx.style->white_space_collapse == WS_COLLAPSE && is_collapsible_whitespace_only(p_ctx.dom.get(bx.node).text);
+}
+
+BoxId make_anonymous_table_box(FlowCtx &p_ctx, const ComputedStyle *p_parent_style, Display p_display, const LocalVector<BoxId> &p_children) {
+	ComputedStyle *as = p_ctx.make_anonymous_style(p_parent_style, p_display);
+	BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
+	p_ctx.b(anon).establishes_bfc = true;
+	relink_children(p_ctx, anon, p_children);
+	return anon;
+}
+
+void fix_up_container(FlowCtx &p_ctx, BoxId p_box);
+
+// CSS 2 section 17.2.1: children a table, row group or row cannot have are wrapped in anonymous rows and cells; collapsible
+// whitespace between the parts generates nothing.
+void fix_up_table_container(FlowCtx &p_ctx, BoxId p_box) {
+	const Display pd = p_ctx.b(p_box).style->display;
+	LocalVector<BoxId> kids;
+	collect_children(p_ctx, p_box, kids);
+	LocalVector<BoxId> result;
+	LocalVector<BoxId> run;
+	const bool is_row = pd == DISPLAY_TABLE_ROW;
+	const bool is_table = pd == DISPLAY_TABLE || pd == DISPLAY_INLINE_TABLE;
+	auto allowed = [&](BoxId k) {
+		const Box &kb = p_ctx.b(k);
+		if (!kb.style || kb.type == BOX_TEXT) {
+			return false;
+		}
+		const Display d = kb.style->display;
+		if (is_row) {
+			return d == DISPLAY_TABLE_CELL;
+		}
+		if (is_table) {
+			return d == DISPLAY_TABLE_CAPTION || d == DISPLAY_TABLE_COLUMN || d == DISPLAY_TABLE_COLUMN_GROUP || d == DISPLAY_TABLE_ROW || d == DISPLAY_TABLE_ROW_GROUP || d == DISPLAY_TABLE_HEADER_GROUP || d == DISPLAY_TABLE_FOOTER_GROUP;
+		}
+		return d == DISPLAY_TABLE_ROW;
+	};
+	auto flush = [&]() {
+		if (run.is_empty()) {
+			return;
+		}
+		BoxId anon = make_anonymous_table_box(p_ctx, p_ctx.b(p_box).style, is_row ? DISPLAY_TABLE_CELL : DISPLAY_TABLE_ROW, run);
+		for (BoxId r : run) {
+			if (p_ctx.is_float(r) || p_ctx.b(r).contains_float) {
+				p_ctx.b(anon).contains_float = true;
+			}
+		}
+		fix_up_container(p_ctx, anon);
+		result.push_back(anon);
+		run.clear();
+	};
+	for (BoxId k : kids) {
+		if (is_ignorable_whitespace_box(p_ctx, k)) {
+			continue;
+		}
+		if (allowed(k) || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k))) {
+			flush();
+			result.push_back(k);
+		} else {
+			run.push_back(k);
+		}
+	}
+	flush();
+	relink_children(p_ctx, p_box, result);
+	p_ctx.b(p_box).has_inline_children = false;
+}
+
+// A table part whose parent is not a table (a loose display: table-cell, or a <td> outside any <table>): runs of them are
+// wrapped in an anonymous table (CSS 2 section 17.2.1, stage 3), which then gets its own anonymous rows and cells.
+void wrap_loose_table_parts(FlowCtx &p_ctx, BoxId p_box) {
+	LocalVector<BoxId> kids;
+	collect_children(p_ctx, p_box, kids);
+	auto is_part = [&](BoxId k) {
+		const Box &kb = p_ctx.b(k);
+		return kb.style && kb.type != BOX_TEXT && kb.style->display >= DISPLAY_TABLE_ROW_GROUP && kb.style->display <= DISPLAY_TABLE_COLUMN;
+	};
+	bool any = false;
+	for (BoxId k : kids) {
+		any = any || is_part(k);
+	}
+	if (!any) {
+		return;
+	}
+	LocalVector<BoxId> result;
+	LocalVector<BoxId> run;
+	LocalVector<BoxId> pending_ws;
+	auto flush = [&]() {
+		if (!run.is_empty()) {
+			BoxId anon = make_anonymous_table_box(p_ctx, p_ctx.b(p_box).style, DISPLAY_TABLE, run);
+			fix_up_container(p_ctx, anon);
+			result.push_back(anon);
+			run.clear();
+		}
+		for (BoxId w : pending_ws) {
+			result.push_back(w);
+		}
+		pending_ws.clear();
+	};
+	for (BoxId k : kids) {
+		if (is_part(k)) {
+			pending_ws.clear();
+			run.push_back(k);
+		} else if (!run.is_empty() && is_ignorable_whitespace_box(p_ctx, k)) {
+			pending_ws.push_back(k);
+		} else {
+			flush();
+			result.push_back(k);
+		}
+	}
+	flush();
+	relink_children(p_ctx, p_box, result);
+}
+
 // Wraps runs of inline-level children of a block container that also has block-level children into anonymous blocks, and
 // flags containers whose children are all inline-level as inline formatting context roots.
 void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
+	{
+		const Box &tb = p_ctx.b(p_box);
+		if (tb.type == BOX_BLOCK_CONTAINER && tb.style && tb.pseudo == PSEUDO_ELEMENT_NONE) {
+			const Display td = tb.style->display;
+			if (td == DISPLAY_TABLE || td == DISPLAY_INLINE_TABLE || td == DISPLAY_TABLE_ROW_GROUP || td == DISPLAY_TABLE_HEADER_GROUP || td == DISPLAY_TABLE_FOOTER_GROUP || td == DISPLAY_TABLE_ROW) {
+				fix_up_table_container(p_ctx, p_box);
+				return;
+			}
+			if (td == DISPLAY_TABLE_COLUMN_GROUP) {
+				LocalVector<BoxId> cols;
+				collect_children(p_ctx, p_box, cols);
+				LocalVector<BoxId> keep;
+				for (BoxId c : cols) {
+					if (!is_ignorable_whitespace_box(p_ctx, c)) {
+						keep.push_back(c);
+					}
+				}
+				relink_children(p_ctx, p_box, keep);
+				return;
+			}
+		}
+	}
+	if (p_ctx.b(p_box).type == BOX_BLOCK_CONTAINER || p_box == 0) {
+		wrap_loose_table_parts(p_ctx, p_box);
+	}
 	Box &bx = p_ctx.b(p_box);
 	if (bx.type == BOX_BLOCK_CONTAINER || p_box == 0) {
 		LocalVector<BoxId> kids;
@@ -912,6 +1109,19 @@ void FlowCtx::build() {
 	uint32_t count = tree.boxes.size();
 	for (uint32_t i = 0; i < count; i++) {
 		fix_up_container(*this, i);
+	}
+
+	tree.has_sticky = false;
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		if (b(i).style && b(i).type != BOX_TEXT && b(i).style->position == POSITION_STICKY) {
+			tree.has_sticky = true;
+		}
+	}
+	// Border-collapse tables: the grid lines' widths, from the styles alone.
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		if (is_table_box(i) && b(i).style->border_collapse) {
+			resolve_collapsed_borders(i);
+		}
 	}
 
 	// Containing blocks of absolutely and fixed positioned boxes.

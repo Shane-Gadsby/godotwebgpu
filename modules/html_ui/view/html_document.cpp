@@ -28,8 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "core/object/class_db.h"
 #include "html_document.h"
+
+#include "core/object/class_db.h"
 
 void HtmlDocument::set_source(const String &p_source) {
 	if (source == p_source) {

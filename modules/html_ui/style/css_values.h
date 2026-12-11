@@ -295,7 +295,9 @@ String css_serialize_tokens(const CssTokenList &p_tokens);
 
 CssProp css_property_from_name(const StringName &p_name); // Longhands, shorthands and aliases; CSS_PROP_INVALID if unknown.
 bool css_is_inherited(CssProp p_prop);
-_FORCE_INLINE_ bool css_is_shorthand(CssProp p_prop) { return p_prop >= CSS_PROP_LONGHAND_COUNT && p_prop < CSS_PROP_COUNT; }
+_FORCE_INLINE_ bool css_is_shorthand(CssProp p_prop) {
+	return p_prop >= CSS_PROP_LONGHAND_COUNT && p_prop < CSS_PROP_COUNT;
+}
 const CssPropertyInfo &css_property_info(CssProp p_prop);
 
 // One longhand's value after shorthand expansion.

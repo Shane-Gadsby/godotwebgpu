@@ -356,6 +356,8 @@ results were measured on). Playwright cannot drive the user's own Firefox build.
 
 ## 2. Outstanding work: most to least critical
 
+**Added 2026-12-12:** §2.92 records the native HTML + CSS UI module (`modules/html_ui`): Chrome geometry parity 288/288, gates G1 and G2 met, G3 met only for incremental edits, and the follow-ups (container queries, MSDF fonts, `@property`, counters, Safari and iOS).
+
 **Added 2026-10-17 (§4.29):** Forward+ now matches native Vulkan on every matrix feature; the sweep's follow-ups are at the end of §2.31 (omni cube shadow cost not re-measured, `POINT_COORD` bug to report upstream). Judge any renderer change with `run_forward_plus.mjs --parity`.
 
 **Added 2026-10-23:** §2.34 opens the ray / path tracing investigation. WebGPU has no hardware ray tracing and none is scheduled, so it is a software (compute-shader BVH) design; the first step was a measurement, `webgpu_tests/raytracing_probe/`: on the 4080 SUPER a WGSL BVH traversal does 1.9–2.3 Grays/s incoherent and 3.7–5.3 Grays/s coherent at 1080p, 3–4× over the gate for full-resolution RT shadows/AO, so Tier A (RT AO through the SSAO texture, then RT shadows) is the next thing to build. The Razr 60 does 19 Mrays/s incoherent (100× less): RT is a desktop feature, off on mobile.
@@ -8330,6 +8332,58 @@ Item 3: Separate wins when CPU-bound and ties otherwise, but it stays **off by d
 needing special deployment headers is off by default, and it needs thread support's COOP/COEP headers. Opt in per preset.
 Not measured: the Razr 60 (§2.9).
 
+### 2.92 Native HTML + CSS UI (`modules/html_ui`) `PHASE 1 BUILT 2026-12-12; follow-ups OPEN` *(board doc `html-css-ui-recommendation`)*
+
+A game UI system in HTML and CSS with no browser in it: an `HtmlView` Control, `HtmlDocument` and `CssStyleSheet` resources,
+`HtmlElement` and `HtmlEvent` for GDScript, `<godot-slot>` to host a Control, `on:click="_method"` handlers, and a **UI**
+main screen in the editor (live preview, DOM tree, Styles panel, edits written back as minimal text patches). The pipeline
+is lexbor (HTML parse only) -> our CSS parser and cascade -> our layout (block, inline, flex, grid, floats, positioning) ->
+display list -> canvas items. `modules/html_ui/DESIGN.md` is the contract, `modules/html_ui/tests/parity/README.md` the
+harness; user docs are the wiki's "HTML and CSS UI" section and `modules/html_ui/docs/` is the developer copy. Decisions
+D1 to D5 (native C++, no Rust; fork-only; no GDScript parser changes) are in DESIGN.md.
+
+**State, 2026-12-12:**
+
+- **Parity:** Chrome geometry parity is **288/288 fixtures within 0.5 px** (Chrome 159; border boxes and text fragments),
+  `modules/html_ui/tests/parity/run.sh`. Fixtures cover block, inline, flex, grid, positioning, floats, forms, display modes,
+  units and whole game screens.
+- **Targets:** native Vulkan Forward+, Mobile and Compatibility; web exports on WebGPU Forward+ in Chrome (no threads,
+  threads, separate render thread) and on mobile touch; Firefox checked. **Safari and iOS are untested** (§2.8, §2.9).
+- **Cost:** the web template grows by **+271 KB brotli (+2.7%)** for the wasm. Native style plus layout takes **6.5 ms from
+  scratch for 1,219 elements** and **0.007 to 0.04 ms for a localised edit**, because style and layout are incremental
+  (`[HtmlUI][Perf]` tests prove incremental equals full).
+- **Landing in parallel, to be confirmed against the tree:** tables, `position: sticky`, `<details>`, components (custom
+  elements). Floats are done.
+- **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"`; the editor-tool tests are tagged
+  `[EditorTools]` (trap 136).
+
+**The plan's gates (Phase 0):**
+
+| Gate | Wording | Status |
+| --- | --- | --- |
+| G1 | the geometry tests within 0.5 px of Chrome, natively and in a web export | **Met**: 288 fixtures (the gate was 50) within 0.5 px natively, and the web exports run and were checked in Chrome and Firefox |
+| G2 | web template growth, brotli-compressed | **Met for the wasm**: +271 KB (+2.7%), under the suggested +0.5 MiB; not re-measured across all seven template variants |
+| G3 | 1,000 elements restyled and laid out in under 2 ms in a single-threaded wasm export | **Not met as worded for a full pass**: 6.5 ms for 1,219 elements natively, from scratch, and no wasm figure for it yet. **Met for what a game does each frame**: a localised edit is 0.007 to 0.04 ms. Decide whether the gate meant a cold pass; if so the wasm cold pass needs measuring and probably the follow-ups below |
+
+**Open follow-ups, most useful first:**
+
+1. **Safari and iOS:** never run; the web path (WebGPU, touch, the virtual keyboard) is checked on Chrome and Firefox only.
+2. **IME and the virtual keyboard on the web:** text fields open the platform keyboard, but composition (CJK input) and the
+   keyboard's resize and scroll-into-view behaviour have had little testing.
+3. **Incremental layout under auto-size ancestors:** a change is confined only to the nearest enclosing fixed-px-width-and-height
+   box (`layout_incremental()` in `layout/layout_engine.cpp`); under content-sized ancestors it lays out the whole page.
+4. **Sibling style sharing beyond the current rule** (`shared_styles` in `style/style_engine_impl.h`): long lists of alike
+   rows are the case it helps.
+5. **Container queries:** `@container` is parsed and never matches; needs container size queries and `container-type`
+   (a layout dependency on style, so it needs a second pass over the container).
+6. **MSDF fonts:** text is drawn from the text server's glyph atlas at its size; MSDF would keep large and animated text
+   sharp at one atlas size.
+7. **`@property`:** rules are parsed, but registered custom properties are not typed, validated or animated.
+8. **Counters** (`counter-reset`, `counter-increment`, `counter()`, `::marker` numbering beyond the list default).
+9. **Presentational attributes** (`bgcolor`, `align`, `valign`, `border` on tables, and the like).
+10. Not planned for the first release: filters and `backdrop-filter`, 3D transforms, `:has()`, `@layer`, scroll snapping,
+    vertical writing modes (the support page lists them).
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -9625,6 +9679,26 @@ and never mix the two; and compare against the same scene with only the one swit
    as `sort_key1 & 0xFF`, and would have compared depth layer plus half the LOD instead: it compiles, batches wrongly,
    and nothing short of a parity run would see it. Read bitfields through their names (`sort.lod_index`), and when taking
    an upstream change to a packed key, grep the fork for raw masks of that word (`sort_key1 &`, `>>`).
+
+135. **Canvas items need explicit draw indices: sibling sort is unstable** (2026-12-12, `modules/html_ui`). The painter made one
+   canvas item per box under one parent and relied on creation order for paint order. The canvas sorts siblings with the
+   same z index with a sort that is not stable, so overlapping boxes (a badge on a card, text on its own background) can
+   swap places. `paint/canvas_painter.cpp` now calls `canvas_item_set_draw_index()` on every item, in paint order. Any code
+   that makes several items under one parent and needs their order must set draw indices, never trust creation order.
+
+136. **The `[Editor]` doctest tag makes `test_main` write `.gdignore` into the working directory** (2026-12-12, `modules/html_ui`).
+   `tests/test_main.cpp` treats a test case whose name contains `[Editor]` as one that needs the editor's setup, and that
+   setup writes a `.gdignore` into the directory the tests run from (`89d6ac32f12` removed one that had been committed
+   by accident). Tests of editor-side tools that need no editor, such as the HTML and CSS source patchers, are tagged
+   `[EditorTools]`, which does not contain the string. After a test run, check `git status` for a stray `.gdignore`.
+
+137. **A custom material on a CLIP_ONLY canvas group replaces the engine's clip-children shader** (2026-12-12, `modules/html_ui`).
+   A rounded `overflow: hidden` is a canvas item in `CANVAS_GROUP_MODE_CLIP_ONLY`: the engine composites the group's
+   children through the owner item's alpha, with its own internal shader. Giving that owner a material (the painter's shape
+   shader) replaces that shader, so the owner's own shape drew on top and the children never appeared. The mask item needs a
+   material that does the engine's clip-children body itself: the colour is the group's picture (`hint_screen_texture`) and
+   the alpha the shape's coverage, as `mask_shader_code()` in `paint/canvas_painter.cpp` does. It is a separate shader,
+   because using the screen texture makes the engine copy the back buffer for every item with that material.
 
 ## 4. Archive: completed work
 

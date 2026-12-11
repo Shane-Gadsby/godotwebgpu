@@ -357,6 +357,14 @@ upstream change to these files is tagged `// GDB`. Rules that cost time:
   the `braced_gdscript` smoketest scene. Editor plugins live in `../godot-gdb-rider`, `../godot-gdb-vscode` and
   `../godot-gdb-tree-sitter`.
 
+### HTML + CSS UI (`modules/html_ui`)
+
+`HtmlView` (a Control) draws HTML and CSS with no browser: lexbor parses HTML only (`thirdparty/lexbor`), the CSS parser, cascade, layout (block, inline, flex, grid, float, table, positioned) and paint are ours. The pipeline is `dom/` -> `style/` -> `layout/` -> `paint/` (a display list turned into canvas items by `paint/canvas_painter.cpp`), run by `view/` only for the stages that are dirty, with incremental style and layout (`webgpu_notes/TASKS.md` §2.92). `modules/html_ui/DESIGN.md` is the contract (headers, script API, the layout dump format); the editor's **UI** main screen is `editor/`, and it edits files by text patch, never by re-serialising.
+- Layout is held to Chrome: `modules/html_ui/tests/parity/run.sh` compares every fixture's boxes with a stored Chrome 159 reference within 0.5 px (288/288). A layout fix adds a fixture (`tests/parity/README.md`); `node tests/parity/chrome_dump.mjs <name>` writes the reference.
+- Unit tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"`. Tag editor-tool tests `[EditorTools]`, never `[Editor]`: `test_main` treats `[Editor]` as an editor run and writes `.gdignore` into the working directory (§3 trap 136).
+- Canvas items need explicit draw indices, and a custom material on a CLIP_ONLY canvas group replaces the engine's clip shader (§3 traps 135 and 137).
+- User docs are the wiki's "HTML and CSS UI" section (`HTML-CSS-UI*.md`); `modules/html_ui/docs/` is the developer copy; class docs are `modules/html_ui/doc_classes/`.
+
 ### Where to look first
 
 - `webgpu_notes/TASKS.md`: **the** task/status doc, and the only one: §1 current state and build traps, §2 outstanding work ordered by criticality with effort estimates, §3 the traps and lessons that have cost time, §4 the archive of completed phases, §5 what the retired notes docs were and how to read them out of git history. Read §1-§3 when picking the work up cold. Keep it updated: move an item out of §2 into §4 when it closes, and add a §3 entry for anything that cost an hour and would again.

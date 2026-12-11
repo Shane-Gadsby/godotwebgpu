@@ -541,6 +541,9 @@ void HtmlUIEditor::_build_ui() {
 		// Top-left anchors, sized by _update_stage_size(): with full-rect anchors the scaled stage makes Godot resolve the size
 		// as stage size / scale, so the page was laid out far wider than the device size and cut off at the right.
 		view->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
+		// A click in the preview selects an element: the page's own on:<type> handlers must not run (and warn that the
+		// editor has no such method).
+		view->set("script_handlers_enabled", false);
 		stage->add_child(view);
 		view->connect("html_event", callable_mp(this, &HtmlUIEditor::_on_html_event));
 	} else {
@@ -1204,7 +1207,9 @@ void HtmlUIEditor::_refresh_styles() {
 		String group = kind + "|" + sheet + "|" + selector + "|" + String::num_int64((int)e.get("style_index", -1)) + "|" + String::num_int64((int)e.get("rule_index", -1));
 		if (!group_item || group != last_group) {
 			group_item = styles_tree->create_item(root);
-			String source_label = kind == "inline" ? TTR("style attribute") : kind == "style" ? TTR("<style>") : kind == "ua" ? TTR("user agent") : sheet.get_file();
+			String source_label = kind == "inline" ? TTR("style attribute") : kind == "style" ? TTR("<style>")
+					: kind == "ua"															  ? TTR("user agent")
+																							  : sheet.get_file();
 			group_item->set_text(0, selector);
 			group_item->set_text(1, source_label);
 			group_item->set_custom_color(1, Color(0.6, 0.6, 0.6));

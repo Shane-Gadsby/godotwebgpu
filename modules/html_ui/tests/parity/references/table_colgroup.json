@@ -1,0 +1,144 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 6,
+   "w": 800,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t",
+   "tag": "table",
+   "x": 6,
+   "y": 6,
+   "w": 300,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>colgroup:nth-child(1)",
+   "id": "cg",
+   "tag": "colgroup",
+   "x": 8,
+   "y": 8,
+   "w": 202,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>colgroup:nth-child(1)>col:nth-child(1)",
+   "id": "c1",
+   "tag": "col",
+   "x": 8,
+   "y": 8,
+   "w": 50,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>colgroup:nth-child(1)>col:nth-child(2)",
+   "id": "c2",
+   "tag": "col",
+   "x": 60,
+   "y": 8,
+   "w": 150,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(2)",
+   "id": "",
+   "tag": "tbody",
+   "x": 8,
+   "y": 8,
+   "w": 296,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(2)>tr:nth-child(1)",
+   "id": "r1",
+   "tag": "tr",
+   "x": 8,
+   "y": 8,
+   "w": 296,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(2)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "a",
+   "tag": "td",
+   "x": 8,
+   "y": 8,
+   "w": 50,
+   "h": 24,
+   "text": [
+    [
+     10,
+     10,
+     11.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(2)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "b",
+   "tag": "td",
+   "x": 60,
+   "y": 8,
+   "w": 150,
+   "h": 24,
+   "text": [
+    [
+     62,
+     10,
+     10.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(2)>tr:nth-child(1)>td:nth-child(3)",
+   "id": "c",
+   "tag": "td",
+   "x": 212,
+   "y": 8,
+   "w": 92,
+   "h": 24,
+   "text": [
+    [
+     214,
+     10,
+     11.688,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "table_colgroup",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

@@ -30,13 +30,12 @@
 
 #pragma once
 
+#include "core/input/input_event.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/view/form_controls.h"
 #include "modules/html_ui/view/html_view.h"
-
-#include "core/input/input_event.h"
 
 // Form controls (modules/html_ui/view/form_controls.cpp): text entry, checkboxes, radios, range, select, labels, forms.
 // Driven through HtmlView::gui_input() the way a real keyboard and mouse reach it.

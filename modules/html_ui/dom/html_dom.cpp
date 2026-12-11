@@ -477,7 +477,7 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 	} else {
 		_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 	}
-	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? DIRTY_STYLE : DIRTY_ALL_OWN);
+	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
 	version++;
 }
 
@@ -502,7 +502,7 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 			} else {
 				_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 			}
-			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? DIRTY_STYLE : DIRTY_ALL_OWN);
+			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
 			version++;
 			return;
 		}

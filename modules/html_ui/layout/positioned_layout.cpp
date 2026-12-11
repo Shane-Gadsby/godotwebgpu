@@ -37,8 +37,8 @@
 //   fixed box not inside a transformed box) at the very end, in the final frame.
 // - A box's static position is its border_rect.position as left by the formatting context that met it (the margin edge).
 // - Relative offsets are applied in one pass after everything is laid out (apply_relative_offsets()), so they shift a box
-//   together with its descendants without any formatting context needing to know. position: sticky is treated as
-//   static (no scrolling is simulated).
+//   together with its descendants without any formatting context needing to know. position: sticky is laid out as
+//   static here; LayoutEngine::apply_sticky_offsets() (sticky_layout.cpp) moves it once the scroll offsets are known.
 
 namespace HtmlUI {
 

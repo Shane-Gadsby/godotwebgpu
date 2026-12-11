@@ -196,9 +196,10 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 	parse_on_value(p_method, method_text, h.literal_args);
 	const StringName method(method_text);
 	h.method_name = method;
-	Object *target = nullptr;
+	Object *target = components.find_handler_object(p_node, method); // components: a template's own script first
 	// Own script first, then the scene owner's, like a signal connected in the editor would reach it.
-	if (get_script_instance() && get_script_instance()->has_method(method)) {
+	if (target) {
+	} else if (get_script_instance() && get_script_instance()->has_method(method)) {
 		target = this;
 	} else if (Node *owner = get_owner()) {
 		if (owner->get_script_instance() && owner->get_script_instance()->has_method(method)) {
@@ -259,7 +260,7 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 		if (!capture_pass) {
 			// The `on:<type>` attribute is the first non-capturing listener, as if registered when the element was parsed.
 			const String *method = dom.get_attribute(p_node, p_on_attr);
-			if (method && !method->strip_edges().is_empty()) {
+			if (script_handlers_enabled && method && !method->strip_edges().is_empty()) {
 				OnHandler *h = _get_on_handler(p_node, p_on_attr, *method);
 				if (h && h->callable.is_valid()) {
 					_call_on_handler(*h, p_event);
@@ -600,6 +601,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 		}
 	}
 	layout_tree.boxes[p_box].scroll_offset = target;
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	_position_slots();
 	paint_forced = true;
 	queue_update();
@@ -721,7 +723,6 @@ bool HtmlView::_scroll_for_key(const Ref<InputEventKey> &p_event) {
 	const BoxId box = _find_scroll_box(start, delta);
 	return box != INVALID_BOX && _scroll_box_by(box, delta);
 }
-
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Focus
@@ -1086,6 +1087,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 	if (p_root == INVALID_NODE || !dom.is_alive(p_root)) {
 		return;
 	}
+	components.subtree_removed(*this, p_root); // components
 	static const StringName style_tag("style"), link_tag("link");
 	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
 		if (_alive(focused) && focused.id == n) {
@@ -1211,6 +1213,28 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				}
 			}
 			return;
+		}
+		if (node.tag == names().summary) {
+			// The first <summary> of a <details> toggles it (HTML 4.11.1) and fires `toggle` on the <details>.
+			const NodeId details = node.parent;
+			if (details != INVALID_NODE && dom.is_alive(details) && dom.get(details).tag == StringName("details")) {
+				NodeId first_summary = INVALID_NODE;
+				for (NodeId s = dom.get(details).first_child; s != INVALID_NODE; s = dom.get(s).next_sibling) {
+					if (dom.get(s).type == NODE_ELEMENT && dom.get(s).tag == names().summary) {
+						first_summary = s;
+						break;
+					}
+				}
+				if (first_summary == n) {
+					if (dom.has_attribute(details, StringName("open"))) {
+						dom.remove_attribute(details, StringName("open"));
+					} else {
+						dom.set_attribute(details, StringName("open"), String());
+					}
+					_fire("toggle", details, false, false);
+					return;
+				}
+			}
 		}
 		if (node.tag == names().label) {
 			// A label forwards the click to its control (the `for` target, or the first input inside it).

@@ -30,18 +30,17 @@
 
 #pragma once
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/json.h"
+#include "core/os/os.h"
+#include "scene/resources/font.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/style/css_values.h"
 #include "modules/html_ui/style/style_engine.h"
-
-#include "core/io/dir_access.h"
-#include "core/io/file_access.h"
-#include "core/io/json.h"
-#include "core/os/os.h"
-#include "scene/resources/font.h"
 
 // Parity dump: parse -> style -> layout driven directly (no HtmlView), one JSON per fixture of the parity harness
 // (modules/html_ui/tests/parity). Does nothing unless HTML_UI_PARITY_DIR names that folder; HTML_UI_PARITY_FIXTURES
@@ -182,6 +181,9 @@ TEST_CASE("[HtmlUI][ParityDump] parse, style and lay out every parity fixture") 
 		LayoutEngine layout;
 		layout.base_path = fixture_path;
 		layout.layout(dom, styles, Vector2(800, 600), tree);
+		// HtmlView applies the scroll offsets (0 here) after every layout; sticky boxes already sit away from their static
+		// position at scroll 0 when they are stuck to the bottom or right edge of the viewport.
+		layout.apply_sticky_offsets(dom, styles, tree);
 		Dictionary dump = tree.dump(dom);
 		Ref<FileAccess> out = FileAccess::open(dir.path_join("results").path_join(name + ".json"), FileAccess::WRITE);
 		REQUIRE(out.is_valid());

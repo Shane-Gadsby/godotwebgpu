@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_fixed</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+table{table-layout:fixed;width:300px;margin:5px;border-spacing:4px}td{padding:3px;border:1px solid red;overflow:hidden}
+</style>
+</head>
+<body>
+<table id="t"><tr id="r1"><td id="a" style="width:100px">Fixed hundred width</td><td id="b">Auto one</td><td id="c">Auto two</td></tr><tr id="r2"><td id="d">x</td><td id="e">y</td><td id="f">z</td></tr></table>
+</body>
+</html>

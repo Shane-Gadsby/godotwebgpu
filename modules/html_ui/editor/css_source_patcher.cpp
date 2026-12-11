@@ -266,9 +266,9 @@ struct CssScan {
 			sheet.rules.write[index].type = CSS_RULE_STYLE;
 			parse_block_items(p_brace + 1, index);
 		} else if (at_name == "media" || at_name == "supports" || at_name == "container" || at_name == "layer") {
-			CssRuleType t = at_name == "media" ? CSS_RULE_MEDIA : at_name == "supports" ? CSS_RULE_SUPPORTS :
-																				   at_name == "container" ? CSS_RULE_CONTAINER :
-																											CSS_RULE_UNKNOWN_AT;
+			CssRuleType t = at_name == "media" ? CSS_RULE_MEDIA : at_name == "supports" ? CSS_RULE_SUPPORTS
+					: at_name == "container"											? CSS_RULE_CONTAINER
+																						: CSS_RULE_UNKNOWN_AT;
 			sheet.rules.write[index].type = t;
 			int i = p_brace + 1;
 			while (true) {
@@ -284,8 +284,8 @@ struct CssScan {
 				i = MAX(sheet.rules[child].span.end, i + 1);
 			}
 		} else if (at_name == "font-face" || at_name == "property" || at_name == "page") {
-			sheet.rules.write[index].type = at_name == "font-face" ? CSS_RULE_FONT_FACE : at_name == "property" ? CSS_RULE_PROPERTY :
-																												 CSS_RULE_UNKNOWN_AT;
+			sheet.rules.write[index].type = at_name == "font-face" ? CSS_RULE_FONT_FACE : at_name == "property" ? CSS_RULE_PROPERTY
+																												: CSS_RULE_UNKNOWN_AT;
 			parse_block_items(p_brace + 1, index);
 		} else if (at_name == "keyframes" || at_name.ends_with("-keyframes")) {
 			sheet.rules.write[index].type = CSS_RULE_KEYFRAMES;

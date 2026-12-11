@@ -28,11 +28,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "core/object/class_db.h"
 #include "html_event.h"
 
 #include "html_element.h"
 #include "html_view.h"
+
+#include "core/object/class_db.h"
 
 Ref<HtmlElement> HtmlEvent::_handle(HtmlUI::NodeId p_node, uint32_t p_generation) const {
 	HtmlView *view = ObjectDB::get_instance<HtmlView>(view_id);

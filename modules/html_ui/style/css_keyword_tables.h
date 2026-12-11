@@ -40,7 +40,10 @@ static const CssKeyword kw_display[] = {
 	{ "none", DISPLAY_NONE }, { "contents", DISPLAY_CONTENTS }, { "block", DISPLAY_BLOCK }, { "inline", DISPLAY_INLINE },
 	{ "inline-block", DISPLAY_INLINE_BLOCK }, { "flex", DISPLAY_FLEX }, { "inline-flex", DISPLAY_INLINE_FLEX },
 	{ "grid", DISPLAY_GRID }, { "inline-grid", DISPLAY_INLINE_GRID }, { "flow-root", DISPLAY_FLOW_ROOT },
-	{ "list-item", DISPLAY_LIST_ITEM }, { "table", DISPLAY_TABLE }
+	{ "list-item", DISPLAY_LIST_ITEM }, { "table", DISPLAY_TABLE },
+	{ "inline-table", DISPLAY_INLINE_TABLE }, { "table-row-group", DISPLAY_TABLE_ROW_GROUP }, { "table-header-group", DISPLAY_TABLE_HEADER_GROUP },
+	{ "table-footer-group", DISPLAY_TABLE_FOOTER_GROUP }, { "table-row", DISPLAY_TABLE_ROW }, { "table-cell", DISPLAY_TABLE_CELL },
+	{ "table-column-group", DISPLAY_TABLE_COLUMN_GROUP }, { "table-column", DISPLAY_TABLE_COLUMN }, { "table-caption", DISPLAY_TABLE_CAPTION }
 };
 static const CssKeyword kw_position[] = { { "static", POSITION_STATIC }, { "relative", POSITION_RELATIVE }, { "absolute", POSITION_ABSOLUTE }, { "fixed", POSITION_FIXED }, { "sticky", POSITION_STICKY } };
 static const CssKeyword kw_box_sizing[] = { { "content-box", BOX_SIZING_CONTENT_BOX }, { "border-box", BOX_SIZING_BORDER_BOX } };
@@ -71,7 +74,7 @@ static const CssKeyword kw_vertical_align[] = {
 };
 static const CssKeyword kw_list_style_type[] = {
 	{ "disc", 0 }, { "circle", 1 }, { "square", 2 }, { "decimal", 3 }, { "none", 4 }, { "lower-alpha", 5 }, { "upper-alpha", 6 },
-	{ "lower-roman", 7 }, { "upper-roman", 8 }, { "lower-latin", 9 }, { "upper-latin", 10 }, { "decimal-leading-zero", 11 }, { "lower-greek", 12 }
+	{ "lower-roman", 7 }, { "upper-roman", 8 }, { "lower-latin", 9 }, { "upper-latin", 10 }, { "decimal-leading-zero", 11 }, { "lower-greek", 12 }, { "disclosure-closed", 13 }, { "disclosure-open", 14 }
 };
 static const CssKeyword kw_list_style_position[] = { { "outside", 0 }, { "inside", 1 } };
 static const CssKeyword kw_cursor[] = {

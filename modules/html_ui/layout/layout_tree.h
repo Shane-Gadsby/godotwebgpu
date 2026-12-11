@@ -180,6 +180,14 @@ struct Box {
 	float last_forced_height = -1.0f;
 	bool has_last_input = false;
 
+	// Tables (layout/table_layout.cpp): the used border widths of a cell or collapsed-borders table, which come from the
+	// collapsed grid lines and not from the box's own style (set when the box tree is built).
+	EdgeSizes border_override;
+	bool has_border_override = false;
+
+	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
+	Vector2 sticky_shift;
+
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
 	Rect2 margin_rect() const;
@@ -195,9 +203,23 @@ public:
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
+	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
+	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
+	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).
+	LocalVector<Ref<RefCounted>> fonts_in_use; // Fonts (RefCounted so this header needs no font.h)
+	void keep_font(const Ref<RefCounted> &p_font) {
+		for (uint32_t i = 0; i < fonts_in_use.size(); i++) {
+			if (fonts_in_use[i] == p_font) {
+				return;
+			}
+		}
+		fonts_in_use.push_back(p_font);
+	}
 	// Split inlines: principal box -> the later pieces and the blocks between them. The principal box's border_rect is the
 	// union of all of them, as getBoundingClientRect() of such an element.
 	HashMap<BoxId, LocalVector<BoxId>> split_groups;
+	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
+	bool has_sticky = false;
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
@@ -240,6 +262,10 @@ public:
 
 	// The incremental part of layout() (layout_engine.cpp): lays out only the regions the DOM's DIRTY_LAYOUT_SELF bits point
 	// at. Returns false, leaving the tree to be rebuilt, when it cannot be sure the result equals a full layout.
+	// position: sticky (sticky_layout.cpp): moves every sticky box to where the current scroll offsets put it, relative to its
+	// nearest scroll container and bounded by its containing block. The view calls it after layout and whenever a scroll
+	// offset changes; boxes keep their static position plus Box::sticky_shift.
+	void apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
 	bool layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that

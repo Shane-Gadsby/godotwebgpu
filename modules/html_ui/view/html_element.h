@@ -112,6 +112,7 @@ public:
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors) const;
 	bool matches(const String &p_selector) const;
 	Ref<HtmlElement> closest(const String &p_selector) const;
+	Ref<RefCounted> get_component() const; // components: the script instance of an expanded host, or null
 
 	void add_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);
 	void remove_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);
