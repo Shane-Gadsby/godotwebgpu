@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_table_size</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body>
+<table id="t1" width="300" height="80" border="1"><tr><td id="a1">One</td><td id="b1">Two</td></tr></table>
+<table id="t2" width="50%"><tr><td id="a2" width="30%">One</td><td id="b2">Two</td></tr></table>
+<table id="t3" width="  200px "><tr><td id="a3" width="60">One</td><td id="b3" width="0" height="0">Two</td></tr></table>
+<table id="t4"><tr><td id="a4" width="120">One</td><td id="b4" width="80.5abc">Two</td><td id="c4" width="x20">Three</td></tr></table>
+<table id="t5" width="abc" height="-5"><tr><td id="a5">One</td></tr></table>
+<table id="t6" width="400"><col id="c1" width="100"><col id="c2" width="50%"><tr><td id="a6">One</td><td id="b6">Two</td></tr></table>
+</body>
+</html>

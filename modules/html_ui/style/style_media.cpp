@@ -50,6 +50,7 @@ struct MediaEval {
 	const MediaEnvironment &env;
 	StyleContext ctx; // For length units: em = 16px, viewport from the environment.
 	ComputedStyle style;
+	const ContainerQueryInput *cq = nullptr; // Set when evaluating a container query: the features are the container's.
 
 	MediaEval(const MediaEnvironment &p_env) :
 			env(p_env) {
@@ -136,7 +137,24 @@ bool read_feature_value(TokenReader &r, MediaEval &me, FeatureValue &r_out) {
 }
 
 // Numeric value of a range feature; false when the feature is not numeric.
-bool numeric_feature(const String &p_name, const MediaEnvironment &env, double &r_value, FeatureValue::Kind &r_kind) {
+bool numeric_feature(const String &p_name, MediaEval &me, double &r_value, FeatureValue::Kind &r_kind) {
+	const MediaEnvironment &env = me.env;
+	if (me.cq) {
+		// Container size features (CSS Containment 3): the container's content box; min- and max- prefixes work as in media queries.
+		if (p_name == "width" || p_name == "inline-size") {
+			r_value = me.cq->width;
+			r_kind = FeatureValue::LENGTH;
+		} else if (p_name == "height" || p_name == "block-size") {
+			r_value = me.cq->height;
+			r_kind = FeatureValue::LENGTH;
+		} else if (p_name == "aspect-ratio") {
+			r_value = me.cq->height > 0 ? me.cq->width / me.cq->height : INFINITY;
+			r_kind = FeatureValue::RATIO;
+		} else {
+			return false;
+		}
+		return true;
+	}
 	if (p_name == "width" || p_name == "device-width") {
 		r_value = env.viewport_size.x;
 		r_kind = FeatureValue::LENGTH;
@@ -165,6 +183,9 @@ bool numeric_feature(const String &p_name, const MediaEnvironment &env, double &
 }
 
 bool compatible(FeatureValue::Kind p_feature, const FeatureValue &v) {
+	if (p_feature == FeatureValue::RATIO && v.kind == FeatureValue::NUMBER) {
+		return true; // A lone number is a <ratio> (n / 1).
+	}
 	if (v.kind == FeatureValue::NUMBER && v.number == 0 && p_feature == FeatureValue::LENGTH) {
 		return true;
 	}
@@ -187,8 +208,16 @@ bool compare_op(double a, int op, double b) {
 	}
 }
 
-String discrete_feature(const String &n, const MediaEnvironment &env, bool &r_known) {
+String discrete_feature(const String &n, const MediaEval &me, bool &r_known) {
+	const MediaEnvironment &env = me.env;
 	r_known = true;
+	if (me.cq) {
+		if (n == "orientation") {
+			return me.cq->height >= me.cq->width ? "portrait" : "landscape";
+		}
+		r_known = false;
+		return String();
+	}
 	if (n == "orientation") {
 		return env.viewport_size.y >= env.viewport_size.x ? "portrait" : "landscape";
 	}
@@ -265,7 +294,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 			}
 			double fv;
 			FeatureValue::Kind fk;
-			if (numeric_feature(name, me.env, fv, fk)) {
+			if (numeric_feature(name, me, fv, fk)) {
 				if (!has_value) {
 					return prefix ? T_UNKNOWN : (fv != 0 ? T_TRUE : T_FALSE);
 				}
@@ -283,7 +312,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 			if (prefix) {
 				return T_UNKNOWN;
 			}
-			if (name == "-godot-input" || name == "input") {
+			if (!me.cq && (name == "-godot-input" || name == "input")) {
 				if (!has_value) {
 					return me.env.input_gamepad ? T_TRUE : T_FALSE;
 				}
@@ -299,7 +328,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 				return T_FALSE;
 			}
 			bool known;
-			String current = discrete_feature(name, me.env, known);
+			String current = discrete_feature(name, me, known);
 			if (!known) {
 				return T_UNKNOWN;
 			}
@@ -327,7 +356,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 		}
 		Item it;
 		const CssToken *k = inner.peek();
-		if (k->type == CSS_TOKEN_IDENT && numeric_feature(k->value.to_lower(), me.env, it.value.number, it.value.kind)) {
+		if (k->type == CSS_TOKEN_IDENT && numeric_feature(k->value.to_lower(), me, it.value.number, it.value.kind)) {
 			it.is_name = true;
 			it.name = k->value.to_lower();
 			inner.next();
@@ -370,7 +399,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 		const Item &val = a.is_name ? b : a;
 		double fv;
 		FeatureValue::Kind fk;
-		if (!numeric_feature(feat.name, me.env, fv, fk) || !compatible(fk, val.value)) {
+		if (!numeric_feature(feat.name, me, fv, fk) || !compatible(fk, val.value)) {
 			return T_UNKNOWN;
 		}
 		if (!compare_op(a.is_name ? fv : val.value.number, ops[i], b.is_name ? fv : val.value.number)) {
@@ -495,6 +524,59 @@ bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironme
 		}
 	}
 	return false;
+}
+
+// ---- Container queries ----
+
+uint8_t css_container_query_axes(const CssTokenList &p_prelude, bool p_has_name) {
+	uint8_t axes = 0;
+	int depth = 0; // Inside a function such as style(): not size features.
+	int i = 0;
+	while (i < p_prelude.size() && p_prelude[i].type == CSS_TOKEN_WHITESPACE) {
+		i++;
+	}
+	if (p_has_name) {
+		i++;
+	}
+	for (; i < p_prelude.size(); i++) {
+		const CssToken &t = p_prelude[i];
+		if (t.type == CSS_TOKEN_FUNCTION) {
+			depth++;
+		} else if (t.type == CSS_TOKEN_OPEN_PAREN && depth > 0) {
+			depth++;
+		} else if (t.type == CSS_TOKEN_CLOSE_PAREN && depth > 0) {
+			depth--;
+		} else if (t.type == CSS_TOKEN_IDENT && depth == 0) {
+			String n = t.value.to_lower();
+			if (n.begins_with("min-") || n.begins_with("max-")) {
+				n = n.substr(4);
+			}
+			if (n == "width" || n == "inline-size") {
+				axes |= CONTAINER_AXIS_INLINE;
+			} else if (n == "height" || n == "block-size") {
+				axes |= CONTAINER_AXIS_BLOCK;
+			} else if (n == "aspect-ratio" || n == "orientation") {
+				axes |= CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
+			}
+		}
+	}
+	return axes;
+}
+
+bool css_container_query_matches(const CssTokenList &p_prelude, bool p_has_name, const ContainerQueryInput &p_container, const MediaEnvironment &p_env, float p_root_font_size) {
+	MediaEval me(p_env);
+	me.cq = &p_container;
+	me.style.font_size = p_container.font_size;
+	me.ctx.root_font_size = p_root_font_size;
+	TokenReader r(p_prelude);
+	if (p_has_name) {
+		r.next();
+	}
+	if (r.at_end()) {
+		return false;
+	}
+	const Tri t = eval_condition(r, me, true);
+	return t == T_TRUE && r.at_end();
 }
 
 // ---- @supports ----

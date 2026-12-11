@@ -1276,12 +1276,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				offset = rtl ? 0.0f : MAX(0.0f, line_width_avail - used);
 				break;
 			case TEXT_ALIGN_LEFT:
+			case TEXT_ALIGN_WEBKIT_LEFT:
 				offset = 0.0f;
 				break;
 			case TEXT_ALIGN_RIGHT:
+			case TEXT_ALIGN_WEBKIT_RIGHT:
 				offset = MAX(0.0f, line_width_avail - used);
 				break;
 			case TEXT_ALIGN_CENTER:
+			case TEXT_ALIGN_WEBKIT_CENTER:
 				offset = MAX(0.0f, floor_lu((line_width_avail - used) / 2.0f));
 				break;
 			case TEXT_ALIGN_JUSTIFY:

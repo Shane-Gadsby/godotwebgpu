@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "css_counters.h"
 #include "layout_tree.h"
 
 #include "core/math/math_funcs.h"
@@ -209,6 +210,7 @@ public:
 	LayoutTree &tree;
 	const Dom &dom;
 	const StyleResult &styles;
+	CounterScope counters; // The CSS counters in scope at the point of the document the box tree is being built.
 
 	explicit FlowCtx(LayoutEngine &p_engine) :
 			eng(p_engine), tree(p_engine.get_tree()), dom(p_engine.get_dom()), styles(p_engine.get_styles()) {}

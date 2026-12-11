@@ -17,6 +17,32 @@ attributes, void elements). Anything you would write in a UI works: `div`, `span
 `<img src="res://icons/sword.png">` and CSS `url()` values load images from the project. Relative paths resolve against
 the file that names them.
 
+### Presentational attributes
+
+The old HTML attributes that style a page still work, mapped to CSS the way the HTML Rendering section and Chrome map them.
+They count as author rules of specificity zero that come before every other author rule, so any rule in a stylesheet, any
+`style=""` and any `set_style()` call overrides them, and a script that changes the attribute restyles the element.
+
+| Element | Attributes |
+| --- | --- |
+| `body` | `bgcolor`, `background`, `text`, `link` (the colour of `a` elements with an `href`; `vlink` and `alink` are not read) |
+| `table` | `bgcolor`, `background`, `border`, `cellspacing`, `cellpadding`, `rules`, `width`, `height`, `align` |
+| `thead`, `tbody`, `tfoot`, `tr` | `bgcolor`, `background`, `align`, `valign`, `height` |
+| `td`, `th` | `bgcolor`, `background`, `align`, `valign`, `width`, `height` (a zero is ignored), `nowrap`; the table's `border`, `cellpadding` and `rules` give the cells their border and padding |
+| `col`, `colgroup` | `width` |
+| `caption` | `align` (`top`, `bottom`) |
+| `div`, `p`, `h1` to `h6` | `align` |
+| `img` | `width`, `height` (also the aspect ratio), `border`, `hspace`, `vspace`, `align` |
+| `hr` | `width`, `size`, `align`, `color`, `noshade` |
+| `font` | `color`, `size` (1 to 7, `+n`, `-n`), `face` |
+| `ol`, `ul`, `li` | `type` |
+
+Colours follow the legacy colour parser of the HTML standard (`bgcolor="ff8800"`, `"#f80"`, `"chucknorris"`). Lengths take
+pixels or a percentage (`width="50%"`). `align="center"` on a `div`, `p` or `<center>` also centres a block child with a
+fixed width, such as a table, which Chrome does through `text-align: -webkit-center`. The table `frame` attribute, `bordercolor`,
+`vlink`, `alink`, the body margin attributes, and `start`/`value` on lists (counters have their own page) are not read.
+`align="middle"` on an `img` is `vertical-align: middle`, which Chrome places about a pixel differently.
+
 ## Selectors
 
 | Kind | Supported |
@@ -47,6 +73,14 @@ logical forms), `overflow` and `overflow-x`/`-y` (`visible`, `hidden`, `clip`, `
 
 Percentages, `auto` margins (centring), negative margins and margin collapsing work as in Chrome.
 
+`container-type` (`normal`, `size`, `inline-size`), `container-name` and the `container` shorthand
+(`container: card / inline-size`) make an element a query container for `@container` rules and the `cq` units. Like in
+Chrome, `size` and `inline-size` imply containment: the box becomes an independent formatting context (it contains its
+floats and its children's margins do not collapse through it), and its content stops counting towards its size
+(`inline-size`: its width in a flex row, a grid track, a float or an inline-block ignores what is inside; `size`: its height
+too). It does not become the containing block of absolutely positioned descendants, nor a stacking context. A container
+with `display: inline`, `contents`, `none` or a table part is not one.
+
 ### Flex and grid
 
 `flex-direction`, `flex-wrap`, `flex-flow`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `order`, `gap`, `row-gap`,
@@ -70,7 +104,7 @@ with a count, `auto-fill` or `auto-fit`. Named lines and areas work.
 - `transform` and `transform-origin`: `translate`, `translateX/Y`, `rotate`, `scale`, `scaleX/Y`, `skew`, `skewX/Y` and
   `matrix`, in two dimensions.
 - `cursor`, `pointer-events`, `user-select`.
-- `content` on `::before` and `::after` (strings, `attr()`).
+- `content` on `::before`, `::after` and `::marker` (strings, `attr()`, quotes, `counter()` and `counters()`).
 
 ### Text
 
@@ -79,8 +113,14 @@ with a count, `auto-fill` or `auto-fit`. Named lines and areas work.
 `text-transform`, `text-decoration` (line, colour, style, thickness), `text-overflow` (`clip`, `ellipsis`), `white-space`,
 `word-break`, `overflow-wrap` (`word-wrap`), `tab-size`, `direction`, `list-style`.
 
+### Counters and list numbering
+
+`counter-reset`, `counter-increment` and `counter-set` with `counter(name)`, `counter(name, style)` and `counters(name, ".")` in `content`, scoped and inherited as in CSS Lists 3: a counter lives in the element that resets it, its descendants and its following siblings, and a reset next to a sibling's counter of the same name replaces it, while a reset below it nests (so `counters()` can print `1.2.3`). `<ol>`, `<ul>` and `<menu>` reset the implicit `list-item` counter, `display: list-item` increments it, and `<ol start>`, `<ol reversed>` and `<li value>` move it, so `li::before { content: counter(list-item) }` agrees with the marker. Counter styles: `decimal`, `decimal-leading-zero`, `lower-alpha`, `upper-alpha`, `lower-latin`, `upper-latin`, `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square` and `none`; the same names work for `list-style-type`. `::marker { content: ... }` replaces a marker's text. A value an alphabetic or roman style cannot show (zero, negative, past 3999) falls back to decimal. Not supported: `@counter-style`, a string or custom name as `list-style-type`, `reversed()` in `counter-reset`, and counters on `display: contents` elements.
+
+A document that uses counters of its own is laid out in full whenever something in it changes, because a counter's value depends on everything before it. Plain lists keep the incremental path.
+
 Text is shaped by the engine's text server, so complex scripts, right-to-left text and fallback fonts work as they do in
-Godot's own controls.
+Godot's own controls. `-godot-text-rendering` picks bitmap or MSDF glyphs for drawing it (see below).
 
 ### Transitions and animations
 
@@ -95,13 +135,24 @@ A transition starts when a computed value changes: a class toggled from script, 
 ### Custom properties
 
 `--name: value` declared anywhere, read with `var(--name, fallback)`. They inherit. Declared on `:root` they are the
-palette and spacing scale of the whole UI. `@property` registers a typed custom property.
+palette and spacing scale of the whole UI.
+
+`@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }` registers a typed custom property, as in the CSS Properties and Values API Level 1:
+
+- `syntax` takes `*` (anything), or alternatives joined with `|` of `<length>`, `<number>`, `<percentage>`, `<length-percentage>`, `<color>`, `<image>`, `<url>`, `<integer>`, `<angle>`, `<time>`, `<resolution>`, `<transform-function>`, `<transform-list>`, `<custom-ident>` and keywords, with `+` (space separated list) or `#` (comma separated list) after a data type.
+- The computed value is typed: `2em` becomes `40px` where the font size is 20 px (and a child that inherits it gets `40px`, not its own `2em`), `0.25turn` becomes `90deg`, `500ms` becomes `0.5s`, `calc()` is reduced, colours are resolved (`currentcolor` stays a keyword).
+- A value that does not match the syntax (after `var()` substitution) is invalid at computed-value time and the property takes its initial value.
+- `inherits: false` stops a child inheriting the value; it gets the initial value instead.
+- A registration is ignored whole when `syntax` or `inherits` is missing or invalid, when a typed syntax has no `initial-value`, or when the `initial-value` does not match the syntax or depends on something else (`em`, `rem`, `currentcolor`, `var()`).
+- Transitions and `@keyframes` animate a registered property by its type: an `<angle>` or `<length>` moves smoothly, a `<color>` blends, alternatives that differ in kind flip at 50%. This is the way to animate a gradient angle or colour stop (`background: linear-gradient(var(--angle), ...)` with `@keyframes { to { --angle: 360deg } }`), and `transition: all` includes registered properties. An unregistered custom property only flips at 50% in keyframes, and in a transition only with `transition-behavior: allow-discrete`.
+- The values the animations produce reach every `var()` that reads the property and every descendant that inherits it, so an animated registration restyles the element and its inheriting subtree each frame; keep the animated property on a small subtree.
+- Not supported: `CSS.registerProperty()` from script, and viewport units in an `initial-value` follow the view as it was when the stylesheet was read.
 
 ## Units and values
 
 | Kind | Supported |
 | --- | --- |
-| Lengths | `px`, `em`, `rem`, `ex`, `ch`, `lh`, `vw`, `vh`, `vmin`, `vmax`, `%` |
+| Lengths | `px`, `em`, `rem`, `ex`, `ch`, `lh`, `vw`, `vh`, `vmin`, `vmax`, `%`, and the container units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` |
 | Grid | `fr` |
 | Angles | `deg`, `rad`, `grad`, `turn` |
 | Time | `s`, `ms` |
@@ -118,11 +169,38 @@ relative to the view, not to the window.
 | Rule | Notes |
 | --- | --- |
 | `@media` | `width`, `height`, `aspect-ratio`, `resolution`, `orientation`, `hover`, `pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, range syntax (`width >= 800px`), `and`, `or`, `not`, and the Godot feature `input` below |
+| `@container` | `@container [name] <condition>`: `width`, `height`, `inline-size`, `block-size`, `aspect-ratio` and `orientation` of the nearest ancestor query container (`min-`/`max-` forms and range syntax such as `(400px <= width < 800px)` work), `and`, `or`, `not`, nested `@container` rules. A condition that names `width` needs a `size` or `inline-size` container, one that names `height` a `size` container. Style and scroll-state queries do not match. See below |
 | `@font-face` | `font-family`, `src: url(...)`, `font-weight`, `font-style`. WOFF2, WOFF, TTF and OTF files that Godot can load |
 | `@keyframes` | Names, percentages, `from` and `to` |
 | `@supports` | Property and value tests |
 | `@import` | A stylesheet by path |
-| `@property` | Registered custom properties |
+| `@property` | Registered custom properties: `syntax`, `inherits`, `initial-value`, typed, inherited or not, animatable |
+
+### Container queries
+
+A rule inside `@container` applies to an element when the nearest ancestor query container (with the given name, if the
+rule has one, and containing the axes the condition reads) answers the condition. The container is the element's own
+parent chain, never the element itself; a pseudo-element can query the element it belongs to. The size is the container's
+content box.
+
+Style depends on layout here, so a frame runs style, then layout, then restyles the descendants of the containers whose
+answer changed, and lays out again, until nothing changes (a container's width never depends on what it contains, so
+this ends; in practice it is as many rounds as there are nested containers that change). Nothing restyles when a
+container's size changes but no condition of the stylesheet changes its answer for that container, unless a `cq` unit is in
+use, which restyles that container's subtree on every size change. A container that is laid out for the first time starts
+no transitions: the style it settles on is the one on show.
+
+```css
+.card-area { container: card / inline-size; }
+.card { display: flex; flex-direction: column; }
+@container card (min-width: 400px) {
+  .card { flex-direction: row; }
+}
+.card .title { font-size: clamp(14px, 4cqi, 22px); }
+```
+
+A `cq` unit with no matching container falls back to the viewport (`cqw` is then 1% of the view's width). `cqh` and `cqb`
+need a `size` container; `cqw` and `cqi` work with `inline-size` too.
 
 ## Godot extensions
 
@@ -198,6 +276,32 @@ where the focus goes, so a grid navigates as a grid.
 - Elements with `display: none`, `visibility: hidden` or `disabled` are skipped.
 - Tab and Shift+Tab move through the page in document order, with `tabindex` honoured.
 
+### `-godot-text-rendering`
+
+`-godot-text-rendering: auto | bitmap | msdf` (inherited) chooses which glyphs draw an element's text. Layout does not
+change: the same boxes come out whichever you pick.
+
+- `bitmap` draws the text server's atlas glyphs at the size they are drawn: hinted, crisp at 1x, and the best choice for
+  small UI text. Under a `transform` that scales or rotates, they are resampled and go blurry, and a `font-size`
+  transition rasterises a new atlas size on every frame.
+- `msdf` draws multichannel signed distance field glyphs: one small atlas entry per glyph, sharp at any scale, rotation or
+  animated size. Small text is a little softer than hinted bitmap.
+- `auto` (the default) defers to the view's `text_rendering` property (project setting `html_ui/text/rendering`, which is
+  `Auto` unless you change it). `Auto` there means: MSDF for text under a transform that scales, rotates or skews, for text
+  whose `font-size` is animating, and for text at least `msdf_min_size` pixels on screen (its `font-size` times the scale
+  above it; default 64, project setting `html_ui/text/msdf_min_size`); bitmap for the rest. Text under `transform: translate()`
+  alone stays bitmap, and text switches to bitmap again when the animation ends.
+
+```css
+.title { font-size: 120px; }                         /* auto: large, so MSDF */
+.card:hover { transform: scale(1.04); }              /* auto: the card's text is MSDF while it is scaled */
+.fixed-pixel-label { -godot-text-rendering: bitmap; } /* never MSDF, even under a transform */
+```
+
+Text shadows, decorations and the selection highlight draw the same in both. The glyphs come from a copy of each face made
+the first time it is needed (the font file's data is shared, so it is not loaded twice), rasterised at 48 px with a 16 px
+range. It needs the advanced text server, which has MSDF support; the fallback server draws bitmap whatever you ask for.
+
 ## Not supported yet
 
 If a stylesheet uses these, the declaration or rule is ignored, and the rest of the page works.
@@ -209,13 +313,13 @@ If a stylesheet uses these, the declaration or rule is ignored, and the rest of 
 | Effects | `filter`, `backdrop-filter`, `mix-blend-mode`, `clip-path`, `mask`, `text-stroke`, `box-reflect` |
 | Transforms | 3D transforms (`perspective`, `rotateX`, `translateZ`, `preserve-3d`), the individual `translate`, `rotate` and `scale` properties |
 | Selectors | `:has()`, `:visited` (never matches), `::first-line`, `::first-letter`, `::backdrop` |
-| At-rules | `@container` (parsed, but never matches), `@layer` (contents are ignored), `@scope`, `@starting-style`, `@view-transition` |
+| At-rules | `@container` style and scroll-state queries (size queries work), `@layer` (contents are ignored), `@scope`, `@starting-style`, `@view-transition` |
 | Scrolling | `scroll-snap-*`, `scroll-behavior`, scroll-driven animations, styling of scrollbars |
 | Forms | Most form control styling hooks: `appearance`, `accent-color`, `caret-color`, `resize`; `<select multiple>` and `size` (drawn as a drop-down), `reset` buttons, date/colour/file inputs, validation (`required`, `pattern`, `:invalid`) |
 | Scripting | JavaScript. `<script>` elements, `javascript:` URLs and inline `onclick="..."` code do nothing. Use `on:click="_method"` instead, which names a GDScript method |
 | Other | `@font-face` `unicode-range`, `env()`, `image-set()`, `<canvas>`, `<video>`, `<iframe>`, `<svg>` (use `<img>` with a raster image or a `<godot-slot>`) |
 
-If you need one of them in a jam, there is nearly always a way around: a counter is a value you write from script, a filter
+If you need one of them in a jam, there is nearly always a way around: a filter
 is a pre-baked image or a `<godot-slot>` hosting a Godot Control with a shader. The
 [Jam Cheatsheet](HTML-UI-Jam-Cheatsheet) has the common ones.
 

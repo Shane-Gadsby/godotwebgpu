@@ -51,6 +51,13 @@ The **export-time** bake (`ShaderBakerExportPlugin` with the WebGPU platform, `w
 
 ## Testing
 
+**Standing rule: test only what must be tested, run the full suites once at the end.** While work is being built (and
+above all in a large build-out with several workers), each change runs only the tests it adds and the existing tests and
+fixtures its change can affect, and proves once that each new test can fail. No full suite, full parity run, full matrix
+or extra `werror`/`dev_mode` build per change or per merge; benchmarks likewise run only the rows a change can move. After
+everything is merged: one `werror` build, the full suites and the full benchmarks, then rerun only what failed. Put this
+in every worker brief from the start.
+
 See `webgpu_tests/README.md` for full detail. In order of speed/cost:
 
 ```bash

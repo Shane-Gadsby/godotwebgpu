@@ -207,6 +207,10 @@ struct StyleContext {
 	float root_font_size = 16.0f;
 	float viewport_w = 1280.0f;
 	float viewport_h = 720.0f;
+	// Container query length units (cqw, cqh, cqi, cqb, cqmin, cqmax): the content box of the nearest ancestor query container
+	// that contains that axis, in px. Negative: there is none, and the unit is the small viewport unit instead.
+	float cq_width = -1.0f;
+	float cq_height = -1.0f;
 	const String *base_path = nullptr; // For url() resolution.
 	const Dom *dom = nullptr; // For attr().
 	NodeId node = INVALID_NODE;
@@ -291,6 +295,62 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 String css_serialize_tokens(const CssToken *p_tokens, int p_count);
 String css_serialize_tokens(const CssTokenList &p_tokens);
 
+// ---- Registered custom properties (@property, CSS Properties and Values API Level 1; style/css_registered.cpp) ----
+
+// One alternative of a syntax string: a data type (with an optional `+` / `#` multiplier) or a keyword.
+struct CssSyntaxComponent {
+	enum Type : uint8_t {
+		IDENT, // A keyword: `auto`.
+		LENGTH,
+		NUMBER,
+		PERCENTAGE,
+		LENGTH_PERCENTAGE,
+		COLOR,
+		IMAGE,
+		URL,
+		INTEGER,
+		ANGLE,
+		TIME,
+		RESOLUTION,
+		TRANSFORM_FUNCTION,
+		TRANSFORM_LIST,
+		CUSTOM_IDENT,
+	};
+	enum Multiplier : uint8_t {
+		MULT_NONE,
+		MULT_SPACE, // `+`: a space separated list.
+		MULT_COMMA, // `#`: a comma separated list.
+	};
+	Type type = IDENT;
+	Multiplier multiplier = MULT_NONE;
+	String ident; // IDENT only.
+};
+
+// A parsed `syntax` descriptor. The universal syntax `*` accepts any value and is never typed.
+struct CssSyntax {
+	bool universal = true;
+	Vector<CssSyntaxComponent> components;
+};
+
+// Parses a syntax string ("<length> | auto", "<color>#", "*"). False for a string the specification rejects.
+bool css_parse_syntax(const String &p_text, CssSyntax &r_syntax);
+// Matches a (var()-free) value against the syntax and writes its computed value: lengths in px, angles in deg, times in s,
+// colours resolved (currentcolor stays), numbers normalised. False when the value does not match any alternative.
+bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, const StyleContext &p_ctx, CssTokenList &r_computed);
+// A value that depends on nothing outside itself (@property initial-value): no var(), env(), attr(), font or root relative
+// units, container units or currentcolor.
+bool css_value_is_computationally_independent(const CssTokenList &p_value);
+// A value with em, ex, ch, ic, lh, cap and the like: its computed value changes with the element's font.
+bool css_value_has_font_relative_units(const CssTokenList &p_value);
+// Interpolates two computed values of a typed syntax (CSS Properties and Values API, "Animation behavior of custom
+// properties"): by component when both match the same alternative, item by item for lists of equal length, otherwise
+// (and for keywords, urls, images and the universal syntax) discretely, switching at 50%. p_current resolves currentcolor.
+void css_syntax_interpolate(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to, double p_t, const Color &p_current, CssTokenList &r_out);
+// Shared interpolation helpers (style_animation.cpp).
+Color css_lerp_color(const Color &p_a, const Color &p_b, double p_t);
+Length css_lerp_length(const Length &p_a, const Length &p_b, double p_t);
+bool css_lerp_transforms(const Vector<TransformFunction> &p_a, const Vector<TransformFunction> &p_b, double p_t, Vector<TransformFunction> &r_out);
+
 // ---- Property machinery (style_apply.cpp, style_shorthand.cpp) ----
 
 CssProp css_property_from_name(const StringName &p_name); // Longhands, shorthands and aliases; CSS_PROP_INVALID if unknown.
@@ -350,6 +410,19 @@ bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_va
 
 bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironment &p_env);
 bool css_supports_condition_matches(const CssTokenList &p_prelude);
+
+// ---- Container queries (style_media.cpp) ----
+
+// The size query container a container query is evaluated against: the container's content box.
+struct ContainerQueryInput {
+	float width = 0.0f;
+	float height = 0.0f;
+	float font_size = 16.0f; // The container's, for em units in the condition.
+};
+// The axes (ContainerAxis bits) the size features in an @container prelude read: the query container must contain them all.
+// p_has_name: the first token is a container name, not part of the condition.
+uint8_t css_container_query_axes(const CssTokenList &p_prelude, bool p_has_name);
+bool css_container_query_matches(const CssTokenList &p_prelude, bool p_has_name, const ContainerQueryInput &p_container, const MediaEnvironment &p_env, float p_root_font_size);
 
 // ---- Animation hooks used by the engine (style_animation.cpp) ----
 

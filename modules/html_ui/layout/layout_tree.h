@@ -270,6 +270,10 @@ public:
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
+	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
+	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
+	bool counters_author = false;
+	bool counters_exotic = false;
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	void clear(); // frees shaped text RIDs and anonymous styles
@@ -369,6 +373,21 @@ public:
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font);
 	static void clear_font_faces();
 	static Ref<Font> resolve(const ComputedStyle &p_style);
+
+	// MSDF text (paint/text_rendering.h). Layout always measures with the bitmap fonts of resolve(); only painting draws from
+	// the MSDF ones, with the same glyph indices and (within rounding) the same advances. Every face has a twin of itself with
+	// MSDF glyphs, made once and kept until clear_font_faces().
+	static constexpr int MSDF_SOURCE_SIZE = 48; // px the glyphs are rasterised at; they scale from there
+	static constexpr int MSDF_PIXEL_RANGE = 16; // px of distance field around each glyph at that size
+	// The font chain resolve() gives, with every face replaced by its MSDF twin. Also registers the pairs of RIDs
+	// msdf_twin_rid() answers from. Null when the text server has no MSDF support.
+	static Ref<Font> resolve_msdf(const ComputedStyle &p_style);
+	// The RID of a font in the chain of resolve_msdf() that draws the glyphs of p_font_rid (a bitmap font RID of a shaped glyph),
+	// or an invalid RID when resolve_msdf() has not seen that font (draw it as a bitmap then).
+	static RID msdf_twin_rid(RID p_font_rid);
+	// The twin of one face (the face itself when it cannot have one), and how many faces have one.
+	static Ref<Font> get_msdf_twin(const Ref<Font> &p_font);
+	static int get_msdf_twin_count();
 };
 
 } // namespace HtmlUI

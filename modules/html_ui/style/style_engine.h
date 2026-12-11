@@ -33,6 +33,7 @@
 #include "computed_style.h"
 
 #include "core/math/vector2.h"
+#include "core/templates/hash_set.h"
 
 // Cascade, inheritance and computed values for one Dom. Owned by the style work package.
 // Contract file: changing a public declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
@@ -99,6 +100,10 @@ public:
 	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
 	// writes animated values into r_result. Returns true while anything is still running.
 	bool animate(Dom &p_dom, StyleResult &r_result, double p_time);
+	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
+	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
+	// when it can (paint/text_rendering.h). Empties r_nodes first.
+	void get_font_size_animating(HashSet<NodeId> &r_nodes) const;
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
@@ -112,6 +117,21 @@ public:
 	void set_document_base_path(const String &p_path);
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
 	Vector<StyleEvent> take_events();
+
+	// Container queries (CSS Containment 3): style depends on layout. The engine evaluates @container rules and cq units
+	// against the content box sizes the layout reported last (set_container_size()); until a container has one, nothing
+	// inside it matches. After layout, the owner asks which elements are query containers, reports their content boxes, and
+	// when set_container_size() returns true runs update() and layout again (the loop ends: a container's size does not
+	// depend on what it contains on the axes that can be queried).
+	bool has_container_queries() const; // An @container rule or a cq unit exists, so sizes matter.
+	Vector<NodeId> get_query_containers() const; // Live elements whose container-type applies, in no particular order.
+	// Reports one container's content box. Returns true when descendants were marked for restyle: only if the size changed
+	// and some @container condition for this container changed its answer, or a cq unit is in use.
+	bool set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p_content_size);
+	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
+	// check an invalidation restyled only what it should.
+	uint64_t get_restyled_element_count() const;
+	bool get_container_size(NodeId p_node, Vector2 &r_size) const; // False: not a container, or no size reported yet.
 
 	// Keyframes by name, for the animation code and the editor.
 	const CssRule *find_keyframes(const StringName &p_name) const;

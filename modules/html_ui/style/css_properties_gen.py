@@ -30,6 +30,7 @@ SHORTHAND_KINDS = [
     "grid",
     "gridline",
     "gridarea",
+    "container",
 ]
 ANIM_KINDS = [
     "none",

@@ -872,6 +872,10 @@ void DisplayServerWeb::virtual_keyboard_hide() {
 	godot_js_display_vk_hide();
 }
 
+int DisplayServerWeb::virtual_keyboard_get_height() const {
+	return godot_js_display_vk_height();
+}
+
 void DisplayServerWeb::window_blur_callback() {
 #ifdef PROXY_TO_PTHREAD_ENABLED
 	if (!Thread::is_main_thread()) {

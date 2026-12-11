@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_cq_units</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.s{container-type:size;background:#eee;margin-bottom:8px;padding:10px;border:2px solid #888}
+.i{container-type:inline-size;background:#eee;margin-bottom:8px}
+#s1{width:400px;height:200px}
+#s2{width:300px;height:100px;box-sizing:border-box}
+#i1{width:500px}
+.a{width:50cqw;height:10cqh;background:#99a}
+.b{width:25cqi;height:5cqb;background:#a99}
+.c{width:10cqmin;height:10cqmax;background:#9a9}
+.d{width:calc(100cqw - 40px);height:20px;background:#aa9;margin-left:clamp(10px, 5cqw, 30px)}
+.e{width:20cqw;height:30cqh;background:#9aa}
+.f{width:10cqw;height:10cqh;background:#a9a}
+#n{width:10cqw;height:10cqh;background:#99a}
+#m{container-type:size;width:100px;height:60px;padding:4px}
+#m .g{width:50cqw;height:50cqh;background:#9a9}
+</style>
+</head>
+<body>
+<div class="s" id="s1"><div class="a" id="a1"></div><div class="b" id="b1"></div><div class="c" id="c1"></div><div class="d" id="d1"></div></div>
+<div class="s" id="s2"><div class="e" id="e1"></div></div>
+<div class="i" id="i1"><div class="a" id="a2"></div><div class="f" id="f1"></div></div>
+<div id="n"></div>
+<div class="s" id="s3" style="width:200px;height:80px"><div id="m"><div class="g" id="g1"></div></div></div>
+</body>
+</html>

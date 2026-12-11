@@ -34,6 +34,7 @@
 
 #include "html_view.h"
 
+#include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
@@ -1607,6 +1608,9 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 	for (NodeId node : changed) {
 		p_view._fire("change", node, true, false); // after the loop: a listener may touch the states
 	}
+	if (p_view._alive(p_view.focused) && _is_editable(dom, p_view.focused.id)) {
+		_show_virtual_keyboard(p_view, p_view.focused.id, _state(dom, p_view.focused.id));
+	}
 }
 
 bool FormControls::wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta) {
@@ -1636,7 +1640,15 @@ bool FormControls::wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta
 // ---------------------------------------------------------------------------------------------------------------------
 // Focus, IME, virtual keyboard
 
-void FormControls::_update_ime_position(HtmlView &p_view, NodeId p_node, const State &p_state) {
+// A field the user can type into: not disabled, not read-only (a read-only field takes no IME and no keyboard).
+bool FormControls::_is_editable(const Dom &p_dom, NodeId p_node) const {
+	return is_text_field(p_dom, p_node) && !is_disabled(p_dom, p_node) && !has_attr(p_dom, p_node, names().readonly);
+}
+
+// Tells the display server where the IME's candidate window goes: under the caret's line (LineEdit puts it under the line it
+// edits), with the field's box as the rectangle it must not cover. Called whenever the caret may have moved, and every frame
+// the focused field is ticked, because the layout under a caret set this frame is only built afterwards.
+void FormControls::_update_ime_position(HtmlView &p_view, NodeId p_node, State &p_state) {
 	DisplayServer *ds = DisplayServer::get_singleton();
 	Window *w = p_view.get_window();
 	if (!ds || !w || !p_view.is_inside_tree() || !ds->has_feature(DisplayServerEnums::FEATURE_IME)) {
@@ -1647,7 +1659,12 @@ void FormControls::_update_ime_position(HtmlView &p_view, NodeId p_node, const S
 		return;
 	}
 	const Rect2 box = p_view._rect_of(p_node, true);
-	Point2 pos = Point2(p_state.caret_rect.size.x > 0 || p_state.caret_rect.position.x != 0 ? p_state.caret_rect.position.x : box.position.x, box.position.y + box.size.y) + p_view.get_global_position();
+	// The caret's rectangle is in layout space; the box above has the scrolling of the ancestors applied.
+	const Vector2 scrolled = box.position - p_view._rect_of(p_node, false).position;
+	const bool has_caret = p_state.caret_rect.size.y > 0.0f;
+	const float x = has_caret ? p_state.caret_rect.position.x + scrolled.x : box.position.x;
+	const float y = has_caret ? p_state.caret_rect.position.y + p_state.caret_rect.size.y + scrolled.y : box.position.y + box.size.y;
+	Point2 pos = Point2(x, y) + p_view.get_global_position();
 	Rect2i rect = Rect2i(Point2i(p_view.get_global_position() + box.position), Size2i(box.size));
 	if (w->get_embedder()) {
 		pos += p_view.get_viewport()->get_popup_base_transform().get_origin();
@@ -1655,12 +1672,22 @@ void FormControls::_update_ime_position(HtmlView &p_view, NodeId p_node, const S
 	}
 	pos = w->get_screen_transform().xform(pos);
 	rect = w->get_screen_transform().xform(rect);
+	if (p_state.ime_sent && p_state.ime_sent_pos == pos && p_state.ime_sent_rect == rect) {
+		return;
+	}
+	p_state.ime_sent = true;
+	p_state.ime_sent_pos = pos;
+	p_state.ime_sent_rect = rect;
+	print_verbose(vformat("HtmlView: IME candidate window at %s, field rectangle %s", pos, rect));
 	ds->window_set_ime_active(true, wid);
 	ds->window_set_ime_position(pos, wid);
 	ds->window_set_ime_rect(rect, wid);
 }
 
-void FormControls::_close_ime(HtmlView &p_view) {
+void FormControls::_close_ime(HtmlView &p_view, State *p_state) {
+	if (p_state) {
+		p_state->ime_sent = false;
+	}
 	DisplayServer *ds = DisplayServer::get_singleton();
 	Window *w = p_view.get_window();
 	if (!ds || !w || !ds->has_feature(DisplayServerEnums::FEATURE_IME)) {
@@ -1715,13 +1742,18 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 		State *st = states.getptr(p_old);
 		if (st) {
 			st->dragging = false;
-			st->ime_text = String();
+			st->ime_text = String(); // Already committed by HtmlView::_set_focus (ime_commit), as LineEdit::unedit() does.
 			st->ime_selection = Vector2i();
 		}
-		_close_ime(p_view);
+		_close_ime(p_view, st);
 		DisplayServer *ds = DisplayServer::get_singleton();
 		if (ds && ds->has_feature(DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD)) {
 			ds->virtual_keyboard_hide();
+		}
+		if (vk_height != 0 || vk_node != INVALID_NODE) {
+			vk_height = 0;
+			vk_node = INVALID_NODE;
+			p_view.vk_inset = 0.0f;
 		}
 		_touch(p_view, p_old);
 	}
@@ -1743,26 +1775,49 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 			st.caret = CLAMP(st.caret, 0, len);
 			st.anchor = CLAMP(st.anchor, 0, len);
 		}
-		_update_ime_position(p_view, p_new, st);
-		_show_virtual_keyboard(p_view, p_new, st);
+		if (_is_editable(dom, p_new)) {
+			_update_ime_position(p_view, p_new, st);
+			// A press that focused the field shows the keyboard on its release (mouse_release), like LineEdit: on the web the
+			// keyboard is an element of the page that takes focus, and the release would hand the focus back to the canvas.
+			Input *input = Input::get_singleton();
+			if (!input || !input->is_mouse_button_pressed(MouseButton::LEFT)) {
+				_show_virtual_keyboard(p_view, p_new, st);
+			}
+		}
 		_touch(p_view, p_new);
 	}
 }
 
+// What the display server says the IME is composing: Linux (IBus, Fcitx), Windows, macOS, Android and the web all report
+// it through MainLoop::NOTIFICATION_OS_IME_UPDATE. Like LineEdit, the pre-edit text is drawn at the caret and underlined
+// but never written to the value; the commit arrives afterwards as key events that carry the text (so `input` fires once,
+// for the commit), and the pre-edit text is empty again by then.
 void FormControls::ime_update(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
-	if (!p_view._alive(p_view.focused) || !is_text_field(dom, p_view.focused.id)) {
+	if (!p_view._alive(p_view.focused) || !_is_editable(dom, p_view.focused.id)) {
 		return;
 	}
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (!ds) {
-		return;
+	String t;
+	Vector2i sel;
+	if (p_view.ime_test_override) {
+		t = p_view.ime_test_text;
+		sel = p_view.ime_test_selection;
+	} else {
+		DisplayServer *ds = DisplayServer::get_singleton();
+		if (!ds) {
+			return;
+		}
+		t = ds->ime_get_text();
+		sel = ds->ime_get_selection();
 	}
 	const NodeId node = p_view.focused.id;
 	State &st = _state(dom, node);
-	const String t = ds->ime_get_text();
-	const Vector2i sel = ds->ime_get_selection();
 	if (t == st.ime_text && sel == st.ime_selection) {
+		return;
+	}
+	// A composition that starts while the window is not the focused one belongs to another window (LineEdit ignores it too).
+	const Window *w = p_view.get_window();
+	if (w && !p_view.ime_test_override && !w->has_focus() && !t.is_empty()) {
 		return;
 	}
 	st.ime_text = t;
@@ -1776,6 +1831,50 @@ void FormControls::ime_update(HtmlView &p_view) {
 	st.want_scroll = true;
 	_touch(p_view, node);
 	_update_ime_position(p_view, node, st);
+}
+
+String FormControls::preedit_text(NodeId p_node) const {
+	const State *st = states.getptr(p_node);
+	return st ? st->ime_text : String();
+}
+
+Vector<Rect2> FormControls::preedit_underlines(NodeId p_node) const {
+	const State *st = states.getptr(p_node);
+	return st ? st->ime_rects : Vector<Rect2>();
+}
+
+// LineEdit::apply_ime(): the pre-edit text of a field that loses focus becomes part of its value.
+void FormControls::ime_commit(HtmlView &p_view, NodeId p_node) {
+	Dom &dom = p_view.dom;
+	if (!dom.is_alive(p_node) || !is_text_field(dom, p_node)) {
+		return;
+	}
+	State *st = states.getptr(p_node);
+	if (!st || st->ime_text.is_empty()) {
+		return;
+	}
+	const String text = st->ime_text;
+	st->ime_text = String();
+	st->ime_selection = Vector2i();
+	const int lo = MIN(st->caret, st->anchor), hi = MAX(st->caret, st->anchor);
+	_replace_range(p_view, p_node, *st, lo, hi, text, true);
+}
+
+// A virtual keyboard that edits a hidden element of the page (the web's) hands over that element's whole value. The caret
+// goes to 0, as in LineEdit, because the platform then moves it with arrow key presses to where the keyboard says it is.
+void FormControls::keyboard_text(HtmlView &p_view, const String &p_text, bool p_emit) {
+	Dom &dom = p_view.dom;
+	if (!p_view._alive(p_view.focused) || !_is_editable(dom, p_view.focused.id)) {
+		return;
+	}
+	const NodeId node = p_view.focused.id;
+	State &st = _state(dom, node);
+	if (p_text != _get_text_value(dom, node)) {
+		_replace_range(p_view, node, st, 0, _get_text_value(dom, node).length(), p_text, p_emit);
+	}
+	st.caret = st.anchor = 0;
+	st.want_scroll = true;
+	_touch(p_view, node);
 }
 
 void FormControls::tick(HtmlView &p_view, double p_delta) {
@@ -1797,6 +1896,49 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 		if (st->anchor == st->caret) {
 			_touch(p_view, node);
 		}
+	}
+	if (!_is_editable(p_view.dom, node)) {
+		return;
+	}
+	// The caret's layout is built after the edit that moved it: tell the IME where the caret is now (a no-op unless it moved).
+	_update_ime_position(p_view, node, *st);
+	_follow_virtual_keyboard(p_view, node);
+}
+
+// The virtual keyboard covers the bottom of the window: the view treats that strip as outside itself (HtmlView::vk_inset,
+// which shortens the document's visible height too, so the page can scroll up far enough) and scrolls the focused field
+// above it, once when the keyboard appears or changes size and once for each newly focused field.
+void FormControls::_follow_virtual_keyboard(HtmlView &p_view, NodeId p_node) {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	int height = p_view.vk_height_override >= 0 ? p_view.vk_height_override : 0;
+	if (p_view.vk_height_override < 0) {
+		if (!ds || !ds->has_feature(DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD)) {
+			return;
+		}
+		height = ds->virtual_keyboard_get_height();
+	}
+	if (height == vk_height && p_node == vk_node) {
+		return;
+	}
+	vk_height = height;
+	vk_node = p_node;
+	float inset = 0.0f;
+	if (height > 0) {
+		// The keyboard's top edge, from the window's bottom, in this view's own coordinates.
+		const Window *w = p_view.get_window();
+		const Viewport *vp = p_view.get_viewport();
+		if (w && vp) {
+			const Vector2 top_in_window(0.0f, (float)w->get_size().y - (float)height);
+			const Vector2 top_local = p_view.get_global_transform_with_canvas().affine_inverse().xform(vp->get_final_transform().affine_inverse().xform(top_in_window));
+			inset = CLAMP(p_view.get_size().y - top_local.y, 0.0f, p_view.get_size().y);
+		} else {
+			inset = MIN((float)height, p_view.get_size().y);
+		}
+	}
+	p_view.vk_inset = inset;
+	p_view.queue_update();
+	if (inset > 0.0f) {
+		p_view.scroll_node_into_view(p_node);
 	}
 }
 
@@ -2089,9 +2231,11 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		if (st.text_width <= cw) {
 			switch (style->text_align) {
 				case TEXT_ALIGN_CENTER:
+				case TEXT_ALIGN_WEBKIT_CENTER:
 					offset = (cw - st.text_width) * 0.5f;
 					break;
 				case TEXT_ALIGN_RIGHT:
+				case TEXT_ALIGN_WEBKIT_RIGHT:
 				case TEXT_ALIGN_END:
 					offset = cw - st.text_width;
 					break;
@@ -2140,7 +2284,10 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	st.caret_rect = Rect2();
 	if (editable && focused) {
 		if (st.has_ime) {
+			// The pre-edit text is underlined; the clause being converted gets a thicker line (LineEdit's three caret widths).
 			const int a = ime_at, b = ime_at + st.ime_text.length();
+			const int clause_a = ime_at + CLAMP(st.ime_selection.x, 0, st.ime_text.length());
+			const int clause_b = clause_a + CLAMP(st.ime_selection.y, 0, st.ime_text.length() - (clause_a - ime_at));
 			for (int i = 0; i < st.lines.size(); i++) {
 				const Line &l = st.lines[i];
 				const int s = MAX(a, l.start), e = MIN(b, l.end);
@@ -2148,6 +2295,13 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 					const Vector<Vector2> xs = ts->shaped_text_get_selection(l.rid, s, e);
 					for (const Vector2 &x : xs) {
 						st.ime_rects.push_back(Rect2(l.x + x.x, l.top + st.line_height - 1.0f, x.y - x.x, 1.0f));
+					}
+				}
+				const int cs = MAX(clause_a, l.start), ce = MIN(clause_b, l.end);
+				if (cs < ce && l.rid.is_valid()) {
+					const Vector<Vector2> xs = ts->shaped_text_get_selection(l.rid, cs, ce);
+					for (const Vector2 &x : xs) {
+						st.ime_rects.push_back(Rect2(l.x + x.x, l.top + st.line_height - 3.0f, x.y - x.x, 3.0f));
 					}
 				}
 			}
@@ -2248,7 +2402,7 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 		r_ops.push_back(make_box(p_box, r, 0.0f, st->text_color));
 	}
 	const bool readonly = has_attr(p_dom, box.node, names().readonly);
-	if ((p_kind == KIND_TEXT || p_kind == KIND_TEXTAREA) && st->focused && st->caret_on && st->caret == st->anchor && !readonly && st->caret_rect.size.y > 0.0f) {
+	if ((p_kind == KIND_TEXT || p_kind == KIND_TEXTAREA) && st->focused && st->caret_on && st->caret == st->anchor && !readonly && st->caret_rect.size.y > 0.0f && !(st->has_ime && st->ime_selection.y > 0)) {
 		r_ops.push_back(make_box(p_box, st->caret_rect, 0.0f, st->text_color));
 	}
 	pop_clip_op(r_ops);

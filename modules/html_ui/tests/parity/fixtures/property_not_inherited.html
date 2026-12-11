@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>property_not_inherited</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+@property --w{syntax:"<length>";inherits:false;initial-value:25px}
+@property --k{syntax:"<length>";inherits:true;initial-value:5px}
+#a{--w:120px;--k:140px;height:10px;background:#ccc;width:var(--w)}
+#b{height:10px;background:#999;width:var(--w)}
+#c{height:10px;background:#666;width:var(--k)}
+#d{height:10px;background:#444;width:var(--w);margin-left:var(--k)}
+</style>
+</head>
+<body>
+<div id="a"><div id="b">b</div><div id="c">c</div><div id="d">d</div></div>
+</body>
+</html>
