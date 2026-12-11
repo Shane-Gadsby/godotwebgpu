@@ -343,6 +343,7 @@ struct StyleEngine::Impl {
 		LocalVector<StringName> classes; // Only those a selector names, sorted.
 		uint16_t state = 0;
 		bool is_root = false;
+		uint32_t hints = 0; // The presentational hints the element's attributes (and a table's or body's above it) ask for: an id of their text, 0 for none.
 		uint64_t sig[FP_WORDS] = {};
 	};
 	bool sharing_enabled = true;
@@ -358,6 +359,7 @@ struct StyleEngine::Impl {
 	FpNode fp_tmp;
 	LocalVector<FpNode> fp_nodes; // Index 0: the document.
 	HashMap<uint64_t, uint32_t> fp_head;
+	HashMap<String, uint32_t> fp_hint_ids;
 	struct ElementShare {
 		uint64_t share_key = 0; // Into shared_styles.
 		float root_font_size = 0.0f;

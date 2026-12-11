@@ -275,6 +275,29 @@ TEST_CASE("[HtmlUI][StyleSharing] form state: disabled, checked, link, placehold
 	check_page("forms", html, css, edits);
 }
 
+// Presentational attributes (bgcolor, align, border, cellpadding, body link...) are cascade input no selector reads, and a
+// table's or the body's reach the cells and anchors below: elements that differ only in them must not share.
+TEST_CASE("[HtmlUI][StyleSharing] presentational attributes keep otherwise alike elements apart") {
+	String html = "<table id='t1' border='1' cellpadding='9'>";
+	for (int r = 0; r < 12; r++) {
+		html += vformat("<tr><td id='a%d'%s>x</td><td>y</td></tr>", r, r % 4 == 1 ? " bgcolor='red'" : "");
+	}
+	html += "</table><table id='t2'><tr><td id='b0'>x</td></tr></table><table id='t3' cellpadding='3' rules='all'><tr><td id='c0'>x</td></tr></table>";
+	for (int i = 0; i < 12; i++) {
+		html += vformat("<a href='#' id='l%d'%s>link</a><div id='d%d'%s>d</div>", i, i % 5 == 2 ? " bgcolor='blue'" : "", i, i % 3 == 0 ? " align='center'" : "");
+	}
+	const String css = "td { color: #123456; } a { margin-left: 1px; } div { margin-top: 2px; }";
+	Vector<EditFn> edits;
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("t1"), "cellpadding", "2"); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("t1"), "border", "0"); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_body(), "link", "green"); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("a3"), "bgcolor", "red"); });
+	edits.push_back([](Dom &d) { d.remove_attribute(d.get_element_by_id("a1"), "bgcolor"); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("d1"), "align", "right"); });
+	const StyleEngine::SharingStats s = check_page("presentational attributes", html, css, edits);
+	CHECK_MESSAGE(s.shared > 20, "alike cells and anchors still share, shared ", (int)s.shared);
+}
+
 // :nth-child() and :nth-last-child() read a position cache that the Dom keeps; it must follow every change of the tree.
 TEST_CASE("[HtmlUI][StyleSharing] the sibling position cache follows the document") {
 	Dom dom;

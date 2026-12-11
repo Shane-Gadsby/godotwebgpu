@@ -993,6 +993,7 @@ void StyleEngine::Impl::fp_reset() {
 void StyleEngine::Impl::fp_reset_tables() {
 	fp_nodes.clear();
 	fp_head.clear();
+	fp_hint_ids.clear();
 	element_shares.clear();
 	fp_nodes.push_back(FpNode()); // The document.
 }
@@ -1143,6 +1144,19 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	}
 	t.state = n.state & fp_state_mask;
 	t.is_root = n.parent == 0;
+	t.hints = 0;
+	{
+		// Presentational attributes are cascade input that no selector reads: the text of the hints decides.
+		const String hint_text = css_presentational_hints(p_dom, p_node);
+		if (!hint_text.is_empty()) {
+			uint32_t *id = fp_hint_ids.getptr(hint_text);
+			if (!id) {
+				fp_hint_ids[hint_text] = fp_hint_ids.size() + 1;
+				id = fp_hint_ids.getptr(hint_text);
+			}
+			t.hints = *id;
+		}
+	}
 	for (int i = 0; i < FP_WORDS; i++) {
 		t.sig[i] = 0;
 	}
@@ -1184,6 +1198,7 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 		h = fp_mix(h, c.hash());
 	}
 	h = fp_mix(h, ((uint64_t)t.state << 1) | (t.is_root ? 1 : 0));
+	h = fp_mix(h, t.hints);
 	for (int i = 0; i < FP_WORDS; i++) {
 		h = fp_mix(h, t.sig[i]);
 	}
@@ -1191,7 +1206,7 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	if (head) {
 		for (uint32_t i = *head; i != 0; i = fp_nodes[i].next_same_hash) {
 			const FpNode &o = fp_nodes[i];
-			if (o.parent == t.parent && o.tag == t.tag && o.id == t.id && o.state == t.state && o.is_root == t.is_root && o.classes.size() == t.classes.size()) {
+			if (o.parent == t.parent && o.tag == t.tag && o.id == t.id && o.state == t.state && o.is_root == t.is_root && o.hints == t.hints && o.classes.size() == t.classes.size()) {
 				bool same = true;
 				for (uint32_t k = 0; k < t.classes.size() && same; k++) {
 					same = o.classes[k] == t.classes[k];
