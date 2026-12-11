@@ -892,7 +892,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
-	ClassDB::bind_method(D_METHOD("focus_next", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));

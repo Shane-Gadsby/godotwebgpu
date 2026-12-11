@@ -33,6 +33,7 @@
 #include "html_view.h"
 
 #include "core/input/input.h"
+#include "core/input/input_map.h"
 #include "core/object/script_language.h"
 #include "scene/main/node.h"
 
@@ -411,7 +412,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		_set_active_chain(node, true);
 		if (ok && button == 0 && focus_on_click) {
-			if (!has_focus()) {
+			if (is_inside_tree() && !has_focus()) {
 				grab_focus();
 			}
 			const NodeId f = _focusable_ancestor(node);
@@ -1275,7 +1276,7 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event) {
 	if (p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
 	}
-	if (!p_event->is_pressed()) {
+	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
 	}
 	Direction d;

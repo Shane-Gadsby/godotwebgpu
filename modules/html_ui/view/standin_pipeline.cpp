@@ -84,6 +84,34 @@ void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	impl->env = p_env;
 }
 
+static String tokens_text(const CssTokenList &p_tokens) {
+	String out;
+	for (const CssToken &t : p_tokens) {
+		String piece;
+		switch (t.type) {
+			case CSS_TOKEN_WHITESPACE:
+				continue;
+			case CSS_TOKEN_NUMBER:
+				piece = rtos(t.number);
+				break;
+			case CSS_TOKEN_PERCENTAGE:
+				piece = rtos(t.number) + "%";
+				break;
+			case CSS_TOKEN_DIMENSION:
+				piece = rtos(t.number) + t.value;
+				break;
+			case CSS_TOKEN_HASH:
+				piece = "#" + t.value;
+				break;
+			default:
+				piece = t.value;
+				break;
+		}
+		out += (out.is_empty() ? "" : " ") + piece;
+	}
+	return out;
+}
+
 static Length parse_length(const String &p_text) {
 	const String t = p_text.strip_edges();
 	if (t == "auto") {
@@ -196,7 +224,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			Vector<CssDeclaration> decls;
 			css_parse_declaration_list(*style_attr, decls);
 			for (const CssDeclaration &d : decls) {
-				apply_declaration(st, String(d.name), d.value.is_empty() ? String() : d.value[0].value);
+				apply_declaration(st, String(d.name), tokens_text(d.value));
 			}
 		}
 		if (node.dirty & (DIRTY_STYLE | DIRTY_CHILD_STYLE) || p_full) {
@@ -227,7 +255,7 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 			}
 			done = true;
 		} else {
-			out += String(d.name) + ": " + d.value[0].value + "; ";
+			out += String(d.name) + ": " + tokens_text(d.value) + "; ";
 		}
 	}
 	if (!done && !p_value.is_empty()) {
@@ -243,7 +271,7 @@ String StyleEngine::get_inline_property(const Dom &p_dom, NodeId p_node, const S
 		css_parse_declaration_list(*cur, decls);
 		for (const CssDeclaration &d : decls) {
 			if (d.name == p_property) {
-				return d.value[0].value;
+				return tokens_text(d.value);
 			}
 		}
 	}
