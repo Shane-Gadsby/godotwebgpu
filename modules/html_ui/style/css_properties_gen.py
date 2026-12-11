@@ -49,6 +49,7 @@ ANIM_KINDS = [
     "list",
     "radius",
     "shader-params",
+    "filter",
 ]
 
 

@@ -439,6 +439,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_BACKGROUND_COLOR, background_color)
 			CP(CSS_PROP_BOX_SHADOW, box_shadow)
 			CP(CSS_PROP_TRANSFORM, transform)
+			CP(CSS_PROP_FILTER, filter)
+			CP(CSS_PROP_BACKDROP_FILTER, backdrop_filter)
+			CP(CSS_PROP_MIX_BLEND_MODE, mix_blend_mode)
+			CP(CSS_PROP_ISOLATION, isolation_isolate)
 		case CSS_PROP_TRANSFORM_ORIGIN:
 			to.transform_origin[0] = from.transform_origin[0];
 			to.transform_origin[1] = from.transform_origin[1];
@@ -1980,6 +1984,22 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return css_parse_shadow_list(r, ctx, true, s.box_shadow) && r.at_end();
 		case CSS_PROP_TRANSFORM:
 			return css_parse_transform_list(r, ctx, s.transform) && r.at_end();
+		case CSS_PROP_FILTER:
+			return css_parse_filter_list(r, ctx, s.filter) && r.at_end();
+		case CSS_PROP_BACKDROP_FILTER:
+			return css_parse_filter_list(r, ctx, s.backdrop_filter) && r.at_end();
+		case CSS_PROP_MIX_BLEND_MODE:
+			if (!kw_only(r, kw_blend_mode, v)) {
+				return false;
+			}
+			s.mix_blend_mode = (uint8_t)v;
+			return true;
+		case CSS_PROP_ISOLATION:
+			if (!kw_only(r, kw_isolation, v)) {
+				return false;
+			}
+			s.isolation_isolate = v == 1;
+			return true;
 		case CSS_PROP_TRANSFORM_ORIGIN: {
 			Length pos[2];
 			if (!css_parse_position(r, ctx, pos, 2)) {
@@ -2692,6 +2712,9 @@ bool eq(const GridLine &a, const GridLine &b) {
 bool eq(const GridTemplateAreas &a, const GridTemplateAreas &b) {
 	return a.columns == b.columns && a.rows == b.rows && a.cells == b.cells;
 }
+bool eq(const FilterFunction &a, const FilterFunction &b) {
+	return a == b;
+}
 bool eq(const VerticalAlign &a, const VerticalAlign &b) {
 	return a.kind == b.kind && a.length == b.length;
 }
@@ -2842,14 +2865,19 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(background_color)
 	PAINT(background_layers)
 	PAINT(box_shadow)
-	// A transform makes its element the containing block of absolute and fixed descendants, so turning it on or off
-	// moves them: layout. A change between two transforms moves only the picture (the containing block keeps its layout
-	// box, the transform is applied at paint time and by hit testing), so it stays paint-only. filter, perspective,
-	// will-change and contain do the same job in browsers but are not properties here.
-	if (a.transform.is_empty() != b.transform.is_empty()) {
+	// A transform, a filter or a backdrop-filter makes its element the containing block of absolute and fixed descendants, so
+	// turning one on or off (the element going from having none of the three to having one, or back) moves them: layout. A
+	// change between two transforms moves only the picture (the containing block keeps its layout box, the transform is applied
+	// at paint time and by hit testing), so it stays paint-only. perspective, will-change and contain do the same job in browsers
+	// but are not properties here.
+	if (a.makes_containing_block() != b.makes_containing_block()) {
 		d |= STYLE_DIFF_LAYOUT;
 	}
 	PAINT(transform)
+	PAINT(filter)
+	PAINT(backdrop_filter)
+	PAINT(mix_blend_mode)
+	PAINT(isolation_isolate)
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
 	PAINT(object_fit)

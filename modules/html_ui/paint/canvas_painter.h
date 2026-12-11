@@ -79,6 +79,8 @@ private:
 			RUN,
 			CLIP,
 			LAYER,
+			BACKDROP, // backdrop-filter: a leaf of two items (copy the back buffer, then draw the filtered copy over it)
+			VIEWPORT, // mix-blend-mode, isolation: its children draw into a viewport of their own, composited by the blend shader
 		};
 		Kind kind = RUN;
 		RID item;
@@ -89,8 +91,12 @@ private:
 		int row_start = 0;
 		int row_count = 0;
 		int index = -1; // draw index among its siblings
-		RID material; // LAYER with a -godot-material: the material this node made for its item
-		uint64_t material_hash = 0; // the MaterialSpec::params_hash last applied to it
+		RID viewport; // VIEWPORT: the offscreen viewport, the canvas it draws and the item (under that canvas) its children attach to
+		RID canvas;
+		RID anchor;
+		RID extra_item; // BACKDROP: the item that draws the filtered backdrop (the node's own item copies the back buffer)
+		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
+		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
 		LocalVector<StringName> material_params; // the uniforms last set on it
 		LocalVector<Node *> children;
 	};
@@ -127,6 +133,8 @@ private:
 	LocalVector<uint64_t> op_hashes;
 	LocalVector<Level> stack;
 	RID parent_item;
+	RID parent_viewport; // the viewport the page is drawn into: the layers' viewports are rendered before it
+	float render_scale = 1.0f; // device pixels per layout pixel, for the resolution of the layers' viewports
 	const LayoutTree *tree = nullptr;
 	const DisplayList *list = nullptr;
 	Stats stats;
@@ -167,6 +175,12 @@ private:
 	void _draw_image(const PaintOp &p_op);
 	void _draw_stylebox(const PaintOp &p_op);
 	void _apply_material(Node *p_node, const MaterialSpec &p_spec);
+	void _apply_filter(Node *p_node, const FilterSpec &p_spec);
+	void _set_group_opacity(RID p_item, const PaintOp &p_op);
+	void _record_viewport(Node *p_node, const Spec &p_spec);
+	void _apply_viewport(Node *p_node, const ViewportSpec &p_spec);
+	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
+	void _record_backdrop(Node *p_node, const Spec &p_spec);
 	void _draw_text(const PaintOp &p_op);
 	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf);
 
@@ -175,6 +189,8 @@ public:
 	// the rest. p_full records the whole list again (fonts, sheets or the like changed in ways the keys cannot see).
 	void replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent, bool p_full = false);
 	void clear();
+	// Where the page is drawn: the viewport (so the viewports of blend layers are rendered first) and its scale to the screen.
+	void set_environment(RID p_parent_viewport, float p_scale);
 	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
 	int get_item_count() const { return stats.created; }
 	const Stats &get_stats() const { return stats; }

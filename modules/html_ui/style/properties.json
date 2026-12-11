@@ -120,6 +120,10 @@
 {"name": "-godot-material", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-godot-shader-params", "inherited": 0, "initial": "none", "anim": "shader-params"},
 {"name": "-godot-material-margin", "inherited": 0, "initial": "16px", "anim": "length"},
+{"name": "filter", "inherited": 0, "initial": "none", "anim": "filter"},
+{"name": "backdrop-filter", "inherited": 0, "initial": "none", "anim": "filter"},
+{"name": "mix-blend-mode", "inherited": 0, "initial": "normal", "anim": "discrete"},
+{"name": "isolation", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "-webkit-line-clamp", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-webkit-box-orient", "inherited": 0, "initial": "horizontal", "anim": "discrete"},
 {"name": "object-position", "inherited": 0, "initial": "50% 50%", "anim": "length"},
@@ -273,6 +277,8 @@
 {"alias": "-webkit-user-select", "of": "user-select"},
 {"alias": "-webkit-box-shadow", "of": "box-shadow"},
 {"alias": "-webkit-transform", "of": "transform"},
+{"alias": "-webkit-filter", "of": "filter"},
+{"alias": "-webkit-backdrop-filter", "of": "backdrop-filter"},
 {"alias": "-webkit-transition", "of": "transition"},
 {"alias": "-webkit-animation", "of": "animation"}
 ]}

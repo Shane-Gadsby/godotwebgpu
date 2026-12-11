@@ -779,7 +779,7 @@ bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssig
 			}
 			if (p_ctx.establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
-				if (!bx.style->transform.is_empty()) {
+				if (bx.style->makes_containing_block()) {
 					fixed_cb = f.box;
 				}
 			}
@@ -823,7 +823,7 @@ void assign_containing_blocks(FlowCtx &p_ctx, LayoutTree &r_tree) {
 			}
 			if (p_ctx.establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
-				if (!bx.style->transform.is_empty()) {
+				if (bx.style->makes_containing_block()) {
 					fixed_cb = f.box;
 				}
 			}
