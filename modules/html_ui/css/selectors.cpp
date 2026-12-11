@@ -33,6 +33,7 @@
 
 #include "core/error/error_macros.h"
 #include "core/object/ref_counted.h"
+#include "core/string/char_utils.h"
 #include "core/templates/local_vector.h"
 
 // Selectors Level 4: parsing from CSS tokens, specificity (section 17), and right-to-left matching against the Dom.
@@ -818,6 +819,111 @@ static bool _is_form_control(const StringName &p_tag) {
 
 static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
+// ---- Directionality (HTML "the directionality of an element"; :dir() and the UA's [dir] rules read it) ----
+
+// A strong right-to-left character (bidi class R or AL): the Hebrew, Arabic, Syriac, Thaana, NKo and Samaritan blocks,
+// their presentation forms and the right-to-left planes, letters only (Arabic-Indic digits are not strong), plus RLM.
+static bool _is_strong_rtl(char32_t p_c) {
+	if (p_c == 0x200F) {
+		return true;
+	}
+	const bool in_block = (p_c >= 0x0590 && p_c <= 0x08FF) || (p_c >= 0xFB1D && p_c <= 0xFDFF) || (p_c >= 0xFE70 && p_c <= 0xFEFF) || (p_c >= 0x10800 && p_c <= 0x10FFF) || (p_c >= 0x1E800 && p_c <= 0x1EFFF);
+	if (!in_block) {
+		return false;
+	}
+	if ((p_c >= 0x0660 && p_c <= 0x0669) || (p_c >= 0x06F0 && p_c <= 0x06F9) || (p_c >= 0x0600 && p_c <= 0x0605) || (p_c >= 0x0591 && p_c <= 0x05BD)) {
+		return false; // digits, number signs and combining points
+	}
+	return true;
+}
+
+// 1 when the first strong character in p_text is right-to-left, 0 when left-to-right, -1 when there is none.
+static int _first_strong(const String &p_text) {
+	for (int i = 0; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if (_is_strong_rtl(c)) {
+			return 1;
+		}
+		if (c == 0x200E || is_unicode_identifier_start(c)) {
+			return 0;
+		}
+	}
+	return -1;
+}
+
+// The "auto" direction of p_element: its text (and its text-like descendants') first strong character, skipping what has
+// a direction of its own or is not content (<bdi>, <script>, <style>, <textarea>, an element with dir=ltr|rtl|auto).
+// -1 when it has none.
+static int _auto_direction(const Dom &p_dom, NodeId p_element) {
+	static const StringName dir_name("dir"), bdi_tag("bdi"), script_tag("script"), style_tag("style"), textarea_tag("textarea"), input_tag("input"), value_name("value");
+	if (p_dom.get(p_element).tag == input_tag) {
+		const String *value = p_dom.get_attribute(p_element, value_name);
+		return value ? _first_strong(*value) : -1;
+	}
+	NodeId n = p_dom.next_in_tree_order(p_element, p_element);
+	while (n != INVALID_NODE) {
+		const HtmlUI::Node &node = p_dom.get(n);
+		if (node.type == NODE_TEXT) {
+			const int d = _first_strong(node.text);
+			if (d >= 0) {
+				return d;
+			}
+		} else if (node.type == NODE_ELEMENT) {
+			bool skip = node.tag == bdi_tag || node.tag == script_tag || node.tag == style_tag || node.tag == textarea_tag;
+			if (!skip) {
+				if (const String *dir = p_dom.get_attribute(n, dir_name)) {
+					const String d = dir->strip_edges().to_lower();
+					skip = d == "ltr" || d == "rtl" || d == "auto";
+				}
+			}
+			if (skip) {
+				// Continue after this subtree.
+				NodeId next = node.next_sibling;
+				NodeId up = n;
+				while (next == INVALID_NODE && up != p_element) {
+					up = p_dom.get(up).parent;
+					if (up == p_element || up == INVALID_NODE) {
+						return -1;
+					}
+					next = p_dom.get(up).next_sibling;
+				}
+				n = next;
+				continue;
+			}
+		}
+		n = p_dom.next_in_tree_order(n, p_element);
+	}
+	return -1;
+}
+
+static bool _resolved_direction_is_rtl(const Dom &p_dom, NodeId p_element) {
+	static const StringName dir_name("dir"), bdi_tag("bdi");
+	for (NodeId n = p_element; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		if (p_dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		String d;
+		if (const String *dir = p_dom.get_attribute(n, dir_name)) {
+			d = dir->strip_edges().to_lower();
+		}
+		if (d == "ltr") {
+			return false;
+		}
+		if (d == "rtl") {
+			return true;
+		}
+		if (d == "auto" || (p_dom.get(n).tag == bdi_tag)) {
+			// Nothing strong in an auto element: left-to-right (an <input>/<textarea> too).
+			return _auto_direction(p_dom, n) == 1;
+		}
+	}
+	return false;
+}
+
+// Counts the sibling combinators (+ and ~) that matching had to walk: the style engine's sibling style sharing reads it
+// around a cascade to tell whether the result depended on the element's previous siblings.
+static thread_local uint32_t g_sibling_combinator_steps = 0;
+
 static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	const Node &node = p_dom.get(p_element);
 	switch (p_simple.pseudo) {
@@ -867,6 +973,12 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_NTH_LAST_CHILD:
 		case PSEUDO_NTH_OF_TYPE:
 		case PSEUDO_NTH_LAST_OF_TYPE: {
+			if (!p_simple.argument && node.type == NODE_ELEMENT && (p_simple.pseudo == PSEUDO_NTH_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_CHILD)) {
+				// The position among the siblings, from a cache the Dom keeps for the whole pass (a walk is quadratic on a long list).
+				int32_t from_start = 0, from_end = 0;
+				p_dom.get_element_sibling_position(p_element, from_start, from_end);
+				return _anb_matches(p_simple.nth_a, p_simple.nth_b, p_simple.pseudo == PSEUDO_NTH_CHILD ? from_start : from_end);
+			}
 			const bool from_end = p_simple.pseudo == PSEUDO_NTH_LAST_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 			const bool of_type = p_simple.pseudo == PSEUDO_NTH_OF_TYPE || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
@@ -948,21 +1060,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return false;
 		}
 		case PSEUDO_DIR: {
-			String direction = "ltr";
-			for (NodeId n = p_element; n != INVALID_NODE; n = p_dom.get(n).parent) {
-				if (p_dom.get(n).type != NODE_ELEMENT) {
-					continue;
-				}
-				const String *dir = p_dom.get_attribute(n, "dir");
-				if (dir) {
-					const String d = dir->to_lower();
-					if (d == "ltr" || d == "rtl") {
-						direction = d;
-						break;
-					}
-				}
-			}
-			return direction == p_simple.value;
+			return (_resolved_direction_is_rtl(p_dom, p_element) ? String("rtl") : String("ltr")) == p_simple.value;
 		}
 	}
 	return false;
@@ -1073,10 +1171,12 @@ static bool _matches_selector(const Selector &p_selector, int p_index, const Dom
 			return false;
 		}
 		case COMBINATOR_NEXT_SIBLING: {
+			g_sibling_combinator_steps++;
 			const NodeId prev = _prev_element(p_dom, p_element);
 			return prev != INVALID_NODE && _matches_selector(p_selector, p_index - 1, p_dom, prev, p_scope);
 		}
 		case COMBINATOR_SUBSEQUENT_SIBLING: {
+			g_sibling_combinator_steps++;
 			for (NodeId s = _prev_element(p_dom, p_element); s != INVALID_NODE; s = _prev_element(p_dom, s)) {
 				if (_matches_selector(p_selector, p_index - 1, p_dom, s, p_scope)) {
 					return true;
@@ -1138,6 +1238,24 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 		return false;
 	}
 	return _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+}
+
+bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element) {
+	if (!p_dom.is_alive(p_element) || p_dom.get(p_element).type != NODE_ELEMENT) {
+		return false;
+	}
+	switch (p_simple.type) {
+		case SEL_ATTRIBUTE:
+			return _match_attribute(p_simple, p_dom, p_element);
+		case SEL_PSEUDO_CLASS:
+			return _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+		default:
+			return false;
+	}
+}
+
+uint32_t css_selector_sibling_combinator_steps() {
+	return g_sibling_combinator_steps;
 }
 
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

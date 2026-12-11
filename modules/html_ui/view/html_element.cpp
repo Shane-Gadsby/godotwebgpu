@@ -109,6 +109,9 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	view->dom.set_attribute(node, name, p_value);
 	view->note_node_changed(node);
 	view->components.attribute_changed(*view, node, String(name), old, p_value);
+	if (String(name).begins_with("bind:")) {
+		view->bindings.attribute_changed(*view, node, name); // binding
+	}
 }
 
 void HtmlElement::remove_attribute(const String &p_name) {
@@ -120,6 +123,9 @@ void HtmlElement::remove_attribute(const String &p_name) {
 	view->note_node_changed(node);
 	if (old_ptr) {
 		view->components.attribute_changed(*view, node, String(name), old, String());
+		if (String(name).begins_with("bind:")) {
+			view->bindings.attribute_changed(*view, node, name); // binding
+		}
 	}
 }
 
@@ -226,6 +232,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	}
 	view->note_node_changed(node);
 	view->components.expand_subtree(*view, node); // components
+	view->bindings.scan(*view, node); // binding
 }
 
 String HtmlElement::get_inner_html() const {
@@ -398,6 +405,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 	}
 	view->note_node_changed(p_child->node);
 	view->components.expand_subtree(*view, p_child->node); // components
+	view->bindings.scan(*view, p_child->node); // binding
 }
 
 void HtmlElement::remove() {
@@ -449,6 +457,28 @@ bool HtmlElement::matches(const String &p_selector) const {
 Ref<RefCounted> HtmlElement::get_component() const {
 	ELEMENT_VIEW(Ref<RefCounted>());
 	return view->components.get_component(node);
+}
+
+void HtmlElement::set_model(const Variant &p_model) {
+	ELEMENT_VIEW_VOID();
+	view->bindings.set_node_model(*view, node, p_model);
+}
+
+Variant HtmlElement::get_model() const {
+	ELEMENT_VIEW(Variant());
+	return view->bindings.get_node_model(node);
+}
+
+void HtmlElement::notify_changed(const String &p_path) {
+	ELEMENT_VIEW_QUIET();
+	// The bindings whose model is this element's: its own model if set, else its component's script object.
+	view->bindings.notify_changed(*view, p_path, node, false);
+}
+
+Variant HtmlElement::get_binding_variable(const String &p_name) const {
+	ELEMENT_VIEW(Variant());
+	bool found = false;
+	return view->bindings.get_variable(*view, node, p_name, found);
 }
 
 Ref<HtmlElement> HtmlElement::closest(const String &p_selector) const {
@@ -564,6 +594,11 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("matches", "selector"), &HtmlElement::matches);
 	ClassDB::bind_method(D_METHOD("closest", "selector"), &HtmlElement::closest);
 	ClassDB::bind_method(D_METHOD("get_component"), &HtmlElement::get_component);
+	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlElement::set_model);
+	ClassDB::bind_method(D_METHOD("get_model"), &HtmlElement::get_model);
+	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlElement::notify_changed, DEFVAL(""));
+	ClassDB::bind_method(D_METHOD("get_binding_variable", "name"), &HtmlElement::get_binding_variable);
+	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
 
 	ClassDB::bind_method(D_METHOD("add_event_listener", "type", "callback", "capture"), &HtmlElement::add_event_listener, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("remove_event_listener", "type", "callback", "capture"), &HtmlElement::remove_event_listener, DEFVAL(false));

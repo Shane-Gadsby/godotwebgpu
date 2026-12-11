@@ -144,8 +144,16 @@ class Dom {
 	uint64_t version = 0; // Bumped by every mutation.
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
+	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
+	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
 	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits = 0);
+
+	// Position of each element among its parent's element children, for :nth-child() on long lists (a walk per element is
+	// quadratic). Filled a parent at a time, thrown away when the document changes.
+	mutable uint64_t sibling_cache_version = UINT64_MAX;
+	mutable LocalVector<int32_t> sibling_cache_position;
+	mutable LocalVector<int32_t> sibling_cache_total;
 
 	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
@@ -200,6 +208,8 @@ public:
 	void set_state(NodeId p_node, uint16_t p_state_bits, bool p_on); // Marks style dirty on change.
 
 	NodeId get_element_by_id(const StringName &p_id);
+	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
+	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
 
 	// Tree-order traversal helpers. p_root bounds the walk; INVALID_NODE when done.
 	NodeId next_in_tree_order(NodeId p_node, NodeId p_root) const;

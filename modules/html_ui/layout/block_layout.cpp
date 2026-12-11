@@ -59,6 +59,20 @@ float FlowCtx::child_x_for(BoxId p_child, float p_content_left, float p_content_
 	float ml = ml_auto ? 0.0f : cb.margin.left;
 	float mr = mr_auto ? 0.0f : cb.margin.right;
 	float free_space = p_content_width - cb.border_rect.size.x - ml - mr;
+	if (!ml_auto && !mr_auto && free_space > 0.0f && cb.parent != INVALID_BOX && b(cb.parent).style) {
+		// The legacy -webkit-center, -webkit-right and -webkit-left of the parent act on a block child with no auto margin
+		// (a table or a fixed-width block inside `<div align=center>` or `<center>`), as Chrome does.
+		switch (b(cb.parent).style->text_align) {
+			case TEXT_ALIGN_WEBKIT_CENTER:
+				ml_auto = mr_auto = true;
+				break;
+			case TEXT_ALIGN_WEBKIT_RIGHT:
+				ml_auto = true;
+				break;
+			default:
+				break;
+		}
+	}
 	if (ml_auto && mr_auto) {
 		if (free_space >= 0.0f) {
 			ml = floor_lu(free_space / 2.0f);
@@ -191,19 +205,47 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 		}
 		if (b(c).type == BOX_BLOCK_CONTAINER) {
 			m = layout_block(c, sp, p_content_width, p_cb_height);
-			if (establishes_positioned_cb(c)) {
+			if (establishes_positioned_cb(c) && !eng.block_hit) {
 				layout_positioned(c);
 			}
 		} else {
 			b(c).border_rect.position = Vector2();
-			eng.layout_box(c, sp, p_content_width, p_cb_height);
+			eng.layout_box(c, sp, p_content_width, p_cb_height, true);
 			resolve_edges(c, p_content_width);
 			m.top.add(b(c).margin.top);
 			m.bottom.add(b(c).margin.bottom);
 		}
 		eng.float_origin = flo;
 		float x = child_x_for(c, p_content_left, p_content_width);
-		if (m.through) {
+		// Clearance (CSS 2 section 9.5.2) is decided before the box may collapse through: when it is needed the box is
+		// placed below the floats and its margins no longer collapse through it (8.3.1), even when it is empty.
+		bool clearance_needed = false;
+		float clear_pos = 0.0f;
+		MarginStrut clear_strut;
+		if (m.through && fc && b(c).style->clear != 0) {
+			const float cbm = fc->clear_bottom(b(c).style->clear);
+			if (cbm > -1e29f) {
+				MarginStrut hs = (at_start && p_top_adjoin) ? top_strut : pending;
+				hs.merge(m.top);
+				clearance_needed = cbm > flo.y + y + hs.value() + 0.001f;
+				clear_pos = cbm - flo.y;
+				clear_strut = pending;
+				clear_strut.merge(m.top);
+			}
+		}
+		if (clearance_needed) {
+			// The border edge goes down to the floats; the margin edge above it stays where the box's own top margin puts
+			// it (Blink, and what Chrome shows), so the margins still collapse together there and can only push what
+			// follows further down: `y` is that margin edge, the box's own and the pending margins wait in the strut.
+			eng.move_box(c, Vector2(x, clear_pos));
+			y = clear_pos - clear_strut.value();
+			pending = clear_strut;
+			pending.merge(m.bottom);
+			at_start = false;
+			any_placed = true;
+			continue;
+		}
+		if (m.through && !clearance_needed) {
 			// The empty box sits where its top margin (collapsed with what is pending) puts it; its bottom margin then
 			// joins the strut for what follows (Blink places it before merging the bottom).
 			float pos_y;
@@ -292,12 +334,12 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 				eng.float_origin = flo + Vector2(x, pos_y);
 				if (b(c).type == BOX_BLOCK_CONTAINER) {
 					m = layout_block(c, sp, p_content_width, p_cb_height);
-					if (establishes_positioned_cb(c)) {
+					if (establishes_positioned_cb(c) && !eng.block_hit) {
 						layout_positioned(c);
 					}
 				} else {
 					b(c).border_rect.position = Vector2();
-					eng.layout_box(c, sp, p_content_width, p_cb_height);
+					eng.layout_box(c, sp, p_content_width, p_cb_height, true);
 				}
 				eng.float_origin = flo;
 			}
@@ -390,7 +432,18 @@ void FlowCtx::place_laid_out_float(BoxId p_float, const Vector2 &p_outer, float 
 
 BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
 	{
+		const CacheResult cached = cache_lookup(p_box, p_space, p_cb_width, p_cb_height);
+		if (cached != CACHE_MISS) {
+			// An unchanged subtree (incremental layout): its geometry stays, the caller moves it from where it is.
+			BlockMargins kept;
+			cache_apply(p_box, cached, &kept);
+			eng.block_hit = true;
+			return kept;
+		}
+	}
+	{
 		Box &bx = b(p_box);
+		bx.lazy_origin = false;
 		bx.border_rect = Rect2();
 		bx.first_baseline = NAN;
 		bx.last_baseline = NAN;
@@ -619,6 +672,8 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		// Margins of an empty box are adjoining (CSS 2 section 8.3.1): the child margins were merged into inner.top.
 		out.top.merge(inner.top);
 	}
+	cache_store(p_box, p_space, p_cb_width, p_cb_height, &out);
+	eng.block_hit = false;
 	return out;
 }
 

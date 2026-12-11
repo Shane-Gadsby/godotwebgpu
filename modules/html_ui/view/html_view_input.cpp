@@ -331,6 +331,9 @@ bool HtmlView::dispatch_event(const Ref<HtmlEvent> &p_event, NodeId p_target) {
 	const bool stopped = ev.propagation_stopped;
 	ev.event_phase = HtmlEvent::PHASE_NONE;
 	ev.current_target = INVALID_NODE;
+	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target)) {
+		bindings.form_event(*this, p_target); // binding: bind:value / bind:checked write the control's value into the model
+	}
 	if (!stopped) {
 		emit_signal(SNAME("html_event"), p_event);
 	}
@@ -858,6 +861,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		return;
 	}
 	if (old != INVALID_NODE) {
+		forms.ime_commit(*this, old); // a composition in progress becomes text before `change` is decided (LineEdit::unedit)
 		// An input's `change` fires when it loses focus with an edited value.
 		if (_is_text_input(old)) {
 			const String *v = dom.get_attribute(old, names().value);
@@ -1066,6 +1070,8 @@ void HtmlView::scroll_node_into_view(NodeId p_node) {
 		if (b != 0) {
 			client.position -= _scroll_of_ancestors(b);
 		}
+		// What the virtual keyboard covers is not visible, whichever container it is that has to scroll.
+		client.size.y = MAX(0.0f, MIN(client.position.y + client.size.y, get_size().y - vk_inset) - client.position.y);
 		Vector2 delta;
 		if (target.position.y < client.position.y) {
 			delta.y = target.position.y - client.position.y;
@@ -1088,6 +1094,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		return;
 	}
 	components.subtree_removed(*this, p_root); // components
+	bindings.subtree_removed(*this, p_root); // binding
 	static const StringName style_tag("style"), link_tag("link");
 	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
 		if (_alive(focused) && focused.id == n) {

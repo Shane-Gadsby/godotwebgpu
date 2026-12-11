@@ -159,6 +159,11 @@ enum TextAlign : uint8_t {
 	TEXT_ALIGN_RIGHT,
 	TEXT_ALIGN_CENTER,
 	TEXT_ALIGN_JUSTIFY,
+	// The legacy -webkit-left, -webkit-right and -webkit-center (what `align` on a div or <center> gives): lines align as
+	// left, right and center, and a block child that has no auto margin and room to spare is moved the same way.
+	TEXT_ALIGN_WEBKIT_LEFT,
+	TEXT_ALIGN_WEBKIT_RIGHT,
+	TEXT_ALIGN_WEBKIT_CENTER,
 };
 enum TextTransform : uint8_t {
 	TEXT_TRANSFORM_NONE,

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_font</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body>
+<div id="d1"><font id="f1" size="1">Aa</font> <font id="f2" size="2">Bb</font> <font id="f3" size="3">Cc</font> <font id="f4" size="4">Dd</font> <font id="f5" size="5">Ee</font> <font id="f6" size="6">Ff</font> <font id="f7" size="7">Gg</font></div>
+<div id="d2"><font id="f8" size="+1">Aa</font> <font id="f9" size="-1">Bb</font> <font id="f10" size="+9">Cc</font> <font id="f11" size="-9">Dd</font> <font id="f12" size="0">Ee</font> <font id="f13" size="9">Ff</font> <font id="f14" size="x">Gg</font></div>
+<div id="d3"><font id="f15" size="5" face="monospace">Mono</font> <font id="f16" size="4"><font id="f17" size="+1">Nested</font></font></div>
+</body>
+</html>

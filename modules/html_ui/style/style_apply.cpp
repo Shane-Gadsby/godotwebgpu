@@ -1481,6 +1481,11 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return r.at_end();
 		}
 		case CSS_PROP_TEXT_ALIGN:
+			if (r.accept_ident("-internal-center")) {
+				// What Chrome gives <th>: centred, unless the parent says how to align (a row with `align`), which is kept.
+				s.text_align = ctx.parent && ctx.parent->text_align != TEXT_ALIGN_START ? ctx.parent->text_align : TEXT_ALIGN_CENTER;
+				return r.at_end();
+			}
 			if (!kw_only(r, kw_text_align, v)) {
 				return false;
 			}
@@ -2646,6 +2651,13 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(background_color)
 	PAINT(background_layers)
 	PAINT(box_shadow)
+	// A transform makes its element the containing block of absolute and fixed descendants, so turning it on or off
+	// moves them: layout. A change between two transforms moves only the picture (the containing block keeps its layout
+	// box, the transform is applied at paint time and by hit testing), so it stays paint-only. filter, perspective,
+	// will-change and contain do the same job in browsers but are not properties here.
+	if (a.transform.is_empty() != b.transform.is_empty()) {
+		d |= STYLE_DIFF_LAYOUT;
+	}
 	PAINT(transform)
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])

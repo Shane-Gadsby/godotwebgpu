@@ -121,6 +121,19 @@ public:
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
 	Vector<StyleEvent> take_events();
 
+	// Style sharing (perf; never changes a result). Elements whose selector-visible features and ancestry are the same, and
+	// whose parent style is the same, take the style of one that was already computed instead of running the cascade
+	// (DESIGN.md "Style sharing"). The tests switch it off to compare. Stats count update() calls since the last reset:
+	// elements that took a shared style without matching a selector, and elements that ran the cascade.
+	struct SharingStats {
+		uint32_t shared = 0;
+		uint32_t cascaded = 0;
+	};
+	void set_style_sharing_enabled(bool p_enabled);
+	bool is_style_sharing_enabled() const;
+	SharingStats get_sharing_stats() const;
+	void reset_sharing_stats();
+
 	// Container queries (CSS Containment 3): style depends on layout. The engine evaluates @container rules and cq units
 	// against the content box sizes the layout reported last (set_container_size()); until a container has one, nothing
 	// inside it matches. After layout, the owner asks which elements are query containers, reports their content boxes, and

@@ -111,9 +111,13 @@ private:
 		bool last_edit_typing = false;
 		uint64_t last_edit_ms = 0;
 		int32_t last_edit_caret = -1;
-		String ime_text;
-		Vector2i ime_selection;
+		String ime_text; // The pre-edit string of the IME; shown at the caret, not in the value, until the IME commits it.
+		Vector2i ime_selection; // (start, length) of the clause being converted, in ime_text.
 		bool initialised = false;
+		// The IME position last given to the display server, so a frame that moved nothing sends nothing.
+		bool ime_sent = false;
+		Point2 ime_sent_pos;
+		Rect2i ime_sent_rect;
 
 		// Built by prepare(), read by paint_control() and the pointer handling.
 		String shown; // The string that was shaped (value, bullets for a password, placeholder, IME text inserted).
@@ -144,6 +148,8 @@ private:
 	ObjectID popup_id; // The open <select> popup, if any.
 	ObjectID popup_helper_id;
 	double last_tick_ms = 0.0;
+	int vk_height = 0; // The virtual keyboard's height last seen, in window pixels.
+	NodeId vk_node = INVALID_NODE; // The field that was last scrolled clear of it.
 
 	State &_state(const Dom &p_dom, NodeId p_node);
 	const State *_find_state(const Dom &p_dom, NodeId p_node) const;
@@ -165,8 +171,10 @@ private:
 	void _touch(HtmlView &p_view, NodeId p_node);
 	void _commit_change(HtmlView &p_view, NodeId p_node);
 	void _submit_implicitly(HtmlView &p_view, NodeId p_node);
-	void _update_ime_position(HtmlView &p_view, NodeId p_node, const State &p_state);
-	void _close_ime(HtmlView &p_view);
+	void _update_ime_position(HtmlView &p_view, NodeId p_node, State &p_state);
+	void _close_ime(HtmlView &p_view, State *p_state);
+	bool _is_editable(const Dom &p_dom, NodeId p_node) const;
+	void _follow_virtual_keyboard(HtmlView &p_view, NodeId p_node);
 	void _close_popup();
 	void _show_virtual_keyboard(HtmlView &p_view, NodeId p_node, const State &p_state);
 
@@ -234,7 +242,15 @@ public:
 	// Wheel over a textarea whose text overflows. True when it scrolled.
 	bool wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta);
 	void focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new);
+	// MainLoop::NOTIFICATION_OS_IME_UPDATE: the display server's pre-edit text and clause for the focused field.
 	void ime_update(HtmlView &p_view);
+	// Puts the pre-edit text of p_node into its value, as an IME commit does (a field that loses focus mid-composition).
+	void ime_commit(HtmlView &p_view, NodeId p_node);
+	// What the field of p_node is composing and the underline rectangles drawn for it (view space), for tests.
+	String preedit_text(NodeId p_node) const;
+	Vector<Rect2> preedit_underlines(NodeId p_node) const;
+	// The text a virtual keyboard's input element holds, for the focused field (Viewport::push_text_input).
+	void keyboard_text(HtmlView &p_view, const String &p_text, bool p_emit);
 	// <label> activation (the click default action). p_clicked is the node the click landed on.
 	void activate_label(HtmlView &p_view, NodeId p_label, NodeId p_clicked);
 

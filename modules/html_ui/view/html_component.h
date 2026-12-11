@@ -148,6 +148,19 @@ public:
 	// The component script object `on:click="method"` on p_node resolves to, or nullptr.
 	Object *find_handler_object(NodeId p_node, const StringName &p_method) const;
 	Ref<RefCounted> get_component(NodeId p_node) const;
+	// The host whose template p_node was cloned from, or INVALID_NODE for a node of the page (binding).
+	NodeId get_scope_host(NodeId p_node) const {
+		HashMap<NodeId, NodeId>::ConstIterator it = scope_of.find(p_node);
+		return it ? it->value : INVALID_NODE;
+	}
+	// A node cloned from p_like (a template node of a list) belongs to the same component scope (binding).
+	void adopt_scope(NodeId p_new, NodeId p_like) {
+		HashMap<NodeId, NodeId>::ConstIterator it = scope_of.find(p_like);
+		if (it) {
+			const NodeId host = it->value;
+			scope_of[p_new] = host;
+		}
+	}
 	const Vector<Ref<CssStyleSheet>> &get_sheets() const { return sheets; }
 	bool has_instances() const { return !instances.is_empty(); }
 };

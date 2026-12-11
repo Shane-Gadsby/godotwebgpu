@@ -36,6 +36,7 @@
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
+#include "html_binding.h" // binding
 #include "html_component.h" // components
 #include "html_document.h"
 #include "html_element.h"
@@ -74,6 +75,7 @@ private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
+	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 
 	struct Listener {
 		StringName type;
@@ -110,6 +112,7 @@ private:
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
+	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -126,6 +129,9 @@ private:
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
 	bool update_queued = false;
 	bool updating = false;
+	struct UpdateTimings {
+		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
+	} update_timings;
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -162,7 +168,11 @@ private:
 	Vector2 last_mouse_pos;
 	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
 	bool slots_checked = false;
+	bool slots_dirty = false; // a child Control came, went or was renamed: re-place the slots even if layout stays as it is
 	bool keyboard_modality = false;
+	// The bottom strip of the view that the virtual keyboard covers, in view pixels (view/form_controls.cpp). The document's
+	// scroll range ends that much higher up the page's own end, so a field at the very bottom can still be scrolled clear.
+	float vk_inset = 0.0f;
 	bool mouse_passthrough_empty = true;
 	bool content_minimum_size = true;
 	TextRendering text_rendering = TEXT_RENDERING_AUTO;
@@ -191,6 +201,8 @@ private:
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
 	void _position_slots();
+	void _on_children_changed();
+	void _on_child_renamed();
 	void _update_min_size();
 	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
 	bool _sync_container_sizes();
@@ -277,6 +289,20 @@ public:
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
 	bool get_script_handlers_enabled() const { return script_handlers_enabled; }
 
+	// Data binding (view/html_binding.cpp; DESIGN.md "Data binding").
+	void set_model(const Variant &p_model);
+	Variant get_model() const { return bindings.get_model(); }
+	void set_bind_poll(bool p_poll) { bindings.set_poll(p_poll); }
+	bool get_bind_poll() const { return bindings.get_poll(); }
+	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
+	bool get_bind_preview() const { return bindings.get_preview(); }
+	void notify_changed(const String &p_path = String());
+	Dictionary get_binding_stats() const;
+	HtmlUI::ViewBindings &get_bindings() { return bindings; }
+	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
+	void drop_interaction(HtmlUI::NodeId p_root);
+
 	// Components (view/html_component.cpp; DESIGN.md "Components"). The registry is process-wide.
 	static void register_component(const String &p_tag, const String &p_html_path, const String &p_script_path = "");
 	static void register_component_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script = Ref<Script>());
@@ -297,6 +323,16 @@ public:
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
 	Dictionary dump_layout();
 	void update_now();
+	Dictionary get_update_timings() const;
+	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
+	void _set_text(const String &p_text, bool p_emit_signal = false);
+	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send
+	// MainLoop::NOTIFICATION_OS_IME_UPDATE (p_clause: where the clause being converted is, as (start, length) in the text);
+	// an empty text (or _ime_test_end()) ends it. The display server is not asked again once either has been called.
+	void _ime_test_set(const String &p_text, int p_clause_start = 0, int p_clause_length = 0);
+	void _ime_test_end();
+	// Pretends the virtual keyboard is p_height pixels tall (0: hidden, -1: ask the display server again).
+	void _vk_test_set(int p_height);
 	Ref<HtmlElement> get_focused_element();
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
@@ -306,12 +342,20 @@ public:
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
+	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }
+
+	// Test seams: stand in for what the display server answers about the IME and the virtual keyboard
+	// (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
+	bool ime_test_override = false;
+	String ime_test_text;
+	Vector2i ime_test_selection;
+	int vk_height_override = -1;
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
 	Ref<HtmlElement> get_element_handle(HtmlUI::NodeId p_node, uint32_t p_generation = UINT32_MAX);

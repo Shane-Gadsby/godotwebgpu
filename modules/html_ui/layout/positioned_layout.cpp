@@ -341,6 +341,11 @@ void FlowCtx::apply_relative_offsets(BoxId p_root) {
 				}
 			}
 		}
+		// A subtree the incremental layout kept (Box::hit_pass) still has the offsets of its relative boxes applied: only the
+		// box's own offset was lost when it was moved to its place in the flow.
+		if (eng.cache_enabled && b(id).hit_pass == eng.cache_pass) {
+			continue;
+		}
 		// Children after the parent (pre-order); push in reverse to keep tree order.
 		LocalVector<BoxId> kids;
 		for (BoxId c = b(id).first_child; c != INVALID_BOX; c = b(c).next_sibling) {

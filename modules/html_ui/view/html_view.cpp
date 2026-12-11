@@ -39,6 +39,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/main_loop.h"
+#include "core/os/os.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "servers/display/display_server.h"
@@ -61,7 +62,26 @@ HtmlView::HtmlView() {
 	style_engine.set_user_agent_sheet_enabled(true);
 }
 
+// A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
+// the slots hold even when the page itself is untouched: queue the placement (the slot's size is the page's, so no layout).
+void HtmlView::_on_children_changed() {
+	for (int i = 0; i < get_child_count(); i++) {
+		Node *child = get_child(i);
+		if (!child->is_connected(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed))) {
+			child->connect(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed));
+		}
+	}
+	slots_dirty = true;
+	queue_update();
+}
+
+void HtmlView::_on_child_renamed() {
+	slots_dirty = true;
+	queue_update();
+}
+
 HtmlView::~HtmlView() {
+	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
@@ -245,6 +265,7 @@ void HtmlView::_rebuild_sheet_entries() {
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	bindings.clear(*this); // binding
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
@@ -285,6 +306,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 		_sync_form_state(n);
 	}
 	components.expand_all(*this); // components
+	bindings.scan(*this, dom.get_document()); // binding
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -357,6 +379,16 @@ void HtmlView::update_now() {
 	_update(true);
 }
 
+Dictionary HtmlView::get_update_timings() const {
+	Dictionary d;
+	d["sheets"] = (int64_t)update_timings.sheets;
+	d["style"] = (int64_t)update_timings.style;
+	d["layout"] = (int64_t)update_timings.layout;
+	d["display_list"] = (int64_t)update_timings.display_list;
+	d["paint"] = (int64_t)update_timings.paint;
+	return d;
+}
+
 void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 	uint8_t flags = 0;
 	for (uint32_t i = 0; i < dom.size(); i++) {
@@ -376,11 +408,14 @@ void HtmlView::_update(bool p_force) {
 	if (updating) {
 		return;
 	}
+	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
 	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !style_full) {
 		return;
 	}
 	updating = true;
 	update_queued = false;
+	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
+	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
@@ -405,6 +440,8 @@ void HtmlView::_update(bool p_force) {
 		style_full = true;
 	}
 
+	t_sheets_done = OS::get_singleton()->get_ticks_usec();
+
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
 
@@ -421,6 +458,8 @@ void HtmlView::_update(bool p_force) {
 			layout_forced = true;
 		}
 	}
+
+	t_style_done = OS::get_singleton()->get_ticks_usec();
 
 	// 4. Layout, if style or the tree marked it dirty.
 	uint8_t flags = 0;
@@ -457,11 +496,15 @@ void HtmlView::_update(bool p_force) {
 		}
 		_apply_scroll_offsets();
 		_position_slots();
+	} else if (root != INVALID_NODE && slots_dirty) {
+		_position_slots();
 	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
 		layout_tree.clear();
 		display_list.clear();
 		painter.clear();
 	}
+
+	t_layout_done = OS::get_singleton()->get_ticks_usec();
 
 	// 5. Display list and canvas items.
 	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
@@ -484,9 +527,19 @@ void HtmlView::_update(bool p_force) {
 		ctx.script_shader_params = &script_shader_params;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		t_list_done = OS::get_singleton()->get_ticks_usec();
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
+	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
+	if (t_list_done < t_layout_done) {
+		t_list_done = t_layout_done; // Nothing to paint.
+	}
+	update_timings.sheets = t_sheets_done - t_start;
+	update_timings.style = t_style_done - t_sheets_done;
+	update_timings.layout = t_layout_done - t_style_done;
+	update_timings.display_list = t_list_done - t_layout_done;
+	update_timings.paint = t_paint_done - t_list_done;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -537,6 +590,7 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
+	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
@@ -575,7 +629,7 @@ Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 		return Vector2();
 	}
 	if (p_box == 0) {
-		const Vector2 viewport = get_size();
+		const Vector2 viewport = get_size() - Vector2(0.0f, vk_inset); // what the virtual keyboard leaves
 		return Vector2(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
 	}
 	const Box &b = layout_tree.boxes[p_box];
@@ -599,6 +653,7 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 }
 
 void HtmlView::_position_slots() {
+	slots_dirty = false;
 	HashSet<Control *> matched;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
@@ -748,6 +803,9 @@ void HtmlView::_notification(int p_what) {
 			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
 				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
+		} break;
+		case NOTIFICATION_CHILD_ORDER_CHANGED: {
+			_on_children_changed();
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
@@ -1043,7 +1101,9 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		String selector, sheet_path, property, value;
 		int style_index = -1;
 		bool important = false;
-		if (m.origin == ORIGIN_INLINE || !m.sheet) {
+		if (m.origin == ORIGIN_PRESENTATIONAL) {
+			kind = "ua"; // Made from an attribute: not editable in a stylesheet.
+		} else if (m.origin == ORIGIN_INLINE || !m.sheet) {
 			kind = "inline";
 		} else if (m.origin == ORIGIN_USER_AGENT) {
 			kind = "ua";
@@ -1197,9 +1257,91 @@ void HtmlView::_apply_autofocus() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Data binding (view/html_binding.cpp)
+
+void HtmlView::set_model(const Variant &p_model) {
+	bindings.set_model(*this, p_model);
+}
+
+void HtmlView::notify_changed(const String &p_path) {
+	bindings.notify_changed(*this, p_path, INVALID_NODE, p_path.strip_edges().is_empty());
+}
+
+void HtmlView::bound_object_changed(uint64_t p_object) {
+	bindings.object_changed(*this, ObjectID(p_object));
+}
+
+Dictionary HtmlView::get_binding_stats() const {
+	const ViewBindings::Stats &s = bindings.get_stats();
+	Dictionary d;
+	d["bindings"] = bindings.get_binding_count();
+	d["evaluations"] = (int64_t)s.evaluations;
+	d["key_evaluations"] = (int64_t)s.key_evaluations;
+	d["dom_writes"] = (int64_t)s.dom_writes;
+	d["rows_created"] = (int64_t)s.rows_created;
+	d["rows_removed"] = (int64_t)s.rows_removed;
+	d["rows_moved"] = (int64_t)s.rows_moved;
+	d["write_backs"] = (int64_t)s.write_backs;
+	d["errors"] = (int64_t)s.errors;
+	d["flushes"] = (int64_t)s.flushes;
+	return d;
+}
+
+void HtmlView::drop_interaction(NodeId p_root) {
+	if (p_root == INVALID_NODE || !dom.is_alive(p_root)) {
+		return;
+	}
+	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		if (_alive(focused) && focused.id == n) {
+			_set_focus(INVALID_NODE, false);
+		}
+		if (_alive(hovered) && hovered.id == n) {
+			hovered = NodeRef();
+		}
+		if (_alive(active_chain) && active_chain.id == n) {
+			active_chain = NodeRef();
+		}
+		if (_alive(remembered_focus) && remembered_focus.id == n) {
+			remembered_focus = NodeRef();
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Binding
 
+void HtmlView::_set_text(const String &p_text, bool p_emit_signal) {
+	forms.keyboard_text(*this, p_text, p_emit_signal);
+}
+
+void HtmlView::_ime_test_set(const String &p_text, int p_clause_start, int p_clause_length) {
+	ime_test_override = true;
+	ime_test_text = p_text;
+	ime_test_selection = Vector2i(p_clause_start, p_clause_length);
+	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
+	update_now();
+}
+
+void HtmlView::_ime_test_end() {
+	ime_test_override = true; // the display server's answer stays played: nothing is being composed
+	ime_test_text = String();
+	ime_test_selection = Vector2i();
+	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
+	update_now();
+}
+
+void HtmlView::_vk_test_set(int p_height) {
+	vk_height_override = p_height;
+	update_now();
+	forms.tick(*this, 0.0);
+	update_now();
+}
+
 void HtmlView::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("_set_text", "text", "emit_signal"), &HtmlView::_set_text, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("_ime_test_set", "text", "clause_start", "clause_length"), &HtmlView::_ime_test_set, DEFVAL(0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("_ime_test_end"), &HtmlView::_ime_test_end);
+	ClassDB::bind_method(D_METHOD("_vk_test_set", "height"), &HtmlView::_vk_test_set);
 	ClassDB::bind_method(D_METHOD("set_document", "document"), &HtmlView::set_document);
 	ClassDB::bind_method(D_METHOD("get_document"), &HtmlView::get_document);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);
@@ -1230,6 +1372,18 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 
+	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);
+	ClassDB::bind_method(D_METHOD("get_model"), &HtmlView::get_model);
+	ClassDB::bind_method(D_METHOD("set_bind_poll", "enabled"), &HtmlView::set_bind_poll);
+	ClassDB::bind_method(D_METHOD("get_bind_poll"), &HtmlView::get_bind_poll);
+	ClassDB::bind_method(D_METHOD("set_bind_preview", "enabled"), &HtmlView::set_bind_preview);
+	ClassDB::bind_method(D_METHOD("get_bind_preview"), &HtmlView::get_bind_preview);
+	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlView::notify_changed, DEFVAL(""));
+	ClassDB::bind_method(D_METHOD("get_binding_stats"), &HtmlView::get_binding_stats);
+	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_poll"), "set_bind_poll", "get_bind_poll");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_preview"), "set_bind_preview", "get_bind_preview");
+
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component_source", "tag", "html", "script"), &HtmlView::register_component_source, DEFVAL(Ref<Script>()));
@@ -1248,6 +1402,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::get_computed_style);
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
+	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_align_block</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body>
+<div id="d1" align="center">centred text</div>
+<div id="d2" align="right">right text</div>
+<div id="d3" align="center"><table id="t1" border="1"><tr><td id="a1">In a centred div</td></tr></table></div>
+<div id="d4" align="right"><table id="t2" border="1"><tr><td id="a2">Right</td></tr></table></div>
+<div id="d5" align="center" style="width:300px"><div id="d6" style="width:100px">fixed width block</div></div>
+<center id="c1"><table id="t3" border="1"><tr><td id="a3">In center</td></tr></table><div id="d7" style="width:120px">block</div></center>
+<p id="p1" align="center">paragraph</p>
+<p id="p2" align="right">paragraph right</p>
+<h1 id="h1" align="center">Heading</h1>
+<h3 id="h3" align="right">Heading three</h3>
+<div id="d8" align="left"><table id="t4" border="1"><tr><td id="a4">Left</td></tr></table></div>
+</body>
+</html>

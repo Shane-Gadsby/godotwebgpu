@@ -56,7 +56,7 @@ static const CssKeyword kw_border_style[] = {
 static const CssKeyword kw_font_style[] = { { "normal", FONT_STYLE_NORMAL }, { "italic", FONT_STYLE_ITALIC }, { "oblique", FONT_STYLE_OBLIQUE } };
 static const CssKeyword kw_text_align[] = {
 	{ "start", TEXT_ALIGN_START }, { "end", TEXT_ALIGN_END }, { "left", TEXT_ALIGN_LEFT }, { "right", TEXT_ALIGN_RIGHT }, { "center", TEXT_ALIGN_CENTER },
-	{ "justify", TEXT_ALIGN_JUSTIFY }, { "-webkit-center", TEXT_ALIGN_CENTER }, { "-webkit-left", TEXT_ALIGN_LEFT }, { "-webkit-right", TEXT_ALIGN_RIGHT },
+	{ "justify", TEXT_ALIGN_JUSTIFY }, { "-webkit-center", TEXT_ALIGN_WEBKIT_CENTER }, { "-webkit-left", TEXT_ALIGN_WEBKIT_LEFT }, { "-webkit-right", TEXT_ALIGN_WEBKIT_RIGHT },
 	{ "match-parent", TEXT_ALIGN_START }
 };
 static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE } };

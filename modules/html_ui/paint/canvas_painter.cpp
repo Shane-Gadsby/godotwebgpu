@@ -1720,6 +1720,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		root = memnew(Node);
 		root->kind = Node::ROOT;
 		root->item = _new_item(p_parent);
+		// Sibling canvas items sort by draw index, and a child Control of the view has its child index (0 for the first):
+		// the page must sort below all of them, or the Control at index 0 ties with it and draws under the page.
+		RenderingServer::get_singleton()->canvas_item_set_draw_index(root->item, -1);
 		root->content = specs[0].content;
 		stats.created++;
 		_reconcile(root, 0);
