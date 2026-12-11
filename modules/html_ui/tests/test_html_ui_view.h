@@ -1,5 +1,11 @@
 #pragma once
 
+#include "core/input/input_event.h"
+#include "core/input/input_map.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "tests/test_macros.h"
 
 #include "modules/gdscript/gdscript.h"
@@ -9,10 +15,6 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_event.h"
 #include "modules/html_ui/view/html_view.h"
-
-#include "core/object/callable_mp.h"
-#include "core/input/input_event.h"
-#include "core/input/input_map.h"
 
 // The view package: handles, events, focus, navigation, hot reload, slots and the display list's op order. Painting itself
 // cannot be seen headless, so the canvas replay is covered by checking what the builder emits.
@@ -198,6 +200,108 @@ TEST_CASE("[HtmlUI][View] on:click binds to a method of the view's script") {
 	GDScriptLanguage::get_singleton()->finish();
 }
 
+TEST_CASE("[HtmlUI][View] script_handlers_enabled=false: on:* attributes do nothing and do not warn") {
+	GDScriptLanguage::get_singleton()->init();
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code("extends HtmlView\nvar clicks = 0\nfunc _on_ok(e):\n\tclicks += 1\n");
+	REQUIRE(script->reload() == OK);
+	HtmlView *view = memnew(HtmlView);
+	view->set_script(script);
+	view->set_size(Size2(300, 200));
+	view->load_html_string("<button id='btn' on:click='_on_ok'>ok</button><button id='nope' on:click='missing'>x</button>");
+	view->update_now();
+	CHECK(view->get_script_handlers_enabled());
+	view->set_script_handlers_enabled(false);
+	// No handler, no lookup: the missing method would warn (an error in the test runner) if it were looked up.
+	view->get_element_by_id("btn")->click();
+	view->get_element_by_id("nope")->click();
+	CHECK((int)view->get("clicks") == 0);
+	view->set_script_handlers_enabled(true);
+	view->get_element_by_id("btn")->click();
+	CHECK((int)view->get("clicks") == 1);
+	memdelete(view);
+	script.unref();
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][View] get_matched_declarations: one entry per declaration as written") {
+	HtmlView *view = make_view("<style>.a { gap: 8px 4px; margin: 1px 2px; color: red }</style><div class='a' id='x' style='padding: 3px; color: blue'>hi</div>");
+	Ref<HtmlElement> el = view->get_element_by_id("x");
+	REQUIRE(el.is_valid());
+	Array entries = view->get_matched_declarations(el);
+	int gap = 0, margin = 0, padding = 0, inline_color = 0, sheet_color = 0;
+	for (int i = 0; i < entries.size(); i++) {
+		Dictionary d = entries[i];
+		const String kind = d["kind"], property = d["property"];
+		if (kind == "ua") {
+			continue;
+		}
+		CHECK_FALSE(property.is_empty()); // inline entries were nameless
+		if (property == "gap") {
+			gap++;
+		} else if (property == "margin") {
+			margin++;
+		} else if (property == "padding") {
+			padding++;
+			CHECK(kind == "inline");
+			CHECK(String(d["value"]) == "3px");
+		} else if (property == "color") {
+			if (kind == "inline") {
+				inline_color++;
+				CHECK_FALSE(bool(d["overridden"]));
+			} else {
+				sheet_color++;
+				CHECK(bool(d["overridden"])); // the style attribute wins
+			}
+		}
+	}
+	CHECK(gap == 1);
+	CHECK(margin == 1);
+	CHECK(padding == 1);
+	CHECK(inline_color == 1);
+	CHECK(sheet_color == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][View] a css file loaded through ResourceLoader is in ResourceCache (the editor reloads it on disk changes)") {
+	const String path = TestUtils::get_temp_path("html_ui_cache_test.css");
+	{
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("a { color: red }");
+	}
+	Ref<CssStyleSheet> sheet = ResourceLoader::load(path, "CssStyleSheet");
+	REQUIRE(sheet.is_valid());
+	CHECK(ResourceCache::has(path));
+	CHECK(sheet->get_data().source_path == path);
+	sheet.unref();
+	DirAccess::remove_file_or_error(path);
+}
+
+TEST_CASE("[HtmlUI][View] text keeps its fonts alive when another view reloads the font cache") {
+	HtmlView *a = make_view("<p style='font-family: sans-serif'>Hello</p>");
+	const HtmlUI::LayoutTree &tree = a->get_layout_tree();
+	// What every HtmlView does when it reloads its @font-face rules: empties the resolver's global cache. The shaped text
+	// only holds font RIDs, so it is the layout tree that must own the fonts, or their glyph atlases go from under the text.
+	// Looked up by ObjectID so this test does not hold a reference itself.
+	Vector<ObjectID> fonts;
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		if (!tree.boxes[i].text_fragments.is_empty() && tree.boxes[i].style) {
+			Ref<Font> resolved = FontResolver::resolve(*tree.boxes[i].style);
+			REQUIRE(resolved.is_valid());
+			fonts.push_back(resolved->get_instance_id());
+			break;
+		}
+	}
+	REQUIRE(fonts.size() == 1);
+	FontResolver::clear_font_faces();
+	for (const ObjectID &id : fonts) {
+		CHECK(ObjectDB::get_instance(id) != nullptr);
+	}
+	memdelete(a);
+}
+
 TEST_CASE("[HtmlUI][View] focus order and Tab navigation") {
 	HtmlView *view = make_view("<button id='a'>a</button><div id='skip' tabindex='-1'>s</div><button id='b'>b</button><button id='off' disabled>d</button><a id='link' href='#x'>l</a><div id='t2' tabindex='2'>t</div><div id='t1' tabindex='1'>t</div>");
 	// Positive tabindex first (ascending), then the rest in tree order; -1 and disabled are skipped.
@@ -256,12 +360,12 @@ TEST_CASE("[HtmlUI][View] spatial navigation picks the neighbour in the directio
 	CHECK_FALSE(view->navigate_spatial(HtmlView::DIR_LEFT));
 
 	if (InputMap::get_singleton() && InputMap::get_singleton()->has_action("ui_down")) {
-	Ref<InputEventAction> act;
-	act.instantiate();
-	act->set_action("ui_right");
-	act->set_pressed(true);
-	view->gui_input(act);
-	CHECK(view->get_focused_element()->get_id() == "b");
+		Ref<InputEventAction> act;
+		act.instantiate();
+		act->set_action("ui_right");
+		act->set_pressed(true);
+		view->gui_input(act);
+		CHECK(view->get_focused_element()->get_id() == "b");
 	}
 	memdelete(view);
 }
