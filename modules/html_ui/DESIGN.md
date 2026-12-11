@@ -220,3 +220,17 @@ there is no shadow tree.
   `notify_subtree_removed()`, `find_handler_object()` in `_get_on_handler()` and lists the scoped sheets first in
   `_rebuild_sheet_entries()`; `HtmlElement::set_attribute`/`remove_attribute`/`insert_before`/`set_inner_html` call
   `attribute_changed()`/`expand_subtree()`; `register_types.cpp` registers `HtmlComponent` and the project setting.
+
+## Data binding (`view/html_binding.{h,cpp}`)
+
+`ViewBindings` ties `bind:<kind>` attributes (`text`, `attr.<name>`, `class[.<name>]`, `style.<prop>[.<unit>]`, `show`,
+`if`, `for`+`key`, `value`, `checked`) to a model (`HtmlView.model`, `HtmlElement.model`, or a component's script). An
+expression is a Godot `Expression` parsed once; a plain path (`a.b[3].c`) is walked directly. Dependencies come from the
+expression text (path steps, `*` for a list row's live index; a method call on a path depends on its subtree; a bare call or
+`self` on everything), so `notify_changed(path)` dirties only bindings reading that path, above or below it. Objects met
+while reading are watched through `changed`/`property_changed`; `bind_poll` dirties everything each frame. Dirty bindings
+run in `flush()` at the top of `HtmlView::_update`, before style, in three phases (for/if, then text/attr/class/style/show,
+then value/checked), and write the DOM only when the result changed. Lists diff by key with a longest-increasing-subsequence
+pass, so moved rows keep identity, focus, form state and running transitions; template content is taken out of the
+document. A hidden `bind:if` element is detached behind a comment placeholder with its bindings suspended. Hooks elsewhere
+are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
