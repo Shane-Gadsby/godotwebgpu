@@ -451,7 +451,7 @@ struct StyleEngine::Impl {
 	// ---- index (style_engine.cpp) ----
 	void ensure_index();
 	void rebuild_index();
-	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer);
+	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare);
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out);

@@ -60,6 +60,9 @@ struct StyleSheetEntry {
 	// layer of its own). The view resolves @import, so imported sheets come as entries of their own, before the importing sheet.
 	bool in_layer = false;
 	String layer;
+	// Layers a sheet that imports others names with `@layer a, b;` before its first @import, as absolute dotted names: declared (so they
+	// get their place in the order) before this entry's rules, which come before those of the importing sheet.
+	Vector<String> declare_layers;
 };
 
 // Where a computed value came from: used by the editor's styles inspector.

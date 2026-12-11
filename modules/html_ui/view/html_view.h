@@ -137,6 +137,7 @@ private:
 
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
+	Vector<Ref<CssStyleSheet>> imported_sheets; // @import of the sheets above, loaded by _append_sheet_entries()
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
 	bool sheets_dirty = true;
 
@@ -285,6 +286,7 @@ private:
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
+	void _append_sheet_entries(const Ref<CssStyleSheet> &p_sheet, int &r_order, bool p_in_layer, const String &p_layer, int p_depth);
 	void _rebuild_sheet_entries();
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;

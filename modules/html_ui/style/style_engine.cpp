@@ -1748,9 +1748,14 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 	}
 }
 
-void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer) {
+void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare) {
 	if (!p_sheet) {
 		return;
+	}
+	if (p_declare) {
+		for (const String &name : *p_declare) {
+			layer_path(0, name);
+		}
 	}
 	const int saved = current_layer;
 	if (p_in_layer) {
@@ -1909,10 +1914,10 @@ void StyleEngine::Impl::rebuild_index() {
 			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text), ua_sheet);
 			ua_parsed = true;
 		}
-		register_sheet(&ua_sheet, ORIGIN_USER_AGENT, false, String());
+		register_sheet(&ua_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
 	}
 	for (const StyleSheetEntry &e : sheets) {
-		register_sheet(e.sheet, e.origin, e.in_layer, e.layer);
+		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers);
 	}
 	compute_layer_ranks();
 	index_valid = true;

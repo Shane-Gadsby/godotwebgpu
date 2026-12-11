@@ -95,6 +95,9 @@ HtmlView::~HtmlView() {
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
 		_disconnect_sheet(s);
 	}
+	for (const Ref<CssStyleSheet> &s : imported_sheets) {
+		_disconnect_sheet(s);
+	}
 	if (document.is_valid()) {
 		document->disconnect_changed(callable_mp(this, &HtmlView::_on_document_changed));
 	}
@@ -236,36 +239,85 @@ void HtmlView::_collect_document_sheets() {
 	}
 }
 
+// A sheet's entry, after the entries of the sheets it @imports (they come first in the cascade). An import into a layer
+// (`@import url(x.css) layer(a)`) puts all of the imported rules in that layer, inside the importing sheet's own layer.
+void HtmlView::_append_sheet_entries(const Ref<CssStyleSheet> &p_sheet, int &r_order, bool p_in_layer, const String &p_layer, int p_depth) {
+	const CssStyleSheetData &data = p_sheet->get_data();
+	const uint32_t first_entry = sheet_entries.size();
+	Vector<String> declared; // The layers named before the first @import.
+	bool seen_import = false;
+	for (int r : data.top_level) {
+		const CssRule &rule = data.rules[r];
+		if (rule.type == CSS_RULE_IMPORT) {
+			seen_import = true;
+		} else if (rule.type == CSS_RULE_LAYER && !rule.layer_names.is_empty() && !seen_import) {
+			for (const String &name : rule.layer_names) {
+				declared.push_back(p_in_layer && !p_layer.is_empty() ? p_layer + "." + name : name);
+			}
+		}
+	}
+	if (p_depth < 8) {
+		for (int r : data.top_level) {
+			const CssRule &rule = data.rules[r];
+			if (rule.type != CSS_RULE_IMPORT || rule.name.is_empty() || is_remote_or_special(rule.name)) {
+				continue;
+			}
+			String path = rule.name;
+			if (!path.contains("://") && !path.begins_with("/")) {
+				const String base = data.source_path.is_empty() ? _document_path() : data.source_path;
+				if (!base.is_empty()) {
+					path = base.get_base_dir().path_join(path).simplify_path();
+				}
+			}
+			Ref<CssStyleSheet> imported = ResourceLoader::load(path, "CssStyleSheet");
+			if (imported.is_null()) {
+				print_verbose(vformat("HtmlView: imported stylesheet '%s' could not be loaded.", path));
+				continue;
+			}
+			if (imported == p_sheet) {
+				continue;
+			}
+			_connect_sheet(imported);
+			imported_sheets.push_back(imported);
+			bool layered = p_in_layer;
+			String layer = p_layer;
+			if (rule.import_has_layer) {
+				layered = true;
+				layer = rule.import_layer.is_empty() ? String() : (p_in_layer && !p_layer.is_empty() ? p_layer + "." + rule.import_layer : rule.import_layer);
+			}
+			_append_sheet_entries(imported, r_order, layered, layer, p_depth + 1);
+		}
+	}
+	StyleSheetEntry e;
+	e.sheet = &data;
+	e.origin = ORIGIN_AUTHOR;
+	e.order = r_order++;
+	e.in_layer = p_in_layer;
+	e.layer = p_layer;
+	sheet_entries.push_back(e);
+	if (seen_import && !declared.is_empty()) {
+		sheet_entries.write[first_entry].declare_layers.append_array(declared);
+	}
+}
+
 void HtmlView::_rebuild_sheet_entries() {
+	for (const Ref<CssStyleSheet> &s : imported_sheets) {
+		_disconnect_sheet(s);
+	}
+	imported_sheets.clear();
 	sheet_entries.clear();
 	int order = 0;
 	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_append_sheet_entries(s, order, false, String(), 0);
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_append_sheet_entries(s, order, false, String(), 0);
 	}
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_append_sheet_entries(s, order, false, String(), 0);
 	}
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_append_sheet_entries(s, order, false, String(), 0);
 	}
 }
 

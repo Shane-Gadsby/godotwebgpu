@@ -30,9 +30,13 @@
 
 #pragma once
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/tests/test_html_ui_style.h"
 #include "modules/html_ui/tests/test_html_ui_style_sharing.h"
@@ -203,6 +207,41 @@ TEST_CASE("[HtmlUI][Cascade] layers and @import parse") {
 	CHECK(sheet.rules[sheet.top_level[4]].import_layer.is_empty());
 	CHECK_FALSE(sheet.rules[sheet.top_level[5]].import_has_layer);
 	CHECK(sheet.errors.size() == 1); // the invalid name
+}
+
+static void write_text(const String &p_path, const String &p_text) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_text);
+}
+
+TEST_CASE("[HtmlUI][Cascade] the view resolves @import, into a layer or not, and nested") {
+	const String lib = TestUtils::get_temp_path("html_ui_import_lib.css");
+	const String sub = TestUtils::get_temp_path("html_ui_import_sub.css");
+	write_text(sub, "p { color: green }");
+	write_text(lib, "@import url('" + sub + "') layer(sub); p { color: red }");
+	auto color_with = [&](const String &p_css) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(300, 200));
+		view->load_html_string("<p id='x'>t</p>");
+		view->add_stylesheet_string(p_css);
+		view->update_now();
+		const String c = view->get_element_by_id("x")->get_computed_style("color");
+		memdelete(view);
+		return c;
+	};
+	// Imported without a layer: the importing sheet's own rule is later.
+	CHECK(color_with("@import url('" + lib + "'); p { color: blue }") == BLUE);
+	// The import comes first, so the later layer's rule wins over it; unlayered ones win over the imported layer.
+	CHECK(color_with("@import '" + lib + "' layer(lib); @layer other { p { color: blue } }") == BLUE);
+	CHECK(color_with("@layer other, lib; @import '" + lib + "' layer(lib); @layer other { p { color: blue } }") == RED); // lib is the later layer
+	CHECK(color_with("@import '" + lib + "' layer(lib); p { color: blue }") == BLUE);
+	// lib's own p rule is in layer lib, its import of sub in lib.sub: the layer's own rules come after its sub-layers.
+	CHECK(color_with("@import '" + lib + "' layer(lib);") == RED);
+	CHECK(color_with("@import '" + lib + "' layer;") == RED);
+	CHECK(color_with("@import '" + lib + "';") == RED);
+	DirAccess::remove_file_or_error(lib);
+	DirAccess::remove_file_or_error(sub);
 }
 
 // ---- @scope ----
