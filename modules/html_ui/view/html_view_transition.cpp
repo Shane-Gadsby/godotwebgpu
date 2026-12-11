@@ -187,6 +187,7 @@ void ViewTransitions::_free_snapshot(Snapshot &p_snapshot) {
 	p_snapshot.holder = RID();
 	p_snapshot.item = RID();
 	p_snapshot.list.clear();
+	p_snapshot.fonts.clear();
 }
 
 // One snapshot: the ops of p_only recorded into canvas items of their own.
@@ -214,6 +215,7 @@ void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_nam
 	rs->canvas_item_set_parent(r_snapshot.holder, r_snapshot.item);
 	rs->canvas_item_set_transform(r_snapshot.holder, Transform2D(0.0f, -p_rect.position));
 	r_snapshot.painter->replay(p_view.layout_tree, r_snapshot.list, r_snapshot.holder, true);
+	r_snapshot.fonts = p_view.layout_tree.fonts_in_use;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

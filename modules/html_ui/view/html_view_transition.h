@@ -88,6 +88,9 @@ class ViewTransitions {
 		RID item; // Moved, scaled and faded each frame.
 		RID holder; // The recorded snapshot, its top left at the origin.
 		DisplayList list; // What was recorded (the painter keeps pointing at it).
+		// The fonts the text was drawn with: the glyph atlases the recorded items sample go with them, and the view frees its fonts when it
+		// reloads its @font-face rules (as the transition's own stylesheet makes it do).
+		LocalVector<Ref<RefCounted>> fonts;
 	};
 	struct Entry {
 		String name;
