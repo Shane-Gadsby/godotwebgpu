@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_min_max</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{margin-bottom:6px;height:20px}
+#a{width:100px;min-width:150px}
+#b{width:300px;max-width:200px}
+#c{width:300px;max-width:200px;min-width:250px}
+#d{max-width:500px}
+#e{min-width:1000px;width:10px}
+#f{height:10px;min-height:40px}
+#g{height:100px;max-height:30px}
+#h{height:auto;min-height:25px;max-height:10px}
+#i{width:50%;max-width:100px}
+#j{width:20%;min-width:300px}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div><div id="g">g</div><div id="h">h</div><div id="i">i</div><div id="j">j</div>
+</body>
+</html>

@@ -1,0 +1,73 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 204,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 196,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "o",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 196,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>textarea:nth-child(1)",
+   "id": "a",
+   "tag": "textarea",
+   "x": 0,
+   "y": 0,
+   "w": 300,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>textarea:nth-child(2)",
+   "id": "b",
+   "tag": "textarea",
+   "x": 0,
+   "y": 88,
+   "w": 200,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>textarea:nth-child(3)",
+   "id": "c",
+   "tag": "textarea",
+   "x": 0,
+   "y": 136,
+   "w": 400,
+   "h": 60,
+   "text": []
+  }
+ ],
+ "fixture": "form_textarea_sized",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

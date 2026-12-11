@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_align_self</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;width:400px;height:90px;margin-bottom:8px;align-items:flex-start}
+.f>div{width:60px;height:20px}
+#a1{align-self:auto}#a2{align-self:flex-end}#a3{align-self:center}#a4{align-self:stretch;height:auto}
+#b{align-items:center}
+#b1{align-self:flex-start}#b2{align-self:stretch;height:auto}#b3{align-self:baseline}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div><div id="a4">4</div></div><div class="f" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></div>
+</body>
+</html>

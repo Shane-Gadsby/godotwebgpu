@@ -124,6 +124,23 @@ struct Box {
 	float cached_min_content = -1.0f;
 	float cached_max_content = -1.0f;
 
+	// Imposed by a flex or grid container on its items (flexgrid package): the border-box size the item must get instead
+	// of the one its width/height properties would give (flexed main size, stretched cross size, grid area). -1 = none.
+	// layout_box() and the formatting contexts honour them; the container resets them to -1 after the item's layout.
+	float forced_width = -1.0f;
+	float forced_height = -1.0f;
+	// Out-of-flow children of a flex or grid container (flexgrid package): the container sets border_rect.position to the
+	// static position aligned to the start, and static_area (view space) with the alignment of the box in it per axis
+	// (0 start, 1 center, 2 end) so positioned layout can finish the alignment once the box's size is known.
+	bool has_static_area = false;
+	Rect2 static_area;
+	uint8_t static_align_x = 0;
+	uint8_t static_align_y = 0;
+	// A grid container that is the containing block of a grid-placed out-of-flow child: the grid area (view space, the
+	// padding box the child is positioned in) replaces the container's own padding box as that child's containing block.
+	bool has_abspos_cb = false;
+	Rect2 abspos_cb;
+
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
 	Rect2 margin_rect() const;
