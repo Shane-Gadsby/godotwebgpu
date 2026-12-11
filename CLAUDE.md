@@ -150,6 +150,10 @@ webgpu_tests/contact_shadow_cost/run.sh
 # Vulkan Forward+ windowed under Xvfb, needs the dev_build editor (~30 s, TASKS.md 4.131):
 webgpu_tests/shader_rd_group_failure/run.sh
 
+# RenderingServer tick()/pre_draw() reach the render thread under the Separate model (an interpolated MultiMesh uploads
+# no buffer off it), native Vulkan windowed under Xvfb (~15 s, TASKS.md 4.131):
+webgpu_tests/render_thread_tick/run.sh
+
 # Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
 webgpu_tests/resource_subthreads/run.sh
 

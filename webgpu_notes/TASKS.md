@@ -12696,6 +12696,15 @@ the advanced group mid-run). Before the fix the base-group arm crashed (`Index p
 0)`) and the advanced-group arm built a pipeline from a placeholder; after, both pass and the cube draws again once TAA
 is off. `shader_rd.*` are shader-toolchain inputs, so this changes the bake key: rebuild the templates with the editor.
 
+**#125355, RenderingServer `tick()` and `pre_draw()` go through the command queue** when called from outside the
+server thread. Both advance physics interpolation, which uploads interpolated MultiMesh instance buffers
+(`RD::buffer_update()`), so under the Separate thread model that upload ran on the main thread and raced the render
+thread. Reproduced natively (Vulkan Forward+, Xvfb, 400-instance MultiMesh at high interpolation quality, 300 frames):
+299 "buffer_update can only be called from the render thread" errors before, none after; stock 4.8 logs 298.
+`webgpu_tests/render_thread_tick/run.sh` (~15 s). Single-threaded and Safe runs call straight through as before. Seen
+while testing it, not caused by it: every Separate-model quit aborts (exit 134), because `RenderingDevice::finalize()`
+is called off the render thread and refuses; stock 4.8 does the same (board task).
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
