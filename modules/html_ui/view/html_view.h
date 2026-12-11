@@ -160,6 +160,7 @@ private:
 	Vector2 last_mouse_pos;
 	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
 	bool slots_checked = false;
+	bool slots_dirty = false; // a child Control came, went or was renamed: re-place the slots even if layout stays as it is
 	bool keyboard_modality = false;
 	// The bottom strip of the view that the virtual keyboard covers, in view pixels (view/form_controls.cpp). The document's
 	// scroll range ends that much higher up the page's own end, so a field at the very bottom can still be scrolled clear.
@@ -192,6 +193,8 @@ private:
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
 	void _position_slots();
+	void _on_children_changed();
+	void _on_child_renamed();
 	void _update_min_size();
 	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
 	bool _sync_container_sizes();

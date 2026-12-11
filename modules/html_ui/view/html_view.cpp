@@ -61,6 +61,24 @@ HtmlView::HtmlView() {
 	style_engine.set_user_agent_sheet_enabled(true);
 }
 
+// A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
+// the slots hold even when the page itself is untouched: queue the placement (the slot's size is the page's, so no layout).
+void HtmlView::_on_children_changed() {
+	for (int i = 0; i < get_child_count(); i++) {
+		Node *child = get_child(i);
+		if (!child->is_connected(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed))) {
+			child->connect(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed));
+		}
+	}
+	slots_dirty = true;
+	queue_update();
+}
+
+void HtmlView::_on_child_renamed() {
+	slots_dirty = true;
+	queue_update();
+}
+
 HtmlView::~HtmlView() {
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
@@ -457,6 +475,8 @@ void HtmlView::_update(bool p_force) {
 		}
 		_apply_scroll_offsets();
 		_position_slots();
+	} else if (root != INVALID_NODE && slots_dirty) {
+		_position_slots();
 	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
 		layout_tree.clear();
 		display_list.clear();
@@ -598,6 +618,7 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 }
 
 void HtmlView::_position_slots() {
+	slots_dirty = false;
 	HashSet<Control *> matched;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
@@ -747,6 +768,9 @@ void HtmlView::_notification(int p_what) {
 			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
 				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
+		} break;
+		case NOTIFICATION_CHILD_ORDER_CHANGED: {
+			_on_children_changed();
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
