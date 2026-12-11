@@ -279,3 +279,16 @@ its border box, since box ops carry no box id), captured with `:-godot-drag-imag
 `2 + index`; mouse events emulated from touch fire no pointer events. `touch-action` is intersected up the ancestors and
 touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
 (`HtmlView::process_frame_for_test(dt)` switches to a test clock).
+
+## Localisation and bidi (tasks 192, 213)
+
+The `Dom` carries a `TextLocalizer*` (`view/html_localization.{h,cpp}`); the DOM keeps the source text, and layout and form
+controls read `get_display_text()` / `get_display_attribute()` for anything shown, never `Node::text` or the attribute
+directly. Gating follows Control's `can_auto_translate()`; `translate`, `data-tr`, `data-tr-context`, `data-tr-plural` and
+`data-tr-n` are attributes (translation happens before style). Text and attributes written by bindings are not translated
+unless `translate="yes"`. `ComputedStyle` has `lang` (inherited; an element with its own `lang` is not shared) and
+`unicode_bidi`; logical longhands have no storage and map through `css_logical_to_physical()` with `StyleContext::rtl`, so
+they must stay the last longhands in `properties.json` (apply order is id order; `direction` applies first). Inline boxes
+insert bidi controls as zero-width `ITEM_BIDI` items so the TextServer's UBA isolates them, and the inline formatting context
+reorders pieces visually (`reorder_pieces`) for any paragraph with RTL text or controls. Font fallback order: page
+families, theme font, per-language list, general list, then (editor builds) the engine's Noto faces.
