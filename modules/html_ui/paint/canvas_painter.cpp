@@ -30,6 +30,8 @@
 
 #include "canvas_painter.h"
 
+#include "paint_debug.h"
+
 #include "core/io/image.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
@@ -401,6 +403,7 @@ void CanvasPainter::_free_node(Node *p_node) {
 	if (rs && p_node->item.is_valid()) {
 		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
 		stats.freed++;
+		live_items--;
 	}
 	if (rs && p_node->material.is_valid()) {
 		rs->free_rid(p_node->material);
@@ -424,6 +427,7 @@ RID CanvasPainter::_new_item(RID p_parent) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	RID item = rs->canvas_item_create();
 	rs->canvas_item_set_parent(item, p_parent);
+	live_items++;
 	return item;
 }
 
@@ -1355,6 +1359,12 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	_begin_record(p_node->item, start, rows);
 	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
 		const PaintOp &op = list->ops[i];
+		if (track_repaints) {
+			const Rect2 bounds = paint_op_bounds(*tree, op);
+			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
+				stats.repainted.push_back(bounds);
+			}
+		}
 		switch (op.type) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
@@ -1420,6 +1430,9 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	rs->canvas_item_set_transform(p_node->item, op.transform);
+	if (track_repaints) {
+		stats.repainted.push_back(op.transform.xform(op.shape.rect));
+	}
 	if (op.resource_index >= 0 && op.resource_index < list->materials.size() && list->materials[op.resource_index].material.is_valid() && list->materials[op.resource_index].material->get_shader().is_valid()) {
 		// -godot-material: a canvas group whose own draw (a rect over the box and the margin round it) runs the user's shader, which
 		// reads the group's picture as screen_texture. Opacity rides on the group's modulate.

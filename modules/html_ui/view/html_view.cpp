@@ -81,6 +81,8 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	_tooling_exit_tree();
+	_tooling_free();
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
@@ -198,6 +200,7 @@ void HtmlView::_collect_document_sheets() {
 		_disconnect_sheet(s);
 	}
 	document_sheets.clear();
+	sheet_origins.clear();
 	static const StringName link_tag("link"), style_tag("style"), rel_attr("rel"), href_attr("href");
 	const String doc_path = _document_path();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
@@ -222,11 +225,23 @@ void HtmlView::_collect_document_sheets() {
 			}
 			_connect_sheet(sheet);
 			document_sheets.push_back(sheet);
+			SheetOrigin origin;
+			origin.data = &sheet->get_data();
+			origin.file = path;
+			sheet_origins.push_back(origin);
 		} else if (node.tag == style_tag) {
 			Ref<CssStyleSheet> sheet;
 			sheet.instantiate();
 			sheet->set_source(dom.get_text_content(n));
 			document_sheets.push_back(sheet);
+			SheetOrigin origin;
+			origin.data = &sheet->get_data();
+			origin.file = doc_path;
+			origin.style_node = n;
+			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get(node.first_child).span.is_valid() && node.first_child == node.last_child) {
+				origin.text_offset = dom.get(node.first_child).span.begin;
+			}
+			sheet_origins.push_back(origin);
 		}
 	}
 }
@@ -283,6 +298,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	scroll_positions.clear();
 	document_scroll = Vector2();
 	touch = TouchScroll();
+	html_source = p_html;
 	if (!p_base_path.is_empty()) {
 		base_path = p_base_path;
 	} else if (document.is_valid()) {
@@ -414,6 +430,8 @@ void HtmlView::_update(bool p_force) {
 	}
 	updating = true;
 	update_queued = false;
+	const uint64_t restyled_before = style_engine.get_restyled_element_count();
+	bool painted = false;
 	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
@@ -536,6 +554,7 @@ void HtmlView::_update(bool p_force) {
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
+		painted = true;
 	}
 	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
 	if (t_list_done < t_layout_done) {
@@ -553,6 +572,7 @@ void HtmlView::_update(bool p_force) {
 	}
 	_scan_and_clear_dirty(flags, true);
 	seen_version = dom.get_version();
+	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
 	if (autofocus_pending && root != INVALID_NODE) {
 		_apply_autofocus();
@@ -605,6 +625,7 @@ void HtmlView::_frame(double p_delta) {
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	_tooling_tick(p_delta);
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
@@ -803,6 +824,7 @@ void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+			_tooling_enter_tree();
 			set_process_internal(true);
 			ensure_input_actions();
 			set_process_input(true); // the device the player uses (HtmlInputDevice) follows every input event, focused or not
@@ -815,6 +837,7 @@ void HtmlView::_notification(int p_what) {
 			queue_update();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			_tooling_exit_tree();
 			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
 				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
@@ -1119,6 +1142,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		Dictionary d;
 		String kind = "ua";
 		String selector, sheet_path, property, value;
+		Dictionary location;
 		int style_index = -1;
 		bool important = false;
 		if (m.origin == ORIGIN_PRESENTATIONAL) {
@@ -1157,6 +1181,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 						value = style_text->substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
 					}
 					selector = "element.style";
+					location = _locate_inline(p_element->node, decl.span.begin);
 				}
 			}
 		}
@@ -1169,6 +1194,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 				const CssDeclaration &decl = rule.declarations[m.declaration_index];
 				property = String(decl.name);
 				important = decl.important;
+				location = _locate(m.sheet, decl.span.is_valid() ? decl.span.begin : rule.span.begin);
 				if (decl.value_span.is_valid()) {
 					value = m.sheet->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
 				}
@@ -1183,6 +1209,18 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["value"] = value;
 		d["important"] = important;
 		d["overridden"] = m.overridden;
+		int sheet_index = -1;
+		for (int i = 0; i < sheet_entries.size() && m.sheet; i++) {
+			if (sheet_entries[i].sheet == m.sheet) {
+				sheet_index = i;
+				break;
+			}
+		}
+		d["sheet_index"] = sheet_index;
+		d["declaration_index"] = m.declaration_index;
+		d["file"] = location.get("file", String());
+		d["line"] = location.get("line", 0);
+		d["column"] = location.get("column", 0);
 		result.push_back(d);
 	}
 	return result;
@@ -1423,6 +1461,13 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
+	ClassDB::bind_method(D_METHOD("get_update_stats"), &HtmlView::get_update_stats);
+	ClassDB::bind_method(D_METHOD("get_css_warnings"), &HtmlView::get_css_warnings);
+	ClassDB::bind_method(D_METHOD("set_debug_draw", "mode"), &HtmlView::set_debug_draw);
+	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
+	ClassDB::bind_method(D_METHOD("highlight_element", "element"), &HtmlView::highlight_element);
+	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
+	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
@@ -1464,6 +1509,9 @@ void HtmlView::_bind_methods() {
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_MSDF);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_NONE);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_OVERDRAW);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_PAINT_FLASH);
 	BIND_ENUM_CONSTANT(DIR_UP);
 	BIND_ENUM_CONSTANT(DIR_DOWN);
 	BIND_ENUM_CONSTANT(DIR_LEFT);

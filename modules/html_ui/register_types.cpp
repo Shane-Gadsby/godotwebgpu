@@ -35,6 +35,7 @@
 #include "paint/display_list_builder.h"
 #include "view/css_style_sheet.h"
 #include "view/html_component.h"
+#include "view/html_debugger.h"
 #include "view/html_document.h"
 #include "view/html_element.h"
 #include "view/html_event.h"
@@ -77,6 +78,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlScreenStack);
+	HtmlUI::html_debugger_initialize();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
@@ -100,6 +102,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::clear_font_faces();
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
