@@ -348,7 +348,7 @@
 		</member>
 		<member name="variant/separate_render_thread" type="bool" setter="" getter="">
 			If [code]true[/code], a thread-enabled export renders on its own thread: the WebGPU device and the canvas belong to a worker, and the main thread only runs the game. Equivalent to running with [code]--render-thread separate[/code], so it takes precedence over [member ProjectSettings.rendering/driver/threads/thread_model]. Browsers that cannot use WebGPU from a worker fall back to the Safe model on their own. Has no effect unless [member variant/thread_support] is enabled, or with the WebGL renderer.
-			If [code]false[/code] (the default), the project setting decides, as on other platforms. On a CPU-bound scene the separate render thread is currently slower than the Safe model on the web, which is why it is off by default.
+			If [code]false[/code] (the default), the project setting decides, as on other platforms. On a CPU-bound scene the separate render thread is faster than the Safe model, since game logic runs while the previous frame renders.
 		</member>
 		<member name="variant/thread_support" type="bool" setter="" getter="">
 			If [code]true[/code], the exported game will support threads. It requires [url=https://web.dev/articles/coop-coep]a "cross-origin isolated" website[/url], which may be difficult to set up and is limited for security reasons (such as not being able to communicate with third-party websites).
