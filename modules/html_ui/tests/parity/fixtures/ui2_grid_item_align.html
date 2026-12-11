@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_grid_item_align</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;grid-template-columns:repeat(3,100px);grid-template-rows:60px 60px;gap:6px}
+#g>div{background:#ccc;width:40px;height:20px}
+#a{align-self:center;justify-self:center}
+#b{align-self:end;justify-self:end}
+#c{align-self:stretch;justify-self:stretch;width:auto;height:auto}
+#d{margin:auto}
+</style>
+</head>
+<body>
+<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div><div id="e"></div></div>
+</body>
+</html>

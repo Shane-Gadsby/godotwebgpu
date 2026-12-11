@@ -1,0 +1,93 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 126,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 126,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 126,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 30,
+   "y": 20,
+   "w": 40,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 166,
+   "y": 40,
+   "w": 40,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 212,
+   "y": 0,
+   "w": 40,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 30,
+   "y": 86,
+   "w": 40,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 106,
+   "y": 66,
+   "w": 40,
+   "h": 20,
+   "text": []
+  }
+ ],
+ "fixture": "ui2_grid_item_align",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

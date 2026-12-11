@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_float_shrink</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#a{float:left;margin:5px}
+#b{float:left;width:50%;height:30px}
+#c{float:right;max-width:200px}
+#d{clear:both;margin-top:10px}
+</style>
+</head>
+<body>
+<div id="a">Shrink wrapped float with text</div><div id="b">Half</div><div id="c">A right float with a long text that must wrap at max width</div><div id="d">After clear</div>
+</body>
+</html>

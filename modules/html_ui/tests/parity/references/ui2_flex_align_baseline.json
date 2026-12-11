@@ -1,0 +1,155 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "r",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 402,
+   "h": 42,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "big",
+   "tag": "div",
+   "x": 1,
+   "y": 1,
+   "w": 50.281,
+   "h": 40,
+   "text": [
+    [
+     5,
+     4,
+     42.281,
+     34
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "mid",
+   "tag": "div",
+   "x": 51.281,
+   "y": 11,
+   "w": 101.766,
+   "h": 28,
+   "text": [
+    [
+     55.281,
+     15,
+     93.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "sm",
+   "tag": "div",
+   "x": 153.047,
+   "y": 16,
+   "w": 37.406,
+   "h": 22,
+   "text": [
+    [
+     157.047,
+     19,
+     29.406,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "r2",
+   "tag": "div",
+   "x": 0,
+   "y": 50,
+   "w": 300,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 110,
+   "w": 40,
+   "h": 20,
+   "text": [
+    [
+     0,
+     110,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 40,
+   "y": 80,
+   "w": 40,
+   "h": 50,
+   "text": [
+    [
+     40,
+     80,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 80,
+   "y": 110,
+   "w": 40,
+   "h": 20,
+   "text": [
+    [
+     80,
+     110,
+     9.141,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui2_flex_align_baseline",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

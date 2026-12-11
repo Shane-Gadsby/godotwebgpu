@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_grid_text_rows</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:340px}
+#g>div{border:1px solid #444;padding:4px}
+#g2{display:grid;grid-template-rows:40px auto 1fr;height:200px;width:200px;margin-top:10px}
+</style>
+</head>
+<body>
+<div id="g"><div id="a">The quick brown fox jumps over the lazy dog and keeps running</div><div id="b">Short</div><div id="c">Short</div><div id="d">The quick brown fox jumps over the lazy dog and keeps running</div></div><div id="g2"><div id="r1">fixed</div><div id="r2">auto row with text that wraps in narrow column</div><div id="r3">rest</div></div>
+</body>
+</html>

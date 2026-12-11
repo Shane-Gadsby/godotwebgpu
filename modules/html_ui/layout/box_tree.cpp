@@ -374,7 +374,12 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	Box &bx = p_ctx.b(p_box);
 	bx.intrinsic_size = size;
 	bx.intrinsic_ratio = ratio;
-	if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
+	// Form controls have an intrinsic size but no intrinsic ratio in Chrome: an <input> with a width and no height keeps its
+	// own height.
+	const bool form_control = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
+	if (form_control) {
+		bx.intrinsic_ratio = 0.0f;
+	} else if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
 		bx.intrinsic_ratio = size.x / size.y;
 	}
 }
