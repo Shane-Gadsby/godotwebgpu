@@ -64,6 +64,7 @@ public:
 	uint32_t get_generation() const { return generation; }
 
 	bool is_valid() const;
+	bool is_same(const Ref<HtmlElement> &p_other) const;
 	String get_tag_name() const;
 	String get_id() const;
 

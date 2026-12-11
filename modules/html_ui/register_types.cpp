@@ -41,6 +41,10 @@
 
 #include "core/object/class_db.h"
 
+#ifdef TOOLS_ENABLED
+#include "editor/html_ui_editor_plugin.h"
+#endif
+
 // Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
 // and savers that make `.html` and `.css` text resources. See modules/html_ui/DESIGN.md.
 //
@@ -52,6 +56,11 @@ static Ref<ResourceFormatLoaderHtmlUI> resource_loader_html_ui;
 static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
 
 void initialize_html_ui_module(ModuleInitializationLevel p_level) {
+#ifdef TOOLS_ENABLED
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
+	}
+#endif
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
@@ -79,6 +88,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::FontResolver::clear_font_faces();
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlUI::html_ui_clear_image_cache();
 }

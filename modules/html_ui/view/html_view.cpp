@@ -35,6 +35,7 @@
 #include "html_parser_decl.h"
 
 #include "core/input/input.h"
+#include "scene/resources/font.h"
 #include "core/object/callable_mp.h"
 #include "core/io/resource_loader.h"
 #include "scene/main/window.h"
@@ -262,6 +263,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 			print_verbose("HtmlView: HTML parse error: " + e);
 		}
 	}
+	style_engine.set_document_base_path(base_path);
 	_collect_document_sheets();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
@@ -271,6 +273,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	layout_forced = true;
 	paint_forced = true;
 	seen_version = UINT64_MAX;
+	autofocus_pending = true;
 	min_size_cache = Size2();
 	queue_update();
 	if (min_size_requested) {
@@ -381,6 +384,7 @@ void HtmlView::_update(bool p_force) {
 		_rebuild_sheet_entries();
 		style_engine.set_sheets(sheet_entries);
 		sheets_dirty = false;
+		fonts_dirty = true;
 		style_full = true;
 	}
 
@@ -390,6 +394,11 @@ void HtmlView::_update(bool p_force) {
 		style_full = false;
 		if (changed) {
 			animating = true; // transitions may have started
+		}
+		if (fonts_dirty) {
+			fonts_dirty = false;
+			_register_font_faces();
+			layout_forced = true;
 		}
 	}
 
@@ -424,6 +433,11 @@ void HtmlView::_update(bool p_force) {
 	}
 	_scan_and_clear_dirty(flags, true);
 	seen_version = dom.get_version();
+	updating = false;
+	if (autofocus_pending && root != INVALID_NODE) {
+		_apply_autofocus();
+	}
+	updating = true;
 
 	if (laid_out && min_size_requested) {
 		_update_min_size();
@@ -448,6 +462,14 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	_update(false);
+	for (const StyleEvent &ev : style_engine.take_events()) {
+		if (dom.is_alive(ev.node)) {
+			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
+			e->delta = Vector2((float)ev.elapsed_time, 0);
+			e->key = String(ev.name);
+			dispatch_event(e, ev.node);
+		}
+	}
 }
 
 void HtmlView::_apply_scroll_offsets() {
@@ -550,6 +572,10 @@ void HtmlView::_position_slots() {
 			c->hide();
 			hidden_children.insert(c->get_instance_id());
 		}
+		if (!warned_children.has(c->get_instance_id())) {
+			warned_children.insert(c->get_instance_id());
+			WARN_PRINT(vformat("HtmlView: child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
+		}
 	}
 }
 
@@ -641,7 +667,7 @@ void HtmlView::_notification(int p_what) {
 	}
 }
 
-// The order of the CSS UI 4 `cursor` keywords, which is what ComputedStyle::cursor indexes (style package: keep in step).
+// The order of style/css_keyword_tables.h's kw_cursor, which is what ComputedStyle::cursor indexes.
 static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 	switch (p_index) {
 		case 0: // auto
@@ -666,7 +692,7 @@ static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 		case 13: // copy
 			return Control::CURSOR_CAN_DROP;
 		case 14: // move
-		case 19: // all-scroll
+		case 33: // all-scroll
 			return Control::CURSOR_MOVE;
 		case 15: // no-drop
 		case 16: // not-allowed
@@ -674,25 +700,25 @@ static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 		case 17: // grab
 		case 18: // grabbing
 			return Control::CURSOR_DRAG;
-		case 20: // col-resize
+		case 31: // col-resize
 			return Control::CURSOR_HSPLIT;
-		case 21: // row-resize
+		case 32: // row-resize
 			return Control::CURSOR_VSPLIT;
-		case 22: // n-resize
-		case 24: // s-resize
-		case 31: // ns-resize
+		case 20: // n-resize
+		case 23: // s-resize
+		case 28: // ns-resize
 			return Control::CURSOR_VSIZE;
-		case 23: // e-resize
-		case 25: // w-resize
-		case 30: // ew-resize
+		case 19: // e-resize
+		case 26: // w-resize
+		case 27: // ew-resize
 			return Control::CURSOR_HSIZE;
-		case 26: // ne-resize
-		case 29: // sw-resize
-		case 32: // nesw-resize
+		case 21: // ne-resize
+		case 25: // sw-resize
+		case 29: // nesw-resize
 			return Control::CURSOR_BDIAGSIZE;
-		case 27: // nw-resize
-		case 28: // se-resize
-		case 33: // nwse-resize
+		case 22: // nw-resize
+		case 24: // se-resize
+		case 30: // nwse-resize
 			return Control::CURSOR_FDIAGSIZE;
 		default:
 			return Control::CURSOR_ARROW;
@@ -858,6 +884,168 @@ Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
 	return r;
 }
 
+bool HtmlView::has_point(const Point2 &p_point) const {
+	if (!mouse_passthrough_empty || layout_tree.boxes.size() < 2) {
+		return Control::has_point(p_point);
+	}
+	if (!Rect2(Vector2(), get_size()).has_point(p_point)) {
+		return false;
+	}
+	// A HUD: only real content takes the mouse. The canvas, <html> and <body> with no background of their own let it through.
+	const NodeId node = _node_at(p_point);
+	if (node == INVALID_NODE) {
+		return false;
+	}
+	if (node == dom.get_document_element() || node == dom.get_body()) {
+		const ComputedStyle *st = style_result.get(dom, node);
+		return st && (st->background_color.a > 0.0f || !st->background_layers.is_empty()) && st->pointer_events;
+	}
+	const ComputedStyle *st = style_result.get(dom, node);
+	return !st || st->pointer_events;
+}
+
+Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
+	Array result;
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), result, "The element is not valid.");
+	update_now();
+	for (const MatchedDeclaration &m : style_engine.get_matched_declarations(dom, p_element->node)) {
+		Dictionary d;
+		String kind = "ua";
+		String selector, sheet_path, property, value;
+		int style_index = -1;
+		bool important = false;
+		if (m.origin == ORIGIN_INLINE || !m.sheet) {
+			kind = "inline";
+		} else if (m.origin == ORIGIN_USER_AGENT) {
+			kind = "ua";
+		} else {
+			sheet_path = m.sheet->source_path;
+			kind = sheet_path.is_empty() ? "style" : "link";
+			if (kind == "style") {
+				int n = 0;
+				for (const Ref<CssStyleSheet> &sh : document_sheets) {
+					if (&sh->get_data() == m.sheet) {
+						style_index = n;
+						break;
+					}
+					if (sh->get_path().is_empty()) {
+						n++;
+					}
+				}
+			}
+		}
+		if (m.sheet && m.rule_index >= 0 && m.rule_index < m.sheet->rules.size()) {
+			const CssRule &rule = m.sheet->rules[m.rule_index];
+			if (rule.prelude_span.is_valid()) {
+				selector = m.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
+			}
+			if (m.declaration_index >= 0 && m.declaration_index < rule.declarations.size()) {
+				const CssDeclaration &decl = rule.declarations[m.declaration_index];
+				property = String(decl.name);
+				important = decl.important;
+				if (decl.value_span.is_valid()) {
+					value = m.sheet->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
+				}
+			}
+		}
+		d["kind"] = kind;
+		d["selector"] = selector;
+		d["sheet_path"] = sheet_path;
+		d["style_index"] = style_index;
+		d["rule_index"] = m.rule_index;
+		d["property"] = property;
+		d["value"] = value;
+		d["important"] = important;
+		d["overridden"] = m.overridden;
+		result.push_back(d);
+	}
+	return result;
+}
+
+// @font-face rules in effect: load each face's file (relative to the sheet that declared it) and hand it to the resolver
+// layout and paint both use.
+void HtmlView::_register_font_faces() {
+	FontResolver::clear_font_faces();
+	for (const CssRule *rule : style_engine.get_font_face_rules()) {
+		String family, url;
+		int weight = 400;
+		FontStyle fstyle = FONT_STYLE_NORMAL;
+		for (const CssDeclaration &decl : rule->declarations) {
+			if (decl.name == StringName("font-family")) {
+				for (const CssToken &t : decl.value) {
+					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
+						family = t.value;
+						break;
+					}
+				}
+			} else if (decl.name == StringName("src")) {
+				for (int i = 0; i < decl.value.size() && url.is_empty(); i++) {
+					const CssToken &t = decl.value[i];
+					if (t.type == CSS_TOKEN_URL) {
+						url = t.value;
+					} else if (t.type == CSS_TOKEN_FUNCTION && t.value.to_lower() == "url") {
+						for (int j = i + 1; j < decl.value.size() && decl.value[j].type != CSS_TOKEN_CLOSE_PAREN; j++) {
+							if (decl.value[j].type == CSS_TOKEN_STRING) {
+								url = decl.value[j].value;
+								break;
+							}
+						}
+					}
+				}
+			} else if (decl.name == StringName("font-weight")) {
+				for (const CssToken &t : decl.value) {
+					if (t.type == CSS_TOKEN_NUMBER) {
+						weight = (int)t.number;
+					} else if (t.type == CSS_TOKEN_IDENT && t.value == "bold") {
+						weight = 700;
+					}
+				}
+			} else if (decl.name == StringName("font-style")) {
+				for (const CssToken &t : decl.value) {
+					if (t.type == CSS_TOKEN_IDENT && (t.value == "italic" || t.value == "oblique")) {
+						fstyle = t.value == "italic" ? FONT_STYLE_ITALIC : FONT_STYLE_OBLIQUE;
+					}
+				}
+			}
+		}
+		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http")) {
+			continue;
+		}
+		// Relative to the stylesheet that holds the rule (or the document for a <style> block).
+		String base = _document_path();
+		for (const StyleSheetEntry &e : sheet_entries) {
+			if (e.sheet && !e.sheet->rules.is_empty() && rule >= &e.sheet->rules[0] && rule < &e.sheet->rules[0] + e.sheet->rules.size() && !e.sheet->source_path.is_empty()) {
+				base = e.sheet->source_path;
+			}
+		}
+		String path = url;
+		if (!path.contains("://") && !path.begins_with("/") && !base.is_empty()) {
+			path = base.get_base_dir().path_join(path).simplify_path();
+		}
+		Ref<FontFile> font;
+		font.instantiate();
+		if (font->load_dynamic_font(path) != OK) {
+			WARN_PRINT(vformat("HtmlView: @font-face '%s': could not load '%s'.", family, path));
+			continue;
+		}
+		FontResolver::register_font_face(family, weight, fstyle, font);
+	}
+}
+
+void HtmlView::_apply_autofocus() {
+	autofocus_pending = false;
+	static const StringName autofocus("autofocus");
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type == NODE_ELEMENT && dom.has_attribute(n, autofocus) && _is_focusable(n)) {
+			_set_focus(n, keyboard_modality);
+			if (is_inside_tree() && focus_on_click && !has_focus()) {
+				grab_focus();
+			}
+			return;
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Binding
 
@@ -870,11 +1058,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_user_agent_stylesheet"), &HtmlView::get_user_agent_stylesheet);
 	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView::set_focus_on_click);
 	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView::get_focus_on_click);
+	ClassDB::bind_method(D_METHOD("set_mouse_passthrough_empty", "enabled"), &HtmlView::set_mouse_passthrough_empty);
+	ClassDB::bind_method(D_METHOD("get_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
+	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "user_agent_stylesheet"), "set_user_agent_stylesheet", "get_user_agent_stylesheet");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "get_focus_on_click");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);

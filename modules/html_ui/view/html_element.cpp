@@ -41,6 +41,11 @@ using namespace HtmlUI;
 #define ELEMENT_VIEW(m_ret)                                                    \
 	HtmlView *view = _view();                                                  \
 	ERR_FAIL_NULL_V_MSG(view, m_ret, "HtmlElement is no longer valid (its element was removed or its view freed).");
+#define ELEMENT_VIEW_QUIET()                                                   \
+	HtmlView *view = _view();                                                  \
+	if (!view) {                                                               \
+		return; /* a timer firing after its element was removed is normal in games */ \
+	}
 #define ELEMENT_VIEW_VOID()                                                    \
 	HtmlView *view = _view();                                                  \
 	ERR_FAIL_NULL_MSG(view, "HtmlElement is no longer valid (its element was removed or its view freed).");
@@ -51,6 +56,10 @@ HtmlView *HtmlElement::_view() const {
 		return nullptr;
 	}
 	return view;
+}
+
+bool HtmlElement::is_same(const Ref<HtmlElement> &p_other) const {
+	return p_other.is_valid() && view_id == p_other->view_id && node == p_other->node && generation == p_other->generation && epoch == p_other->epoch;
 }
 
 bool HtmlElement::is_valid() const {
@@ -92,13 +101,13 @@ String HtmlElement::get_attribute(const String &p_name) const {
 }
 
 void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	view->dom.set_attribute(node, StringName(p_name.to_lower()), p_value);
 	view->note_node_changed(node);
 }
 
 void HtmlElement::remove_attribute(const String &p_name) {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	view->dom.remove_attribute(node, StringName(p_name.to_lower()));
 	view->note_node_changed(node);
 }
@@ -128,7 +137,7 @@ void HtmlElement::_set_classes(const Vector<String> &p_classes) {
 }
 
 void HtmlElement::add_class(const String &p_class) {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	ERR_FAIL_COND_MSG(p_class.is_empty() || p_class.contains_char(' '), "A class name must be one non-empty token.");
 	if (view->dom.has_class(node, StringName(p_class))) {
 		return;
@@ -139,7 +148,7 @@ void HtmlElement::add_class(const String &p_class) {
 }
 
 void HtmlElement::remove_class(const String &p_class) {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	Vector<String> classes = _class_string().split_spaces();
 	Vector<String> kept;
 	bool found = false;
@@ -156,7 +165,10 @@ void HtmlElement::remove_class(const String &p_class) {
 }
 
 bool HtmlElement::toggle_class(const String &p_class, const Variant &p_force) {
-	ELEMENT_VIEW(false);
+	HtmlView *view = _view();
+	if (!view) {
+		return false;
+	}
 	const bool has = view->dom.has_class(node, StringName(p_class));
 	const bool want = p_force.get_type() == Variant::NIL ? !has : bool(p_force);
 	if (want && !has) {
@@ -173,7 +185,7 @@ bool HtmlElement::has_class(const String &p_class) const {
 }
 
 void HtmlElement::set_text_content(const String &p_text) {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	for (NodeId c = view->dom.get(node).first_child; c != INVALID_NODE; c = view->dom.get(c).next_sibling) {
 		view->notify_subtree_removed(c);
 	}
@@ -187,7 +199,7 @@ String HtmlElement::get_text_content() const {
 }
 
 void HtmlElement::set_inner_html(const String &p_html) {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(p_html, view->dom, node, fresh);
 	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
@@ -215,7 +227,7 @@ String HtmlElement::get_outer_html() const {
 }
 
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.to_lower()), p_value);
 	view->queue_update();
 }
@@ -321,7 +333,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 }
 
 void HtmlElement::remove() {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	ERR_FAIL_COND_MSG(node == view->dom.get_document(), "The document cannot be removed.");
 	view->notify_subtree_removed(node);
 	view->dom.destroy_subtree(node);
@@ -403,27 +415,28 @@ Rect2 HtmlElement::get_bounding_rect() const {
 }
 
 void HtmlElement::focus() {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	view->focus_node(node, false);
 }
 
 void HtmlElement::blur() {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	view->blur_node(node);
 }
 
 void HtmlElement::click() {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	view->click_node(node);
 }
 
 void HtmlElement::scroll_into_view() {
-	ELEMENT_VIEW_VOID();
+	ELEMENT_VIEW_QUIET();
 	view->scroll_node_into_view(node);
 }
 
 void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);
+	ClassDB::bind_method(D_METHOD("is_same", "other"), &HtmlElement::is_same);
 	ClassDB::bind_method(D_METHOD("get_tag_name"), &HtmlElement::get_tag_name);
 	ClassDB::bind_method(D_METHOD("get_id"), &HtmlElement::get_id);
 

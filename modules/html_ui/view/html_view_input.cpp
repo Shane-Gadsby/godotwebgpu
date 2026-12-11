@@ -233,7 +233,7 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		ptrs.push_back(&values[i]);
 	}
 	Callable::CallError ce;
-	target->callp(p_handler.method_name, ptrs.ptr(), ptrs.size(), ce);
+	target->callp(p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ce);
 	if (ce.error != Callable::CallError::CALL_OK) {
 		ERR_PRINT(vformat("HtmlView: calling %s for '%s' failed.", String(p_handler.method_name), p_event->type));
 	}

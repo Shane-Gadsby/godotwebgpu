@@ -241,25 +241,27 @@ TEST_CASE("[HtmlUI][View] focus and blur events fire in order") {
 }
 
 TEST_CASE("[HtmlUI][View] spatial navigation picks the neighbour in the direction") {
-	HtmlView *view = make_view("<button id='a'>a</button><button id='b'>b</button><button id='c'>c</button>");
+	// Two rows of two buttons: a b / c d, d one button further right than c's column.
+	HtmlView *view = make_view("<div><button id='a'>a</button> <button id='b'>b</button></div><div><button id='c'>c</button> <button id='d'>d</button></div>");
 	view->get_element_by_id("a")->focus();
-	CHECK(view->navigate_spatial(HtmlView::DIR_DOWN));
+	CHECK(view->navigate_spatial(HtmlView::DIR_RIGHT));
 	CHECK(view->get_focused_element()->get_id() == "b");
 	CHECK(view->navigate_spatial(HtmlView::DIR_DOWN));
+	CHECK(view->get_focused_element()->get_id() == "d");
+	CHECK(view->navigate_spatial(HtmlView::DIR_LEFT));
 	CHECK(view->get_focused_element()->get_id() == "c");
-	CHECK_FALSE(view->navigate_spatial(HtmlView::DIR_DOWN)); // nothing further: the move is left to Godot
 	CHECK(view->navigate_spatial(HtmlView::DIR_UP));
-	CHECK(view->get_focused_element()->get_id() == "b");
-	CHECK_FALSE(view->navigate_spatial(HtmlView::DIR_RIGHT)); // nothing to the right in a vertical stack
+	CHECK(view->get_focused_element()->get_id() == "a");
+	CHECK_FALSE(view->navigate_spatial(HtmlView::DIR_UP)); // nothing above: the move is left to Godot
+	CHECK_FALSE(view->navigate_spatial(HtmlView::DIR_LEFT));
 
-	// A gamepad-style action drives the same thing and accepts the event.
 	if (InputMap::get_singleton() && InputMap::get_singleton()->has_action("ui_down")) {
 	Ref<InputEventAction> act;
 	act.instantiate();
-	act->set_action("ui_down");
+	act->set_action("ui_right");
 	act->set_pressed(true);
 	view->gui_input(act);
-	CHECK(view->get_focused_element()->get_id() == "c");
+	CHECK(view->get_focused_element()->get_id() == "b");
 	}
 	memdelete(view);
 }

@@ -150,6 +150,7 @@ private:
 	bool keyboard_modality = false;
 	bool mouse_passthrough_empty = true;
 	bool autofocus_pending = false;
+	bool fonts_dirty = true;
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _apply_autofocus();
