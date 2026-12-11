@@ -252,13 +252,13 @@ struct StyleEngine::Impl {
 	HashMap<StringName, uint8_t> inv_id;
 	HashMap<StringName, uint8_t> inv_attr;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
-	uint16_t inv_state_descendants = 0, inv_state_siblings = 0;
+	uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
 	// A state pseudo-class (:hover, :focus...) on a compound that is not a selector's subject (`.slot:hover .tooltip`),
 	// indexed by what it can reach, like Blink's invalidation sets: a state change on E only restyles the descendants
 	// and following siblings that the selector's subject can be (its id, class or tag), and only when E matches the
 	// compound the state sits on. A state inside :is()/:not() arguments keeps using inv_state_descendants/siblings.
 	struct StateInvalidationSet {
-		uint16_t bits = 0; // The ElementState bits of the compound's state pseudo-classes.
+		uint32_t bits = 0; // The ElementState bits of the compound's state pseudo-classes.
 		uint8_t flags = 0; // INV_DESCENDANTS / INV_SIBLINGS.
 		bool compound_empty = true; // Nothing but state pseudo-classes: every element matches.
 		SimpleSelectorType key_type = SEL_UNIVERSAL; // The subject's id, class or tag; SEL_UNIVERSAL: none, the whole subtree.
@@ -341,7 +341,7 @@ struct StyleEngine::Impl {
 		StringName tag;
 		StringName id;
 		LocalVector<StringName> classes; // Only those a selector names, sorted.
-		uint16_t state = 0;
+		uint32_t state = 0;
 		bool is_root = false;
 		uint32_t hints = 0; // The presentational hints the element's attributes (and a table's or body's above it) ask for: an id of their text, 0 for none.
 		uint64_t sig[FP_WORDS] = {};
@@ -350,7 +350,7 @@ struct StyleEngine::Impl {
 	bool fp_ok = true; // false: more leaves than fit; element sharing is off, the cascade-signature sharing still works.
 	HashSet<StringName> fp_classes;
 	HashSet<StringName> fp_ids;
-	uint16_t fp_state_mask = 0;
+	uint32_t fp_state_mask = 0;
 	LocalVector<FpLeaf> fp_leaves;
 	HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
 	HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;

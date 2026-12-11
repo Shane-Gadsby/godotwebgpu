@@ -93,7 +93,7 @@ void Dom::clear() {
 
 // ---- Dirty marking ----
 
-void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits) {
+void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits) {
 	if (style_invalidations.size() >= 1024) {
 		invalidations_overflowed = true; // Nobody is consuming them (a Dom without a style engine): stop growing.
 		return;
@@ -104,6 +104,37 @@ void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const String
 	inv.name = p_name;
 	inv.state_bits = p_state_bits;
 	style_invalidations.push_back(inv);
+}
+
+// Text under a dir=auto element decides its direction (HTML, "auto directionality"), so a change of the text, or of the
+// nodes holding it, restyles that element (and with it what `:dir()` and inheritance read below). Walks up from p_element
+// to the first element with an explicit direction, since nothing above it reads the text beneath that one.
+void Dom::_invalidate_dir_auto_from(NodeId p_element) {
+	if (!dir_auto_possible) {
+		return;
+	}
+	static const StringName dir_name("dir");
+	static const StringName bdi_tag("bdi");
+	for (NodeId n = p_element; n != INVALID_NODE; n = nodes[n].parent) {
+		if (nodes[n].type != NODE_ELEMENT) {
+			continue;
+		}
+		bool is_auto = nodes[n].tag == bdi_tag;
+		for (const Attribute &a : nodes[n].attributes) {
+			if (a.name == dir_name) {
+				const String v = a.value.strip_edges().to_lower();
+				if (v == "ltr" || v == "rtl") {
+					return;
+				}
+				is_auto = v == "auto" || is_auto;
+				break;
+			}
+		}
+		if (is_auto) {
+			_log_invalidation(n, INVALIDATE_ATTRIBUTE, dir_name);
+			_mark_dirty_up(n, DIRTY_STYLE);
+		}
+	}
 }
 
 void Dom::_log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after) {
@@ -222,6 +253,13 @@ NodeId Dom::get_body() const {
 NodeId Dom::create_element(const StringName &p_tag) {
 	const NodeId id = _alloc_node(NODE_ELEMENT);
 	nodes[id].tag = _lower_name(p_tag);
+	static const StringName prompt_tag("godot-input");
+	if (nodes[id].tag == prompt_tag) {
+		input_prompt_seen = true;
+	}
+	if (nodes[id].tag == StringName("bdi")) {
+		dir_auto_possible = true;
+	}
 	return id;
 }
 
@@ -331,6 +369,7 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	}
 	nodes[p_parent].dirty |= DIRTY_CHILDREN_CHANGED;
 	_mark_dirty_up(p_parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	_invalidate_dir_auto_from(p_parent);
 	id_index_dirty = true;
 	version++;
 }
@@ -355,6 +394,7 @@ void Dom::remove_child(NodeId p_child) {
 	}
 	nodes[parent].dirty |= DIRTY_CHILDREN_CHANGED;
 	_mark_dirty_up(parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	_invalidate_dir_auto_from(parent);
 	id_index_dirty = true;
 	version++;
 }
@@ -406,6 +446,7 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 	Node &n = nodes[p_node];
 	static const StringName id_name("id");
 	static const StringName class_name("class");
+	static const StringName dir_name("dir");
 	n.id = StringName();
 	n.classes.clear();
 	for (const Attribute &a : n.attributes) {
@@ -413,6 +454,8 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 			n.id = a.value.is_empty() ? StringName() : StringName(a.value);
 		} else if (a.name == class_name) {
 			_split_classes(a.value, n.classes);
+		} else if (a.name == dir_name && a.value.strip_edges().to_lower() == "auto") {
+			dir_auto_possible = true;
 		}
 	}
 	id_index_dirty = true;
@@ -476,6 +519,9 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		_log_class_difference(p_node, old_classes, n.classes);
 	} else {
 		_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
+		if (name == StringName("dir") && p_value.strip_edges().to_lower() == "auto") {
+			dir_auto_possible = true;
+		}
 	}
 	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
 	version++;
@@ -534,6 +580,9 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE && was_empty != p_text.is_empty()) {
 		// :empty
 		_mark_dirty_up(nodes[p_node].parent, DIRTY_STYLE);
+	}
+	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE) {
+		_invalidate_dir_auto_from(nodes[p_node].parent);
 	}
 	version++;
 }
@@ -601,10 +650,10 @@ void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int
 	r_from_end = sibling_cache_total[p_node] - r_from_start + 1;
 }
 
-void Dom::set_state(NodeId p_node, uint16_t p_state_bits, bool p_on) {
+void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	Node &n = nodes[p_node];
-	const uint16_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
+	const uint32_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
 	if (next == n.state) {
 		return;
 	}

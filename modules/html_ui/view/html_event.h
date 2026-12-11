@@ -82,6 +82,10 @@ public:
 	bool meta_key = false;
 	Vector2 delta;
 	Ref<InputEvent> input_event;
+	String action; // `action` and `actionup`: the InputMap action
+	float strength = 0.0f; // `action`: how far the input is pressed (0..1)
+	float progress = 0.0f; // `holdstart`, `holdprogress`, `holdcomplete`, `holdcancel`: 0..1
+	String return_value; // `close`: the dialog's return value
 
 	// Pointer events (pointerdown, pointermove, pointerup, pointercancel, gotpointercapture, lostpointercapture) and every
 	// mouse event: which pointer, and what kind. The mouse is pointer 1; a touch is 2 + its index.
@@ -162,6 +166,10 @@ public:
 	Vector2 get_velocity() const { return velocity; }
 	String get_direction() const { return direction; }
 	int get_touch_count() const { return touch_count; }
+	String get_action() const { return action; }
+	float get_strength() const { return strength; }
+	float get_progress() const { return progress; }
+	String get_return_value() const { return return_value; }
 
 	// DOM `key` and `code` strings for a Godot key event (UI Events: KeyboardEvent.key / .code).
 	static String dom_key_for(const Ref<InputEventKey> &p_event);

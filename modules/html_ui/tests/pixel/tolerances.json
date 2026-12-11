@@ -1,0 +1,8 @@
+{
+ "default": {"channel": 24, "off": 0.01, "mean": 1.5},
+ "bi_repeat": {"channel": 24, "off": 0.03, "mean": 2.0},
+ "bi_repeat_exact": {"channel": 8, "off": 0.001, "mean": 0.3},
+ "image_rendering_nearest": {"channel": 8, "off": 0.001, "mean": 0.3},
+ "image_rendering_smooth": {"channel": 32, "off": 0.03, "mean": 1.0},
+ "sprite_sheet": {"channel": 8, "off": 0.001, "mean": 0.3}
+}

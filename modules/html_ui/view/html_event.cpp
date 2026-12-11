@@ -246,6 +246,10 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_velocity"), &HtmlEvent::get_velocity);
 	ClassDB::bind_method(D_METHOD("get_direction"), &HtmlEvent::get_direction);
 	ClassDB::bind_method(D_METHOD("get_touch_count"), &HtmlEvent::get_touch_count);
+	ClassDB::bind_method(D_METHOD("get_action"), &HtmlEvent::get_action);
+	ClassDB::bind_method(D_METHOD("get_strength"), &HtmlEvent::get_strength);
+	ClassDB::bind_method(D_METHOD("get_progress"), &HtmlEvent::get_progress);
+	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlEvent::get_return_value);
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "type"), "", "get_type");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "target", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_target");
@@ -281,6 +285,10 @@ void HtmlEvent::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "velocity"), "", "get_velocity");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "direction"), "", "get_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "touch_count"), "", "get_touch_count");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "action"), "", "get_action");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "strength"), "", "get_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "progress"), "", "get_progress");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "", "get_return_value");
 
 	BIND_ENUM_CONSTANT(PHASE_NONE);
 	BIND_ENUM_CONSTANT(PHASE_CAPTURING);

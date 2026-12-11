@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlInputGlyphs" inherits="Resource" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The glyphs [code]&lt;godot-input&gt;[/code] draws for keys and buttons, per device family.
+	</brief_description>
+	<description>
+		[code]&lt;godot-input action="ui_accept"&gt;&lt;/godot-input&gt;[/code] shows the key, mouse button or gamepad button the action is bound to on the device the player used last (keyboard, gamepad or touch) and changes when the player switches. What it draws comes from the glyph set named by the project setting [code]html_ui/input/glyphs[/code] (a saved [HtmlInputGlyphs]). Without one, it draws the built-in set: a key cap made of text and CSS (no art ships with the engine), labelled [code]Enter[/code], [code]Escape[/code], [code]A[/code], [code]Cross[/code], [code]LB[/code] and so on for the family of gamepad in use.
+		To plug in a real glyph pack, create an [HtmlInputGlyphs], assign a [Texture2D] to every input it should replace with [method set_texture] (or fill [member textures] in the inspector), save it, and set [code]html_ui/input/glyphs[/code] to it. Inputs without a texture keep their label, so a pack can start with the face buttons only. Texture glyphs are drawn as an [code]&lt;img&gt;[/code] 1.6 em tall; style [code]godot-input &gt; img[/code] to change that, and [code]godot-input &gt; .-godot-glyph[/code] for the text caps.
+		Glyphs are looked up by family and token: [code]keyboard[/code] with the key name ([code]Enter[/code], [code]Escape[/code], [code]A[/code]); [code]mouse[/code] with [code]mouse_left[/code], [code]mouse_right[/code], [code]mouse_middle[/code], [code]mouse_wheel_up[/code], [code]mouse_wheel_down[/code]; and [code]xbox[/code], [code]playstation[/code], [code]switch[/code] and [code]generic[/code] (any other pad) with [code]south[/code], [code]east[/code], [code]west[/code], [code]north[/code] (the face buttons by position), [code]back[/code], [code]start[/code], [code]guide[/code], [code]left_shoulder[/code], [code]right_shoulder[/code], [code]left_trigger[/code], [code]right_trigger[/code], [code]left_stick[/code], [code]right_stick[/code], [code]dpad_up[/code], [code]dpad_down[/code], [code]dpad_left[/code], [code]dpad_right[/code], [code]touchpad[/code], [code]misc1[/code] and [code]left_stick_left[/code] to [code]right_stick_down[/code] for stick directions. A texture for [code]generic[/code] is used for a family that has none of its own. The pad family comes from [method Input.get_joy_name] and the SDL GUID's vendor id.
+		The [code]&lt;godot-input&gt;[/code] element gets [code]data-glyph-kind[/code] ([code]text[/code] or [code]texture[/code]), [code]data-glyph-family[/code] and [code]data-glyph-token[/code] attributes for CSS, and [code]device="gamepad"[/code] on it pins the device. The root of the document matches [code]:-godot-device(keyboard)[/code], [code]:-godot-device(gamepad)[/code] or [code]:-godot-device(touch)[/code]; prompts are hidden on touch by the user agent style sheet.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="describe_action" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="action" type="String" />
+			<param index="1" name="device" type="String" />
+			<param index="2" name="family" type="String" />
+			<description>
+				What to draw for [param action] on [param device] ([code]"keyboard"[/code], [code]"gamepad"[/code] or [code]"touch"[/code]) with gamepad [param family]: a dictionary with [code]kind[/code] ([code]"texture"[/code], [code]"text"[/code] or [code]"none"[/code]), [code]texture[/code], [code]label[/code], [code]token[/code] and [code]family[/code]. An action with no binding on that device shows its binding on the other one.
+			</description>
+		</method>
+		<method name="get_active" qualifiers="static">
+			<return type="HtmlInputGlyphs" />
+			<description>
+				The glyph set in use: the one the project setting [code]html_ui/input/glyphs[/code] names, else [method get_default].
+			</description>
+		</method>
+		<method name="get_default" qualifiers="static">
+			<return type="HtmlInputGlyphs" />
+			<description>
+				The built-in set: text key caps only. Setting textures on it changes every view.
+			</description>
+		</method>
+		<method name="get_label" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="family" type="String" />
+			<param index="1" name="token" type="String" />
+			<description>
+				The text for an input: this set's label, else the built-in one.
+			</description>
+		</method>
+		<method name="get_texture" qualifiers="const">
+			<return type="Texture2D" />
+			<param index="0" name="family" type="String" />
+			<param index="1" name="token" type="String" />
+			<description>
+				The texture for an input, or [code]null[/code].
+			</description>
+		</method>
+		<method name="set_label">
+			<param index="0" name="family" type="String" />
+			<param index="1" name="token" type="String" />
+			<param index="2" name="label" type="String" />
+			<return type="void" />
+			<description>
+				Overrides the text of an input.
+			</description>
+		</method>
+		<method name="set_texture">
+			<return type="void" />
+			<param index="0" name="family" type="String" />
+			<param index="1" name="token" type="String" />
+			<param index="2" name="texture" type="Texture2D" />
+			<description>
+				Sets the texture of an input; [code]null[/code] removes it.
+			</description>
+		</method>
+		<method name="token_for_event" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+				The token that names the key or button of an input event, or an empty string.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="labels" type="Dictionary" setter="set_labels" getter="get_labels" default="{}">
+			Text overrides, keyed [code]"family/token"[/code].
+		</member>
+		<member name="textures" type="Dictionary" setter="set_textures" getter="get_textures" default="{}">
+			Textures, keyed [code]"family/token"[/code], for example [code]"xbox/south"[/code] or [code]"keyboard/Enter"[/code].
+		</member>
+	</members>
+</class>

@@ -100,6 +100,21 @@
 				Sets an inline style property; an empty value removes it.
 			</description>
 		</method>
+		<method name="set_shader_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Sets a uniform of the shader material this element has through the CSS property [code]-godot-material[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code] and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has no [code]-godot-material[/code].
+			</description>
+		</method>
+		<method name="get_shader_parameter">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the value [method set_shader_parameter] gave a uniform, or [code]null[/code] when script has not set it (the CSS value is then in effect: read it with [method get_computed_style] of [code]-godot-shader-params[/code]).
+			</description>
+		</method>
 		<method name="get_style">
 			<return type="String" />
 			<param index="0" name="property" type="String" />
@@ -202,6 +217,20 @@
 			<return type="RefCounted" />
 			<description>
 				The script instance of a component element, or [code]null[/code] when the element is not a component or its component has no script.
+			</description>
+		</method>
+		<method name="notify_changed">
+			<return type="void" />
+			<param index="0" name="path" type="String" default="&quot;&quot;" />
+			<description>
+				Like [method HtmlView.notify_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
+			</description>
+		</method>
+		<method name="get_binding_variable">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The value of a [code]bind:for[/code] row variable visible at this element: the item (named in [code]bind:for="item in list"[/code]), [code]index[/code], or the alias given as [code]bind:for="item, i in list"[/code]. Returns [code]null[/code] outside a row or for an unknown name. This is how an [code]on:click[/code] handler learns which row was clicked: [code]event.current_target.get_binding_variable("item")[/code].
 			</description>
 		</method>
 		<method name="closest">
@@ -307,8 +336,48 @@
 				Selects the characters from [param start] to [param end] of a text field and puts the caret at [param end].
 			</description>
 		</method>
+		<method name="close">
+			<return type="void" />
+			<param index="0" name="return_value" type="Variant" default="null" />
+			<description>
+				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
+			</description>
+		</method>
+		<method name="is_inert" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the element is inert: it, or an ancestor, has the [code]inert[/code] attribute, a modal dialog or [member HtmlView.inert] left it out, or its screen is below the top of an [HtmlScreenStack].
+			</description>
+		</method>
+		<method name="is_modal" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this is a [code]&lt;dialog&gt;[/code] opened with [method show_modal] (it matches [code]:modal[/code]).
+			</description>
+		</method>
+		<method name="is_open" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
+			</description>
+		</method>
+		<method name="show">
+			<return type="void" />
+			<description>
+				Opens a [code]&lt;dialog&gt;[/code] in place (sets [code]open[/code]) and focuses its first [code]autofocus[/code] element, else its first focusable one. The rest of the page stays live.
+			</description>
+		</method>
+		<method name="show_modal">
+			<return type="void" />
+			<description>
+				Opens a [code]&lt;dialog&gt;[/code] as a modal: everything outside it becomes inert (no focus, no hit testing, no events; [code]:-godot-inert[/code] matches, so a rule can dim it), Tab and the D-pad stay inside (the dialog wraps by default), and Escape, [code]ui_cancel[/code] and the back button close it. Modals stack: the last one opened is the active one. Modal dialogs are [code]position: fixed[/code] with a very high [code]z-index[/code] rather than in a top layer, so one inside an element with a [code]transform[/code] or [code]opacity[/code] is clipped and ordered by that element.
+			</description>
+		</method>
 	</methods>
 	<members>
+		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
+			A model for the bindings of this element's descendants, taking the place of the view's [member HtmlView.model] there (and of nothing for the element's own attributes, which belong to the scope around it). A component element already uses its script object as the model of its template; setting this on it overrides that. Set it to [code]null[/code] to remove it. Its bindings are re-read when it is set.
+		</member>
 		<member name="value" type="String" setter="set_value" getter="get_value">
 			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
 		</member>
@@ -323,6 +392,9 @@
 		</member>
 		<member name="outer_html" type="String" setter="" getter="get_outer_html">
 
+		</member>
+		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value" default="&quot;&quot;">
+			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code]close[/code] event carries it.
 		</member>
 	</members>
 </class>

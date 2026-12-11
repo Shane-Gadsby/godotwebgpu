@@ -392,6 +392,76 @@ struct BorderRadius {
 	Length vertical;
 };
 
+// border-image-slice: four numbers (px of the image) or percentages (of the image), and the `fill` keyword.
+struct BorderImageSlice {
+	Length value[4] = { Length::make_percent(100), Length::make_percent(100), Length::make_percent(100), Length::make_percent(100) }; // top right bottom left: px holds a number, percent a percentage
+	bool fill = false;
+	bool operator==(const BorderImageSlice &p_other) const {
+		for (int i = 0; i < 4; i++) {
+			if (!(value[i] == p_other.value[i])) {
+				return false;
+			}
+		}
+		return fill == p_other.fill;
+	}
+};
+
+// One side of border-image-width (number, length, percentage or auto) or border-image-outset (number or length).
+struct BorderImageEdge {
+	enum Kind : uint8_t {
+		NUMBER, // a multiple of the border width (width, outset)
+		LENGTH, // px, and for border-image-width a percentage of the border image area
+		AUTO, // border-image-width only: the size of the slice
+	};
+	Kind kind = NUMBER;
+	float number = 0.0f;
+	Length length;
+	bool operator==(const BorderImageEdge &p_other) const {
+		return kind == p_other.kind && number == p_other.number && length == p_other.length;
+	}
+};
+struct BorderImageEdges {
+	BorderImageEdge side[4]; // top right bottom left
+	bool operator==(const BorderImageEdges &p_other) const {
+		for (int i = 0; i < 4; i++) {
+			if (!(side[i] == p_other.side[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
+inline BorderImageEdges default_border_image_width() {
+	BorderImageEdges e;
+	for (int i = 0; i < 4; i++) {
+		e.side[i].number = 1.0f; // border-image-width: 1
+	}
+	return e;
+}
+
+// -godot-shader-params: one uniform of the element's -godot-material, set from CSS.
+struct ShaderParam {
+	StringName name;
+	Variant value; // float, Vector2/3/4, Color, bool or a String (the url of a texture)
+	bool operator==(const ShaderParam &p_other) const {
+		return name == p_other.name && value.get_type() == p_other.value.get_type() && value == p_other.value;
+	}
+};
+
+// font-variant-*: flag sets (see css_keyword_tables.h for the bits). Caps and position are an index into their keyword table.
+struct FontVariant {
+	uint8_t caps = 0; // normal, small-caps, all-small-caps, petite-caps, all-petite-caps, unicase, titling-caps
+	uint8_t position = 0; // normal, sub, super
+	uint16_t ligatures = 0;
+	uint16_t numeric = 0;
+	uint16_t east_asian = 0;
+	bool operator==(const FontVariant &p_other) const {
+		return caps == p_other.caps && position == p_other.position && ligatures == p_other.ligatures && numeric == p_other.numeric && east_asian == p_other.east_asian;
+	}
+	bool is_default() const { return caps == 0 && position == 0 && ligatures == 0 && numeric == 0 && east_asian == 0; }
+};
+
 // Transforms: kept as functions; layout/paint build the matrix once the border box is known.
 struct TransformFunction {
 	enum Kind : uint8_t {
@@ -541,6 +611,11 @@ struct ComputedStyle {
 	};
 	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
+	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
+	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
+	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
+	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
+	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
 	Vector<Shadow> text_shadow;
 
 	// Not inherited text bits.
@@ -560,6 +635,26 @@ struct ComputedStyle {
 	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
 	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
 	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
+
+	// border-image (CSS Backgrounds 3): source (image_kind IMAGE_NONE: none), slice, width, outset, repeat (0 stretch, 1 repeat, 2 round, 3 space).
+	BackgroundLayer border_image_source;
+	BorderImageSlice border_image_slice;
+	BorderImageEdges border_image_width = default_border_image_width();
+	BorderImageEdges border_image_outset;
+	uint8_t border_image_repeat_x = 0;
+	uint8_t border_image_repeat_y = 0;
+
+	// Godot resources in CSS: -godot-stylebox (a StyleBox drawn behind the content), -godot-material (a ShaderMaterial on the element
+	// and everything inside it), its uniforms from CSS and the room the shader gets around the box.
+	String godot_stylebox; // Resolved res:// path; empty for none.
+	String godot_material;
+	Vector<ShaderParam> godot_shader_params;
+	float godot_material_margin = 16.0f;
+
+	// -webkit-line-clamp with display: -webkit-box and -webkit-box-orient: vertical.
+	int line_clamp = 0; // 0 none
+	bool display_webkit_box = false;
+	uint8_t box_orient = 0; // 0 horizontal, 1 vertical
 
 	// Flex.
 	FlexDirection flex_direction = FLEX_ROW;
@@ -604,7 +699,23 @@ struct ComputedStyle {
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
 
+	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
+	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
+	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
+	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
+	uint8_t haptic = 0; // -godot-haptic (inherited): index of kw_haptic, 0 none
+	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
+	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
+
 	Ref<CustomPropertyMap> custom_properties;
+
+	enum FocusGroupBits : uint8_t {
+		FOCUS_GROUP = 1 << 0, // arrow navigation stays inside
+		FOCUS_GROUP_EXIT_UP = 1 << 1,
+		FOCUS_GROUP_EXIT_DOWN = 1 << 2,
+		FOCUS_GROUP_EXIT_LEFT = 1 << 3,
+		FOCUS_GROUP_EXIT_RIGHT = 1 << 4,
+	};
 
 	// Helpers used by layout.
 	bool is_table_part() const { return display >= DISPLAY_TABLE_ROW_GROUP && display <= DISPLAY_TABLE_CAPTION; } // not table / inline-table themselves
@@ -642,5 +753,8 @@ struct StyleResult {
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 };
+
+// The OpenType features (tag -> value) the font-variant-* properties ask for. font-feature-settings applies over them.
+void css_font_variant_features(const FontVariant &p_variant, Dictionary &r_features);
 
 } // namespace HtmlUI

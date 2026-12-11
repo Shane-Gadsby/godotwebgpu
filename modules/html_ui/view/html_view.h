@@ -36,10 +36,12 @@
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
+#include "html_binding.h" // binding
 #include "html_component.h" // components
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
+#include "html_input_glyphs.h"
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 
 #include "core/templates/hash_map.h"
@@ -77,6 +79,7 @@ private:
 	friend class HtmlUI::FormControls; // forms: native form controls
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
+	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 
 	struct Listener {
 		StringName type;
@@ -116,6 +119,7 @@ private:
 	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
 	float drag_ghost_opacity = 0.7f;
+	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -128,6 +132,8 @@ private:
 	bool style_full = true;
 	bool layout_forced = true;
 	bool paint_forced = true;
+	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
+	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
 	bool update_queued = false;
 	bool updating = false;
 	struct UpdateTimings {
@@ -169,6 +175,7 @@ private:
 	Vector2 last_mouse_pos;
 	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
 	bool slots_checked = false;
+	bool slots_dirty = false; // a child Control came, went or was renamed: re-place the slots even if layout stays as it is
 	bool keyboard_modality = false;
 	// The bottom strip of the view that the virtual keyboard covers, in view pixels (view/form_controls.cpp). The document's
 	// scroll range ends that much higher up the page's own end, so a field at the very bottom can still be scrolled clear.
@@ -184,6 +191,81 @@ private:
 	void _apply_autofocus();
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
+
+	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
+	struct ModalEntry {
+		NodeRef dialog;
+		NodeRef previous_focus; // restored when the dialog closes
+	};
+	struct Hold {
+		NodeRef node;
+		StringName action; // empty: the element's own activation (accept, or the mouse)
+		bool mouse = false;
+		bool active = false;
+		bool completed = false;
+		float elapsed = 0.0f;
+		float duration = 0.0f;
+	};
+	struct SmoothScroll {
+		HtmlUI::NodeId node = HtmlUI::INVALID_NODE; // the scroll container's element; INVALID_NODE is the document
+		Vector2 target;
+	};
+	Vector<ModalEntry> modals; // showModal() order, the last one is on top
+	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show()
+	HashMap<HtmlUI::NodeId, String> dialog_return_values;
+	LocalVector<NodeRef> inert_roots; // the elements the view marked STATE_INERT
+	bool view_inert = false; // HtmlView.inert: the stack of screens uses it for the screens below the top one
+	HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
+	Hold hold;
+	bool mouse_hold_press = false; // the pressed button went down on a hold-to-confirm element: its release is not a click
+	HashMap<StringName, bool> actions_down;
+	const InputEvent *cancel_handled_event = nullptr;
+	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
+	uint32_t device_serial_seen = 0;
+	uint64_t prompts_seen_version = UINT64_MAX;
+	HashMap<HtmlUI::NodeId, String> prompt_keys;
+	bool haptics_enabled = true;
+	bool stick_scroll_enabled = true;
+	float stick_scroll_speed = 900.0f;
+	bool virtual_cursor_enabled = false;
+	float virtual_cursor_speed = 700.0f;
+	Vector2 cursor_pos;
+	bool cursor_pos_valid = false;
+	bool cursor_down = false;
+	float cursor_idle = 0.0f;
+	HtmlUI::NodeId cursor_node = HtmlUI::INVALID_NODE;
+	Vector2 cursor_style_pos = Vector2(-1e9f, -1e9f);
+	LocalVector<SmoothScroll> smooth_scrolls;
+
+	void _sync_scopes();
+	void _sync_device();
+	void _sync_prompts();
+	void _sync_cursor_element();
+	bool _is_inert(HtmlUI::NodeId p_node) const;
+	bool _blocked_by_inert(const Vector2 &p_pos);
+	void _dialog_focus_into(HtmlUI::NodeId p_dialog);
+	HtmlUI::NodeId _top_modal() const;
+	const HtmlUI::ComputedStyle *_style_of(HtmlUI::NodeId p_node) const;
+	bool _spatial_impl(Direction p_direction, bool &r_trapped);
+	HtmlUI::NodeId _wrap_target(HtmlUI::NodeId p_container, HtmlUI::NodeId p_from, Direction p_direction) const;
+	HtmlUI::NodeId _group_of(HtmlUI::NodeId p_node) const; // nearest strict ancestor with -godot-focus-group
+	HtmlUI::NodeId _wrap_container_of(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _entry_redirect(HtmlUI::NodeId p_from, HtmlUI::NodeId p_to) const;
+	void _remember_group_focus(HtmlUI::NodeId p_node);
+	bool _route_input_actions(const Ref<InputEvent> &p_event);
+	bool _cursor_joy_click(const Ref<InputEvent> &p_event);
+	bool _on_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
+	bool _hold_start(HtmlUI::NodeId p_node, const StringName &p_action, bool p_mouse);
+	void _hold_release(bool p_mouse, const StringName &p_action);
+	void _hold_cancel(bool p_fire);
+	void _hold_tick(double p_delta);
+	void _set_hold_progress(HtmlUI::NodeId p_node, float p_progress);
+	float _hold_duration_of(HtmlUI::NodeId p_node) const;
+	void _tick_scroll_comfort(double p_delta);
+	void _tick_virtual_cursor(double p_delta);
+	void _tick_smooth_scroll(double p_delta);
+	void _haptic_for(HtmlUI::NodeId p_node);
+	Ref<HtmlEvent> _new_action_event(const String &p_type, HtmlUI::NodeId p_target, const StringName &p_action, float p_strength, bool p_echo, const Ref<InputEvent> &p_input) const;
 
 	// ---- Internals ----
 	void _on_document_changed();
@@ -201,6 +283,8 @@ private:
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
 	void _position_slots();
+	void _on_children_changed();
+	void _on_child_renamed();
 	void _update_min_size();
 	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
 	bool _sync_container_sizes();
@@ -290,6 +374,20 @@ public:
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
 	bool get_script_handlers_enabled() const { return script_handlers_enabled; }
 
+	// Data binding (view/html_binding.cpp; DESIGN.md "Data binding").
+	void set_model(const Variant &p_model);
+	Variant get_model() const { return bindings.get_model(); }
+	void set_bind_poll(bool p_poll) { bindings.set_poll(p_poll); }
+	bool get_bind_poll() const { return bindings.get_poll(); }
+	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
+	bool get_bind_preview() const { return bindings.get_preview(); }
+	void notify_changed(const String &p_path = String());
+	Dictionary get_binding_stats() const;
+	HtmlUI::ViewBindings &get_bindings() { return bindings; }
+	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
+	void drop_interaction(HtmlUI::NodeId p_root);
+
 	// Components (view/html_component.cpp; DESIGN.md "Components"). The registry is process-wide.
 	static void register_component(const String &p_tag, const String &p_html_path, const String &p_script_path = "");
 	static void register_component_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script = Ref<Script>());
@@ -330,6 +428,55 @@ public:
 	bool put_down();
 	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
 	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
+	// Scopes, screens, actions, prompts and gamepad comfort (view/html_view_scopes.cpp; DESIGN.md "Screens and input").
+	void set_inert(bool p_inert);
+	bool is_inert() const { return view_inert; }
+	void set_external_action_routing(bool p_enabled) { external_action_routing = p_enabled; }
+	void set_haptics_enabled(bool p_enabled) { haptics_enabled = p_enabled; }
+	bool get_haptics_enabled() const { return haptics_enabled; }
+	void set_stick_scroll_enabled(bool p_enabled) { stick_scroll_enabled = p_enabled; }
+	bool get_stick_scroll_enabled() const { return stick_scroll_enabled; }
+	void set_stick_scroll_speed(float p_speed) { stick_scroll_speed = MAX(0.0f, p_speed); }
+	float get_stick_scroll_speed() const { return stick_scroll_speed; }
+	void set_virtual_cursor_enabled(bool p_enabled);
+	bool get_virtual_cursor_enabled() const { return virtual_cursor_enabled; }
+	void set_virtual_cursor_speed(float p_speed) { virtual_cursor_speed = MAX(0.0f, p_speed); }
+	float get_virtual_cursor_speed() const { return virtual_cursor_speed; }
+	void set_virtual_cursor_position(const Vector2 &p_position);
+	Vector2 get_virtual_cursor_position() const { return cursor_pos; }
+	// Routes an action as if the player pressed or released it: the `action` / `actionup` event reaches the focused element (or
+	// the top modal dialog) and bubbles; what nothing handles runs the built-in behaviour (hold to confirm, dialog cancel,
+	// the virtual cursor's click). True when something handled it.
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false);
+	// Escape / ui_cancel / the back button: the top modal dialog gets `cancel` and closes unless that is prevented; with none,
+	// the document element gets `cancel`. True when something handled it.
+	bool request_cancel();
+	void haptic(const String &p_preset, int p_device = -1);
+	// Adds the html_ui_scroll_* (right stick) and html_ui_cursor_* (left stick) actions to the InputMap when it lacks them.
+	static void ensure_input_actions();
+	static String get_input_device();
+	static String get_gamepad_family();
+	static void set_input_device(const String &p_device, const String &p_family = "generic");
+	bool is_animating() const { return animating; }
+	void note_input_event(const Ref<InputEvent> &p_event);
+	virtual void input(const Ref<InputEvent> &p_event) override;
+
+	// Dialogs (HtmlElement.show / show_modal / close).
+	void dialog_show(HtmlUI::NodeId p_dialog, bool p_modal);
+	void dialog_close(HtmlUI::NodeId p_dialog, const String *p_return_value = nullptr);
+	String dialog_get_return_value(HtmlUI::NodeId p_dialog) const;
+	void dialog_set_return_value(HtmlUI::NodeId p_dialog, const String &p_value);
+	bool dialog_is_open(HtmlUI::NodeId p_dialog) const;
+	bool dialog_is_modal(HtmlUI::NodeId p_dialog) const;
+	int get_modal_count() const { return modals.size(); }
+	bool is_node_inert(HtmlUI::NodeId p_node) const { return _is_inert(p_node); }
+	bool is_hold_active() const { return hold.active; }
+	// Public entry for an HtmlScreenStack, which turns the input events into actions itself.
+	bool dispatch_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
+	// Focuses the first element of the tab order (or the first `autofocus` one) when nothing is focused. The focus ring shows
+	// when p_visible.
+	void focus_first(bool p_visible);
+
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
