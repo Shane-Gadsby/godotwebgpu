@@ -281,6 +281,7 @@ void ShaderRD::_initialize_version(Version *p_version) {
 	p_version->variant_data.resize(variant_defines.size());
 	p_version->group_compilation_tasks.resize_initialized(group_enabled.size());
 	p_version->group_loaded_from_cache.resize_initialized(group_enabled.size());
+	p_version->group_compilation_valid.resize_initialized(group_enabled.size());
 }
 
 void ShaderRD::_clear_version(Version *p_version) {
@@ -431,6 +432,21 @@ void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
 	if (!variants_enabled[variant]) {
 		return; // Variant is disabled, return.
 	}
+
+#ifdef DEV_ENABLED
+	// Test hook: GODOT_SHADER_RD_FAIL_VARIANT=<shader name>:<variant> fails that variant as a compile error would, in
+	// every version of the shader (webgpu_tests/shader_rd_group_failure, upstream PR #123884). Compiles only: the
+	// shader cache must be off.
+	static const String fail_variant = OS::get_singleton()->get_environment("GODOT_SHADER_RD_FAIL_VARIANT");
+	if (!fail_variant.is_empty() && fail_variant == name + ":" + itos(variant)) {
+		p_data.version->variant_data.write[variant] = Vector<uint8_t>();
+		ERR_FAIL_MSG(vformat("GODOT_SHADER_RD_FAIL_VARIANT: failing %s:%d (group %d).", name, variant, p_data.group));
+	}
+#endif
+
+	// A failed compile leaves no bytecode, which is how _compile_version_finish() tells it: the variant's RID is not
+	// enough, since a group enabled after the version was created compiles over placeholders that stay valid.
+	p_data.version->variant_data.write[variant] = Vector<uint8_t>();
 
 	Vector<String> variant_stage_sources = _build_variant_stage_sources(variant, p_data);
 	Vector<RD::ShaderStageSPIRVData> variant_stages = compile_stages(variant_stage_sources, dynamic_buffers, name + ":" + itos(variant));
@@ -944,6 +960,7 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 	}
 
 	p_version->dirty = false;
+	p_version->group_compilation_valid.write[p_group] = false;
 
 #if ENABLE_SHADER_CACHE
 	if (shader_cache_user_dir_valid || shader_cache_res_dir_valid) {
@@ -1000,29 +1017,33 @@ void ShaderRD::_compile_version_finish(Version *p_version, int p_group) {
 		if (!variants_enabled[variant_id]) {
 			continue; // Disabled.
 		}
-		if (p_version->variants[variant_id].is_null()) {
+		// No bytecode: the compile failed (see _compile_variant()), even if a placeholder RID is still there.
+		if (p_version->variants[variant_id].is_null() || p_version->variant_data[variant_id].is_empty()) {
 			all_valid = false;
 			break;
 		}
 	}
 
 	if (!all_valid) {
-		// Clear versions if they exist.
-		for (int i = 0; i < variant_defines.size(); i++) {
-			if (!variants_enabled[i] || !group_enabled[variant_defines[i].group]) {
+		// Clear this group's variants only. Clearing every group's (as before upstream PR #123884) left the version
+		// valid with empty variant arrays when an earlier group had compiled, so the next version_get_shader() or
+		// group compile indexed past their end.
+		for (uint32_t i = 0; i < group_to_variant_map[p_group].size(); i++) {
+			int variant_id = group_to_variant_map[p_group][i];
+			if (!variants_enabled[variant_id]) {
 				continue; // Disabled.
 			}
-			if (!p_version->variants[i].is_null()) {
-				RD::get_singleton()->free_rid(p_version->variants[i]);
+			if (p_version->variants[variant_id].is_valid()) {
+				RD::get_singleton()->free_rid(p_version->variants[variant_id]);
+				p_version->variants.write[variant_id] = RID();
 			}
+			p_version->variant_data.write[variant_id].clear();
 		}
-
-		p_version->variants.clear();
-		p_version->variant_data.clear();
 		return;
 	}
+
 #if ENABLE_SHADER_CACHE
-	else if (shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group]) {
+	if (shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group]) {
 		_save_to_cache(p_version, p_group);
 	}
 #endif
@@ -1030,7 +1051,7 @@ void ShaderRD::_compile_version_finish(Version *p_version, int p_group) {
 	// After _save_to_cache(), which is the last reader of this group's bytecode.
 	_release_group_bytecode(p_version, p_group);
 
-	p_version->valid = true;
+	p_version->group_compilation_valid.write[p_group] = true;
 }
 
 void ShaderRD::_compile_ensure_finished(Version *p_version) {
@@ -1038,6 +1059,17 @@ void ShaderRD::_compile_ensure_finished(Version *p_version) {
 	for (int i = 0; i < group_enabled.size(); i++) {
 		_compile_version_end(p_version, i);
 	}
+
+	// The version is valid only if every enabled group compiled. The synchronous path finishes groups in
+	// _compile_version_start(), so this reads the result of both paths.
+	bool valid = true;
+	for (int i = 0; i < p_version->group_compilation_valid.size(); i++) {
+		if (group_enabled[i] && !p_version->group_compilation_valid[i]) {
+			valid = false;
+			break;
+		}
+	}
+	p_version->valid = valid && !p_version->group_compilation_valid.is_empty();
 }
 
 // Background compiles build their source from general_defines and variant_defines while they run, by pointer, so the

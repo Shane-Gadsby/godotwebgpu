@@ -12680,6 +12680,22 @@ on Xvfb is §2.91. Even with the PR, the separate render thread is slower than S
 CPU-bound scene on the web (28 against 26 ms). One behaviour change: a skin bind naming a bone past the skeleton's
 count now uploads an identity transform for it (with the same error), where it used to leave the previous value.
 
+**#123884, ShaderRD after a variant fails to compile** (hand port: our ShaderRD has the synchronous WebGPU finish path
+and per-group bytecode release). A failed group emptied the version's whole `variants` / `variant_data` arrays but left
+`valid` set by an earlier group, so the next `version_get_shader()` or a later `enable_group()` indexed past their end:
+upstream's crash when SSS and transmittance broke a scene variant, and a path a failed WGSL conversion can take on the
+web. Now each group records whether it compiled (`group_compilation_valid`), a failed group frees only its own variants,
+`version_get_shader()` checks the variant's group and the version is valid only when every enabled group is. Found
+while forcing it, and fixed with it (upstream has it too): a group enabled after the version was created compiles over
+placeholder RIDs, so a variant that failed kept its placeholder, the group counted as compiled and pipelines were built
+from the placeholder ("Pre-raster shader ... is not provided"). `_compile_variant()` now clears the variant's bytecode
+first and `_compile_version_finish()` counts a variant without bytecode as failed.
+Test: `webgpu_tests/shader_rd_group_failure/run.sh` (dev_build editor, ~30 s) uses a `DEV_ENABLED` hook,
+`GODOT_SHADER_RD_FAIL_VARIANT=<shader>:<variant>`, to fail one Forward+ scene variant and toggles TAA (which enables
+the advanced group mid-run). Before the fix the base-group arm crashed (`Index p_index = 8 is out of bounds (size() =
+0)`) and the advanced-group arm built a pipeline from a placeholder; after, both pass and the cube draws again once TAA
+is off. `shader_rd.*` are shader-toolchain inputs, so this changes the bake key: rebuild the templates with the editor.
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare

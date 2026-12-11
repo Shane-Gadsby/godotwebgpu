@@ -146,6 +146,10 @@ node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume
 # windowed under Xvfb, ~30 s, TASKS.md 4.126):
 webgpu_tests/contact_shadow_cost/run.sh
 
+# ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
+# Vulkan Forward+ windowed under Xvfb, needs the dev_build editor (~30 s, TASKS.md 4.131):
+webgpu_tests/shader_rd_group_failure/run.sh
+
 # Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
 webgpu_tests/resource_subthreads/run.sh
 

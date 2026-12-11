@@ -91,6 +91,9 @@ private:
 		Vector<CharString> custom_defines;
 		Vector<WorkerThreadPool::GroupID> group_compilation_tasks;
 		Vector<bool> group_loaded_from_cache;
+		// Whether each group's last compile or cache load produced every enabled variant. The version is valid only
+		// when every enabled group is (upstream PR #123884).
+		Vector<bool> group_compilation_valid;
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
@@ -254,7 +257,9 @@ public:
 			_compile_version_end(version, group);
 		}
 
-		if (!version->valid) {
+		// Per group: a failed group has no variants, while other groups may still hold theirs. A disabled group's
+		// variants are placeholders, returned as they are.
+		if (group_enabled[group] && !version->group_compilation_valid[group]) {
 			return RID();
 		}
 
