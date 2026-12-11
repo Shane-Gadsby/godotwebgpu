@@ -20,6 +20,7 @@ const SCREENS := {
 	"hud": preload("res://screens/hud.gd"),
 	"inventory": preload("res://screens/inventory.gd"),
 	"list": preload("res://screens/list.gd"),
+	"list_cv": preload("res://screens/list_cv.gd"),
 	"settings": preload("res://screens/settings.gd"),
 	"transitions": preload("res://screens/transitions.gd"),
 	"tooltips": preload("res://screens/tooltips.gd"),

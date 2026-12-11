@@ -83,7 +83,8 @@ private:
 		Kind kind = RUN;
 		RID item;
 		uint64_t key = 0; // what this node itself draws (a run: its ops; a group: the push op)
-		uint64_t content = 0; // key and the keys of everything below
+		uint64_t content = 0; // key and the keys of everything below (and, for a layer, its params)
+		uint64_t params = 0; // LAYER: the transform and the exact opacity, which a match updates in place instead of recording again
 		uint64_t digest = 0; // only with record_digest: what was recorded
 		uint64_t rows_digest = 0; // only with record_digest: the contents of its rows when it was recorded
 		int row_start = 0;
@@ -97,6 +98,7 @@ private:
 		Node::Kind kind = Node::RUN;
 		uint64_t key = 0;
 		uint64_t content = 0;
+		uint64_t params = 0; // LAYER: see Node::params
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
 		int op_end = 0;
 		int first_child = -1;
@@ -151,6 +153,8 @@ private:
 	Node *_create_node(Node *p_parent, int p_spec);
 	void _record_run(Node *p_node, const Spec &p_spec);
 	void _record_group(Node *p_node, const Spec &p_spec);
+	void _apply_layer(Node *p_node, const PaintOp &p_op);
+	uint64_t _layer_params(const PaintOp &p_op) const;
 	void _free_node(Node *p_node);
 	void _clear_tree();
 	uint64_t _fold_digest(const Node *p_node) const;

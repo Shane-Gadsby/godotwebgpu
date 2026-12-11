@@ -143,6 +143,7 @@
 {"name": "counter-set", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "container-type", "inherited": 0, "initial": "normal", "anim": "discrete"},
 {"name": "container-name", "inherited": 0, "initial": "none", "anim": "discrete"},
+{"name": "content-visibility", "inherited": 0, "initial": "visible", "anim": "discrete"},
 {"name": "margin", "shorthand": ["margin-top", "margin-right", "margin-bottom", "margin-left"], "kind": "box4"},
 {"name": "padding", "shorthand": ["padding-top", "padding-right", "padding-bottom", "padding-left"], "kind": "box4"},
 {"name": "inset", "shorthand": ["top", "right", "bottom", "left"], "kind": "box4"},

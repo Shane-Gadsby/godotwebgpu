@@ -9,6 +9,7 @@ var scroller: ScrollContainer
 var status: Label
 var e_status: HtmlElement
 var e_list: HtmlElement
+var row_css := "" # list_cv.gd adds content-visibility: auto to the rows
 
 func screen_name() -> String:
 	return "list"
@@ -57,13 +58,14 @@ func build_html(p_root: Control) -> void:
 	.sort:hover { background: #3a4560; border-color: #ffb000; }
 	#status { position: absolute; left: 840px; top: 34px; color: #8a93a8; }
 	#list { position: absolute; left: 24px; top: 100px; width: 1000px; height: 940px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
-	#list li { display: flex; flex-direction: row; align-items: center; height: 28px; padding: 0 8px; background: #1d2330; }
+	#list li { display: flex; flex-direction: row; align-items: center; height: 28px; padding: 0 8px; background: #1d2330; ROWCSS }
 	#list li:nth-child(odd) { background: #181e2b; }
 	.rank { width: 80px; color: #8a93a8; }
 	.who { flex: 1 1 auto; }
 	.me { color: #ffb000; }
 	.score { width: 120px; text-align: right; }
 	"""
+	css = css.replace("ROWCSS", row_css)
 	var h := "<div class='title'>Leaderboard</div><button class='sort' id='sort'>Sort</button><div id='status'></div><ul id='list'>"
 	for i in ROWS:
 		h += "<li><span class='rank'>%d</span><span class='who%s'>Player %d</span><span class='score'>%d</span></li>" % [i + 1, " me" if i % 7 == 0 else "", i, 100000 - i * 7]

@@ -23,6 +23,7 @@ SCREEN_TITLES = {
     "hud": "HUD (about 15 values rewritten per frame)",
     "inventory": "Inventory grid (500 slots, 5 counts and the highlight change per frame)",
     "list": "Scrolling list (5,000 rows, one wheel notch per frame)",
+    "list_cv": "Scrolling list with content-visibility: auto on the rows (HtmlView only differs)",
     "settings": "Settings form (about 45 widgets, 3 sliders move per frame)",
     "transitions": "Transitions (60 cards, CSS transitions vs one Tween)",
     "tooltips": "Tooltip storm (300 cells, the pointer moves one cell per frame)",

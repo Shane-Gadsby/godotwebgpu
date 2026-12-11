@@ -396,6 +396,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
 #undef CP
 		default:
 			break;
@@ -1913,6 +1914,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return parse_counter_ops(r, ctx, 1, s.counter_increment);
 		case CSS_PROP_COUNTER_SET:
 			return parse_counter_ops(r, ctx, 0, s.counter_set);
+		case CSS_PROP_CONTENT_VISIBILITY:
+			if (!kw_only(r, kw_content_visibility, v)) {
+				return false;
+			}
+			s.content_visibility = (ContentVisibility)v;
+			return true;
 		case CSS_PROP_CONTAINER_TYPE:
 			if (!kw_only(r, kw_container_type, v)) {
 				return false;
@@ -2285,6 +2292,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
 	PAINT(object_fit)
+	PAINT(content_visibility)
 	PAINT(object_position[0])
 	PAINT(object_position[1])
 	LAYOUT(flex_direction)

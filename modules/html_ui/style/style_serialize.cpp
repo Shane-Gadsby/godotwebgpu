@@ -872,6 +872,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_CONTENT_VISIBILITY:
+			return css_keyword_name(s.content_visibility, kw_content_visibility);
 		case CSS_PROP_CONTAINER_TYPE:
 			return css_keyword_name(s.container_type, kw_container_type);
 		case CSS_PROP_CONTAINER_NAME: {
