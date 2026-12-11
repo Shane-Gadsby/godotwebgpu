@@ -168,4 +168,50 @@ TEST_CASE("[HtmlUI][Paint] scrolling the document moves the layer and records no
 	memdelete(view);
 }
 
+// Index of the first PAINT_BOX op with this fill colour, or -1.
+static int find_box_op(const DisplayList &p_list, const Color &p_color) {
+	for (int i = 0; i < p_list.ops.size(); i++) {
+		const PaintOp &op = p_list.ops[i];
+		if (op.type == PAINT_BOX && op.color.is_equal_approx(p_color)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+TEST_CASE("[HtmlUI][Paint] an absolutely positioned child of a relative parent without overflow or z-index is painted over it") {
+	const char *parents[] = {
+		"position:relative;width:60px;height:60px;background:#333",
+		"position:relative;width:60px;height:60px;background:#333;overflow:hidden",
+		"position:relative;z-index:1;width:60px;height:60px;background:#333",
+		"position:absolute;width:60px;height:60px;background:#333",
+	};
+	for (const char *parent : parents) {
+		HtmlView *view = make_view(String("<div style='") + parent + "'><div style='position:absolute;top:10px;left:10px;width:20px;height:20px;background:#00ff00'></div></div>");
+		const DisplayList &list = view->get_display_list();
+		const int parent_op = find_box_op(list, Color(0.2f, 0.2f, 0.2f));
+		const int child_op = find_box_op(list, Color(0, 1, 0));
+		CHECK_MESSAGE(parent_op >= 0, parent);
+		CHECK_MESSAGE(child_op >= 0, parent);
+		CHECK_MESSAGE(child_op > parent_op, parent);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint] descendants of a positioned box without a stacking context paint once and in z order with their owner's list") {
+	// c is positioned (auto z): its positioned child d (z-index 2) sorts against c's sibling e (z-index 1) in the root context.
+	HtmlView *view = make_view(
+			"<div style='position:relative;width:100px;height:100px;background:#111111'>"
+			"<div style='position:absolute;z-index:2;top:0;width:10px;height:10px;background:#00ff00'></div></div>"
+			"<div style='position:absolute;z-index:1;top:0;left:50px;width:10px;height:10px;background:#0000ff'></div>");
+	const DisplayList &list = view->get_display_list();
+	int greens = 0;
+	for (const PaintOp &op : list.ops) {
+		greens += (op.type == PAINT_BOX && op.color.is_equal_approx(Color(0, 1, 0))) ? 1 : 0;
+	}
+	CHECK(greens == 1);
+	CHECK(find_box_op(list, Color(0, 1, 0)) > find_box_op(list, Color(0, 0, 1)));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint

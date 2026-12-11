@@ -31,6 +31,9 @@ SHORTHAND_KINDS = [
     "gridline",
     "gridarea",
     "container",
+    "borderimage",
+    "textwrap",
+    "fontvariant",
 ]
 ANIM_KINDS = [
     "none",
@@ -45,6 +48,7 @@ ANIM_KINDS = [
     "visibility",
     "list",
     "radius",
+    "shader-params",
 ]
 
 

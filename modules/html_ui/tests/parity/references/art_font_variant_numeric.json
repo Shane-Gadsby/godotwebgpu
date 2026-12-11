@@ -1,0 +1,186 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 342,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 334,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(1)",
+   "id": "a",
+   "tag": "p",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     0,
+     159.469,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)",
+   "id": "b",
+   "tag": "p",
+   "x": 0,
+   "y": 38,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     38,
+     190.531,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(3)",
+   "id": "c",
+   "tag": "p",
+   "x": 0,
+   "y": 76,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     76,
+     159.469,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(4)",
+   "id": "d",
+   "tag": "p",
+   "x": 0,
+   "y": 114,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     114,
+     130.953,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(5)",
+   "id": "e",
+   "tag": "p",
+   "x": 0,
+   "y": 152,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     152,
+     118.688,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(6)",
+   "id": "f",
+   "tag": "p",
+   "x": 0,
+   "y": 190,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     190,
+     124.828,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(7)",
+   "id": "g",
+   "tag": "p",
+   "x": 0,
+   "y": 228,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     228,
+     137.719,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(8)",
+   "id": "h",
+   "tag": "p",
+   "x": 0,
+   "y": 266,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     266,
+     130.953,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(9)",
+   "id": "i",
+   "tag": "p",
+   "x": 0,
+   "y": 304,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     304,
+     190.016,
+     29
+    ]
+   ]
+  }
+ ],
+ "fixture": "art_font_variant_numeric",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

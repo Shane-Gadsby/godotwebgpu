@@ -62,7 +62,26 @@ HtmlView::HtmlView() {
 	style_engine.set_user_agent_sheet_enabled(true);
 }
 
+// A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
+// the slots hold even when the page itself is untouched: queue the placement (the slot's size is the page's, so no layout).
+void HtmlView::_on_children_changed() {
+	for (int i = 0; i < get_child_count(); i++) {
+		Node *child = get_child(i);
+		if (!child->is_connected(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed))) {
+			child->connect(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed));
+		}
+	}
+	slots_dirty = true;
+	queue_update();
+}
+
+void HtmlView::_on_child_renamed() {
+	slots_dirty = true;
+	queue_update();
+}
+
 HtmlView::~HtmlView() {
+	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
@@ -423,6 +442,12 @@ void HtmlView::_update(bool p_force) {
 	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
+	// 0. What the view adds to the DOM itself: scopes, the input device, glyph prompts, the virtual cursor.
+	_sync_scopes();
+	_sync_device();
+	_sync_prompts();
+	_sync_cursor_element();
+
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
@@ -455,8 +480,8 @@ void HtmlView::_update(bool p_force) {
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
 		const bool changed = style_engine.update(dom, style_result, style_full);
 		style_full = false;
-		if (changed) {
-			animating = true; // transitions may have started
+		if (changed || style_engine.has_active_animations()) {
+			animating = true; // transitions may have started (a new one shows its old value, so it changes nothing yet)
 		}
 		if (fonts_dirty) {
 			fonts_dirty = false;
@@ -502,6 +527,8 @@ void HtmlView::_update(bool p_force) {
 		}
 		_apply_scroll_offsets();
 		_position_slots();
+	} else if (root != INVALID_NODE && slots_dirty) {
+		_position_slots();
 	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
 		layout_tree.clear();
 		display_list.clear();
@@ -528,6 +555,7 @@ void HtmlView::_update(bool p_force) {
 			style_engine.get_font_size_animating(font_size_animating);
 		}
 		ctx.font_size_animating = &font_size_animating;
+		ctx.script_shader_params = &script_shader_params;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		t_list_done = OS::get_singleton()->get_ticks_usec();
@@ -594,6 +622,15 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
+	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
+	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
+	if (HtmlInputDevice::get_serial() != device_serial_seen) {
+		queue_update(); // another view saw the player switch device
+	}
+	_hold_tick(p_delta);
+	_tick_scroll_comfort(p_delta);
+	_tick_smooth_scroll(p_delta);
+	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
 	for (const StyleEvent &ev : style_engine.take_events()) {
@@ -657,6 +694,7 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 }
 
 void HtmlView::_position_slots() {
+	slots_dirty = false;
 	HashSet<Control *> matched;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
@@ -795,6 +833,8 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			system_env.valid = false; // Another window or screen may answer differently.
 			set_process_internal(true);
+			ensure_input_actions();
+			set_process_input(true); // the device the player uses (HtmlInputDevice) follows every input event, focused or not
 			if (Input::get_singleton()) {
 				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
 				Input::get_singleton()->connect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
@@ -807,6 +847,9 @@ void HtmlView::_notification(int p_what) {
 			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
 				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
+		} break;
+		case NOTIFICATION_CHILD_ORDER_CHANGED: {
+			_on_children_changed();
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
@@ -822,7 +865,7 @@ void HtmlView::_notification(int p_what) {
 			_frame(get_process_delta_time());
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
-			if (_alive(remembered_focus) && !_alive(focused)) {
+			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
 				_set_focus(remembered_focus.id, keyboard_modality);
 			}
 		} break;
@@ -837,6 +880,15 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
+			drag_drop.mouse_exit(*this);
+		} break;
+		case NOTIFICATION_DRAG_END: {
+			drag_drop.notification(*this, p_what);
+		} break;
+		case NOTIFICATION_WM_GO_BACK_REQUEST: {
+			if (!external_action_routing && (has_focus() || _alive(focused))) {
+				request_cancel(); // the Android back button closes a modal dialog
+			}
 		} break;
 	}
 }
@@ -900,6 +952,9 @@ static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 }
 
 Control::CursorShape HtmlView::get_cursor_shape(const Point2 &p_pos) const {
+	if (drag_drop.is_active() && !drag_drop.is_foreign() && drag_drop.get_kind() != HtmlUI::DragDrop::KIND_KEYBOARD) {
+		return drag_drop.cursor();
+	}
 	const NodeId node = _node_at(p_pos);
 	if (node == INVALID_NODE) {
 		return Control::get_cursor_shape(p_pos);
@@ -1001,6 +1056,36 @@ Dictionary HtmlView::dump_layout() {
 
 Ref<HtmlElement> HtmlView::get_focused_element() {
 	return get_element_handle(get_focused_node());
+}
+
+void HtmlView::cancel_drag() {
+	drag_drop.cancel(*this);
+}
+
+bool HtmlView::pick_up(const Ref<HtmlElement> &p_element) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), false, "The element is not valid.");
+	return drag_drop.pick_up(*this, p_element->get_node());
+}
+
+bool HtmlView::put_down() {
+	return drag_drop.put_down(*this);
+}
+
+// A drag from a Control (or one of this page's, handed to Godot's drag and drop when it left the view) is over the page.
+bool HtmlView::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
+	HtmlView *self = const_cast<HtmlView *>(this);
+	if (self->drag_drop.can_drop(*self, p_point, p_data)) {
+		return true;
+	}
+	return Control::can_drop_data(p_point, p_data);
+}
+
+void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
+	if (drag_drop.is_active() && drag_drop.is_accepting()) {
+		drag_drop.drop(*this, p_point, p_data);
+		return;
+	}
+	Control::drop_data(p_point, p_data);
 }
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
@@ -1406,12 +1491,49 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
+	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
+	ClassDB::bind_method(D_METHOD("cancel_drag"), &HtmlView::cancel_drag);
+	ClassDB::bind_method(D_METHOD("pick_up", "element"), &HtmlView::pick_up);
+	ClassDB::bind_method(D_METHOD("put_down"), &HtmlView::put_down);
+	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
+	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
+	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
+	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
+	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);
+	ClassDB::bind_method(D_METHOD("set_haptics_enabled", "enabled"), &HtmlView::set_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("get_haptics_enabled"), &HtmlView::get_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("set_stick_scroll_enabled", "enabled"), &HtmlView::set_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("get_stick_scroll_enabled"), &HtmlView::get_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("set_stick_scroll_speed", "speed"), &HtmlView::set_stick_scroll_speed);
+	ClassDB::bind_method(D_METHOD("get_stick_scroll_speed"), &HtmlView::get_stick_scroll_speed);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_enabled", "enabled"), &HtmlView::set_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_enabled"), &HtmlView::get_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_speed", "speed"), &HtmlView::set_virtual_cursor_speed);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_speed"), &HtmlView::get_virtual_cursor_speed);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_position", "position"), &HtmlView::set_virtual_cursor_position);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_position"), &HtmlView::get_virtual_cursor_position);
+	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("request_cancel"), &HtmlView::request_cancel);
+	ClassDB::bind_method(D_METHOD("haptic", "preset", "device"), &HtmlView::haptic, DEFVAL(-1));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("ensure_input_actions"), &HtmlView::ensure_input_actions);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_input_device"), &HtmlView::get_input_device);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_gamepad_family"), &HtmlView::get_gamepad_family);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device", "device", "gamepad_family"), &HtmlView::set_input_device, DEFVAL("generic"));
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "inert"), "set_inert", "is_inert");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "haptics_enabled"), "set_haptics_enabled", "get_haptics_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "stick_scroll_enabled"), "set_stick_scroll_enabled", "get_stick_scroll_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "stick_scroll_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_stick_scroll_speed", "get_stick_scroll_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_cursor_enabled"), "set_virtual_cursor_enabled", "get_virtual_cursor_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_cursor_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_virtual_cursor_speed", "get_virtual_cursor_speed");
+
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
+	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);

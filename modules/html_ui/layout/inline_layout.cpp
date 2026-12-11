@@ -107,6 +107,7 @@ struct Ifc {
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
+	LocalVector<float> hyph; // at a soft hyphen (U+00AD): the width of the hyphen drawn when a line ends there; 0 elsewhere
 	LocalVector<float> start_edge; // sum of OPEN edges at an offset
 	LocalVector<float> end_edge; // sum of CLOSE edges at an offset
 	LocalVector<float> cum; // cum[o] = width of [0, o) including edges (see line_width())
@@ -132,6 +133,9 @@ bool is_css_space(char32_t p_c) {
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
 	Dictionary d;
+	if (!p_s.font_variant.is_default()) {
+		css_font_variant_features(p_s.font_variant, d);
+	}
 	if (!p_s.font_kerning) {
 		d["kern"] = 0;
 	}
@@ -465,6 +469,9 @@ struct InlineBuilder {
 				signature = mix64(signature, fm.font->get_instance_id());
 				signature = mix64(signature, (uint64_t)fm.size);
 				signature = mix64(signature, s.font_kerning ? 1 : 0);
+				if (!s.font_variant.is_default()) {
+					signature = mix64(signature, (uint64_t)s.font_variant.caps | ((uint64_t)s.font_variant.position << 8) | ((uint64_t)s.font_variant.ligatures << 16) | ((uint64_t)s.font_variant.numeric << 32) | ((uint64_t)s.font_variant.east_asian << 48));
+				}
 				if (!s.font_feature_settings.is_empty()) {
 					signature = mix64(signature, s.font_feature_settings.hash64());
 				}
@@ -603,6 +610,38 @@ struct InlineBuilder {
 				ifc.adv[i] = 0.0f;
 			}
 		}
+		// Soft hyphens (hyphens: manual and auto): invisible, a break opportunity, and a hyphen when a line ends there. With
+		// `hyphens: none` they are not even a break opportunity. (`auto` has no dictionary behind it: it breaks where the text
+		// says, as `manual` does.)
+		ifc.hyph.resize(n + 1);
+		for (int i = 0; i <= n; i++) {
+			ifc.hyph[i] = 0.0f;
+		}
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_TEXT) {
+				continue;
+			}
+			const ComputedStyle &hs = ctx.st(it.box);
+			FontMetricsPx hfm;
+			bool have_font = false;
+			for (int i = it.start; i < it.end && i < n; i++) {
+				if (ifc.text[i] != 0x00AD) {
+					continue;
+				}
+				ifc.adv[i] = 0.0f;
+				if (hs.hyphens == 0) {
+					ifc.brk[i + 1] = 0;
+					continue;
+				}
+				if (!have_font) {
+					hfm = ctx.font_metrics(hs);
+					have_font = true;
+				}
+				if (hfm.font.is_valid()) {
+					ifc.hyph[i] = hfm.font->get_char_size('-', hfm.size).x * (hs.font_size / (float)hfm.size);
+				}
+			}
+		}
 	}
 
 	void compute_cumulative() {
@@ -654,7 +693,9 @@ float trim_width(const Ifc &p_ifc, int p_s, int p_e) {
 }
 
 float line_width(const Ifc &p_ifc, int p_s, int p_e) {
-	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e);
+	// A line that ends at a soft hyphen shows a hyphen there.
+	const float hyphen = (p_e > p_s && p_e - 1 < (int)p_ifc.hyph.size()) ? p_ifc.hyph[p_e - 1] : 0.0f;
+	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e) + hyphen;
 }
 
 bool allowed_break(const Ifc &p_ifc, int p_o) {
@@ -877,6 +918,7 @@ struct Piece {
 	float extra = 0.0f; // justification added to the width
 	bool ellipsis = false;
 	float full_w = 0.0f; // ELLIPSIS: the width the piece had before it was cut (Chrome's dump also reports that)
+	float hyphen_w = 0.0f; // TEXT ending in a soft hyphen at the end of a line: the width of the hyphen drawn there (included in w)
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
 	bool line_start = false; // TEXT starting a line
 	bool last_line = false; // TEXT on the last line of the paragraph
@@ -999,6 +1041,75 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	const float band_left = flo.x + content_left; // the content box's edges in the float context's frame
 	const float band_right = band_left + p_content_width;
 
+	// -webkit-line-clamp (display: -webkit-box, -webkit-box-orient: vertical): this box shows that many lines, the last one ending
+	// in an ellipsis when more text follows. Only the box's own inline content is clamped.
+	const int clamp_lines = (rs.line_clamp > 0 && rs.display_webkit_box && rs.box_orient == 1) ? rs.line_clamp : 0;
+	const float clamp_ell_w = clamp_lines > 0 ? [&]() {
+		FontMetricsPx fm = font_metrics(rs);
+		return fm.font.is_valid() ? fm.font->get_string_size(String::chr(0x2026), HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
+	}()
+											  : 0.0f;
+
+	// text-wrap: balance (CSS Text 4): every line is broken at the narrowest width that keeps the line count the full width gives
+	// (found by bisection, as Blink does; at most 6 lines, as Blink does). text-wrap: pretty moves a word down to a last line that
+	// would otherwise hold a single word. Neither applies beside floats.
+	float balanced_width = -1.0f;
+	int pretty_start = -1, pretty_end = -1;
+	if (n > 0 && rs.text_wrap_mode == TEXT_WRAP && rs.text_wrap_style != 0 && !floats_active && !(fc && !fc->floats.is_empty())) {
+		auto breaks_at = [&](float p_width, LocalVector<int> *r_ends) {
+			int count = 0, from = 0;
+			if (r_ends) {
+				r_ends->clear();
+			}
+			while (from < n && count < 1000) {
+				int end = find_line_end(ifc, from, MAX(0.0f, p_width - (count == 0 ? indent : 0.0f)));
+				if (end <= from) {
+					end = n;
+				}
+				from = end;
+				count++;
+				if (r_ends) {
+					r_ends->push_back(end);
+				}
+			}
+			return count;
+		};
+		LocalVector<int> ends;
+		const int full_count = breaks_at(p_content_width, &ends);
+		if (rs.text_wrap_style == 1 && full_count >= 2 && full_count <= 6) {
+			float lo = 0.0f, hi = p_content_width;
+			for (int it = 0; it < 24 && hi - lo > 1.0f / 128.0f; it++) {
+				const float mid = (lo + hi) * 0.5f;
+				if (breaks_at(mid, nullptr) <= full_count) {
+					hi = mid;
+				} else {
+					lo = mid;
+				}
+			}
+			balanced_width = hi;
+		} else if (rs.text_wrap_style == 3 && full_count >= 2) {
+			const int last_start = ends[full_count - 2];
+			const int prev_start = full_count >= 3 ? ends[full_count - 3] : 0;
+			// The last line is one word when no break opportunity lies inside it.
+			bool single_word = true;
+			for (int o = last_start + 1; o < n && single_word; o++) {
+				single_word = !allowed_break(ifc, o);
+			}
+			if (single_word) {
+				// Move the previous line's last word down, when that word and the orphan fit on a line together.
+				for (int o = last_start - 1; o > prev_start; o--) {
+					if (allowed_break(ifc, o)) {
+						if (line_width(ifc, o, n) <= p_content_width + 1.0f / 64.0f) {
+							pretty_start = prev_start;
+							pretty_end = o;
+						}
+						break;
+					}
+				}
+			}
+		}
+	}
+
 	int next_s = 0;
 	bool lines_done = false;
 	for (int li = 0; !lines_done; li++) {
@@ -1023,13 +1134,19 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 			float_shift = l - band_left;
 			line_avail_full = MAX(0.0f, r - l);
-			const float line_avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
+			float line_avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
+			if (balanced_width >= 0.0f) {
+				line_avail = MIN(line_avail, MAX(0.0f, balanced_width - (first_line ? indent : 0.0f)));
+			}
 			if (n == 0) {
 				e = 0;
 			} else {
 				e = find_line_end(ifc, s, line_avail);
 				if (e <= s) {
 					e = n; // Safety: never loop.
+				}
+				if (s == pretty_start && pretty_end > s && pretty_end < e) {
+					e = pretty_end;
 				}
 			}
 			const bool last = e >= n;
@@ -1068,6 +1185,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 		y_cursor = line_y;
 		const bool is_last_line = e >= n;
+		const bool clamp_here = clamp_lines > 0 && li == clamp_lines - 1 && !is_last_line;
 		next_s = e;
 		lines_done = is_last_line;
 		const bool forced_end = e > s && (ifc.flags[e - 1] & F_NL);
@@ -1172,6 +1290,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			item_cursor--; // the straddling item is re-examined on the next line
 		}
 
+		// A line that ends at a soft hyphen: its last text piece carries the width of the hyphen drawn after it.
+		if (ce > s && ce - 1 < (int)ifc.hyph.size() && ifc.hyph[ce - 1] > 0.0f && ifc.text[ce - 1] == 0x00AD) {
+			for (int pi = (int)pieces.size() - 1; pi >= 0; pi--) {
+				if (pieces[pi].kind == PK_TEXT && pieces[pi].hi == ce) {
+					pieces[pi].hyphen_w = ifc.hyph[ce - 1];
+					pieces[pi].w += ifc.hyph[ce - 1];
+					break;
+				}
+				if (pieces[pi].kind == PK_TEXT || pieces[pi].kind == PK_ATOMIC) {
+					break;
+				}
+			}
+		}
+
 		// ---- Widths and ellipsis.
 		const float avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
 		float used = 0.0f;
@@ -1179,9 +1311,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			used += p.w;
 		}
 		bool ellipsized = false;
-		if (ell_w >= 0.0f && used > avail + 0.01f) {
-			// text-overflow: ellipsis: cut the pieces so that the rest plus the ellipsis fits.
-			float limit = avail - ell_w;
+		const float line_ell_w = clamp_here ? clamp_ell_w : ell_w;
+		if (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f)) {
+			// text-overflow: ellipsis (and the last line of a clamp): cut the pieces so that the rest plus the ellipsis fits.
+			float limit = avail - line_ell_w;
 			float acc = 0.0f;
 			int cut_piece = -1;
 			for (int pi = 0; pi < (int)pieces.size(); pi++) {
@@ -1221,6 +1354,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					acc += p.w;
 				}
 			}
+			if (clamp_here && cut_piece < 0 && acc <= limit) {
+				cut_piece = (int)pieces.size(); // The line fits with room for the ellipsis: keep every piece, add the ellipsis.
+			}
 			if (cut_piece >= 0 || acc > limit) {
 				// Drop text/atomic pieces after the cut (keep close edges so inline boxes stay balanced).
 				LocalVector<Piece> kept;
@@ -1251,7 +1387,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				for (const Piece &p : pieces) {
 					used += p.w;
 				}
-				used += ell_w;
+				used += line_ell_w;
 				ellipsized = true;
 			}
 		}
@@ -1328,7 +1464,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			p.x = x;
 			x += p.w;
 		}
-		const float total = x + (ellipsized ? ell_w : 0.0f);
+		const float total = x + (ellipsized ? line_ell_w : 0.0f);
 		(void)total;
 		const float x_start = line_left + offset;
 		auto phys_x = [&](float p_logical, float p_w) -> float {
@@ -1536,7 +1672,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						f.text_start = p_lo - it.start;
 						f.text_end = p_hi - it.start;
 						f.ellipsis = p_ellipsis;
-						f.unclipped_width = p_ellipsis ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f;
+						f.clamped = clamp_lines > 0 && li >= clamp_lines;
+						f.unclipped_width = p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f; // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
 						tb.text_fragments.push_back(f);
 						Rect2 *u = text_union.getptr(p.box);
 						if (u) {
@@ -1554,7 +1691,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					};
 					int main_lo = p.lo;
 					float main_x = p.x;
-					float main_w = p.w;
+					float main_w = p.w - p.hyphen_w;
 					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style)) {
 						int a = p.lo;
 						while (a < p.hi && ifc.text[a] == 0x20) {
@@ -1584,6 +1721,27 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						}
 					}
 					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					if (p.hyphen_w > 0.0f && !p.ellipsis) {
+						// The hyphen of a line that ends at a soft hyphen: its own fragment after the text.
+						const FontMetricsPx hfm = font_metrics(st(p.box));
+						if (hfm.font.is_valid()) {
+							tree.keep_font(hfm.font);
+							TextFragment hf;
+							hf.shaped = ts->create_shaped_text();
+							ts->shaped_text_add_string(hf.shaped, "-", hfm.font->get_rids(), hfm.size, parse_features(st(p.box)), String());
+							const float hx = phys_x(main_x + main_w, p.hyphen_w);
+							hf.rect = Rect2(hx, by - m.font_asc, ceil_lu(p.hyphen_w), m.font_asc + m.font_desc);
+							hf.baseline = by;
+							hf.text_start = main_hi - it.start;
+							hf.text_end = main_hi - it.start;
+							hf.clamped = clamp_lines > 0 && li >= clamp_lines;
+							tb.text_fragments.push_back(hf);
+							Rect2 *hu = text_union.getptr(p.box);
+							if (hu) {
+								*hu = hu->merge(hf.rect);
+							}
+						}
+					}
 					if (!p.ellipsis && p.tail_hi > tail_from) {
 						int a = tail_from;
 						float tx = tail_x;
@@ -1715,6 +1873,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 
 	// ---- Results on the boxes.
 	Box &root = b(p_root);
+	if (clamp_lines > 0 && lines_out.size() > clamp_lines) {
+		lines_out.resize(clamp_lines); // The box is as tall as the lines it shows; the rest are laid out (Chrome reports their boxes) but not painted.
+	}
 	root.lines = lines_out;
 	for (const KeyValue<BoxId, Rect2> &kv : text_union) {
 		b(kv.key).border_rect = kv.value;

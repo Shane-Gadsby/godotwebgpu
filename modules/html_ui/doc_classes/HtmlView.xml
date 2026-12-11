@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. [code]bind:*[/code] attributes tie text, attributes, classes, inline styles, visibility, lists and form values to [member model] without script touching the document. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
+		[b]Screens and input.[/b] The [code]inert[/code] attribute removes a subtree from focus, hit testing and events, and [code]:-godot-inert[/code] matches it. A [code]&lt;dialog&gt;[/code] opens with [method HtmlElement.show] or [method HtmlElement.show_modal]; a modal one makes the rest of the page inert, keeps Tab and the D-pad inside it, closes on Escape or [code]ui_cancel[/code] (after a cancelable [code]cancel[/code] event, then [code]close[/code]) and gives focus back to what had it. [code]-godot-focus-wrap: wrap[/code] makes a container's focus wrap at its edges; [code]-godot-focus-group: group [left] [right] [up] [down][/code] keeps the arrows inside a group (leaving by the listed directions only) and remembers its last focused child. Actions are routed as [code]action[/code] events ([code]on:action.ui_accept="_method"[/code]); [code]-godot-hold-duration[/code] (or a [code]hold-duration[/code] attribute) makes an element hold-to-confirm, with [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code] events and a [code]--hold-progress[/code] custom property from 0 to 1. [code]&lt;godot-input action="ui_accept"&gt;&lt;/godot-input&gt;[/code] draws the button or key for the action on the device in use, from an [HtmlInputGlyphs] set. A stack of screens is an [HtmlScreenStack].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -146,6 +147,31 @@
 				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
 			</description>
 		</method>
+		<method name="is_dragging" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a drag started in or handed to this page is going on.
+			</description>
+		</method>
+		<method name="cancel_drag">
+			<return type="void" />
+			<description>
+				Gives up the drag in progress: [code]dragleave[/code] on the target, [code]dragend[/code] with a [member HtmlDataTransfer.drop_effect] of [code]none[/code]. The Escape key ([code]ui_cancel[/code]) does the same.
+			</description>
+		</method>
+		<method name="pick_up">
+			<return type="bool" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+				Starts a drag of [param element] (or the draggable it is inside, or the first draggable inside it) without a pointer, the way the keyboard and gamepad do it: [code]dragstart[/code] fires, and then the focus navigation actions ([code]ui_up[/code], [code]ui_down[/code], [code]ui_left[/code], [code]ui_right[/code]) move between the elements that accept the drag (only those whose [code]dragover[/code] is cancelled can be reached), [method put_down] or [code]ui_accept[/code] drops it, [code]ui_cancel[/code] gives it up. A focused draggable is picked up by the [code]ui_html_pick_up[/code] action when the project defines it, otherwise by [code]ui_accept[/code] or the bottom face button of a gamepad. Returns [code]false[/code] if nothing could be picked up or [code]dragstart[/code] was cancelled.
+			</description>
+		</method>
+		<method name="put_down">
+			<return type="bool" />
+			<description>
+				Drops the element carried by [method pick_up] on the current target. A target that does not accept the drag gets [code]dragleave[/code] instead. Returns [code]false[/code] when nothing is being carried.
+			</description>
+		</method>
 		<method name="get_focused_element">
 			<return type="HtmlElement" />
 			<description>
@@ -179,6 +205,69 @@
 				Moves focus to the nearest focusable element in a [enum Direction].
 			</description>
 		</method>
+		<method name="ensure_input_actions" qualifiers="static">
+			<return type="void" />
+			<description>
+				Adds the [code]html_ui_scroll_left/right/up/down[/code] (right stick) and [code]html_ui_cursor_left/right/up/down[/code] (left stick) actions to the [InputMap] when it lacks them. A view does it when it enters the tree. They are ordinary actions: rebind them, or change their dead zone, in the project's Input Map.
+			</description>
+		</method>
+		<method name="get_gamepad_family" qualifiers="static">
+			<return type="String" />
+			<description>
+				The family of the gamepad used last: [code]"xbox"[/code], [code]"playstation"[/code], [code]"switch"[/code] or [code]"generic"[/code], from the pad's name and SDL GUID.
+			</description>
+		</method>
+		<method name="get_input_device" qualifiers="static">
+			<return type="String" />
+			<description>
+				The device the player used last: [code]"keyboard"[/code] (keyboard and mouse), [code]"gamepad"[/code] or [code]"touch"[/code]. It follows every input event the views see. CSS reads it with [code]:-godot-device(gamepad)[/code], and [code]&lt;godot-input&gt;[/code] prompts follow it.
+			</description>
+		</method>
+		<method name="get_virtual_cursor_position" qualifiers="const">
+			<return type="Vector2" />
+			<description>
+				Where the virtual cursor is, in the view's coordinates.
+			</description>
+		</method>
+		<method name="haptic">
+			<return type="void" />
+			<param index="0" name="preset" type="String" />
+			<param index="1" name="device" type="int" default="-1" />
+			<description>
+				Vibrates the gamepad [param device] (the one used last when [code]-1[/code]) with one of the presets [code]"tick"[/code], [code]"light"[/code], [code]"medium"[/code], [code]"heavy"[/code] or [code]"rumble"[/code], and emits [signal haptic_requested]. Activating an element whose [code]-godot-haptic[/code] names a preset calls this when the player is on a gamepad.
+			</description>
+		</method>
+		<method name="request_cancel">
+			<return type="bool" />
+			<description>
+				What Escape, [code]ui_cancel[/code] and the Android back button do. With a modal [code]&lt;dialog&gt;[/code] open it gets a cancelable [code]cancel[/code] event and closes unless that is prevented. With none, the document element gets [code]cancel[/code]. Returns [code]true[/code] when a dialog took it or a listener prevented it.
+			</description>
+		</method>
+		<method name="route_action">
+			<return type="bool" />
+			<param index="0" name="action" type="StringName" />
+			<param index="1" name="pressed" type="bool" default="true" />
+			<param index="2" name="strength" type="float" default="1.0" />
+			<param index="3" name="echo" type="bool" default="false" />
+			<description>
+				Routes an [InputMap] action as if the player pressed or released it: an [code]action[/code] (or [code]actionup[/code]) event is dispatched at the focused element, else the top modal dialog, else the body, and bubbles. Handlers can be listeners or [code]on:action.ui_accept="_method"[/code] attributes; [method HtmlEvent.stop_propagation] or [method HtmlEvent.prevent_default] marks it handled. What nothing handled runs the built-in behaviour: starting a hold for an element with [code]hold-action[/code], closing a modal dialog for [code]ui_cancel[/code], clicking for the virtual cursor. Returns [code]true[/code] when something handled it. Views route the actions of input events they receive on their own; call this to drive one from script.
+			</description>
+		</method>
+		<method name="set_input_device" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="device" type="String" />
+			<param index="1" name="gamepad_family" type="String" default="&quot;generic&quot;" />
+			<description>
+				Sets the device in use by hand, for a game that knows better than the events do (a controller that never reports a button until pressed) and for tests.
+			</description>
+		</method>
+		<method name="set_virtual_cursor_position">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<description>
+				Puts the virtual cursor at [param position] in the view's coordinates.
+			</description>
+		</method>
 		<method name="notify_changed">
 			<return type="void" />
 			<param index="0" name="path" type="String" default="&quot;&quot;" />
@@ -195,6 +284,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="drag_ghost_opacity" type="float" setter="set_drag_ghost_opacity" getter="get_drag_ghost_opacity" default="0.7">
+			How opaque the drag image is. The image is a snapshot of the dragged element, captured with [code]:-godot-drag-image[/code] set so a stylesheet can restyle it.
+		</member>
 		<member name="bind_poll" type="bool" setter="set_bind_poll" getter="get_bind_poll" default="false">
 			When [code]true[/code], every data binding is evaluated every frame and compared with its last result, so the model can change without [method notify_changed]. Only differences are written, but the evaluations themselves cost a little per binding per frame; leave it off for large pages and announce changes instead.
 		</member>
@@ -231,12 +323,37 @@
 		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
 			Whether the browser-like default style sheet is used.
 		</member>
+		<member name="haptics_enabled" type="bool" setter="set_haptics_enabled" getter="get_haptics_enabled" default="true">
+			When [code]false[/code], [code]-godot-haptic[/code] vibrates nothing (it still emits [signal haptic_requested] through [method haptic] calls).
+		</member>
+		<member name="inert" type="bool" setter="set_inert" getter="is_inert" default="false">
+			Makes the whole view inert: it takes no input, nothing in it can be focused, and the document element matches [code]:-godot-inert[/code]. The focus it had is kept and comes back when it is not inert any more. [HtmlScreenStack] uses this for the screens below the top one.
+		</member>
+		<member name="stick_scroll_enabled" type="bool" setter="set_stick_scroll_enabled" getter="get_stick_scroll_enabled" default="true">
+			When [code]true[/code], the right stick (the [code]html_ui_scroll_*[/code] actions) scrolls the scroll container the focused element is in, or the document: the speed grows with the square of how far the stick is pushed, past the actions' own dead zone.
+		</member>
+		<member name="stick_scroll_speed" type="float" setter="set_stick_scroll_speed" getter="get_stick_scroll_speed" default="900.0">
+			Pixels per second at full deflection for [member stick_scroll_enabled].
+		</member>
+		<member name="virtual_cursor_enabled" type="bool" setter="set_virtual_cursor_enabled" getter="get_virtual_cursor_enabled" default="false">
+			When [code]true[/code], the left stick (the [code]html_ui_cursor_*[/code] actions) moves a cursor over the page while a gamepad is the device in use. The bottom face button and [code]ui_accept[/code] press where it is; it moves slower over elements that take focus and settles on their centre when the stick rests. The cursor is an element, [code]&lt;godot-virtual-cursor&gt;[/code], that the view adds to the document element: style it with [code]::-godot-virtual-cursor[/code] (the pseudo-element alone, as the whole selector's subject, for example [code]::-godot-virtual-cursor { width: 24px; background-color: orange }[/code]). The view moves it with an inline [code]transform[/code], so leave that property alone.
+		</member>
+		<member name="virtual_cursor_speed" type="float" setter="set_virtual_cursor_speed" getter="get_virtual_cursor_speed" default="700.0">
+			Pixels per second at full deflection for [member virtual_cursor_enabled].
+		</member>
 	</members>
 	<signals>
 		<signal name="html_event">
 			<param index="0" name="event" type="HtmlEvent" />
 			<description>
 				Emitted for every dispatched event after DOM dispatch, unless a listener stopped its propagation.
+			</description>
+		</signal>
+		<signal name="haptic_requested">
+			<param index="0" name="preset" type="String" />
+			<param index="1" name="device" type="int" />
+			<description>
+				Emitted when a haptic preset is played ([method haptic], or [code]-godot-haptic[/code] on an activated element), whether or not a gamepad is connected, so a game can route it to its own feedback.
 			</description>
 		</signal>
 	</signals>

@@ -686,7 +686,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 
 // ---- Selector invalidation ----
 
-static uint16_t invalidation_state_bits(PseudoClass p_pseudo) {
+static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 	switch (p_pseudo) {
 		case PSEUDO_HOVER:
 			return STATE_HOVER;
@@ -707,6 +707,16 @@ static uint16_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return STATE_GAMEPAD;
+		case PSEUDO_DRAGGING:
+			return STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return STATE_DRAG_IMAGE;
+		case PSEUDO_MODAL:
+			return STATE_MODAL;
+		case PSEUDO_HOLDING:
+			return STATE_HOLDING;
 		default:
 			return 0;
 	}
@@ -739,7 +749,7 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 			}
 			break;
 		case SEL_PSEUDO_CLASS: {
-			const uint16_t bits = invalidation_state_bits(p_simple.pseudo);
+			const uint32_t bits = invalidation_state_bits(p_simple.pseudo);
 			if (bits && !p_state_indexed) {
 				if (p_flags & INV_DESCENDANTS) {
 					inv_state_descendants |= bits;
@@ -749,6 +759,14 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				}
 			}
 			switch (p_simple.pseudo) {
+				case PSEUDO_INERT:
+					// Read from the element's ancestors, whatever the compound it is in: the subtree below restyles.
+					inv_attr[StringName("inert")] |= INV_DESCENDANTS;
+					inv_state_descendants |= STATE_INERT;
+					break;
+				case PSEUDO_DEVICE:
+					inv_state_descendants |= STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH; // on the root: everything restyles
+					break;
 				case PSEUDO_CHECKED:
 				case PSEUDO_DISABLED:
 				case PSEUDO_ENABLED:
@@ -795,7 +813,7 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 		if (j < n - 1) {
 			// The state pseudo-classes of this compound go into an invalidation set of their own.
 			for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
-				const uint16_t bits = ss.type == SEL_PSEUDO_CLASS && !ss.argument ? invalidation_state_bits(ss.pseudo) : 0;
+				const uint32_t bits = ss.type == SEL_PSEUDO_CLASS && !ss.argument ? invalidation_state_bits(ss.pseudo) : 0;
 				if (bits) {
 					state_set.bits |= bits;
 				} else {
@@ -857,7 +875,9 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 		case INVALIDATE_ATTRIBUTE: {
 			const uint8_t *f = inv_attr.getptr(p_entry.name);
 			// A table's border, a body's link colour and so on feed the presentational hints of the elements below.
-			return inv_attr_any | (f ? *f : 0) | (css_presentational_hint_reaches_descendants(p_entry.name) ? INV_DESCENDANTS : 0);
+			// `dir` is inherited by the elements below it, and `:dir()` reads it from any ancestor.
+			static const StringName dir_name("dir");
+			return inv_attr_any | (f ? *f : 0) | ((p_entry.name == dir_name || css_presentational_hint_reaches_descendants(p_entry.name)) ? INV_DESCENDANTS : 0);
 		}
 		case INVALIDATE_STATE:
 			return ((p_entry.state_bits & inv_state_descendants) ? INV_DESCENDANTS : 0) | ((p_entry.state_bits & inv_state_siblings) ? INV_SIBLINGS : 0);
@@ -1080,6 +1100,15 @@ void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 							break;
 						case PSEUDO_GAMEPAD:
 							fp_state_mask |= STATE_GAMEPAD;
+							break;
+						case PSEUDO_DRAGGING:
+							fp_state_mask |= STATE_DRAGGING;
+							break;
+						case PSEUDO_DROP_TARGET:
+							fp_state_mask |= STATE_DROP_TARGET;
+							break;
+						case PSEUDO_DRAG_IMAGE:
+							fp_state_mask |= STATE_DRAG_IMAGE;
 							break;
 						case PSEUDO_NOT:
 						case PSEUDO_IS:

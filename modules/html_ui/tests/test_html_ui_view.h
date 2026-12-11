@@ -36,6 +36,8 @@
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "tests/test_macros.h"
 
 #include "modules/gdscript/gdscript.h"
@@ -477,6 +479,50 @@ TEST_CASE("[HtmlUI][View] godot-slot positions the matching child Control") {
 	CHECK(slotted->get_size().is_equal_approx(r.size));
 	CHECK(slotted->is_visible());
 	CHECK_FALSE(stray->is_visible()); // no slot names it
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][View][SceneTree] a child Control added, renamed or removed after the first layout is placed by update_now") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<div style='height:30px'>head</div><godot-slot name='late' style='height:50px;width:120px'></godot-slot>");
+	view->update_now();
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->update_now();
+
+	// Added after the first layout: no edit to the document follows, update_now alone must place it.
+	Control *late = memnew(Control);
+	late->set_name("late");
+	view->add_child(late);
+	view->update_now();
+	CHECK(late->get_size().is_equal_approx(Size2(120, 50)));
+	CHECK(late->get_position().is_equal_approx(view->query_selector("godot-slot")->get_bounding_rect().position));
+	CHECK(late->is_visible());
+
+	// Renamed to a name no slot has: it is hidden; renamed back: shown and placed again.
+	late->set_name("other");
+	view->update_now();
+	CHECK_FALSE(late->is_visible());
+	late->set_name("late");
+	view->update_now();
+	CHECK(late->is_visible());
+	CHECK(late->get_size().is_equal_approx(Size2(120, 50)));
+
+	// A second child that the slot would also match once the first goes: removing the first places the second.
+	Control *other = memnew(Control);
+	other->set_name("late2");
+	view->add_child(other);
+	view->update_now();
+	CHECK_FALSE(other->is_visible()); // no slot names it
+	other->set_name("late3");
+	view->remove_child(late);
+	other->set_name("late");
+	view->update_now();
+	CHECK(other->is_visible());
+	CHECK(other->get_size().is_equal_approx(Size2(120, 50)));
+
+	memdelete(late);
+	SceneTree::get_singleton()->get_root()->remove_child(view);
 	memdelete(view);
 }
 

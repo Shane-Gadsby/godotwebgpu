@@ -39,6 +39,8 @@
 
 using namespace HtmlUI;
 
+static const char *const ACTION_ACCEPT_NAME = "ui_accept";
+
 namespace {
 struct Names {
 	StringName a{ "a" }, button{ "button" }, input{ "input" }, select{ "select" }, textarea{ "textarea" }, summary{ "summary" }, label{ "label" }, form{ "form" };
@@ -269,6 +271,20 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 					}
 				}
 			}
+			// `on:action.ui_accept="_method"`: the same for one action's `action` and `actionup` events.
+			if (script_handlers_enabled && !p_event->action.is_empty() && (p_event->type == "action" || p_event->type == "actionup")) {
+				const StringName dotted(String(p_on_attr) + "." + p_event->action.to_lower());
+				const String *action_method = dom.get_attribute(p_node, dotted);
+				if (action_method && !action_method->strip_edges().is_empty()) {
+					OnHandler *h = _get_on_handler(p_node, dotted, *action_method);
+					if (h && h->callable.is_valid()) {
+						_call_on_handler(*h, p_event);
+						if (p_event->immediate_propagation_stopped) {
+							return;
+						}
+					}
+				}
+			}
 		}
 		HashMap<NodeId, Vector<Listener>>::Iterator it = listeners.find(p_node);
 		if (!it) {
@@ -378,6 +394,7 @@ void HtmlView::_fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMo
 	p_event->buttons = (int)p_mouse->get_button_mask(); // Godot's mask bits (left 1, right 2, middle 4) are the DOM's
 	p_event->input_event = p_mouse;
 	p_event->set_modifiers_from(p_mouse);
+	pointers.fill_mouse(p_event, p_mouse); // pointer_id, pointer_type, pressure
 }
 
 bool HtmlView::_fire_mouse(const String &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, NodeId p_related, int p_detail) {
@@ -416,6 +433,9 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 	const NodeId old = _alive(hovered) ? hovered.id : INVALID_NODE;
 	if (old == p_new && (old == INVALID_NODE || hovered.generation == dom.get(old).generation)) {
 		return;
+	}
+	if (hold.active && hold.mouse && !hold.completed && _alive(hold.node) && (p_new == INVALID_NODE || !dom.is_inclusive_ancestor(hold.node.id, p_new))) {
+		_hold_cancel(true); // the pointer left the element being held
 	}
 	LocalVector<NodeId> old_chain, new_chain;
 	ancestor_chain(dom, old, old_chain);
@@ -461,13 +481,24 @@ void HtmlView::_set_active_chain(NodeId p_node, bool p_on) {
 void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	update_now();
 	last_mouse_pos = p_event->get_position();
+	if (drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
+		accept_event();
+		return;
+	}
 	NodeId node = _node_at(last_mouse_pos);
+	if (node != INVALID_NODE && _is_inert(node)) {
+		_set_hover(INVALID_NODE, p_event);
+		return; // events on inert content are dropped
+	}
 	if (node == INVALID_NODE) {
 		node = _root_element();
 	}
 	_set_hover(node, p_event);
-	_fire_mouse("pointermove", node, true, false, p_event, 0);
-	_fire_mouse("mousemove", node, true, false, p_event, 0);
+	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
+	if (!Pointers::is_emulated(p_event)) {
+		_fire_mouse("pointermove", target, true, false, p_event, 0);
+	}
+	_fire_mouse("mousemove", target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
 }
 
@@ -482,6 +513,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 	update_now();
 	const int button = dom_button(mb);
 	NodeId node = _node_at(p_event->get_position());
+	if (node != INVALID_NODE && _is_inert(node)) {
+		accept_event(); // events on inert content are dropped, and nothing under it gets them either
+		return;
+	}
 	if (node == INVALID_NODE) {
 		node = _root_element();
 	}
@@ -493,12 +528,20 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		keyboard_modality = false;
 		_set_hover(node, p_event);
 		last_press_double = p_event->is_double_click();
-		const bool pointer_ok = _fire_mouse("pointerdown", node, true, true, p_event, button);
+		const bool emulated = Pointers::is_emulated(p_event); // a touch fires its own pointer events
+		if (!emulated) {
+			pointers.mouse_pressed();
+		}
+		const bool pointer_ok = emulated || _fire_mouse("pointerdown", node, true, true, p_event, button);
+		if (!emulated) {
+			pointers.mouse_down(*this); // pointer capture asked for in a pointerdown listener
+		}
 		const bool ok = _fire_mouse("mousedown", node, true, true, p_event, button) && pointer_ok;
 		if (button < 3) {
 			pressed_target[button] = _ref(node);
 		}
 		_set_active_chain(node, true);
+		drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
 		if (ok && button == 0 && focus_on_click) {
 			if (is_inside_tree() && !has_focus()) {
 				grab_focus();
@@ -513,19 +556,45 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		if (ok && button == 0) {
 			forms.mouse_press(*this, node, p_event); // forms: caret, range thumb, select popup
 		}
+		if (ok && button == 0) {
+			// Hold to confirm: an element (or an ancestor of it) with a hold duration takes the press as the start of a hold.
+			for (NodeId h = node; h != INVALID_NODE && dom.is_alive(h) && dom.get(h).type == NODE_ELEMENT; h = dom.get(h).parent) {
+				if (_hold_duration_of(h) > 0.0f) {
+					mouse_hold_press = true;
+					_hold_start(h, StringName(), true);
+					break;
+				}
+			}
+			_haptic_for(node);
+		}
 		if (button == 2) {
 			_fire_mouse("contextmenu", node, true, true, p_event, button);
 		}
 		accept_event();
 	} else {
-		_fire_mouse("pointerup", node, true, true, p_event, button);
+		if (drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
+			accept_event();
+			return;
+		}
+		node = pointers.retarget(*this, 1, node); // pointer capture: the release goes to the capturing element
+		if (!Pointers::is_emulated(p_event)) {
+			_fire_mouse("pointerup", node, true, true, p_event, button);
+		}
 		_fire_mouse("mouseup", node, true, true, p_event, button);
+		if (!Pointers::is_emulated(p_event)) {
+			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
+		}
 		forms.mouse_release(*this, p_event); // forms
 		if (_alive(active_chain)) {
 			_set_active_chain(active_chain.id, false);
 		}
 		const NodeRef down = pressed_target[MIN(button, 2)];
-		if (button == 0 && _alive(down)) {
+		const bool held_press = button == 0 && mouse_hold_press;
+		if (button == 0) {
+			mouse_hold_press = false;
+			_hold_release(true, StringName());
+		}
+		if (button == 0 && _alive(down) && !held_press) {
 			// The click goes to the nearest common inclusive ancestor of where the button went down and up.
 			LocalVector<NodeId> down_chain;
 			ancestor_chain(dom, down.id, down_chain);
@@ -617,6 +686,10 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 	update_now();
 	NodeId node = _node_at(p_event->get_position());
+	if (node != INVALID_NODE && _is_inert(node)) {
+		accept_event();
+		return;
+	}
 	if (node == INVALID_NODE) {
 		node = _root_element();
 	}
@@ -663,6 +736,8 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
+	// Pointer events, gestures, touch-action and touch drags (view/html_view_pointer.cpp): what the touch may scroll.
+	const uint8_t allowed = pointers.touch_event(*this, p_event);
 	if (t.is_valid()) {
 		if (t->is_pressed()) {
 			update_now();
@@ -677,6 +752,9 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				if (touch.box == INVALID_BOX) {
 					touch.box = _find_scroll_box(node, Vector2(-1, -1));
 				}
+				if (!(allowed & (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y))) {
+					touch.box = INVALID_BOX; // touch-action: none, or a gesture or drag has it
+				}
 			}
 		} else if (touch.active && touch.index == t->get_index()) {
 			touch.active = false;
@@ -684,7 +762,10 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 		}
 	} else if (d.is_valid() && touch.active && touch.index == d->get_index()) {
 		if (touch.box != INVALID_BOX) {
-			_scroll_box_by(touch.box, -d->get_relative());
+			const Vector2 move = pointers.scroll_movement(*this, d->get_index(), d->get_relative(), allowed);
+			if (move != Vector2() && _scroll_box_by(touch.box, -move)) {
+				pointers.scroll_started(*this, d->get_index()); // the page gets pointercancel
+			}
 			touch.velocity = d->get_velocity();
 			accept_event();
 		}
@@ -780,6 +861,9 @@ bool HtmlView::_is_focusable(NodeId p_node) const {
 	if (dom.has_attribute(p_node, names().disabled) || (dom.get(p_node).state & STATE_DISABLED)) {
 		return false;
 	}
+	if (_is_inert(p_node)) {
+		return false;
+	}
 	// Being rendered: a box exists (display: none has none) and it is not visibility: hidden.
 	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
@@ -871,7 +955,10 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		}
 		LocalVector<NodeId> chain;
 		ancestor_chain(dom, old, chain);
-		dom.set_state(old, STATE_FOCUS | STATE_FOCUS_VISIBLE, false);
+		if (hold.active && !hold.mouse && hold.node.id == old) {
+			_hold_cancel(true); // a held key does not follow the focus
+		}
+		dom.set_state(old, STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_GAMEPAD, false);
 		for (NodeId n : chain) {
 			dom.set_state(n, STATE_FOCUS_WITHIN, false);
 		}
@@ -886,6 +973,8 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		remembered_focus = focused;
 		dom.set_state(p_node, STATE_FOCUS, true);
 		dom.set_state(p_node, STATE_FOCUS_VISIBLE, p_visible);
+		dom.set_state(p_node, STATE_GAMEPAD, p_visible && HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD);
+		_remember_group_focus(p_node);
 		for (NodeId n : chain) {
 			if (n != p_node) {
 				dom.set_state(n, STATE_FOCUS_WITHIN, true);
@@ -974,79 +1063,23 @@ bool HtmlView::navigate_tab(bool p_backward) {
 		next = p_backward ? (int)order.size() - 1 : 0;
 	}
 	if (next < 0 || next >= (int)order.size()) {
-		return false; // past either end: Godot's own focus navigation takes over
+		if (modals.is_empty()) {
+			return false; // past either end: Godot's own focus navigation takes over
+		}
+		next = next < 0 ? (int)order.size() - 1 : 0; // a modal dialog keeps Tab inside it
 	}
-	_set_focus(order[next], true);
-	scroll_node_into_view(order[next]);
+	const NodeId target = _entry_redirect(idx >= 0 ? order[idx] : INVALID_NODE, order[next]);
+	_set_focus(target, true);
+	scroll_node_into_view(target);
 	return true;
 }
 
-// CSS Spatial Navigation's idea in a simple form: among the focusable elements that lie in the direction of travel, take the one
-// with the smallest distance along that direction, plus a penalty for sideways offset, minus a bonus for overlapping the
-// current element's extent.
+// CSS Spatial Navigation's idea in a simple form (view/html_view_scopes.cpp, which adds focus groups, wrapping and remembered
+// focus): among the focusable elements that lie in the direction of travel, the one with the smallest distance along that
+// direction, plus a penalty for sideways offset, minus a bonus for overlapping the current element's extent.
 bool HtmlView::navigate_spatial(Direction p_direction) {
-	update_now();
-	keyboard_modality = true;
-	LocalVector<NodeId> candidates;
-	_collect_focusable(false, candidates);
-	if (candidates.is_empty()) {
-		return false;
-	}
-	if (!_alive(focused)) {
-		// Nothing focused yet: start at the first element of the tab order, or the first focusable one.
-		LocalVector<NodeId> order;
-		_collect_focusable(true, order);
-		const NodeId first = order.is_empty() ? candidates[0] : order[0];
-		_set_focus(first, true);
-		scroll_node_into_view(first);
-		return true;
-	}
-	// Rectangles are rotated so that the direction of travel is always +x.
-	auto to_dir = [&](const Rect2 &r) {
-		switch (p_direction) {
-			case DIR_RIGHT:
-				return r;
-			case DIR_LEFT:
-				return Rect2(Vector2(-(r.position.x + r.size.x), r.position.y), r.size);
-			case DIR_DOWN:
-				return Rect2(Vector2(r.position.y, r.position.x), Vector2(r.size.y, r.size.x));
-			default: // up
-				return Rect2(Vector2(-(r.position.y + r.size.y), r.position.x), Vector2(r.size.y, r.size.x));
-		}
-	};
-	const Rect2 cur = to_dir(_focus_rect(focused.id));
-	NodeId best = INVALID_NODE;
-	float best_score = 0.0f;
-	for (NodeId n : candidates) {
-		if (n == focused.id || dom.is_inclusive_ancestor(n, focused.id) || dom.is_inclusive_ancestor(focused.id, n)) {
-			continue;
-		}
-		const Rect2 c = to_dir(_focus_rect(n));
-		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
-			continue;
-		}
-		const float cur_end = cur.position.x + cur.size.x;
-		const float c_end = c.position.x + c.size.x;
-		// In the direction of travel: its centre is ahead and it reaches past the current element's far edge.
-		if (!(c.position.x + c.size.x * 0.5f > cur.position.x + cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
-			continue;
-		}
-		const float along = MAX(0.0f, c.position.x - cur_end);
-		const float gap = MAX(0.0f, MAX(c.position.y - (cur.position.y + cur.size.y), cur.position.y - (c.position.y + c.size.y)));
-		const float overlap = MAX(0.0f, MIN(c.position.y + c.size.y, cur.position.y + cur.size.y) - MAX(c.position.y, cur.position.y));
-		const float center_dy = Math::abs((c.position.y + c.size.y * 0.5f) - (cur.position.y + cur.size.y * 0.5f));
-		const float score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
-		if (best == INVALID_NODE || score < best_score) {
-			best = n;
-			best_score = score;
-		}
-	}
-	if (best == INVALID_NODE) {
-		return false;
-	}
-	_set_focus(best, true);
-	scroll_node_into_view(best);
-	return true;
+	bool trapped = false;
+	return _spatial_impl(p_direction, trapped);
 }
 
 void HtmlView::scroll_node_into_view(NodeId p_node) {
@@ -1054,6 +1087,11 @@ void HtmlView::scroll_node_into_view(NodeId p_node) {
 	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return;
+	}
+	// `scroll-margin` grows the rectangle that has to be visible.
+	Vector4 margin; // top, right, bottom, left
+	if (const ComputedStyle *st = _style_of(p_node)) {
+		margin = Vector4(st->scroll_margin[0], st->scroll_margin[1], st->scroll_margin[2], st->scroll_margin[3]);
 	}
 	// Innermost scroll container first, then outwards to the document. After each scroll the target's on-screen rectangle
 	// is read again, because moving an inner container moves the target inside the outer ones too.
@@ -1065,7 +1103,9 @@ void HtmlView::scroll_node_into_view(NodeId p_node) {
 		if (b != 0 && !(layout_tree.boxes[b].style && layout_tree.boxes[b].style->is_scroll_container())) {
 			continue;
 		}
-		const Rect2 target = _rect_of(p_node, true);
+		Rect2 target = _rect_of(p_node, true);
+		target.position -= Vector2(margin.w, margin.x);
+		target.size += Vector2(margin.w + margin.y, margin.x + margin.z);
 		Rect2 client = b == 0 ? Rect2(Vector2(), get_size()) : layout_tree.boxes[b].padding_rect();
 		if (b != 0) {
 			client.position -= _scroll_of_ancestors(b);
@@ -1083,9 +1123,33 @@ void HtmlView::scroll_node_into_view(NodeId p_node) {
 		} else if (target.position.x + target.size.x > client.position.x + client.size.x) {
 			delta.x = MIN(target.position.x - client.position.x, target.position.x + target.size.x - (client.position.x + client.size.x));
 		}
-		if (delta != Vector2()) {
-			_scroll_box_by(b, delta);
+		if (delta == Vector2()) {
+			continue;
 		}
+		// `scroll-behavior: smooth` on the container eases there over the next frames.
+		const NodeId owner = b == 0 ? INVALID_NODE : layout_tree.boxes[b].node;
+		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
+		if (container_style && container_style->scroll_behavior == 1) {
+			const Vector2 cur = b == 0 ? document_scroll : layout_tree.boxes[b].scroll_offset;
+			const Vector2 goal = (cur + delta).clamp(Vector2(), max_scroll);
+			bool found = false;
+			for (SmoothScroll &s : smooth_scrolls) {
+				if (s.node == owner) {
+					s.target = goal;
+					found = true;
+					break;
+				}
+			}
+			if (!found) {
+				SmoothScroll s;
+				s.node = owner;
+				s.target = goal;
+				smooth_scrolls.push_back(s);
+			}
+			queue_update();
+			continue;
+		}
+		_scroll_box_by(b, delta);
 	}
 }
 
@@ -1109,8 +1173,17 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		if (_alive(remembered_focus) && remembered_focus.id == n) {
 			remembered_focus = NodeRef();
 		}
+		if (hold.active && _alive(hold.node) && hold.node.id == n) {
+			_hold_cancel(false);
+		}
+		group_memory.erase(n);
+		dialog_return_values.erase(n);
+		dialog_previous_focus.erase(n);
+		prompt_keys.erase(n);
 		listeners.erase(n);
 		on_handlers.erase(n);
+		drag_drop.node_removed(*this, n);
+		pointers.node_removed(*this, n);
 		scroll_positions.erase(n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
 			sheets_dirty = true;
@@ -1129,6 +1202,21 @@ void HtmlView::_clear_interaction_state() {
 	}
 	hidden_children.clear();
 	forms.clear(); // forms
+	drag_drop.clear(*this);
+	pointers.clear();
+	modals.clear();
+	inert_roots.clear();
+	dialog_previous_focus.clear();
+	dialog_return_values.clear();
+	group_memory.clear();
+	prompt_keys.clear();
+	prompts_seen_version = UINT64_MAX;
+	smooth_scrolls.clear();
+	hold = Hold();
+	mouse_hold_press = false;
+	cursor_node = INVALID_NODE;
+	cursor_style_pos = Vector2(-1e9f, -1e9f);
+	device_serial_seen = 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1278,6 +1366,14 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 		return;
 	}
 	keyboard_modality = p_from_keyboard || keyboard_modality;
+	if (_hold_duration_of(p_node) > 0.0f) {
+		// A hold-to-confirm element activates when the accept input has been held long enough (HtmlView::_hold_tick).
+		if (!hold.active) {
+			_hold_start(p_node, StringName(ACTION_ACCEPT_NAME), false);
+		}
+		return;
+	}
+	_haptic_for(p_node);
 	click_node(p_node);
 }
 
@@ -1318,6 +1414,11 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			accept_event();
 			return;
 		}
+		if (kc == Key::ESCAPE && !p_event->is_echo() && cancel_handled_event != p_event.ptr() && _top_modal() != INVALID_NODE) {
+			request_cancel(); // the top modal dialog gets `cancel` and closes unless the page prevents it
+			accept_event();
+			return;
+		}
 		if (f != INVALID_NODE && _is_text_input(f)) {
 			_text_input(f, p_event);
 			if (!(p_event->is_ctrl_pressed() || p_event->is_meta_pressed())) {
@@ -1351,6 +1452,8 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 		if (!owns_arrows && (kc == Key::UP || kc == Key::DOWN || kc == Key::LEFT || kc == Key::RIGHT)) {
 			_handle_nav_action(p_event, true);
 		}
+	} else if (kc == Key::ENTER || kc == Key::KP_ENTER || kc == Key::SPACE) {
+		_hold_release(false, StringName(ACTION_ACCEPT_NAME));
 	}
 }
 
@@ -1364,8 +1467,20 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	if ((!p_allow_key && p_event->is_class("InputEventKey")) || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
 	}
+	Ref<InputEventJoypadButton> released = p_event;
+	if (released.is_valid() && !released->is_pressed() && released->get_button_index() == JoyButton::A) {
+		_hold_release(false, StringName(ACTION_ACCEPT_NAME));
+	}
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
+	}
+	if (virtual_cursor_enabled) {
+		// The left stick moves the virtual cursor, not the focus.
+		Ref<InputEventJoypadMotion> jm = p_event;
+		if (jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y)) {
+			accept_event();
+			return true;
+		}
 	}
 	Direction d;
 	if (p_event->is_action_pressed("ui_up", true)) {
@@ -1386,7 +1501,8 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	} else {
 		return false;
 	}
-	if (navigate_spatial(d)) {
+	bool trapped = false;
+	if (_spatial_impl(d, trapped) || trapped) {
 		accept_event();
 		return true;
 	}
@@ -1396,6 +1512,22 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
+	note_input_event(p_event);
+	if (view_inert) {
+		return; // a screen under another one, or a view the page made inert: no events at all
+	}
+	if (drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
+		accept_event();
+		return;
+	}
+	if (_cursor_joy_click(p_event)) {
+		accept_event();
+		return;
+	}
+	if (!external_action_routing && _route_input_actions(p_event)) {
+		accept_event();
+		return;
+	}
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_valid()) {
 		_mouse_motion(mm);
@@ -1413,6 +1545,12 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	}
 	if (p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		_touch_event(p_event);
+		return;
+	}
+	if (p_event->is_class("InputEventMagnifyGesture") || p_event->is_class("InputEventPanGesture")) {
+		if (pointers.gesture_input(*this, p_event)) { // -godot-pinch, -godot-pan
+			accept_event();
+		}
 		return;
 	}
 	_handle_nav_action(p_event);

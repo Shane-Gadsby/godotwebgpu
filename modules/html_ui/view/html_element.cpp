@@ -286,6 +286,26 @@ void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	view->queue_update();
 }
 
+// A uniform of the element's -godot-material set from script. It wins over -godot-shader-params; a null value takes it back.
+void HtmlElement::set_shader_parameter(const String &p_name, const Variant &p_value) {
+	ELEMENT_VIEW_QUIET();
+	HashMap<StringName, Variant> &params = view->script_shader_params[node];
+	if (p_value.get_type() == Variant::NIL) {
+		params.erase(StringName(p_name));
+	} else {
+		params[StringName(p_name)] = p_value;
+	}
+	view->paint_forced = true;
+	view->queue_update();
+}
+
+Variant HtmlElement::get_shader_parameter(const String &p_name) const {
+	ELEMENT_VIEW(Variant());
+	const HashMap<StringName, Variant> *params = view->script_shader_params.getptr(node);
+	const Variant *v = params ? params->getptr(StringName(p_name)) : nullptr;
+	return v ? *v : Variant();
+}
+
 String HtmlElement::get_style(const String &p_property) const {
 	ELEMENT_VIEW(String());
 	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.to_lower()));
@@ -492,6 +512,21 @@ bool HtmlElement::dispatch_event(const Ref<HtmlEvent> &p_event) {
 	return view->dispatch_event(p_event, node);
 }
 
+void HtmlElement::set_pointer_capture(int p_pointer_id) {
+	ELEMENT_VIEW_VOID();
+	view->pointers.set_capture(*view, node, p_pointer_id);
+}
+
+void HtmlElement::release_pointer_capture(int p_pointer_id) {
+	ELEMENT_VIEW_QUIET();
+	view->pointers.release_capture(*view, node, p_pointer_id);
+}
+
+bool HtmlElement::has_pointer_capture(int p_pointer_id) const {
+	ELEMENT_VIEW(false);
+	return view->pointers.has_capture(*view, node, p_pointer_id);
+}
+
 Rect2 HtmlElement::get_bounding_rect() const {
 	ELEMENT_VIEW(Rect2());
 	return view->get_node_rect(node, true);
@@ -515,6 +550,51 @@ void HtmlElement::click() {
 void HtmlElement::scroll_into_view() {
 	ELEMENT_VIEW_QUIET();
 	view->scroll_node_into_view(node);
+}
+
+void HtmlElement::show() {
+	ELEMENT_VIEW_VOID();
+	view->dialog_show(node, false);
+}
+
+void HtmlElement::show_modal() {
+	ELEMENT_VIEW_VOID();
+	view->dialog_show(node, true);
+}
+
+void HtmlElement::close(const Variant &p_return_value) {
+	ELEMENT_VIEW_QUIET();
+	if (p_return_value.get_type() == Variant::NIL) {
+		view->dialog_close(node);
+	} else {
+		const String value = p_return_value;
+		view->dialog_close(node, &value);
+	}
+}
+
+bool HtmlElement::is_open() const {
+	ELEMENT_VIEW(false);
+	return view->dialog_is_open(node);
+}
+
+bool HtmlElement::is_modal() const {
+	ELEMENT_VIEW(false);
+	return view->dialog_is_modal(node);
+}
+
+void HtmlElement::set_return_value(const String &p_value) {
+	ELEMENT_VIEW_QUIET();
+	view->dialog_set_return_value(node, p_value);
+}
+
+String HtmlElement::get_return_value() const {
+	ELEMENT_VIEW(String());
+	return view->dialog_get_return_value(node);
+}
+
+bool HtmlElement::is_inert() const {
+	ELEMENT_VIEW(false);
+	return view->is_node_inert(node);
 }
 
 void HtmlElement::_bind_methods() {
@@ -553,6 +633,8 @@ void HtmlElement::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "checked"), "set_checked", "is_checked");
 
 	ClassDB::bind_method(D_METHOD("set_style", "property", "value"), &HtmlElement::set_style);
+	ClassDB::bind_method(D_METHOD("set_shader_parameter", "name", "value"), &HtmlElement::set_shader_parameter);
+	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &HtmlElement::get_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "property"), &HtmlElement::get_computed_style);
 
@@ -587,4 +669,16 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
+	ClassDB::bind_method(D_METHOD("set_pointer_capture", "pointer_id"), &HtmlElement::set_pointer_capture);
+	ClassDB::bind_method(D_METHOD("release_pointer_capture", "pointer_id"), &HtmlElement::release_pointer_capture);
+	ClassDB::bind_method(D_METHOD("has_pointer_capture", "pointer_id"), &HtmlElement::has_pointer_capture);
+	ClassDB::bind_method(D_METHOD("show"), &HtmlElement::show);
+	ClassDB::bind_method(D_METHOD("show_modal"), &HtmlElement::show_modal);
+	ClassDB::bind_method(D_METHOD("close", "return_value"), &HtmlElement::close, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("is_open"), &HtmlElement::is_open);
+	ClassDB::bind_method(D_METHOD("is_modal"), &HtmlElement::is_modal);
+	ClassDB::bind_method(D_METHOD("set_return_value", "value"), &HtmlElement::set_return_value);
+	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlElement::get_return_value);
+	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlElement::is_inert);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "set_return_value", "get_return_value");
 }
