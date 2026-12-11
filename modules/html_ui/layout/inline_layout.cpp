@@ -79,6 +79,10 @@ enum CharFlag : uint8_t {
 	F_ANYWHERE = 1 << 7, // overflow-wrap: anywhere (counts for min-content)
 };
 
+static bool ctx_pre_wrap(const ComputedStyle *p_s) {
+	return p_s && p_s->white_space_collapse == WS_PRESERVE && p_s->text_wrap_mode == TEXT_WRAP;
+}
+
 struct InlineMetrics {
 	float asc = 0.0f; // leaded ascent A' (above the box's baseline)
 	float desc = 0.0f; // leaded descent D'
@@ -427,8 +431,6 @@ struct InlineBuilder {
 	void shape() {
 		const ComputedStyle &rs = ctx.st(ifc.root);
 		ifc.para = ts->create_shaped_text(ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
-		ts->shaped_text_set_spacing(ifc.para, TextServer::SPACING_GLYPH, (int64_t)Math::round(rs.letter_spacing));
-		ts->shaped_text_set_spacing(ifc.para, TextServer::SPACING_SPACE, (int64_t)Math::round(rs.word_spacing));
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT) {
 				if (it.end == it.start) {
@@ -463,6 +465,22 @@ struct InlineBuilder {
 			return;
 		}
 		ts->shaped_text_update_breaks(ifc.para);
+		LocalVector<float> lsp, wsp;
+		lsp.resize(n + 1);
+		wsp.resize(n + 1);
+		for (int i = 0; i <= n; i++) {
+			lsp[i] = 0.0f;
+			wsp[i] = 0.0f;
+		}
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_TEXT) {
+				const ComputedStyle &ts_ = ctx.st(it.box);
+				for (int i = it.start; i < it.end && i < n; i++) {
+					lsp[i] = ts_.letter_spacing;
+					wsp[i] = ts_.word_spacing;
+				}
+			}
+		}
 		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
 		int gc = ts->shaped_text_get_glyph_count(ifc.para);
 		for (int i = 0; i < gc; i++) {
@@ -472,6 +490,14 @@ struct InlineBuilder {
 			}
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
 				ifc.adv[g.start] += g.advance * g.repeat;
+				// letter-spacing after every glyph cluster, word-spacing on every space (CSS Text 3 section 8).
+				if (g.count > 0) {
+					ifc.adv[g.start] += lsp[g.start];
+					char32_t ch = ifc.text[g.start];
+					if (ch == 0x20 || ch == 0xA0) {
+						ifc.adv[g.start] += wsp[g.start];
+					}
+				}
 			}
 			if (g.flags & TextServer::GRAPHEME_IS_BREAK_SOFT) {
 				if (g.end >= 0 && g.end <= n) {
@@ -786,6 +812,8 @@ struct Piece {
 	float w = 0.0f;
 	float extra = 0.0f; // justification added to the width
 	bool ellipsis = false;
+	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
+	bool line_start = false; // TEXT starting a line
 };
 
 struct LineFragmentRec {
@@ -961,6 +989,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 						p.kind = PK_TEXT;
 						p.lo = lo;
 						p.hi = hi;
+						p.line_start = lo == s;
+						p.tail_hi = hi == ce ? MIN(it.end, e) : hi;
 						for (int i = lo; i < hi; i++) {
 							p.w += ifc.adv[i];
 						}
@@ -1357,24 +1387,68 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 					const Item &it = ifc.items[p.item];
 					const InlineMetrics &m = get_metrics(tb.parent, get_metrics);
 					float by = box_baseline(tb.parent);
-					TextFragment f;
-					f.shaped = ts->shaped_text_substr(ifc.para, p.lo, p.hi - p.lo);
-					if (p.extra > 0.0f && f.shaped.is_valid()) {
-						float natural = p.w - p.extra;
-						ts->shaped_text_fit_to_width(f.shaped, natural + p.extra, TextServer::JUSTIFICATION_WORD_BOUND);
+					// Chrome reports (Range.getClientRects) a pre-wrap line's leading spaces, the spaces that hang at its end and
+					// a preserved newline as fragments of their own.
+					auto emit = [&](int p_lo, int p_hi, float p_x, float p_w, bool p_ellipsis) {
+						TextFragment f;
+						f.shaped = ts->shaped_text_substr(ifc.para, p_lo, p_hi - p_lo);
+						if (p.extra > 0.0f && f.shaped.is_valid() && p_lo == p.lo && p_hi == p.hi) {
+							float natural = p.w - p.extra;
+							ts->shaped_text_fit_to_width(f.shaped, natural + p.extra, TextServer::JUSTIFICATION_WORD_BOUND);
+						}
+						float fx = phys_x(p_x, p_w);
+						f.rect = Rect2(fx, by - m.font_asc, ceil_lu(p_w), m.font_asc + m.font_desc);
+						f.baseline = by;
+						f.text_start = p_lo - it.start;
+						f.text_end = p_hi - it.start;
+						f.ellipsis = p_ellipsis;
+						tb.text_fragments.push_back(f);
+						Rect2 *u = text_union.getptr(p.box);
+						if (u) {
+							*u = u->merge(f.rect);
+						} else {
+							text_union[p.box] = f.rect;
+						}
+					};
+					auto sum_adv = [&](int p_a, int p_b) {
+						float w = 0.0f;
+						for (int i = p_a; i < p_b; i++) {
+							w += ifc.adv[i];
+						}
+						return w;
+					};
+					int main_lo = p.lo;
+					float main_x = p.x;
+					float main_w = p.w;
+					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style)) {
+						int a = p.lo;
+						while (a < p.hi && (ifc.flags[a] & F_HANG)) {
+							a++;
+						}
+						if (a > p.lo && a < p.hi) {
+							float lw = sum_adv(p.lo, a);
+							emit(p.lo, a, p.x, lw, false);
+							main_lo = a;
+							main_x = p.x + lw;
+							main_w = p.w - lw;
+						}
 					}
-					float fx = phys_x(p.x, p.w);
-					f.rect = Rect2(fx, by - m.font_asc, ceil_lu(p.w), m.font_asc + m.font_desc);
-					f.baseline = by;
-					f.text_start = p.lo - it.start;
-					f.text_end = p.hi - it.start;
-					f.ellipsis = p.ellipsis;
-					tb.text_fragments.push_back(f);
-					Rect2 *u = text_union.getptr(p.box);
-					if (u) {
-						*u = u->merge(f.rect);
-					} else {
-						text_union[p.box] = f.rect;
+					emit(main_lo, p.hi, main_x, main_w, p.ellipsis);
+					if (!p.ellipsis && p.tail_hi > p.hi) {
+						int a = p.hi;
+						float x = p.x + p.w;
+						int h = a;
+						while (h < p.tail_hi && (ifc.flags[h] & F_HANG) && !(ifc.flags[h] & F_NL)) {
+							h++;
+						}
+						if (h > a) {
+							float hw = sum_adv(a, h);
+							emit(a, h, x, hw, false);
+							x += hw;
+						}
+						if (h < p.tail_hi && (ifc.flags[h] & F_NL)) {
+							emit(h, h + 1, x, 0.0f, false);
+						}
 					}
 					if (p.ellipsis) {
 						ellipsis_placed = true;
