@@ -80,7 +80,7 @@ namespace {
 
 struct HitCtx {
 	const LayoutTree &tree;
-	Vector2 point;
+	Vector2 point; // In view space; a box's frame is this plus the scroll of the boxes around it (see hit_box()).
 };
 
 // Paint order classes (CSS 2 Appendix E, simplified to one level of stacking per parent): negative z-index, in flow,
@@ -120,21 +120,38 @@ bool hits_self(const Box &p_box, const Vector2 &p_point) {
 	return p_box.border_rect.has_point(p_point);
 }
 
-BoxId hit_box(const HitCtx &p_ctx, BoxId p_id, bool p_has_clip, const Rect2 &p_clip) {
-	const Box &bx = p_ctx.tree.boxes[p_id];
+// p_shift: what the scroll of the boxes this one is inside adds to the pointer to put it in this box's own coordinates (the
+// boxes sit where layout put them; scrolling moves what is painted and what can be hit, not the boxes). A fixed box is not
+// scrolled by its ancestors.
+BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift = Vector2()) {
+	const Box &bx = p_ctx_in.tree.boxes[p_id];
 	if (bx.type == BOX_TEXT) {
 		return INVALID_BOX;
 	}
+	bool p_has_clip_local = p_has_clip;
+	Rect2 p_clip = p_clip_in;
+	if (bx.style && bx.style->position == POSITION_FIXED && p_shift != Vector2()) {
+		p_shift = Vector2();
+		p_has_clip_local = false;
+	}
+	p_has_clip = p_has_clip_local;
+	HitCtx p_ctx{ p_ctx_in.tree, p_ctx_in.point + p_shift };
 	if (p_has_clip && !p_clip.has_point(p_ctx.point)) {
 		return INVALID_BOX;
 	}
 	bool clips = bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
 	bool child_has_clip = p_has_clip;
 	Rect2 child_clip = p_clip;
+	Vector2 child_shift = p_shift;
 	if (clips) {
 		Rect2 pr = bx.padding_rect();
 		child_clip = p_has_clip ? p_clip.intersection(pr) : pr;
 		child_has_clip = true;
+	}
+	if (bx.scroll_offset != Vector2() && bx.style && bx.style->is_scroll_container()) {
+		// What is inside is where it is plus the scroll: the pointer and the clip move with it.
+		child_shift += bx.scroll_offset;
+		child_clip.position += bx.scroll_offset;
 	}
 	// Children in reverse paint order.
 	LocalVector<BoxId> kids;
@@ -162,7 +179,7 @@ BoxId hit_box(const HitCtx &p_ctx, BoxId p_id, bool p_has_clip, const Rect2 &p_c
 				group[j + 1] = key;
 			}
 			for (int i = (int)group.size() - 1; i >= 0; i--) {
-				BoxId h = hit_box(p_ctx, group[i], child_has_clip, child_clip);
+				BoxId h = hit_box(p_ctx_in, group[i], child_has_clip, child_clip, child_shift);
 				if (h != INVALID_BOX) {
 					return h;
 				}
@@ -172,7 +189,7 @@ BoxId hit_box(const HitCtx &p_ctx, BoxId p_id, bool p_has_clip, const Rect2 &p_c
 				if (paint_class(p_ctx.tree.boxes[kids[i]]) != cls) {
 					continue;
 				}
-				BoxId h = hit_box(p_ctx, kids[i], child_has_clip, child_clip);
+				BoxId h = hit_box(p_ctx_in, kids[i], child_has_clip, child_clip, child_shift);
 				if (h != INVALID_BOX) {
 					return h;
 				}
@@ -197,7 +214,7 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
 		return INVALID_BOX;
 	}
 	HitCtx ctx{ *this, p_point };
-	BoxId h = hit_box(ctx, 1, false, Rect2());
+	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_offset);
 	if (h == INVALID_BOX && Rect2(0, 0, viewport_width, viewport_height).has_point(p_point)) {
 		return 1; // The canvas belongs to the root element.
 	}
@@ -263,8 +280,8 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			continue;
 		}
 		NodeId parent = p_dom.get(bx.node).parent;
-		if (parent == INVALID_NODE) {
-			continue;
+		if (parent == INVALID_NODE || p_dom.get(parent).tag == StringName("option")) {
+			continue; // Blink reports no client rects for the text of an option.
 		}
 		Array &arr = text_rects[parent];
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
@@ -284,7 +301,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = boxes[id];
-		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
+		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT && !p_dom.get(bx.node).internal) {
 			Dictionary e;
 			e["path"] = element_path(p_dom, bx.node);
 			e["id"] = String(p_dom.get(bx.node).id);
@@ -304,6 +321,27 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		for (int i = (int)kids.size() - 1; i >= 0; i--) {
 			stack.push_back(kids[i]);
 		}
+	}
+	// The options of a select that is closed have no box here (they are in its picker, or in its list box); Blink gives them an
+	// empty one, so a page's options are reported the same way.
+	for (NodeId n = 1; n < p_dom.size(); n++) {
+		if (!p_dom.is_alive(n) || p_dom.get(n).type != NODE_ELEMENT || p_dom.get(n).internal || node_to_box.has(n)) {
+			continue;
+		}
+		const StringName &tag = p_dom.get(n).tag;
+		if (tag != StringName("option") && tag != StringName("optgroup")) {
+			continue;
+		}
+		Dictionary e;
+		e["path"] = element_path(p_dom, n);
+		e["id"] = String(p_dom.get(n).id);
+		e["tag"] = String(tag);
+		e["x"] = 0.0f;
+		e["y"] = 0.0f;
+		e["w"] = 0.0f;
+		e["h"] = 0.0f;
+		e["text"] = Array();
+		list.push_back(e);
 	}
 	out["boxes"] = list;
 	return out;

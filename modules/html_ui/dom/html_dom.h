@@ -93,6 +93,13 @@ enum ElementState : uint32_t {
 	STATE_DRAGGING = 1 << 15, // :-godot-dragging, the source element of a drag.
 	STATE_DROP_TARGET = 1 << 16, // :-godot-drop-target, the element a dragover was accepted on.
 	STATE_DRAG_IMAGE = 1 << 17, // :-godot-drag-image, only while the drag image is being captured.
+	STATE_OPEN = 1 << 18, // :open, a select's picker is showing.
+	STATE_INVALID = 1 << 19, // :invalid (the constraint validation said so); :valid is its absence on a control that is a candidate.
+	STATE_USER_INVALID = 1 << 20, // :user-invalid, :invalid after the user interacted.
+	STATE_OUT_OF_RANGE = 1 << 21,
+	STATE_INDETERMINATE = 1 << 22,
+	STATE_SELECTED = 1 << 23, // :-godot-selected
+	STATE_USER_VALID = 1 << 24,
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -121,6 +128,12 @@ struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
 	uint32_t state = 0;
+	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
+	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
+	// is a child of its control, after the control's own children; children, innerHTML, textContent and the structural
+	// selectors all skip it. Its tag is the reserved name of the part (`-godot-pe-slider-thumb`), which is what the
+	// pseudo-element selectors (`input::-webkit-slider-thumb`) match.
+	bool internal = false;
 	uint32_t generation = 0;
 
 	NodeId parent = INVALID_NODE;
@@ -216,6 +229,19 @@ public:
 	NodeId create_element(const StringName &p_tag);
 	NodeId create_text(const String &p_text);
 	NodeId create_comment(const String &p_text);
+	// Makes a part of p_host (see Node::internal) and appends it after the host's children.
+	NodeId create_internal(NodeId p_host, const StringName &p_tag);
+	// The children of p_node the script can see: the chain stops at the first internal part.
+	_FORCE_INLINE_ NodeId public_first_child(NodeId p_node) const {
+		const NodeId c = nodes[p_node].first_child;
+		return c != INVALID_NODE && nodes[c].internal ? INVALID_NODE : c;
+	}
+	_FORCE_INLINE_ NodeId public_next_sibling(NodeId p_node) const {
+		const NodeId c = nodes[p_node].next_sibling;
+		return c != INVALID_NODE && nodes[c].internal ? INVALID_NODE : c;
+	}
+	// The first internal part of p_node, or INVALID_NODE.
+	NodeId first_internal_child(NodeId p_node) const;
 
 	// Tree mutation. Each marks the affected nodes dirty and bumps the version.
 	void append_child(NodeId p_parent, NodeId p_child);

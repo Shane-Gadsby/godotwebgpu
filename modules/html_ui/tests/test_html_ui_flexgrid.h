@@ -801,6 +801,27 @@ TEST_CASE("[HtmlUI][FlexGrid] repeat(auto-fill)") {
 	CHECK_NEAR(sc.R(g).size.y, 40);
 }
 
+// Auto-placement into a wide grid: every item lands in the next column of the first row, then wraps. The occupancy table used to
+// double its rows with every new column, so 40 columns asked for terabytes (and 27 crashed).
+TEST_CASE("[HtmlUI][FlexGrid] auto-placement fills a 40 column grid") {
+	Scene sc;
+	const BoxId g = sc.grid();
+	sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 40, t_px(10));
+	Vector<BoxId> it;
+	for (int i = 0; i < 100; i++) {
+		it.push_back(sc.item(g, -1, -1, Vector2(0, 20)));
+	}
+	sc.run(g, 400);
+	CHECK_NEAR(sc.R(it[0]).position.x, 0);
+	CHECK_NEAR(sc.R(it[39]).position.x, 390);
+	CHECK_NEAR(sc.R(it[39]).position.y, 0);
+	CHECK_NEAR(sc.R(it[40]).position.x, 0);
+	CHECK_NEAR(sc.R(it[40]).position.y, 20);
+	CHECK_NEAR(sc.R(it[99]).position.x, 190);
+	CHECK_NEAR(sc.R(it[99]).position.y, 40);
+	CHECK_NEAR(sc.R(g).size.y, 60);
+}
+
 // repeat(auto-fit, minmax(100px, 1fr)) in 350 makes 3 tracks; with two items the empty third collapses, so the two others
 // share 350: 175 each. auto-fill keeps it: 116.67 each.
 TEST_CASE("[HtmlUI][FlexGrid] repeat(auto-fit) collapses empty tracks") {

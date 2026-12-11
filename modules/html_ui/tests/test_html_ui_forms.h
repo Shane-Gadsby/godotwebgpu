@@ -678,19 +678,20 @@ TEST_CASE("[HtmlUI][Forms] clicking places the caret and dragging selects") {
 
 TEST_CASE("[HtmlUI][Forms] painting: checked boxes, range thumb, progress and select arrow produce ops") {
 	HtmlView *view = make_view("<input id='c' type='checkbox' checked><input id='r' type='range'><progress id='p' value='3' max='4'></progress><select id='s'><option>One</option></select><input id='b' type='submit' value='Go'>");
+	// The controls are drawn from parts (view/form_parts.cpp), which are boxes of their own: the ops of a control are the boxes
+	// painted inside its border box (a background op carries no box id, so they are found by where they are).
 	auto ops_for = [&](const String &p_id) {
-		const LayoutTree &tree = view->get_layout_tree();
-		const BoxId id = tree.node_to_box[el(view, p_id)->get_node()];
+		const Rect2 area = el(view, p_id)->get_bounding_rect().grow(1.0f);
 		int n = 0;
 		for (const PaintOp &op : view->get_display_list().ops) {
-			n += op.box == id ? 1 : 0;
+			n += op.type == PAINT_BOX && area.encloses(op.shape.rect) ? 1 : 0;
 		}
 		return n;
 	};
-	CHECK(ops_for("c") >= 3); // frame plus the two strokes of the check mark
+	CHECK(ops_for("c") >= 2); // the frame and the check mark
 	CHECK(ops_for("r") >= 3); // track, filled part, thumb
 	CHECK(ops_for("p") >= 2); // track and bar
-	CHECK(ops_for("s") >= 2); // the two strokes of the arrow
+	CHECK(ops_for("s") >= 1); // the arrow
 	// Changing the checked state repaints with fewer ops.
 	const int before = ops_for("c");
 	el(view, "c")->set_checked(false);

@@ -142,7 +142,7 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	static int count = 0;
 	if (count == 0) {
 		static const uint16_t first[] = {
-			CSS_PROP_DIRECTION, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR,
+			CSS_PROP_DIRECTION, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
@@ -192,6 +192,10 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.cursor = p.cursor;
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
+	s.accent_auto = p.accent_auto;
+	s.accent_color = p.accent_color;
+	s.caret_auto = p.caret_auto;
+	s.caret_color = p.caret_color;
 	s.text_rendering = p.text_rendering;
 	s.haptic = p.haptic;
 	s.image_rendering = p.image_rendering;
@@ -500,6 +504,17 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP_APPEARANCE, appearance)
+			CP(CSS_PROP_RESIZE, resize)
+		case CSS_PROP_ACCENT_COLOR:
+			to.accent_auto = from.accent_auto;
+			to.accent_color = from.accent_color;
+			return;
+		case CSS_PROP_CARET_COLOR:
+			to.caret_auto = from.caret_auto;
+			to.caret_color = from.caret_color;
+			return;
+			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
@@ -2429,6 +2444,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return parse_counter_ops(r, ctx, 1, s.counter_increment);
 		case CSS_PROP_COUNTER_SET:
 			return parse_counter_ops(r, ctx, 0, s.counter_set);
+		case CSS_PROP_CONTENT_VISIBILITY:
+			if (!kw_only(r, kw_content_visibility, v)) {
+				return false;
+			}
+			s.content_visibility = (ContentVisibility)v;
+			return true;
 		case CSS_PROP_CONTAINER_TYPE:
 			if (!kw_only(r, kw_container_type, v)) {
 				return false;
@@ -2507,6 +2528,31 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return false;
 			}
 			s.container_names = names;
+			return true;
+		}
+		case CSS_PROP_APPEARANCE:
+			if (!kw_only(r, kw_appearance, v)) {
+				return false;
+			}
+			s.appearance = (uint8_t)v;
+			return true;
+		case CSS_PROP_RESIZE:
+			if (!kw_only(r, kw_resize, v)) {
+				return false;
+			}
+			s.resize = (uint8_t)v;
+			return true;
+		case CSS_PROP_ACCENT_COLOR:
+		case CSS_PROP_CARET_COLOR: {
+			const bool accent = p == CSS_PROP_ACCENT_COLOR;
+			if (r.accept_ident("auto")) {
+				(accent ? s.accent_auto : s.caret_auto) = true;
+				return r.at_end();
+			}
+			if (!css_parse_color(r, ctx, accent ? s.accent_color : s.caret_color) || !r.at_end()) {
+				return false;
+			}
+			(accent ? s.accent_auto : s.caret_auto) = false;
 			return true;
 		}
 		default:
@@ -2881,6 +2927,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
 	PAINT(object_fit)
+	PAINT(content_visibility)
 	PAINT(object_position[0])
 	PAINT(object_position[1])
 	PAINT(border_image_source)
@@ -2930,6 +2977,12 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	LAYOUT(appearance)
+	PAINT(accent_auto)
+	PAINT(accent_color)
+	PAINT(caret_auto)
+	PAINT(caret_color)
+	LAYOUT(resize)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
 	OTHER(hold_duration)

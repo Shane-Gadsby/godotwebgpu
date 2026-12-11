@@ -33,6 +33,7 @@
 #include "../layout/layout_tree.h"
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
+#include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
@@ -47,6 +48,7 @@
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/variant/typed_array.h"
 #include "scene/gui/control.h"
 #include "scene/resources/font.h"
@@ -54,6 +56,10 @@
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
 // events. See modules/html_ui/DESIGN.md.
+namespace HtmlUI {
+class Inspector;
+}
+
 class HtmlView : public Control {
 	GDCLASS(HtmlView, Control);
 
@@ -70,6 +76,13 @@ public:
 		TEXT_RENDERING_AUTO, // MSDF for text that is scaled, rotated, animated in size or very large; hinted bitmap glyphs otherwise
 		TEXT_RENDERING_BITMAP, // always the text server's bitmap glyphs at the size they are drawn
 		TEXT_RENDERING_MSDF, // always multichannel signed distance field glyphs
+	};
+
+	// Tooling (view/html_view_tooling.cpp): a view can tint what it paints to show stacking or what was drawn again.
+	enum DebugDraw {
+		DEBUG_DRAW_NONE,
+		DEBUG_DRAW_OVERDRAW, // every painted cell tinted by how many layers cover it (1 blue, 2 green, 3 yellow, 4 orange, 5 and more red)
+		DEBUG_DRAW_PAINT_FLASH, // the regions recorded again by an update flash red and fade out
 	};
 
 	// Accessibility preferences (view/html_view_accessibility.cpp). Auto asks the project settings under
@@ -115,6 +128,7 @@ private:
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
+	friend class HtmlUI::Inspector; // tooling: the remote inspector
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
@@ -184,6 +198,7 @@ private:
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
 	} update_timings;
+	uint64_t update_serial = 0; // Counts the updates that did work, so a profiler knows whether get_update_timings() is new.
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -191,6 +206,18 @@ private:
 	Size2 min_size_cache;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
+	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
+	// is a portal call on Linux) and almost never change: they are asked once a second, not on every update.
+	struct SystemEnv {
+		uint64_t polled_usec = 0;
+		bool valid = false;
+		float device_pixel_ratio = 1.0f;
+		bool prefers_dark = false;
+		bool prefers_reduced_motion = false;
+		int prefers_contrast = 0;
+		bool touch_only = false;
+	};
+	mutable SystemEnv system_env;
 	bool gamepad_connected = false;
 	Size2 laid_out_size = Size2(-1, -1);
 
@@ -334,6 +361,47 @@ private:
 	void _tick_smooth_scroll(double p_delta);
 	void _haptic_for(HtmlUI::NodeId p_node);
 	Ref<HtmlEvent> _new_action_event(const String &p_type, HtmlUI::NodeId p_target, const StringName &p_action, float p_strength, bool p_echo, const Ref<InputEvent> &p_input) const;
+
+	// ---- Tooling (view/html_view_tooling.cpp) ----
+	struct SheetOrigin {
+		const HtmlUI::CssStyleSheetData *data = nullptr;
+		String file; // the .css file, or the document for a <style> element
+		HtmlUI::NodeId style_node = HtmlUI::INVALID_NODE; // the <style> element, for a sheet made from one
+		int text_offset = -1; // where that element's text starts in html_source (-1: not known)
+	};
+	struct Flash {
+		Rect2 rect;
+		double age = 0.0;
+	};
+	static constexpr double FLASH_SECONDS = 0.45;
+	struct Tooling {
+		DebugDraw draw = DEBUG_DRAW_NONE;
+		RID overlay; // the canvas item over the page that the highlight and the debug draw views are drawn on
+		NodeRef selected, hover;
+		HtmlUI::OverdrawResult overdraw;
+		int cell = 4; // px per overdraw cell
+		Vector<Flash> flashes;
+		bool redraw = false;
+		uint64_t restyled_last = 0;
+		bool laid_out_last = false;
+		bool full_layout_last = false;
+		bool painted_last = false;
+		uint32_t full_layouts_seen = 0;
+		uint32_t update_serial = 0;
+	} tooling;
+	Vector<SheetOrigin> sheet_origins; // filled by _collect_document_sheets()
+	String html_source; // the text the DOM was parsed from: node and attribute spans point into it
+	void _tooling_enter_tree();
+	void _tooling_exit_tree();
+	void _tooling_free();
+	void _tooling_warn_css();
+	HashSet<String> warned_css; // the lint findings already reported to the debugger
+	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
+	void _tooling_tick(double p_delta);
+	void _tooling_draw();
+	const SheetOrigin *_find_sheet_origin(const HtmlUI::CssStyleSheetData *p_data) const;
+	Dictionary _locate(const HtmlUI::CssStyleSheetData *p_data, int p_offset) const;
+	Dictionary _locate_inline(HtmlUI::NodeId p_node, int p_offset) const;
 
 	// ---- Internals ----
 	void _on_document_changed();
@@ -495,6 +563,30 @@ public:
 	Dictionary dump_layout();
 	void update_now();
 	Dictionary get_update_timings() const;
+
+	// Tooling (view/html_view_tooling.cpp; DESIGN.md "Tooling"). The timings of the last update and what it did, as a dictionary.
+	Dictionary get_update_stats() const;
+	// Every property, value, selector and at-rule of the page's sheets and style attributes that is ignored, with file and line.
+	Array get_css_warnings();
+	void set_debug_draw(DebugDraw p_mode);
+	DebugDraw get_debug_draw() const { return tooling.draw; }
+	void highlight_element(const Ref<HtmlElement> &p_element);
+	void clear_highlight();
+	void highlight_node(HtmlUI::NodeId p_node, bool p_hover = false);
+	Ref<HtmlElement> get_element_at(const Vector2 &p_point);
+	HtmlUI::NodeId get_node_at(const Vector2 &p_point) const; // The topmost element a click at this point would reach.
+	// The element's margin, border, padding and content boxes (rects, view space as drawn) and the four edge widths of each, in a dictionary.
+	bool get_box_model(HtmlUI::NodeId p_node, Dictionary &r_model) const;
+	// Where the element's start tag is in its document: {file, line, column}.
+	Dictionary get_source_location(HtmlUI::NodeId p_node) const;
+	Vector<Rect2> get_paint_flashes() const;
+	const HtmlUI::OverdrawResult &get_overdraw() const;
+	// Replaces the value of one declaration of a sheet the view uses (sheet_index: the index into the sheets in cascade order, as
+	// get_matched_declarations() reports it) with new text, live. Returns an error message, empty when it worked.
+	String edit_sheet_declaration(int p_sheet_index, int p_rule_index, int p_declaration_index, const String &p_value);
+	// The views in the scene tree, for the inspector.
+	static const LocalVector<HtmlView *> &get_live_views();
+	Dictionary get_paint_stats() const;
 	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
 	void _set_text(const String &p_text, bool p_emit_signal = false);
 	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send
@@ -653,6 +745,7 @@ public:
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
+VARIANT_ENUM_CAST(HtmlView::DebugDraw);
 VARIANT_ENUM_CAST(HtmlView::ColorScheme);
 VARIANT_ENUM_CAST(HtmlView::MotionPreference);
 VARIANT_ENUM_CAST(HtmlView::ContrastPreference);

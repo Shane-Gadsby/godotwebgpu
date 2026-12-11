@@ -31,6 +31,7 @@
 #include "canvas_painter.h"
 
 #include "filter_effects.h"
+#include "paint_debug.h"
 
 #include "core/io/image.h"
 #include "scene/resources/font.h"
@@ -1307,20 +1308,30 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 				h = hmix(h, 0x71E3D00);
 				break;
 			}
-			h = hfloat(h, p_op.opacity);
-			h = hbytes(h, &p_op.transform, sizeof(Transform2D));
-			if (p_op.ancestor_alpha != 1.0f && (p_op.filter_index >= 0 || p_op.resource_index >= 0)) {
-				h = hfloat(h, p_op.ancestor_alpha);
-			}
 			if (list && p_op.filter_index >= 0 && p_op.filter_index < list->filters.size()) {
+				// A filter layer is keyed on all of it but the filter's own params (FilterSpec::hash is the spec's `extra`).
+				h = hfloat(h, p_op.opacity);
+				h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+				h = hfloat(h, p_op.ancestor_alpha);
 				h = hmix(h, list->filters[p_op.filter_index].mipmaps ? 0xF117E02 : 0xF117E01);
+				break;
 			}
-			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->materials.size()) {
+			if (p_op.resource_index >= 0 && list && p_op.resource_index < list->materials.size()) {
+				// -godot-material: the key holds everything; nothing of such a layer moves in place.
+				h = hfloat(h, p_op.opacity);
+				h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+				if (p_op.ancestor_alpha != 1.0f) {
+					h = hfloat(h, p_op.ancestor_alpha);
+				}
 				const Ref<ShaderMaterial> &mat = list->materials[p_op.resource_index].material;
 				h = hmix(h, mat.is_valid() ? (uint64_t)mat->get_instance_id() : 0);
 				h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? mat->get_shader()->get_rid().get_id() : 0);
 				h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+				break;
 			}
+			// Only whether it is a group-opacity layer: the transform and the exact opacity are the node's params, so scrolling
+			// or animating a layer moves its item and keeps everything recorded below it.
+			h = hmix(h, p_op.opacity < 1.0f ? 1 : 0);
 			break;
 		default:
 			break;
@@ -1476,6 +1487,12 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	_begin_record(p_node->item, start, rows);
 	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
 		const PaintOp &op = list->ops[i];
+		if (track_repaints) {
+			const Rect2 bounds = paint_op_bounds(*tree, op);
+			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
+				stats.repainted.push_back(bounds);
+			}
+		}
 		switch (op.type) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
@@ -1554,8 +1571,11 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		_end_record(p_node);
 		return;
 	}
-	rs->canvas_item_set_transform(p_node->item, op.transform);
+	if (track_repaints) {
+		stats.repainted.push_back(op.transform.xform(op.shape.rect));
+	}
 	if (op.filter_index >= 0 && op.filter_index < list->filters.size()) {
+		rs->canvas_item_set_transform(p_node->item, op.transform);
 		// filter: a canvas group whose own draw runs the filter shader over the picture of the element and what is inside it. The
 		// group's region is the layer's rect plus what the blur reaches past it, so the mip levels the taps read are made.
 		const FilterSpec &fs = list->filters[op.filter_index];
@@ -1572,6 +1592,7 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (op.resource_index >= 0 && op.resource_index < list->materials.size() && list->materials[op.resource_index].material.is_valid() && list->materials[op.resource_index].material->get_shader().is_valid()) {
+		rs->canvas_item_set_transform(p_node->item, op.transform);
 		// -godot-material: a canvas group whose own draw (a rect over the box and the margin round it) runs the user's shader, which
 		// reads the group's picture as screen_texture. Opacity rides on the group's modulate.
 		const MaterialSpec &spec = list->materials[op.resource_index];
@@ -1587,13 +1608,31 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		}
 		return;
 	}
-	if (op.opacity < 1.0f) {
+	_apply_layer(p_node, op);
+}
+
+uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
+	if (p_op.resource_index >= 0 && list && p_op.resource_index < list->materials.size()) {
+		return 0; // A -godot-material layer is keyed on all of it.
+	}
+	if (p_op.filter_index >= 0 || p_op.viewport_index >= 0) {
+		return 0; // So is a filter layer (its filter's params aside) and a viewport layer, which has params of its own.
+	}
+	return hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+}
+
+// Sets a layer item's transform and group opacity (whether it is a group at all is part of its key).
+void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->canvas_item_set_transform(p_node->item, p_op.transform);
+	if (p_op.opacity < 1.0f) {
 		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
-		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, op.opacity));
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, p_op.opacity));
 	}
+	p_node->params = _layer_params(p_op);
 	if (record_digest) {
-		p_node->digest = hfloat(hbytes(0x1A4E2ULL, &op.transform, sizeof(Transform2D)), op.opacity);
+		p_node->digest = p_node->params;
 	}
 }
 
@@ -1633,6 +1672,10 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	const PaintOp &op = list->ops[p_spec.op_begin];
 	if (op.viewport_index < 0 || op.viewport_index >= list->viewports.size()) {
 		return;
+	}
+	if (track_repaints) {
+		const ViewportSpec &tracked = list->viewports[op.viewport_index];
+		stats.repainted.push_back(tracked.transform.xform(tracked.rect));
 	}
 	p_node->viewport = rs->viewport_create();
 	p_node->canvas = rs->canvas_create();
@@ -1690,6 +1733,7 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->kind = spec.kind;
 	node->key = spec.key;
 	node->content = spec.content;
+	node->params = spec.params;
 	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
@@ -1768,6 +1812,9 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 		Node *node = matched[k];
 		const Spec &spec = specs[spec_of[k]];
 		if (node) {
+			if (spec.kind == Node::LAYER && node->params != spec.params) {
+				_apply_layer(node, list->ops[spec.op_begin]);
+			}
 			if (node->content != spec.content) {
 				_reconcile(node, spec_of[k]);
 				node->content = spec.content;
@@ -1873,7 +1920,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		const Frame f = frames[frames.size() - 1];
 		frames.resize(frames.size() - 1);
 		Spec &group = specs[f.spec];
-		group.content = hmix(hmix(group.key, group.extra), f.acc);
+		group.content = hmix(hmix(hmix(group.key, group.params), group.extra), f.acc);
 		Frame &parent = frames[frames.size() - 1];
 		parent.acc = hmix(parent.acc, group.content);
 	};
@@ -1889,12 +1936,15 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Spec group;
 				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : (op.viewport_index >= 0 ? Node::VIEWPORT : Node::LAYER);
 				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
-				if (op.type == PAINT_PUSH_LAYER && op.viewport_index >= 0 && op.viewport_index < p_list.viewports.size()) {
-					group.extra = _viewport_hash(p_list.viewports[op.viewport_index]);
-				} else if (op.type == PAINT_PUSH_LAYER && op.filter_index >= 0 && op.filter_index < p_list.filters.size()) {
-					group.extra = p_list.filters[op.filter_index].hash;
-				} else if (op.type == PAINT_PUSH_LAYER && op.resource_index >= 0 && op.resource_index < p_list.materials.size()) {
-					group.extra = p_list.materials[op.resource_index].params_hash;
+				if (op.type == PAINT_PUSH_LAYER) {
+					group.params = _layer_params(op);
+					if (op.viewport_index >= 0 && op.viewport_index < p_list.viewports.size()) {
+						group.extra = _viewport_hash(p_list.viewports[op.viewport_index]);
+					} else if (op.filter_index >= 0 && op.filter_index < p_list.filters.size()) {
+						group.extra = p_list.filters[op.filter_index].hash;
+					} else if (op.resource_index >= 0 && op.resource_index < p_list.materials.size()) {
+						group.extra = p_list.materials[op.resource_index].params_hash;
+					}
 				}
 				group.op_begin = i;
 				group.op_end = i + 1;
@@ -2001,6 +2051,26 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	if (rows_dirty) {
 		_upload();
 	}
+}
+
+int CanvasPainter::count_items() const {
+	if (!root) {
+		return 0;
+	}
+	int n = 0;
+	LocalVector<const Node *> todo;
+	todo.push_back(root);
+	while (!todo.is_empty()) {
+		const Node *node = todo[todo.size() - 1];
+		todo.resize(todo.size() - 1);
+		if (node != root) {
+			n++;
+		}
+		for (const Node *c : node->children) {
+			todo.push_back(c);
+		}
+	}
+	return n;
 }
 
 int CanvasPainter::_count_rows_used() const {

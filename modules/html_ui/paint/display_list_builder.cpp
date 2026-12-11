@@ -361,6 +361,16 @@ class Builder {
 	int group_depth = 0;
 	int real_depth = 0;
 	float inherited_alpha = 1.0f;
+	// The part of the page that can be seen at this point of the painting, in the coordinates of the boxes' border rects: the
+	// viewport, cut by every clip and moved by every scroll layer around the box being painted. It stays valid only while the
+	// layers are plain translations. Painting an off-screen box with content-visibility: auto is skipped against it.
+	struct Visible {
+		Rect2 rect;
+		bool valid = false;
+	};
+	Visible visible;
+	LocalVector<Visible> visible_stack;
+	static constexpr float VISIBLE_MARGIN = 256.0f; // Shadows, outlines and sub-pixel slack of a box that is just off screen.
 	// Outlines found while painting a context, drawn after it (CSS 2 Appendix E step 10).
 	Vector<PaintOp> outline_ops;
 
@@ -407,7 +417,7 @@ class Builder {
 	}
 	bool clips(BoxId p_id) const {
 		const ComputedStyle *st = style(p_id);
-		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE);
+		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE || st->content_visibility != CONTENT_VISIBILITY_VISIBLE);
 	}
 	bool is_atomic(BoxId p_id) const {
 		const Box &b = box(p_id);
@@ -455,6 +465,10 @@ class Builder {
 			inherited_alpha = saved.inherited_alpha;
 			layer_stack.remove_at(layer_stack.size() - 1);
 		}
+		if ((p_type == PAINT_POP_LAYER || p_type == PAINT_POP_CLIP) && !visible_stack.is_empty()) {
+			visible = visible_stack[visible_stack.size() - 1];
+			visible_stack.remove_at(visible_stack.size() - 1);
+		}
 		PaintOp op;
 		op.type = p_type;
 		op.box = p_box;
@@ -473,6 +487,10 @@ class Builder {
 			}
 		}
 		emit(op);
+		visible_stack.push_back(visible);
+		if (visible.valid) {
+			visible.rect = visible.rect.intersection(p_shape.rect);
+		}
 	}
 
 	void push_layer(BoxId p_box, float p_opacity, const Transform2D &p_transform, int p_material = -1, const Rect2 &p_material_rect = Rect2(), int p_filter = -1, int p_viewport = -1) {
@@ -506,6 +524,14 @@ class Builder {
 		} else if (p_opacity < 1.0f) {
 			group_depth++;
 			inherited_alpha *= p_opacity;
+		}
+		visible_stack.push_back(visible);
+		if (visible.valid) {
+			if (p_transform.columns[0] == Vector2(1, 0) && p_transform.columns[1] == Vector2(0, 1)) {
+				visible.rect.position -= p_transform.columns[2];
+			} else {
+				visible.valid = false;
+			}
 		}
 	}
 
@@ -1454,6 +1480,9 @@ class Builder {
 		const ComputedStyle *st = b.style;
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
+		if (st && st->content_visibility == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
+			return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
+		}
 		const int material = st ? add_material(b, *st) : -1;
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
 		RoundedRect own_clip;
@@ -1538,11 +1567,13 @@ class Builder {
 			}
 		}
 
-		paint_list(lists.neg);
-		walk_blocks(p_id);
-		walk_inline(p_id);
-		paint_list(lists.zero);
-		paint_list(lists.pos);
+		if (!(st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN)) {
+			paint_list(lists.neg);
+			walk_blocks(p_id);
+			walk_inline(p_id);
+			paint_list(lists.zero);
+			paint_list(lists.pos);
+		}
 
 		if (clip && st) {
 			if (scrolled) {
@@ -1656,6 +1687,8 @@ public:
 		const Vector2 viewport(tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x, tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y);
 		const Vector2 canvas_size(MAX(viewport.x, tree.document_scroll_size.x), MAX(viewport.y, tree.document_scroll_size.y));
 
+		visible.rect = Rect2(Vector2(), viewport);
+		visible.valid = true;
 		const bool scrolled = icb.scroll_offset.x != 0.0f || icb.scroll_offset.y != 0.0f;
 		if (scrolled) {
 			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));

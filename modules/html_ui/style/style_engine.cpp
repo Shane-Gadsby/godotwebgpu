@@ -233,6 +233,14 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 		try_list(I.pseudo_selectors[p_pseudo]);
 		return;
 	}
+	if (n.internal) {
+		// A part of a form control answers only to the rules that name it.
+		const LocalVector<int> *l = I.by_tag.getptr(n.tag);
+		if (l) {
+			try_list(*l);
+		}
+		return;
+	}
 	if (n.id != StringName()) {
 		const LocalVector<int> *l = I.by_id.getptr(n.id);
 		if (l) {
@@ -614,6 +622,19 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		is.set = set_index;
 		is.specificity = sel.specificity;
 		is.pseudo = sel.pseudo_element;
+		for (const CompoundSelector &cs : sel.compounds) {
+			for (const SimpleSelector &ss : cs.simple) {
+				if (ss.type == SEL_PSEUDO_CLASS) {
+					if (ss.pseudo == PSEUDO_NATIVE) {
+						is.native_mask |= 1;
+					} else if (ss.pseudo == PSEUDO_NATIVE_AUTO) {
+						is.native_mask |= 2;
+					} else if (ss.pseudo == PSEUDO_NATIVE_BASE) {
+						is.native_mask |= 4;
+					}
+				}
+			}
+		}
 		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
 		for (const SimpleSelector &ss : subject.simple) {
 			if (is.pseudo == PSEUDO_ELEMENT_NONE && ss.type == SEL_PSEUDO_ELEMENT) {
@@ -708,6 +729,22 @@ static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return STATE_GAMEPAD;
+		case PSEUDO_OPEN:
+			return STATE_OPEN;
+		case PSEUDO_VALID:
+		case PSEUDO_INVALID:
+			return STATE_INVALID;
+		case PSEUDO_USER_INVALID:
+			return STATE_USER_INVALID;
+		case PSEUDO_USER_VALID:
+			return STATE_USER_VALID;
+		case PSEUDO_IN_RANGE:
+		case PSEUDO_OUT_OF_RANGE:
+			return STATE_OUT_OF_RANGE;
+		case PSEUDO_INDETERMINATE:
+			return STATE_INDETERMINATE;
+		case PSEUDO_SELECTED:
+			return STATE_SELECTED;
 		case PSEUDO_DRAGGING:
 			return STATE_DRAGGING;
 		case PSEUDO_DROP_TARGET:
@@ -771,6 +808,14 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				case PSEUDO_CHECKED:
 				case PSEUDO_DISABLED:
 				case PSEUDO_ENABLED:
+				case PSEUDO_REQUIRED:
+				case PSEUDO_OPTIONAL:
+				case PSEUDO_READ_ONLY:
+				case PSEUDO_READ_WRITE:
+				case PSEUDO_VALID:
+				case PSEUDO_IN_RANGE:
+				case PSEUDO_DEFAULT:
+				case PSEUDO_INDETERMINATE:
 				case PSEUDO_LINK:
 				case PSEUDO_VISITED:
 				case PSEUDO_PLACEHOLDER_SHOWN:
@@ -1261,6 +1306,12 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 // Whether a child inherits something different from p_new than from p_old. r_only_custom: the difference is in the custom
 // properties alone.
 bool StyleEngine::Impl::inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom) {
+	if (p_old.appearance != p_new.appearance) {
+		if (r_only_custom) {
+			*r_only_custom = false;
+		}
+		return true; // The parts of a control take its appearance.
+	}
 	css_style_inherit_from(p_old, probe_a);
 	css_style_inherit_from(p_new, probe_b);
 	if (css_diff_styles(probe_a, probe_b) == 0) {
@@ -1555,8 +1606,36 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 	}
 }
 
-void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out) {
+// The parts of a control and the elements inside a select take the control's appearance (a customizable select's options and
+// button have its look, and lose it with it).
+static bool appearance_follows_parent(const Dom &p_dom, NodeId p_node) {
+	const Node &n = p_dom.get(p_node);
+	if (n.internal) {
+		return true;
+	}
+	static const StringName option("option"), optgroup("optgroup"), button("button"), selectedcontent("selectedcontent"), select("select");
+	if (n.parent == INVALID_NODE) {
+		return false;
+	}
+	const StringName &pt = p_dom.get(n.parent).tag;
+	if (n.tag == option || n.tag == optgroup) {
+		return pt == select || pt == optgroup;
+	}
+	if (n.tag == button) {
+		return pt == select;
+	}
+	return n.tag == selectedcontent && pt == button && p_dom.get(n.parent).parent != INVALID_NODE && p_dom.get(p_dom.get(n.parent).parent).tag == select;
+}
+
+void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent) {
+	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
+	// rules and the author can say: they go first, the native ones after.
+	LocalVector<const IndexedSelector *> native;
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set) {
+		if (s.native_mask) {
+			native.push_back(&s);
+			return;
+		}
 		for (const ExpandedDecl &d : set.decls) {
 			consider(r_out, d, &set, s.specificity, false);
 		}
@@ -1572,6 +1651,29 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		if (inl) {
 			for (const ExpandedDecl &d : inl->decls) {
 				consider(r_out, d, inl, 0, true);
+			}
+		}
+	}
+	if (!native.is_empty()) {
+		int appearance = 0; // 0 auto, 1 none, 2 base-select
+		if (appearance_follows_parent(p_dom, p_node) || p_pseudo != PSEUDO_ELEMENT_NONE) {
+			appearance = p_parent ? p_parent->appearance : 0;
+		} else {
+			const Winner &w = r_out.winners[CSS_PROP_APPEARANCE];
+			if (w.decl && !w.decl->value.is_empty() && w.decl->value[0].type == CSS_TOKEN_IDENT) {
+				if (css_ascii_eq(w.decl->value[0].value, "none")) {
+					appearance = 1;
+				} else if (css_ascii_eq(w.decl->value[0].value, "base-select") || css_ascii_eq(w.decl->value[0].value, "base")) {
+					appearance = 2;
+				}
+			}
+		}
+		for (const IndexedSelector *s : native) {
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
+				continue;
+			}
+			for (const ExpandedDecl &d : sets[s->set].decls) {
+				consider(r_out, d, &sets[s->set], s->specificity, false);
 			}
 		}
 	}
@@ -1633,6 +1735,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
+		if (p_parent->appearance != 0 && (p_pseudo != PSEUDO_ELEMENT_NONE || appearance_follows_parent(p_dom, p_node))) {
+			s.appearance = p_parent->appearance; // The parts of a control have its appearance.
+		}
 	}
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE) {
 		static const StringName lang_name("lang");
@@ -2171,7 +2276,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (!took_share) {
 				I.sharing_stats.cascaded++;
 				I.cascade.clear();
-				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade);
+				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade, parent_style);
 				if (shareable && I.has_cq_units && I.cascade_uses_cq(I.cascade)) {
 					shareable = false;
 				}
@@ -2243,7 +2348,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				bool present = false;
 				if (I.has_pseudo_rules[pe]) {
 					I.cascade.clear();
-					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade);
+					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
 					if (!I.cascade.touched.is_empty()) {
 						ComputedStyle ps;
 						int pkw;

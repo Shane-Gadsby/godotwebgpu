@@ -137,7 +137,9 @@ struct Occupancy {
 			return;
 		}
 		const int nc = MAX(p_cols, cols);
-		const int nr = MAX(p_rows, MAX(rows * 2, 4));
+		// Rows double only when they are what ran out: a new column alone must not (items filling a row one at a time grew the
+		// rows by 2x per column, so a grid of 27 columns asked for a 3 GB occupancy table).
+		const int nr = p_rows > rows ? MAX(p_rows, MAX(rows * 2, 4)) : MAX(rows, 4);
 		LocalVector<uint8_t> n;
 		n.resize((uint32_t)nc * nr);
 		for (uint32_t i = 0; i < n.size(); i++) {
