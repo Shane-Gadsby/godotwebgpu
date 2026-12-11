@@ -35,6 +35,7 @@
 #include "../paint/display_list.h"
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
+#include "form_controls.h"
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
@@ -64,6 +65,7 @@ public:
 private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
+	friend class HtmlUI::FormControls; // forms: native form controls
 
 	struct Listener {
 		StringName type;
@@ -97,6 +99,7 @@ private:
 	HtmlUI::LayoutTree measure_tree;
 	HtmlUI::DisplayList display_list;
 	HtmlUI::CanvasPainter painter;
+	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;

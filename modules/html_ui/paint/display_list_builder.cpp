@@ -30,6 +30,8 @@
 
 #include "display_list_builder.h"
 
+#include "../view/form_controls.h"
+
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
 #include "core/templates/local_vector.h"
@@ -574,6 +576,15 @@ class Builder {
 			return;
 		}
 		const Node &node = dom->get(b.node);
+		if (ctx.forms) { // forms: native form controls paint themselves
+			Vector<PaintOp> form_ops;
+			if (ctx.forms->paint_control(*dom, tree, p_id, form_ops)) {
+				for (const PaintOp &fop : form_ops) {
+					emit(fop);
+				}
+				return;
+			}
+		}
 		const Rect2 c = p_content.rect;
 		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input");
 		if (node.tag == slot_tag) {
