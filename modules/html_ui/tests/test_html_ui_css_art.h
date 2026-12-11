@@ -453,7 +453,8 @@ TEST_CASE("[HtmlUI][CssArt] a sprite sheet steps through its frames pixel for pi
 	const String png = make_png("sheet.png", 256, 64);
 	TestHtmlUIStyle::Page p("<div id=a></div>",
 			"@keyframes walk { from { background-position: 0 0 } to { background-position: -256px 0 } }"
-			"#a { width: 64px; height: 64px; background: url(" + png + ") 0 0 no-repeat; animation: walk 1s steps(4) infinite }");
+			"#a { width: 64px; height: 64px; background: url(" +
+					png + ") 0 0 no-repeat; animation: walk 1s steps(4) infinite }");
 	p.engine.animate(p.dom, p.result, 0.0);
 	for (int frame = 0; frame < 4; frame++) {
 		p.engine.animate(p.dom, p.result, frame * 0.25 + 0.01);

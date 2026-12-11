@@ -289,14 +289,14 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.display = from.display;
 			to.display_webkit_box = from.display_webkit_box;
 			return;
-		CP(CSS_PROP_POSITION, position)
-		CP(CSS_PROP_BOX_SIZING, box_sizing)
-		CP(CSS_PROP_WIDTH, width)
-		CP(CSS_PROP_HEIGHT, height)
-		CP(CSS_PROP_MIN_WIDTH, min_width)
-		CP(CSS_PROP_MIN_HEIGHT, min_height)
-		CP(CSS_PROP_MAX_WIDTH, max_width)
-		CP(CSS_PROP_MAX_HEIGHT, max_height)
+			CP(CSS_PROP_POSITION, position)
+			CP(CSS_PROP_BOX_SIZING, box_sizing)
+			CP(CSS_PROP_WIDTH, width)
+			CP(CSS_PROP_HEIGHT, height)
+			CP(CSS_PROP_MIN_WIDTH, min_width)
+			CP(CSS_PROP_MIN_HEIGHT, min_height)
+			CP(CSS_PROP_MAX_WIDTH, max_width)
+			CP(CSS_PROP_MAX_HEIGHT, max_height)
 		case CSS_PROP_ASPECT_RATIO:
 			to.aspect_ratio = from.aspect_ratio;
 			to.aspect_ratio_auto = from.aspect_ratio_auto;

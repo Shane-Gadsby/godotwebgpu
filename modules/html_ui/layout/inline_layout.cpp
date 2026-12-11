@@ -1048,7 +1048,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		FontMetricsPx fm = font_metrics(rs);
 		return fm.font.is_valid() ? fm.font->get_string_size(String::chr(0x2026), HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
 	}()
-											   : 0.0f;
+											  : 0.0f;
 
 	// text-wrap: balance (CSS Text 4): every line is broken at the narrowest width that keeps the line count the full width gives
 	// (found by bisection, as Blink does; at most 6 lines, as Blink does). text-wrap: pretty moves a word down to a last line that
