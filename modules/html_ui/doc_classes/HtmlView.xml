@@ -235,6 +235,8 @@
 			<param index="0" name="position" type="Vector2" />
 			<description>
 				Puts the virtual cursor at [param position] in the view's coordinates.
+			</description>
+		</method>
 		<method name="notify_changed">
 			<return type="void" />
 			<param index="0" name="path" type="String" default="&quot;&quot;" />
