@@ -79,6 +79,26 @@ float FlowCtx::child_x_for(BoxId p_child, float p_content_left, float p_content_
 	return p_content_left + ml;
 }
 
+// A <fieldset>'s rendered legend (HTML 15.3.15): its first in-flow child when that is a <legend> block. It sits in the top
+// border instead of in the flow.
+static BoxId rendered_legend(FlowCtx &p_ctx, BoxId p_fieldset) {
+	const Box &fs = p_ctx.b(p_fieldset);
+	if (fs.node == INVALID_NODE || fs.pseudo != PSEUDO_ELEMENT_NONE || !p_ctx.dom.is_alive(fs.node) || fs.type != BOX_BLOCK_CONTAINER || p_ctx.dom.get(fs.node).tag != StringName("fieldset")) {
+		return INVALID_BOX;
+	}
+	for (BoxId c = fs.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		const Box &cb = p_ctx.b(c);
+		if (p_ctx.is_outside_marker(c)) {
+			continue;
+		}
+		if (cb.node != INVALID_NODE && cb.pseudo == PSEUDO_ELEMENT_NONE && p_ctx.dom.is_alive(cb.node) && p_ctx.dom.get(cb.node).tag == StringName("legend") && cb.type == BOX_BLOCK_CONTAINER && !p_ctx.is_out_of_flow(c)) {
+			return c;
+		}
+		return INVALID_BOX;
+	}
+	return INVALID_BOX;
+}
+
 float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, bool p_top_adjoin, bool p_bottom_adjoin, BlockMargins &r_margins, bool &r_empty) {
 	float y = p_content_top;
 	MarginStrut pending;
@@ -88,10 +108,14 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 	float first_bl = NAN;
 	float last_bl = NAN;
 	BoxId marker = INVALID_BOX;
+	const BoxId legend = rendered_legend(*this, p_box);
 
 	for (BoxId c = b(p_box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 		if (is_outside_marker(c)) {
 			marker = c;
+			continue;
+		}
+		if (c == legend) {
 			continue;
 		}
 		if (is_out_of_flow(c)) {
@@ -118,15 +142,17 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 		}
 		float x = child_x_for(c, p_content_left, p_content_width);
 		if (m.through) {
-			MarginStrut all = m.top;
-			all.merge(m.bottom);
+			// The empty box sits where its top margin (collapsed with what is pending) puts it; its bottom margin then
+			// joins the strut for what follows (Blink places it before merging the bottom).
 			float pos_y;
 			if (at_start && p_top_adjoin) {
-				top_strut.merge(all);
+				top_strut.merge(m.top);
 				pos_y = y;
+				top_strut.merge(m.bottom);
 			} else {
-				pending.merge(all);
+				pending.merge(m.top);
 				pos_y = y + pending.value();
+				pending.merge(m.bottom);
 			}
 			eng.move_box(c, Vector2(x, pos_y));
 			continue;
@@ -207,7 +233,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	Box &bx = b(p_box);
 
 	const float bp_w = bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
-	const float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
+	float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
 	const float mar_w = bx.margin.left + bx.margin.right;
 	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
 
@@ -254,6 +280,27 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	border_w = snap_lu(border_w);
 	bx.border_rect.size.x = border_w;
 	const float content_w = MAX(0.0f, border_w - bp_w);
+
+	// ---- A fieldset's rendered legend: shrink-to-fit, in the top border; the content starts below it.
+	{
+		BoxId lg = rendered_legend(*this, p_box);
+		if (lg != INVALID_BOX) {
+			resolve_edges(lg, content_w);
+			float lw = b(lg).margin.left + b(lg).margin.right;
+			float fit = MIN(eng.max_content_width(lg), MAX(eng.min_content_width(lg), MAX(0.0f, content_w - lw)));
+			AvailableSpace sp;
+			sp.width = content_w;
+			sp.forced_width = snap_lu(fit);
+			b(lg).border_rect = Rect2();
+			eng.layout_box(lg, sp, content_w, -1.0f);
+			Box &lb = b(lg);
+			float lh = lb.border_rect.size.y + lb.margin.top + lb.margin.bottom;
+			eng.move_box(lg, Vector2(bx.border.left + bx.padding.left + lb.margin.left, lb.margin.top));
+			float extra = MAX(0.0f, lh - bx.border.top);
+			bx.padding.top += extra;
+			bp_h += extra;
+		}
+	}
 
 	// ---- Specified height.
 	float spec_h = -1.0f; // border box, -1 = auto
@@ -310,6 +357,28 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		border_h = eng.clamp_height(p_box, border_h, p_cb_height);
 	}
 	bx.border_rect.size.y = snap_lu(border_h);
+
+	// ---- A <button>'s content is centred vertically in its content box (Chrome's anonymous button inner block).
+	if (!height_auto && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && dom.get(bx.node).tag == StringName("button")) {
+		float free_h = bx.border_rect.size.y - bp_h - content_h;
+		if (free_h > 0.0f && !empty) {
+			Vector2 d(0.0f, snap_lu(free_h / 2.0f));
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+				shift_subtree(c, d, false);
+			}
+			Box &b3 = b(p_box);
+			for (int i = 0; i < b3.lines.size(); i++) {
+				b3.lines.write[i].rect.position += d;
+				b3.lines.write[i].baseline += d.y;
+			}
+			if (!Math::is_nan(b3.first_baseline)) {
+				b3.first_baseline += d.y;
+			}
+			if (!Math::is_nan(b3.last_baseline)) {
+				b3.last_baseline += d.y;
+			}
+		}
+	}
 
 	// ---- List item marker.
 	for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
@@ -438,11 +507,20 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 			String t = type ? type->to_lower() : String();
 			field = !(t == "checkbox" || t == "radio" || t == "range" || t == "color" || t == "image");
 		}
+		if (tag == StringName("input") && !field) {
+			// Checkbox and radio: the baseline is the bottom border edge (LayoutTheme::BaselinePosition).
+			const String *type = dom.get_attribute(bx.node, StringName("type"));
+			String t = type ? type->to_lower() : String();
+			if (t == "checkbox" || t == "radio") {
+				bx.first_baseline = bx.border_rect.size.y;
+				bx.last_baseline = bx.first_baseline;
+			}
+		}
 		if (field) {
 			FontMetricsPx fm = font_metrics(s);
 			float content_h = bx.border_rect.size.y - bp_h;
 			float top = bx.border.top + bx.padding.top;
-			bx.first_baseline = top + MAX(0.0f, (content_h - (fm.ascent + fm.descent)) / 2.0f) + fm.ascent;
+			bx.first_baseline = top + (content_h - (fm.ascent + fm.descent)) / 2.0f + (tag == StringName("select") ? fm.ascent_exact : fm.ascent); // a select uses the unrounded ascent; may be negative: the text overflows, still centred
 			bx.last_baseline = bx.first_baseline;
 		}
 	}
