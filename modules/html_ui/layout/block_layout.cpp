@@ -141,7 +141,9 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 		float y_guess = y;
 		size_t float_mark = 0;
 		float float_last_top = 0.0f;
-		if (fc) {
+		// Where floats go depends on where the frame is: look ahead only if some exist or this subtree has one.
+		const bool track = fc && (!fc->floats.is_empty() || b(c).contains_float);
+		if (track) {
 			resolve_edges(c, p_content_width);
 			MarginStrut gs;
 			gs.add(b(c).margin.top);
@@ -279,7 +281,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 					break;
 				}
 			}
-			if (!avoids_floats && (x != x_guess || pos_y != y_guess) && !fc->floats.is_empty()) {
+			if (track && !avoids_floats && (x != x_guess || pos_y != y_guess) && !fc->floats.is_empty()) {
 				// The frame the subtree was laid out in (and so where its floats went) was a guess that missed: redo it.
 				fc->floats.resize(float_mark);
 				fc->last_top = float_last_top;

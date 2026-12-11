@@ -637,6 +637,15 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	append_child_box(p_ctx, p_parent, id);
+	if (!p_parent_flex_or_grid && p_style->float_side != 0 && p_style->position != POSITION_ABSOLUTE && p_style->position != POSITION_FIXED) {
+		// Block layout looks ahead for floats in a subtree only where there are some.
+		for (BoxId a = p_parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+			p_ctx.b(a).contains_float = true;
+			if (p_ctx.b(a).establishes_bfc) {
+				break;
+			}
+		}
+	}
 
 	if (replaced) {
 		compute_replaced_intrinsics(p_ctx, id, p_node);
@@ -788,6 +797,11 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 				ComputedStyle *as = p_ctx.make_anonymous_style(p_ctx.b(p_box).style, DISPLAY_BLOCK);
 				BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 				p_ctx.b(anon).has_inline_children = true;
+				for (BoxId r : run) {
+					if (p_ctx.is_float(r) || p_ctx.b(r).contains_float) {
+						p_ctx.b(anon).contains_float = true;
+					}
+				}
 				relink_children(p_ctx, anon, run);
 				result.push_back(anon);
 				run.clear();

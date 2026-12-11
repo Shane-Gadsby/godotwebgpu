@@ -93,6 +93,7 @@ struct Box {
 	bool anonymous = false;
 	bool inline_level = false; // participates in an inline formatting context (inline, inline-block, text, replaced inline)
 	bool establishes_bfc = false;
+	bool contains_float = false; // a float somewhere inside, up to the nearest box that establishes a block formatting context
 	bool has_inline_children = false; // block container whose children are all inline-level (an IFC root)
 	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
