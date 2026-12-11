@@ -63,6 +63,8 @@ HtmlView::HtmlView() {
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	scrollbar_support.init(this);
+	timelines.init(this);
+	style_engine.set_timeline_provider(&timelines);
 	layout_engine.scrollbars = &scrollbar_support;
 	style_engine.set_user_agent_sheet_enabled(true);
 	localization.init(this); // localisation
@@ -551,6 +553,7 @@ void HtmlView::_update(bool p_force) {
 		}
 		_apply_scroll_offsets();
 		scroller.after_layout(*this);
+		timelines_dirty = true;
 		_position_slots();
 	} else if (root != INVALID_NODE && slots_dirty) {
 		_position_slots();
@@ -649,6 +652,13 @@ void HtmlView::_frame(double p_delta) {
 		anim_time += p_delta;
 		animating = style_engine.animate(dom, style_result, anim_time);
 		queue_update();
+		timelines_dirty = false;
+	} else if (timelines_dirty) {
+		timelines_dirty = false;
+		if (style_engine.has_timeline_animations()) {
+			style_engine.animate(dom, style_result, anim_time); // the scroll positions moved: scroll-driven animations follow
+			queue_update();
+		}
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture

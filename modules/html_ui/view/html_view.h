@@ -132,6 +132,7 @@ private:
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ScrollController; // view/html_view_scroll.cpp
 	friend class HtmlUI::ViewScrollbars;
+	friend class HtmlUI::ViewTimelines;
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
@@ -174,6 +175,8 @@ private:
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
+	HtmlUI::ViewTimelines timelines; // scroll-driven animations
+	bool timelines_dirty = false; // a scroll position or the layout moved: animations on scroll and view timelines apply again
 	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
 	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;

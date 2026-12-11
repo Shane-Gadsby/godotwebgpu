@@ -807,4 +807,108 @@ TEST_CASE("[HtmlUI][Scroll] a right-to-left container puts its bar on the left")
 	memdelete(view);
 }
 
+static void settle(HtmlView *p_view) {
+	p_view->process_frame_for_test(0.016);
+	p_view->process_frame_for_test(0.016);
+}
+
+static float num(const String &p_text) {
+	return p_text.to_float();
+}
+
+TEST_CASE("[HtmlUI][Scroll] animation-timeline: scroll() follows the scroll position, not time") {
+	HtmlView *view = make_view("<style>body{margin:0} @keyframes grow { from { width: 0px } to { width: 200px } }"
+							   "#s{overflow-y:auto;height:100px;width:300px} #bar{height:10px;animation:grow 5s linear both;animation-timeline:scroll()}</style>"
+							   "<div id='s'><div id='bar'></div><div style='height:1100px'></div></div>");
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	Ref<HtmlElement> bar = view->get_element_by_id("bar");
+	settle(view);
+	CHECK(num(view->get_computed_style(bar, "width")) == doctest::Approx(0.0f));
+	s->scroll_to(Vector2(0, 500), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(bar, "width")) == doctest::Approx(100.0f).epsilon(0.01)); // halfway of 1110 - 100 = 1010: 500 / 1010
+	s->scroll_to(Vector2(0, 5000), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(bar, "width")) == doctest::Approx(200.0f));
+	s->scroll_to(Vector2(0, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(bar, "width")) == doctest::Approx(0.0f));
+	// Time passing changes nothing, and an idle view does not keep running updates for it.
+	s->scroll_to(Vector2(0, 505), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	const float held = num(view->get_computed_style(bar, "width"));
+	const int64_t updates = view->get_paint_stats()["updates"];
+	run(view, 1.0);
+	CHECK((int64_t)view->get_paint_stats()["updates"] == updates); // no pass ran while nothing moved
+	CHECK(num(view->get_computed_style(bar, "width")) == doctest::Approx(held));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] scroll(root) and animation-range with lengths and percentages") {
+	HtmlView *view = make_view("<style>body{margin:0} @keyframes fade { from { opacity: 0 } to { opacity: 1 } }"
+							   "#a{height:10px;position:fixed;top:0;animation:fade linear both;animation-timeline:scroll(root);animation-range:100px 300px}"
+							   "#b{height:10px;position:fixed;top:20px;animation:fade linear both;animation-timeline:scroll(root);animation-range:20% 60%}</style>"
+							   "<div id='a'></div><div id='b'></div><div style='height:1200px'></div>", Size2(300, 200));
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	// The document scrolls 1000 px.
+	view->scroll_to(Vector2(0, 50), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(a, "opacity")) == doctest::Approx(0.0f)); // before the range: the backwards fill
+	view->scroll_to(Vector2(0, 200), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(a, "opacity")) == doctest::Approx(0.5f));
+	view->scroll_to(Vector2(0, 700), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(a, "opacity")) == doctest::Approx(1.0f)); // after it: the forwards fill
+	CHECK(num(view->get_computed_style(b, "opacity")) == doctest::Approx(1.0f)); // 20% to 60% of 1000 is 200 to 600: past it
+	view->scroll_to(Vector2(0, 500), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(b, "opacity")) == doctest::Approx(0.75f));
+	view->scroll_to(Vector2(0, 400), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(b, "opacity")) == doctest::Approx(0.5f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] view(): reveal on scroll with named ranges") {
+	HtmlView *view = make_view("<style>body{margin:0} @keyframes reveal { from { opacity: 0 } to { opacity: 1 } }"
+							   "#r{position:absolute;top:700px;left:0;width:100px;height:100px;animation:reveal linear both;animation-timeline:view();animation-range:entry 0% entry 100%}"
+							   "#c{position:absolute;top:700px;left:100px;width:100px;height:100px;animation:reveal linear both;animation-timeline:view()}</style>"
+							   "<div id='r'></div><div id='c'></div><div style='height:1500px'></div>", Size2(300, 200));
+	Ref<HtmlElement> r = view->get_element_by_id("r");
+	Ref<HtmlElement> c = view->get_element_by_id("c");
+	// Entry of r: it starts to enter when its top reaches the bottom of the 200 px port (scroll 500) and is in at 600.
+	for (const Vector2 p : { Vector2(0, 400), Vector2(0, 500), Vector2(0, 550), Vector2(0, 600), Vector2(0, 900) }) {
+		view->scroll_to(p, HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		settle(view);
+		const float expect = CLAMP((p.y - 500.0f) / 100.0f, 0.0f, 1.0f);
+		CHECK(num(view->get_computed_style(r, "opacity")) == doctest::Approx(expect).epsilon(0.01));
+	}
+	// Cover, the whole time it is in view: 500 to 800 (its bottom leaves the top of the port).
+	view->scroll_to(Vector2(0, 650), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle(view);
+	CHECK(num(view->get_computed_style(c, "opacity")) == doctest::Approx(0.5f).epsilon(0.01));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] named timelines, also across siblings with timeline-scope; an inactive timeline leaves the base value") {
+	HtmlView *view = make_view("<style>body{margin:0} @keyframes grow { from { width: 0px } to { width: 100px } }"
+							   "#wrap{timeline-scope:--pane} #pane{overflow-y:auto;height:100px;scroll-timeline:--pane y} #bar{height:5px;width:7px;animation:grow linear both;animation-timeline:--pane}"
+							   "#none{height:5px;width:7px;animation:grow linear both;animation-timeline:--missing}"
+							   "#fixed{overflow-y:auto;height:100px;width:50px} #in{height:5px;width:7px;animation:grow linear both;animation-timeline:scroll()}</style>"
+							   "<div id='wrap'><div id='pane'><div style='height:300px'></div></div><div id='bar'></div></div><div id='none'></div>"
+							   "<div id='fixed'><div id='in'></div></div>", Size2(300, 400));
+	Ref<HtmlElement> pane = view->get_element_by_id("pane");
+	Ref<HtmlElement> bar = view->get_element_by_id("bar");
+	settle(view);
+	CHECK(num(view->get_computed_style(bar, "width")) == doctest::Approx(0.0f));
+	pane->scroll_to(Vector2(0, 100), HtmlView::SCROLL_BEHAVIOR_INSTANT); // of 200
+	settle(view);
+	CHECK(num(view->get_computed_style(bar, "width")) == doctest::Approx(50.0f));
+	CHECK(num(view->get_computed_style(view->get_element_by_id("none"), "width")) == doctest::Approx(7.0f)); // no such timeline
+	CHECK(num(view->get_computed_style(view->get_element_by_id("in"), "width")) == doctest::Approx(7.0f)); // the container does not scroll
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIScroll

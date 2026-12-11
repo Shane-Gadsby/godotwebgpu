@@ -213,6 +213,7 @@ struct StyleEngine::Impl {
 	LocalVector<int> universal;
 	LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
+	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
 	bool has_ancestor_deps = false;
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.

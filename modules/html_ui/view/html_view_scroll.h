@@ -33,6 +33,7 @@
 #include "../dom/html_dom.h"
 #include "../layout/layout_tree.h"
 #include "../paint/display_list_builder.h"
+#include "../style/style_engine.h"
 
 #include "core/input/input_event.h"
 #include "core/math/vector2.h"
@@ -243,6 +244,26 @@ public:
 	bool geometry(BoxId p_box, Geometry &r_geometry);
 	uint32_t part_state(BoxId p_box, bool p_vertical, int p_part) const;
 	void clear_cache() { cache.clear(); }
+};
+
+// Where animations on scroll and view timelines are: reads the scroll positions and the layout (view/html_view_scroll.cpp).
+class ViewTimelines : public TimelineProvider {
+	::HtmlView *view = nullptr;
+
+	struct Source {
+		BoxId scroller = INVALID_BOX; // 0: the document
+		int axis = 1; // 0 x, 1 y
+		bool view = false; // a view timeline: the subject's visibility in the scroller
+		NodeId subject = INVALID_NODE;
+		Length inset[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	};
+	BoxId nearest_scroller(NodeId p_node) const;
+	bool find_named(NodeId p_from, const StringName &p_name, Source &r_source) const;
+	bool resolve(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const;
+
+public:
+	void init(::HtmlView *p_view) { view = p_view; }
+	bool timeline_progress(NodeId p_subject, const AnimationDef &p_def, double &r_progress) override;
 };
 
 } // namespace HtmlUI

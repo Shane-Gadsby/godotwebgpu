@@ -699,6 +699,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 	paint_forced = true;
 	queue_update();
 	scroller.moved(*this, p_box);
+	timelines_dirty = true;
 	if (event_node != INVALID_NODE) {
 		_fire("scroll", event_node, p_box == 0, false);
 	}

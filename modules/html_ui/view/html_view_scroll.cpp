@@ -1106,3 +1106,187 @@ bool ScrollController::bar_motion(HtmlView &p_view, const Ref<InputEventMouseMot
 	_set_hover(p_view, hit);
 	return false;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Scroll-driven animations
+
+// The scroll container whose scrolling moves p_node: the nearest ancestor that scrolls, else the document.
+BoxId ViewTimelines::nearest_scroller(NodeId p_node) const {
+	const Dom &dom = view->dom;
+	for (NodeId n = p_node == INVALID_NODE ? INVALID_NODE : dom.get(p_node).parent; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		const ComputedStyle *st = view->_style_of(n);
+		if (st && st->is_scroll_container() && n != view->_root_element()) {
+			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+			if (it) {
+				return it->value;
+			}
+		}
+	}
+	return view->layout_tree.boxes.is_empty() ? INVALID_BOX : 0;
+}
+
+// A timeline named by scroll-timeline-name or view-timeline-name on the element or an ancestor, or, through timeline-scope, on a descendant
+// of an ancestor.
+bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &r_source) const {
+	const Dom &dom = view->dom;
+	auto define = [&](NodeId n, const ComputedStyle &st) -> bool {
+		if (st.scroll_timeline_name == p_name) {
+			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+			if (n == view->_root_element()) {
+				r_source.scroller = 0;
+			} else if (it) {
+				r_source.scroller = it->value;
+			} else {
+				return false;
+			}
+			const int a = st.scroll_timeline_axis;
+			r_source.axis = a == 1 || a == 2 ? 0 : 1;
+			return true;
+		}
+		if (st.view_timeline_name == p_name) {
+			r_source.view = true;
+			r_source.subject = n;
+			r_source.scroller = nearest_scroller(n);
+			const int a = st.view_timeline_axis;
+			r_source.axis = a == 1 || a == 2 ? 0 : 1;
+			r_source.inset[0] = st.view_timeline_inset[0];
+			r_source.inset[1] = st.view_timeline_inset[1];
+			return r_source.scroller != INVALID_BOX;
+		}
+		return false;
+	};
+	for (NodeId n = p_from; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		if (const ComputedStyle *st = view->_style_of(n)) {
+			if (define(n, *st)) {
+				return true;
+			}
+		}
+	}
+	for (NodeId scope = p_from; scope != INVALID_NODE && dom.is_alive(scope) && dom.get(scope).type == NODE_ELEMENT; scope = dom.get(scope).parent) {
+		const ComputedStyle *ss = view->_style_of(scope);
+		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(StringName("all")))) {
+			continue;
+		}
+		for (NodeId d = dom.next_in_tree_order(scope, scope); d != INVALID_NODE; d = dom.next_in_tree_order(d, scope)) {
+			if (dom.get(d).type != NODE_ELEMENT) {
+				continue;
+			}
+			if (const ComputedStyle *st = view->_style_of(d)) {
+				if (define(d, *st)) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+bool ViewTimelines::resolve(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const {
+	r_source = Source();
+	switch (p_ref.kind) {
+		case TimelineRef::SCROLL: {
+			if (p_ref.scroller == 1) {
+				r_source.scroller = 0;
+			} else if (p_ref.scroller == 2) {
+				HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(p_subject);
+				const ComputedStyle *st = view->_style_of(p_subject);
+				if (!it || !st || !st->is_scroll_container()) {
+					return false;
+				}
+				r_source.scroller = p_subject == view->_root_element() ? 0 : it->value;
+			} else {
+				r_source.scroller = nearest_scroller(p_subject);
+			}
+			r_source.axis = p_ref.axis == 1 || p_ref.axis == 2 ? 0 : 1;
+			return r_source.scroller != INVALID_BOX;
+		}
+		case TimelineRef::VIEW:
+			r_source.view = true;
+			r_source.subject = p_subject;
+			r_source.scroller = nearest_scroller(p_subject);
+			r_source.axis = p_ref.axis == 1 || p_ref.axis == 2 ? 0 : 1;
+			r_source.inset[0] = p_ref.inset[0];
+			r_source.inset[1] = p_ref.inset[1];
+			return r_source.scroller != INVALID_BOX;
+		case TimelineRef::NAMED:
+			return find_named(p_subject, p_ref.name, r_source);
+		default:
+			return false;
+	}
+}
+
+bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_def, double &r_progress) {
+	const LayoutTree &t = view->layout_tree;
+	Source src;
+	if (t.boxes.size() < 2 || !resolve(p_subject, p_def.timeline, src) || src.scroller >= t.boxes.size()) {
+		return false;
+	}
+	const int axis = src.axis;
+	const float offset = (src.scroller == 0 ? view->document_scroll : t.boxes[src.scroller].scroll_offset)[axis];
+	const float max = view->_max_scroll(src.scroller)[axis];
+	// The named ranges of the timeline, as scroll offsets: {start, end}.
+	float whole[2] = { 0.0f, max };
+	float cover[2], contain[2], entry[2], exit_range[2];
+	if (src.view) {
+		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(src.subject);
+		if (!it) {
+			return false;
+		}
+		const Box &sb = t.boxes[it->value];
+		const float port = view->_scrollport_size(src.scroller)[axis];
+		const Vector2 origin = src.scroller == 0 ? Vector2() : t.boxes[src.scroller].scrollport_rect().position;
+		const float s0 = sb.border_rect.position[axis] - origin[axis];
+		const float s1 = s0 + sb.border_rect.size[axis];
+		const float a = src.inset[0].kind == Length::AUTO ? 0.0f : src.inset[0].resolve(port);
+		const float b = src.inset[1].kind == Length::AUTO ? 0.0f : src.inset[1].resolve(port);
+		cover[0] = s0 - port + b;
+		cover[1] = s1 - a;
+		const float o1 = s1 - (port - b), o2 = s0 - a;
+		contain[0] = MIN(o1, o2);
+		contain[1] = MAX(o1, o2);
+		entry[0] = s0 - port + b;
+		entry[1] = s1 - (port - b);
+		exit_range[0] = s0 - a;
+		exit_range[1] = s1 - a;
+		whole[0] = cover[0];
+		whole[1] = cover[1];
+	} else if (max <= 0.0f) {
+		return false; // nothing to scroll: the timeline is inactive
+	}
+	auto point = [&](const RangePoint &p_point, bool p_end) -> float {
+		const float *range = whole;
+		if (src.view) {
+			switch (p_point.name) {
+				case RangePoint::COVER:
+					range = cover;
+					break;
+				case RangePoint::CONTAIN:
+					range = contain;
+					break;
+				case RangePoint::ENTRY:
+				case RangePoint::ENTRY_CROSSING:
+					range = entry;
+					break;
+				case RangePoint::EXIT:
+				case RangePoint::EXIT_CROSSING:
+					range = exit_range;
+					break;
+				default:
+					break;
+			}
+		}
+		float percent = p_end ? 100.0f : 0.0f, px = 0.0f;
+		if (p_point.offset.kind != Length::AUTO) {
+			percent = p_point.offset.percent;
+			px = p_point.offset.px;
+		}
+		return range[0] + (range[1] - range[0]) * percent / 100.0f + px;
+	};
+	const float a0 = point(p_def.range_start, false);
+	const float a1 = point(p_def.range_end, true);
+	if (a1 - a0 <= 0.0001f) {
+		return false;
+	}
+	r_progress = (offset - a0) / (a1 - a0);
+	return true;
+}
