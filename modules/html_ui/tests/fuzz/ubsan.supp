@@ -1,0 +1,5 @@
+# Third-party code (lexbor and friends) is full of benign narrowing the implicit-conversion checks flag; what the fuzz targets look
+# for is in modules/html_ui and the engine code it calls.
+implicit-integer-sign-change:thirdparty/
+implicit-signed-integer-truncation:thirdparty/
+implicit-unsigned-integer-truncation:thirdparty/

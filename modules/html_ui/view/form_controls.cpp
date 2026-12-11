@@ -1876,7 +1876,13 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 		return;
 	}
 	st->blink += p_delta;
-	if (st->blink >= CARET_BLINK_HALF_PERIOD) {
+	if (!caret_blink_enabled) {
+		st->blink = 0.0;
+		if (!st->caret_on) {
+			st->caret_on = true;
+			_touch(p_view, node);
+		}
+	} else if (st->blink >= CARET_BLINK_HALF_PERIOD) {
 		st->blink = Math::fmod(st->blink, (double)CARET_BLINK_HALF_PERIOD);
 		st->caret_on = !st->caret_on;
 		if (st->anchor == st->caret) {

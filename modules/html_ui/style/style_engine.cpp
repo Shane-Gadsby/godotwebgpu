@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_limits.h"
 #include "presentational_hints.h"
 #include "style_engine_impl.h"
 #include "ua_stylesheet.gen.h"
@@ -1904,6 +1905,8 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		}
 		if (p == CSS_PROP_FONT_SIZE) {
 			css_apply_font_size_keyword(s, r_kw, env.text_scale);
+			// The text server multiplies a size by 64 in an int: 1e9px (a typo, a hostile page) overflowed it. Browsers clamp too.
+			s.font_size = Math::is_finite(s.font_size) ? CLAMP(s.font_size, 0.0f, CSS_MAX_FONT_SIZE) : 16.0f;
 			if (is_root) {
 				ctx.root_font_size = s.font_size;
 				root_font_size = s.font_size;
@@ -2096,6 +2099,11 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 	return marked;
 }
 
+void StyleEngine::set_max_animations(int32_t p_max) {
+	impl->max_animations = MAX(0, p_max);
+	impl->warned_animations = false;
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
@@ -2170,6 +2178,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	I.filter = AncestorFilter();
 	while (!stack.is_empty()) {
+		if (UpdateBudget::exceeded()) {
+			break; // The view discards this update (view/html_view.cpp); what is half styled is never laid out.
+		}
 		Frame &top = stack[stack.size() - 1];
 		if (top.next == INVALID_NODE) {
 			if (top.bloom) {

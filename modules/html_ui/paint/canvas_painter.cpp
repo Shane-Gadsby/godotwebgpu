@@ -1047,6 +1047,9 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
 void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf) {
+	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
+		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
+	}
 	if (!p_msdf) {
 		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
 		return;

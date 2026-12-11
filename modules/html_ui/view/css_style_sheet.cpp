@@ -35,9 +35,15 @@
 void CssStyleSheet::_parse() const {
 	data = HtmlUI::CssStyleSheetData();
 	data.source = source;
-	HtmlUI::css_parse_stylesheet(source, data);
+	HtmlUI::css_parse_stylesheet(source, data, has_limits ? &limits : nullptr);
 	data.source_path = get_path();
 	data_valid = true;
+}
+
+void CssStyleSheet::set_limits(const HtmlUI::Limits &p_limits) {
+	has_limits = true;
+	limits = p_limits;
+	data_valid = false;
 }
 
 void CssStyleSheet::set_source(const String &p_source) {

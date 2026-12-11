@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/error/error_macros.h"
+#include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
 
