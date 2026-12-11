@@ -70,7 +70,7 @@ with a count, `auto-fill` or `auto-fit`. Named lines and areas work.
 - `transform` and `transform-origin`: `translate`, `translateX/Y`, `rotate`, `scale`, `scaleX/Y`, `skew`, `skewX/Y` and
   `matrix`, in two dimensions.
 - `cursor`, `pointer-events`, `user-select`.
-- `content` on `::before` and `::after` (strings, `attr()`).
+- `content` on `::before`, `::after` and `::marker` (strings, `attr()`, quotes, `counter()` and `counters()`).
 
 ### Text
 
@@ -78,6 +78,12 @@ with a count, `auto-fill` or `auto-fit`. Named lines and areas work.
 `font-kerning`, `line-height`, `letter-spacing`, `word-spacing`, `text-align`, `text-align-last`, `text-indent`,
 `text-transform`, `text-decoration` (line, colour, style, thickness), `text-overflow` (`clip`, `ellipsis`), `white-space`,
 `word-break`, `overflow-wrap` (`word-wrap`), `tab-size`, `direction`, `list-style`.
+
+### Counters and list numbering
+
+`counter-reset`, `counter-increment` and `counter-set` with `counter(name)`, `counter(name, style)` and `counters(name, ".")` in `content`, scoped and inherited as in CSS Lists 3: a counter lives in the element that resets it, its descendants and its following siblings, and a reset next to a sibling's counter of the same name replaces it, while a reset below it nests (so `counters()` can print `1.2.3`). `<ol>`, `<ul>` and `<menu>` reset the implicit `list-item` counter, `display: list-item` increments it, and `<ol start>`, `<ol reversed>` and `<li value>` move it, so `li::before { content: counter(list-item) }` agrees with the marker. Counter styles: `decimal`, `decimal-leading-zero`, `lower-alpha`, `upper-alpha`, `lower-latin`, `upper-latin`, `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`, `square` and `none`; the same names work for `list-style-type`. `::marker { content: ... }` replaces a marker's text. A value an alphabetic or roman style cannot show (zero, negative, past 3999) falls back to decimal. Not supported: `@counter-style`, a string or custom name as `list-style-type`, `reversed()` in `counter-reset`, and counters on `display: contents` elements.
+
+A document that uses counters of its own is laid out in full whenever something in it changes, because a counter's value depends on everything before it. Plain lists keep the incremental path.
 
 Text is shaped by the engine's text server, so complex scripts, right-to-left text and fallback fonts work as they do in
 Godot's own controls.
@@ -95,7 +101,18 @@ A transition starts when a computed value changes: a class toggled from script, 
 ### Custom properties
 
 `--name: value` declared anywhere, read with `var(--name, fallback)`. They inherit. Declared on `:root` they are the
-palette and spacing scale of the whole UI. `@property` registers a typed custom property.
+palette and spacing scale of the whole UI.
+
+`@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }` registers a typed custom property, as in the CSS Properties and Values API Level 1:
+
+- `syntax` takes `*` (anything), or alternatives joined with `|` of `<length>`, `<number>`, `<percentage>`, `<length-percentage>`, `<color>`, `<image>`, `<url>`, `<integer>`, `<angle>`, `<time>`, `<resolution>`, `<transform-function>`, `<transform-list>`, `<custom-ident>` and keywords, with `+` (space separated list) or `#` (comma separated list) after a data type.
+- The computed value is typed: `2em` becomes `40px` where the font size is 20 px (and a child that inherits it gets `40px`, not its own `2em`), `0.25turn` becomes `90deg`, `500ms` becomes `0.5s`, `calc()` is reduced, colours are resolved (`currentcolor` stays a keyword).
+- A value that does not match the syntax (after `var()` substitution) is invalid at computed-value time and the property takes its initial value.
+- `inherits: false` stops a child inheriting the value; it gets the initial value instead.
+- A registration is ignored whole when `syntax` or `inherits` is missing or invalid, when a typed syntax has no `initial-value`, or when the `initial-value` does not match the syntax or depends on something else (`em`, `rem`, `currentcolor`, `var()`).
+- Transitions and `@keyframes` animate a registered property by its type: an `<angle>` or `<length>` moves smoothly, a `<color>` blends, alternatives that differ in kind flip at 50%. This is the way to animate a gradient angle or colour stop (`background: linear-gradient(var(--angle), ...)` with `@keyframes { to { --angle: 360deg } }`), and `transition: all` includes registered properties. An unregistered custom property only flips at 50% in keyframes, and in a transition only with `transition-behavior: allow-discrete`.
+- The values the animations produce reach every `var()` that reads the property and every descendant that inherits it, so an animated registration restyles the element and its inheriting subtree each frame; keep the animated property on a small subtree.
+- Not supported: `CSS.registerProperty()` from script, and viewport units in an `initial-value` follow the view as it was when the stylesheet was read.
 
 ## Units and values
 
@@ -122,7 +139,7 @@ relative to the view, not to the window.
 | `@keyframes` | Names, percentages, `from` and `to` |
 | `@supports` | Property and value tests |
 | `@import` | A stylesheet by path |
-| `@property` | Registered custom properties |
+| `@property` | Registered custom properties: `syntax`, `inherits`, `initial-value`, typed, inherited or not, animatable |
 
 ## Godot extensions
 
@@ -215,7 +232,7 @@ If a stylesheet uses these, the declaration or rule is ignored, and the rest of 
 | Scripting | JavaScript. `<script>` elements, `javascript:` URLs and inline `onclick="..."` code do nothing. Use `on:click="_method"` instead, which names a GDScript method |
 | Other | `@font-face` `unicode-range`, `env()`, `image-set()`, `<canvas>`, `<video>`, `<iframe>`, `<svg>` (use `<img>` with a raster image or a `<godot-slot>`) |
 
-If you need one of them in a jam, there is nearly always a way around: a counter is a value you write from script, a filter
+If you need one of them in a jam, there is nearly always a way around: a filter
 is a pre-baked image or a `<godot-slot>` hosting a Godot Control with a shader. The
 [Jam Cheatsheet](HTML-UI-Jam-Cheatsheet) has the common ones.
 
