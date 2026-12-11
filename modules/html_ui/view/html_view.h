@@ -36,6 +36,7 @@
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
+#include "html_accessibility.h"
 #include "html_binding.h" // binding
 #include "html_component.h" // components
 #include "html_document.h"
@@ -66,6 +67,37 @@ public:
 		TEXT_RENDERING_MSDF, // always multichannel signed distance field glyphs
 	};
 
+	// Accessibility preferences (view/html_view_accessibility.cpp). Auto asks the project settings under
+	// html_ui/accessibility/, and those the operating system.
+	enum ColorScheme {
+		COLOR_SCHEME_AUTO,
+		COLOR_SCHEME_LIGHT,
+		COLOR_SCHEME_DARK,
+	};
+	enum MotionPreference {
+		MOTION_AUTO,
+		MOTION_NO_PREFERENCE,
+		MOTION_REDUCE,
+	};
+	enum ContrastPreference {
+		CONTRAST_AUTO,
+		CONTRAST_NO_PREFERENCE,
+		CONTRAST_MORE,
+		CONTRAST_LESS,
+	};
+	enum ForcedColors {
+		FORCED_COLORS_AUTO,
+		FORCED_COLORS_NONE,
+		FORCED_COLORS_ACTIVE,
+	};
+	enum ColorVision {
+		COLOR_VISION_NONE,
+		COLOR_VISION_PROTANOPIA,
+		COLOR_VISION_DEUTERANOPIA,
+		COLOR_VISION_TRITANOPIA,
+		COLOR_VISION_ACHROMATOPSIA,
+	};
+
 	struct NodeRef {
 		HtmlUI::NodeId id = HtmlUI::INVALID_NODE;
 		uint32_t generation = 0;
@@ -76,6 +108,8 @@ private:
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
+	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
+	friend class HtmlUI::AccessibilityBuilder;
 
 	struct Listener {
 		StringName type;
@@ -185,6 +219,29 @@ private:
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
 
+	// ---- Accessibility ----
+	HtmlUI::Accessibility a11y{ this };
+	ColorScheme color_scheme = COLOR_SCHEME_AUTO;
+	MotionPreference reduced_motion = MOTION_AUTO;
+	ContrastPreference contrast = CONTRAST_AUTO;
+	ForcedColors forced_colors = FORCED_COLORS_AUTO;
+	float text_scale = 1.0f;
+	float min_font_size = 0.0f;
+	ColorVision color_vision = COLOR_VISION_NONE;
+	bool color_vision_correction = false;
+	Ref<ShaderMaterial> color_vision_material;
+	struct ProjectAccessibility { // html_ui/accessibility/* as last read
+		int color_scheme = 0, reduced_motion = 0, contrast = 0, forced_colors = 0, color_vision = 0;
+		float text_scale = 1.0f, min_font_size = 0.0f;
+		bool color_vision_correction = false;
+	} project_a11y;
+	void _refresh_accessibility_settings();
+	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
+	void _update_color_vision();
+	void _a11y_frame();
+	void _a11y_notification_update();
+	static void _bind_accessibility_methods();
+
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
@@ -262,6 +319,7 @@ protected:
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
+	virtual RID get_focused_accessibility_element() const override;
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
@@ -337,6 +395,32 @@ public:
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
+	// ---- Accessibility (view/html_view_accessibility.cpp; DESIGN.md "Accessibility") ----
+	void set_color_scheme(ColorScheme p_scheme);
+	ColorScheme get_color_scheme() const { return color_scheme; }
+	void set_reduced_motion(MotionPreference p_preference);
+	MotionPreference get_reduced_motion() const { return reduced_motion; }
+	void set_contrast(ContrastPreference p_preference);
+	ContrastPreference get_contrast() const { return contrast; }
+	void set_forced_colors(ForcedColors p_mode);
+	ForcedColors get_forced_colors() const { return forced_colors; }
+	void set_text_scale(float p_scale);
+	float get_text_scale() const { return text_scale; }
+	void set_min_font_size(float p_size);
+	float get_min_font_size() const { return min_font_size; }
+	void set_color_vision(ColorVision p_mode);
+	ColorVision get_color_vision() const { return color_vision; }
+	void set_color_vision_correction(bool p_correct);
+	bool get_color_vision_correction() const { return color_vision_correction; }
+	void refresh_accessibility_settings() { _refresh_accessibility_settings(); } // after changing html_ui/accessibility/* from script
+	Array audit_accessibility();
+	Dictionary get_accessibility_tree();
+	String get_accessibility_tree_text();
+	void announce(const String &p_text, bool p_assertive = false);
+	HtmlUI::Accessibility &get_accessibility() { return a11y; }
+	// What a screen reader asked an element to do (the callable behind each accessibility action).
+	void _accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action);
+
 	// ---- Native API (HtmlElement, tests, other packages) ----
 	HtmlUI::Dom &get_dom() { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
@@ -393,3 +477,8 @@ public:
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
+VARIANT_ENUM_CAST(HtmlView::ColorScheme);
+VARIANT_ENUM_CAST(HtmlView::MotionPreference);
+VARIANT_ENUM_CAST(HtmlView::ContrastPreference);
+VARIANT_ENUM_CAST(HtmlView::ForcedColors);
+VARIANT_ENUM_CAST(HtmlView::ColorVision);

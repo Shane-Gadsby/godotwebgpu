@@ -149,6 +149,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.user_select = p.user_select;
 	s.text_rendering = p.text_rendering;
 	s.image_rendering = p.image_rendering;
+	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
 	s.font_variation_settings = p.font_variation_settings;
 	s.text_wrap_style = p.text_wrap_style;
@@ -352,6 +353,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_USER_SELECT, user_select)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_IMAGE_RENDERING, image_rendering)
+			CP(CSS_PROP_FORCED_COLOR_ADJUST, forced_color_adjust)
 			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
 			CP(CSS_PROP_HYPHENS, hyphens)
@@ -1340,12 +1342,13 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			StyleContext fctx = ctx;
 			const ComputedStyle &parent = ctx.parent ? *ctx.parent : css_initial_style();
 			fctx.font_basis = &parent;
+			fctx.absolute_scale = ctx.text_scale;
 			static const CssKeyword sizes[] = { { "xx-small", 0 }, { "x-small", 1 }, { "small", 2 }, { "medium", 3 }, { "large", 4 }, { "x-large", 5 }, { "xx-large", 6 }, { "xxx-large", 7 } };
 			if (read_kw(r, sizes, v)) {
 				if (!r.at_end()) {
 					return false;
 				}
-				s.font_size = FONT_SIZE_TABLE[v];
+				s.font_size = FONT_SIZE_TABLE[v] * ctx.text_scale;
 				ctx.font_size_keyword = v;
 				return true;
 			}
@@ -1914,6 +1917,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.border_image_repeat_y = (uint8_t)b;
 			return true;
 		}
+		case CSS_PROP_FORCED_COLOR_ADJUST:
+			if (!kw_only(r, kw_forced_color_adjust, v)) {
+				return false;
+			}
+			s.forced_color_adjust = (uint8_t)v;
+			return true;
 		case CSS_PROP_IMAGE_RENDERING:
 			if (!kw_only(r, kw_image_rendering, v)) {
 				return false;
@@ -2342,14 +2351,14 @@ static float _snap_border_width(float w) {
 	return w < 1.0f ? 1.0f : Math::floor(w);
 }
 
-void css_apply_font_size_keyword(ComputedStyle &s, int p_keyword) {
+void css_apply_font_size_keyword(ComputedStyle &s, int p_keyword, float p_scale) {
 	if (p_keyword < 0 || p_keyword > 7) {
 		return;
 	}
 	// Blink: keyword sizes use the fixed-width default (13px for medium) for a lone `monospace` family.
 	static const float mono[8] = { 9, 10, 12, 13, 16, 20, 26, 39 };
 	bool is_mono = s.font_family.size() == 1 && s.font_family[0] == "monospace";
-	s.font_size = is_mono ? mono[p_keyword] : FONT_SIZE_TABLE[p_keyword];
+	s.font_size = (is_mono ? mono[p_keyword] : FONT_SIZE_TABLE[p_keyword]) * p_scale;
 }
 
 void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_is_root) {
@@ -2637,6 +2646,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(user_select)
 	PAINT(text_rendering)
 	PAINT(image_rendering)
+	PAINT(forced_color_adjust)
 	LAYOUT(font_variant)
 	LAYOUT(font_variation_settings)
 	LAYOUT(text_wrap_style)

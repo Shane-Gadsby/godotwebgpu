@@ -602,6 +602,7 @@ struct ComputedStyle {
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
+	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80

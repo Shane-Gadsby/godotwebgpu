@@ -337,6 +337,7 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 		env.device_pixel_ratio = ds->screen_get_scale(screen);
 		env.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
 		env.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
+		env.prefers_contrast = ds->accessibility_should_increase_contrast() > 0 ? 1 : 0;
 		if (ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE)) {
 			env.hover = false;
 			env.pointer_fine = false;
@@ -345,11 +346,12 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
 	}
+	_apply_accessibility_environment(env);
 	return env;
 }
 
 static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
-	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
 }
 
 void HtmlView::queue_update() {
@@ -531,6 +533,9 @@ void HtmlView::_update(bool p_force) {
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
+	if (laid_out) {
+		a11y.mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
+	}
 	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
 	if (t_list_done < t_layout_done) {
 		t_list_done = t_layout_done; // Nothing to paint.
@@ -592,6 +597,7 @@ void HtmlView::_frame(double p_delta) {
 	forms.tick(*this, p_delta); // forms: caret blink
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	_a11y_frame();
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
@@ -798,14 +804,27 @@ void HtmlView::_notification(int p_what) {
 			style_full = true;
 			paint_forced = true;
 			queue_update();
+			_refresh_accessibility_settings();
+			if (ProjectSettings::get_singleton() && !ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
+				ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
+			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
+				ProjectSettings::get_singleton()->disconnect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
+			}
 			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
 				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
 		} break;
 		case NOTIFICATION_CHILD_ORDER_CHANGED: {
 			_on_children_changed();
+		} break;
+		case NOTIFICATION_ACCESSIBILITY_UPDATE: {
+			_a11y_notification_update();
+		} break;
+		case NOTIFICATION_ACCESSIBILITY_INVALIDATE: {
+			a11y.reset_sync();
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
@@ -1408,6 +1427,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
+
+	_bind_accessibility_methods();
 
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 

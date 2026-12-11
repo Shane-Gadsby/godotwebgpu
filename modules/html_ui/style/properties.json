@@ -80,6 +80,7 @@
 {"name": "user-select", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "-godot-text-rendering", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "image-rendering", "inherited": 1, "initial": "auto", "anim": "discrete"},
+{"name": "forced-color-adjust", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "font-variation-settings", "inherited": 1, "initial": "normal", "anim": "discrete"},
 {"name": "font-variant-caps", "inherited": 1, "initial": "normal", "anim": "discrete"},
 {"name": "font-variant-ligatures", "inherited": 1, "initial": "normal", "anim": "discrete"},

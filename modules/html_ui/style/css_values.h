@@ -205,6 +205,8 @@ struct StyleContext {
 	const ComputedStyle *parent = nullptr;
 	const ComputedStyle *font_basis = nullptr; // What em/ex/ch/lh refer to: style normally, parent for font-size.
 	float root_font_size = 16.0f;
+	float text_scale = 1.0f; // MediaEnvironment::text_scale
+	float absolute_scale = 1.0f; // Multiplies absolute and viewport lengths; set to text_scale only while font-size is parsed
 	float viewport_w = 1280.0f;
 	float viewport_h = 720.0f;
 	// Container query length units (cqw, cqh, cqi, cqb, cqmin, cqmax): the content box of the nearest ancestor query container
@@ -383,7 +385,10 @@ void css_style_inherit_from(const ComputedStyle &p_parent, ComputedStyle &r_styl
 // Post-cascade fix-ups: border/outline widths (0 for none, snapped), blockification, overflow combinations.
 void css_style_finalize(ComputedStyle &r_style, const ComputedStyle *p_parent, bool p_is_root);
 // Applies the font-size keyword (0..7, from StyleContext::font_size_keyword) for the style's family: monospace is 13px at medium.
-void css_apply_font_size_keyword(ComputedStyle &r_style, int p_keyword);
+void css_apply_font_size_keyword(ComputedStyle &r_style, int p_keyword, float p_scale = 1.0f);
+// forced-colors: active (style/forced_colors.cpp): replaces the author colours of a computed style by the system palette
+// (CSS Color Adjust 1 section 3), unless the element says forced-color-adjust: none.
+void css_apply_forced_colors(ComputedStyle &r_style, const ComputedStyle *p_parent, const Dom &p_dom, NodeId p_node, bool p_is_root, bool p_dark);
 // Orders properties so that dependencies (font-size, color, line-height) compute first.
 const uint16_t *css_property_apply_order(int &r_count);
 

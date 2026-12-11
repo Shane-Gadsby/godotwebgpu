@@ -362,6 +362,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.style = &p_style;
 	c.parent = p_parent;
 	c.root_font_size = root_font_size;
+	c.text_scale = env.text_scale;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -1612,7 +1613,8 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		resolve_cq_context(ctx, &p_dom, p_node, p_pseudo != PSEUDO_ELEMENT_NONE);
 	}
 	if (is_root) {
-		ctx.root_font_size = 16.0f;
+		s.font_size = 16.0f * env.text_scale; // The initial font-size is medium
+		ctx.root_font_size = s.font_size;
 	}
 
 	// Custom properties.
@@ -1750,7 +1752,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			}
 		}
 		if (p == CSS_PROP_FONT_SIZE) {
-			css_apply_font_size_keyword(s, r_kw);
+			css_apply_font_size_keyword(s, r_kw, env.text_scale);
 			if (is_root) {
 				ctx.root_font_size = s.font_size;
 				root_font_size = s.font_size;
@@ -1766,7 +1768,16 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			s.text_decoration_color = s.color;
 		}
 	}
+	if (env.min_font_size > 0.0f && s.font_size < env.min_font_size) {
+		s.font_size = env.min_font_size;
+		if (is_root) {
+			ctx.root_font_size = root_font_size = s.font_size;
+		}
+	}
 	css_style_finalize(s, p_parent, is_root);
+	if (env.forced_colors) {
+		css_apply_forced_colors(s, p_parent, p_dom, p_node, is_root, env.prefers_dark);
+	}
 }
 
 // ---- StyleEngine ----
@@ -1793,7 +1804,7 @@ void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
+	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
 	impl->env = p_env;
 	if (!same) {
 		impl->index_valid = false;
