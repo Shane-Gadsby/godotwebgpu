@@ -533,6 +533,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 	last_mouse_pos = p_event->get_position();
 	if (p_event->is_pressed()) {
 		keyboard_modality = false;
+		if (button == 0) {
+			_popover_pointer_down(node);
+		}
 		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
 			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
 			forms.close_popup(*this);
@@ -598,6 +601,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
 		forms.mouse_release(*this, p_event); // forms
+		if (button == 0) {
+			_popover_pointer_up(node); // light dismiss
+		}
 		if (_alive(active_chain)) {
 			_set_active_chain(active_chain.id, false);
 		}
@@ -1282,6 +1288,9 @@ void HtmlView::_default_click_action(NodeId p_node) {
 		if (dom.has_attribute(n, names().disabled)) {
 			return;
 		}
+		if (node.tag == names().button || node.tag == names().input) {
+			_popover_invoker_activate(n); // popovertarget; a button that also submits a form still does
+		}
 		if (node.tag == names().input) {
 			const String *type_attr = dom.get_attribute(n, names().type);
 			const String type = type_attr ? type_attr->to_lower() : String("text");
@@ -1442,7 +1451,7 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			accept_event();
 			return;
 		}
-		if (kc == Key::ESCAPE && !p_event->is_echo() && cancel_handled_event != p_event.ptr() && _top_modal() != INVALID_NODE) {
+		if (kc == Key::ESCAPE && !p_event->is_echo() && cancel_handled_event != p_event.ptr() && _popover_cancel_target() != INVALID_NODE) {
 			request_cancel(); // the top modal dialog gets `cancel` and closes unless the page prevents it
 			accept_event();
 			return;

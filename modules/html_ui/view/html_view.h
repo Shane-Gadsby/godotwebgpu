@@ -318,6 +318,41 @@ private:
 	Vector2 cursor_style_pos = Vector2(-1e9f, -1e9f);
 	LocalVector<SmoothScroll> smooth_scrolls;
 
+	// ---- Popovers (view/html_view_popover.cpp) ----
+	enum PopoverType {
+		POPOVER_NONE,
+		POPOVER_AUTO,
+		POPOVER_HINT,
+		POPOVER_MANUAL,
+	};
+	struct PopoverEntry {
+		NodeRef node;
+		NodeRef invoker;
+		NodeRef previous_focus; // restored when it hides with focus inside
+		PopoverType type = POPOVER_AUTO;
+	};
+	struct PendingToggle {
+		NodeRef node;
+		NodeRef source;
+		bool opened = false;
+	};
+	Vector<PopoverEntry> popovers; // the popovers that are showing, oldest first
+	Vector<PendingToggle> pending_toggles; // `toggle` events, fired at the start of the next update
+	NodeRef popover_down_target; // light dismiss: the popover the press went down in (none: outside every popover)
+	bool popover_down_valid = false;
+	PopoverType _popover_type(HtmlUI::NodeId p_node) const;
+	int _popover_index(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _nearest_open_popover(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _topmost_popover_ancestor(HtmlUI::NodeId p_node, HtmlUI::NodeId p_invoker, bool p_hint) const;
+	void _popover_hide_all_until(HtmlUI::NodeId p_endpoint, bool p_focus_previous, bool p_hints_only = false);
+	void _popover_finish_hide(int p_index, bool p_focus_previous, bool p_fire_events);
+	bool _popover_invoker_activate(HtmlUI::NodeId p_invoker);
+	HtmlUI::NodeId _popover_cancel_target() const; // the top layer's topmost thing Escape closes: a modal dialog or an auto popover
+	void _popover_pointer_down(HtmlUI::NodeId p_target);
+	void _popover_pointer_up(HtmlUI::NodeId p_target);
+	void _sync_popovers();
+	void _popover_focus_into(HtmlUI::NodeId p_popover);
+
 	void _sync_scopes();
 	void _sync_device();
 	void _sync_prompts();
@@ -560,6 +595,13 @@ public:
 	bool is_animating() const { return animating; }
 	void note_input_event(const Ref<InputEvent> &p_event);
 	virtual void input(const Ref<InputEvent> &p_event) override;
+
+	// Popovers (HtmlElement.show_popover / hide_popover / toggle_popover, the popover attribute, popovertarget).
+	bool popover_show(HtmlUI::NodeId p_popover, HtmlUI::NodeId p_invoker = HtmlUI::INVALID_NODE);
+	bool popover_hide(HtmlUI::NodeId p_popover);
+	bool popover_toggle(HtmlUI::NodeId p_popover, int p_force = -1, HtmlUI::NodeId p_invoker = HtmlUI::INVALID_NODE);
+	bool popover_is_open(HtmlUI::NodeId p_popover) const;
+	String popover_get_type(HtmlUI::NodeId p_popover) const;
 
 	// Dialogs (HtmlElement.show / show_modal / close).
 	void dialog_show(HtmlUI::NodeId p_dialog, bool p_modal);

@@ -250,6 +250,9 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_strength"), &HtmlEvent::get_strength);
 	ClassDB::bind_method(D_METHOD("get_progress"), &HtmlEvent::get_progress);
 	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlEvent::get_return_value);
+	ClassDB::bind_method(D_METHOD("get_old_state"), &HtmlEvent::get_old_state);
+	ClassDB::bind_method(D_METHOD("get_new_state"), &HtmlEvent::get_new_state);
+	ClassDB::bind_method(D_METHOD("get_source"), &HtmlEvent::get_source);
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "type"), "", "get_type");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "target", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_target");
@@ -289,6 +292,9 @@ void HtmlEvent::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "strength"), "", "get_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "progress"), "", "get_progress");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "", "get_return_value");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "old_state"), "", "get_old_state");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "new_state"), "", "get_new_state");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "source", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_source");
 
 	BIND_ENUM_CONSTANT(PHASE_NONE);
 	BIND_ENUM_CONSTANT(PHASE_CAPTURING);

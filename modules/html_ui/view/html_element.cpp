@@ -645,6 +645,54 @@ String HtmlElement::get_return_value() const {
 	return view->dialog_get_return_value(node);
 }
 
+void HtmlElement::show_popover(const Ref<HtmlElement> &p_source) {
+	ELEMENT_VIEW_VOID();
+	NodeId source = INVALID_NODE;
+	if (p_source.is_valid()) {
+		HtmlView *sv = p_source->_view();
+		if (sv == view) {
+			source = p_source->node;
+		}
+	}
+	view->popover_show(node, source);
+}
+
+void HtmlElement::hide_popover() {
+	ELEMENT_VIEW_QUIET();
+	view->popover_hide(node);
+}
+
+bool HtmlElement::toggle_popover(const Variant &p_force, const Ref<HtmlElement> &p_source) {
+	ELEMENT_VIEW(false);
+	NodeId source = INVALID_NODE;
+	if (p_source.is_valid() && p_source->_view() == view) {
+		source = p_source->node;
+	}
+	const int force = p_force.get_type() == Variant::NIL ? -1 : (bool)p_force ? 1 : 0;
+	return view->popover_toggle(node, force, source);
+}
+
+bool HtmlElement::is_popover_open() const {
+	ELEMENT_VIEW(false);
+	return view->popover_is_open(node);
+}
+
+void HtmlElement::set_popover(const String &p_type) {
+	ELEMENT_VIEW_VOID();
+	const String t = p_type.strip_edges().to_lower();
+	if (t.is_empty() || t == "none") {
+		view->get_dom().remove_attribute(node, StringName("popover"));
+	} else {
+		view->get_dom().set_attribute(node, StringName("popover"), t);
+	}
+	view->queue_update();
+}
+
+String HtmlElement::get_popover() const {
+	ELEMENT_VIEW(String());
+	return view->popover_get_type(node);
+}
+
 bool HtmlElement::is_inert() const {
 	ELEMENT_VIEW(false);
 	return view->is_node_inert(node);
@@ -741,5 +789,12 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_return_value", "value"), &HtmlElement::set_return_value);
 	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlElement::get_return_value);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlElement::is_inert);
+	ClassDB::bind_method(D_METHOD("show_popover", "source"), &HtmlElement::show_popover, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("hide_popover"), &HtmlElement::hide_popover);
+	ClassDB::bind_method(D_METHOD("toggle_popover", "force", "source"), &HtmlElement::toggle_popover, DEFVAL(Variant()), DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("is_popover_open"), &HtmlElement::is_popover_open);
+	ClassDB::bind_method(D_METHOD("set_popover", "type"), &HtmlElement::set_popover);
+	ClassDB::bind_method(D_METHOD("get_popover"), &HtmlElement::get_popover);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "popover"), "set_popover", "get_popover");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "set_return_value", "get_return_value");
 }

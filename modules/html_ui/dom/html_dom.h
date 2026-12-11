@@ -192,6 +192,7 @@ class Dom {
 	bool invalidations_overflowed = false;
 	LocalVector<NodeId> top_layer; // Back to front: the last element is drawn on top (Top Layer, CSS Position 4).
 	uint64_t top_layer_version = 0;
+	HashMap<NodeId, NodeId> implicit_anchors; // popover -> the element that invoked it (position-anchor: auto)
 	void _top_layer_prune(NodeId p_removed_root);
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
 	void _invalidate_dir_auto_from(NodeId p_element);
@@ -256,6 +257,10 @@ public:
 	_FORCE_INLINE_ bool is_in_top_layer(NodeId p_element) const { return p_element < nodes.size() && (nodes[p_element].state & STATE_TOP_LAYER) != 0; }
 	_FORCE_INLINE_ const LocalVector<NodeId> &get_top_layer() const { return top_layer; }
 	_FORCE_INLINE_ uint64_t get_top_layer_version() const { return top_layer_version; }
+	// The implicit anchor of an element (CSS Anchor Positioning 1, 2.3): what `position-anchor: auto` refers to. A popover opened by
+	// a button with popovertarget (or show_popover with a source) has the button.
+	void set_implicit_anchor(NodeId p_element, NodeId p_anchor);
+	NodeId get_implicit_anchor(NodeId p_element) const;
 
 	// Tree mutation. Each marks the affected nodes dirty and bumps the version.
 	void append_child(NodeId p_parent, NodeId p_child);

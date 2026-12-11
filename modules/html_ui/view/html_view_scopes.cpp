@@ -159,6 +159,7 @@ void HtmlView::set_inert(bool p_inert) {
 // Marks the subtrees the modal dialog (or HtmlView.inert) leaves out as inert, and drops dialogs that were closed or removed
 // behind the view's back. Runs at the start of every update, so elements added while a dialog is open are inert too.
 void HtmlView::_sync_scopes() {
+	_sync_popovers();
 	for (int i = modals.size() - 1; i >= 0; i--) {
 		const NodeRef &d = modals[i].dialog;
 		if (!_alive(d) || !dom.has_attribute(d.id, sn().open)) {
@@ -348,6 +349,11 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 }
 
 bool HtmlView::request_cancel() {
+	const NodeId top = _popover_cancel_target();
+	if (top != INVALID_NODE && !(dom.get(top).state & STATE_MODAL)) {
+		popover_hide(top); // an auto popover above the modal dialog (or above everything) closes first
+		return true;
+	}
 	const NodeId d = _top_modal();
 	if (d != INVALID_NODE) {
 		Ref<HtmlEvent> ev = _new_event("cancel", d, false, true);
@@ -761,7 +767,7 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 			}
 		}
 	}
-	if (String(p_action) == "ui_cancel" && _top_modal() != INVALID_NODE) {
+	if (String(p_action) == "ui_cancel" && _popover_cancel_target() != INVALID_NODE) {
 		cancel_handled_event = p_event.ptr();
 		request_cancel();
 		return true;

@@ -150,8 +150,17 @@
 		<member name="progress" type="float" setter="" getter="get_progress">
 			For [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code]: how much of the hold-to-confirm time has passed, 0 to 1.
 		</member>
+		<member name="new_state" type="String" setter="" getter="get_new_state">
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become).
+		</member>
+		<member name="old_state" type="String" setter="" getter="get_old_state">
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover was.
+		</member>
 		<member name="return_value" type="String" setter="" getter="get_return_value">
 			For [code]close[/code] events of a [code]&lt;dialog&gt;[/code]: its return value.
+		</member>
+		<member name="source" type="HtmlElement" setter="" getter="get_source">
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover that a button with [code]popovertarget[/code] (or [method HtmlElement.show_popover]) opened: that button. [code]null[/code] otherwise.
 		</member>
 	</members>
 	<constants>
