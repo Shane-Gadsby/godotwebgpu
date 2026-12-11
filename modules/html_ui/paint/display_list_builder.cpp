@@ -161,7 +161,6 @@ static RoundedRect grow_shape(const RoundedRect &p_shape, float p_amount) {
 	return r;
 }
 
-
 static Transform2D build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
 	Transform2D m;
 	for (const TransformFunction &fn : p_style.transform) {
