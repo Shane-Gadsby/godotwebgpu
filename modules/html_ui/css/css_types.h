@@ -159,6 +159,8 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_PLACEHOLDER,
 	PSEUDO_ELEMENT_SELECTION,
 	PSEUDO_ELEMENT_MARKER,
+	PSEUDO_ELEMENT_FIRST_LINE, // ::first-line: styles the first formatted line of a block container (box_tree/inline layout apply it)
+	PSEUDO_ELEMENT_FIRST_LETTER, // ::first-letter: the first typographic letter unit; a float makes a drop cap
 };
 
 struct SelectorList;

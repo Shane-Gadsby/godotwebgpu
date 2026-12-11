@@ -998,7 +998,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	if (!frag.shaped.is_valid()) {
 		return;
 	}
-	const ComputedStyle *style = box.style;
+	const ComputedStyle *style = frag.style ? frag.style : box.style; // the first line of a block with ::first-line has its own
 	RID run = _run();
 	const Vector2 origin(frag.rect.position.x, frag.baseline);
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
@@ -1175,7 +1175,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 					h = hfloat(hfloat(hfloat(h, gl.advance), gl.x_off), gl.y_off);
 				}
 			}
-			if (const ComputedStyle *style = box.style) {
+			if (const ComputedStyle *style = frag.style ? frag.style : box.style) {
 				h = hfloat(h, style->letter_spacing);
 				h = hfloat(h, style->word_spacing);
 				for (const Shadow &sh : style->text_shadow) {

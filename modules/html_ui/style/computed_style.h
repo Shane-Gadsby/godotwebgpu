@@ -756,6 +756,7 @@ struct StyleResult {
 		NodeId element = INVALID_NODE;
 		PseudoElement which = PSEUDO_ELEMENT_NONE;
 		int32_t style_index = -1;
+		LocalVector<uint16_t> declared; // ::first-line and ::first-letter: the longhands the rules declared (the rest is inherited or initial).
 	};
 	Vector<PseudoStyle> pseudo_styles;
 	// (element << 8 | PseudoElement) -> index in pseudo_styles. Maintained by the style engine. (Contract addition.)

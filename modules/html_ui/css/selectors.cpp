@@ -423,6 +423,10 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_SELECTION;
 		} else if (p_name == "marker") {
 			r_out = PSEUDO_ELEMENT_MARKER;
+		} else if (p_name == "first-line") {
+			r_out = PSEUDO_ELEMENT_FIRST_LINE;
+		} else if (p_name == "first-letter") {
+			r_out = PSEUDO_ELEMENT_FIRST_LETTER;
 		} else {
 			return false;
 		}
@@ -495,7 +499,7 @@ class SelectorParser {
 				// The virtual cursor is an element the view adds (<godot-virtual-cursor>), so its pseudo-element is that tag.
 				simple.type = SEL_TYPE;
 				simple.name = StringName("godot-virtual-cursor");
-			} else if (double_colon || name == "before" || name == "after") {
+			} else if (double_colon || name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
 				// Single-colon ::before and ::after are the CSS 2 spelling every browser keeps.
 				if (!pseudo_element_by_name(name, element)) {
 					return false;

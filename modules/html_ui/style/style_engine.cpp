@@ -2467,6 +2467,39 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 	return marked;
 }
 
+// The properties that apply to ::first-line (and, with p_letter, ::first-letter): fonts, colour, backgrounds, text decoration and
+// shadow, spacing, line height, text transform and vertical alignment; the box properties (margin, padding, border, float and
+// initial-letter) only for ::first-letter.
+static bool first_part_allows(CssProp p_prop, bool p_letter) {
+	static bool built = false;
+	static bool line_table[CSS_PROP_LONGHAND_COUNT];
+	static bool letter_table[CSS_PROP_LONGHAND_COUNT];
+	if (!built) {
+		for (int i = 0; i < CSS_PROP_LONGHAND_COUNT; i++) {
+			const String n = css_property_table[i].name;
+			const bool common = n == "color" || n.begins_with("font") || n == "letter-spacing" || n == "word-spacing" || n == "line-height" || n == "text-transform" || n.begins_with("text-decoration") || n.begins_with("text-underline") || n == "text-shadow" || n == "vertical-align" || n.begins_with("background") || n.begins_with("-webkit-text-stroke") || n.begins_with("-webkit-text-fill");
+			line_table[i] = common;
+			letter_table[i] = common || n.begins_with("margin") || n.begins_with("padding") || (n.begins_with("border") && n != "border-collapse" && n != "border-spacing") || n == "float" || n.begins_with("initial-letter") || n == "box-shadow";
+		}
+		built = true;
+	}
+	return p_prop < CSS_PROP_LONGHAND_COUNT && (p_letter ? letter_table[p_prop] : line_table[p_prop]);
+}
+
+static void first_part_filter(CascadeResult &r_cascade, bool p_letter) {
+	LocalVector<uint16_t> kept;
+	for (uint16_t p : r_cascade.touched) {
+		if (first_part_allows((CssProp)p, p_letter)) {
+			kept.push_back(p);
+		} else {
+			r_cascade.winners[p] = Winner();
+			r_cascade.ua_winners[p] = Winner();
+		}
+	}
+	r_cascade.touched = kept;
+	r_cascade.custom.clear();
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
@@ -2525,7 +2558,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		if (!I.has_any_pseudo_rules()) {
 			return false;
 		}
-		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_MARKER; pe++) {
+		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_FIRST_LETTER; pe++) {
 			if (r_result.pseudo_index.has((uint64_t(p_element) << 8) | uint64_t(pe))) {
 				return true;
 			}
@@ -2744,13 +2777,17 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				cn.style_index = slot;
 			}
 			// Pseudo-elements.
-			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_MARKER; pe++) {
+			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_FIRST_LETTER; pe++) {
 				uint64_t key = (uint64_t(child) << 8) | uint64_t(pe);
 				const int32_t *existing = r_result.pseudo_index.getptr(key);
 				bool present = false;
 				if (I.has_pseudo_rules[pe]) {
 					I.cascade.clear();
 					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade);
+					if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {
+						// Only a few properties apply to the first line and the first letter (CSS Pseudo 4, sections 3.1 and 3.2).
+						first_part_filter(I.cascade, pe == PSEUDO_ELEMENT_FIRST_LETTER);
+					}
 					if (!I.cascade.touched.is_empty()) {
 						ComputedStyle ps;
 						int pkw;
@@ -2758,6 +2795,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						if ((pe != PSEUDO_ELEMENT_BEFORE && pe != PSEUDO_ELEMENT_AFTER) || !ps.content_none) {
 							present = true;
 							if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
+								r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
 								int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
 								diff |= css_diff_styles(r_result.styles[ps_slot], ps);
 								r_result.styles.write[ps_slot] = ps;
@@ -2771,11 +2809,13 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 								I.style_uses_customs.push_back(0);
 								if (existing) {
 									r_result.pseudo_styles.write[*existing].style_index = ps_slot;
+									r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
 								} else {
 									StyleResult::PseudoStyle entry;
 									entry.element = child;
 									entry.which = (PseudoElement)pe;
 									entry.style_index = ps_slot;
+									entry.declared = I.cascade.touched;
 									r_result.pseudo_index[key] = r_result.pseudo_styles.size();
 									r_result.pseudo_styles.push_back(entry);
 								}

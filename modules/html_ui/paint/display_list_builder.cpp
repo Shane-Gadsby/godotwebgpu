@@ -1042,14 +1042,15 @@ class Builder {
 			if (b.text_fragments[i].clamped) {
 				continue; // past -webkit-line-clamp
 			}
+			const ComputedStyle *fs = b.text_fragments[i].style ? b.text_fragments[i].style : st; // a first line's own style
 			PaintOp op;
 			op.type = PAINT_TEXT;
 			op.box = p_id;
 			op.text_fragment = i;
-			op.color = st->color;
+			op.color = fs->color;
 			TextRenderingFacts facts;
-			facts.element_mode = st->text_rendering;
-			facts.font_size = st->font_size;
+			facts.element_mode = fs->text_rendering;
+			facts.font_size = fs->font_size;
 			facts.layer_transform = layer_transform;
 			facts.font_size_animating = font_size_is_animating(p_id);
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);

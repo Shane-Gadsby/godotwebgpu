@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_first_line</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+p{width:300px;margin:6px 0}
+.a::first-line{font-size:24px;color:#c00}
+.b::first-line{font-weight:700;text-transform:uppercase}
+.c::first-line{letter-spacing:3px;color:#00c}
+.d::first-line{font-size:22px}
+.e::first-line{line-height:40px}
+.e{line-height:20px}
+.f::first-line{font-size:12px}
+.g::first-line{font-size:26px}
+.g::first-letter{float:left;font-size:44px;line-height:36px;margin-right:4px}
+.h::first-line{font-size:20px}
+.i{font-size:14px}
+.i::first-line{font-size:18px;word-spacing:6px}
+span.big{font-size:30px}
+b.w{font-weight:700}
+</style>
+</head>
+<body>
+<p class="a" id="a">Alpha first line is larger than the following lines of this paragraph, and so on.</p>
+<p class="b" id="b">Bold uppercase first line, then normal text on the lines after that one for sure.</p>
+<p class="c" id="c">Spaced <b class="w">first</b> line with a bold span and then plenty more words after.</p>
+<div class="d" id="d"><p id="dp">Nested first block of a div takes the div first line style over several lines.</p><p id="dq">Second block unaffected by it at all.</p></div>
+<p class="e" id="e">Taller first line through the line height property, then regular lines below it.</p>
+<p class="f" id="f">Smaller first line of text that should hold more words than the next lines do.</p>
+<p class="g" id="g">Drop cap with a bigger first line, and the rest of the text that wraps below it.</p>
+<p class="h" id="h">Short.</p>
+<p class="h" id="h2">Break<br>second line after br and more words.</p>
+<p class="i" id="i">Spaced words on the first line with <span class="big" id="big">big</span> inline span and more.</p>
+
+</body>
+</html>
