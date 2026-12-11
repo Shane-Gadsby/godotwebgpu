@@ -48,6 +48,7 @@
 #include "core/object/class_db.h"
 
 #ifdef TOOLS_ENABLED
+#include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #endif
 
@@ -65,6 +66,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
+		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
 	}
 #endif
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {

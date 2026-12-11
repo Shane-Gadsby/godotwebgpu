@@ -58,6 +58,7 @@ class Timer;
 class Tree;
 class TreeItem;
 class Label;
+class HtmlUIEditorTools;
 
 // Draws the devtools-style highlight of the selected element in the preview's coordinate space.
 class HtmlUIOverlay : public Control {
@@ -119,6 +120,10 @@ public:
 
 class HtmlUIEditor : public EditorDock {
 	GDCLASS(HtmlUIEditor, EditorDock);
+
+	friend class HtmlUIEditorTools; // tooling: visual editing, the lint panel and the keyframes editor (html_ui_tools.cpp)
+	friend class HtmlUIKeyframesPanel;
+	HtmlUIEditorTools *tools = nullptr;
 
 	enum PanelTab {
 		TAB_STYLES,
@@ -245,6 +250,7 @@ public:
 	// Bound for undo/redo: set the text of a file (this document, or a linked stylesheet).
 	void set_file_text(const String &p_path, const String &p_text);
 
+	HtmlUIEditorTools *get_tools() const { return tools; }
 	void edit_document(const Ref<Resource> &p_document);
 	void clear_document();
 	bool is_editing(const Object *p_object) const;
