@@ -12738,6 +12738,35 @@ requested, taken and dropped 40 times, pool of 4): sub-threads leaked 49 objects
 exit; now 0. Without sub-threads it never leaked. Both checks are in `resource_subthreads/run.sh`, which fails on the
 old binary.
 
+**Separate-model quit, upstream #124799 / PR #123391 (board task 170).** Every native quit under `thread_model=2` aborted
+(exit 134): `_assign_mt_ids()` makes the main `RenderingDevice` current on the render worker, `finish()` joined the
+worker, and the display server then destroyed the device on the main thread, where `finalize()` failed its render
+thread guard. `finish()` now calls `make_current()` on the main thread once the worker has stopped
+(`RenderingServerDefault::_return_rendering_device_to_main_thread()`), in the worker-pool branch the PR fixed and in the
+platform-thread branch the web's separate render thread uses. Native Vulkan Forward+ under Xvfb, 30 frames then quit:
+Separate exit 134 before, 0 after; single-unsafe and Safe exit 0 both ways. `webgpu_tests/render_thread_quit/run.sh`
+checks all three models and fails on the unfixed build. Both upstream PRs were closed unmerged.
+
+**A .glb loaded on a thread during the first scan, upstream #125745.** `ResourceImporterScene::import()` ran
+`EditorInterface::make_scene_preview()` (adds a node to `EditorNode`, `process_events()`, two `Main::iteration()`) on
+whichever thread asked for an unimported model, which deadlocks the Windows editor. The importer now previews only on
+the main thread, and `make_scene_preview()` refuses any other. Windowed editor under Xvfb, a plugin thread `load()`ing an
+unimported .glb: 4 main-thread errors before, 0 after, same scene loaded (`webgpu_tests/threaded_scene_import/run.sh`).
+The PR's red CI check is Mono's GDExtension "load methods" step, not this code. Seen, not caused by it: an editor quit
+mid-import on a project with a model exits 139 with or without the fix.
+
+**`DirAccessUnix::change_dir()` moved the whole process, upstream #117872.** It `chdir()`ed into the target and back
+under a lock only `DirAccess` takes, so another thread's relative `FileAccess` path missed and a `DirAccess` created
+meanwhile started in the wrong directory. It now validates with `stat()` / `access()` / `realpath()`. Behaviour change:
+a target outside the root path returns `ERR_INVALID_PARAMETER` instead of reporting success and staying put. Headless,
+two threads changing directory and two reading: 14 to 42 relative misses and 17 to 24 wrong start directories a run
+before, 0 after (`webgpu_tests/dir_access_cwd/run.sh`); `tests/core/io/test_dir_access.cpp` (768 wrong starts before,
+0 after). #124138, already in, only dropped the constructor's `change_dir()` and does not overlap.
+
+**`DirAccessWindows` races, upstream #115691.** The constructor read `GetCurrentDirectoryW()` unlocked while another
+thread was inside `SetCurrentDirectoryW()`; it now takes the global lock, and `change_dir()` restores the process
+directory before the root-path check. Compiled with mingw only; not run (no Windows machine).
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
