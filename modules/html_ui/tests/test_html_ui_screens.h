@@ -213,6 +213,11 @@ TEST_CASE("[HtmlUI][Screens] dialog: modal makes the rest inert, traps focus, Es
 	CHECK(dlg->is_open());
 	CHECK(dlg->is_modal());
 	CHECK(dlg->matches(":modal"));
+	// The user agent style centres it in the view (a height of fit-content is not stretched by top and bottom).
+	const Rect2 box = dlg->get_bounding_rect();
+	CHECK(box.size.y < 200.0f);
+	CHECK(box.get_center().y == doctest::Approx(200.0f).epsilon(0.01));
+	CHECK(box.get_center().x == doctest::Approx(250.0f).epsilon(0.01));
 	CHECK(focused_id(view) == "no"); // `autofocus` inside the dialog
 	CHECK(opener->is_inert());
 	CHECK(view->get_element_by_id("p")->is_inert());
