@@ -269,6 +269,7 @@ static const Op OPS[] = {
 	{ "b2t", "b2t class toggled on one slot, one transition frame", 0.6 },
 	{ "b5", "b5 :hover on a list row (background only)", 0.6 },
 	{ "b6", "b6 class toggled on a list row (colour only)", 0.6 },
+	{ "b5c", "b5c :hover on a list row and its ancestors (a view's way)", 0.6 },
 	{ "b3", "b3 class toggled on one slot (size change inside)", 0.6 },
 	{ "c", "c  text changed (score counter, fixed size panel)", 0.6 },
 	{ "c2", "c2 text changed in a list row (fixed height row)", 0.6 },
@@ -302,6 +303,11 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 		p.update();
 	} else if (key == "b5") {
 		p.dom.set_state(p.id("r60"), STATE_HOVER, (p_iter & 1) == 0);
+		p.update();
+	} else if (key == "b5c") {
+		for (NodeId n = p.id("r60"); n != INVALID_NODE; n = p.dom.get(n).parent) {
+			p.dom.set_state(n, STATE_HOVER, (p_iter & 1) == 0);
+		}
 		p.update();
 	} else if (key == "b6") {
 		p.dom.set_attribute(p.id("r61"), "class", (p_iter & 1) == 0 ? "row flash" : "row");
@@ -696,7 +702,7 @@ TEST_CASE("[HtmlUI][Perf] HtmlView measures its minimum size incrementally and e
 		return v;
 	};
 	HtmlView *view = make("<div id='a' class='box'><span id='t'>score 0</span></div><div id='b' class='box'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
-	view->get_combined_minimum_size(); // asks for the size: from here on every layout measures it
+	(void)view->get_combined_minimum_size(); // asks for the size: from here on every layout measures it
 	CHECK(view->get_measured_min_size().x > 200.0f);
 	view->get_element_by_id("t")->set_text_content("score 12345 and a longer text that makes the box taller");
 	view->update_now();
@@ -707,7 +713,7 @@ TEST_CASE("[HtmlUI][Perf] HtmlView measures its minimum size incrementally and e
 	view->get_element_by_id("t")->set_text_content("again");
 	view->update_now();
 	HtmlView *fresh = make("<div id='a' class='box wide'><span id='t'>again</span></div><div id='b' class='box grow'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
-	fresh->get_combined_minimum_size();
+	(void)fresh->get_combined_minimum_size();
 	const Size2 a = view->get_measured_min_size(); // (a control outside the tree does not refresh its cached combined size)
 	const Size2 b = fresh->get_measured_min_size();
 	CHECK_MESSAGE(a == b, vformat("minimum size %s after edits, %s fresh", String(Variant(a)), String(Variant(b))));
