@@ -544,6 +544,80 @@ TEST_CASE("[HtmlUI][Perf] incremental layout equals a full layout") {
 	print_line(vformat("incremental layout checked: %d incremental layouts, %d full", incremental, (int)page.tree.full_layouts));
 }
 
+// ---- Incremental style must give exactly what a full restyle gives.
+
+TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
+	Page page;
+	page.update(true);
+
+	int mismatches = 0;
+	double clock = 0.0;
+	auto check = [&](const String &p_what) {
+		// Transitions that started are run to their end, so the styles on show are the computed ones.
+		clock += 100.0;
+		page.engine.animate(page.dom, page.result, clock);
+		// A second engine restyles the same DOM from scratch; the DOM's dirty bits it touches are put back afterwards.
+		StyleEngine fresh_engine;
+		StyleResult fresh;
+		Vector<StyleSheetEntry> sheets;
+		StyleSheetEntry e;
+		e.sheet = &page.sheet;
+		sheets.push_back(e);
+		fresh_engine.set_sheets(sheets);
+		MediaEnvironment env;
+		env.viewport_size = page.viewport;
+		fresh_engine.set_environment(env);
+		fresh_engine.update(page.dom, fresh, true);
+		for (uint32_t i = 0; i < page.dom.size(); i++) {
+			if (!page.dom.is_alive(i)) {
+				continue;
+			}
+			page.dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
+			if (page.dom.get(i).type != NODE_ELEMENT) {
+				continue;
+			}
+			const ComputedStyle *a = page.result.get(page.dom, i);
+			const ComputedStyle *b = fresh.get(page.dom, i);
+			REQUIRE(a != nullptr);
+			REQUIRE(b != nullptr);
+			if (css_diff_styles(*a, *b) != 0 && mismatches < 5) {
+				mismatches++;
+				MESSAGE(p_what, ": node ", (int)i, " <", String(page.dom.get(i).tag), " class=", String(" ").join(Vector<String>()), "> styles differ, diff bits ", (int)css_diff_styles(*a, *b));
+				CHECK_MESSAGE(false, p_what);
+			}
+		}
+		// The first engine's per-slot bookkeeping is untouched; the next update continues from its own state.
+	};
+
+	for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
+		for (int i = 0; i < 4; i++) {
+			run_op(page, o, i);
+			check(String("op ") + OPS[o].key + " #" + itos(i));
+		}
+	}
+	page.dom.set_attribute(page.id("hpval"), "class", "value accent small");
+	page.update();
+	check("class on a value");
+	page.dom.set_attribute(page.id("s5"), "class", "slot theme-b");
+	page.update();
+	check("a custom property set by a class");
+	page.dom.set_attribute(page.id("s5"), "class", "slot");
+	page.update();
+	check("and removed again");
+	page.dom.set_attribute(page.root_element(), "class", "theme-b");
+	page.update();
+	check("theme class on the root");
+	page.dom.set_attribute(page.root_element(), "class", "");
+	page.update();
+	check("theme class removed");
+	page.dom.set_state(page.id("s30"), STATE_HOVER, true);
+	page.update();
+	check("hover");
+	page.dom.set_state(page.id("s30"), STATE_HOVER, false);
+	page.update();
+	check("hover off");
+}
+
 TEST_CASE("[HtmlUI][Perf] game UI of about 1,100 elements") {
 	const String enabled = OS::get_singleton()->get_environment("HTML_UI_PERF");
 	if (enabled != "1") {

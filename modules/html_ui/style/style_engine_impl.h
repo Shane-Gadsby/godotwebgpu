@@ -198,7 +198,7 @@ struct StyleEngine::Impl {
 	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags);
 	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;
 	void apply_invalidations(Dom &p_dom);
-	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new);
+	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom = nullptr);
 	ComputedStyle probe_a, probe_b;
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
@@ -224,11 +224,21 @@ struct StyleEngine::Impl {
 		ComputedStyle style;
 		uint8_t keyword = 3;
 		uint32_t class_id = 0;
+		bool uses_customs = false;
 	};
 	HashMap<uint64_t, SharedStyle> shared_styles;
 	Vector<uint32_t> style_class;
+	Vector<uint8_t> style_uses_customs; // The cascade had var() or custom property declarations: custom property changes above recompute it.
 	uint32_t next_style_class = 1;
 	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
+	bool has_any_pseudo_rules() const {
+		for (int i = 0; i < 8; i++) {
+			if (has_pseudo_rules[i]) {
+				return true;
+			}
+		}
+		return false;
+	}
 	float root_font_size = 16.0f;
 
 	// Animation.
