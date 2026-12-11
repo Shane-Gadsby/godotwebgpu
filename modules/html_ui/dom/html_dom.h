@@ -144,6 +144,8 @@ class Dom {
 	uint64_t version = 0; // Bumped by every mutation.
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
+	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
+	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
 	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits = 0);
 

@@ -839,7 +839,9 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 		case INVALIDATE_ATTRIBUTE: {
 			const uint8_t *f = inv_attr.getptr(p_entry.name);
 			// A table's border, a body's link colour and so on feed the presentational hints of the elements below.
-			return inv_attr_any | (f ? *f : 0) | (css_presentational_hint_reaches_descendants(p_entry.name) ? INV_DESCENDANTS : 0);
+			// `dir` is inherited by the elements below it, and `:dir()` reads it from any ancestor.
+			static const StringName dir_name("dir");
+			return inv_attr_any | (f ? *f : 0) | ((p_entry.name == dir_name || css_presentational_hint_reaches_descendants(p_entry.name)) ? INV_DESCENDANTS : 0);
 		}
 		case INVALIDATE_STATE:
 			return ((p_entry.state_bits & inv_state_descendants) ? INV_DESCENDANTS : 0) | ((p_entry.state_bits & inv_state_siblings) ? INV_SIBLINGS : 0);
