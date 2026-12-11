@@ -662,6 +662,33 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 	p_dom.clear_style_invalidations();
 }
 
+// What the cascade chose for one element, as a 64 bit number: the winning declaration of every property (they are
+// pointers into the rule index, which lives until the next rebuild, which also empties the share cache).
+uint64_t StyleEngine::Impl::cascade_signature(const CascadeResult &c) const {
+	uint64_t h = 0x9E3779B97F4A7C15ull * (uint64_t)(c.touched.size() + 1);
+	for (uint16_t p : c.touched) {
+		const Winner &w = c.winners[p];
+		uint64_t x = ((uint64_t)p << 48) ^ (uint64_t)(uintptr_t)w.decl;
+		x *= 0xBF58476D1CE4E5B9ull;
+		x ^= x >> 31;
+		h += x;
+		const Winner &u = c.ua_winners[p];
+		if (u.decl) {
+			uint64_t y = ((uint64_t)(p + 1000) << 48) ^ (uint64_t)(uintptr_t)u.decl;
+			y *= 0x94D049BB133111EBull;
+			y ^= y >> 29;
+			h += y;
+		}
+	}
+	for (const KeyValue<StringName, Winner> &kv : c.custom) {
+		uint64_t x = ((uint64_t)kv.key.hash() << 32) ^ (uint64_t)(uintptr_t)kv.value.decl;
+		x *= 0xD6E8FEB86659FD93ull;
+		x ^= x >> 32;
+		h += x;
+	}
+	return h;
+}
+
 bool StyleEngine::Impl::inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new) {
 	css_style_inherit_from(p_old, probe_a);
 	css_style_inherit_from(p_new, probe_b);
@@ -754,6 +781,7 @@ void StyleEngine::Impl::rebuild_index() {
 	inv_state_descendants = inv_state_siblings = 0;
 	next_seq = 1;
 	inline_cache.clear();
+	shared_styles.clear();
 	if (ua_enabled) {
 		if (!ua_parsed) {
 			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text), ua_sheet);
@@ -1133,6 +1161,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();
 		I.font_keyword.clear();
+		I.style_class.clear();
 		for (uint32_t i = 0; i < p_dom.size(); i++) {
 			p_dom.get_mut(i).style_index = -1;
 		}
@@ -1205,23 +1234,59 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade);
 			ComputedStyle ns;
 			int kw;
-			I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
+			// Style sharing: same winners, same parent style class, same root font size: same computed style.
+			uint64_t share_key = 0;
+			bool shareable = parent_style && !I.has_inherit_keyword;
+			if (shareable) {
+				const String *inline_style = p_dom.get_attribute(child, StringName("style"));
+				shareable = !inline_style || inline_style->is_empty();
+			}
+			uint32_t style_class = 0;
+			if (shareable) {
+				share_key = I.cascade_signature(I.cascade) * 0x9E3779B97F4A7C15ull + (uint64_t)I.style_class[parent_slot] * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
+				const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(share_key);
+				if (hit) {
+					ns = hit->style;
+					kw = hit->keyword;
+					style_class = hit->class_id;
+				}
+			}
+			if (!style_class) {
+				I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
+				style_class = I.next_style_class++;
+				if (shareable) {
+					if (I.shared_styles.size() > 4096) {
+						I.shared_styles.clear();
+					}
+					StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
+					entry.style = ns;
+					entry.keyword = (uint8_t)kw;
+					entry.class_id = style_class;
+				}
+			}
 			if (!parent_style && I.root_font_size != old_root_fs) {
 				force_below = true;
 			}
 			bool had_old = slot >= 0;
 			uint8_t diff;
 			I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+			if (const ElementAnim *running = I.anims.getptr(child)) {
+				if (!running->transitions.is_empty() || !running->animations.is_empty()) {
+					style_class = I.next_style_class++; // Transitions and animations made it its own.
+				}
+			}
 			if (had_old) {
 				diff = css_diff_styles(r_result.styles[slot], ns);
 				inherits_changed = diff != 0 && (I.has_inherit_keyword || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns));
 				r_result.styles.write[slot] = ns;
 				I.font_keyword.write[slot] = (uint8_t)kw;
+				I.style_class.write[slot] = style_class;
 			} else {
 				diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
 				slot = r_result.styles.size();
 				r_result.styles.push_back(ns);
 				I.font_keyword.push_back((uint8_t)kw);
+				I.style_class.push_back(style_class);
 				cn.style_index = slot;
 			}
 			// Pseudo-elements.
@@ -1242,10 +1307,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 								int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
 								diff |= css_diff_styles(r_result.styles[ps_slot], ps);
 								r_result.styles.write[ps_slot] = ps;
+								I.style_class.write[ps_slot] = I.next_style_class++;
 							} else {
 								int32_t ps_slot = r_result.styles.size();
 								r_result.styles.push_back(ps);
 								I.font_keyword.push_back((uint8_t)pkw);
+								I.style_class.push_back(I.next_style_class++);
 								if (existing) {
 									r_result.pseudo_styles.write[*existing].style_index = ps_slot;
 								} else {

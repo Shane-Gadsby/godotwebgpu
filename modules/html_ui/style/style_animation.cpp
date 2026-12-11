@@ -353,6 +353,23 @@ const TransitionDef *match_transition(const ComputedStyle &s, CssProp p) {
 	return found;
 }
 
+// True when the property certainly has the same value in both styles (a typed comparison where the field is easy to reach).
+// False means "do not know": callers then compare serialised values.
+bool property_certainly_equal(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
+	ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+	ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+	if (const Color *ca = css_color_field(p, ma)) {
+		return *ca == *css_color_field(p, mb);
+	}
+	if (const Length *la = css_length_field(p, ma)) {
+		return *la == *css_length_field(p, mb);
+	}
+	if (const float *fa = css_float_field(p, ma)) {
+		return *fa == *css_float_field(p, mb);
+	}
+	return false;
+}
+
 } // namespace
 
 void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, ComputedStyle &out) {
@@ -530,17 +547,21 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 	}
 	ea->base = ns;
 
-	// Transitions: compare before-change and after-change styles.
-	if (have_old) {
+	// Transitions: compare before-change and after-change styles. Nothing can start when nothing changed.
+	const bool unchanged = have_old && ea->transitions.is_empty() && css_diff_styles(old_base, ns) == 0;
+	if (have_old && !unchanged) {
 		for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
 			CssProp p = (CssProp)pi;
-			const TransitionDef *def = match_transition(ns, p);
 			int running = -1;
 			for (int i = 0; i < ea->transitions.size(); i++) {
 				if (ea->transitions[i].prop == p && !ea->transitions[i].finished) {
 					running = i;
 				}
 			}
+			if (running < 0 && property_certainly_equal(p, old_base, ns)) {
+				continue; // Not changing, not transitioning.
+			}
+			const TransitionDef *def = match_transition(ns, p);
 			if (!def) {
 				if (running >= 0) {
 					ea->transitions.remove_at(running);
@@ -704,6 +725,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
 	if (diff) {
 		r_result.styles.write[slot] = displayed;
+		if (slot < style_class.size()) {
+			style_class.write[slot] = next_style_class++; // No longer what its cascade alone gives.
+		}
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 		} else if (diff & STYLE_DIFF_PAINT) {

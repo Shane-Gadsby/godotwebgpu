@@ -244,6 +244,7 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 	if (key == "a") {
 		p.update(true);
 	} else if (key == "a0") {
+		p.tree.clear(); // Hands its paragraphs back to the cache, which is then emptied.
 		paragraph_cache_clear();
 		p.update(true);
 	} else if (key == "a2") {

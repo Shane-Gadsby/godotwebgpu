@@ -215,6 +215,20 @@ struct StyleEngine::Impl {
 
 	// Per computed style slot: font-size keyword (0..7, 8 none), for the monospace rule.
 	Vector<uint8_t> font_keyword;
+
+	// Style sharing (perf): elements whose cascade picked the same declarations and whose parents have the same computed
+	// style get the same computed style, so it is computed once. A style's class id names what it was computed from (the
+	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (inline
+	// style, animation, the root) get an id of their own. Per computed style slot, parallel to the slot array.
+	struct SharedStyle {
+		ComputedStyle style;
+		uint8_t keyword = 3;
+		uint32_t class_id = 0;
+	};
+	HashMap<uint64_t, SharedStyle> shared_styles;
+	Vector<uint32_t> style_class;
+	uint32_t next_style_class = 1;
+	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
 	float root_font_size = 16.0f;
 
 	// Animation.
