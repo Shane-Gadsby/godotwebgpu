@@ -149,6 +149,19 @@ enum PseudoClass : uint8_t {
 	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
 	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
+	// The states of a scrollbar part (::-webkit-scrollbar and friends); they match only in a compound with such a pseudo-element,
+	// against the state the view asks for (css_set_scrollbar_match_state()).
+	PSEUDO_SB_HORIZONTAL,
+	PSEUDO_SB_VERTICAL,
+	PSEUDO_SB_START,
+	PSEUDO_SB_END,
+	PSEUDO_SB_DECREMENT,
+	PSEUDO_SB_INCREMENT,
+	PSEUDO_SB_NO_BUTTON,
+	PSEUDO_SB_SINGLE_BUTTON,
+	PSEUDO_SB_DOUBLE_BUTTON,
+	PSEUDO_SB_CORNER_PRESENT,
+	PSEUDO_SB_WINDOW_INACTIVE,
 };
 
 enum PseudoElement : uint8_t {
@@ -158,7 +171,29 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_PLACEHOLDER,
 	PSEUDO_ELEMENT_SELECTION,
 	PSEUDO_ELEMENT_MARKER,
+	PSEUDO_ELEMENT_SCROLLBAR, // ::-webkit-scrollbar: the bar itself (its width and height are the bar's thickness)
+	PSEUDO_ELEMENT_SCROLLBAR_THUMB,
+	PSEUDO_ELEMENT_SCROLLBAR_TRACK,
+	PSEUDO_ELEMENT_SCROLLBAR_BUTTON,
+	PSEUDO_ELEMENT_SCROLLBAR_CORNER,
+	PSEUDO_ELEMENT_COUNT,
 };
+
+// The state bits a scrollbar part is matched against (what :hover, :active, :vertical ... mean inside ::-webkit-scrollbar-*).
+enum ScrollbarMatchState : uint32_t {
+	SB_STATE_HOVER = 1 << 0,
+	SB_STATE_ACTIVE = 1 << 1,
+	SB_STATE_VERTICAL = 1 << 2,
+	SB_STATE_HORIZONTAL = 1 << 3,
+	SB_STATE_START = 1 << 4, // a button at the start of the track (the decrement one)
+	SB_STATE_END = 1 << 5,
+	SB_STATE_NO_BUTTON = 1 << 6,
+	SB_STATE_SINGLE_BUTTON = 1 << 7,
+	SB_STATE_DOUBLE_BUTTON = 1 << 8,
+	SB_STATE_CORNER_PRESENT = 1 << 9,
+};
+void css_set_scrollbar_match_state(uint32_t p_state);
+
 
 struct SelectorList;
 

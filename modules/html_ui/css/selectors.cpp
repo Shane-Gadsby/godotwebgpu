@@ -396,6 +396,16 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_SELECTION;
 		} else if (p_name == "marker") {
 			r_out = PSEUDO_ELEMENT_MARKER;
+		} else if (p_name == "-webkit-scrollbar") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR;
+		} else if (p_name == "-webkit-scrollbar-thumb") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_THUMB;
+		} else if (p_name == "-webkit-scrollbar-track" || p_name == "-webkit-scrollbar-track-piece") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_TRACK;
+		} else if (p_name == "-webkit-scrollbar-button") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_BUTTON;
+		} else if (p_name == "-webkit-scrollbar-corner") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_CORNER;
 		} else {
 			return false;
 		}
@@ -438,6 +448,17 @@ class SelectorParser {
 			{ "-godot-modal", PSEUDO_MODAL },
 			{ "-godot-holding", PSEUDO_HOLDING },
 			{ "scope", PSEUDO_SCOPE },
+			{ "horizontal", PSEUDO_SB_HORIZONTAL },
+			{ "vertical", PSEUDO_SB_VERTICAL },
+			{ "start", PSEUDO_SB_START },
+			{ "end", PSEUDO_SB_END },
+			{ "decrement", PSEUDO_SB_DECREMENT },
+			{ "increment", PSEUDO_SB_INCREMENT },
+			{ "no-button", PSEUDO_SB_NO_BUTTON },
+			{ "single-button", PSEUDO_SB_SINGLE_BUTTON },
+			{ "double-button", PSEUDO_SB_DOUBLE_BUTTON },
+			{ "corner-present", PSEUDO_SB_CORNER_PRESENT },
+			{ "window-inactive", PSEUDO_SB_WINDOW_INACTIVE },
 		};
 		for (const Entry &e : table) {
 			if (p_name == e.name) {
@@ -1161,8 +1182,58 @@ static bool _match_attribute(const SimpleSelector &p_simple, const Dom &p_dom, N
 	}
 }
 
+static uint32_t g_scrollbar_match_state = 0;
+
+// :hover, :active and the scrollbar states of a compound that has a scrollbar pseudo-element are about the part, not the element.
+static bool _match_scrollbar_state(const SimpleSelector &p_simple, bool p_in_scrollbar) {
+	uint32_t bit = 0;
+	switch (p_simple.pseudo) {
+		case PSEUDO_HOVER:
+			bit = p_in_scrollbar ? SB_STATE_HOVER : 0;
+			break;
+		case PSEUDO_ACTIVE:
+			bit = p_in_scrollbar ? SB_STATE_ACTIVE : 0;
+			break;
+		case PSEUDO_SB_HORIZONTAL:
+			bit = SB_STATE_HORIZONTAL;
+			break;
+		case PSEUDO_SB_VERTICAL:
+			bit = SB_STATE_VERTICAL;
+			break;
+		case PSEUDO_SB_START:
+		case PSEUDO_SB_DECREMENT:
+			bit = SB_STATE_START;
+			break;
+		case PSEUDO_SB_END:
+		case PSEUDO_SB_INCREMENT:
+			bit = SB_STATE_END;
+			break;
+		case PSEUDO_SB_NO_BUTTON:
+			bit = SB_STATE_NO_BUTTON;
+			break;
+		case PSEUDO_SB_SINGLE_BUTTON:
+			bit = SB_STATE_SINGLE_BUTTON;
+			break;
+		case PSEUDO_SB_DOUBLE_BUTTON:
+			bit = SB_STATE_DOUBLE_BUTTON;
+			break;
+		case PSEUDO_SB_CORNER_PRESENT:
+			bit = SB_STATE_CORNER_PRESENT;
+			break;
+		default:
+			return false; // :window-inactive: a game window is never inactive
+	}
+	return bit != 0 && (g_scrollbar_match_state & bit) != 0;
+}
+
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	const Node &node = p_dom.get(p_element);
+	bool in_scrollbar = false;
+	for (const SimpleSelector &s : p_compound.simple) {
+		if (s.type == SEL_PSEUDO_ELEMENT && s.pseudo_element >= PSEUDO_ELEMENT_SCROLLBAR) {
+			in_scrollbar = true;
+		}
+	}
 	for (const SimpleSelector &s : p_compound.simple) {
 		switch (s.type) {
 			case SEL_UNIVERSAL:
@@ -1188,6 +1259,12 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 				}
 				break;
 			case SEL_PSEUDO_CLASS:
+				if (in_scrollbar || (s.pseudo >= PSEUDO_SB_HORIZONTAL && s.pseudo <= PSEUDO_SB_WINDOW_INACTIVE)) {
+					if (!_match_scrollbar_state(s, in_scrollbar)) {
+						return false;
+					}
+					break;
+				}
 				if (!_match_pseudo_class(s, p_dom, p_element, p_scope)) {
 					return false;
 				}
@@ -1242,6 +1319,10 @@ static bool _matches_selector(const Selector &p_selector, int p_index, const Dom
 }
 
 } // namespace
+
+void css_set_scrollbar_match_state(uint32_t p_state) {
+	g_scrollbar_match_state = p_state;
+}
 
 bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, int p_end, SelectorList &r_list, const SelectorList *p_parent) {
 	r_list.selectors.clear();

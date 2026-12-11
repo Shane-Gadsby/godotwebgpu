@@ -402,6 +402,16 @@ void HtmlView::update_now() {
 	_refresh_overflow_report(); // localisation
 }
 
+// What input needs before it hit-tests: the layout of whatever changed since the last frame. update_now() forces a pass even when
+// nothing did (about 20 ms on a page of 5,000 rows, task 199), so a wheel notch asks only for a pass that is pending.
+void HtmlView::_update_if_pending() {
+	if (laid_out_size != get_size()) {
+		update_now();
+		return;
+	}
+	_update(false);
+}
+
 Dictionary HtmlView::get_update_timings() const {
 	Dictionary d;
 	d["sheets"] = (int64_t)update_timings.sheets;

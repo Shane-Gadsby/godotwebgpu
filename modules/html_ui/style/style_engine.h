@@ -108,6 +108,13 @@ public:
 	// Whether any element has a transition or animation in progress. A restyle whose displayed values do not change yet (a transition that
 	// has only just started) reports no change, so the view asks this to know it must keep ticking.
 	bool has_active_animations() const;
+
+	// Scrollbar parts (::-webkit-scrollbar and friends) are styled on demand, in the state the caller asks for (SB_STATE_*), not
+	// by update(): a part has no element, and its states belong to the scrollbar. False when no rule matches. The serial changes
+	// whenever an update changed a style, the sheets or the environment: what the caller cached is then stale.
+	uint32_t get_style_serial() const;
+	bool has_pseudo_rules_for(PseudoElement p_pseudo);
+	bool compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style);
 	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
 	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
 	// when it can (paint/text_rendering.h). Empties r_nodes first.

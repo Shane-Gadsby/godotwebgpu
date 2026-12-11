@@ -685,7 +685,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 }
 
 void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
-	update_now();
+	_update_if_pending();
 	NodeId node = _node_at(p_event->get_position());
 	if (node != INVALID_NODE && _is_inert(node)) {
 		accept_event();

@@ -390,6 +390,7 @@ private:
 	void _mouse_button(const Ref<InputEventMouseButton> &p_event);
 	void _mouse_motion(const Ref<InputEventMouseMotion> &p_event);
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
+	void _update_if_pending();
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
