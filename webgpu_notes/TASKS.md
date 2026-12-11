@@ -12633,6 +12633,31 @@ web audio end to end, resource lifecycle and screenshot comparison. The rest of 
 When upstream merges these, the next sync sees the same changes; a PR that upstream changes before merging may
 conflict with our copy, so check each against its merged form then.
 
+### 4.131 Upstream PRs taken after measuring them on the fork (December 2026) *(board task 167)*
+
+The "worth testing" PRs of the board doc `upstream_prs_2026-12-11` that no upstream reviewer had approved, each measured
+or reproduced here before it went in, one commit each with its upstream author.
+
+**#125987, Skeleton3D sends every bone in one RenderingServer call** (`skeleton_bone_set_transforms()`, not bound to
+scripts). The author's benchmark (150 characters, each a 65-bone Skeleton3D with 3 skins, AnimationPlayer, 640x360,
+CPU-bound), RTX 4080 SUPER under Xvfb, before 3adf4cb6f81 and after, mean frame time:
+
+| build | thread model | before | after |
+|---|---|---|---|
+| native editor, Vulkan | Separate | 7.9 ms | 6.85 ms (-13%) |
+| native editor, Vulkan | Safe | 10.3 ms | 10.0 ms (noise) |
+| web threads release, Chrome, 150 characters | separate render thread | 17.2 ms | 17.2 ms (capped, below) |
+| web threads release, Chrome, 150 characters | Safe | 6.5 ms | 6.2 ms (noise) |
+| web threads release, Chrome, 600 characters | separate render thread | 42 ms (p90 52) | 28 ms (p90 31), -33% |
+| web threads release, Chrome, 600 characters | Safe | 27 ms | 26 ms (noise) |
+
+So it pays where every bone was a command-queue push, which our threaded web exports do by default. Under this
+harness (Xvfb, Chrome with `uncapped`) the web separate render thread never ran faster than 17.2 ms a frame, even with one
+character (median 17.2 ms), hence the 600-character rerun; whether that ~58 Hz ceiling exists on a real display or only
+on Xvfb is still to be checked (board task 167's log). Even with the PR, the separate render thread is slower than Safe on this
+CPU-bound scene on the web (28 against 26 ms). One behaviour change: a skin bind naming a bone past the skeleton's
+count now uploads an identity transform for it (with the same error), where it used to leave the previous value.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
