@@ -489,6 +489,9 @@ class SelectorParser {
 			{ "visited", PSEUDO_VISITED },
 			{ "placeholder-shown", PSEUDO_PLACEHOLDER_SHOWN },
 			{ "-godot-gamepad", PSEUDO_GAMEPAD },
+			{ "-godot-dragging", PSEUDO_DRAGGING },
+			{ "-godot-drop-target", PSEUDO_DROP_TARGET },
+			{ "-godot-drag-image", PSEUDO_DRAG_IMAGE },
 			{ "-godot-inert", PSEUDO_INERT },
 			{ "modal", PSEUDO_MODAL },
 			{ "-godot-modal", PSEUDO_MODAL },
@@ -1273,6 +1276,12 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return !_is_read_write(p_dom, p_element);
 		case PSEUDO_DEFAULT:
 			return (node.tag == "input" && p_dom.has_attribute(p_element, "checked")) || (node.tag == "option" && p_dom.has_attribute(p_element, "selected"));
+		case PSEUDO_DRAGGING:
+			return node.state & STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return node.state & STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return node.state & STATE_DRAG_IMAGE;
 		case PSEUDO_MODAL:
 			return node.state & STATE_MODAL;
 		case PSEUDO_HOLDING:

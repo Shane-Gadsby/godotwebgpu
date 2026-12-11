@@ -659,6 +659,20 @@ void HtmlUIEditor::_build_ui() {
 	events_hint->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	events_box->add_child(events_hint);
 
+	VBoxContainer *audit_box = memnew(VBoxContainer);
+	audit_box->set_name(TTR("Accessibility"));
+	tabs->add_child(audit_box);
+	Button *audit_button = memnew(Button);
+	audit_button->set_text(TTR("Audit"));
+	audit_button->set_tooltip_text(TTR("Lists targets under 24 px, low contrast text, images and controls without a name and elements a gamepad cannot reach. Select an entry to select its element."));
+	audit_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_audit_run));
+	audit_box->add_child(audit_button);
+	audit_list = memnew(ItemList);
+	audit_list->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	audit_list->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	audit_list->connect("item_selected", callable_mp(this, &HtmlUIEditor::_audit_selected));
+	audit_box->add_child(audit_list);
+
 	status_label = memnew(Label);
 	status_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	root->add_child(status_label);
@@ -1745,6 +1759,34 @@ void HtmlUIEditorPlugin::set_current() {
 
 void HtmlUIEditorPlugin::clear() {
 	editor->clear_document();
+}
+
+void HtmlUIEditor::_audit_run() {
+	audit_list->clear();
+	audit_issues = Array();
+	if (!view) {
+		return;
+	}
+	view->call("update_now");
+	audit_issues = view->call("audit_accessibility");
+	for (int i = 0; i < audit_issues.size(); i++) {
+		const Dictionary d = audit_issues[i];
+		const String severity = d["severity"];
+		audit_list->add_item(vformat("%s  %s: %s", severity == "error" ? String("[!]") : String("[?]"), String(d["selector"]), String(d["message"])));
+		audit_list->set_item_tooltip(i, String(d["type"]) + ": " + String(d["message"]));
+	}
+	_show_status(audit_issues.is_empty() ? TTR("Accessibility audit: nothing found.") : vformat(TTR("Accessibility audit: %d findings."), audit_issues.size()), !audit_issues.is_empty());
+}
+
+void HtmlUIEditor::_audit_selected(int p_index) {
+	if (p_index < 0 || p_index >= audit_issues.size()) {
+		return;
+	}
+	const Dictionary d = audit_issues[p_index];
+	const int node = _node_for_element(d["element"]);
+	if (node >= 0) {
+		_select_node(node);
+	}
 }
 
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {

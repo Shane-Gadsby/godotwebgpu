@@ -370,6 +370,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.style = &p_style;
 	c.parent = p_parent;
 	c.root_font_size = root_font_size;
+	c.text_scale = env.text_scale;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -744,6 +745,12 @@ static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_INDETERMINATE;
 		case PSEUDO_SELECTED:
 			return STATE_SELECTED;
+		case PSEUDO_DRAGGING:
+			return STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return STATE_DRAG_IMAGE;
 		case PSEUDO_MODAL:
 			return STATE_MODAL;
 		case PSEUDO_HOLDING:
@@ -1139,6 +1146,15 @@ void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 							break;
 						case PSEUDO_GAMEPAD:
 							fp_state_mask |= STATE_GAMEPAD;
+							break;
+						case PSEUDO_DRAGGING:
+							fp_state_mask |= STATE_DRAGGING;
+							break;
+						case PSEUDO_DROP_TARGET:
+							fp_state_mask |= STATE_DROP_TARGET;
+							break;
+						case PSEUDO_DRAG_IMAGE:
+							fp_state_mask |= STATE_DRAG_IMAGE;
 							break;
 						case PSEUDO_NOT:
 						case PSEUDO_IS:
@@ -1723,13 +1739,20 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			s.appearance = p_parent->appearance; // The parts of a control have its appearance.
 		}
 	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE) {
+		static const StringName lang_name("lang");
+		if (const String *lang = p_dom.get_attribute(p_node, lang_name)) {
+			s.lang = lang->strip_edges().is_empty() ? StringName() : StringName(lang->strip_edges());
+		}
+	}
 	r_kw = p_parent ? p_parent_kw : 3;
 	StyleContext ctx = make_context(s, p_parent, &p_dom, p_node);
 	if (has_cq_units) {
 		resolve_cq_context(ctx, &p_dom, p_node, p_pseudo != PSEUDO_ELEMENT_NONE);
 	}
 	if (is_root) {
-		ctx.root_font_size = 16.0f;
+		s.font_size = 16.0f * env.text_scale; // The initial font-size is medium
+		ctx.root_font_size = s.font_size;
 	}
 
 	// Custom properties.
@@ -1787,9 +1810,19 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	CustomLookup lookup(s.custom_properties.ptr());
 	int count;
 	const uint16_t *order = css_property_apply_order(count);
+	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
+		// A logical property (margin-inline-start ...) applies as the physical one it names for this element's direction, unless
+		// a physical declaration (applied before it) is later in the cascade.
+		const CssProp pp = css_logical_to_physical(p, ctx.rtl);
+		if (w.decl && pp != p) {
+			const Winner &physical = cr.winners[pp];
+			if (physical.decl && physical.rank > w.rank) {
+				continue;
+			}
+		}
 		if (w.decl) {
 			int depth = 0;
 			const Winner *cur = &w;
@@ -1830,7 +1863,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				const ComputedStyle *unset_src = css_is_inherited(p) && p_parent ? p_parent : &css_initial_style();
 				if (failed) {
-					css_copy_property(p, *unset_src, s);
+					css_copy_property(pp, *unset_src, s);
 					if (p == CSS_PROP_FONT_SIZE) {
 						r_kw = css_is_inherited(p) && p_parent ? p_parent_kw : 3;
 					}
@@ -1848,14 +1881,14 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 						which = 2; // unset
 					}
 					const ComputedStyle *src = which == 0 ? &css_initial_style() : (which == 1 ? (p_parent ? p_parent : &css_initial_style()) : unset_src);
-					css_copy_property(p, *src, s);
+					css_copy_property(pp, *src, s);
 					if (p == CSS_PROP_FONT_SIZE) {
 						r_kw = (which == 0 || !p_parent) ? 3 : p_parent_kw;
 					}
 				} else {
 					ctx.font_size_keyword = -1;
 					if (!css_apply_longhand(p, toks, n, ctx)) {
-						css_copy_property(p, *unset_src, s);
+						css_copy_property(pp, *unset_src, s);
 						if (p == CSS_PROP_FONT_SIZE) {
 							r_kw = css_is_inherited(p) && p_parent ? p_parent_kw : 3;
 						}
@@ -1866,8 +1899,11 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				break;
 			}
 		}
+		if (p == CSS_PROP_DIRECTION) {
+			ctx.rtl = s.direction == DIRECTION_RTL;
+		}
 		if (p == CSS_PROP_FONT_SIZE) {
-			css_apply_font_size_keyword(s, r_kw);
+			css_apply_font_size_keyword(s, r_kw, env.text_scale);
 			if (is_root) {
 				ctx.root_font_size = s.font_size;
 				root_font_size = s.font_size;
@@ -1883,7 +1919,16 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			s.text_decoration_color = s.color;
 		}
 	}
+	if (env.min_font_size > 0.0f && s.font_size < env.min_font_size) {
+		s.font_size = env.min_font_size;
+		if (is_root) {
+			ctx.root_font_size = root_font_size = s.font_size;
+		}
+	}
 	css_style_finalize(s, p_parent, is_root);
+	if (env.forced_colors) {
+		css_apply_forced_colors(s, p_parent, p_dom, p_node, is_root, env.prefers_dark);
+	}
 }
 
 // ---- StyleEngine ----
@@ -1910,7 +1955,7 @@ void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
+	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
 	impl->env = p_env;
 	if (!same) {
 		impl->index_valid = false;
@@ -2199,6 +2244,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				static const StringName style_attribute("style");
 				const String *inline_style = p_dom.get_attribute(child, style_attribute);
 				shareable = !inline_style || inline_style->is_empty();
+			}
+			if (shareable) {
+				static const StringName lang_attribute("lang");
+				shareable = !p_dom.has_attribute(child, lang_attribute); // its language is its own
 			}
 			uint32_t style_class = 0;
 			bool uses_customs = false;

@@ -265,3 +265,44 @@ hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-fo
 document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
 one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
 `dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
+
+## Drag and drop, pointers and gestures (task 196)
+
+`ElementState` and `Node::state` are `uint32_t` (194 uses bits 9-14, 196 bits 15-17: `STATE_DRAGGING`, `STATE_DROP_TARGET`,
+`STATE_DRAG_IMAGE`). `HtmlUI::DragDrop` (`view/html_view_drag.cpp`) and `HtmlUI::Pointers` (`view/html_view_pointer.cpp`,
+`view/html_view_gestures.cpp`), declared in `view/html_view_interaction.h`, are friends of `HtmlView` called from fixed hook
+points in `html_view_input.cpp`. A target accepts a drop only by cancelling `dragover`; `:-godot-drop-target` marks the
+element whose listener cancelled it. The ghost is the source's part of the display list (ops selected by geometry inside
+its border box, since box ops carry no box id), captured with `:-godot-drag-image` set and drawn by a second
+`CanvasPainter` in a top-level Control. A drag leaving the view is handed to the Viewport (`force_drag`) with the
+`HtmlDataTransfer` as its data; a Control's drag arrives through `can_drop_data`/`drop_data`. Mouse is pointer 1, a touch
+`2 + index`; mouse events emulated from touch fire no pointer events. `touch-action` is intersected up the ancestors and
+touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
+(`HtmlView::process_frame_for_test(dt)` switches to a test clock).
+
+## Localisation and bidi (tasks 192, 213)
+
+The `Dom` carries a `TextLocalizer*` (`view/html_localization.{h,cpp}`); the DOM keeps the source text, and layout and form
+controls read `get_display_text()` / `get_display_attribute()` for anything shown, never `Node::text` or the attribute
+directly. Gating follows Control's `can_auto_translate()`; `translate`, `data-tr`, `data-tr-context`, `data-tr-plural` and
+`data-tr-n` are attributes (translation happens before style). Text and attributes written by bindings are not translated
+unless `translate="yes"`. `ComputedStyle` has `lang` (inherited; an element with its own `lang` is not shared) and
+`unicode_bidi`; logical longhands have no storage and map through `css_logical_to_physical()` with `StyleContext::rtl`, so
+they must stay the last longhands in `properties.json` (apply order is id order; `direction` applies first). Inline boxes
+insert bidi controls as zero-width `ITEM_BIDI` items so the TextServer's UBA isolates them, and the inline formatting context
+reorders pieces visually (`reorder_pieces`) for any paragraph with RTL text or controls. Font fallback order: page
+families, theme font, per-language list, general list, then (editor builds) the engine's Noto faces.
+
+## Accessibility (task 193)
+
+`view/html_accessibility.{h,cpp}` builds a plain model (`A11yTree`/`A11yNode`) from DOM, style, layout and form state:
+HTML-AAM/ARIA roles, accname 1.2 names, states, relations, live regions. `A11ySink` hands it to the server
+(`view/html_view_accessibility.cpp`): `sync_structure()` creates, frees and reorders server elements outside the update
+notification, and `push_pending()` resends only nodes whose signature changed. The model is rebuilt only while a screen reader
+is active, when DOM version, layout, scroll or focus changed, at most every 100 ms unless focus moved. `HtmlView::_frame`
+calls `_a11y_frame()`; `_update` and `_scroll_box_by` mark it dirty. Roles and flags the server lacked were appended to
+`AccessibilityServerEnums` and the AccessKit driver's map (additive). `MediaEnvironment` carries `prefers_contrast`,
+`forced_colors`, `prefers_reduced_transparency`, `text_scale` and `min_font_size`; `StyleContext::text_scale` scales absolute
+sizes and `css_apply_forced_colors()` (`style/forced_colors.cpp`) runs at the end of `compute_style`. The colour-vision
+filter is an internal ColorRect with a screen-texture shader that `_position_slots` skips. The audit's gamepad-reach check
+copies `navigate_spatial`'s scoring (`view/html_accessibility_audit.cpp`): keep them in step.

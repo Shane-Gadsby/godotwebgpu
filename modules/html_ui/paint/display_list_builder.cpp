@@ -1096,7 +1096,8 @@ class Builder {
 
 	// ---- Scrollbars (overlay style: thin thumbs, no track) ----
 
-	void emit_scrollbar_thumbs(const Rect2 &p_client, const Vector2 &p_scroll_size, const Vector2 &p_offset, bool p_vertical, bool p_horizontal) {
+	// A right-to-left scroll container has its vertical bar on the left (what Chrome does).
+	void emit_scrollbar_thumbs(const Rect2 &p_client, const Vector2 &p_scroll_size, const Vector2 &p_offset, bool p_vertical, bool p_horizontal, bool p_rtl = false) {
 		const Color thumb(0.0f, 0.0f, 0.0f, 0.38f);
 		if (p_vertical && p_scroll_size.y > p_client.size.y + 0.5f && p_client.size.y > 0.0f) {
 			const float len = MAX(24.0f, p_client.size.y * p_client.size.y / p_scroll_size.y);
@@ -1104,7 +1105,7 @@ class Builder {
 			const float t = range > 0.0f ? CLAMP(p_offset.y / range, 0.0f, 1.0f) : 0.0f;
 			PaintOp op;
 			op.type = PAINT_BOX;
-			op.shape.rect = Rect2(p_client.position.x + p_client.size.x - 8.0f, p_client.position.y + 2.0f + (p_client.size.y - 4.0f - len) * t, 6.0f, len);
+			op.shape.rect = Rect2(p_rtl ? p_client.position.x + 2.0f : p_client.position.x + p_client.size.x - 8.0f, p_client.position.y + 2.0f + (p_client.size.y - 4.0f - len) * t, 6.0f, len);
 			for (int i = 0; i < 4; i++) {
 				op.shape.radii[i] = Vector2(3, 3);
 			}
@@ -1334,7 +1335,7 @@ class Builder {
 			const bool v = st->overflow_y == OVERFLOW_SCROLL || st->overflow_y == OVERFLOW_AUTO;
 			const bool h = st->overflow_x == OVERFLOW_SCROLL || st->overflow_x == OVERFLOW_AUTO;
 			if (v || h) {
-				emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h);
+				emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
 			}
 			emit_simple(PAINT_POP_CLIP, p_id);
 		}
@@ -1420,7 +1421,7 @@ public:
 		}
 		const ComputedStyle *root_style = style(root_box);
 		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP) {
-			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP);
+			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
 		}
 	}
 };

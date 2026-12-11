@@ -181,6 +181,14 @@ enum TextWrapMode : uint8_t {
 	TEXT_WRAP,
 	TEXT_NOWRAP
 };
+enum UnicodeBidi : uint8_t {
+	UNICODE_BIDI_NORMAL,
+	UNICODE_BIDI_EMBED,
+	UNICODE_BIDI_ISOLATE,
+	UNICODE_BIDI_BIDI_OVERRIDE,
+	UNICODE_BIDI_ISOLATE_OVERRIDE,
+	UNICODE_BIDI_PLAINTEXT
+};
 enum WordBreak : uint8_t {
 	WORD_BREAK_NORMAL,
 	WORD_BREAK_BREAK_ALL,
@@ -588,6 +596,8 @@ struct ComputedStyle {
 	WordBreak word_break = WORD_BREAK_NORMAL;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
+	UnicodeBidi unicode_bidi = UNICODE_BIDI_NORMAL;
+	StringName lang; // Inherited: the `lang` attribute of the nearest element that has one (the language of the text, for font choice and shaping).
 	uint8_t tab_size = 8;
 	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
 	bool font_kerning = true;
@@ -601,7 +611,17 @@ struct ComputedStyle {
 	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
+	// touch-action (not inherited; the view intersects it up the ancestors): which touch gestures the page leaves to the view.
+	enum TouchActionBits : uint8_t {
+		TOUCH_PAN_X = 1,
+		TOUCH_PAN_Y = 2,
+		TOUCH_PINCH_ZOOM = 4,
+		TOUCH_DOUBLE_TAP = 8,
+		TOUCH_ACTION_AUTO = 15,
+	};
+	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
+	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80

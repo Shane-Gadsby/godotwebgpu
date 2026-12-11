@@ -400,6 +400,7 @@ void HtmlView::_fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMo
 	p_event->buttons = (int)p_mouse->get_button_mask(); // Godot's mask bits (left 1, right 2, middle 4) are the DOM's
 	p_event->input_event = p_mouse;
 	p_event->set_modifiers_from(p_mouse);
+	pointers.fill_mouse(p_event, p_mouse); // pointer_id, pointer_type, pressure
 }
 
 bool HtmlView::_fire_mouse(const String &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, NodeId p_related, int p_detail) {
@@ -486,6 +487,10 @@ void HtmlView::_set_active_chain(NodeId p_node, bool p_on) {
 void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	update_now();
 	last_mouse_pos = p_event->get_position();
+	if (drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
+		accept_event();
+		return;
+	}
 	NodeId node = _node_at(last_mouse_pos);
 	if (node != INVALID_NODE && _is_inert(node)) {
 		_set_hover(INVALID_NODE, p_event);
@@ -496,8 +501,11 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
-	_fire_mouse("pointermove", node, true, false, p_event, 0);
-	_fire_mouse("mousemove", node, true, false, p_event, 0);
+	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
+	if (!Pointers::is_emulated(p_event)) {
+		_fire_mouse("pointermove", target, true, false, p_event, 0);
+	}
+	_fire_mouse("mousemove", target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
 }
 
@@ -533,12 +541,20 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		_set_hover(node, p_event);
 		last_press_double = p_event->is_double_click();
-		const bool pointer_ok = _fire_mouse("pointerdown", node, true, true, p_event, button);
+		const bool emulated = Pointers::is_emulated(p_event); // a touch fires its own pointer events
+		if (!emulated) {
+			pointers.mouse_pressed();
+		}
+		const bool pointer_ok = emulated || _fire_mouse("pointerdown", node, true, true, p_event, button);
+		if (!emulated) {
+			pointers.mouse_down(*this); // pointer capture asked for in a pointerdown listener
+		}
 		const bool ok = _fire_mouse("mousedown", node, true, true, p_event, button) && pointer_ok;
 		if (button < 3) {
 			pressed_target[button] = _ref(node);
 		}
 		_set_active_chain(node, true);
+		drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
 		if (ok && button == 0 && focus_on_click) {
 			if (is_inside_tree() && !has_focus()) {
 				grab_focus();
@@ -569,8 +585,18 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		accept_event();
 	} else {
-		_fire_mouse("pointerup", node, true, true, p_event, button);
+		if (drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
+			accept_event();
+			return;
+		}
+		node = pointers.retarget(*this, 1, node); // pointer capture: the release goes to the capturing element
+		if (!Pointers::is_emulated(p_event)) {
+			_fire_mouse("pointerup", node, true, true, p_event, button);
+		}
 		_fire_mouse("mouseup", node, true, true, p_event, button);
+		if (!Pointers::is_emulated(p_event)) {
+			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
+		}
 		forms.mouse_release(*this, p_event); // forms
 		if (_alive(active_chain)) {
 			_set_active_chain(active_chain.id, false);
@@ -649,6 +675,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 	if (target == cur) {
 		return false;
 	}
+	a11y.mark_dirty(); // accessibility bounds follow the scroll
 	NodeId event_node = INVALID_NODE;
 	if (p_box == 0) {
 		document_scroll = target;
@@ -723,6 +750,8 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
+	// Pointer events, gestures, touch-action and touch drags (view/html_view_pointer.cpp): what the touch may scroll.
+	const uint8_t allowed = pointers.touch_event(*this, p_event);
 	if (t.is_valid()) {
 		if (t->is_pressed()) {
 			update_now();
@@ -737,6 +766,9 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				if (touch.box == INVALID_BOX) {
 					touch.box = _find_scroll_box(node, Vector2(-1, -1));
 				}
+				if (!(allowed & (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y))) {
+					touch.box = INVALID_BOX; // touch-action: none, or a gesture or drag has it
+				}
 			}
 		} else if (touch.active && touch.index == t->get_index()) {
 			touch.active = false;
@@ -744,7 +776,10 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 		}
 	} else if (d.is_valid() && touch.active && touch.index == d->get_index()) {
 		if (touch.box != INVALID_BOX) {
-			_scroll_box_by(touch.box, -d->get_relative());
+			const Vector2 move = pointers.scroll_movement(*this, d->get_index(), d->get_relative(), allowed);
+			if (move != Vector2() && _scroll_box_by(touch.box, -move)) {
+				pointers.scroll_started(*this, d->get_index()); // the page gets pointercancel
+			}
 			touch.velocity = d->get_velocity();
 			accept_event();
 		}
@@ -1161,6 +1196,8 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		prompt_keys.erase(n);
 		listeners.erase(n);
 		on_handlers.erase(n);
+		drag_drop.node_removed(*this, n);
+		pointers.node_removed(*this, n);
 		scroll_positions.erase(n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
 			sheets_dirty = true;
@@ -1179,6 +1216,8 @@ void HtmlView::_clear_interaction_state() {
 	}
 	hidden_children.clear();
 	forms.clear(); // forms
+	drag_drop.clear(*this);
+	pointers.clear();
 	modals.clear();
 	inert_roots.clear();
 	dialog_previous_focus.clear();
@@ -1509,6 +1548,10 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}
+	if (drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
+		accept_event();
+		return;
+	}
 	if (_cursor_joy_click(p_event)) {
 		accept_event();
 		return;
@@ -1534,6 +1577,12 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	}
 	if (p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		_touch_event(p_event);
+		return;
+	}
+	if (p_event->is_class("InputEventMagnifyGesture") || p_event->is_class("InputEventPanGesture")) {
+		if (pointers.gesture_input(*this, p_event)) { // -godot-pinch, -godot-pan
+			accept_event();
+		}
 		return;
 	}
 	_handle_nav_action(p_event);

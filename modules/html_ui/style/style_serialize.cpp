@@ -502,6 +502,7 @@ String font_variant_text(const FontVariant &v) {
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
+	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_serialize_length(s.inset[p - CSS_PROP_TOP]);
 	}
@@ -619,6 +620,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.white_space_collapse, kw_ws_collapse);
 		case CSS_PROP_TEXT_WRAP_MODE:
 			return css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode);
+		case CSS_PROP_UNICODE_BIDI:
+			return css_keyword_name(s.unicode_bidi, kw_unicode_bidi);
 		case CSS_PROP_WORD_BREAK:
 			return css_keyword_name(s.word_break, kw_word_break);
 		case CSS_PROP_OVERFLOW_WRAP:
@@ -649,6 +652,28 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.pointer_events ? "auto" : "none";
 		case CSS_PROP_USER_SELECT:
 			return css_keyword_name(s.user_select, kw_user_select);
+		case CSS_PROP_TOUCH_ACTION: {
+			if (s.touch_action == ComputedStyle::TOUCH_ACTION_AUTO) {
+				return "auto";
+			}
+			if (s.touch_action == 0) {
+				return "none";
+			}
+			if (s.touch_action == (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y | ComputedStyle::TOUCH_PINCH_ZOOM)) {
+				return "manipulation";
+			}
+			String out;
+			const struct {
+				uint8_t bit;
+				const char *name;
+			} words[] = { { ComputedStyle::TOUCH_PAN_X, "pan-x" }, { ComputedStyle::TOUCH_PAN_Y, "pan-y" }, { ComputedStyle::TOUCH_PINCH_ZOOM, "pinch-zoom" } };
+			for (const auto &w : words) {
+				if (s.touch_action & w.bit) {
+					out += (out.is_empty() ? "" : " ") + String(w.name);
+				}
+			}
+			return out;
+		}
 		case CSS_PROP__GODOT_TEXT_RENDERING:
 			return css_keyword_name(s.text_rendering, kw_text_rendering);
 		case CSS_PROP_TEXT_SHADOW:
@@ -1167,6 +1192,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return border_image_repeat_text(s);
 		case CSS_PROP_BORDER_IMAGE:
 			return image_source_text(s.border_image_source) + " " + border_image_slice_text(s.border_image_slice) + " / " + border_image_edges_text(s.border_image_width) + " / " + border_image_edges_text(s.border_image_outset) + " " + border_image_repeat_text(s);
+		case CSS_PROP_FORCED_COLOR_ADJUST:
+			return css_keyword_name(s.forced_color_adjust, kw_forced_color_adjust);
 		case CSS_PROP_IMAGE_RENDERING:
 			return css_keyword_name(s.image_rendering, kw_image_rendering);
 		case CSS_PROP__GODOT_STYLEBOX:

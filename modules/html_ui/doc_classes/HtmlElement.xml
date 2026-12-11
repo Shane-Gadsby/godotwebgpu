@@ -338,6 +338,27 @@
 				Dispatches a click as the mouse would, including the default action.
 			</description>
 		</method>
+		<method name="set_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Sends the pointer events (and the mouse events of the mouse) of [param pointer_id] to this element until the pointer is released, wherever the pointer goes: the way to build a slider thumb or a joystick. Call it from a [code]pointerdown[/code] listener. [code]gotpointercapture[/code] follows; [code]lostpointercapture[/code] when the pointer lifts or [method release_pointer_capture] is called. A touch is captured by the element it lands on without asking. The pointer must be down: the mouse has id 1 and a touch 2 plus its finger index.
+			</description>
+		</method>
+		<method name="release_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Ends this element's capture of [param pointer_id].
+			</description>
+		</method>
+		<method name="has_pointer_capture" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Returns [code]true[/code] when this element has captured [param pointer_id] (or has just asked to).
+			</description>
+		</method>
 		<method name="scroll_into_view">
 			<return type="void" />
 			<description>

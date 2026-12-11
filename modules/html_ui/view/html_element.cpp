@@ -565,6 +565,21 @@ bool HtmlElement::dispatch_event(const Ref<HtmlEvent> &p_event) {
 	return view->dispatch_event(p_event, node);
 }
 
+void HtmlElement::set_pointer_capture(int p_pointer_id) {
+	ELEMENT_VIEW_VOID();
+	view->pointers.set_capture(*view, node, p_pointer_id);
+}
+
+void HtmlElement::release_pointer_capture(int p_pointer_id) {
+	ELEMENT_VIEW_QUIET();
+	view->pointers.release_capture(*view, node, p_pointer_id);
+}
+
+bool HtmlElement::has_pointer_capture(int p_pointer_id) const {
+	ELEMENT_VIEW(false);
+	return view->pointers.has_capture(*view, node, p_pointer_id);
+}
+
 Rect2 HtmlElement::get_bounding_rect() const {
 	ELEMENT_VIEW(Rect2());
 	return view->get_node_rect(node, true);
@@ -715,6 +730,9 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
+	ClassDB::bind_method(D_METHOD("set_pointer_capture", "pointer_id"), &HtmlElement::set_pointer_capture);
+	ClassDB::bind_method(D_METHOD("release_pointer_capture", "pointer_id"), &HtmlElement::release_pointer_capture);
+	ClassDB::bind_method(D_METHOD("has_pointer_capture", "pointer_id"), &HtmlElement::has_pointer_capture);
 	ClassDB::bind_method(D_METHOD("show"), &HtmlElement::show);
 	ClassDB::bind_method(D_METHOD("show_modal"), &HtmlElement::show_modal);
 	ClassDB::bind_method(D_METHOD("close", "return_value"), &HtmlElement::close, DEFVAL(Variant()));
