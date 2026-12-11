@@ -676,6 +676,32 @@ TEST_CASE("[HtmlUI][CssArt] text-wrap: pretty does not leave a single word on th
 	CHECK(pretty[pretty.size() - 1] >= greedy[greedy.size() - 1] - 0.01f);
 }
 
+TEST_CASE("[HtmlUI][CssArt] hyphens: a soft hyphen breaks the word and shows a hyphen, unless hyphens is none") {
+	const String word = "Super&shy;cali&shy;fragilistic&shy;expiali&shy;docious";
+	auto layout = [&](const String &p_hyphens) {
+		HtmlView *view = make_view("<p id=a style='width:110px;margin:0;font:16px/20px sans-serif;hyphens:" + p_hyphens + "'>" + word + "</p>");
+		Vector<Rect2> fragments;
+		int hyphen_fragments = 0;
+		for (const Box &b : view->get_layout_tree().boxes) {
+			for (const TextFragment &f : b.text_fragments) {
+				fragments.push_back(f.rect);
+				hyphen_fragments += f.text_start == f.text_end ? 1 : 0;
+			}
+		}
+		const float height = view->get_element_by_id("a")->get_bounding_rect().size.y;
+		memdelete(view);
+		return Vector3(fragments.size(), hyphen_fragments, height);
+	};
+	const Vector3 manual = layout("manual");
+	CHECK(manual.z >= 40.0f); // more than one line
+	CHECK(manual.y >= 1); // and a hyphen at the end of each line that was cut at a soft hyphen
+	const Vector3 none = layout("none");
+	CHECK(none.z == doctest::Approx(20.0f)); // hyphens: none does not break there
+	CHECK(none.y == 0);
+	const Vector3 automatic = layout("auto"); // no dictionary: it breaks where the text says
+	CHECK(automatic.z == doctest::Approx(manual.z));
+}
+
 TEST_CASE("[HtmlUI][CssArt] font-variant-numeric: tabular-nums gives every digit the same advance") {
 	// Only decisive with a font that has tnum; the default theme font may not, so the check is that the property reaches shaping:
 	// the shaped paragraph differs from the one without it whenever the font carries the feature, and is the same otherwise.

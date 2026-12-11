@@ -107,6 +107,7 @@ struct Ifc {
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
+	LocalVector<float> hyph; // at a soft hyphen (U+00AD): the width of the hyphen drawn when a line ends there; 0 elsewhere
 	LocalVector<float> start_edge; // sum of OPEN edges at an offset
 	LocalVector<float> end_edge; // sum of CLOSE edges at an offset
 	LocalVector<float> cum; // cum[o] = width of [0, o) including edges (see line_width())
@@ -609,6 +610,38 @@ struct InlineBuilder {
 				ifc.adv[i] = 0.0f;
 			}
 		}
+		// Soft hyphens (hyphens: manual and auto): invisible, a break opportunity, and a hyphen when a line ends there. With
+		// `hyphens: none` they are not even a break opportunity. (`auto` has no dictionary behind it: it breaks where the text
+		// says, as `manual` does.)
+		ifc.hyph.resize(n + 1);
+		for (int i = 0; i <= n; i++) {
+			ifc.hyph[i] = 0.0f;
+		}
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_TEXT) {
+				continue;
+			}
+			const ComputedStyle &hs = ctx.st(it.box);
+			FontMetricsPx hfm;
+			bool have_font = false;
+			for (int i = it.start; i < it.end && i < n; i++) {
+				if (ifc.text[i] != 0x00AD) {
+					continue;
+				}
+				ifc.adv[i] = 0.0f;
+				if (hs.hyphens == 0) {
+					ifc.brk[i + 1] = 0;
+					continue;
+				}
+				if (!have_font) {
+					hfm = ctx.font_metrics(hs);
+					have_font = true;
+				}
+				if (hfm.font.is_valid()) {
+					ifc.hyph[i] = hfm.font->get_char_size('-', hfm.size).x * (hs.font_size / (float)hfm.size);
+				}
+			}
+		}
 	}
 
 	void compute_cumulative() {
@@ -660,7 +693,9 @@ float trim_width(const Ifc &p_ifc, int p_s, int p_e) {
 }
 
 float line_width(const Ifc &p_ifc, int p_s, int p_e) {
-	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e);
+	// A line that ends at a soft hyphen shows a hyphen there.
+	const float hyphen = (p_e > p_s && p_e - 1 < (int)p_ifc.hyph.size()) ? p_ifc.hyph[p_e - 1] : 0.0f;
+	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e) + hyphen;
 }
 
 bool allowed_break(const Ifc &p_ifc, int p_o) {
@@ -877,6 +912,7 @@ struct Piece {
 	float extra = 0.0f; // justification added to the width
 	bool ellipsis = false;
 	float full_w = 0.0f; // ELLIPSIS: the width the piece had before it was cut (Chrome's dump also reports that)
+	float hyphen_w = 0.0f; // TEXT ending in a soft hyphen at the end of a line: the width of the hyphen drawn there (included in w)
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
 	bool line_start = false; // TEXT starting a line
 	bool last_line = false; // TEXT on the last line of the paragraph
@@ -1246,6 +1282,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// (The loop above consumed it; correct that so the next line sees it.)
 		if (cut_done) {
 			item_cursor--; // the straddling item is re-examined on the next line
+		}
+
+		// A line that ends at a soft hyphen: its last text piece carries the width of the hyphen drawn after it.
+		if (ce > s && ce - 1 < (int)ifc.hyph.size() && ifc.hyph[ce - 1] > 0.0f && ifc.text[ce - 1] == 0x00AD) {
+			for (int pi = (int)pieces.size() - 1; pi >= 0; pi--) {
+				if (pieces[pi].kind == PK_TEXT && pieces[pi].hi == ce) {
+					pieces[pi].hyphen_w = ifc.hyph[ce - 1];
+					pieces[pi].w += ifc.hyph[ce - 1];
+					break;
+				}
+				if (pieces[pi].kind == PK_TEXT || pieces[pi].kind == PK_ATOMIC) {
+					break;
+				}
+			}
 		}
 
 		// ---- Widths and ellipsis.
@@ -1632,7 +1682,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					};
 					int main_lo = p.lo;
 					float main_x = p.x;
-					float main_w = p.w;
+					float main_w = p.w - p.hyphen_w;
 					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style)) {
 						int a = p.lo;
 						while (a < p.hi && ifc.text[a] == 0x20) {
@@ -1662,6 +1712,27 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						}
 					}
 					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					if (p.hyphen_w > 0.0f && !p.ellipsis) {
+						// The hyphen of a line that ends at a soft hyphen: its own fragment after the text.
+						const FontMetricsPx hfm = font_metrics(st(p.box));
+						if (hfm.font.is_valid()) {
+							tree.keep_font(hfm.font);
+							TextFragment hf;
+							hf.shaped = ts->create_shaped_text();
+							ts->shaped_text_add_string(hf.shaped, "-", hfm.font->get_rids(), hfm.size, parse_features(st(p.box)), String());
+							const float hx = phys_x(main_x + main_w, p.hyphen_w);
+							hf.rect = Rect2(hx, by - m.font_asc, ceil_lu(p.hyphen_w), m.font_asc + m.font_desc);
+							hf.baseline = by;
+							hf.text_start = main_hi - it.start;
+							hf.text_end = main_hi - it.start;
+							hf.clamped = clamp_lines > 0 && li >= clamp_lines;
+							tb.text_fragments.push_back(hf);
+							Rect2 *hu = text_union.getptr(p.box);
+							if (hu) {
+								*hu = hu->merge(hf.rect);
+							}
+						}
+					}
 					if (!p.ellipsis && p.tail_hi > tail_from) {
 						int a = tail_from;
 						float tx = tail_x;
