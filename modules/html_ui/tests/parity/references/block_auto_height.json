@@ -1,0 +1,170 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 211,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 211,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 99,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a1",
+   "tag": "div",
+   "x": 12,
+   "y": 17,
+   "w": 776,
+   "h": 30,
+   "text": [
+    [
+     12,
+     17,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "a2",
+   "tag": "div",
+   "x": 12,
+   "y": 52,
+   "w": 776,
+   "h": 30,
+   "text": [
+    [
+     12,
+     52,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 99,
+   "w": 800,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "b1",
+   "tag": "div",
+   "x": 0,
+   "y": 106,
+   "w": 800,
+   "h": 12,
+   "text": [
+    [
+     0,
+     106,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 125,
+   "w": 200,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "c1",
+   "tag": "div",
+   "x": 0,
+   "y": 125,
+   "w": 200,
+   "h": 66,
+   "text": [
+    [
+     3,
+     128,
+     158.469,
+     20
+    ],
+    [
+     3,
+     148,
+     180.984,
+     20
+    ],
+    [
+     3,
+     168,
+     85.141,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 191,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 191,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     191,
+     22.047,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "block_auto_height",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

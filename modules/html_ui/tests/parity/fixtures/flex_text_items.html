@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_text_items</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;margin-bottom:10px}
+#a{width:500px}
+#a>div{padding:2px 6px;border:1px solid #000}
+#b{width:300px}
+#b>div{flex:1}
+#c{width:300px;flex-direction:column}
+#d{display:inline-flex;width:auto}
+#e{width:120px}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">short</div><div id="a2">The quick brown fox jumps over the lazy dog</div><div id="a3">end</div></div><div class="f" id="b"><div id="b1">The quick brown fox jumps over the lazy dog</div><div id="b2">Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump</div></div><div class="f" id="c"><div id="c1">The quick brown fox jumps over the lazy dog</div><div id="c2">second</div></div><div class="f" id="e"><div id="e1">The quick brown fox jumps over the lazy dog</div><div id="e2">x</div></div>
+</body>
+</html>

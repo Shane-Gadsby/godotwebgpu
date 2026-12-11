@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display_none</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{height:20px;margin-bottom:5px}
+#b{display:none}
+#c{height:20px}
+#d>#d1{display:none}
+#e{display:inline}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b"><div id="b1">hidden child</div></div><div id="c">c</div><div id="d"><div id="d1">h</div><div id="d2">v</div></div><div id="f">f<span id="e">e</span><span style="display:none" id="g">g</span>h</div>
+</body>
+</html>

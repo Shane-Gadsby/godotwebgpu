@@ -1,0 +1,17 @@
+; Parity harness project: run with --path on this folder so res://fixtures and res://fonts exist
+; (a fixture's `url(../fonts/Inter_Regular.woff2)` resolves against its own res:// path, as it does over http in Chrome).
+
+config_version=5
+
+[application]
+
+config/name="html_ui parity"
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=600
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"

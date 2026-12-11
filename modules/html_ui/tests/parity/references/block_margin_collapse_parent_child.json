@@ -1,0 +1,114 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 195,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 35,
+   "w": 800,
+   "h": 160,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "p",
+   "tag": "div",
+   "x": 0,
+   "y": 35,
+   "w": 800,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 35,
+   "w": 800,
+   "h": 40,
+   "text": [
+    [
+     0,
+     35,
+     9.141,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "q",
+   "tag": "div",
+   "x": 0,
+   "y": 135,
+   "w": 800,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "q2",
+   "tag": "div",
+   "x": 0,
+   "y": 135,
+   "w": 800,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)>div:nth-child(1)",
+   "id": "q3",
+   "tag": "div",
+   "x": 0,
+   "y": 135,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     135,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "after",
+   "tag": "div",
+   "x": 0,
+   "y": 185,
+   "w": 800,
+   "h": 10,
+   "text": [
+    [
+     0,
+     185,
+     34.797,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "block_margin_collapse_parent_child",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

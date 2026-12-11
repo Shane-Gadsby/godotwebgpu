@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_align_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;flex-wrap:wrap;width:260px;height:200px;margin-bottom:6px;float:none}
+.f>div{width:100px;height:30px}
+#a{align-content:stretch}
+#b{align-content:flex-start}
+#c{align-content:flex-end}
+#d{align-content:center}
+#e{align-content:space-between}
+#f{align-content:space-around}
+#g{align-content:space-evenly}
+.f{height:130px}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div><div id="a4">4</div></div><div class="f" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div><div id="b4">4</div></div><div class="f" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div><div id="c4">4</div></div><div class="f" id="d"><div id="d1">1</div><div id="d2">2</div><div id="d3">3</div><div id="d4">4</div></div><div class="f" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div><div id="e4">4</div></div><div class="f" id="f"><div id="f1">1</div><div id="f2">2</div><div id="f3">3</div><div id="f4">4</div></div><div class="f" id="g"><div id="g1">1</div><div id="g2">2</div><div id="g3">3</div><div id="g4">4</div></div>
+</body>
+</html>

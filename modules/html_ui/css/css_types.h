@@ -73,7 +73,7 @@ struct CssToken {
 	bool number_is_integer = false;
 	bool hash_is_id = false;
 	double number = 0.0;
-	String value; // Ident/function/at-keyword name, string contents, url, unit, delim code point.
+	String value; // Ident/function/at-keyword name, string contents, url, unit, delim code point; for NUMBER and PERCENTAGE the number as written ("+5", "1.50").
 	SourceSpan span;
 };
 
@@ -141,6 +141,7 @@ enum PseudoClass : uint8_t {
 	PSEUDO_LANG,
 	PSEUDO_DIR,
 	PSEUDO_GAMEPAD, // -godot-gamepad: focus moved by gamepad navigation (extension, prefixed in CSS as :-godot-gamepad).
+	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 };
 
 enum PseudoElement : uint8_t {
@@ -255,6 +256,10 @@ void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet);
 void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations); // style="" attribute.
 bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list); // css/selectors.cpp
 bool css_parse_selector_list(const String &p_text, SelectorList &r_list);
+// The hash a Selector::ancestor_hashes entry holds for an id ('#'), class ('.') or type (any other char, use 't') name, and so
+// the one to put in a Bloom filter for each ancestor of the element being matched (css/selectors.cpp: FNV-1a over the name's
+// code points, seeded per kind, never 0).
+uint32_t css_ancestor_hash(char p_kind, const StringName &p_name);
 // Selector matching (css/selectors.cpp). p_scope is the :scope element or INVALID_NODE.
 bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);

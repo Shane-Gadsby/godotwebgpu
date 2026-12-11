@@ -45,7 +45,8 @@ namespace HtmlUI {
 typedef uint32_t NodeId;
 static constexpr NodeId INVALID_NODE = UINT32_MAX;
 
-// Byte range [begin, end) in the source text a node or attribute came from; begin == end == -1 when created by script.
+// Range [begin, end) in the source text a node or attribute came from, counted in code points of the Godot String that was
+// parsed (UTF-32 characters, not UTF-8 bytes); begin == end == -1 when created by script or implied by the parser.
 struct SourceSpan {
 	int32_t begin = -1;
 	int32_t end = -1;
@@ -78,6 +79,7 @@ enum ElementState : uint16_t {
 	STATE_CHECKED = 1 << 5,
 	STATE_DISABLED = 1 << 6,
 	STATE_TARGET = 1 << 7,
+	STATE_GAMEPAD = 1 << 8, // :-godot-gamepad, focus moved by gamepad navigation.
 };
 
 struct Attribute {
@@ -123,6 +125,12 @@ class Dom {
 	uint64_t version = 0; // Bumped by every mutation.
 
 	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
+	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
+	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
+	NodeId _alloc_node(NodeType p_type);
+	void _unlink(NodeId p_child);
+	void _link(NodeId p_parent, NodeId p_child, NodeId p_reference);
+	bool _can_insert(NodeId p_parent, NodeId p_child) const;
 
 public:
 	// Node 0 is the document. After parsing, the document's element child is <html>, with <head> and <body>.
@@ -158,6 +166,9 @@ public:
 	void set_attribute(NodeId p_node, const StringName &p_name, const String &p_value);
 	void remove_attribute(NodeId p_node, const StringName &p_name);
 	bool has_class(NodeId p_node, const StringName &p_class) const;
+	// Recomputes Node::id and Node::classes from the attributes. For code (the parser) that fills Node::attributes
+	// directly; set_attribute()/remove_attribute() already keep them in step.
+	void refresh_attribute_caches(NodeId p_node);
 
 	void set_text(NodeId p_node, const String &p_text); // Text and comment nodes.
 	String get_text_content(NodeId p_node) const; // Concatenated descendant text, like Node.textContent.
