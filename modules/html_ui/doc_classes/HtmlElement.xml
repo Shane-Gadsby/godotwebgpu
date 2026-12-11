@@ -258,8 +258,34 @@
 				Scrolls the containers around the element until it is visible.
 			</description>
 		</method>
+		<method name="get_selected_text">
+			<return type="String" />
+			<description>
+				The text selected in a text field ([code]input[/code] or [code]textarea[/code]), or an empty string.
+			</description>
+		</method>
+		<method name="get_selection_range">
+			<return type="Vector2i" />
+			<description>
+				The selection of a text field as (start, end) character indices, like [code]selectionStart[/code] and [code]selectionEnd[/code]. Both are the caret position when nothing is selected.
+			</description>
+		</method>
+		<method name="set_selection_range">
+			<return type="void" />
+			<param index="0" name="start" type="int" />
+			<param index="1" name="end" type="int" />
+			<description>
+				Selects the characters from [param start] to [param end] of a text field and puts the caret at [param end].
+			</description>
+		</method>
 	</methods>
 	<members>
+		<member name="value" type="String" setter="set_value" getter="get_value">
+			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
+		</member>
+		<member name="checked" type="bool" setter="set_checked" getter="is_checked">
+			Whether a checkbox or radio button is checked. Checking a radio button unchecks the others of its group (same [code]name[/code], same form). Setting it does not fire events.
+		</member>
 		<member name="text_content" type="String" setter="set_text_content" getter="get_text_content">
 			
 		</member>

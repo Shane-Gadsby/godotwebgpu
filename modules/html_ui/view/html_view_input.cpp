@@ -464,6 +464,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	_set_hover(node, p_event);
 	_fire_mouse("pointermove", node, true, false, p_event, 0);
 	_fire_mouse("mousemove", node, true, false, p_event, 0);
+	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
 }
 
 void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
@@ -505,6 +506,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 				_set_focus(INVALID_NODE, false);
 			}
 		}
+		if (ok && button == 0) {
+			forms.mouse_press(*this, node, p_event); // forms: caret, range thumb, select popup
+		}
 		if (button == 2) {
 			_fire_mouse("contextmenu", node, true, true, p_event, button);
 		}
@@ -512,6 +516,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 	} else {
 		_fire_mouse("pointerup", node, true, true, p_event, button);
 		_fire_mouse("mouseup", node, true, true, p_event, button);
+		forms.mouse_release(*this, p_event); // forms
 		if (_alive(active_chain)) {
 			_set_active_chain(active_chain.id, false);
 		}
@@ -636,6 +641,10 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 	_fill_mouse(ev, p_event, 0);
 	ev->delta = delta;
 	if (dispatch_event(ev, node)) {
+		if (forms.wheel(*this, node, delta)) { // forms: textarea scrolling
+			accept_event();
+			return;
+		}
 		const BoxId box = _find_scroll_box(node, delta);
 		if (box != INVALID_BOX) {
 			_scroll_box_by(box, delta);
@@ -884,6 +893,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		_fire("focus", p_node, false, false, old);
 		_fire("focusin", p_node, true, false, old);
 	}
+	forms.focus_changed(*this, old, p_node); // forms: IME, virtual keyboard, select-all on tab
 	queue_update();
 }
 
@@ -1109,6 +1119,7 @@ void HtmlView::_clear_interaction_state() {
 		pressed_target[i] = NodeRef();
 	}
 	hidden_children.clear();
+	forms.clear(); // forms
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1169,19 +1180,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				_fire("change", n, true, false);
 			} else if (type == "radio") {
 				if (!(node.state & STATE_CHECKED)) {
-					const String *group = dom.get_attribute(n, names().name);
-					if (group && !group->is_empty()) {
-						for (NodeId o = dom.next_in_tree_order(dom.get_document(), dom.get_document()); o != INVALID_NODE; o = dom.next_in_tree_order(o, dom.get_document())) {
-							if (o != n && dom.get(o).tag == names().input) {
-								const String *ot = dom.get_attribute(o, names().type);
-								const String *og = dom.get_attribute(o, names().name);
-								if (ot && ot->to_lower() == "radio" && og && *og == *group && (dom.get(o).state & STATE_CHECKED)) {
-									_set_checked(o, false);
-								}
-							}
-						}
-					}
-					_set_checked(n, true);
+					forms.check_radio(*this, n); // forms: the group is per form owner
 					_fire("input", n, true, false);
 					_fire("change", n, true, false);
 				}
@@ -1215,20 +1214,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 		}
 		if (node.tag == names().label) {
 			// A label forwards the click to its control (the `for` target, or the first input inside it).
-			NodeId control = INVALID_NODE;
-			if (const String *target = dom.get_attribute(n, names().for_attr)) {
-				control = dom.get_element_by_id(StringName(*target));
-			} else {
-				for (NodeId c = dom.next_in_tree_order(n, n); c != INVALID_NODE; c = dom.next_in_tree_order(c, n)) {
-					if (dom.get(c).tag == names().input) {
-						control = c;
-						break;
-					}
-				}
-			}
-			if (control != INVALID_NODE && control != p_node) {
-				click_node(control);
-			}
+			forms.activate_label(*this, n, p_node); // forms: focus or click the labelled control
 			return;
 		}
 		if (node.tag == names().a) {
@@ -1252,42 +1238,8 @@ void HtmlView::_default_click_action(NodeId p_node) {
 }
 
 void HtmlView::_text_input(NodeId p_node, const Ref<InputEventKey> &p_event) {
-	if (!_is_text_input(p_node)) {
-		return;
-	}
-	const String *cur_ptr = dom.get_attribute(p_node, names().value);
-	String value = cur_ptr ? *cur_ptr : String();
-	const bool multiline = dom.get(p_node).tag == names().textarea;
-	bool changed = false;
-	switch (p_event->get_keycode()) {
-		case Key::BACKSPACE:
-			if (!value.is_empty()) {
-				value = value.substr(0, value.length() - 1);
-				changed = true;
-			}
-			break;
-		case Key::ENTER:
-		case Key::KP_ENTER:
-			if (multiline) {
-				value += "\n";
-				changed = true;
-			} else {
-				_fire("change", p_node, true, false);
-				focus_value = value;
-			}
-			break;
-		default: {
-			const char32_t u = p_event->get_unicode();
-			if (u >= 32 && u != 127 && !p_event->is_ctrl_pressed() && !p_event->is_alt_pressed() && !p_event->is_meta_pressed()) {
-				value += String::chr(u);
-				changed = true;
-			}
-		} break;
-	}
-	if (changed) {
-		dom.set_attribute(p_node, names().value, value);
-		_fire("input", p_node, true, false);
-	}
+	// Text entry (caret, selection, clipboard, IME, maxlength, events) lives in view/form_controls.cpp: forms.key_down()
+	// ran before this and consumed what it handles; what is left (Tab, Escape, shortcuts) is not text.
 }
 
 void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
@@ -1329,6 +1281,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			if (navigate_tab(p_event->is_shift_pressed())) {
 				accept_event();
 			}
+			return;
+		}
+		if (f != INVALID_NODE && forms.key_down(*this, f, p_event)) { // forms
+			accept_event();
 			return;
 		}
 		if (f != INVALID_NODE && _is_text_input(f)) {

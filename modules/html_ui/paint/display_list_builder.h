@@ -42,6 +42,7 @@ struct DisplayListContext {
 	const Dom *dom = nullptr;
 	String base_path;
 	Vector2 viewport_size;
+	const class FormControls *forms = nullptr; // forms: paints native form controls (view/form_controls.cpp)
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.

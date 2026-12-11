@@ -35,6 +35,7 @@
 #include "html_parser_decl.h"
 
 #include "core/input/input.h"
+#include "core/os/main_loop.h"
 #include "scene/resources/font.h"
 #include "core/object/callable_mp.h"
 #include "core/io/resource_loader.h"
@@ -427,6 +428,8 @@ void HtmlView::_update(bool p_force) {
 		ctx.dom = &dom;
 		ctx.base_path = _document_path();
 		ctx.viewport_size = size;
+		ctx.forms = &forms; // forms
+		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		painter.replay(layout_tree, display_list, get_canvas_item());
 		paint_forced = false;
@@ -461,6 +464,7 @@ void HtmlView::_frame(double p_delta) {
 		animating = style_engine.animate(dom, style_result, anim_time);
 		queue_update();
 	}
+	forms.tick(*this, p_delta); // forms: caret blink
 	_update(false);
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
@@ -660,6 +664,9 @@ void HtmlView::_notification(int p_what) {
 				remembered_focus = focused;
 				_set_focus(INVALID_NODE, false);
 			}
+		} break;
+		case MainLoop::NOTIFICATION_OS_IME_UPDATE: {
+			forms.ime_update(*this); // forms
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());

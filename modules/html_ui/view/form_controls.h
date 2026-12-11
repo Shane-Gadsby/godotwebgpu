@@ -1,0 +1,244 @@
+/**************************************************************************/
+/*  form_controls.h                                                       */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../dom/html_dom.h"
+#include "../layout/layout_tree.h"
+#include "../paint/display_list.h"
+#include "../style/computed_style.h"
+
+#include "core/input/input_event.h"
+#include "core/object/object_id.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/vector.h"
+
+class HtmlView;
+
+namespace HtmlUI {
+
+class FormPopupHelper;
+
+// Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
+// <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
+// <select>, <progress> and <meter>, plus <label> activation and implicit form submission.
+//
+// One FormControls belongs to one HtmlView (a friend of it). The DOM stays the single source of truth for a control's
+// value (the `value` attribute, a textarea's text, `checked`, an option's `selected`), so :placeholder-shown, attribute
+// selectors and serialisation keep working. What the DOM cannot hold (caret, selection, scroll, IME text, drag state)
+// lives in a per-element State here.
+//
+// Text is drawn through the layout tree: prepare() shapes the value into the control's own Box (Box::text_fragments, one
+// per visual line, and Box::paragraph), both owned and freed by the LayoutTree, and paint_control() emits the ops that
+// draw them, the selection, the caret and the control chrome. See view/form_controls.cpp.
+class FormControls {
+public:
+	enum Kind : uint8_t {
+		KIND_NONE,
+		KIND_TEXT, // input: text, password, number, email, search, url, tel
+		KIND_TEXTAREA,
+		KIND_CHECKBOX,
+		KIND_RADIO,
+		KIND_RANGE,
+		KIND_BUTTON, // input: button, submit, reset
+		KIND_SELECT,
+		KIND_PROGRESS,
+		KIND_METER,
+	};
+
+private:
+	struct Line {
+		int32_t start = 0; // Range in the displayed string.
+		int32_t end = 0;
+		RID rid; // Owned by the box's text_fragments (a line is one fragment), or invalid for an empty control.
+		float top = 0.0f; // Top of the line in view space, scroll applied.
+		float x = 0.0f; // Left of the line's text in view space, scroll and alignment applied.
+		float width = 0.0f;
+	};
+
+	struct State {
+		uint32_t generation = 0;
+		int32_t caret = 0; // In the value (not the displayed string).
+		int32_t anchor = 0; // The other end of the selection; equal to caret when nothing is selected.
+		float scroll_x = 0.0f;
+		float scroll_y = 0.0f;
+		bool want_scroll = true; // Scroll the caret into view at the next prepare().
+		float preferred_x = -1.0f; // Vertical caret movement in a textarea keeps this x.
+		double blink = 0.0;
+		bool caret_on = true;
+		bool dragging = false; // Selecting with the mouse.
+		bool range_dragging = false;
+		bool range_changed = false;
+		int32_t click_count = 0;
+		uint64_t last_press_ms = 0;
+		Vector2 last_press_pos;
+		int32_t word_anchor_start = 0; // Double-click drag keeps whole words.
+		int32_t word_anchor_end = 0;
+		struct Snapshot {
+			String value;
+			int32_t caret = 0;
+		};
+		Vector<Snapshot> undo;
+		Vector<Snapshot> redo;
+		bool last_edit_typing = false;
+		uint64_t last_edit_ms = 0;
+		int32_t last_edit_caret = -1;
+		String ime_text;
+		Vector2i ime_selection;
+		bool initialised = false;
+
+		// Built by prepare(), read by paint_control() and the pointer handling.
+		String shown; // The string that was shaped (value, bullets for a password, placeholder, IME text inserted).
+		bool placeholder_shown = false;
+		bool has_ime = false;
+		float built_width = -1.0f;
+		float built_ascent = 0.0f; // The unscrolled position of the first line, for hit testing.
+		Rect2 content; // View space.
+		float line_height = 0.0f;
+		float ascent = 0.0f;
+		float text_height = 0.0f; // ascent + descent of the font; line_height may be larger (textarea line-height).
+		float text_width = 0.0f; // Single-line: the width of the whole line.
+		bool shaped_ok = false; // False when no font was available: nothing to draw.
+		Vector<Line> lines;
+		RID full; // == Box::paragraph while the layout it was built for is alive.
+		Vector<Rect2> selection_rects;
+		Vector<Rect2> ime_rects;
+		Rect2 caret_rect;
+		bool focused = false;
+		Color text_color;
+		Color placeholder_color;
+		Color selection_bg;
+		Color selection_fg;
+		bool has_selection_fg = false;
+	};
+
+	HashMap<NodeId, State> states;
+	ObjectID popup_id; // The open <select> popup, if any.
+	ObjectID popup_helper_id;
+	double last_tick_ms = 0.0;
+
+	State &_state(const Dom &p_dom, NodeId p_node);
+	const State *_find_state(const Dom &p_dom, NodeId p_node) const;
+
+	// Values in the DOM.
+	String _get_text_value(const Dom &p_dom, NodeId p_node) const;
+	void _write_text_value(HtmlView &p_view, NodeId p_node, const String &p_value);
+	static String _display_string(const Dom &p_dom, NodeId p_node, const String &p_value);
+
+	// Editing.
+	bool _replace_range(HtmlView &p_view, NodeId p_node, State &p_state, int p_from, int p_to, const String &p_insert, bool p_fire);
+	void _set_caret(HtmlView &p_view, NodeId p_node, State &p_state, int p_caret, bool p_extend);
+	int _line_of(const State &p_state, int p_index) const;
+	float _x_of(const State &p_state, int p_index) const;
+	int _index_at(const State &p_state, const Vector2 &p_view_pos) const;
+	int _move_horizontal(const Dom &p_dom, NodeId p_node, const String &p_value, int p_from, bool p_forward, bool p_word) const;
+	bool _text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	bool _undo_redo(HtmlView &p_view, NodeId p_node, State &p_state, bool p_redo);
+	void _touch(HtmlView &p_view, NodeId p_node);
+	void _commit_change(HtmlView &p_view, NodeId p_node);
+	void _submit_implicitly(HtmlView &p_view, NodeId p_node);
+	void _update_ime_position(HtmlView &p_view, NodeId p_node, const State &p_state);
+	void _close_ime(HtmlView &p_view);
+	void _close_popup();
+	void _show_virtual_keyboard(HtmlView &p_view, NodeId p_node, const State &p_state);
+
+	// Range and number.
+	bool _range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	bool _number_step_key(HtmlView &p_view, NodeId p_node, State &p_state, int p_direction);
+	bool _set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x, bool p_fire);
+
+	// Select.
+	bool _select_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	void _open_select_popup(HtmlView &p_view, NodeId p_node);
+
+	// Painting helpers.
+	void _paint_checkbox(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, bool p_radio, Vector<PaintOp> &r_ops) const;
+	void _paint_range(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const;
+	void _paint_progress(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, bool p_meter, Vector<PaintOp> &r_ops) const;
+	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const;
+
+	void _build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh);
+
+	friend class FormPopupHelper;
+
+public:
+	static Kind kind_of(const Dom &p_dom, NodeId p_node);
+	static bool is_text_field(const Dom &p_dom, NodeId p_node); // KIND_TEXT or KIND_TEXTAREA
+	static bool is_labelable(const Dom &p_dom, NodeId p_node);
+	static NodeId find_form(const Dom &p_dom, NodeId p_node); // The form owner (the `form` attribute or the nearest ancestor form).
+
+	// ---- Values (HtmlElement.value / checked) ----
+	String get_value(HtmlView &p_view, NodeId p_node);
+	void set_value(HtmlView &p_view, NodeId p_node, const String &p_value);
+	bool get_checked(HtmlView &p_view, NodeId p_node) const;
+	void set_checked(HtmlView &p_view, NodeId p_node, bool p_checked);
+	// Checks a radio button and unchecks the others of its group (same name, same form owner).
+	void check_radio(HtmlView &p_view, NodeId p_node);
+	// <select>: the options in tree order, and the selected one (INVALID_NODE for a select without options).
+	static void collect_options(const Dom &p_dom, NodeId p_select, LocalVector<NodeId> &r_options);
+	static NodeId selected_option(const Dom &p_dom, NodeId p_select);
+	static String option_value(const Dom &p_dom, NodeId p_option);
+	static String option_label(const Dom &p_dom, NodeId p_option);
+	// Selects the option and fires `input` and `change` when it changed and p_fire is set.
+	bool select_option(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_fire);
+
+	// Selection API for text fields (selectionStart / selectionEnd / select()).
+	void set_selection(HtmlView &p_view, NodeId p_node, int p_start, int p_end);
+	Vector2i get_selection(HtmlView &p_view, NodeId p_node);
+	String get_selected_text(HtmlView &p_view, NodeId p_node);
+	int get_caret(HtmlView &p_view, NodeId p_node);
+
+	// ---- Hooks called by HtmlView ----
+	void clear();
+	// After layout, before the display list: shapes every text control, caret, selection and scroll. p_layout_fresh is
+	// true when the box tree was rebuilt since the last call.
+	void prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh);
+	// Ops for the content of a replaced form-control box. Returns false when p_box is not one of ours.
+	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const;
+	// Caret blink. Marks the focused field for repaint when the caret toggles.
+	void tick(HtmlView &p_view, double p_delta);
+	// A key press on the focused element. True when it was consumed.
+	bool key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	// A left button press on p_node (after focus was handled). Returns true when it started an interaction.
+	bool mouse_press(HtmlView &p_view, NodeId p_node, const Ref<InputEventMouseButton> &p_event);
+	void mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
+	void mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
+	// Wheel over a textarea whose text overflows. True when it scrolled.
+	bool wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta);
+	void focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new);
+	void ime_update(HtmlView &p_view);
+	// <label> activation (the click default action). p_clicked is the node the click landed on.
+	void activate_label(HtmlView &p_view, NodeId p_label, NodeId p_clicked);
+
+	~FormControls();
+};
+
+} // namespace HtmlUI
