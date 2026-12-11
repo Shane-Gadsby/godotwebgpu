@@ -94,7 +94,7 @@ private:
 		int row_count = 0;
 		int index = -1; // draw index among its siblings
 		bool in_viewport = false; // somewhere below a VIEWPORT node: what it draws is drawn into that viewport
-	RID viewport; // VIEWPORT: the offscreen viewport, the canvas it draws and the item (under that canvas) its children attach to
+		RID viewport; // VIEWPORT: the offscreen viewport, the canvas it draws and the item (under that canvas) its children attach to
 		RID canvas;
 		RID anchor;
 		RID extra_item; // BACKDROP: the item that draws the filtered backdrop (the node's own item copies the back buffer)
