@@ -4,7 +4,7 @@
 # 400-instance MultiMesh with physics interpolation (high quality), moved every physics tick. Before the fix every frame
 # logged "This function (buffer_update) can only be called from the render thread" (299 in this run) and raced the
 # render thread's reads. Passes on zero such errors after at least 250 frames.
-# The exit code is not checked: every Separate-model quit aborts in RenderingDevice::finalize(), stock 4.8 too (board).
+# The exit code is not checked here; webgpu_tests/render_thread_quit/run.sh does (board task 170).
 # Usage: run.sh [godot binary]   (default bin/godot.linuxbsd.editor.x86_64); about 15 s.
 set -uo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"

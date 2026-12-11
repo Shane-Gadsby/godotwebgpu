@@ -370,6 +370,7 @@ void RenderingServerDefault::finish() {
 		command_queue.push(this, &RenderingServerDefault::_finish);
 		command_queue.push_and_sync(this, &RenderingServerDefault::_thread_exit);
 		server_thread = Thread::MAIN_ID;
+		_return_rendering_device_to_main_thread();
 	} else if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_finish);
 		command_queue.push(this, &RenderingServerDefault::_thread_exit);
@@ -378,6 +379,7 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+		_return_rendering_device_to_main_thread();
 	} else {
 		_finish();
 	}
@@ -563,6 +565,18 @@ void RenderingServerDefault::_assign_mt_ids(WorkerThreadPool::TaskID p_pump_task
 	RenderingDevice *rd = RenderingDevice::get_singleton();
 	if (rd) {
 		// This is needed because the main RD is created on the main thread.
+		rd->make_current();
+	}
+#endif // RD_ENABLED
+}
+
+void RenderingServerDefault::_return_rendering_device_to_main_thread() {
+#ifdef RD_ENABLED
+	// _assign_mt_ids() made the main RenderingDevice current on the render thread, which has stopped by now. The display
+	// server destroys the device on the calling (main) thread, where finalize() would fail its render thread guard
+	// (the abort on every quit under the Separate thread model).
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd) {
 		rd->make_current();
 	}
 #endif // RD_ENABLED

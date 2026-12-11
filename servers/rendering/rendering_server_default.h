@@ -96,6 +96,7 @@ class RenderingServerDefault : public RenderingServer {
 	bool create_thread = false;
 
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
+	void _return_rendering_device_to_main_thread();
 	void _thread_exit();
 	void _thread_loop();
 
