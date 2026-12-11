@@ -974,6 +974,9 @@ class Builder {
 			return;
 		}
 		for (int i = 0; i < b.text_fragments.size(); i++) {
+			if (b.text_fragments[i].clamped) {
+				continue; // past -webkit-line-clamp
+			}
 			PaintOp op;
 			op.type = PAINT_TEXT;
 			op.box = p_id;

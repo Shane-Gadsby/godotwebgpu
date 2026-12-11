@@ -1145,7 +1145,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		const bool is_last_line = e >= n;
 		const bool clamp_here = clamp_lines > 0 && li == clamp_lines - 1 && !is_last_line;
 		next_s = e;
-		lines_done = is_last_line || clamp_here;
+		lines_done = is_last_line;
 		const bool forced_end = e > s && (ifc.flags[e - 1] & F_NL);
 
 		// Content end (trailing collapsible spaces removed).
@@ -1613,7 +1613,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						f.text_start = p_lo - it.start;
 						f.text_end = p_hi - it.start;
 						f.ellipsis = p_ellipsis;
-						f.unclipped_width = p_ellipsis ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f;
+						f.clamped = clamp_lines > 0 && li >= clamp_lines;
+						f.unclipped_width = p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f; // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
 						tb.text_fragments.push_back(f);
 						Rect2 *u = text_union.getptr(p.box);
 						if (u) {
@@ -1792,6 +1793,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 
 	// ---- Results on the boxes.
 	Box &root = b(p_root);
+	if (clamp_lines > 0 && lines_out.size() > clamp_lines) {
+		lines_out.resize(clamp_lines); // The box is as tall as the lines it shows; the rest are laid out (Chrome reports their boxes) but not painted.
+	}
 	root.lines = lines_out;
 	for (const KeyValue<BoxId, Rect2> &kv : text_union) {
 		b(kv.key).border_rect = kv.value;

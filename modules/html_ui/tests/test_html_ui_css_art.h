@@ -589,16 +589,24 @@ TEST_CASE("[HtmlUI][CssArt] -webkit-line-clamp shows that many lines and an elli
 	const float clamped_h = clamped->get_element_by_id("a")->get_bounding_rect().size.y;
 	CHECK(free_h > 60.0f);
 	CHECK(clamped_h == doctest::Approx(40.0f)); // two 20px lines
-	int lines = 0, ellipsis_fragments = 0;
+	// Every line is laid out (Chrome reports the boxes of the hidden ones too), only two are painted.
+	int lines = 0, shown = 0, ellipsis_fragments = 0;
 	const LayoutTree &tree = clamped->get_layout_tree();
 	for (const Box &b : tree.boxes) {
 		for (const TextFragment &f : b.text_fragments) {
 			lines++;
+			shown += f.clamped ? 0 : 1;
 			ellipsis_fragments += f.ellipsis ? 1 : 0;
 		}
 	}
-	CHECK(lines == 2);
+	CHECK(lines > 2);
+	CHECK(shown == 2);
 	CHECK(ellipsis_fragments == 1);
+	int painted = 0;
+	for (const PaintOp &op : clamped->get_display_list().ops) {
+		painted += op.type == PAINT_TEXT ? 1 : 0;
+	}
+	CHECK(painted == 2);
 	// Fewer lines than the clamp: nothing changes, no ellipsis.
 	HtmlView *short_view = make_view("<div id=a style='width:300px;font:16px/20px sans-serif;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3'>just a few words</div>");
 	ellipsis_fragments = 0;
