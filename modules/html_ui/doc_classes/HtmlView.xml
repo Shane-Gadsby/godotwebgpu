@@ -173,6 +173,20 @@
 				Moves focus to the nearest focusable element in a [enum Direction].
 			</description>
 		</method>
+		<method name="notify_changed">
+			<return type="void" />
+			<param index="0" name="path" type="String" default="&quot;&quot;" />
+			<description>
+				Tells the data bindings that something in [member model] changed, so they re-read it before the next style pass. [param path] names what changed, like [code]"player.health"[/code] or [code]"inventory[3].name"[/code]: every binding whose expression reads that path, something under it or something above it (for a list, [code]"inventory"[/code] alone means its entries were added, removed or reordered) is re-evaluated, and no other. An empty path re-evaluates every binding, including those of component models. A binding whose result did not change writes nothing to the document. Expressions that call a method on the model, or use [code]self[/code], are re-evaluated on every call, as they could read anything.
+				Several calls in one frame cost one pass. Objects that emit [code]changed[/code] (every [Resource]) or [code]property_changed[/code] are watched without any call, and [member bind_poll] makes the call unnecessary.
+			</description>
+		</method>
+		<method name="get_binding_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Counters of the data bindings, for tests and profiling: [code]bindings[/code] (alive now), [code]evaluations[/code], [code]key_evaluations[/code], [code]dom_writes[/code] (results that differed from the last one), [code]rows_created[/code], [code]rows_removed[/code], [code]rows_moved[/code], [code]write_backs[/code] (form values written into the model), [code]errors[/code] and [code]flushes[/code]. They only count up.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="bind_poll" type="bool" setter="set_bind_poll" getter="get_bind_poll" default="false">
