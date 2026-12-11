@@ -198,6 +198,15 @@ where the focus goes, so a grid navigates as a grid.
 - Elements with `display: none`, `visibility: hidden` or `disabled` are skipped.
 - Tab and Shift+Tab move through the page in document order, with `tabindex` honoured.
 
+## Speed of long lists
+
+Rows that look alike are styled once. An element that no selector can tell apart from an earlier one (same tag, same
+classes that a selector names, the same results of the attribute selectors and of `:nth-child()`, `:first-child` and the like,
+the same ancestors, the same parent style) takes that element's style without matching a single selector, so a list
+of 2,000 `<li>` rows costs a few hundred cascades, not 2,000. What defeats it, and costs the full cascade for that element:
+an inline `style` attribute, a sibling combinator (`.a + .b`, `.a ~ .b`) that the element's cascade walked, `attr()` in a
+declaration of an element rule, and `inherit` on a property that does not inherit. Zebra striping with `:nth-child(odd)` does not.
+
 ## Not supported yet
 
 If a stylesheet uses these, the declaration or rule is ignored, and the rest of the page works.

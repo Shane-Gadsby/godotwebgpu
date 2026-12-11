@@ -175,10 +175,12 @@ struct StyleEngine::Impl {
 	HashMap<StringName, LocalVector<int>> by_class;
 	HashMap<StringName, LocalVector<int>> by_tag;
 	LocalVector<int> universal;
+	LocalVector<int> pseudo_selectors[8]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
 	bool has_pseudo_rules[8] = {};
 	bool has_ancestor_deps = false;
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
+	bool has_attr_function = false; // attr() in a declaration of an element (not pseudo-element) rule: its computed style reads the element's attributes.
 	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
 
 	// Selector invalidation (rebuild_index builds it): for each class/id/attribute/state that appears in a selector other
@@ -253,6 +255,60 @@ struct StyleEngine::Impl {
 		return false;
 	}
 	float root_font_size = 16.0f;
+
+	// ---- Sibling and cousin style sharing (the fingerprint) ----
+	// What a selector can read of an element, as far as the matcher goes: its tag, its id and classes when a selector names
+	// them, the state bits selectors test, the results of the attribute selectors and the structural or content pseudo-classes
+	// the stylesheets use (the "leaves" below), and, through combinators, the same of its ancestors. Two elements whose
+	// chain of ancestors and themselves read the same on all of those are matched identically by every selector, except for
+	// the sibling combinators (+ ~), which read previous siblings: a cascade that walked one is never taken as the donor of
+	// a share (css_selector_sibling_combinator_steps()). So such an element takes the style of an earlier one of the same
+	// fingerprint and the same parent style without matching a selector at all. The fingerprints of the chain are interned
+	// (exact comparison, no hash trust) as FpNode ids.
+	static constexpr int FP_MAX_LEAVES = 256;
+	static constexpr int FP_WORDS = FP_MAX_LEAVES / 64;
+	struct FpLeaf {
+		const SimpleSelector *simple = nullptr;
+		StringName tag; // The compound the leaf sits in demands this tag, id and these classes: elsewhere its result cannot matter.
+		StringName id;
+		LocalVector<StringName> classes;
+	};
+	struct FpNode {
+		uint32_t parent = 0;
+		uint32_t next_same_hash = 0; // 0 = end of chain (node 0 is the document).
+		StringName tag;
+		StringName id;
+		LocalVector<StringName> classes; // Only those a selector names, sorted.
+		uint16_t state = 0;
+		bool is_root = false;
+		uint64_t sig[FP_WORDS] = {};
+	};
+	bool sharing_enabled = true;
+	bool fp_ok = true; // false: more leaves than fit; element sharing is off, the cascade-signature sharing still works.
+	HashSet<StringName> fp_classes;
+	HashSet<StringName> fp_ids;
+	uint16_t fp_state_mask = 0;
+	LocalVector<FpLeaf> fp_leaves;
+	HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
+	HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
+	LocalVector<int> fp_leaves_any; // Not attribute selectors.
+	HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute; // Attribute selectors by attribute name: absent, they are all false.
+	FpNode fp_tmp;
+	LocalVector<FpNode> fp_nodes; // Index 0: the document.
+	HashMap<uint64_t, uint32_t> fp_head;
+	struct ElementShare {
+		uint64_t share_key = 0; // Into shared_styles.
+		float root_font_size = 0.0f;
+		uint8_t parent_kw = 0;
+		bool sibling_dependent = false;
+	};
+	HashMap<uint64_t, ElementShare> element_shares; // (fingerprint id << 32 | parent style class) -> the donor's share_key.
+	StyleEngine::SharingStats sharing_stats;
+	void fp_collect_selector(const Selector &p_selector);
+	void fp_add_leaf(const SimpleSelector &p_simple, const CompoundSelector &p_compound);
+	void fp_reset();
+	void fp_reset_tables();
+	uint32_t fp_node_for(const Dom &p_dom, NodeId p_node, uint32_t p_parent_fp);
 
 	// Animation.
 	HashMap<NodeId, ElementAnim> anims;

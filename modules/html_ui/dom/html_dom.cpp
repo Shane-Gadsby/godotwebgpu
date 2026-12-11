@@ -569,6 +569,38 @@ void Dom::set_text_content(NodeId p_node, const String &p_text) {
 	}
 }
 
+void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const {
+	const NodeId parent = nodes[p_node].parent;
+	if (parent == INVALID_NODE) {
+		r_from_start = r_from_end = 1;
+		return;
+	}
+	if (sibling_cache_version != version || sibling_cache_position.size() != nodes.size()) {
+		sibling_cache_version = version;
+		sibling_cache_position.resize(nodes.size());
+		sibling_cache_total.resize(nodes.size());
+		for (uint32_t i = 0; i < nodes.size(); i++) {
+			sibling_cache_position[i] = 0;
+			sibling_cache_total[i] = 0;
+		}
+	}
+	if (sibling_cache_position[p_node] == 0) {
+		int32_t count = 0;
+		for (NodeId c = nodes[parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+			if (nodes[c].type == NODE_ELEMENT) {
+				sibling_cache_position[c] = ++count;
+			}
+		}
+		for (NodeId c = nodes[parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+			if (nodes[c].type == NODE_ELEMENT) {
+				sibling_cache_total[c] = count;
+			}
+		}
+	}
+	r_from_start = sibling_cache_position[p_node];
+	r_from_end = sibling_cache_total[p_node] - r_from_start + 1;
+}
+
 void Dom::set_state(NodeId p_node, uint16_t p_state_bits, bool p_on) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	Node &n = nodes[p_node];

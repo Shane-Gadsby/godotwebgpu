@@ -818,6 +818,10 @@ static bool _is_form_control(const StringName &p_tag) {
 
 static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
+// Counts the sibling combinators (+ and ~) that matching had to walk: the style engine's sibling style sharing reads it
+// around a cascade to tell whether the result depended on the element's previous siblings.
+static thread_local uint32_t g_sibling_combinator_steps = 0;
+
 static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	const Node &node = p_dom.get(p_element);
 	switch (p_simple.pseudo) {
@@ -867,6 +871,12 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_NTH_LAST_CHILD:
 		case PSEUDO_NTH_OF_TYPE:
 		case PSEUDO_NTH_LAST_OF_TYPE: {
+			if (!p_simple.argument && node.type == NODE_ELEMENT && (p_simple.pseudo == PSEUDO_NTH_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_CHILD)) {
+				// The position among the siblings, from a cache the Dom keeps for the whole pass (a walk is quadratic on a long list).
+				int32_t from_start = 0, from_end = 0;
+				p_dom.get_element_sibling_position(p_element, from_start, from_end);
+				return _anb_matches(p_simple.nth_a, p_simple.nth_b, p_simple.pseudo == PSEUDO_NTH_CHILD ? from_start : from_end);
+			}
 			const bool from_end = p_simple.pseudo == PSEUDO_NTH_LAST_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 			const bool of_type = p_simple.pseudo == PSEUDO_NTH_OF_TYPE || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
@@ -1073,10 +1083,12 @@ static bool _matches_selector(const Selector &p_selector, int p_index, const Dom
 			return false;
 		}
 		case COMBINATOR_NEXT_SIBLING: {
+			g_sibling_combinator_steps++;
 			const NodeId prev = _prev_element(p_dom, p_element);
 			return prev != INVALID_NODE && _matches_selector(p_selector, p_index - 1, p_dom, prev, p_scope);
 		}
 		case COMBINATOR_SUBSEQUENT_SIBLING: {
+			g_sibling_combinator_steps++;
 			for (NodeId s = _prev_element(p_dom, p_element); s != INVALID_NODE; s = _prev_element(p_dom, s)) {
 				if (_matches_selector(p_selector, p_index - 1, p_dom, s, p_scope)) {
 					return true;
@@ -1138,6 +1150,24 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 		return false;
 	}
 	return _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+}
+
+bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element) {
+	if (!p_dom.is_alive(p_element) || p_dom.get(p_element).type != NODE_ELEMENT) {
+		return false;
+	}
+	switch (p_simple.type) {
+		case SEL_ATTRIBUTE:
+			return _match_attribute(p_simple, p_dom, p_element);
+		case SEL_PSEUDO_CLASS:
+			return _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+		default:
+			return false;
+	}
+}
+
+uint32_t css_selector_sibling_combinator_steps() {
+	return g_sibling_combinator_steps;
 }
 
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

@@ -134,6 +134,12 @@
 				Runs style and layout now instead of at the end of the frame.
 			</description>
 		</method>
+		<method name="get_update_timings" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Where the last update spent its time, in microseconds, as [code]{sheets, style, layout, display_list, paint}[/code] (stylesheet collection, style, layout, display list, canvas items). A stage that did not run reads 0. For profiling.
+			</description>
+		</method>
 		<method name="get_focused_element">
 			<return type="HtmlElement" />
 			<description>

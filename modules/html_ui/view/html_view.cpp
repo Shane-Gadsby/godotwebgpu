@@ -38,6 +38,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/main_loop.h"
+#include "core/os/os.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "servers/display/display_server.h"
@@ -351,6 +352,16 @@ void HtmlView::update_now() {
 	_update(true);
 }
 
+Dictionary HtmlView::get_update_timings() const {
+	Dictionary d;
+	d["sheets"] = (int64_t)update_timings.sheets;
+	d["style"] = (int64_t)update_timings.style;
+	d["layout"] = (int64_t)update_timings.layout;
+	d["display_list"] = (int64_t)update_timings.display_list;
+	d["paint"] = (int64_t)update_timings.paint;
+	return d;
+}
+
 void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 	uint8_t flags = 0;
 	for (uint32_t i = 0; i < dom.size(); i++) {
@@ -375,6 +386,8 @@ void HtmlView::_update(bool p_force) {
 	}
 	updating = true;
 	update_queued = false;
+	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
+	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
@@ -399,6 +412,8 @@ void HtmlView::_update(bool p_force) {
 		style_full = true;
 	}
 
+	t_sheets_done = OS::get_singleton()->get_ticks_usec();
+
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
 
@@ -415,6 +430,8 @@ void HtmlView::_update(bool p_force) {
 			layout_forced = true;
 		}
 	}
+
+	t_style_done = OS::get_singleton()->get_ticks_usec();
 
 	// 4. Layout, if style or the tree marked it dirty.
 	uint8_t flags = 0;
@@ -441,6 +458,8 @@ void HtmlView::_update(bool p_force) {
 		painter.clear();
 	}
 
+	t_layout_done = OS::get_singleton()->get_ticks_usec();
+
 	// 5. Display list and canvas items.
 	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
 		DisplayListContext ctx;
@@ -450,9 +469,19 @@ void HtmlView::_update(bool p_force) {
 		ctx.forms = &forms; // forms
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		t_list_done = OS::get_singleton()->get_ticks_usec();
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
+	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
+	if (t_list_done < t_layout_done) {
+		t_list_done = t_layout_done; // Nothing to paint.
+	}
+	update_timings.sheets = t_sheets_done - t_start;
+	update_timings.style = t_style_done - t_sheets_done;
+	update_timings.layout = t_layout_done - t_style_done;
+	update_timings.display_list = t_list_done - t_layout_done;
+	update_timings.paint = t_paint_done - t_list_done;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -1168,6 +1197,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::get_computed_style);
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
+	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);

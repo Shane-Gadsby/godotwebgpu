@@ -117,6 +117,9 @@ private:
 	bool paint_forced = true;
 	bool update_queued = false;
 	bool updating = false;
+	struct UpdateTimings {
+		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
+	} update_timings;
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -280,6 +283,7 @@ public:
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
 	Dictionary dump_layout();
 	void update_now();
+	Dictionary get_update_timings() const;
 	Ref<HtmlElement> get_focused_element();
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }

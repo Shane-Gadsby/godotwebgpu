@@ -25,6 +25,7 @@ Method names are `snake_case`, as in the rest of Godot.
 | `create_element(tag)` | A new element, not yet in the page. Add it with `append_child()` |
 | `get_computed_style(element, property)` | The resolved value as a string, as `getComputedStyle` gives it |
 | `update_now()` | Run style and layout now instead of at the end of the frame |
+| `get_update_timings()` | Where the last update spent its time, in microseconds: `{sheets, style, layout, display_list, paint}` |
 | `dump_layout()` | A `Dictionary` of every box, for tests |
 | signal `html_event(event)` | Every dispatched event, after it has gone through the page, unless it was stopped |
 

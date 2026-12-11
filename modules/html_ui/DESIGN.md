@@ -30,6 +30,27 @@ This file is the working contract for the people (and agents) building it.
 is dirty it runs style -> layout -> paint in that order, only the stages that are dirty. Input events are hit-tested
 against the LayoutTree and dispatched through the DOM (capture, target, bubble).
 
+### Style sharing (style/style_engine.cpp)
+
+Two layers, both exact (a shared style is always the one the cascade would have computed; `[HtmlUI][StyleSharing]` styles
+random pages with sharing on and off and compares every computed value).
+
+1. **By cascade result:** elements whose winning declarations are the same, under the same parent style, share one
+   computed style (`shared_styles`).
+2. **By fingerprint, without matching:** an element every selector reads the same as an earlier one takes its style
+   before any selector is matched. The fingerprint (`FpNode`, interned by exact comparison, chained through the ancestors, so
+   cousins under alike parents share too) holds what the matcher can read: the tag, the id and the classes only when a
+   selector names them, the state bits selectors test, and the result of each attribute selector and each pseudo-class
+   that reads the tree (`:nth-child`, `:first-child`, `:empty`, `:disabled`, `:lang`...), asked of the element itself
+   (the "leaves"; a leaf is only asked of elements its compound could match). The one thing it cannot hold is what a
+   sibling combinator (`+`, `~`) reads of the previous siblings: a cascade that walked one is never taken as a donor
+   (`css_selector_sibling_combinator_steps()`), so such an element always matches. Not shared at all: elements with an inline
+   style, any element when a declaration uses `inherit` on a non-inherited property or `attr()` in an element rule, and any
+   element when the stylesheets have more than 256 leaves (layer 1 still applies).
+
+`StyleEngine::set_style_sharing_enabled()` and `get_sharing_stats()` exist for the tests and the benchmarks.
+`HtmlView.get_update_timings()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
+
 ## Contract headers
 
 These are shared between work packages. Change one only by asking the lead (say what and why in your report); adding a
