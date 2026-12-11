@@ -102,14 +102,24 @@ String HtmlElement::get_attribute(const String &p_name) const {
 
 void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	view->dom.set_attribute(node, StringName(p_name.to_lower()), p_value);
+	const StringName name(p_name.to_lower());
+	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
+	const String old = old_ptr ? *old_ptr : String();
+	view->dom.set_attribute(node, name, p_value);
 	view->note_node_changed(node);
+	view->components.attribute_changed(*view, node, String(name), old, p_value);
 }
 
 void HtmlElement::remove_attribute(const String &p_name) {
 	ELEMENT_VIEW_QUIET();
-	view->dom.remove_attribute(node, StringName(p_name.to_lower()));
+	const StringName name(p_name.to_lower());
+	const String *old_ptr = view->dom.get_attribute(node, name);
+	const String old = old_ptr ? *old_ptr : String();
+	view->dom.remove_attribute(node, name);
 	view->note_node_changed(node);
+	if (old_ptr) {
+		view->components.attribute_changed(*view, node, String(name), old, String());
+	}
 }
 
 bool HtmlElement::has_attribute(const String &p_name) const {
@@ -214,6 +224,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 		view->dom.append_child(node, n);
 	}
 	view->note_node_changed(node);
+	view->components.expand_subtree(*view, node); // components
 }
 
 String HtmlElement::get_inner_html() const {
@@ -365,6 +376,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 		view->dom.insert_before(node, p_child->node, ref_node);
 	}
 	view->note_node_changed(p_child->node);
+	view->components.expand_subtree(*view, p_child->node); // components
 }
 
 void HtmlElement::remove() {
@@ -411,6 +423,11 @@ bool HtmlElement::matches(const String &p_selector) const {
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selector, list), false, vformat("'%s' is not a valid selector.", p_selector));
 	return css_selector_list_matches(list, view->dom, node, node);
+}
+
+Ref<RefCounted> HtmlElement::get_component() const {
+	ELEMENT_VIEW(Ref<RefCounted>());
+	return view->components.get_component(node);
 }
 
 Ref<HtmlElement> HtmlElement::closest(const String &p_selector) const {
@@ -523,6 +540,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("query_selector_all", "selectors"), &HtmlElement::query_selector_all);
 	ClassDB::bind_method(D_METHOD("matches", "selector"), &HtmlElement::matches);
 	ClassDB::bind_method(D_METHOD("closest", "selector"), &HtmlElement::closest);
+	ClassDB::bind_method(D_METHOD("get_component"), &HtmlElement::get_component);
 
 	ClassDB::bind_method(D_METHOD("add_event_listener", "type", "callback", "capture"), &HtmlElement::add_event_listener, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("remove_event_listener", "type", "callback", "capture"), &HtmlElement::remove_event_listener, DEFVAL(false));

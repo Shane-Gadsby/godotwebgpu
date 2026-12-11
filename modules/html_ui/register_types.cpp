@@ -33,12 +33,14 @@
 #include "paint/canvas_painter.h"
 #include "paint/display_list_builder.h"
 #include "view/css_style_sheet.h"
+#include "view/html_component.h"
 #include "view/html_document.h"
 #include "view/html_element.h"
 #include "view/html_event.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_view.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 
 #ifdef TOOLS_ENABLED
@@ -69,6 +71,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlView);
+	GDREGISTER_CLASS(HtmlComponent);
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 
 	resource_loader_html_ui.instantiate();
 	ResourceLoader::add_resource_format_loader(resource_loader_html_ui);
