@@ -103,11 +103,14 @@ static Ref<InputEventMouseButton> mouse_button(const Vector2 &p_pos, bool p_pres
 	return mb;
 }
 
-static Ref<InputEventMouseMotion> mouse_motion(const Vector2 &p_pos) {
+static Ref<InputEventMouseMotion> mouse_motion(const Vector2 &p_pos, bool p_held = false) {
 	Ref<InputEventMouseMotion> mm;
 	mm.instantiate();
 	mm->set_position(p_pos);
 	mm->set_global_position(p_pos);
+	if (p_held) {
+		mm->set_button_mask(MouseButtonMask::LEFT);
+	}
 	return mm;
 }
 
@@ -1210,6 +1213,114 @@ TEST_CASE("[HtmlUI][FormParts] the pointer hits what is under it in a scrolled b
 	view->update_now();
 	click_at(view, Vector2(210, 20));
 	CHECK(log.count("fx") == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a textarea resizes by its corner, along the axes resize names") {
+	HtmlView *view = make_view("<style>body{margin:0} textarea{margin:0}</style><textarea id='a' style='width:100px;height:60px'></textarea><textarea id='h' style='width:100px;height:60px;resize:horizontal'></textarea><textarea id='n' style='resize:none'></textarea>", Size2(600, 300));
+	view->update_now();
+	view->update_now();
+	CHECK(part_of(view, "a", "resizer") != INVALID_NODE);
+	CHECK(part_of(view, "n", "resizer") == INVALID_NODE);
+	const NodeId rz = part_of(view, "a", "resizer");
+	REQUIRE(has_box(view, rz));
+	const Rect2 before = el(view, "a")->get_bounding_rect();
+	const Vector2 grab = rect_of(view, rz).get_center();
+	view->gui_input(mouse_button(grab, true));
+	view->gui_input(mouse_motion(grab + Vector2(30, 20), true));
+	view->gui_input(mouse_button(grab + Vector2(30, 20), false));
+	view->update_now();
+	const Rect2 after = el(view, "a")->get_bounding_rect();
+	CHECK(after.size.x == doctest::Approx(before.size.x + 30.0f).epsilon(0.01));
+	CHECK(after.size.y == doctest::Approx(before.size.y + 20.0f).epsilon(0.01));
+	CHECK(el(view, "a")->get_style("width") == "130px"); // like a browser, it writes the size into the style
+	// The corner is where the new box ends.
+	view->update_now();
+	const Rect2 moved = rect_of(view, part_of(view, "a", "resizer"));
+	CHECK(moved.position.x + 15.0f == doctest::Approx(after.position.x + after.size.x).epsilon(0.02));
+	// resize: horizontal changes the width only.
+	const Rect2 hb = el(view, "h")->get_bounding_rect();
+	const Vector2 g2 = rect_of(view, part_of(view, "h", "resizer")).get_center();
+	view->gui_input(mouse_button(g2, true));
+	view->gui_input(mouse_motion(g2 + Vector2(10, 40), true));
+	view->gui_input(mouse_button(g2 + Vector2(10, 40), false));
+	view->update_now();
+	CHECK(el(view, "h")->get_bounding_rect().size.x == doctest::Approx(hb.size.x + 10.0f).epsilon(0.01));
+	CHECK(el(view, "h")->get_bounding_rect().size.y == doctest::Approx(hb.size.y).epsilon(0.01));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] caret-color colours the caret") {
+	HtmlView *view = make_view("<input id='a' value='abc' style='caret-color:#00ff00;width:120px'><input id='b' value='abc' style='color:#ff0000;width:120px'>");
+	if (!view->get_element_by_id("a").is_valid() || view->get_layout_tree().node_to_box.is_empty()) {
+		memdelete(view);
+		return;
+	}
+	auto caret_colors = [&](const String &p_id) {
+		el(view, p_id)->focus();
+		view->update_now();
+		const Rect2 area = el(view, p_id)->get_bounding_rect();
+		Vector<Color> found;
+		for (const PaintOp &op : view->get_display_list().ops) {
+			if (op.type == PAINT_BOX && op.shape.rect.size.x <= 2.0f && op.shape.rect.size.y > 6.0f && area.encloses(op.shape.rect)) {
+				found.push_back(op.color);
+			}
+		}
+		return found;
+	};
+	const Vector<Color> a = caret_colors("a");
+	if (a.is_empty()) {
+		MESSAGE("no font here: no caret to look at");
+	} else {
+		CHECK(a[0] == Color(0, 1, 0, 1));
+		const Vector<Color> b = caret_colors("b");
+		REQUIRE(!b.is_empty());
+		CHECK(b[0] == Color(1, 0, 0, 1)); // auto: the text colour
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a customizable select: the author's button, selectedcontent with the option's markup, check marks, the options' look") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><select id='s' style='appearance:base-select'><button id='face'><selectedcontent id='sc'></selectedcontent></button><option value='1'><b>Bold</b> One</option><option value='2' selected>Two <i>it</i></option></select>", Size2(400, 300));
+	Ref<HtmlElement> s = el(view, "s");
+	// selectedcontent holds a copy of the selected option's children.
+	CHECK(el(view, "sc")->get_inner_html() == "Two <i>it</i>");
+	CHECK(has_box(view, node_of(el(view, "face"))));
+	CHECK(has_box(view, node_of(el(view, "sc"))));
+	CHECK(el(view, "face")->get_computed_style("appearance") == "base-select"); // the button follows its select
+	s->set_value("1");
+	view->update_now();
+	CHECK(el(view, "sc")->get_inner_html() == "<b>Bold</b> One");
+	// The face is not one of the options, and not shown twice.
+	CHECK(s->get_child_count() == 3);
+	s->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	REQUIRE(s->matches(":open"));
+	Array kids = s->get_children();
+	Ref<HtmlElement> one = kids[1], two = kids[2];
+	CHECK(one->get_computed_style("appearance") == "base-select");
+	CHECK(has_box(view, node_of(one)));
+	// Each option has a ::checkmark part, shown on the chosen one.
+	const Dom &dom = view->get_dom();
+	NodeId mark1 = INVALID_NODE, mark2 = INVALID_NODE;
+	for (NodeId c = dom.get(one->get_node()).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-checkmark")) {
+			mark1 = c;
+		}
+	}
+	for (NodeId c = dom.get(two->get_node()).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-checkmark")) {
+			mark2 = c;
+		}
+	}
+	REQUIRE(mark1 != INVALID_NODE);
+	REQUIRE(mark2 != INVALID_NODE);
+	CHECK(style_of(view, mark1)->display == DISPLAY_BLOCK); // option 1 is the chosen one
+	CHECK(style_of(view, mark2)->display == DISPLAY_NONE);
+	// An author rule styles it like any part, and the check mark is not text of the option.
+	CHECK(one->get_text_content() == "Bold One");
 	memdelete(view);
 }
 

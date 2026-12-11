@@ -432,6 +432,7 @@ class SelectorParser {
 			{ "-webkit-color-swatch", "color-swatch" },
 			{ "-moz-color-swatch", "color-swatch" },
 			{ "file-selector-button", "file-selector-button" },
+			{ "-webkit-resizer", "resizer" },
 			{ "-webkit-file-upload-button", "file-selector-button" },
 			{ "picker-icon", "picker-icon" },
 			{ "checkmark", "checkmark" },

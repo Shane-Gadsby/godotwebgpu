@@ -166,6 +166,7 @@ private:
 		Rect2 caret_rect;
 		bool focused = false;
 		Color text_color;
+		Color caret_color; // caret-color, or the text colour for auto
 		Color placeholder_color;
 		Color selection_bg;
 		Color selection_fg;
@@ -198,6 +199,7 @@ private:
 	uint64_t parts_version = UINT64_MAX; // Dom::get_version() at the last sync_parts().
 	LocalVector<NodeId> select_hosts; // The (non list box) selects sync_parts() saw.
 	LocalVector<NodeId> list_hosts; // The list boxes.
+	LocalVector<NodeId> textarea_hosts;
 	double last_tick_ms = 0.0;
 	int vk_height = 0; // The virtual keyboard's height last seen, in window pixels.
 	NodeId vk_node = INVALID_NODE; // The field that was last scrolled clear of it.
@@ -257,6 +259,13 @@ private:
 	void _color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, const Vector2 &p_pos);
 	void _open_file_dialog(HtmlView &p_view, NodeId p_node);
 	NodeId color_drag_node = INVALID_NODE;
+	// textarea resize: the drag in progress (view/form_parts.cpp).
+	NodeId resize_node = INVALID_NODE;
+	Vector2 resize_press;
+	Size2 resize_start; // the border box when the drag began
+	void _sync_resizers(HtmlView &p_view);
+	bool _start_resize(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
+	void _resize_to(HtmlView &p_view, const Vector2 &p_pos);
 	bool color_drag_hue = false;
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
@@ -350,6 +359,8 @@ public:
 	// After layout: the width Blink gives a select is its widest option rounded up to a whole pixel; sets that on the sizer
 	// part of each select. True when a style changed.
 	bool fit_parts(HtmlView &p_view);
+	// After layout: the resizer part of each textarea (made when `resize` allows it, put in the corner of the box).
+	bool place_resizers(HtmlView &p_view);
 	// The pointer moved over p_node: the option under it becomes the highlighted one.
 	void popup_hover(HtmlView &p_view, NodeId p_node);
 	// ui_up, ui_down, ui_accept, ui_cancel (gamepad, keyboard actions) while the picker is open. True when it was consumed.

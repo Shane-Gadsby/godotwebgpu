@@ -868,8 +868,18 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	enum ChildMode { CHILDREN_ALL,
 		CHILDREN_PUBLIC,
 		CHILDREN_INTERNAL } mode = CHILDREN_ALL;
+	NodeId select_button = INVALID_NODE; // base-select: the author's <button> is the select's face
 	if (dom.get(p_element).tag == StringName("select")) {
 		mode = CHILDREN_INTERNAL;
+		const ComputedStyle *sel_style = p_ctx.styles.get(dom, p_element);
+		if (sel_style && sel_style->appearance == 2) {
+			for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+				if (!dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("button")) {
+					select_button = c;
+					break;
+				}
+			}
+		}
 	} else if (dom.get(p_element).internal && dom.get(p_element).parent != INVALID_NODE && dom.get(dom.get(p_element).parent).tag == StringName("select") && (dom.get(p_element).tag == StringName("-godot-pe-picker") || dom.get(p_element).tag == StringName("-godot-pe-select-list"))) {
 		mode = CHILDREN_PUBLIC;
 		p_element = dom.get(p_element).parent; // The picker (or the list of a list box) holds the options of its select.
@@ -892,7 +902,13 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 			continue;
 		}
 		const Node &cn = dom.get(c);
-		if ((mode == CHILDREN_PUBLIC && cn.internal) || (mode == CHILDREN_INTERNAL && !cn.internal)) {
+		if (select_button != INVALID_NODE && cn.internal && cn.tag == StringName("-godot-pe-select-text")) {
+			continue; // the author's button is the face
+		}
+		if (mode == CHILDREN_PUBLIC && cn.type == NODE_ELEMENT && !cn.internal && cn.tag == StringName("button") && dom.get(p_element).tag == StringName("select")) {
+			continue; // the face of a customizable select, not one of its options
+		}
+		if ((mode == CHILDREN_PUBLIC && cn.internal) || (mode == CHILDREN_INTERNAL && !cn.internal && c != select_button)) {
 			continue;
 		}
 		if (cn.type == NODE_TEXT) {

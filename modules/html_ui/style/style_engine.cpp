@@ -1590,6 +1590,27 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 	}
 }
 
+// The parts of a control and the elements inside a select take the control's appearance (a customizable select's options and
+// button have its look, and lose it with it).
+static bool appearance_follows_parent(const Dom &p_dom, NodeId p_node) {
+	const Node &n = p_dom.get(p_node);
+	if (n.internal) {
+		return true;
+	}
+	static const StringName option("option"), optgroup("optgroup"), button("button"), selectedcontent("selectedcontent"), select("select");
+	if (n.parent == INVALID_NODE) {
+		return false;
+	}
+	const StringName &pt = p_dom.get(n.parent).tag;
+	if (n.tag == option || n.tag == optgroup) {
+		return pt == select || pt == optgroup;
+	}
+	if (n.tag == button) {
+		return pt == select;
+	}
+	return n.tag == selectedcontent && pt == button && p_dom.get(n.parent).parent != INVALID_NODE && p_dom.get(p_dom.get(n.parent).parent).tag == select;
+}
+
 void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent) {
 	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
 	// rules and the author can say: they go first, the native ones after.
@@ -1619,7 +1640,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 	}
 	if (!native.is_empty()) {
 		int appearance = 0; // 0 auto, 1 none, 2 base-select
-		if (p_dom.get(p_node).internal || p_pseudo != PSEUDO_ELEMENT_NONE) {
+		if (appearance_follows_parent(p_dom, p_node) || p_pseudo != PSEUDO_ELEMENT_NONE) {
 			appearance = p_parent ? p_parent->appearance : 0;
 		} else {
 			const Winner &w = r_out.winners[CSS_PROP_APPEARANCE];
@@ -1698,7 +1719,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
-		if (p_parent->appearance != 0 && (p_pseudo != PSEUDO_ELEMENT_NONE || p_dom.get(p_node).internal)) {
+		if (p_parent->appearance != 0 && (p_pseudo != PSEUDO_ELEMENT_NONE || appearance_follows_parent(p_dom, p_node))) {
 			s.appearance = p_parent->appearance; // The parts of a control have its appearance.
 		}
 	}

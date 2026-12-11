@@ -33,6 +33,7 @@
 // ...). This file makes them, keeps what they show up to date, and runs the select's picker (a part that is laid out and
 // painted like any other box, in the top layer). See view/form_controls.h and style/ua_stylesheet.css.
 
+#include "../dom/html_parser.h"
 #include "form_controls.h"
 #include "html_view.h"
 
@@ -221,6 +222,7 @@ void FormControls::sync_parts(HtmlView &p_view) {
 	if (dom.get_version() == parts_version) {
 		return;
 	}
+	textarea_hosts.clear();
 	LocalVector<NodeId> hosts;
 	LocalVector<NodeId> controls;
 	LocalVector<NodeId> forms_seen;
@@ -236,6 +238,9 @@ void FormControls::sync_parts(HtmlView &p_view) {
 		if (n.tag == t_form) {
 			forms_seen.push_back(i);
 		} else if (n.tag == t_input || n.tag == t_textarea || n.tag == tag_select()) {
+			if (n.tag == t_textarea) {
+				textarea_hosts.push_back(i);
+			}
 			controls.push_back(i);
 			_remember_defaults(dom, i);
 		}
@@ -372,6 +377,40 @@ void FormControls::_sync_select(HtmlView &p_view, NodeId p_node) {
 			dom.set_state(o, STATE_CHECKED, on);
 		}
 	}
+	// <selectedcontent> shows (a copy of) what is inside the selected option, markup and all.
+	if (selected != INVALID_NODE) {
+		LocalVector<NodeId> stack;
+		stack.push_back(p_node);
+		while (!stack.is_empty()) {
+			const NodeId n = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			for (NodeId c = dom.public_first_child(n); c != INVALID_NODE; c = dom.public_next_sibling(c)) {
+				if (dom.get(c).type != NODE_ELEMENT || dom.get(c).tag == tag_option()) {
+					continue;
+				}
+				if (dom.get(c).tag == StringName("selectedcontent")) {
+					const String want = dom.serialize_children(selected);
+					if (dom.serialize_children(c) != want) {
+						Vector<NodeId> fresh;
+						html_parse_fragment(want, dom, c, fresh);
+						LocalVector<NodeId> old;
+						for (NodeId k = dom.public_first_child(c); k != INVALID_NODE; k = dom.public_next_sibling(k)) {
+							old.push_back(k);
+						}
+						for (NodeId k : old) {
+							p_view.notify_subtree_removed(k);
+							dom.destroy_subtree(k);
+						}
+						for (const NodeId k : fresh) {
+							dom.append_child(c, k);
+						}
+					}
+				} else {
+					stack.push_back(c);
+				}
+			}
+		}
+	}
 	if (list) {
 		static const PartSpec list_specs[] = { { "select-list", -1 } };
 		LocalVector<NodeId> list_ids;
@@ -420,6 +459,19 @@ void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node) {
 	const NodeId picker = _find_part(dom, p_node, "picker");
 	if (picker != INVALID_NODE) {
 		dom.set_state(picker, STATE_OPEN, true);
+	}
+	// A customizable select shows a check mark by the chosen option: a part of each, made when the picker opens.
+	const ComputedStyle *sel_style = p_view.style_result.get(dom, p_node);
+	if (sel_style && sel_style->appearance == 2) {
+		for (NodeId o : options) {
+			bool has = false;
+			for (NodeId c = dom.get(o).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+				has = has || (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-checkmark"));
+			}
+			if (!has) {
+				dom.create_internal(o, StringName("-godot-pe-checkmark"));
+			}
+		}
 	}
 	NodeId start = selected_option(dom, p_node);
 	if (start == INVALID_NODE || !_option_usable(dom, start)) {
@@ -952,6 +1004,88 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		}
 	}
 	return changed;
+}
+
+bool FormControls::place_resizers(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	bool changed = false;
+	for (NodeId host : textarea_hosts) {
+		if (!dom.is_alive(host)) {
+			continue;
+		}
+		const ComputedStyle *st = p_view.style_result.get(dom, host);
+		if (!st) {
+			continue;
+		}
+		NodeId part = INVALID_NODE;
+		for (NodeId c = dom.get(host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-resizer")) {
+				part = c;
+			}
+		}
+		const bool want = st->resize != 0 && st->display != DISPLAY_NONE;
+		if (!want) {
+			if (part != INVALID_NODE) {
+				p_view.notify_subtree_removed(part);
+				dom.destroy_subtree(part);
+				p_view.queue_update();
+			}
+			continue;
+		}
+		if (part == INVALID_NODE) {
+			dom.create_internal(host, StringName("-godot-pe-resizer"));
+			p_view.queue_update();
+			continue;
+		}
+		const Rect2 r = p_view._rect_of(host, true);
+		if (r.size.x <= 0.0f) {
+			continue;
+		}
+		const String style = vformat("left:%spx;top:%spx", String::num(r.position.x + r.size.x - 15.0f, 2), String::num(r.position.y + r.size.y - 15.0f, 2));
+		const String *cur = dom.get_attribute(part, attr_style());
+		if (!cur || *cur != style) {
+			dom.set_attribute(part, attr_style(), style);
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+bool FormControls::_start_resize(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	if (!it) {
+		return false;
+	}
+	resize_node = p_node;
+	resize_press = p_pos;
+	resize_start = p_view.layout_tree.boxes[it->value].border_rect.size;
+	return true;
+}
+
+void FormControls::_resize_to(HtmlView &p_view, const Vector2 &p_pos) {
+	Dom &dom = p_view.dom;
+	if (resize_node == INVALID_NODE || !dom.is_alive(resize_node)) {
+		resize_node = INVALID_NODE;
+		return;
+	}
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(resize_node);
+	const ComputedStyle *st = p_view.style_result.get(dom, resize_node);
+	if (!it || !st) {
+		return;
+	}
+	const Box &bx = p_view.layout_tree.boxes[it->value];
+	const Vector2 d = p_pos - resize_press;
+	// The box becomes what the pointer made it, at least a few pixels, and only along the axes `resize` names.
+	const Size2 border_size(MAX(24.0f, resize_start.x + d.x), MAX(24.0f, resize_start.y + d.y));
+	const float extra_x = st->box_sizing == BOX_SIZING_BORDER_BOX ? 0.0f : bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
+	const float extra_y = st->box_sizing == BOX_SIZING_BORDER_BOX ? 0.0f : bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
+	if (st->resize == 1 || st->resize == 2) {
+		p_view.style_engine.set_inline_property(dom, resize_node, StringName("width"), String::num(MAX(0.0f, border_size.x - extra_x), 2) + "px");
+	}
+	if (st->resize == 1 || st->resize == 3) {
+		p_view.style_engine.set_inline_property(dom, resize_node, StringName("height"), String::num(MAX(0.0f, border_size.y - extra_y), 2) + "px");
+	}
+	p_view.queue_update();
 }
 
 // The picker is `position: fixed` (a top layer box): where it goes is the select's rectangle in the view, below it or, when

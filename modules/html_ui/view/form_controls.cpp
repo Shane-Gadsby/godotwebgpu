@@ -1364,6 +1364,9 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 		return false;
 	}
 	const Vector2 pos = p_event->get_position() + p_view._scroll_of_ancestors(it->value);
+	if (kind == KIND_TEXTAREA && p_hit != INVALID_NODE && dom.get(p_hit).internal && dom.get(p_hit).tag == StringName("-godot-pe-resizer")) {
+		return _start_resize(p_view, node, p_event->get_position());
+	}
 	if (kind == KIND_DATETIME || kind == KIND_COLOR || kind == KIND_FILE) {
 		return _picker_press(p_view, node, p_hit, p_event->get_position());
 	}
@@ -1471,6 +1474,13 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 
 void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
 	Dom &dom = p_view.dom;
+	if (resize_node != INVALID_NODE) {
+		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+			resize_node = INVALID_NODE;
+		} else {
+			_resize_to(p_view, p_event->get_position());
+		}
+	}
 	if (color_drag_node != INVALID_NODE) {
 		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT) || !dom.is_alive(color_drag_node)) {
 			color_drag_node = INVALID_NODE;
@@ -1540,6 +1550,7 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		return;
 	}
 	Dom &dom = p_view.dom;
+	resize_node = INVALID_NODE;
 	if (color_drag_node != INVALID_NODE) {
 		const NodeId node = color_drag_node;
 		color_drag_node = INVALID_NODE;
@@ -2079,6 +2090,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 
 	// Colours (pseudo-element styles read here: paint has no style result).
 	st.text_color = style->color;
+	st.caret_color = style->caret_auto ? style->color : style->caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
 	st.selection_bg = SELECTION_DEFAULT;
 	st.has_selection_fg = false;
@@ -2354,7 +2366,7 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 	}
 	const bool readonly = has_attr(p_dom, box.node, names().readonly);
 	if ((p_kind == KIND_TEXT || p_kind == KIND_TEXTAREA) && st->focused && st->caret_on && st->caret == st->anchor && !readonly && st->caret_rect.size.y > 0.0f && !(st->has_ime && st->ime_selection.y > 0)) {
-		r_ops.push_back(make_box(p_box, st->caret_rect, 0.0f, st->text_color));
+		r_ops.push_back(make_box(p_box, st->caret_rect, 0.0f, st->caret_color));
 	}
 	pop_clip_op(r_ops);
 }
