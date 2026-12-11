@@ -1,0 +1,1152 @@
+/**************************************************************************/
+/*  selectors.cpp                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "css_types.h"
+#include "selector_parser.h"
+
+#include "core/error/error_macros.h"
+#include "core/object/ref_counted.h"
+#include "core/templates/local_vector.h"
+
+// Selectors Level 4: parsing from CSS tokens, specificity (section 17), and right-to-left matching against the Dom.
+// The nesting selector of CSS Nesting 1 is resolved while parsing: '&' becomes :is(<parent selectors>), so nothing
+// downstream needs to know about nesting.
+
+namespace HtmlUI {
+
+// Owns the SelectorList a SimpleSelector::argument points to.
+class CssSelectorListHolder : public RefCounted {
+public:
+	SelectorList list;
+};
+
+// ---- Ancestor hashes ----
+
+// FNV-1a over the code points, seeded by the kind of name ('#' id, '.' class, anything else a type), never 0.
+uint32_t css_ancestor_hash(char p_kind, const StringName &p_name) {
+	uint32_t h = 2166136261u ^ ((uint32_t)(uint8_t)p_kind * 0x9E3779B1u);
+	for (const char32_t *s = p_name.get_data(); *s; s++) {
+		h ^= (uint32_t)*s;
+		h *= 16777619u;
+	}
+	return h ? h : 1u;
+}
+
+namespace {
+
+// ---- Parsing ----
+
+static _FORCE_INLINE_ bool _is_closer(CssTokenType p_type) {
+	return p_type == CSS_TOKEN_CLOSE_CURLY || p_type == CSS_TOKEN_CLOSE_SQUARE || p_type == CSS_TOKEN_CLOSE_PAREN;
+}
+
+static _FORCE_INLINE_ bool _is_opener(CssTokenType p_type) {
+	return p_type == CSS_TOKEN_OPEN_CURLY || p_type == CSS_TOKEN_OPEN_SQUARE || p_type == CSS_TOKEN_OPEN_PAREN || p_type == CSS_TOKEN_FUNCTION;
+}
+
+static _FORCE_INLINE_ CssTokenType _closer_of(CssTokenType p_open) {
+	return p_open == CSS_TOKEN_OPEN_CURLY ? CSS_TOKEN_CLOSE_CURLY : (p_open == CSS_TOKEN_OPEN_SQUARE ? CSS_TOKEN_CLOSE_SQUARE : CSS_TOKEN_CLOSE_PAREN);
+}
+
+static uint32_t _pack_specificity(uint32_t a, uint32_t b, uint32_t c) {
+	return (MIN(a, 1023u) << 20) | (MIN(b, 1023u) << 10) | MIN(c, 1023u);
+}
+
+static uint32_t _max_specificity(const SelectorList *p_list) {
+	uint32_t m = 0;
+	if (p_list) {
+		for (const Selector &s : p_list->selectors) {
+			m = MAX(m, s.specificity);
+		}
+	}
+	return m;
+}
+
+static bool _is_nth_pseudo(PseudoClass p_pseudo) {
+	return p_pseudo == PSEUDO_NTH_CHILD || p_pseudo == PSEUDO_NTH_LAST_CHILD || p_pseudo == PSEUDO_NTH_OF_TYPE || p_pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+}
+
+class SelectorParser {
+	const CssToken *T;
+	int i;
+	int end;
+	const SelectorList *parent; // Non-null inside a style rule: '&' and relative selectors refer to it.
+	Ref<CssSelectorListHolder> parent_holder;
+	int nesting_count = 0; // '&' met so far, in this parser and the ones it spawned for arguments.
+
+	_FORCE_INLINE_ bool at_end() const { return i >= end; }
+
+	void skip_ws() {
+		while (i < end && T[i].type == CSS_TOKEN_WHITESPACE) {
+			i++;
+		}
+	}
+
+	_FORCE_INLINE_ bool is_delim(int p_index, char32_t p_c) const {
+		return p_index < end && T[p_index].type == CSS_TOKEN_DELIM && T[p_index].value.length() == 1 && T[p_index].value[0] == p_c;
+	}
+
+	// The token that closes the FUNCTION/( at p_open, or -1.
+	int find_close(int p_open) const {
+		LocalVector<CssTokenType> expected;
+		expected.push_back(_closer_of(T[p_open].type));
+		for (int j = p_open + 1; j < end; j++) {
+			const CssTokenType type = T[j].type;
+			if (_is_opener(type)) {
+				expected.push_back(_closer_of(type));
+			} else if (_is_closer(type) && type == expected[expected.size() - 1]) {
+				expected.resize(expected.size() - 1);
+				if (expected.is_empty()) {
+					return j;
+				}
+			}
+		}
+		return -1;
+	}
+
+	int next_top_level_comma(int p_from) const {
+		LocalVector<CssTokenType> expected;
+		for (int j = p_from; j < end; j++) {
+			const CssTokenType type = T[j].type;
+			if (expected.is_empty() && type == CSS_TOKEN_COMMA) {
+				return j;
+			}
+			if (_is_opener(type)) {
+				expected.push_back(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
+				expected.resize(expected.size() - 1);
+			}
+		}
+		return end;
+	}
+
+	Ref<CssSelectorListHolder> get_parent_holder() {
+		if (parent_holder.is_null()) {
+			parent_holder.instantiate();
+			parent_holder->list = *parent;
+		}
+		return parent_holder;
+	}
+
+	SimpleSelector make_nesting_simple() {
+		SimpleSelector simple;
+		simple.type = SEL_PSEUDO_CLASS;
+		if (parent) {
+			Ref<CssSelectorListHolder> holder = get_parent_holder();
+			simple.pseudo = PSEUDO_IS;
+			simple.argument_holder = holder;
+			simple.argument = &holder->list;
+			nesting_count++;
+		} else {
+			simple.pseudo = PSEUDO_SCOPE;
+		}
+		return simple;
+	}
+
+	// An+B (Syntax 3 section 6) over tokens [p_begin, p_end).
+	bool parse_anb(int p_begin, int p_end, int32_t &r_a, int32_t &r_b) const {
+		struct Part {
+			const CssToken *token;
+			bool space_before;
+		};
+		LocalVector<Part> parts;
+		bool space = false;
+		for (int j = p_begin; j < p_end; j++) {
+			if (T[j].type == CSS_TOKEN_WHITESPACE) {
+				space = true;
+			} else {
+				parts.push_back({ &T[j], space });
+				space = false;
+			}
+		}
+		if (parts.is_empty()) {
+			return false;
+		}
+		uint32_t k = 0;
+		const CssToken &first = *parts[0].token;
+		String rest; // What follows the 'n' in an ident or dimension unit, lower-case.
+		int32_t sign = 1;
+		bool n_form = false;
+
+		if (first.type == CSS_TOKEN_IDENT) {
+			const String v = first.value.to_lower();
+			if (v == "even" || v == "odd") {
+				if (parts.size() != 1) {
+					return false;
+				}
+				r_a = 2;
+				r_b = v == "odd" ? 1 : 0;
+				return true;
+			}
+			String s = v;
+			if (s.begins_with("-")) {
+				sign = -1;
+				s = s.substr(1);
+			}
+			if (!s.begins_with("n")) {
+				return false;
+			}
+			r_a = sign;
+			rest = s.substr(1);
+			n_form = true;
+			k = 1;
+		} else if (first.type == CSS_TOKEN_DELIM && first.value == "+") {
+			if (parts.size() < 2 || parts[1].space_before || parts[1].token->type != CSS_TOKEN_IDENT) {
+				return false;
+			}
+			const String v = parts[1].token->value.to_lower();
+			if (!v.begins_with("n")) {
+				return false;
+			}
+			r_a = 1;
+			rest = v.substr(1);
+			n_form = true;
+			k = 2;
+		} else if (first.type == CSS_TOKEN_NUMBER) {
+			if (!first.number_is_integer || parts.size() != 1) {
+				return false;
+			}
+			r_a = 0;
+			r_b = (int32_t)first.number;
+			return true;
+		} else if (first.type == CSS_TOKEN_DIMENSION) {
+			if (!first.number_is_integer || !first.value.begins_with("n")) {
+				return false;
+			}
+			r_a = (int32_t)first.number;
+			rest = first.value.substr(1);
+			n_form = true;
+			k = 1;
+		}
+		if (!n_form) {
+			return false;
+		}
+
+		if (rest.is_empty()) {
+			// "n" then an optional signed B.
+			if (k == parts.size()) {
+				r_b = 0;
+				return true;
+			}
+			const CssToken &t = *parts[k].token;
+			if ((t.type == CSS_TOKEN_DELIM && (t.value == "+" || t.value == "-")) && k + 2 == parts.size()) {
+				const CssToken &num = *parts[k + 1].token;
+				if (num.type != CSS_TOKEN_NUMBER || !num.number_is_integer || num.value.begins_with("+") || num.value.begins_with("-")) {
+					return false;
+				}
+				r_b = (int32_t)num.number * (t.value == "-" ? -1 : 1);
+				return true;
+			}
+			if (t.type == CSS_TOKEN_NUMBER && t.number_is_integer && (t.value.begins_with("+") || t.value.begins_with("-")) && k + 1 == parts.size()) {
+				r_b = (int32_t)t.number;
+				return true;
+			}
+			return false;
+		}
+		if (rest == "-") {
+			// "n-" then an unsigned B.
+			if (k + 1 != parts.size()) {
+				return false;
+			}
+			const CssToken &num = *parts[k].token;
+			if (num.type != CSS_TOKEN_NUMBER || !num.number_is_integer || num.value.begins_with("+") || num.value.begins_with("-")) {
+				return false;
+			}
+			r_b = -(int32_t)num.number;
+			return true;
+		}
+		if (rest.begins_with("-") && rest.length() > 1 && k == parts.size()) {
+			const String digits = rest.substr(1);
+			for (int d = 0; d < digits.length(); d++) {
+				if (digits[d] < '0' || digits[d] > '9') {
+					return false;
+				}
+			}
+			r_b = -(int32_t)digits.to_int();
+			return true;
+		}
+		return false;
+	}
+
+	bool parse_selector_argument(int p_begin, int p_end, bool p_forgiving, SimpleSelector &r_simple) {
+		SelectorParser sub(T, p_begin, p_end, parent);
+		Ref<CssSelectorListHolder> holder;
+		holder.instantiate();
+		if (!sub.parse_list(holder->list, p_forgiving)) {
+			return false;
+		}
+		if (!p_forgiving && holder->list.selectors.is_empty()) {
+			return false;
+		}
+		r_simple.argument = &holder->list;
+		r_simple.argument_holder = holder;
+		nesting_count += sub.nesting_count;
+		return true;
+	}
+
+	bool parse_attribute(CompoundSelector &r_compound) {
+		// T[i] is '['.
+		int j = i + 1;
+		const int limit = end;
+		auto skip = [&]() {
+			while (j < limit && T[j].type == CSS_TOKEN_WHITESPACE) {
+				j++;
+			}
+		};
+		skip();
+		if (j >= limit || T[j].type != CSS_TOKEN_IDENT) {
+			return false;
+		}
+		SimpleSelector simple;
+		simple.type = SEL_ATTRIBUTE;
+		simple.name = StringName(T[j].value.to_lower());
+		j++;
+		skip();
+		if (j >= limit) {
+			return false;
+		}
+		if (T[j].type == CSS_TOKEN_CLOSE_SQUARE) {
+			simple.attr_op = ATTR_EXISTS;
+			r_compound.simple.push_back(simple);
+			i = j + 1;
+			return true;
+		}
+		if (is_delim(j, '=')) {
+			simple.attr_op = ATTR_EQUALS;
+			j++;
+		} else if (j + 1 < limit && is_delim(j + 1, '=')) {
+			if (is_delim(j, '~')) {
+				simple.attr_op = ATTR_INCLUDES;
+			} else if (is_delim(j, '|')) {
+				simple.attr_op = ATTR_DASH_MATCH;
+			} else if (is_delim(j, '^')) {
+				simple.attr_op = ATTR_PREFIX;
+			} else if (is_delim(j, '$')) {
+				simple.attr_op = ATTR_SUFFIX;
+			} else if (is_delim(j, '*')) {
+				simple.attr_op = ATTR_SUBSTRING;
+			} else {
+				return false;
+			}
+			j += 2;
+		} else {
+			return false;
+		}
+		skip();
+		if (j >= limit || (T[j].type != CSS_TOKEN_IDENT && T[j].type != CSS_TOKEN_STRING)) {
+			return false;
+		}
+		simple.value = T[j].value;
+		j++;
+		skip();
+		if (j < limit && T[j].type == CSS_TOKEN_IDENT) {
+			const String flag = T[j].value.to_lower();
+			if (flag == "i") {
+				simple.case_insensitive = true;
+			} else if (flag != "s") {
+				return false;
+			}
+			j++;
+			skip();
+		}
+		if (j >= limit || T[j].type != CSS_TOKEN_CLOSE_SQUARE) {
+			return false;
+		}
+		r_compound.simple.push_back(simple);
+		i = j + 1;
+		return true;
+	}
+
+	static bool pseudo_element_by_name(const String &p_name, PseudoElement &r_out) {
+		if (p_name == "before") {
+			r_out = PSEUDO_ELEMENT_BEFORE;
+		} else if (p_name == "after") {
+			r_out = PSEUDO_ELEMENT_AFTER;
+		} else if (p_name == "placeholder") {
+			r_out = PSEUDO_ELEMENT_PLACEHOLDER;
+		} else if (p_name == "selection") {
+			r_out = PSEUDO_ELEMENT_SELECTION;
+		} else if (p_name == "marker") {
+			r_out = PSEUDO_ELEMENT_MARKER;
+		} else {
+			return false;
+		}
+		return true;
+	}
+
+	static bool pseudo_class_by_name(const String &p_name, PseudoClass &r_out) {
+		struct Entry {
+			const char *name;
+			PseudoClass pseudo;
+		};
+		static const Entry table[] = {
+			{ "root", PSEUDO_ROOT },
+			{ "empty", PSEUDO_EMPTY },
+			{ "first-child", PSEUDO_FIRST_CHILD },
+			{ "last-child", PSEUDO_LAST_CHILD },
+			{ "only-child", PSEUDO_ONLY_CHILD },
+			{ "first-of-type", PSEUDO_FIRST_OF_TYPE },
+			{ "last-of-type", PSEUDO_LAST_OF_TYPE },
+			{ "only-of-type", PSEUDO_ONLY_OF_TYPE },
+			{ "hover", PSEUDO_HOVER },
+			{ "active", PSEUDO_ACTIVE },
+			{ "focus", PSEUDO_FOCUS },
+			{ "focus-visible", PSEUDO_FOCUS_VISIBLE },
+			{ "focus-within", PSEUDO_FOCUS_WITHIN },
+			{ "checked", PSEUDO_CHECKED },
+			{ "disabled", PSEUDO_DISABLED },
+			{ "enabled", PSEUDO_ENABLED },
+			{ "target", PSEUDO_TARGET },
+			{ "link", PSEUDO_LINK },
+			{ "any-link", PSEUDO_LINK },
+			{ "visited", PSEUDO_VISITED },
+			{ "placeholder-shown", PSEUDO_PLACEHOLDER_SHOWN },
+			{ "-godot-gamepad", PSEUDO_GAMEPAD },
+			{ "scope", PSEUDO_SCOPE },
+		};
+		for (const Entry &e : table) {
+			if (p_name == e.name) {
+				r_out = e.pseudo;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool parse_pseudo(CompoundSelector &r_compound) {
+		// T[i] is ':'.
+		int j = i + 1;
+		bool double_colon = false;
+		if (j < end && T[j].type == CSS_TOKEN_COLON) {
+			double_colon = true;
+			j++;
+		}
+		if (j >= end) {
+			return false;
+		}
+		SimpleSelector simple;
+		if (T[j].type == CSS_TOKEN_IDENT) {
+			const String name = T[j].value.to_lower();
+			PseudoElement element;
+			PseudoClass pseudo;
+			if (double_colon || name == "before" || name == "after") {
+				// Single-colon ::before and ::after are the CSS 2 spelling every browser keeps.
+				if (!pseudo_element_by_name(name, element)) {
+					return false;
+				}
+				simple.type = SEL_PSEUDO_ELEMENT;
+				simple.pseudo_element = element;
+			} else if (pseudo_class_by_name(name, pseudo)) {
+				simple.type = SEL_PSEUDO_CLASS;
+				simple.pseudo = pseudo;
+			} else {
+				return false;
+			}
+			i = j + 1;
+			r_compound.simple.push_back(simple);
+			return true;
+		}
+		if (double_colon || T[j].type != CSS_TOKEN_FUNCTION) {
+			return false;
+		}
+		const String name = T[j].value.to_lower();
+		const int close = find_close(j);
+		if (close < 0) {
+			return false;
+		}
+		simple.type = SEL_PSEUDO_CLASS;
+		if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "-webkit-any" || name == "-moz-any") {
+			simple.pseudo = name == "not" ? PSEUDO_NOT : (name == "where" ? PSEUDO_WHERE : PSEUDO_IS);
+			if (!parse_selector_argument(j + 1, close, name != "not", simple)) {
+				return false;
+			}
+		} else if (name == "nth-child" || name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type") {
+			simple.pseudo = name == "nth-child" ? PSEUDO_NTH_CHILD : (name == "nth-last-child" ? PSEUDO_NTH_LAST_CHILD : (name == "nth-of-type" ? PSEUDO_NTH_OF_TYPE : PSEUDO_NTH_LAST_OF_TYPE));
+			int anb_end = close;
+			int of_selectors = -1;
+			if (simple.pseudo == PSEUDO_NTH_CHILD || simple.pseudo == PSEUDO_NTH_LAST_CHILD) {
+				for (int k = j + 1; k < close; k++) {
+					if (T[k].type == CSS_TOKEN_IDENT && T[k].value.to_lower() == "of") {
+						anb_end = k;
+						of_selectors = k + 1;
+						break;
+					}
+				}
+			}
+			if (!parse_anb(j + 1, anb_end, simple.nth_a, simple.nth_b)) {
+				return false;
+			}
+			if (of_selectors >= 0 && !parse_selector_argument(of_selectors, close, false, simple)) {
+				return false;
+			}
+		} else if (name == "lang") {
+			simple.pseudo = PSEUDO_LANG;
+			String languages;
+			for (int k = j + 1; k < close; k++) {
+				if (T[k].type == CSS_TOKEN_IDENT || T[k].type == CSS_TOKEN_STRING) {
+					if (!languages.is_empty()) {
+						languages += ",";
+					}
+					languages += T[k].value;
+				} else if (T[k].type != CSS_TOKEN_COMMA && T[k].type != CSS_TOKEN_WHITESPACE) {
+					return false;
+				}
+			}
+			if (languages.is_empty()) {
+				return false;
+			}
+			simple.value = languages;
+		} else if (name == "dir") {
+			simple.pseudo = PSEUDO_DIR;
+			int k = j + 1;
+			while (k < close && T[k].type == CSS_TOKEN_WHITESPACE) {
+				k++;
+			}
+			if (k >= close || T[k].type != CSS_TOKEN_IDENT) {
+				return false;
+			}
+			const String direction = T[k].value.to_lower();
+			if (direction != "ltr" && direction != "rtl") {
+				return false;
+			}
+			simple.value = direction;
+		} else {
+			return false;
+		}
+		i = close + 1;
+		r_compound.simple.push_back(simple);
+		return true;
+	}
+
+	bool parse_compound(CompoundSelector &r_compound) {
+		bool any = false;
+		if (!at_end()) {
+			if (T[i].type == CSS_TOKEN_IDENT) {
+				SimpleSelector simple;
+				simple.type = SEL_TYPE;
+				simple.name = StringName(T[i].value.to_lower());
+				r_compound.simple.push_back(simple);
+				i++;
+				any = true;
+			} else if (is_delim(i, '*')) {
+				SimpleSelector simple;
+				simple.type = SEL_UNIVERSAL;
+				r_compound.simple.push_back(simple);
+				i++;
+				any = true;
+			}
+			if (any && is_delim(i, '|')) {
+				return false; // Namespaces are not supported.
+			}
+		}
+		while (!at_end()) {
+			const CssToken &t = T[i];
+			if (t.type == CSS_TOKEN_HASH) {
+				if (!t.hash_is_id) {
+					return false;
+				}
+				SimpleSelector simple;
+				simple.type = SEL_ID;
+				simple.name = StringName(t.value);
+				r_compound.simple.push_back(simple);
+				i++;
+			} else if (t.type == CSS_TOKEN_DELIM && t.value == ".") {
+				if (i + 1 >= end || T[i + 1].type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				SimpleSelector simple;
+				simple.type = SEL_CLASS;
+				simple.name = StringName(T[i + 1].value);
+				r_compound.simple.push_back(simple);
+				i += 2;
+			} else if (t.type == CSS_TOKEN_DELIM && t.value == "&") {
+				r_compound.simple.push_back(make_nesting_simple());
+				i++;
+			} else if (t.type == CSS_TOKEN_OPEN_SQUARE) {
+				if (!parse_attribute(r_compound)) {
+					return false;
+				}
+			} else if (t.type == CSS_TOKEN_COLON) {
+				if (!parse_pseudo(r_compound)) {
+					return false;
+				}
+			} else {
+				break;
+			}
+			any = true;
+		}
+		return any;
+	}
+
+	void finish_selector(Selector &r_selector) {
+		// Pseudo-element of the subject.
+		r_selector.pseudo_element = PSEUDO_ELEMENT_NONE;
+		const CompoundSelector &subject = r_selector.compounds[r_selector.compounds.size() - 1];
+		for (const SimpleSelector &s : subject.simple) {
+			if (s.type == SEL_PSEUDO_ELEMENT) {
+				r_selector.pseudo_element = s.pseudo_element;
+			}
+		}
+
+		// Specificity, Selectors 4 section 17.
+		uint32_t a = 0, b = 0, c = 0;
+		for (const CompoundSelector &compound : r_selector.compounds) {
+			for (const SimpleSelector &s : compound.simple) {
+				switch (s.type) {
+					case SEL_ID:
+						a++;
+						break;
+					case SEL_CLASS:
+					case SEL_ATTRIBUTE:
+						b++;
+						break;
+					case SEL_TYPE:
+					case SEL_PSEUDO_ELEMENT:
+						c++;
+						break;
+					case SEL_PSEUDO_CLASS: {
+						uint32_t arg = 0;
+						switch (s.pseudo) {
+							case PSEUDO_WHERE:
+								break; // Zero.
+							case PSEUDO_IS:
+							case PSEUDO_NOT:
+								arg = _max_specificity(s.argument);
+								a += arg >> 20;
+								b += (arg >> 10) & 1023;
+								c += arg & 1023;
+								break;
+							default:
+								b++;
+								if (_is_nth_pseudo(s.pseudo) && s.argument) {
+									arg = _max_specificity(s.argument);
+									a += arg >> 20;
+									b += (arg >> 10) & 1023;
+									c += arg & 1023;
+								}
+								break;
+						}
+					} break;
+					case SEL_UNIVERSAL:
+						break;
+				}
+			}
+		}
+		r_selector.specificity = _pack_specificity(a, b, c);
+
+		// Ancestor hashes: id, class and type of the compounds that must be ancestors of the subject, i.e. those
+		// reached through descendant and child combinators only.
+		int slot = 0;
+		for (int idx = r_selector.compounds.size() - 1; idx > 0 && slot < 4; idx--) {
+			const Combinator comb = r_selector.compounds[idx].combinator;
+			if (comb != COMBINATOR_DESCENDANT && comb != COMBINATOR_CHILD) {
+				break;
+			}
+			for (const SimpleSelector &s : r_selector.compounds[idx - 1].simple) {
+				if (slot >= 4) {
+					break;
+				}
+				if (s.type == SEL_ID) {
+					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('#', s.name);
+				} else if (s.type == SEL_CLASS) {
+					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('.', s.name);
+				} else if (s.type == SEL_TYPE) {
+					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('t', s.name);
+				}
+			}
+		}
+	}
+
+	bool parse_complex(Selector &r_selector) {
+		const int nesting_before = nesting_count;
+		skip_ws();
+		Combinator leading = COMBINATOR_NONE;
+		if (parent && !at_end()) {
+			if (is_delim(i, '>')) {
+				leading = COMBINATOR_CHILD;
+			} else if (is_delim(i, '+')) {
+				leading = COMBINATOR_NEXT_SIBLING;
+			} else if (is_delim(i, '~')) {
+				leading = COMBINATOR_SUBSEQUENT_SIBLING;
+			}
+			if (leading != COMBINATOR_NONE) {
+				i++;
+				skip_ws();
+			}
+		}
+
+		Combinator pending = COMBINATOR_NONE;
+		while (true) {
+			CompoundSelector compound;
+			if (!parse_compound(compound)) {
+				return false;
+			}
+			compound.combinator = pending;
+			r_selector.compounds.push_back(compound);
+
+			bool had_space = false;
+			while (!at_end() && T[i].type == CSS_TOKEN_WHITESPACE) {
+				i++;
+				had_space = true;
+			}
+			if (at_end() || T[i].type == CSS_TOKEN_COMMA) {
+				break;
+			}
+			if (is_delim(i, '>') || is_delim(i, '+') || is_delim(i, '~')) {
+				pending = is_delim(i, '>') ? COMBINATOR_CHILD : (is_delim(i, '+') ? COMBINATOR_NEXT_SIBLING : COMBINATOR_SUBSEQUENT_SIBLING);
+				i++;
+				skip_ws();
+				if (at_end() || T[i].type == CSS_TOKEN_COMMA) {
+					return false;
+				}
+			} else if (had_space) {
+				pending = COMBINATOR_DESCENDANT;
+			} else {
+				return false;
+			}
+		}
+
+		if (parent) {
+			const bool saw_nesting = nesting_count > nesting_before;
+			if (!saw_nesting) {
+				// A relative selector: "& " (or "& >" ...) in front.
+				CompoundSelector prefix;
+				prefix.simple.push_back(make_nesting_simple());
+				r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
+				r_selector.compounds.insert(0, prefix);
+			} else if (leading != COMBINATOR_NONE) {
+				return false;
+			}
+		} else if (leading != COMBINATOR_NONE) {
+			return false;
+		}
+		finish_selector(r_selector);
+		return true;
+	}
+
+public:
+	SelectorParser(const CssToken *p_tokens, int p_begin, int p_end, const SelectorList *p_parent) :
+			T(p_tokens), i(p_begin), end(p_end), parent(p_parent) {}
+
+	// A comma separated list over [begin, end). Forgiving lists (:is(), :where()) drop what does not parse.
+	bool parse_list(SelectorList &r_list, bool p_forgiving) {
+		while (true) {
+			skip_ws();
+			if (at_end()) {
+				// An empty list, or a comma with nothing after it.
+				if (p_forgiving) {
+					break;
+				}
+				return false;
+			}
+			const int start = i;
+			Selector selector;
+			const bool ok = parse_complex(selector);
+			if (ok && (at_end() || T[i].type == CSS_TOKEN_COMMA)) {
+				r_list.selectors.push_back(selector);
+			} else if (!p_forgiving) {
+				return false;
+			} else {
+				i = next_top_level_comma(start);
+			}
+			if (!at_end() && T[i].type == CSS_TOKEN_COMMA) {
+				i++;
+				continue;
+			}
+			break;
+		}
+		return p_forgiving || !r_list.selectors.is_empty();
+	}
+};
+
+// ---- Matching ----
+
+static _FORCE_INLINE_ NodeId _prev_element(const Dom &p_dom, NodeId p_node) {
+	NodeId n = p_dom.get(p_node).prev_sibling;
+	while (n != INVALID_NODE && p_dom.get(n).type != NODE_ELEMENT) {
+		n = p_dom.get(n).prev_sibling;
+	}
+	return n;
+}
+
+static _FORCE_INLINE_ NodeId _next_element(const Dom &p_dom, NodeId p_node) {
+	NodeId n = p_dom.get(p_node).next_sibling;
+	while (n != INVALID_NODE && p_dom.get(n).type != NODE_ELEMENT) {
+		n = p_dom.get(n).next_sibling;
+	}
+	return n;
+}
+
+static bool _anb_matches(int32_t p_a, int32_t p_b, int32_t p_position) {
+	if (p_a == 0) {
+		return p_position == p_b;
+	}
+	const int32_t diff = p_position - p_b;
+	return diff % p_a == 0 && diff / p_a >= 0;
+}
+
+static bool _is_form_control(const StringName &p_tag) {
+	return p_tag == "button" || p_tag == "input" || p_tag == "select" || p_tag == "textarea" || p_tag == "optgroup" || p_tag == "option" || p_tag == "fieldset";
+}
+
+static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope);
+
+static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	const Node &node = p_dom.get(p_element);
+	switch (p_simple.pseudo) {
+		case PSEUDO_NONE:
+			return false;
+		case PSEUDO_ROOT:
+			return node.parent == 0;
+		case PSEUDO_SCOPE:
+			return p_scope != INVALID_NODE ? p_element == p_scope : node.parent == 0;
+		case PSEUDO_EMPTY: {
+			for (NodeId c = node.first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+				const Node &child = p_dom.get(c);
+				if (child.type == NODE_ELEMENT || (child.type == NODE_TEXT && !child.text.is_empty())) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case PSEUDO_FIRST_CHILD:
+			return _prev_element(p_dom, p_element) == INVALID_NODE;
+		case PSEUDO_LAST_CHILD:
+			return _next_element(p_dom, p_element) == INVALID_NODE;
+		case PSEUDO_ONLY_CHILD:
+			return _prev_element(p_dom, p_element) == INVALID_NODE && _next_element(p_dom, p_element) == INVALID_NODE;
+		case PSEUDO_FIRST_OF_TYPE:
+		case PSEUDO_LAST_OF_TYPE:
+		case PSEUDO_ONLY_OF_TYPE: {
+			const bool before = p_simple.pseudo != PSEUDO_LAST_OF_TYPE;
+			const bool after = p_simple.pseudo != PSEUDO_FIRST_OF_TYPE;
+			if (before) {
+				for (NodeId n = _prev_element(p_dom, p_element); n != INVALID_NODE; n = _prev_element(p_dom, n)) {
+					if (p_dom.get(n).tag == node.tag) {
+						return false;
+					}
+				}
+			}
+			if (after) {
+				for (NodeId n = _next_element(p_dom, p_element); n != INVALID_NODE; n = _next_element(p_dom, n)) {
+					if (p_dom.get(n).tag == node.tag) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+		case PSEUDO_NTH_CHILD:
+		case PSEUDO_NTH_LAST_CHILD:
+		case PSEUDO_NTH_OF_TYPE:
+		case PSEUDO_NTH_LAST_OF_TYPE: {
+			const bool from_end = p_simple.pseudo == PSEUDO_NTH_LAST_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+			const bool of_type = p_simple.pseudo == PSEUDO_NTH_OF_TYPE || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
+				return false;
+			}
+			int32_t position = 1;
+			for (NodeId n = from_end ? _next_element(p_dom, p_element) : _prev_element(p_dom, p_element); n != INVALID_NODE; n = from_end ? _next_element(p_dom, n) : _prev_element(p_dom, n)) {
+				if (of_type && p_dom.get(n).tag != node.tag) {
+					continue;
+				}
+				if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, n, p_scope)) {
+					continue;
+				}
+				position++;
+			}
+			return _anb_matches(p_simple.nth_a, p_simple.nth_b, position);
+		}
+		case PSEUDO_HOVER:
+			return node.state & STATE_HOVER;
+		case PSEUDO_ACTIVE:
+			return node.state & STATE_ACTIVE;
+		case PSEUDO_FOCUS:
+			return node.state & STATE_FOCUS;
+		case PSEUDO_FOCUS_VISIBLE:
+			return node.state & STATE_FOCUS_VISIBLE;
+		case PSEUDO_FOCUS_WITHIN:
+			return node.state & STATE_FOCUS_WITHIN;
+		case PSEUDO_CHECKED:
+			return node.state & STATE_CHECKED;
+		case PSEUDO_TARGET:
+			return node.state & STATE_TARGET;
+		case PSEUDO_GAMEPAD:
+			return node.state & STATE_GAMEPAD;
+		case PSEUDO_DISABLED:
+			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, "disabled"));
+		case PSEUDO_ENABLED:
+			return _is_form_control(node.tag) && !(node.state & STATE_DISABLED) && !p_dom.has_attribute(p_element, "disabled");
+		case PSEUDO_NOT:
+			return !p_simple.argument || !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+		case PSEUDO_IS:
+		case PSEUDO_WHERE:
+			return p_simple.argument && css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+		case PSEUDO_LINK:
+			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href");
+		case PSEUDO_VISITED:
+			return false;
+		case PSEUDO_PLACEHOLDER_SHOWN: {
+			if (node.tag != "input" && node.tag != "textarea") {
+				return false;
+			}
+			const String *placeholder = p_dom.get_attribute(p_element, "placeholder");
+			if (!placeholder || placeholder->is_empty()) {
+				return false;
+			}
+			if (node.tag == "textarea") {
+				return p_dom.get_text_content(p_element).is_empty();
+			}
+			const String *value = p_dom.get_attribute(p_element, "value");
+			return !value || value->is_empty();
+		}
+		case PSEUDO_LANG: {
+			for (NodeId n = p_element; n != INVALID_NODE; n = p_dom.get(n).parent) {
+				if (p_dom.get(n).type != NODE_ELEMENT) {
+					continue;
+				}
+				const String *lang = p_dom.get_attribute(n, "lang");
+				if (!lang) {
+					continue;
+				}
+				const String actual = lang->to_lower();
+				const Vector<String> wanted = p_simple.value.to_lower().split(",");
+				for (const String &w : wanted) {
+					if (actual == w || (!w.is_empty() && actual.begins_with(w + "-"))) {
+						return true;
+					}
+				}
+				return false;
+			}
+			return false;
+		}
+		case PSEUDO_DIR: {
+			String direction = "ltr";
+			for (NodeId n = p_element; n != INVALID_NODE; n = p_dom.get(n).parent) {
+				if (p_dom.get(n).type != NODE_ELEMENT) {
+					continue;
+				}
+				const String *dir = p_dom.get_attribute(n, "dir");
+				if (dir) {
+					const String d = dir->to_lower();
+					if (d == "ltr" || d == "rtl") {
+						direction = d;
+						break;
+					}
+				}
+			}
+			return direction == p_simple.value;
+		}
+	}
+	return false;
+}
+
+static bool _match_attribute(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element) {
+	const String *actual = p_dom.get_attribute(p_element, p_simple.name);
+	if (!actual) {
+		return false;
+	}
+	if (p_simple.attr_op == ATTR_EXISTS) {
+		return true;
+	}
+	const String a = p_simple.case_insensitive ? actual->to_lower() : *actual;
+	const String v = p_simple.case_insensitive ? p_simple.value.to_lower() : p_simple.value;
+	switch (p_simple.attr_op) {
+		case ATTR_EQUALS:
+			return a == v;
+		case ATTR_INCLUDES: {
+			if (v.is_empty()) {
+				return false;
+			}
+			for (int k = 0; k < v.length(); k++) {
+				const char32_t c = v[k];
+				if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+					return false;
+				}
+			}
+			const Vector<String> words = a.split_spaces();
+			for (const String &w : words) {
+				if (w == v) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case ATTR_DASH_MATCH:
+			return a == v || a.begins_with(v + "-");
+		case ATTR_PREFIX:
+			return !v.is_empty() && a.begins_with(v);
+		case ATTR_SUFFIX:
+			return !v.is_empty() && a.ends_with(v);
+		case ATTR_SUBSTRING:
+			return !v.is_empty() && a.contains(v);
+		default:
+			return false;
+	}
+}
+
+static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	const Node &node = p_dom.get(p_element);
+	for (const SimpleSelector &s : p_compound.simple) {
+		switch (s.type) {
+			case SEL_UNIVERSAL:
+				break;
+			case SEL_TYPE:
+				if (node.tag != s.name) {
+					return false;
+				}
+				break;
+			case SEL_ID:
+				if (node.id != s.name) {
+					return false;
+				}
+				break;
+			case SEL_CLASS:
+				if (!p_dom.has_class(p_element, s.name)) {
+					return false;
+				}
+				break;
+			case SEL_ATTRIBUTE:
+				if (!_match_attribute(s, p_dom, p_element)) {
+					return false;
+				}
+				break;
+			case SEL_PSEUDO_CLASS:
+				if (!_match_pseudo_class(s, p_dom, p_element, p_scope)) {
+					return false;
+				}
+				break;
+			case SEL_PSEUDO_ELEMENT:
+				break; // The style engine asks for the pseudo-element separately (Selector::pseudo_element).
+		}
+	}
+	return true;
+}
+
+// Compound p_index of the selector must match p_element; then the combinator to its left is tried from there.
+static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	const CompoundSelector &compound = p_selector.compounds[p_index];
+	if (!_match_compound(compound, p_dom, p_element, p_scope)) {
+		return false;
+	}
+	if (p_index == 0) {
+		return true;
+	}
+	switch (compound.combinator) {
+		case COMBINATOR_CHILD: {
+			const NodeId parent = p_dom.get(p_element).parent;
+			return parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT && _matches_selector(p_selector, p_index - 1, p_dom, parent, p_scope);
+		}
+		case COMBINATOR_DESCENDANT: {
+			for (NodeId a = p_dom.get(p_element).parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
+				if (_matches_selector(p_selector, p_index - 1, p_dom, a, p_scope)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case COMBINATOR_NEXT_SIBLING: {
+			const NodeId prev = _prev_element(p_dom, p_element);
+			return prev != INVALID_NODE && _matches_selector(p_selector, p_index - 1, p_dom, prev, p_scope);
+		}
+		case COMBINATOR_SUBSEQUENT_SIBLING: {
+			for (NodeId s = _prev_element(p_dom, p_element); s != INVALID_NODE; s = _prev_element(p_dom, s)) {
+				if (_matches_selector(p_selector, p_index - 1, p_dom, s, p_scope)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case COMBINATOR_NONE:
+			return false;
+	}
+	return false;
+}
+
+} // namespace
+
+bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, int p_end, SelectorList &r_list, const SelectorList *p_parent) {
+	r_list.selectors.clear();
+	ERR_FAIL_COND_V(p_begin < 0 || p_end > p_tokens.size() || p_begin > p_end, false);
+	SelectorParser parser(p_tokens.ptr(), p_begin, p_end, p_parent);
+	return parser.parse_list(r_list, false);
+}
+
+void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_list) {
+	r_list.selectors.clear();
+	Ref<CssSelectorListHolder> holder;
+	holder.instantiate();
+	holder->list = p_parent;
+
+	SimpleSelector simple;
+	simple.type = SEL_PSEUDO_CLASS;
+	simple.pseudo = PSEUDO_IS;
+	simple.argument_holder = holder;
+	simple.argument = &holder->list;
+
+	Selector selector;
+	CompoundSelector compound;
+	compound.simple.push_back(simple);
+	selector.compounds.push_back(compound);
+	selector.specificity = _max_specificity(&holder->list);
+	r_list.selectors.push_back(selector);
+}
+
+bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list) {
+	int count = p_tokens.size();
+	if (count > 0 && p_tokens[count - 1].type == CSS_TOKEN_EOF) {
+		count--;
+	}
+	return css_parse_selector_list_range(p_tokens, 0, count, r_list, nullptr);
+}
+
+bool css_parse_selector_list(const String &p_text, SelectorList &r_list) {
+	CssTokenList tokens;
+	css_tokenize(p_text, tokens);
+	return css_parse_selector_list(tokens, r_list);
+}
+
+bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	if (!p_dom.is_alive(p_element) || p_dom.get(p_element).type != NODE_ELEMENT || p_selector.compounds.is_empty()) {
+		return false;
+	}
+	return _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+}
+
+bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	for (const Selector &s : p_list.selectors) {
+		if (css_selector_matches(s, p_dom, p_element, p_scope)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace HtmlUI
