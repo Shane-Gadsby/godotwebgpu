@@ -100,6 +100,9 @@ public:
 	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
 	// writes animated values into r_result. Returns true while anything is still running.
 	bool animate(Dom &p_dom, StyleResult &r_result, double p_time);
+	// Whether some element has a transition or animation that has started and not finished: a change of style that only starts a
+	// transition leaves the displayed style as it was, so update() does not report it, but the view has to keep animating.
+	bool has_running_animations() const;
 	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
 	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
 	// when it can (paint/text_rendering.h). Empties r_nodes first.

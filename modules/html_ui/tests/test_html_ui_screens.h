@@ -458,6 +458,28 @@ TEST_CASE("[HtmlUI][Screens] stack: a modal dialog on the top screen takes the b
 	memdelete(stack);
 }
 
+TEST_CASE("[HtmlUI][Screens] a transition that starts on its own keeps the view animating (screen enter and leave)") {
+	HtmlView *view = make_view("<style>html { opacity: 1; transition: opacity 0.3s linear } html.gone { opacity: 0 }</style><p>x</p>");
+	Ref<HtmlElement> root = view->get_document_element();
+	CHECK(root->get_computed_style("opacity") == "1");
+	root->add_class("gone"); // nothing else changes: the displayed style is the same until the transition has run
+	view->update_now();
+	CHECK(view->is_animating());
+	view->process_frame_for_test(0.15);
+	const double half = root->get_computed_style("opacity").to_float();
+	CHECK(half > 0.0);
+	CHECK(half < 1.0);
+	view->process_frame_for_test(0.2);
+	CHECK(root->get_computed_style("opacity") == "0");
+	root->remove_class("gone");
+	view->update_now();
+	view->process_frame_for_test(0.2);
+	const double back = root->get_computed_style("opacity").to_float();
+	CHECK(back > 0.0);
+	CHECK(back < 1.0);
+	memdelete(view);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // actions
 
