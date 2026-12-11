@@ -149,6 +149,7 @@ struct Box {
 	Rect2 border_rect;
 	EdgeSizes margin, border, padding; // used values, px
 	float first_baseline = NAN; // view-space y, NAN when none
+	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
 	Vector2 scroll_offset; // current scroll position (set by the view)

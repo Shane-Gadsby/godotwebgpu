@@ -203,6 +203,13 @@ enum TextOverflow : uint8_t {
 	TEXT_OVERFLOW_CLIP,
 	TEXT_OVERFLOW_ELLIPSIS
 };
+// content-visibility (CSS Containment 2). AUTO skips painting an element that is off screen and clips what it paints to its padding
+// box (paint containment); HIDDEN never paints its contents. Layout is not skipped (no contain-intrinsic-size yet).
+enum ContentVisibility : uint8_t {
+	CONTENT_VISIBILITY_VISIBLE,
+	CONTENT_VISIBILITY_AUTO,
+	CONTENT_VISIBILITY_HIDDEN
+};
 // container-type (CSS Containment 3). SIZE contains both axes, INLINE_SIZE the inline one.
 enum ContainerType : uint8_t {
 	CONTAINER_NORMAL,
@@ -621,6 +628,7 @@ struct ComputedStyle {
 	};
 	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
+	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
@@ -709,7 +717,16 @@ struct ComputedStyle {
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
+	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 
+	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
+	// (inherited; `auto` leaves the colour to the control), resize (0 none, 1 both, 2 horizontal, 3 vertical).
+	uint8_t appearance = 0;
+	bool accent_auto = true;
+	Color accent_color;
+	bool caret_auto = true;
+	Color caret_color;
+	uint8_t resize = 0;
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits

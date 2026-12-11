@@ -150,6 +150,25 @@ enum PseudoClass : uint8_t {
 	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 	PSEUDO_HAS, // :has(<relative selector list>): argument's selectors are relative, compounds[0].combinator relates to the anchor.
+	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
+	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
+	PSEUDO_NATIVE_BASE, // :-godot-native-base: the look of appearance: base-select only
+	PSEUDO_OPEN, // :open, :popover-open (a select's picker is showing)
+	PSEUDO_REQUIRED,
+	PSEUDO_OPTIONAL,
+	PSEUDO_READ_ONLY,
+	PSEUDO_READ_WRITE,
+	PSEUDO_VALID,
+	PSEUDO_INVALID,
+	PSEUDO_USER_VALID,
+	PSEUDO_USER_INVALID,
+	PSEUDO_IN_RANGE,
+	PSEUDO_OUT_OF_RANGE,
+	PSEUDO_INDETERMINATE,
+	PSEUDO_DEFAULT,
+	PSEUDO_SELECTED, // :-godot-selected (the chosen day of a calendar, the selected option of a list box)
+	PSEUDO_TODAY, // :-godot-today
+	PSEUDO_OUTSIDE, // :-godot-outside (a day of the neighbouring month)
 };
 
 enum PseudoElement : uint8_t {
@@ -161,6 +180,7 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_MARKER,
 	PSEUDO_ELEMENT_FIRST_LINE, // ::first-line: styles the first formatted line of a block container (box_tree/inline layout apply it)
 	PSEUDO_ELEMENT_FIRST_LETTER, // ::first-letter: the first typographic letter unit; a float makes a drop cap
+	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
 };
 
 struct SelectorList;

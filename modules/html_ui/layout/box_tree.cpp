@@ -109,13 +109,28 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", "select", "progress", "meter", nullptr };
+	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
 	for (int i = 0; tags[i]; i++) {
 		if (p_tag == StringName(tags[i])) {
 			return true;
 		}
 	}
 	return false;
+}
+
+// The form controls drawn from parts (the internal elements of Node::internal, which the style sheet lays out and paints like
+// any element) are ordinary boxes; only the text fields and the button inputs are replaced boxes the form code draws itself.
+bool is_replaced_element(const Dom &p_dom, NodeId p_node) {
+	const StringName &tag = p_dom.get(p_node).tag;
+	if (!is_replaced_tag(tag)) {
+		return false;
+	}
+	if (tag == StringName("input")) {
+		const String *t = p_dom.get_attribute(p_node, StringName("type"));
+		const String type = t ? t->strip_edges().to_lower() : String();
+		return !(type == "checkbox" || type == "radio" || type == "range" || type == "color" || type == "file" || type == "date" || type == "time" || type == "datetime-local" || type == "month" || type == "week");
+	}
+	return true;
 }
 
 bool parse_px_attr(const String &p_value, float &r_out) {
@@ -192,6 +207,7 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 	a->text_decoration_line = 0;
 	a->text_overflow = TEXT_OVERFLOW_CLIP;
 	a->container_type = CONTAINER_NORMAL;
+	a->content_visibility = CONTENT_VISIBILITY_VISIBLE;
 	a->container_names.clear();
 	a->vertical_align = VerticalAlign();
 	a->background_color = Color(0, 0, 0, 0);
@@ -754,7 +770,7 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
-	bool replaced = is_replaced_tag(tag);
+	bool replaced = is_replaced_element(dom, p_node);
 	if (replaced && tag == StringName("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
 		return INVALID_BOX;
 	}
@@ -799,6 +815,10 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
+	if (tag == StringName("input") && !replaced) {
+		const String type = attr_or_empty(dom, p_node, "type").to_lower();
+		p_ctx.b(id).border_edge_baseline = type == "checkbox" || type == "radio" || type == "range";
+	}
 	append_child_box(p_ctx, p_parent, id);
 	if (!p_parent_flex_or_grid && p_style->float_side != 0 && p_style->position != POSITION_ABSOLUTE && p_style->position != POSITION_FIXED) {
 		// Block layout looks ahead for floats in a subtree only where there are some.
@@ -812,6 +832,17 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 
 	if (replaced) {
 		compute_replaced_intrinsics(p_ctx, id, p_node);
+		// A replaced box has no children of its own: the parts of the control that show beside it (its validation message, which
+		// is a fixed box) are laid out as its siblings.
+		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (!dom.get(c).internal || dom.get(c).type != NODE_ELEMENT) {
+				continue;
+			}
+			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+			if (cs && cs->display != DISPLAY_NONE) {
+				build_element_box(p_ctx, p_parent, c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+			}
+		}
 		return id;
 	}
 	if (tag == StringName("br")) {
@@ -840,6 +871,27 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	const Dom &dom = p_ctx.dom;
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
+	// Which children become boxes. A select shows its own parts, or (a list box, or its picker, which is a part of its own)
+	// its options; an option is not part of what the select lays out otherwise.
+	enum ChildMode { CHILDREN_ALL,
+		CHILDREN_PUBLIC,
+		CHILDREN_INTERNAL } mode = CHILDREN_ALL;
+	NodeId select_button = INVALID_NODE; // base-select: the author's <button> is the select's face
+	if (dom.get(p_element).tag == StringName("select")) {
+		mode = CHILDREN_INTERNAL;
+		const ComputedStyle *sel_style = p_ctx.styles.get(dom, p_element);
+		if (sel_style && sel_style->appearance == 2) {
+			for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+				if (!dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("button")) {
+					select_button = c;
+					break;
+				}
+			}
+		}
+	} else if (dom.get(p_element).internal && dom.get(p_element).parent != INVALID_NODE && dom.get(dom.get(p_element).parent).tag == StringName("select") && (dom.get(p_element).tag == StringName("-godot-pe-picker") || dom.get(p_element).tag == StringName("-godot-pe-select-list"))) {
+		mode = CHILDREN_PUBLIC;
+		p_element = dom.get(p_element).parent; // The picker (or the list of a list box) holds the options of its select.
+	}
 	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
 	NodeId only_child = INVALID_NODE;
 	bool closed_details = false;
@@ -858,6 +910,15 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 			continue;
 		}
 		const Node &cn = dom.get(c);
+		if (select_button != INVALID_NODE && cn.internal && cn.tag == StringName("-godot-pe-select-text")) {
+			continue; // the author's button is the face
+		}
+		if (mode == CHILDREN_PUBLIC && cn.type == NODE_ELEMENT && !cn.internal && cn.tag == StringName("button") && dom.get(p_element).tag == StringName("select")) {
+			continue; // the face of a customizable select, not one of its options
+		}
+		if ((mode == CHILDREN_PUBLIC && cn.internal) || (mode == CHILDREN_INTERNAL && !cn.internal && c != select_button)) {
+			continue;
+		}
 		if (cn.type == NODE_TEXT) {
 			if (cn.text.is_empty()) {
 				continue;

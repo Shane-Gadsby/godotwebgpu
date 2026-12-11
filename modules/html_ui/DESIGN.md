@@ -292,3 +292,53 @@ they must stay the last longhands in `properties.json` (apply order is id order;
 insert bidi controls as zero-width `ITEM_BIDI` items so the TextServer's UBA isolates them, and the inline formatting context
 reorders pieces visually (`reorder_pieces`) for any paragraph with RTL text or controls. Font fallback order: page
 families, theme font, per-language list, general list, then (editor builds) the engine's Noto faces.
+
+## Accessibility (task 193)
+
+`view/html_accessibility.{h,cpp}` builds a plain model (`A11yTree`/`A11yNode`) from DOM, style, layout and form state:
+HTML-AAM/ARIA roles, accname 1.2 names, states, relations, live regions. `A11ySink` hands it to the server
+(`view/html_view_accessibility.cpp`): `sync_structure()` creates, frees and reorders server elements outside the update
+notification, and `push_pending()` resends only nodes whose signature changed. The model is rebuilt only while a screen reader
+is active, when DOM version, layout, scroll or focus changed, at most every 100 ms unless focus moved. `HtmlView::_frame`
+calls `_a11y_frame()`; `_update` and `_scroll_box_by` mark it dirty. Roles and flags the server lacked were appended to
+`AccessibilityServerEnums` and the AccessKit driver's map (additive). `MediaEnvironment` carries `prefers_contrast`,
+`forced_colors`, `prefers_reduced_transparency`, `text_scale` and `min_font_size`; `StyleContext::text_scale` scales absolute
+sizes and `css_apply_forced_colors()` (`style/forced_colors.cpp`) runs at the end of `compute_style`. The colour-vision
+filter is an internal ColorRect with a screen-texture shader that `_position_slots` skips. The audit's gamepad-reach check
+copies `navigate_spatial`'s scoring (`view/html_accessibility_audit.cpp`): keep them in step.
+
+## Performance at scale (task 199)
+
+The painter's layer key is only "group opacity or not"; a layer's transform and exact opacity (`Spec::params`) are applied to
+its canvas item in place, so scrolling or animating a layer records nothing again (`-godot-material` layers keep the full
+key). `content-visibility: auto` skips painting an element more than 256 px outside what is visible (viewport cut by every
+clip and moved by every scroll layer) and clips to its padding box; `hidden` never paints its contents. Style and layout
+still run for skipped content (`contain-intrinsic-size` is not parsed). HtmlView caches the display server's environment
+(scale, dark mode, reduced motion, contrast, touch) for 1 s; `NOTIFICATION_ENTER_TREE` invalidates it.
+`HtmlView.get_paint_stats()` reports the painter's item counts. The Control-vs-HtmlView suite is
+`tests/bench_vs_control/` (`run.sh`, `--check` against `baseline.json`): run it on every later HTML UI merge that can move
+performance.
+
+## Form controls drawn from parts (task 187)
+
+Every form control is drawn from internal elements (`Node::internal`, `Dom::create_internal`): children after the control's
+own, tagged `-godot-pe-<name>`, invisible to script (children, innerHTML, textContent, `*`, structural selectors and event
+targets skip or retarget them) and matched only by selectors that name them: `::-webkit-x` and `::-godot-x` are rewritten at
+selector-parse time into a descendant type selector. The native look is UA rules carrying `:-godot-native` (-auto, -base),
+which the cascade drops for `appearance: none` on the control and its parts. Pickers (select, date, time, colour) and the
+validation bubble are `position: fixed` parts placed after layout (`FormControls::place_popup`), not Godot popups and not
+yet the top layer (task 215). `Node::state` / `ElementState` are 32 bits (187's states are bits 18-24). The pointer hit test
+follows scrolled boxes and the document scroll. `Box::border_edge_baseline` gives checkbox, radio and range Blink's
+border-box-bottom baseline. Constraint validation and `pattern` use a small JS-regex engine in the module.
+
+## Tooling (task 200)
+
+`style/css_lint.{h,cpp}` reports what the cascade ignores (`css_lint_sheet`, `css_lint_declaration_text`; same
+`css_declaration_is_valid()` as the cascade). `paint/paint_debug.{h,cpp}` computes the overdraw map (4 px cells, clips and
+layer transforms honoured); `CanvasPainter::set_track_repaints()` + `Stats::repainted` feed paint flashing.
+`view/html_view_tooling.cpp` holds HtmlView's tooling API (`get_update_stats`, `get_css_warnings`, `set_debug_draw`,
+`highlight_element`, `get_element_at`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
+`html_ui` debugger capture's messages (listed in its header); `view/html_debugger.{h,cpp}` registers it, under
+`DEBUG_ENABLED` only. Editor side: `editor/html_ui_debugger` (debugger tab), `editor/html_ui_tools` + `visual_edit`
+(move/resize with snapping, written back as CSS through the patchers), `editor/keyframes_source` (keyframe text patches).
+Debug modes cost nothing when off. Overdraw and flash rects ignore ancestor CSS transforms outside the display list's layers.

@@ -46,6 +46,11 @@ struct MediaEnvironment {
 	float device_pixel_ratio = 1.0f;
 	bool prefers_dark = false;
 	bool prefers_reduced_motion = false;
+	int prefers_contrast = 0; // (prefers-contrast): 0 no-preference, 1 more, 2 less, 3 custom (forced colours are on)
+	bool forced_colors = false; // (forced-colors: active): author colours are replaced by the system palette (style/forced_colors.cpp)
+	bool prefers_reduced_transparency = false;
+	float text_scale = 1.0f; // Page-wide text size factor: every authored font size (not em or %) and the medium keyword are multiplied by it
+	float min_font_size = 0.0f; // Computed font sizes under this (px) are raised to it; 0 is off
 	bool input_gamepad = false; // (input: gamepad) extension, true once a joypad is connected
 	bool hover = true; // (hover: hover)
 	bool pointer_fine = true; // (pointer: fine)

@@ -58,6 +58,7 @@ class Timer;
 class Tree;
 class TreeItem;
 class Label;
+class HtmlUIEditorTools;
 
 // Draws the devtools-style highlight of the selected element in the preview's coordinate space.
 class HtmlUIOverlay : public Control {
@@ -120,6 +121,10 @@ public:
 class HtmlUIEditor : public EditorDock {
 	GDCLASS(HtmlUIEditor, EditorDock);
 
+	friend class HtmlUIEditorTools; // tooling: visual editing, the lint panel and the keyframes editor (html_ui_tools.cpp)
+	friend class HtmlUIKeyframesPanel;
+	HtmlUIEditorTools *tools = nullptr;
+
 	enum PanelTab {
 		TAB_STYLES,
 		TAB_ATTRIBUTES,
@@ -164,6 +169,8 @@ class HtmlUIEditor : public EditorDock {
 	LineEdit *new_attribute_value = nullptr;
 	LineEdit *element_text = nullptr;
 	Tree *events_tree = nullptr;
+	ItemList *audit_list = nullptr; // the Accessibility tab: what HtmlView.audit_accessibility() found
+	Array audit_issues;
 
 	// Source.
 	CheckButton *source_toggle = nullptr;
@@ -184,6 +191,8 @@ class HtmlUIEditor : public EditorDock {
 	void _refresh_styles();
 	void _refresh_attributes();
 	void _refresh_events();
+	void _audit_run();
+	void _audit_selected(int p_index);
 	void _refresh_overlay();
 	void _update_stage_size();
 	void _apply_zoom();
@@ -245,6 +254,7 @@ public:
 	// Bound for undo/redo: set the text of a file (this document, or a linked stylesheet).
 	void set_file_text(const String &p_path, const String &p_text);
 
+	HtmlUIEditorTools *get_tools() const { return tools; }
 	void edit_document(const Ref<Resource> &p_document);
 	void clear_document();
 	bool is_editing(const Object *p_object) const;

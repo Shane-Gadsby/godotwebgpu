@@ -102,6 +102,7 @@ struct IndexedSelector {
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	uint32_t hashes[4] = {};
 	uint8_t hash_count = 0;
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4): the rule applies only for those appearances (see collect_matches()).
 };
 
 // Counting Bloom filter over the tags, ids and classes of the current element's ancestors.
@@ -460,7 +461,7 @@ struct StyleEngine::Impl {
 
 	// ---- cascade (style_engine.cpp) ----
 	// p_starting: also the rules of @starting-style (the style an element is first shown with, see anim_style_changed()).
-	void collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, bool p_starting = false);
+	void collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent = nullptr, bool p_starting = false);
 	void consider(CascadeResult &r_out, const ExpandedDecl &p_decl, const DeclSet *p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance = UINT32_MAX);
 	uint64_t rank_of(const ExpandedDecl &p_decl, const DeclSet &p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) const;
 	void compute_style(const Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, PseudoElement p_pseudo, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);

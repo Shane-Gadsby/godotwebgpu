@@ -238,6 +238,14 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 		try_list(I.pseudo_selectors[p_pseudo]);
 		return;
 	}
+	if (n.internal) {
+		// A part of a form control answers only to the rules that name it.
+		const LocalVector<int> *l = I.by_tag.getptr(n.tag);
+		if (l) {
+			try_list(*l);
+		}
+		return;
+	}
 	if (n.id != StringName()) {
 		const LocalVector<int> *l = I.by_id.getptr(n.id);
 		if (l) {
@@ -367,6 +375,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.style = &p_style;
 	c.parent = p_parent;
 	c.root_font_size = root_font_size;
+	c.text_scale = env.text_scale;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -622,6 +631,19 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		is.set = set_index;
 		is.specificity = sel.specificity;
 		is.pseudo = sel.pseudo_element;
+		for (const CompoundSelector &cs : sel.compounds) {
+			for (const SimpleSelector &ss : cs.simple) {
+				if (ss.type == SEL_PSEUDO_CLASS) {
+					if (ss.pseudo == PSEUDO_NATIVE) {
+						is.native_mask |= 1;
+					} else if (ss.pseudo == PSEUDO_NATIVE_AUTO) {
+						is.native_mask |= 2;
+					} else if (ss.pseudo == PSEUDO_NATIVE_BASE) {
+						is.native_mask |= 4;
+					}
+				}
+			}
+		}
 		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
 		for (const SimpleSelector &ss : subject.simple) {
 			if (is.pseudo == PSEUDO_ELEMENT_NONE && ss.type == SEL_PSEUDO_ELEMENT) {
@@ -717,6 +739,22 @@ static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return STATE_GAMEPAD;
+		case PSEUDO_OPEN:
+			return STATE_OPEN;
+		case PSEUDO_VALID:
+		case PSEUDO_INVALID:
+			return STATE_INVALID;
+		case PSEUDO_USER_INVALID:
+			return STATE_USER_INVALID;
+		case PSEUDO_USER_VALID:
+			return STATE_USER_VALID;
+		case PSEUDO_IN_RANGE:
+		case PSEUDO_OUT_OF_RANGE:
+			return STATE_OUT_OF_RANGE;
+		case PSEUDO_INDETERMINATE:
+			return STATE_INDETERMINATE;
+		case PSEUDO_SELECTED:
+			return STATE_SELECTED;
 		case PSEUDO_DRAGGING:
 			return STATE_DRAGGING;
 		case PSEUDO_DROP_TARGET:
@@ -780,6 +818,14 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				case PSEUDO_CHECKED:
 				case PSEUDO_DISABLED:
 				case PSEUDO_ENABLED:
+				case PSEUDO_REQUIRED:
+				case PSEUDO_OPTIONAL:
+				case PSEUDO_READ_ONLY:
+				case PSEUDO_READ_WRITE:
+				case PSEUDO_VALID:
+				case PSEUDO_IN_RANGE:
+				case PSEUDO_DEFAULT:
+				case PSEUDO_INDETERMINATE:
 				case PSEUDO_LINK:
 				case PSEUDO_VISITED:
 				case PSEUDO_PLACEHOLDER_SHOWN:
@@ -1567,6 +1613,12 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 // Whether a child inherits something different from p_new than from p_old. r_only_custom: the difference is in the custom
 // properties alone.
 bool StyleEngine::Impl::inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom) {
+	if (p_old.appearance != p_new.appearance) {
+		if (r_only_custom) {
+			*r_only_custom = false;
+		}
+		return true; // The parts of a control take its appearance.
+	}
 	css_style_inherit_from(p_old, probe_a);
 	css_style_inherit_from(p_new, probe_b);
 	if (css_diff_styles(probe_a, probe_b) == 0) {
@@ -2038,9 +2090,41 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 	}
 }
 
-void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, bool p_starting) {
+// The parts of a control and the elements inside a select take the control's appearance (a customizable select's options and
+// button have its look, and lose it with it).
+static bool appearance_follows_parent(const Dom &p_dom, NodeId p_node) {
+	const Node &n = p_dom.get(p_node);
+	if (n.internal) {
+		return true;
+	}
+	static const StringName option("option"), optgroup("optgroup"), button("button"), selectedcontent("selectedcontent"), select("select");
+	if (n.parent == INVALID_NODE) {
+		return false;
+	}
+	const StringName &pt = p_dom.get(n.parent).tag;
+	if (n.tag == option || n.tag == optgroup) {
+		return pt == select || pt == optgroup;
+	}
+	if (n.tag == button) {
+		return pt == select;
+	}
+	return n.tag == selectedcontent && pt == button && p_dom.get(n.parent).parent != INVALID_NODE && p_dom.get(p_dom.get(n.parent).parent).tag == select;
+}
+
+void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent, bool p_starting) {
+	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
+	// rules and the author can say: they go first, the native ones after.
+	struct NativeMatch {
+		const IndexedSelector *selector;
+		uint32_t distance;
+	};
+	LocalVector<NativeMatch> native;
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
 		if (set.starting && !p_starting) {
+			return;
+		}
+		if (s.native_mask) {
+			native.push_back({ &s, p_distance });
 			return;
 		}
 		for (const ExpandedDecl &d : set.decls) {
@@ -2058,6 +2142,30 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		if (inl) {
 			for (const ExpandedDecl &d : inl->decls) {
 				consider(r_out, d, inl, 0, true);
+			}
+		}
+	}
+	if (!native.is_empty()) {
+		int appearance = 0; // 0 auto, 1 none, 2 base-select
+		if (appearance_follows_parent(p_dom, p_node) || p_pseudo != PSEUDO_ELEMENT_NONE) {
+			appearance = p_parent ? p_parent->appearance : 0;
+		} else {
+			const Winner &w = r_out.winners[CSS_PROP_APPEARANCE];
+			if (w.decl && !w.decl->value.is_empty() && w.decl->value[0].type == CSS_TOKEN_IDENT) {
+				if (css_ascii_eq(w.decl->value[0].value, "none")) {
+					appearance = 1;
+				} else if (css_ascii_eq(w.decl->value[0].value, "base-select") || css_ascii_eq(w.decl->value[0].value, "base")) {
+					appearance = 2;
+				}
+			}
+		}
+		for (const NativeMatch &nm : native) {
+			const IndexedSelector *s = nm.selector;
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
+				continue;
+			}
+			for (const ExpandedDecl &d : sets[s->set].decls) {
+				consider(r_out, d, &sets[s->set], s->specificity, false, nm.distance);
 			}
 		}
 	}
@@ -2119,6 +2227,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
+		if (p_parent->appearance != 0 && (p_pseudo != PSEUDO_ELEMENT_NONE || appearance_follows_parent(p_dom, p_node))) {
+			s.appearance = p_parent->appearance; // The parts of a control have its appearance.
+		}
 	}
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE) {
 		static const StringName lang_name("lang");
@@ -2132,7 +2243,8 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		resolve_cq_context(ctx, &p_dom, p_node, p_pseudo != PSEUDO_ELEMENT_NONE);
 	}
 	if (is_root) {
-		ctx.root_font_size = 16.0f;
+		s.font_size = 16.0f * env.text_scale; // The initial font-size is medium
+		ctx.root_font_size = s.font_size;
 	}
 
 	// Custom properties.
@@ -2283,7 +2395,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			ctx.rtl = s.direction == DIRECTION_RTL;
 		}
 		if (p == CSS_PROP_FONT_SIZE) {
-			css_apply_font_size_keyword(s, r_kw);
+			css_apply_font_size_keyword(s, r_kw, env.text_scale);
 			if (is_root) {
 				ctx.root_font_size = s.font_size;
 				root_font_size = s.font_size;
@@ -2299,7 +2411,16 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			s.text_decoration_color = s.color;
 		}
 	}
+	if (env.min_font_size > 0.0f && s.font_size < env.min_font_size) {
+		s.font_size = env.min_font_size;
+		if (is_root) {
+			ctx.root_font_size = root_font_size = s.font_size;
+		}
+	}
 	css_style_finalize(s, p_parent, is_root);
+	if (env.forced_colors) {
+		css_apply_forced_colors(s, p_parent, p_dom, p_node, is_root, env.prefers_dark);
+	}
 }
 
 // ---- StyleEngine ----
@@ -2326,7 +2447,7 @@ void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
+	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
 	impl->env = p_env;
 	if (!same) {
 		impl->index_valid = false;
@@ -2681,7 +2802,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (!took_share) {
 				I.sharing_stats.cascaded++;
 				I.cascade.clear();
-				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade);
+				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade, parent_style);
 				if (shareable && I.has_cq_units && I.cascade_uses_cq(I.cascade)) {
 					shareable = false;
 				}
@@ -2737,7 +2858,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				from_starting = (first && !had_old) || (had_old && r_result.styles[slot].display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
 				if (from_starting && ns.display != DISPLAY_NONE) {
 					I.starting_cascade.clear();
-					I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.starting_cascade, true);
+					I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.starting_cascade, parent_style, true);
 					int starting_kw = kw;
 					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.starting_cascade, starting_style, starting_kw);
 					if (ElementAnim *running = I.anims.getptr(child)) {
@@ -2783,7 +2904,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				bool present = false;
 				if (I.has_pseudo_rules[pe]) {
 					I.cascade.clear();
-					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade);
+					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
 					if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {
 						// Only a few properties apply to the first line and the first letter (CSS Pseudo 4, sections 3.1 and 3.2).
 						first_part_filter(I.cascade, pe == PSEUDO_ELEMENT_FIRST_LETTER);
