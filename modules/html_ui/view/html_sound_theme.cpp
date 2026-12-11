@@ -52,7 +52,7 @@ void HtmlSoundTheme::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_max_polyphony"), &HtmlSoundTheme::get_max_polyphony);
 	ClassDB::bind_static_method("HtmlSoundTheme", D_METHOD("get_default"), &HtmlSoundTheme::get_default);
 
-	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "sounds", PROPERTY_HINT_DICTIONARY_TYPE, "String;AudioStream"), "set_sounds", "get_sounds");
+	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "sounds"), "set_sounds", "get_sounds");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "bus"), "set_bus", "get_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volume_db", PROPERTY_HINT_RANGE, "-80,24,0.1,suffix:dB"), "set_volume_db", "get_volume_db");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "min_interval", PROPERTY_HINT_RANGE, "0,2,0.005,or_greater,suffix:s"), "set_min_interval", "get_min_interval");
