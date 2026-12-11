@@ -33,14 +33,17 @@
 #include "../paint/display_list_builder.h"
 #include "html_parser_decl.h"
 
+#include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/main_loop.h"
+#include "core/os/os.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "servers/display/display_server.h"
+#include "servers/text/text_server.h"
 
 using namespace HtmlUI;
 
@@ -50,6 +53,10 @@ static const StringName &tag_slot() {
 }
 
 HtmlView::HtmlView() {
+	if (ProjectSettings::get_singleton()) {
+		text_rendering = (TextRendering)CLAMP((int)GLOBAL_GET("html_ui/text/rendering"), 0, 2);
+		msdf_min_size = MAX(1.0f, (float)GLOBAL_GET("html_ui/text/msdf_min_size"));
+	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	style_engine.set_user_agent_sheet_enabled(true);
@@ -354,6 +361,16 @@ void HtmlView::update_now() {
 	_update(true);
 }
 
+Dictionary HtmlView::get_update_timings() const {
+	Dictionary d;
+	d["sheets"] = (int64_t)update_timings.sheets;
+	d["style"] = (int64_t)update_timings.style;
+	d["layout"] = (int64_t)update_timings.layout;
+	d["display_list"] = (int64_t)update_timings.display_list;
+	d["paint"] = (int64_t)update_timings.paint;
+	return d;
+}
+
 void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 	uint8_t flags = 0;
 	for (uint32_t i = 0; i < dom.size(); i++) {
@@ -379,6 +396,8 @@ void HtmlView::_update(bool p_force) {
 	}
 	updating = true;
 	update_queued = false;
+	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
+	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
@@ -403,6 +422,8 @@ void HtmlView::_update(bool p_force) {
 		style_full = true;
 	}
 
+	t_sheets_done = OS::get_singleton()->get_ticks_usec();
+
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
 
@@ -419,6 +440,8 @@ void HtmlView::_update(bool p_force) {
 			layout_forced = true;
 		}
 	}
+
+	t_style_done = OS::get_singleton()->get_ticks_usec();
 
 	// 4. Layout, if style or the tree marked it dirty.
 	uint8_t flags = 0;
@@ -461,6 +484,8 @@ void HtmlView::_update(bool p_force) {
 		painter.clear();
 	}
 
+	t_layout_done = OS::get_singleton()->get_ticks_usec();
+
 	// 5. Display list and canvas items.
 	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
 		DisplayListContext ctx;
@@ -468,11 +493,32 @@ void HtmlView::_update(bool p_force) {
 		ctx.base_path = _document_path();
 		ctx.viewport_size = size;
 		ctx.forms = &forms; // forms
+		ctx.text_rendering.mode = (HtmlUI::TextRenderingMode)text_rendering;
+		ctx.text_rendering.msdf_min_size = msdf_min_size;
+		TextServer *text_server = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+		if (!text_server || !text_server->has_feature(TextServer::FEATURE_FONT_MSDF)) {
+			ctx.text_rendering.mode = HtmlUI::TEXT_RENDERING_BITMAP; // No MSDF glyphs to draw from.
+		}
+		HashSet<HtmlUI::NodeId> font_size_animating;
+		if (animating) {
+			style_engine.get_font_size_animating(font_size_animating);
+		}
+		ctx.font_size_animating = &font_size_animating;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		t_list_done = OS::get_singleton()->get_ticks_usec();
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
+	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
+	if (t_list_done < t_layout_done) {
+		t_list_done = t_layout_done; // Nothing to paint.
+	}
+	update_timings.sheets = t_sheets_done - t_start;
+	update_timings.style = t_style_done - t_sheets_done;
+	update_timings.layout = t_layout_done - t_style_done;
+	update_timings.display_list = t_list_done - t_layout_done;
+	update_timings.paint = t_paint_done - t_list_done;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -562,7 +608,7 @@ Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 		return Vector2();
 	}
 	if (p_box == 0) {
-		const Vector2 viewport = get_size();
+		const Vector2 viewport = get_size() - Vector2(0.0f, vk_inset); // what the virtual keyboard leaves
 		return Vector2(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
 	}
 	const Box &b = layout_tree.boxes[p_box];
@@ -661,6 +707,26 @@ void HtmlView::_update_min_size() {
 		min_size_cache = s;
 		update_minimum_size();
 	}
+}
+
+void HtmlView::set_text_rendering(TextRendering p_mode) {
+	ERR_FAIL_INDEX((int)p_mode, 3);
+	if (text_rendering == p_mode) {
+		return;
+	}
+	text_rendering = p_mode;
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::set_msdf_min_size(float p_size) {
+	p_size = MAX(1.0f, p_size);
+	if (msdf_min_size == p_size) {
+		return;
+	}
+	msdf_min_size = p_size;
+	paint_forced = true;
+	queue_update();
 }
 
 void HtmlView::set_content_minimum_size(bool p_enabled) {
@@ -1010,7 +1076,9 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		String selector, sheet_path, property, value;
 		int style_index = -1;
 		bool important = false;
-		if (m.origin == ORIGIN_INLINE || !m.sheet) {
+		if (m.origin == ORIGIN_PRESENTATIONAL) {
+			kind = "ua"; // Made from an attribute: not editable in a stylesheet.
+		} else if (m.origin == ORIGIN_INLINE || !m.sheet) {
 			kind = "inline";
 		} else if (m.origin == ORIGIN_USER_AGENT) {
 			kind = "ua";
@@ -1217,7 +1285,38 @@ void HtmlView::drop_interaction(NodeId p_root) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Binding
 
+void HtmlView::_set_text(const String &p_text, bool p_emit_signal) {
+	forms.keyboard_text(*this, p_text, p_emit_signal);
+}
+
+void HtmlView::_ime_test_set(const String &p_text, int p_clause_start, int p_clause_length) {
+	ime_test_override = true;
+	ime_test_text = p_text;
+	ime_test_selection = Vector2i(p_clause_start, p_clause_length);
+	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
+	update_now();
+}
+
+void HtmlView::_ime_test_end() {
+	ime_test_override = true; // the display server's answer stays played: nothing is being composed
+	ime_test_text = String();
+	ime_test_selection = Vector2i();
+	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
+	update_now();
+}
+
+void HtmlView::_vk_test_set(int p_height) {
+	vk_height_override = p_height;
+	update_now();
+	forms.tick(*this, 0.0);
+	update_now();
+}
+
 void HtmlView::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("_set_text", "text", "emit_signal"), &HtmlView::_set_text, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("_ime_test_set", "text", "clause_start", "clause_length"), &HtmlView::_ime_test_set, DEFVAL(0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("_ime_test_end"), &HtmlView::_ime_test_end);
+	ClassDB::bind_method(D_METHOD("_vk_test_set", "height"), &HtmlView::_vk_test_set);
 	ClassDB::bind_method(D_METHOD("set_document", "document"), &HtmlView::set_document);
 	ClassDB::bind_method(D_METHOD("get_document"), &HtmlView::get_document);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);
@@ -1232,6 +1331,10 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
 	ClassDB::bind_method(D_METHOD("set_content_minimum_size", "enabled"), &HtmlView::set_content_minimum_size);
 	ClassDB::bind_method(D_METHOD("get_content_minimum_size"), &HtmlView::get_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("set_text_rendering", "mode"), &HtmlView::set_text_rendering);
+	ClassDB::bind_method(D_METHOD("get_text_rendering"), &HtmlView::get_text_rendering);
+	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
+	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
@@ -1241,6 +1344,8 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);
 	ClassDB::bind_method(D_METHOD("get_model"), &HtmlView::get_model);
@@ -1272,6 +1377,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::get_computed_style);
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
+	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
@@ -1280,6 +1386,9 @@ void HtmlView::_bind_methods() {
 
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 
+	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
+	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);
+	BIND_ENUM_CONSTANT(TEXT_RENDERING_MSDF);
 	BIND_ENUM_CONSTANT(DIR_UP);
 	BIND_ENUM_CONSTANT(DIR_DOWN);
 	BIND_ENUM_CONSTANT(DIR_LEFT);

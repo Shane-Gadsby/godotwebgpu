@@ -59,6 +59,13 @@ public:
 		DIR_RIGHT,
 	};
 
+	// Which glyphs draw text (paint/text_rendering.h). The values are those of the `-godot-text-rendering` keywords.
+	enum TextRendering {
+		TEXT_RENDERING_AUTO, // MSDF for text that is scaled, rotated, animated in size or very large; hinted bitmap glyphs otherwise
+		TEXT_RENDERING_BITMAP, // always the text server's bitmap glyphs at the size they are drawn
+		TEXT_RENDERING_MSDF, // always multichannel signed distance field glyphs
+	};
+
 	struct NodeRef {
 		HtmlUI::NodeId id = HtmlUI::INVALID_NODE;
 		uint32_t generation = 0;
@@ -120,6 +127,9 @@ private:
 	bool paint_forced = true;
 	bool update_queued = false;
 	bool updating = false;
+	struct UpdateTimings {
+		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
+	} update_timings;
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -157,8 +167,13 @@ private:
 	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
 	bool slots_checked = false;
 	bool keyboard_modality = false;
+	// The bottom strip of the view that the virtual keyboard covers, in view pixels (view/form_controls.cpp). The document's
+	// scroll range ends that much higher up the page's own end, so a field at the very bottom can still be scrolled clear.
+	float vk_inset = 0.0f;
 	bool mouse_passthrough_empty = true;
 	bool content_minimum_size = true;
+	TextRendering text_rendering = TEXT_RENDERING_AUTO;
+	float msdf_min_size = 64.0f;
 	bool autofocus_pending = false;
 	bool fonts_dirty = true;
 	HashSet<ObjectID> warned_children;
@@ -260,6 +275,10 @@ public:
 	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
 	void set_content_minimum_size(bool p_enabled);
 	bool get_content_minimum_size() const { return content_minimum_size; }
+	void set_text_rendering(TextRendering p_mode);
+	TextRendering get_text_rendering() const { return text_rendering; }
+	void set_msdf_min_size(float p_size);
+	float get_msdf_min_size() const { return msdf_min_size; }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
@@ -299,6 +318,16 @@ public:
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
 	Dictionary dump_layout();
 	void update_now();
+	Dictionary get_update_timings() const;
+	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
+	void _set_text(const String &p_text, bool p_emit_signal = false);
+	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send
+	// MainLoop::NOTIFICATION_OS_IME_UPDATE (p_clause: where the clause being converted is, as (start, length) in the text);
+	// an empty text (or _ime_test_end()) ends it. The display server is not asked again once either has been called.
+	void _ime_test_set(const String &p_text, int p_clause_start = 0, int p_clause_length = 0);
+	void _ime_test_end();
+	// Pretends the virtual keyboard is p_height pixels tall (0: hidden, -1: ask the display server again).
+	void _vk_test_set(int p_height);
 	Ref<HtmlElement> get_focused_element();
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
@@ -308,12 +337,20 @@ public:
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
+	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }
+
+	// Test seams: stand in for what the display server answers about the IME and the virtual keyboard
+	// (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
+	bool ime_test_override = false;
+	String ime_test_text;
+	Vector2i ime_test_selection;
+	int vk_height_override = -1;
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
 	Ref<HtmlElement> get_element_handle(HtmlUI::NodeId p_node, uint32_t p_generation = UINT32_MAX);
@@ -350,3 +387,4 @@ public:
 };
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
+VARIANT_ENUM_CAST(HtmlView::TextRendering);

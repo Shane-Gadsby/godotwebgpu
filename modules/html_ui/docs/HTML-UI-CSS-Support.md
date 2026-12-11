@@ -17,6 +17,32 @@ attributes, void elements). Anything you would write in a UI works: `div`, `span
 `<img src="res://icons/sword.png">` and CSS `url()` values load images from the project. Relative paths resolve against
 the file that names them.
 
+### Presentational attributes
+
+The old HTML attributes that style a page still work, mapped to CSS the way the HTML Rendering section and Chrome map them.
+They count as author rules of specificity zero that come before every other author rule, so any rule in a stylesheet, any
+`style=""` and any `set_style()` call overrides them, and a script that changes the attribute restyles the element.
+
+| Element | Attributes |
+| --- | --- |
+| `body` | `bgcolor`, `background`, `text`, `link` (the colour of `a` elements with an `href`; `vlink` and `alink` are not read) |
+| `table` | `bgcolor`, `background`, `border`, `cellspacing`, `cellpadding`, `rules`, `width`, `height`, `align` |
+| `thead`, `tbody`, `tfoot`, `tr` | `bgcolor`, `background`, `align`, `valign`, `height` |
+| `td`, `th` | `bgcolor`, `background`, `align`, `valign`, `width`, `height` (a zero is ignored), `nowrap`; the table's `border`, `cellpadding` and `rules` give the cells their border and padding |
+| `col`, `colgroup` | `width` |
+| `caption` | `align` (`top`, `bottom`) |
+| `div`, `p`, `h1` to `h6` | `align` |
+| `img` | `width`, `height` (also the aspect ratio), `border`, `hspace`, `vspace`, `align` |
+| `hr` | `width`, `size`, `align`, `color`, `noshade` |
+| `font` | `color`, `size` (1 to 7, `+n`, `-n`), `face` |
+| `ol`, `ul`, `li` | `type` |
+
+Colours follow the legacy colour parser of the HTML standard (`bgcolor="ff8800"`, `"#f80"`, `"chucknorris"`). Lengths take
+pixels or a percentage (`width="50%"`). `align="center"` on a `div`, `p` or `<center>` also centres a block child with a
+fixed width, such as a table, which Chrome does through `text-align: -webkit-center`. The table `frame` attribute, `bordercolor`,
+`vlink`, `alink`, the body margin attributes, and `start`/`value` on lists (counters have their own page) are not read.
+`align="middle"` on an `img` is `vertical-align: middle`, which Chrome places about a pixel differently.
+
 ## Selectors
 
 | Kind | Supported |
@@ -94,7 +120,7 @@ with a count, `auto-fill` or `auto-fit`. Named lines and areas work.
 A document that uses counters of its own is laid out in full whenever something in it changes, because a counter's value depends on everything before it. Plain lists keep the incremental path.
 
 Text is shaped by the engine's text server, so complex scripts, right-to-left text and fallback fonts work as they do in
-Godot's own controls.
+Godot's own controls. `-godot-text-rendering` picks bitmap or MSDF glyphs for drawing it (see below).
 
 ### Transitions and animations
 
@@ -249,6 +275,41 @@ where the focus goes, so a grid navigates as a grid.
   lets a page hand focus to a Godot Control next to it.
 - Elements with `display: none`, `visibility: hidden` or `disabled` are skipped.
 - Tab and Shift+Tab move through the page in document order, with `tabindex` honoured.
+
+## Speed of long lists
+
+Rows that look alike are styled once. An element that no selector can tell apart from an earlier one (same tag, same
+classes that a selector names, the same results of the attribute selectors and of `:nth-child()`, `:first-child` and the like,
+the same ancestors, the same parent style) takes that element's style without matching a single selector, so a list
+of 2,000 `<li>` rows costs a few dozen cascades, not 2,000. What defeats it, and costs the full cascade for that element:
+an inline `style` attribute, a sibling combinator (`.a + .b`, `.a ~ .b`) that the element's cascade walked, `attr()` in a
+declaration of an element rule, and any container query or `cq` unit in the stylesheets. Zebra striping with `:nth-child(odd)` does not.
+
+### `-godot-text-rendering`
+
+`-godot-text-rendering: auto | bitmap | msdf` (inherited) chooses which glyphs draw an element's text. Layout does not
+change: the same boxes come out whichever you pick.
+
+- `bitmap` draws the text server's atlas glyphs at the size they are drawn: hinted, crisp at 1x, and the best choice for
+  small UI text. Under a `transform` that scales or rotates, they are resampled and go blurry, and a `font-size`
+  transition rasterises a new atlas size on every frame.
+- `msdf` draws multichannel signed distance field glyphs: one small atlas entry per glyph, sharp at any scale, rotation or
+  animated size. Small text is a little softer than hinted bitmap.
+- `auto` (the default) defers to the view's `text_rendering` property (project setting `html_ui/text/rendering`, which is
+  `Auto` unless you change it). `Auto` there means: MSDF for text under a transform that scales, rotates or skews, for text
+  whose `font-size` is animating, and for text at least `msdf_min_size` pixels on screen (its `font-size` times the scale
+  above it; default 64, project setting `html_ui/text/msdf_min_size`); bitmap for the rest. Text under `transform: translate()`
+  alone stays bitmap, and text switches to bitmap again when the animation ends.
+
+```css
+.title { font-size: 120px; }                         /* auto: large, so MSDF */
+.card:hover { transform: scale(1.04); }              /* auto: the card's text is MSDF while it is scaled */
+.fixed-pixel-label { -godot-text-rendering: bitmap; } /* never MSDF, even under a transform */
+```
+
+Text shadows, decorations and the selection highlight draw the same in both. The glyphs come from a copy of each face made
+the first time it is needed (the font file's data is shared, so it is not loaded twice), rasterised at 48 px with a 16 px
+range. It needs the advanced text server, which has MSDF support; the fallback server draws bitmap whatever you ask for.
 
 ## Not supported yet
 

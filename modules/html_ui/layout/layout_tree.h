@@ -105,6 +105,27 @@ struct AvailableSpace {
 	float forced_height = -1.0f;
 };
 
+// The inputs of one layout of a box, and what it gave (the layout cache, see Box::cache_cur).
+struct LayoutCacheKey {
+	AvailableSpace space;
+	float cb_width = 0.0f;
+	float cb_height = 0.0f;
+	float forced_width = -1.0f;
+	float forced_height = -1.0f;
+	const ComputedStyle *style = nullptr;
+};
+
+struct CacheEntry {
+	LayoutCacheKey key;
+	bool valid = false;
+	Vector2 size;
+	float first_baseline = NAN; // relative to the top of the border box
+	float last_baseline = NAN;
+	EdgeSizes margin, padding, border;
+	float margins[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // block containers: the BlockMargins reported to the parent (top pos/neg, bottom pos/neg)
+	bool through = false;
+};
+
 struct Box {
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool anonymous = false;
@@ -179,6 +200,25 @@ struct Box {
 	float last_forced_width = -1.0f; // Box::forced_width / forced_height at that call.
 	float last_forced_height = -1.0f;
 	bool has_last_input = false;
+
+	// The layout cache (incremental layout under auto-size ancestors, layout_engine.cpp). A box that is not dirty keeps the
+	// geometry of its subtree between layouts, together with the inputs that geometry was computed from: asked for the same
+	// result again (same available space, containing block, forced size and style), the incremental layout translates the
+	// subtree instead of laying it out. Only block containers, flex containers and grid containers are cached.
+	// cache_cur describes the geometry that is there. A parent that lays a child out twice (flex and grid measure an item, then
+	// place it) leaves cache_prev: what the other call gave, without the geometry. Asked for those inputs again, the box answers
+	// with that summary (its size, baselines and edges), and the geometry stays for the call that follows with cache_cur's.
+	CacheEntry cache_cur;
+	CacheEntry cache_prev;
+	bool summary_state = false; // the box reports cache_prev's results over cache_cur's geometry: the next call must be cache_cur's
+	Vector2 anchor; // where the box's border box top-left is in the cached geometry (border_rect.position, which a caller may zero first)
+	bool lazy_origin = false; // a cached block was kept where it is: the next move_box() counts from `anchor`, not from the origin
+	uint32_t laid_pass = 0; // LayoutEngine::cache_pass in which the geometry was laid out (its relative offsets are not applied until the pass ends)
+	uint32_t hit_pass = 0; // LayoutEngine::cache_pass of the incremental layout that kept this subtree
+	uint32_t leak_pass = 0; // LayoutEngine::cache_pass in which a positioned box below has a containing block above this one
+	bool hfw_valid = false; // height_for_width() of the last width asked, valid while the box's content is unchanged
+	float hfw_width = 0.0f;
+	float hfw_height = 0.0f;
 
 	// Tables (layout/table_layout.cpp): the used border widths of a cell or collapsed-borders table, which come from the
 	// collapsed grid lines and not from the box's own style (set when the box tree is built).
@@ -258,6 +298,14 @@ public:
 	FloatContext *float_ctx = nullptr;
 	Vector2 float_origin;
 
+	// The layout cache (layout_engine.cpp): while an incremental layout runs over the whole page, boxes that did not change
+	// are answered from their cached geometry. cache_pass names that layout, block_hit says whether the layout_block() call
+	// that just returned kept the cached subtree.
+	bool cache_enabled = false;
+	uint32_t cache_pass = 0;
+	bool block_hit = false;
+	LocalVector<BoxId> summary_boxes; // boxes that answered from cache_prev in this layout (must be asked again with cache_cur's inputs)
+
 	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
 	String base_path;
 
@@ -288,7 +336,9 @@ public:
 	// Lays out p_box (any type) given its containing block's content width/height (-1 = indefinite) and the available
 	// space; sets its size and its children's positions relative to... view space. The caller positions p_box afterwards
 	// with move_box(); a box's descendants move with it.
-	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	// p_origin_frame: the caller has put the box's top-left at the origin and will move_box() it into place without reading
+	// its position first (block flow does); a cached subtree is then left where it is and move_box() accounts for that.
+	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame = false);
 	void move_box(BoxId p_box, const Vector2 &p_delta); // translates a laid-out box and everything in it
 	float min_content_width(BoxId p_box); // border-box, cached
 	float max_content_width(BoxId p_box);
@@ -323,6 +373,21 @@ public:
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font);
 	static void clear_font_faces();
 	static Ref<Font> resolve(const ComputedStyle &p_style);
+
+	// MSDF text (paint/text_rendering.h). Layout always measures with the bitmap fonts of resolve(); only painting draws from
+	// the MSDF ones, with the same glyph indices and (within rounding) the same advances. Every face has a twin of itself with
+	// MSDF glyphs, made once and kept until clear_font_faces().
+	static constexpr int MSDF_SOURCE_SIZE = 48; // px the glyphs are rasterised at; they scale from there
+	static constexpr int MSDF_PIXEL_RANGE = 16; // px of distance field around each glyph at that size
+	// The font chain resolve() gives, with every face replaced by its MSDF twin. Also registers the pairs of RIDs
+	// msdf_twin_rid() answers from. Null when the text server has no MSDF support.
+	static Ref<Font> resolve_msdf(const ComputedStyle &p_style);
+	// The RID of a font in the chain of resolve_msdf() that draws the glyphs of p_font_rid (a bitmap font RID of a shaped glyph),
+	// or an invalid RID when resolve_msdf() has not seen that font (draw it as a bitmap then).
+	static RID msdf_twin_rid(RID p_font_rid);
+	// The twin of one face (the face itself when it cannot have one), and how many faces have one.
+	static Ref<Font> get_msdf_twin(const Ref<Font> &p_font);
+	static int get_msdf_twin_count();
 };
 
 } // namespace HtmlUI

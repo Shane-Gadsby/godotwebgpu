@@ -56,7 +56,7 @@ static const CssKeyword kw_border_style[] = {
 static const CssKeyword kw_font_style[] = { { "normal", FONT_STYLE_NORMAL }, { "italic", FONT_STYLE_ITALIC }, { "oblique", FONT_STYLE_OBLIQUE } };
 static const CssKeyword kw_text_align[] = {
 	{ "start", TEXT_ALIGN_START }, { "end", TEXT_ALIGN_END }, { "left", TEXT_ALIGN_LEFT }, { "right", TEXT_ALIGN_RIGHT }, { "center", TEXT_ALIGN_CENTER },
-	{ "justify", TEXT_ALIGN_JUSTIFY }, { "-webkit-center", TEXT_ALIGN_CENTER }, { "-webkit-left", TEXT_ALIGN_LEFT }, { "-webkit-right", TEXT_ALIGN_RIGHT },
+	{ "justify", TEXT_ALIGN_JUSTIFY }, { "-webkit-center", TEXT_ALIGN_WEBKIT_CENTER }, { "-webkit-left", TEXT_ALIGN_WEBKIT_LEFT }, { "-webkit-right", TEXT_ALIGN_WEBKIT_RIGHT },
 	{ "match-parent", TEXT_ALIGN_START }
 };
 static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE } };
@@ -86,6 +86,8 @@ static const CssKeyword kw_cursor[] = {
 	{ "nwse-resize", 30 }, { "col-resize", 31 }, { "row-resize", 32 }, { "all-scroll", 33 }, { "zoom-in", 34 }, { "zoom-out", 35 }
 };
 static const CssKeyword kw_user_select[] = { { "auto", 0 }, { "none", 1 }, { "text", 2 }, { "all", 3 }, { "contain", 2 } };
+// -godot-text-rendering: which glyph source draws text (0 auto, 1 bitmap, 2 msdf); the values are HtmlView.TextRendering.
+static const CssKeyword kw_text_rendering[] = { { "auto", 0 }, { "bitmap", 1 }, { "msdf", 2 } };
 static const CssKeyword kw_object_fit[] = { { "fill", 0 }, { "contain", 1 }, { "cover", 2 }, { "none", 3 }, { "scale-down", 4 } };
 static const CssKeyword kw_flex_direction[] = { { "row", FLEX_ROW }, { "row-reverse", FLEX_ROW_REVERSE }, { "column", FLEX_COLUMN }, { "column-reverse", FLEX_COLUMN_REVERSE } };
 static const CssKeyword kw_flex_wrap[] = { { "nowrap", FLEX_NOWRAP }, { "wrap", FLEX_WRAP }, { "wrap-reverse", FLEX_WRAP_REVERSE } };

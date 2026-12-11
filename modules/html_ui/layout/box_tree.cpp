@@ -274,8 +274,11 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	Vector2 size(-1, -1);
 	float ratio = 0.0f;
 	float aw = -1, ah = -1;
-	bool has_aw = parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
-	bool has_ah = parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
+	// An <img>'s width and height attributes are presentational hints (style/presentational_hints.cpp: width, height and
+	// aspect-ratio), so an author rule can override them; the other replaced elements read them here.
+	const bool is_img = tag == StringName("img");
+	bool has_aw = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
+	bool has_ah = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
 
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
@@ -290,20 +293,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			size = natural;
 			ratio = natural.y > 0 ? natural.x / natural.y : 0.0f;
 		}
-		// width/height attributes are presentational hints: they replace the natural size (and give a ratio when the
-		// image has none yet).
-		if (has_aw && has_ah) {
-			size = Vector2(aw, ah);
-			if (ah > 0) {
-				ratio = aw / ah;
-			}
-		} else if (has_aw) {
-			size.x = aw;
-			size.y = ratio > 0 ? aw / ratio : (natural.x >= 0 ? natural.y : 0.0f);
-		} else if (has_ah) {
-			size.y = ah;
-			size.x = ratio > 0 ? ah * ratio : (natural.x >= 0 ? natural.x : 0.0f);
-		} else if (natural.x < 0) {
+		if (natural.x < 0) {
 			size = Vector2(0, 0); // Broken image without alt text.
 		}
 	} else if (tag == StringName("svg")) {

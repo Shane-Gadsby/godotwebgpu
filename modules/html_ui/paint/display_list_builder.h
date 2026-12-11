@@ -31,6 +31,9 @@
 #pragma once
 
 #include "display_list.h"
+#include "text_rendering.h"
+
+#include "core/templates/hash_set.h"
 
 class Texture2D;
 
@@ -43,6 +46,8 @@ struct DisplayListContext {
 	String base_path;
 	Vector2 viewport_size;
 	const class FormControls *forms = nullptr; // forms: paints native form controls (view/form_controls.cpp)
+	TextRenderingSettings text_rendering; // which text draws from MSDF glyphs (paint/text_rendering.h)
+	const HashSet<NodeId> *font_size_animating = nullptr; // elements whose font-size is being animated (StyleEngine::get_font_size_animating())
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.

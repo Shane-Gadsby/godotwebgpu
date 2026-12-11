@@ -159,6 +159,11 @@ enum TextAlign : uint8_t {
 	TEXT_ALIGN_RIGHT,
 	TEXT_ALIGN_CENTER,
 	TEXT_ALIGN_JUSTIFY,
+	// The legacy -webkit-left, -webkit-right and -webkit-center (what `align` on a div or <center> gives): lines align as
+	// left, right and center, and a block child that has no auto margin and room to spare is moved the same way.
+	TEXT_ALIGN_WEBKIT_LEFT,
+	TEXT_ALIGN_WEBKIT_RIGHT,
+	TEXT_ALIGN_WEBKIT_CENTER,
 };
 enum TextTransform : uint8_t {
 	TEXT_TRANSFORM_NONE,
@@ -526,6 +531,7 @@ struct ComputedStyle {
 	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
+	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
 	Vector<Shadow> text_shadow;
 
 	// Not inherited text bits.
