@@ -77,3 +77,9 @@ dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-
 
 table { display: table; box-sizing: border-box }
 th { font-weight: bold; text-align: center }
+/* forms: the rest of Chrome's form control defaults (view/form_controls.cpp draws the controls themselves) */
+input[type=button], input[type=submit], input[type=reset] { text-align: center }
+input::placeholder, textarea::placeholder { color: #757575 }
+input:disabled, textarea:disabled, select:disabled { color: #545454; background-color: rgba(239, 239, 239, 0.3) }
+button:disabled, input[type=button]:disabled, input[type=submit]:disabled, input[type=reset]:disabled { color: rgba(16, 16, 16, 0.3); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3) }
+button:active:enabled, input[type=button]:active:enabled, input[type=submit]:active:enabled, input[type=reset]:active:enabled { background-color: #e5e5e5 }

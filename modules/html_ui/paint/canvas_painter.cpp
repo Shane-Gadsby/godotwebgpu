@@ -401,6 +401,9 @@ RID CanvasPainter::_new_item(RID p_parent) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	RID item = rs->canvas_item_create();
 	rs->canvas_item_set_parent(item, p_parent);
+	// Sibling canvas items are sorted by draw index (unstable otherwise): keep creation order, or clip/layer items
+	// created later can draw under earlier siblings.
+	rs->canvas_item_set_draw_index(item, (int)items.size());
 	items.push_back(item);
 	return item;
 }

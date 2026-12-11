@@ -112,6 +112,24 @@ To empty a container, set `inner_html = ""`. That drops the children and their l
 A `div` is not focusable by default. Give it `tabindex="0"` to put it in the Tab order and make it reachable by the
 gamepad.
 
+### Form controls
+
+`input` (text, password, number, email, search, url, tel, checkbox, radio, range, button types), `textarea`, `select`,
+`progress` and `meter` are drawn by the view and styled by CSS. Text fields have a caret, selection, clipboard (Ctrl+A, C,
+X, V), undo (Ctrl+Z, Ctrl+Y), the IME and the virtual keyboard on phones and the web.
+
+| Member | Meaning |
+| --- | --- |
+| `value` | The live value. A text field's text, a range's number, the value of a `select`'s chosen option. Setting it fires no events |
+| `checked` | A checkbox or radio button. Checking a radio button unchecks the others with the same `name` in the same `form` |
+| `get_selection_range()`, `set_selection_range(start, end)`, `get_selected_text()` | The selection of a text field |
+
+A field's value also lives in the DOM (the `value` attribute, or a `textarea`'s text), so `:placeholder-shown`,
+`input[value=""]` and `inner_html` see it. `input` fires on every edit and `change` when a field loses focus, or Enter is
+pressed, with a different value. Enter in a text field clicks the form's submit button, or fires `submit` when it has no
+button and only one field; call `prevent_default()` in a `submit` listener, as the page decides what submitting does.
+Clicking a `label` focuses or clicks the control it names. A `select` opens a Godot `PopupMenu` under itself.
+
 ## HtmlEvent
 
 An event is a `RefCounted` object passed to your handler.
