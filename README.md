@@ -22,8 +22,8 @@ build: SDFGI, VoxelGI, volumetric fog, SSR, SSAO, SSIL, TAA, FSR 2, GPU particle
 the Forward+ test matrix renders within a fixed tolerance of native Vulkan.
 
 The fork also carries engine and editor additions that are not about the web. These include Box3D as the default 3D
-physics engine, braced GDScript (`.gdb`), editor default folders, multi-item drag and drop onto lists, and a MetaHuman
-importer.
+physics engine, braced GDScript (`.gdb`), editor default folders, multi-item drag and drop onto lists, a MetaHuman
+importer and an HTML and CSS UI system.
 
 It started as [dwalter/godotwebgpu](https://github.com/dwalter/godotwebgpu), which brought the WebGPU driver up on Godot
 4.6.2 with the Mobile renderer. This fork moved it to Godot 4.8 and Forward+, brought the web up to parity with native,
@@ -278,6 +278,11 @@ These work in every export, not only on the web. Full documentation is on the
 - **Camera LUTs:** `CameraAttributes` applies a look-up table before the Environment's grading, either a display
   ("look") LUT or a camera log LUT, with the scene encoded as ARRI LogC3, Sony S-Log3, Panasonic V-Log, Canon Log 3,
   RED Log3G10 or ACEScct so manufacturer log-to-Rec.709 LUTs work as on set. `.cube` files import directly.
+- **HTML and CSS UI**: an `HtmlView` node draws game UI written in HTML and CSS (flex, grid, floats, tables, transitions,
+  forms, gamepad focus) with the engine's own style, layout and paint code, no browser inside. Layout matches Chrome to
+  within 0.5 px on all 288 test pages; it runs natively and in web exports, and the editor has a **UI** screen with a
+  live preview and a Styles panel that writes back to your files. See the
+  **[HTML and CSS UI wiki page](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI)**.
 - **MetaHuman importer** (experimental): importing `head.dna` brings in the whole character. The face rig is evaluated
   by OpenRigLogic, and clothing and hair grooms come with it.
 
@@ -376,6 +381,7 @@ The web-specific test tiers live in [`webgpu_tests/`](webgpu_tests/README.md):
 | [Wiki home](https://github.com/Shane-Gadsby/godotwebgpu/wiki) | Start here |
 | [Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript) | Syntax, formatting, conversion, editor plugins |
 | [Box3D physics](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Physics) | Settings, supported features, differences from Jolt |
+| [HTML and CSS UI](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI) | Game UI in HTML and CSS: scripting, CSS support, editor, performance |
 | [Engine additions](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions) | Editor default folders, drag and drop, web export options, shader baking |
 | [WebGPU technical docs](webgpu_site/ARCHITECTURE_AND_DESIGN.md) | How the driver works |
 | [Godot documentation](https://docs.godotengine.org) | Everything else, which is unchanged from Godot |
