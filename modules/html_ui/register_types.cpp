@@ -82,6 +82,14 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_motion", PROPERTY_HINT_ENUM, "Auto,No Preference,Reduce"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/contrast", PROPERTY_HINT_ENUM, "Auto,No Preference,More,Less"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/forced_colors", PROPERTY_HINT_ENUM, "Auto,Off,Active"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/accessibility/text_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/accessibility/min_font_size", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_vision", PROPERTY_HINT_ENUM, "None,Protanopia,Deuteranopia,Tritanopia,Achromatopsia"), 0);
+	GLOBAL_DEF("html_ui/accessibility/color_vision_correction", false);
 	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/text/fallback_fonts"), PackedStringArray());
 	GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "html_ui/text/fallback_fonts_by_language"), Dictionary());
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/text/msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), 64.0f);

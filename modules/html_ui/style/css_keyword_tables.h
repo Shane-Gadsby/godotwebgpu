@@ -97,6 +97,7 @@ static const CssKeyword kw_focus_wrap[] = { { "none", 0 }, { "wrap", 1 } };
 static const CssKeyword kw_haptic[] = { { "none", 0 }, { "tick", 1 }, { "light", 2 }, { "medium", 3 }, { "heavy", 4 }, { "rumble", 5 } };
 static const CssKeyword kw_scroll_behavior[] = { { "auto", 0 }, { "smooth", 1 } };
 // image-rendering: crisp-edges and pixelated draw with nearest filtering; every other value is the smooth default.
+static const CssKeyword kw_forced_color_adjust[] = { { "auto", 0 }, { "none", 1 }, { "preserve-parent-color", 2 } };
 static const CssKeyword kw_image_rendering[] = { { "auto", 0 }, { "smooth", 1 }, { "high-quality", 2 }, { "crisp-edges", 3 }, { "pixelated", 4 }, { "-webkit-optimize-contrast", 3 } };
 static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };

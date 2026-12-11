@@ -41,6 +41,7 @@
 #include "core/object/class_db.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
+#include "scene/gui/color_rect.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "servers/display/display_server.h"
@@ -349,6 +350,7 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 			sys.device_pixel_ratio = ds->screen_get_scale(screen);
 			sys.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
 			sys.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
+			sys.prefers_contrast = ds->accessibility_should_increase_contrast() > 0 ? 1 : 0;
 			sys.touch_only = ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE);
 		}
 		system_env = sys;
@@ -356,6 +358,7 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	env.device_pixel_ratio = system_env.device_pixel_ratio;
 	env.prefers_dark = system_env.prefers_dark;
 	env.prefers_reduced_motion = system_env.prefers_reduced_motion;
+	env.prefers_contrast = system_env.prefers_contrast;
 	if (system_env.touch_only) {
 		env.hover = false;
 		env.pointer_fine = false;
@@ -363,11 +366,12 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
 	}
+	_apply_accessibility_environment(env);
 	return env;
 }
 
 static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
-	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
 }
 
 void HtmlView::queue_update() {
@@ -569,6 +573,9 @@ void HtmlView::_update(bool p_force) {
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
+	if (laid_out) {
+		a11y.mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
+	}
 	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
 	if (t_list_done < t_layout_done) {
 		t_list_done = t_layout_done; // Nothing to paint.
@@ -640,6 +647,7 @@ void HtmlView::_frame(double p_delta) {
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	_a11y_frame();
 	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
@@ -746,7 +754,7 @@ void HtmlView::_position_slots() {
 	// A child Control that no slot names is not part of the layout: hide it, and bring it back when a slot appears.
 	for (int i = 0; i < get_child_count(); i++) {
 		Control *c = Object::cast_to<Control>(get_child(i));
-		if (!c || c->is_set_as_top_level() || matched.has(c)) {
+		if (!c || c == color_vision_rect || c->is_set_as_top_level() || matched.has(c)) {
 			continue;
 		}
 		if (c->is_visible()) {
@@ -908,14 +916,27 @@ void HtmlView::_notification(int p_what) {
 			style_full = true;
 			paint_forced = true;
 			queue_update();
+			_refresh_accessibility_settings();
+			if (ProjectSettings::get_singleton() && !ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
+				ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
+			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
+				ProjectSettings::get_singleton()->disconnect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
+			}
 			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
 				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
 		} break;
 		case NOTIFICATION_CHILD_ORDER_CHANGED: {
 			_on_children_changed();
+		} break;
+		case NOTIFICATION_ACCESSIBILITY_UPDATE: {
+			_a11y_notification_update();
+		} break;
+		case NOTIFICATION_ACCESSIBILITY_INVALIDATE: {
+			a11y.reset_sync();
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
@@ -1593,6 +1614,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
+	_bind_accessibility_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);

@@ -662,6 +662,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 	if (target == cur) {
 		return false;
 	}
+	a11y.mark_dirty(); // accessibility bounds follow the scroll
 	NodeId event_node = INVALID_NODE;
 	if (p_box == 0) {
 		document_scroll = target;

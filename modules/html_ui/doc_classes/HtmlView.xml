@@ -11,6 +11,39 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="announce">
+			<return type="void" />
+			<param index="0" name="text" type="String" />
+			<param index="1" name="assertive" type="bool" default="false" />
+			<description>
+				Has a screen reader say [param text] (a score change, "Checkpoint reached"), whatever has focus. It is also emitted as [signal accessibility_announced] so a game can show it as a caption. The platform layer announces it with the priority of a notification whatever [param assertive] says; the flag is passed on to the signal.
+			</description>
+		</method>
+		<method name="audit_accessibility">
+			<return type="Array" />
+			<description>
+				Looks for accessibility problems that a tool can find and returns them as an array of dictionaries, each with [code]type[/code], [code]severity[/code] ([code]"error"[/code] or [code]"warning"[/code]), [code]message[/code], [code]selector[/code] (such as [code]button#apply.secondary[/code]), [code]element[/code] (an [HtmlElement]), [code]rect[/code] and, for measured findings, [code]measured[/code] and [code]required[/code]. The types are:
+				- [code]target-size[/code]: an interactive target under 24 x 24 px (WCAG 2.2 success criterion 2.5.8). Links inside a sentence are exempt, and a control that its [code]label[/code] also activates counts as big as the two together.
+				- [code]target-size-comfortable[/code] (a warning): a target under 44 x 44 px, the size consoles and touch guidelines ask for.
+				- [code]contrast[/code]: text under the WCAG AA contrast ratio (4.5:1, or 3:1 for text of 24 px, or 18.66 px and bold) against its computed background. The background is the nearest opaque [code]background-color[/code] behind it (white when the page sets none); text on a background image or gradient cannot be measured and is skipped; disabled controls are exempt.
+				- [code]image-alt[/code]: an [code]img[/code] without [code]alt[/code] (use [code]alt=""[/code] for a decorative one), or a [code]role="img"[/code] without a name.
+				- [code]button-name[/code] and [code]control-name[/code]: a button, link, menu item or tab, or a form control, whose accessible name is empty.
+				- [code]gamepad-unreachable[/code]: an element that has a click handler or a role that implies one but cannot take focus, and a focusable element that no other focusable element reaches with a direction press, or that has no size.
+				The page is brought up to date first. The editor's UI main screen lists the same findings under its Accessibility tab.
+			</description>
+		</method>
+		<method name="get_accessibility_tree">
+			<return type="Dictionary" />
+			<description>
+				The accessibility tree as nested dictionaries, for tests and tools: [code]role[/code] (the ARIA role name, [code]"document"[/code] at the root, [code]"text"[/code] for static text), [code]name[/code], [code]description[/code], [code]value[/code], [code]level[/code], [code]checked[/code], [code]expanded[/code], [code]selected[/code], [code]focusable[/code], [code]disabled[/code], [code]live[/code], [code]bounds[/code] and [code]children[/code]. It is built on demand, so it works with no screen reader running.
+			</description>
+		</method>
+		<method name="get_accessibility_tree_text">
+			<return type="String" />
+			<description>
+				The accessibility tree as indented text, one node per line ([code]heading "Settings" [level=1][/code]), for logs and reports.
+			</description>
+		</method>
 		<method name="retranslate">
 			<return type="void" />
 			<description>
@@ -356,14 +389,33 @@
 		<member name="bind_preview" type="bool" setter="set_bind_preview" getter="get_bind_preview" default="false">
 			For tools that show a page without its game: while [member model] is [code]null[/code], bindings read the JSON of the document's [code]&lt;script type="application/json" id="html-sample-model"&gt;[/code] element as the model (when there is none, they leave the page's static content alone), and a binding that cannot be read is logged only with [code]--verbose[/code], never as a warning. The HTML UI editor's preview turns this on.
 		</member>
+		<member name="color_scheme" type="int" setter="set_color_scheme" getter="get_color_scheme" enum="HtmlView.ColorScheme" default="0">
+			What [code]prefers-color-scheme[/code] answers for this page. [constant COLOR_SCHEME_AUTO] asks the project setting [code]html_ui/accessibility/color_scheme[/code], and when that is Auto too, the operating system's dark mode. Forced colours use the dark or the light palette to match.
+		</member>
+		<member name="color_vision" type="int" setter="set_color_vision" getter="get_color_vision" enum="HtmlView.ColorVision" default="0">
+			Shows the page as a person with a colour vision deficiency sees it (or, with [member color_vision_correction], shifts the colours so they can be told apart), to design and check colour coding: [constant COLOR_VISION_PROTANOPIA], [constant COLOR_VISION_DEUTERANOPIA], [constant COLOR_VISION_TRITANOPIA] (Machado, Oliveira and Fernandes 2009, full severity, in linear light) or [constant COLOR_VISION_ACHROMATOPSIA] (luminance only). [constant COLOR_VISION_NONE] defers to the project setting [code]html_ui/accessibility/color_vision[/code].
+			The filter is an internal [ColorRect] over the whole view whose shader reads what is drawn under it from the screen texture, so it also colours whatever is behind a transparent page. While it is on it costs a copy of the view's region of the back buffer and one fetch and a 3x3 matrix multiply per pixel of the view each frame; with it off nothing is allocated.
+		</member>
+		<member name="color_vision_correction" type="bool" setter="set_color_vision_correction" getter="get_color_vision_correction" default="false">
+			With a deficiency chosen in [member color_vision], daltonizes instead of simulating: the part of each colour the deficiency loses is moved into channels the viewer can tell apart.
+		</member>
 		<member name="content_minimum_size" type="bool" setter="set_content_minimum_size" getter="get_content_minimum_size" default="true">
 			When [code]true[/code], the view's minimum size follows its content: the narrowest width the page can take and the height it needs at that width, so a container grows the view to fit. When [code]false[/code] the view keeps the size it is given and the page overflows (scrolls) like a browser window, which is what the parity harness needs.
+		</member>
+		<member name="contrast" type="int" setter="set_contrast" getter="get_contrast" enum="HtmlView.ContrastPreference" default="0">
+			What [code]prefers-contrast[/code] answers. [constant CONTRAST_AUTO] asks the project setting [code]html_ui/accessibility/contrast[/code], then the operating system's "increase contrast" setting (which answers [code]more[/code]). Forced colours answer [code]custom[/code].
 		</member>
 		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
 			The document to show. Parsed synchronously when set.
 		</member>
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view.
+		</member>
+		<member name="forced_colors" type="int" setter="set_forced_colors" getter="get_forced_colors" enum="HtmlView.ForcedColors" default="0">
+			Forced colours mode ([code]forced-colors: active[/code]): the page's colours are replaced by a small system palette, as Windows High Contrast does (CSS Color Adjust Module Level 1). Text becomes [code]CanvasText[/code] ([code]LinkText[/code] on links, [code]GrayText[/code] when disabled, [code]ButtonText[/code] and [code]FieldText[/code] on controls), backgrounds become [code]Canvas[/code] ([code]ButtonFace[/code], [code]Field[/code]) keeping their alpha, borders and outlines take the text colour, shadows and gradients are removed and [code]url()[/code] images stay. An element with [code]forced-color-adjust: none[/code] keeps its own colours; [code]preserve-parent-color[/code] keeps only its text colour. The palette is black on white in a light colour scheme and white on black in a dark one. [constant FORCED_COLORS_AUTO] asks the project setting [code]html_ui/accessibility/forced_colors[/code] and means off when that is Auto. Native controls (the range track, the progress bar) keep their own look.
+		</member>
+		<member name="min_font_size" type="float" setter="set_min_font_size" getter="get_min_font_size" default="0.0">
+			A computed font size under this many pixels is raised to it (0 is off). The larger of this and the project setting [code]html_ui/accessibility/min_font_size[/code] applies.
 		</member>
 		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
 			The data the page's [code]bind:*[/code] attributes read: an [Object] (a [Resource] or any script object), a [Dictionary] or an [Array]. A bare name in a binding expression is a property of it ([code]bind:text="player.name"[/code]); methods can be called ([code]bind:text="player.describe()"[/code]). Elements inside a component read the component's script object instead, and an element's [member HtmlElement.model] takes over for its descendants. The bindings are read again when the model is set; after that, announce changes with [method notify_changed]. See "Data binding" in the HTML UI documentation for the attributes.
@@ -374,6 +426,9 @@
 		<member name="msdf_min_size" type="float" setter="set_msdf_min_size" getter="get_msdf_min_size" default="64.0">
 			With [member text_rendering] set to [constant TEXT_RENDERING_AUTO], text whose size on screen (its [code]font-size[/code] times the scale of the transforms above it) is at least this many pixels is drawn from MSDF glyphs. The project setting [code]html_ui/text/msdf_min_size[/code] gives the default.
 		</member>
+		<member name="reduced_motion" type="int" setter="set_reduced_motion" getter="get_reduced_motion" enum="HtmlView.MotionPreference" default="0">
+			What [code]prefers-reduced-motion[/code] answers. [constant MOTION_AUTO] asks the project setting [code]html_ui/accessibility/reduced_motion[/code], then the operating system. The page decides what to do about it with [code]@media (prefers-reduced-motion: reduce)[/code]; transitions and animations are not stopped for it.
+		</member>
 		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
 			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
 		</member>
@@ -382,6 +437,9 @@
 		</member>
 		<member name="text_rendering" type="int" setter="set_text_rendering" getter="get_text_rendering" enum="HtmlView.TextRendering" default="0">
 			Which glyphs draw the text. Bitmap glyphs come from the text server's atlas at the size they are drawn: hinted and sharp at 1x, but blurry when a [code]transform[/code] scales them and a new atlas size for every size a [code]font-size[/code] animation passes through. MSDF glyphs (multichannel signed distance field) stay sharp at any scale from one small atlas entry per glyph, but small text is not as crisp as hinted bitmap. Layout is the same in every mode. The CSS property [code]-godot-text-rendering[/code] overrides this per element. The project setting [code]html_ui/text/rendering[/code] gives the default. Needs a text server with MSDF support (the advanced one has it); without it the text is always bitmap.
+		</member>
+		<member name="text_scale" type="float" setter="set_text_scale" getter="get_text_scale" default="1.0">
+			Scales text page-wide, and the page reflows. Every font size the page sets in [code]px[/code] (or any absolute unit), the keyword sizes such as [code]large[/code] and the initial [code]medium[/code] of the root are multiplied by it; sizes in [code]em[/code], [code]rem[/code] and [code]%[/code] follow their parents, and lengths in [code]em[/code] elsewhere (padding, widths) grow with the text. It is multiplied with the project setting [code]html_ui/accessibility/text_scale[/code]. Clamped to 0.25 to 4.
 		</member>
 		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
 			Whether the browser-like default style sheet is used.
@@ -406,6 +464,13 @@
 		</member>
 	</members>
 	<signals>
+		<signal name="accessibility_announced">
+			<param index="0" name="text" type="String" />
+			<param index="1" name="assertive" type="bool" />
+			<description>
+				Emitted with what a screen reader is told by a live region that changed ([code]aria-live[/code], [code]role="alert"[/code], [code]role="status"[/code], [code]aria-atomic[/code]) or by [method announce]. Only while a screen reader is active (and for [method announce] always), so a game can mirror it as a caption.
+			</description>
+		</signal>
 		<signal name="html_event">
 			<param index="0" name="event" type="HtmlEvent" />
 			<description>
@@ -441,6 +506,60 @@
 		</constant>
 		<constant name="DIR_RIGHT" value="3" enum="Direction">
 
+		</constant>
+		<constant name="COLOR_SCHEME_AUTO" value="0" enum="ColorScheme">
+			Ask the project setting, then the operating system.
+		</constant>
+		<constant name="COLOR_SCHEME_LIGHT" value="1" enum="ColorScheme">
+			Light.
+		</constant>
+		<constant name="COLOR_SCHEME_DARK" value="2" enum="ColorScheme">
+			Dark.
+		</constant>
+		<constant name="MOTION_AUTO" value="0" enum="MotionPreference">
+			Ask the project setting, then the operating system.
+		</constant>
+		<constant name="MOTION_NO_PREFERENCE" value="1" enum="MotionPreference">
+			[code]no-preference[/code].
+		</constant>
+		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference">
+			[code]reduce[/code].
+		</constant>
+		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference">
+			Ask the project setting, then the operating system.
+		</constant>
+		<constant name="CONTRAST_NO_PREFERENCE" value="1" enum="ContrastPreference">
+			[code]no-preference[/code].
+		</constant>
+		<constant name="CONTRAST_MORE" value="2" enum="ContrastPreference">
+			[code]more[/code].
+		</constant>
+		<constant name="CONTRAST_LESS" value="3" enum="ContrastPreference">
+			[code]less[/code].
+		</constant>
+		<constant name="FORCED_COLORS_AUTO" value="0" enum="ForcedColors">
+			Ask the project setting; off when that is Auto.
+		</constant>
+		<constant name="FORCED_COLORS_NONE" value="1" enum="ForcedColors">
+			[code]forced-colors: none[/code].
+		</constant>
+		<constant name="FORCED_COLORS_ACTIVE" value="2" enum="ForcedColors">
+			[code]forced-colors: active[/code].
+		</constant>
+		<constant name="COLOR_VISION_NONE" value="0" enum="ColorVision">
+			No filter (or the project setting's).
+		</constant>
+		<constant name="COLOR_VISION_PROTANOPIA" value="1" enum="ColorVision">
+			Red-blind.
+		</constant>
+		<constant name="COLOR_VISION_DEUTERANOPIA" value="2" enum="ColorVision">
+			Green-blind.
+		</constant>
+		<constant name="COLOR_VISION_TRITANOPIA" value="3" enum="ColorVision">
+			Blue-blind.
+		</constant>
+		<constant name="COLOR_VISION_ACHROMATOPSIA" value="4" enum="ColorVision">
+			No colour: luminance only.
 		</constant>
 	</constants>
 </class>
