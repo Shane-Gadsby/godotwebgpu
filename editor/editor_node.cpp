@@ -80,6 +80,7 @@
 #include "editor/export/project_export.h"
 #include "editor/export/project_zip_packer.h"
 #include "editor/export/register_exporters.h"
+#include "editor/export/texture_format_export_plugin.h"
 #include "editor/export/virtual_geometry_export_plugin.h"
 #include "editor/file_system/dependency_editor.h"
 #include "editor/file_system/editor_default_folders.h"
@@ -9811,6 +9812,11 @@ EditorNode::EditorNode() {
 	virtual_geometry_export_plugin.instantiate();
 
 	EditorExport::get_singleton()->add_export_plugin(virtual_geometry_export_plugin);
+
+	Ref<TextureFormatExportPlugin> texture_format_export_plugin;
+	texture_format_export_plugin.instantiate();
+
+	EditorExport::get_singleton()->add_export_plugin(texture_format_export_plugin);
 
 #ifdef DLSS_ENABLED
 	Ref<DLSSExportPlugin> dlss_export_plugin;

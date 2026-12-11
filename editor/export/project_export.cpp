@@ -38,6 +38,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
+#include "editor/export/texture_format_export_plugin.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/import/resource_importer_texture_settings.h"
@@ -132,6 +133,7 @@ void ProjectExportDialog::_notification(int p_what) {
 			export_error->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("error_color"), EditorStringName(Editor)));
 			export_error2->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("error_color"), EditorStringName(Editor)));
 			export_warning->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("warning_color"), EditorStringName(Editor)));
+			export_texture_fallback_info->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("warning_color"), EditorStringName(Editor)));
 		} break;
 
 		case NOTIFICATION_TRANSLATION_CHANGED: {
@@ -298,6 +300,7 @@ void ProjectExportDialog::_edit_preset(int p_index) {
 		export_warning->hide();
 		export_templates_error->hide();
 		export_texture_format_error->hide();
+		export_texture_fallback_info->hide();
 		return;
 	}
 
@@ -443,6 +446,17 @@ void ProjectExportDialog::_edit_preset(int p_index) {
 		export_texture_format_error->show_for_texture_format("ETC2/ASTC", "rendering/textures/vram_compression/import_etc2_astc");
 	} else {
 		export_texture_format_error->hide();
+	}
+
+	// WebGPU fork: say before the export that VRAM-compressed textures will go out losslessly packed
+	// (TextureFormatExportPlugin), rather than leave it to the export log.
+	String imported_formats;
+	if (TextureFormatExportPlugin::needs_fallback(feature_set.has("s3tc") || feature_set.has("bptc"), feature_set.has("etc2") || feature_set.has("astc"), &imported_formats)) {
+		export_texture_fallback_info->set_text(vformat(TTR("Exports none of the project's VRAM texture formats (%s): VRAM-compressed textures go out lossless."), imported_formats));
+		export_texture_fallback_info->set_tooltip_text(TTR("Textures imported as \"VRAM Compressed\" will be exported decompressed and losslessly packed, since this preset ships none of the formats they were imported in. They load everywhere, but download bigger and use more video memory. Turn texture compression on in the preset to ship them compressed."));
+		export_texture_fallback_info->show();
+	} else {
+		export_texture_fallback_info->hide();
 	}
 
 	String enc_in_filters_str = current->get_enc_in_filters_str();
@@ -2085,6 +2099,15 @@ ProjectExportDialog::ProjectExportDialog() {
 	export_texture_format_error = memnew(ProjectExportTextureFormatError(this));
 	main_vb->add_child(export_texture_format_error);
 	export_texture_format_error->hide();
+
+	export_texture_fallback_info = memnew(Label);
+	export_texture_fallback_info->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
+	// One line that trims, like the warnings below it: a wrapping label reports a huge height before the dialog has
+	// laid it out, and the dialog grows to fit and never shrinks back.
+	export_texture_fallback_info->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+	export_texture_fallback_info->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_WORD_ELLIPSIS);
+	main_vb->add_child(export_texture_fallback_info);
+	export_texture_fallback_info->hide();
 
 	export_error = memnew(Label);
 	export_error->set_focus_mode(Control::FOCUS_ACCESSIBILITY);

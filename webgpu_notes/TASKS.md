@@ -12680,6 +12680,39 @@ on Xvfb is §2.91. Even with the PR, the separate render thread is slower than S
 CPU-bound scene on the web (28 against 26 ms). One behaviour change: a skin bind naming a bone past the skeleton's
 count now uploads an identity transform for it (with the same error), where it used to leave the previous value.
 
+### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
+
+Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
+or to make a small test build, made every texture imported as "VRAM Compressed" disappear from the game: the export keeps
+only the `path.<feature>` lines of an `.import` whose feature the preset ships, so those textures went out with no data and
+`No loader found for resource:` at run time. The same happens to a preset that ships only the family the project does not
+import. The fix used to be finding every such texture and switching its import mode by hand, then back again.
+
+`TextureFormatExportPlugin` (`editor/export/texture_format_export_plugin.*`) makes the preset the only switch. In
+`_export_file()`, a texture with no variant the export ships is read from a variant it has (BC first), decompressed, and
+written again as the same kind of file a Lossless import makes (`.ctex`, `.ctexarray`, `.ccube`, `.ccubearray`, `.ctex3d`:
+the 36 byte header copied, each image block through `ResourceImporterTexture::save_to_ctex_format()`; HDR as raw floats,
+since WebP holds 8 bits). The original is skipped and a rewritten `.import` points at `<name>.lossless.<ext>`, a name the
+Web exporter's per-family texture packs (§2.18) do not claim. It reads the files itself rather than through the renderer,
+so a `--headless` export converts too: a first try that returned `ImageTextureLayered` resources from
+`_customize_resource()` saved layered and 3D textures with no images, because they serialise by reading back from the
+renderer, which a headless export does not have. Two details of 3D textures: their mipmaps are images of their own, which
+can come back in another format, and block-compressed ones below 4x4 are stored padded to a block, so they are converted to
+the first image's format and cropped to their real size. Conversions are cached by source path and time in
+`.godot/exported/texture_fallback/`, which the stale-cache prune (§4.23) empties after a week without a new file.
+
+The export log lists the converted textures (info) and any it could not convert (warning: the fork's streamed textures,
+`.stex`, are not converted). The export dialog says it before the export, in one line under the options, whenever the
+preset ships none of the families the project imports (a wrapping label made the dialog 4770 px tall: it reports its
+height before it has a width, and the window never shrinks back). The plugin only does anything on such exports: it does
+not register a resource customisation, so it never makes an export load every scene.
+
+Test: `webgpu_tests/texture_compression_fallback/run.sh` imports a 2D texture, a normal map, an HDR texture, a 2D array, a
+cubemap and a 3D texture as VRAM Compressed, exports a Linux preset (S3TC/BPTC, the control) and a Web preset with both
+options off (a Linux preset refuses to export with no texture format), and runs both packs with the Linux release template
+on lavapipe under Xvfb, checking sizes and colours. Before the plugin the Web pack loaded none of the six; with it all pass.
+Not checked in a browser: the converted files are the ones a Lossless import produces, which the web export already loads.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

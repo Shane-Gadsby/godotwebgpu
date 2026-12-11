@@ -149,6 +149,10 @@ webgpu_tests/contact_shadow_cost/run.sh
 # Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
 webgpu_tests/resource_subthreads/run.sh
 
+# VRAM-compressed textures (2D, normal, HDR, array, cubemap, 3D) still load from a Web preset that exports no VRAM format
+# (TextureFormatExportPlugin): exports run on lavapipe under Xvfb, no GPU, ~30 s (TASKS.md 4.132):
+webgpu_tests/texture_compression_fallback/run.sh
+
 # Box3D two-sided trimeshes (backface_collision) and rays starting inside convex shapes against Jolt and
 # GodotPhysics3D, headless (needs the editor):
 webgpu_tests/box3d_backface/run.sh
