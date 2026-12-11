@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="CssStyleSheet" inherits="Resource" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A [code].css[/code] file loaded as text.
+	</brief_description>
+	<description>
+		A CSS style sheet stored as a text resource. The source is parsed whenever it changes, and [signal Resource.changed] is emitted so every [HtmlView] using it re-applies it. Add sheets to [member HtmlView.stylesheets] or reference them from the document with [code]&lt;link rel="stylesheet" href="..."&gt;[/code].
+	</description>
+	<methods>
+		<method name="get_errors">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the parse errors of the current source as [code]"line:col: message"[/code] strings.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="source" type="String" setter="set_source" getter="get_source" default="""">
+			The CSS text.
+		</member>
+	</members>
+</class>

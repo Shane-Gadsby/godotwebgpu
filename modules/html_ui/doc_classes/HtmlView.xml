@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlView" inherits="Control" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Shows an HTML document laid out and painted with CSS.
+	</brief_description>
+	<description>
+		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
+	</description>
+	<methods>
+		<method name="load_html_string">
+			<return type="void" />
+			<param index="0" name="html" type="String" />
+			<param index="1" name="base_path" type="String" default="""" />
+			<description>
+				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path).
+			</description>
+		</method>
+		<method name="add_stylesheet_string">
+			<return type="void" />
+			<param index="0" name="css" type="String" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="clear_stylesheet_strings">
+			<return type="void" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="get_document_element">
+			<return type="HtmlElement" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="get_body">
+			<return type="HtmlElement" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="get_element_by_id">
+			<return type="HtmlElement" />
+			<param index="0" name="id" type="String" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="query_selector">
+			<return type="HtmlElement" />
+			<param index="0" name="selectors" type="String" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="query_selector_all">
+			<return type="Array" />
+			<param index="0" name="selectors" type="String" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="create_element">
+			<return type="HtmlElement" />
+			<param index="0" name="tag" type="String" />
+			<description>
+				Creates a detached element; add it with [method HtmlElement.append_child].
+			</description>
+		</method>
+		<method name="get_computed_style">
+			<return type="String" />
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="property" type="String" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="get_matched_declarations">
+			<return type="Array" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code] and [code]overridden[/code].
+			</description>
+		</method>
+		<method name="dump_layout">
+			<return type="Dictionary" />
+			<description>
+				The laid-out boxes as [code]{viewport, boxes}[/code], for tests and tools.
+			</description>
+		</method>
+		<method name="update_now">
+			<return type="void" />
+			<description>
+				Runs style and layout now instead of at the end of the frame.
+			</description>
+		</method>
+		<method name="get_focused_element">
+			<return type="HtmlElement" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="set_scroll_offset">
+			<return type="void" />
+			<param index="0" name="offset" type="Vector2" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="get_scroll_offset">
+			<return type="Vector2" />
+			<description>
+				
+			</description>
+		</method>
+		<method name="focus_next_element">
+			<return type="bool" />
+			<param index="0" name="backward" type="bool" default="false" />
+			<description>
+				Moves focus along the tab order. Returns [code]false[/code] past either end.
+			</description>
+		</method>
+		<method name="move_focus">
+			<return type="bool" />
+			<param index="0" name="direction" type="int" />
+			<description>
+				Moves focus to the nearest focusable element in a [enum Direction].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
+			The document to show. Parsed synchronously when set.
+		</member>
+		<member name="stylesheets" type="Array" setter="set_stylesheets" getter="get_stylesheets" default="[]">
+			Extra [CssStyleSheet]s, applied before the document's own.
+		</member>
+		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
+			Whether the browser-like default style sheet is used.
+		</member>
+		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
+			Whether clicking an element takes Godot focus for the view.
+		</member>
+		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
+			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
+		</member>
+	</members>
+	<signals>
+		<signal name="html_event">
+			<param index="0" name="event" type="HtmlEvent" />
+			<description>
+				Emitted for every dispatched event after DOM dispatch, unless a listener stopped its propagation.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="DIR_UP" value="0" enum="Direction">
+			
+		</constant>
+		<constant name="DIR_DOWN" value="1" enum="Direction">
+			
+		</constant>
+		<constant name="DIR_LEFT" value="2" enum="Direction">
+			
+		</constant>
+		<constant name="DIR_RIGHT" value="3" enum="Direction">
+			
+		</constant>
+	</constants>
+</class>
