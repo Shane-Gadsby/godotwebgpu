@@ -1003,7 +1003,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			break;
 		case PAINT_TEXT: {
 			h = hbytes(h, &p_op.color, sizeof(Color));
-			if (!tree || p_op.box < 0 || p_op.box >= (BoxId)tree->boxes.size()) {
+			if (!tree || p_op.box >= (BoxId)tree->boxes.size()) {
 				break;
 			}
 			const Box &box = tree->boxes[p_op.box];
