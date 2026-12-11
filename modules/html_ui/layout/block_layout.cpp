@@ -313,6 +313,28 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	}
 	bx.border_rect.size.y = snap_lu(border_h);
 
+	// ---- A <button>'s content is centred vertically in its content box (Chrome's anonymous button inner block).
+	if (!height_auto && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && dom.get(bx.node).tag == StringName("button")) {
+		float free_h = bx.border_rect.size.y - bp_h - content_h;
+		if (free_h > 0.0f && !empty) {
+			Vector2 d(0.0f, snap_lu(free_h / 2.0f));
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+				shift_subtree(c, d, false);
+			}
+			Box &b3 = b(p_box);
+			for (int i = 0; i < b3.lines.size(); i++) {
+				b3.lines.write[i].rect.position += d;
+				b3.lines.write[i].baseline += d.y;
+			}
+			if (!Math::is_nan(b3.first_baseline)) {
+				b3.first_baseline += d.y;
+			}
+			if (!Math::is_nan(b3.last_baseline)) {
+				b3.last_baseline += d.y;
+			}
+		}
+	}
+
 	// ---- List item marker.
 	for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 		if (is_outside_marker(c)) {
