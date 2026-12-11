@@ -814,6 +814,18 @@ class Builder {
 					col.seq = r_lists.seq++;
 					(col.z < 0 ? r_lists.neg : (col.z == 0 ? r_lists.zero : r_lists.pos)).push_back(col);
 				}
+				if (!is_stacking_context(c)) {
+					// A positioned box with z-index auto paints as a unit but is no stacking context (CSS 2 Appendix E
+					// 8.4.1.8): the positioned descendants it holds belong to this owner's lists, so keep looking inside it.
+					const bool is_clip = clips(c);
+					if (is_clip) {
+						p_clip_stack.push_back(c);
+					}
+					_collect_rec(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists);
+					if (is_clip) {
+						p_clip_stack.remove_at(p_clip_stack.size() - 1);
+					}
+				}
 				continue;
 			}
 			const bool is_clip = clips(c);
