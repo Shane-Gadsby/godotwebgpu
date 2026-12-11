@@ -17,6 +17,32 @@ attributes, void elements). Anything you would write in a UI works: `div`, `span
 `<img src="res://icons/sword.png">` and CSS `url()` values load images from the project. Relative paths resolve against
 the file that names them.
 
+### Presentational attributes
+
+The old HTML attributes that style a page still work, mapped to CSS the way the HTML Rendering section and Chrome map them.
+They count as author rules of specificity zero that come before every other author rule, so any rule in a stylesheet, any
+`style=""` and any `set_style()` call overrides them, and a script that changes the attribute restyles the element.
+
+| Element | Attributes |
+| --- | --- |
+| `body` | `bgcolor`, `background`, `text`, `link` (the colour of `a` elements with an `href`; `vlink` and `alink` are not read) |
+| `table` | `bgcolor`, `background`, `border`, `cellspacing`, `cellpadding`, `rules`, `width`, `height`, `align` |
+| `thead`, `tbody`, `tfoot`, `tr` | `bgcolor`, `background`, `align`, `valign`, `height` |
+| `td`, `th` | `bgcolor`, `background`, `align`, `valign`, `width`, `height` (a zero is ignored), `nowrap`; the table's `border`, `cellpadding` and `rules` give the cells their border and padding |
+| `col`, `colgroup` | `width` |
+| `caption` | `align` (`top`, `bottom`) |
+| `div`, `p`, `h1` to `h6` | `align` |
+| `img` | `width`, `height` (also the aspect ratio), `border`, `hspace`, `vspace`, `align` |
+| `hr` | `width`, `size`, `align`, `color`, `noshade` |
+| `font` | `color`, `size` (1 to 7, `+n`, `-n`), `face` |
+| `ol`, `ul`, `li` | `type` |
+
+Colours follow the legacy colour parser of the HTML standard (`bgcolor="ff8800"`, `"#f80"`, `"chucknorris"`). Lengths take
+pixels or a percentage (`width="50%"`). `align="center"` on a `div`, `p` or `<center>` also centres a block child with a
+fixed width, such as a table, which Chrome does through `text-align: -webkit-center`. The table `frame` attribute, `bordercolor`,
+`vlink`, `alink`, the body margin attributes, and `start`/`value` on lists (counters have their own page) are not read.
+`align="middle"` on an `img` is `vertical-align: middle`, which Chrome places about a pixel differently.
+
 ## Selectors
 
 | Kind | Supported |

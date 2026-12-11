@@ -59,6 +59,20 @@ float FlowCtx::child_x_for(BoxId p_child, float p_content_left, float p_content_
 	float ml = ml_auto ? 0.0f : cb.margin.left;
 	float mr = mr_auto ? 0.0f : cb.margin.right;
 	float free_space = p_content_width - cb.border_rect.size.x - ml - mr;
+	if (!ml_auto && !mr_auto && free_space > 0.0f && cb.parent != INVALID_BOX && b(cb.parent).style) {
+		// The legacy -webkit-center, -webkit-right and -webkit-left of the parent act on a block child with no auto margin
+		// (a table or a fixed-width block inside `<div align=center>` or `<center>`), as Chrome does.
+		switch (b(cb.parent).style->text_align) {
+			case TEXT_ALIGN_WEBKIT_CENTER:
+				ml_auto = mr_auto = true;
+				break;
+			case TEXT_ALIGN_WEBKIT_RIGHT:
+				ml_auto = true;
+				break;
+			default:
+				break;
+		}
+	}
 	if (ml_auto && mr_auto) {
 		if (free_space >= 0.0f) {
 			ml = floor_lu(free_space / 2.0f);

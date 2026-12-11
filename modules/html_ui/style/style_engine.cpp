@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "style_engine_impl.h"
+#include "presentational_hints.h"
 #include "ua_stylesheet.gen.h"
 
 // The cascade (CSS Cascade 5), selector matching through a rule index, inheritance and incremental restyle.
@@ -661,7 +662,8 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 		}
 		case INVALIDATE_ATTRIBUTE: {
 			const uint8_t *f = inv_attr.getptr(p_entry.name);
-			return inv_attr_any | (f ? *f : 0);
+			// A table's border, a body's link colour and so on feed the presentational hints of the elements below.
+			return inv_attr_any | (f ? *f : 0) | (css_presentational_hint_reaches_descendants(p_entry.name) ? INV_DESCENDANTS : 0);
 		}
 		case INVALIDATE_STATE:
 			return ((p_entry.state_bits & inv_state_descendants) ? INV_DESCENDANTS : 0) | ((p_entry.state_bits & inv_state_siblings) ? INV_SIBLINGS : 0);
@@ -891,8 +893,10 @@ void StyleEngine::Impl::rebuild_index() {
 	inv_class_any = inv_id_any = inv_attr_any = 0;
 	inv_state_descendants = inv_state_siblings = 0;
 	state_sets.clear();
-	next_seq = 1;
+	// Author declarations number from 256 up: a presentational hint ranks below every one of them by its small index.
+	next_seq = 256;
 	inline_cache.clear();
+	hint_cache.clear();
 	shared_styles.clear();
 	if (ua_enabled) {
 		if (!ua_parsed) {
@@ -939,12 +943,40 @@ const DeclSet *StyleEngine::Impl::get_inline_set(const Dom &p_dom, NodeId p_node
 	return &e->set;
 }
 
+// The presentational hints of an element (HTML Rendering section): a declaration set made from its attributes, shared by every
+// element whose attributes give the same text.
+const DeclSet *StyleEngine::Impl::get_hint_set(const Dom &p_dom, NodeId p_node) {
+	const String text = css_presentational_hints(p_dom, p_node);
+	if (text.is_empty()) {
+		return nullptr;
+	}
+	HashMap<String, DeclSet>::Iterator it = hint_cache.find(text);
+	if (!it) {
+		Vector<CssDeclaration> declarations;
+		css_parse_declaration_list(text, declarations);
+		it = hint_cache.insert(text, DeclSet());
+		it->value.origin = ORIGIN_PRESENTATIONAL;
+		for (int i = 0; i < declarations.size(); i++) {
+			expand_declaration(declarations[i], i, &base_path, it->value.decls);
+		}
+	}
+	return &it->value;
+}
+
 // ---- Cascade ----
+
+// The cascade order of one declaration: importance and origin, then (inline, specificity, source order). A presentational
+// hint is an author declaration of specificity zero whose order is below every real author rule (their numbers start at 256).
+static uint64_t declaration_rank(const ExpandedDecl &d, CascadeOrigin p_origin, uint32_t p_specificity, bool p_inline) {
+	const bool ua = p_origin == ORIGIN_USER_AGENT;
+	const int tier = d.important ? (ua ? 4 : 3) : (ua ? 0 : 1);
+	const uint32_t seq = p_origin == ORIGIN_PRESENTATIONAL ? uint32_t(d.decl_index & 0xFF) : d.seq;
+	return (uint64_t(tier) << 56) | (uint64_t(p_inline ? 1 : 0) << 55) | (uint64_t(p_specificity & 0x3FFFFFFF) << 24) | uint64_t(seq & 0xFFFFFF);
+}
 
 void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const DeclSet *p_set, uint32_t p_specificity, bool p_inline) {
 	bool ua = p_set->origin == ORIGIN_USER_AGENT;
-	int tier = d.important ? (ua ? 4 : 3) : (ua ? 0 : 1);
-	uint64_t rank = (uint64_t(tier) << 56) | (uint64_t(p_inline ? 1 : 0) << 55) | (uint64_t(p_specificity & 0x3FFFFFFF) << 24) | uint64_t(d.seq & 0xFFFFFF);
+	uint64_t rank = declaration_rank(d, p_set->origin, p_specificity, p_inline);
 	if (d.prop == CSS_PROP_CUSTOM) {
 		Winner &w = c.custom[d.custom];
 		if (!w.decl || rank > w.rank) {
@@ -990,6 +1022,12 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		}
 	});
 	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
+		const DeclSet *hints = get_hint_set(p_dom, p_node);
+		if (hints) {
+			for (const ExpandedDecl &d : hints->decls) {
+				consider(r_out, d, hints, 0, false);
+			}
+		}
 		const DeclSet *inl = get_inline_set(p_dom, p_node);
 		if (inl) {
 			for (const ExpandedDecl &d : inl->decls) {
@@ -1650,13 +1688,11 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 	LocalVector<Entry> entries;
 	auto add = [&](const DeclSet &set, uint32_t spec, bool inl) {
 		for (const ExpandedDecl &d : set.decls) {
-			bool ua = set.origin == ORIGIN_USER_AGENT;
-			int tier = d.important ? (ua ? 4 : 3) : (ua ? 0 : 1);
-			uint64_t rank = (uint64_t(tier) << 56) | (uint64_t(inl ? 1 : 0) << 55) | (uint64_t(spec & 0x3FFFFFFF) << 24) | uint64_t(d.seq & 0xFFFFFF);
+			uint64_t rank = declaration_rank(d, set.origin, spec, inl);
 			Entry e;
 			e.md.sheet = set.sheet;
 			e.md.rule_index = set.rule_index;
-			e.md.declaration_index = d.decl_index;
+			e.md.declaration_index = set.origin == ORIGIN_PRESENTATIONAL ? -1 : d.decl_index;
 			e.md.specificity = spec;
 			e.md.origin = set.origin;
 			e.rank = rank;
@@ -1674,6 +1710,10 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 		}
 	};
 	each_match(I, p_dom, p_node, PSEUDO_ELEMENT_NONE, nullptr, [&](const IndexedSelector &s, const DeclSet &set) { add(set, s.specificity, false); });
+	const DeclSet *hints = I.get_hint_set(p_dom, p_node);
+	if (hints) {
+		add(*hints, 0, false);
+	}
 	const DeclSet *inl = I.get_inline_set(p_dom, p_node);
 	if (inl) {
 		add(*inl, 0, true);

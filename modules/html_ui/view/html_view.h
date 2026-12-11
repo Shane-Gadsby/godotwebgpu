@@ -154,6 +154,9 @@ private:
 	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
 	bool slots_checked = false;
 	bool keyboard_modality = false;
+	// The bottom strip of the view that the virtual keyboard covers, in view pixels (view/form_controls.cpp). The document's
+	// scroll range ends that much higher up the page's own end, so a field at the very bottom can still be scrolled clear.
+	float vk_inset = 0.0f;
 	bool mouse_passthrough_empty = true;
 	bool content_minimum_size = true;
 	bool autofocus_pending = false;
@@ -280,6 +283,15 @@ public:
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
 	Dictionary dump_layout();
 	void update_now();
+	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
+	void _set_text(const String &p_text, bool p_emit_signal = false);
+	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send
+	// MainLoop::NOTIFICATION_OS_IME_UPDATE (p_clause: where the clause being converted is, as (start, length) in the text);
+	// an empty text (or _ime_test_end()) ends it. The display server is not asked again once either has been called.
+	void _ime_test_set(const String &p_text, int p_clause_start = 0, int p_clause_length = 0);
+	void _ime_test_end();
+	// Pretends the virtual keyboard is p_height pixels tall (0: hidden, -1: ask the display server again).
+	void _vk_test_set(int p_height);
 	Ref<HtmlElement> get_focused_element();
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
@@ -289,12 +301,20 @@ public:
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
+	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }
+
+	// Test seams: stand in for what the display server answers about the IME and the virtual keyboard
+	// (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
+	bool ime_test_override = false;
+	String ime_test_text;
+	Vector2i ime_test_selection;
+	int vk_height_override = -1;
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
 	Ref<HtmlElement> get_element_handle(HtmlUI::NodeId p_node, uint32_t p_generation = UINT32_MAX);

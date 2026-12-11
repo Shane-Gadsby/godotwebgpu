@@ -225,6 +225,9 @@ struct StyleEngine::Impl {
 		Vector<CssDeclaration> declarations;
 	};
 	HashMap<NodeId, InlineEntry> inline_cache;
+	// Presentational hints, interned by their declaration text so elements with the same attributes share one set (and
+	// so a style-sharing hit). Emptied with the rule index: winners point into it.
+	HashMap<String, DeclSet> hint_cache;
 
 	// Per computed style slot: font-size keyword (0..7, 8 none), for the monospace rule.
 	Vector<uint8_t> font_keyword;
@@ -270,6 +273,7 @@ struct StyleEngine::Impl {
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out);
+	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);
 	const DeclSet *get_inline_set(const Dom &p_dom, NodeId p_node);
 
 	// ---- cascade (style_engine.cpp) ----

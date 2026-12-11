@@ -521,7 +521,7 @@ Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 		return Vector2();
 	}
 	if (p_box == 0) {
-		const Vector2 viewport = get_size();
+		const Vector2 viewport = get_size() - Vector2(0.0f, vk_inset); // what the virtual keyboard leaves
 		return Vector2(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
 	}
 	const Box &b = layout_tree.boxes[p_box];
@@ -969,7 +969,9 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		String selector, sheet_path, property, value;
 		int style_index = -1;
 		bool important = false;
-		if (m.origin == ORIGIN_INLINE || !m.sheet) {
+		if (m.origin == ORIGIN_PRESENTATIONAL) {
+			kind = "ua"; // Made from an attribute: not editable in a stylesheet.
+		} else if (m.origin == ORIGIN_INLINE || !m.sheet) {
 			kind = "inline";
 		} else if (m.origin == ORIGIN_USER_AGENT) {
 			kind = "ua";
@@ -1125,7 +1127,38 @@ void HtmlView::_apply_autofocus() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Binding
 
+void HtmlView::_set_text(const String &p_text, bool p_emit_signal) {
+	forms.keyboard_text(*this, p_text, p_emit_signal);
+}
+
+void HtmlView::_ime_test_set(const String &p_text, int p_clause_start, int p_clause_length) {
+	ime_test_override = true;
+	ime_test_text = p_text;
+	ime_test_selection = Vector2i(p_clause_start, p_clause_length);
+	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
+	update_now();
+}
+
+void HtmlView::_ime_test_end() {
+	ime_test_override = true; // the display server's answer stays played: nothing is being composed
+	ime_test_text = String();
+	ime_test_selection = Vector2i();
+	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
+	update_now();
+}
+
+void HtmlView::_vk_test_set(int p_height) {
+	vk_height_override = p_height;
+	update_now();
+	forms.tick(*this, 0.0);
+	update_now();
+}
+
 void HtmlView::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("_set_text", "text", "emit_signal"), &HtmlView::_set_text, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("_ime_test_set", "text", "clause_start", "clause_length"), &HtmlView::_ime_test_set, DEFVAL(0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("_ime_test_end"), &HtmlView::_ime_test_end);
+	ClassDB::bind_method(D_METHOD("_vk_test_set", "height"), &HtmlView::_vk_test_set);
 	ClassDB::bind_method(D_METHOD("set_document", "document"), &HtmlView::set_document);
 	ClassDB::bind_method(D_METHOD("get_document"), &HtmlView::get_document);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);

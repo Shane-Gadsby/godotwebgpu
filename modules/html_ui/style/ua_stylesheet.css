@@ -12,7 +12,7 @@ dialog:not([open]) { display: none }
 
 p { margin: 1em 0 }
 blockquote, figure { margin: 1em 40px }
-center { text-align: center }
+center { text-align: -webkit-center }
 
 h1 { font-size: 2em; margin: 0.67em 0; font-weight: bold }
 h2 { font-size: 1.5em; margin: 0.83em 0; font-weight: bold }
@@ -57,7 +57,6 @@ a[href]:active { color: #ff0000 }
 :focus-visible { outline: auto 1px #101010 }
 
 img { overflow: clip }
-img[align] { }
 
 label { cursor: default }
 button, input, select, textarea { display: inline-block; text-indent: 0; text-shadow: none; letter-spacing: normal; word-spacing: normal; text-transform: none; text-align: center; font-size: 13.3333px; font-family: system-ui; font-weight: 400; font-style: normal; line-height: normal; color: #000000; margin: 0em; cursor: default }
@@ -84,7 +83,7 @@ tfoot { display: table-footer-group; vertical-align: middle }
 tr { display: table-row; vertical-align: inherit }
 td, th { display: table-cell; vertical-align: inherit; padding: 1px }
 th { font-weight: bold; text-align: center }
-caption { display: table-caption; text-align: center }
+caption { display: table-caption; text-align: -webkit-center }
 col { display: table-column }
 colgroup { display: table-column-group }
 /* forms: the rest of Chrome's form control defaults (view/form_controls.cpp draws the controls themselves) */

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_cell_align</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body>
+<table id="t1" width="400" border="1" cellspacing="0">
+<tr id="r1" height="50" valign="bottom"><td id="a1">Bottom</td><td id="b1" valign="top">Top</td><td id="c1" valign="middle">Middle</td><td id="d1" valign="baseline">Base</td></tr>
+<tr id="r2" align="right"><td id="a2">Right</td><td id="b2" align="center">Centre</td><td id="c2" align="left">Left</td><td id="d2" align="justify">Justify</td></tr>
+</table>
+<table id="t2" width="400" border="1" cellspacing="0">
+<tbody id="tb1" align="center" valign="bottom"><tr height="40"><td id="a3">A</td><td id="b3" align="right" valign="top">B</td></tr></tbody>
+<tbody id="tb2" align="right"><tr><td id="a4">Four</td><th id="b4">Head</th></tr></tbody>
+</table>
+<table id="t3" border="1" cellspacing="0"><tr><td id="a5" nowrap>This text does not wrap at all even in a narrow cell</td><td id="b5" width="40">Wraps in a narrow cell</td></tr></table>
+</body>
+</html>

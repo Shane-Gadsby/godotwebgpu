@@ -839,23 +839,26 @@ TEST_CASE("[HtmlUI][Flow] inline layout: vertical-align and atomic inlines") {
 }
 
 TEST_CASE("[HtmlUI][Flow] replaced elements") {
-	SUBCASE("sizes from attributes, ratio and constraints") {
+	SUBCASE("sizes from presentational hints, ratio and constraints") {
+		// An <img>'s width and height attributes reach layout as style (style/presentational_hints.cpp: width, height and
+		// `aspect-ratio: auto w / h`), so these styles are what the attributes 120 and 60 give, with an author `height: auto`
+		// where the test wants the ratio to decide.
 		Doc d;
 		NodeId p = d.add(d.body, "p", Doc::block());
 		ComputedStyle img = Doc::inline_style();
-		NodeId plain = d.add(p, "img", img);
-		d.dom.set_attribute(plain, "width", "120");
-		d.dom.set_attribute(plain, "height", "60");
+		img.aspect_ratio = 2.0f;
+		img.aspect_ratio_auto = true;
+		ComputedStyle hinted = img;
+		hinted.width = Length::make_px(120);
+		hinted.height = Length::make_px(60);
+		NodeId plain = d.add(p, "img", hinted);
 		ComputedStyle scaled = img;
 		scaled.width = Length::make_px(60);
 		NodeId half = d.add(p, "img", scaled);
-		d.dom.set_attribute(half, "width", "120");
-		d.dom.set_attribute(half, "height", "60");
 		ComputedStyle maxed = img;
+		maxed.width = Length::make_px(120);
 		maxed.max_width = Length::make_px(30);
 		NodeId small = d.add(p, "img", maxed);
-		d.dom.set_attribute(small, "width", "120");
-		d.dom.set_attribute(small, "height", "60");
 		d.layout();
 		CHECK_NEAR(d.rect(plain).size.x, 120);
 		CHECK_NEAR(d.rect(plain).size.y, 60);
