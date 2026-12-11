@@ -59,6 +59,10 @@ echo "== Forward+ scene fragment texture budget (texture_budget.py)"
 python3 "$here/texture_budget.py" "$work/wgsl" >"$work/budget.txt" 2>&1 || fail "the scene fragment stage leaves too few textures for materials (see $work/budget.txt)"
 grep -E '^tightest' "$work/budget.txt" || fail "no texture budget result (see $work/budget.txt)"
 
+echo "== Fragment stage storage buffers (storage_buffer_budget.py)"
+python3 "$here/storage_buffer_budget.py" "$work/wgsl" >"$work/storage_budget.txt" 2>&1 || fail "a fragment stage binds more storage buffers than the budget allows (see $work/storage_budget.txt)"
+grep -E '^tightest' "$work/storage_budget.txt" || fail "no storage buffer budget result (see $work/storage_budget.txt)"
+
 echo "== Chrome validation"
 validate_status=0
 OUT="$work/validation.json" node "$repo/webgpu_tests/spirv_cross_eval/validate_wgsl.mjs" "$work/wgsl" >"$work/validate.log" 2>&1 || validate_status=$?
