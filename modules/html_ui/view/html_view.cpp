@@ -606,7 +606,7 @@ void HtmlView::_update(bool p_force) {
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		t_list_done = OS::get_singleton()->get_ticks_usec();
-		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), get_global_transform_with_canvas().get_scale().x);
+		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 		painted = true;
