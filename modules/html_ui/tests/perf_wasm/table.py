@@ -11,8 +11,8 @@ for name in ("native", "web"):
     if os.path.exists(path):
         runs[name] = json.load(open(path))
 
-stages = ["total_ms", "sheets_ms", "style_ms", "layout_ms", "display_list_ms", "paint_ms"]
-print(f"{'page / operation':<34} {'run':<7}" + "".join(f"{s[:-3]:>14}" for s in stages))
+stages = ["total_ms", "sheets_ms", "style_ms", "layout_ms", "display_list_ms", "paint_ms", "other_ms"]
+print(f"{'page / operation':<34} {'run':<7}" + "".join(f"{s[:-3]:>13}" for s in stages))
 for page in ("game", "list2000"):
     for name, r in runs.items():
         if page not in r:
@@ -21,7 +21,7 @@ for page in ("game", "list2000"):
         for op, row in r[page].items():
             if op == "elements":
                 continue
-            print(f"{op:<34} {name:<7}" + "".join(f"{row[s]:>14.3f}" for s in stages))
+            print(f"{op:<34} {name:<7}" + "".join(f"{row[s]:>13.3f}" for s in stages))
 if "web" in runs and "browser" in runs["web"]:
     a = runs["web"]["browser"].get("adapter", {}).get("adapter") or {}
     print(f"browser: {runs['web']['browser'].get('version')}, adapter {a.get('vendor')} {a.get('architecture')} (fallback: {a.get('isFallbackAdapter')})")

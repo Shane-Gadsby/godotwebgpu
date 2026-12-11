@@ -103,7 +103,7 @@ func count_elements(p_root: HtmlElement) -> int:
 # Median of each stage over p_reps runs of p_op, in milliseconds. p_op returns the update_now() wall time in microseconds.
 func measure(p_op: Callable, p_prepare: Callable = Callable()) -> Dictionary:
 	var totals := []
-	var stages := {"sheets": [], "style": [], "layout": [], "display_list": [], "paint": []}
+	var stages := {"sheets": [], "style": [], "layout": [], "display_list": [], "paint": [], "other": []}
 	for i in WARMUP + REPS:
 		if p_prepare.is_valid():
 			p_prepare.call(i)
@@ -111,8 +111,11 @@ func measure(p_op: Callable, p_prepare: Callable = Callable()) -> Dictionary:
 		if i >= WARMUP:
 			totals.append(t)
 			var d := view.get_update_timings()
-			for k in stages:
+			var listed := 0
+			for k in d:
 				stages[k].append(d[k])
+				listed += d[k]
+			stages["other"].append(t - listed) # Minimum size, scroll offsets, slots, dirty scan.
 	var out := {"total_ms": median(totals) / 1000.0}
 	for k in stages:
 		out[k + "_ms"] = median(stages[k]) / 1000.0
@@ -162,6 +165,15 @@ func run_page(p_html: String, p_css: String, p_edits: Array) -> Dictionary:
 		edit_element = view.get_element_by_id(e[0])
 		edit_class = e[1]
 		r["edit " + e[0] + " " + e[1]] = measure(op_toggle)
+	# The same without the control's minimum size: "other" above is mostly the second layout that measures it.
+	view.content_minimum_size = false
+	r["cold, no min size"] = measure(op_update, prep_cold)
+	load_current()
+	view.update_now()
+	edit_element = view.get_element_by_id(p_edits[0][0])
+	edit_class = p_edits[0][1]
+	r["edit " + p_edits[0][0] + ", no min size"] = measure(op_toggle)
+	view.content_minimum_size = true
 	return r
 
 func _ready() -> void:
