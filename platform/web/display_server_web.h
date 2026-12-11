@@ -87,7 +87,6 @@ private:
 	static void _render_thread_on_push(void *p_userdata);
 	static void _render_thread_on_draw_done();
 	static void _render_thread_yield();
-	static void _render_thread_main_resume(void *p_userdata);
 	static void _render_thread_shutdown(void *p_userdata);
 	static void _render_thread_exit(void *p_userdata);
 	void _render_thread_set_window_size(int p_width, int p_height);
@@ -100,10 +99,6 @@ public:
 	static void render_thread_prestart();
 	// 0 = still starting, 1 = device ready, -1 = failed (continue: errors will name the cause).
 	static int render_thread_prestart_status();
-	// The main loop calls this before each iteration. False: the previous frame has been rendered, go
-	// ahead. True: it has not, skip this iteration; p_resume runs (once) when the frame is done, from
-	// an Atomics.waitAsync callback, so the main thread waits on its event loop instead of spinning.
-	static bool render_thread_wait_for_draw(void (*p_resume)());
 
 private:
 #endif

@@ -1482,10 +1482,9 @@ public:
 	static inline ExternalRenderThreadStart external_render_thread_start = nullptr;
 	bool external_render_thread_pump();
 	void external_render_thread_set_push_notify(void (*p_notify)(void *), void *p_userdata) { command_queue.set_push_notify(p_notify, p_userdata); }
-	// Frames queued by draw() and frames the render thread has finished, so the main thread can wait
-	// for the previous frame without a round trip through the command queue (which it could only wait
-	// for by spinning: the web's main thread cannot block). The platform's draw_done callback runs on
-	// the render thread after each frame, to wake a main thread waiting on external_draws_done.
+	// Frames queued by draw() and frames the render thread has finished, so sync_previous_draw() needs
+	// no round trip through the command queue when the previous frame is done. The platform's
+	// draw_done callback runs on the render thread after each frame.
 	std::atomic<uint32_t> external_draws_pushed{ 0 };
 	std::atomic<uint32_t> external_draws_done{ 0 };
 	static inline void (*external_render_thread_draw_done)() = nullptr;

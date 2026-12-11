@@ -79,11 +79,10 @@ void cleanup_after_sync() {
 }
 
 void main_loop_callback() {
-#if defined(WEBGPU_ENABLED) && defined(THREADS_ENABLED)
-	if (DisplayServerWeb::render_thread_wait_for_draw(&main_loop_callback)) {
-		return; // The render thread is still on the previous frame; runs again when it is done.
-	}
-#endif
+	// With the separate render thread, the iteration runs while the render thread is still drawing the
+	// previous frame, and waits for it in RenderingServer::sync_previous_draw(), after process(), as
+	// on every other platform. Waiting here instead, before the iteration, ran game logic and
+	// rendering one after the other (TASKS.md 2.91).
 #ifndef PROXY_TO_PTHREAD_ENABLED
 	uint64_t current_ticks = os->get_ticks_usec();
 #endif

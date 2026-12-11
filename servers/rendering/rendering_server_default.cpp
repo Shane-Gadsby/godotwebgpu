@@ -621,9 +621,9 @@ void RenderingServerDefault::sync() {
 
 void RenderingServerDefault::sync_previous_draw() {
 	if (create_thread && external_render_thread_start) {
-		// The platform's main loop normally waits for the previous frame before iterating (see
-		// DisplayServerWeb::render_thread_wait_for_draw()), so this is a counter comparison; the
-		// full sync is the fallback for a loop that did not.
+		// Called after process(), so game logic has run while the render thread drew the previous
+		// frame. Wait only if it is still drawing (a counter comparison, no round trip otherwise).
+		// On the web's main thread the wait spins, but only while rendering is the bottleneck.
 		if (external_render_thread_draw_pending()) {
 			command_queue.sync();
 		}

@@ -8302,6 +8302,33 @@ So the option is now off by default (users' existing presets keep the value they
 The benchmark: PR #125987's `skeleton_bench` (its main loop as `application/run/main_loop_type` plus an empty main scene,
 so the same project runs natively and on the web), N characters set in `bench.gd`.
 
+**Found 2026-12-11 (items 1 and 2):**
+
+- **The floor is Chrome's uncapped mode, not a cap.** With vsync on, Separate runs at the display's rate (16.67 ms on
+  Xvfb, 6.06 ms on the user's 165 Hz monitor, the same as Safe). Only with `--disable-frame-rate-limit
+  --disable-gpu-vsync` does Chrome present a worker's OffscreenCanvas on its own ~58 Hz timer (17.2 ms), on Xvfb and on a
+  real display alike: §2.5's note. Uncapped numbers cannot measure Separate; measure it with vsync on, or by thread busy.
+- **Slower when CPU-bound was a missing overlap.** A trace of 600 characters showed the main thread 62% busy and the
+  render worker 42%: one after the other. `web_main.cpp` waited for the previous frame *before* each iteration, so game
+  logic never ran while the render thread drew. Native waits in `RenderingServer::sync_previous_draw()`, after
+  `process()`. The web now does the same (the pre-iteration `render_thread_wait_for_draw()` is gone); the wait in
+  `sync_previous_draw()` spins on the browser's main thread, but only while rendering is the bottleneck (one character
+  with vsync: main thread 4.8% busy against 5.3% before, so no spin when idle).
+
+Bench, threaded release template, RTX 4080 SUPER, Chrome, 640x360, mean ms a frame over 900 frames:
+
+| characters | display | Safe | Separate, wait before iteration | Separate, wait in sync_previous_draw |
+|---|---|---|---|---|
+| 1 | 165 Hz monitor, vsync | 6.14 | 6.06 | 6.06 |
+| 600 | 165 Hz monitor, vsync | 25.1 | 26.7 | **16.5** |
+| 1200 | 165 Hz monitor, vsync | 50.1 | 52.1 | **34.3** |
+| 1200 | Xvfb, uncapped | 50.0 | 53.7 | **32.3** |
+
+The §2.5 scene set (b, e, f, g, i; Xvfb 640x360 vsync) runs 60 fps in both models; at 1280x720 under Xvfb Safe drops
+(scene f 36.5 fps) because Xvfb composites the main thread's canvas, so do not compare the models at full size there.
+Left: item 3's decision (Separate now wins CPU-bound and ties otherwise, so the default could go back on: the user's
+call), and the Razr 60.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
