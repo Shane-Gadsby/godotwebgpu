@@ -184,6 +184,7 @@ private:
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
 	} update_timings;
+	uint64_t update_serial = 0; // Counts the updates that did work, so a profiler knows whether get_update_timings() is new.
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -191,6 +192,18 @@ private:
 	Size2 min_size_cache;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
+	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
+	// is a portal call on Linux) and almost never change: they are asked once a second, not on every update.
+	struct SystemEnv {
+		uint64_t polled_usec = 0;
+		bool valid = false;
+		float device_pixel_ratio = 1.0f;
+		bool prefers_dark = false;
+		bool prefers_reduced_motion = false;
+		int prefers_contrast = 0;
+		bool touch_only = false;
+	};
+	mutable SystemEnv system_env;
 	bool gamepad_connected = false;
 	Size2 laid_out_size = Size2(-1, -1);
 
@@ -495,6 +508,7 @@ public:
 	Dictionary dump_layout();
 	void update_now();
 	Dictionary get_update_timings() const;
+	Dictionary get_paint_stats() const;
 	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
 	void _set_text(const String &p_text, bool p_emit_signal = false);
 	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send

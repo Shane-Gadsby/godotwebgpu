@@ -207,6 +207,7 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 	a->text_decoration_line = 0;
 	a->text_overflow = TEXT_OVERFLOW_CLIP;
 	a->container_type = CONTAINER_NORMAL;
+	a->content_visibility = CONTENT_VISIBILITY_VISIBLE;
 	a->container_names.clear();
 	a->vertical_align = VerticalAlign();
 	a->background_color = Color(0, 0, 0, 0);

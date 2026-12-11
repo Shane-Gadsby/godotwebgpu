@@ -203,6 +203,13 @@ enum TextOverflow : uint8_t {
 	TEXT_OVERFLOW_CLIP,
 	TEXT_OVERFLOW_ELLIPSIS
 };
+// content-visibility (CSS Containment 2). AUTO skips painting an element that is off screen and clips what it paints to its padding
+// box (paint containment); HIDDEN never paints its contents. Layout is not skipped (no contain-intrinsic-size yet).
+enum ContentVisibility : uint8_t {
+	CONTENT_VISIBILITY_VISIBLE,
+	CONTENT_VISIBILITY_AUTO,
+	CONTENT_VISIBILITY_HIDDEN
+};
 // container-type (CSS Containment 3). SIZE contains both axes, INLINE_SIZE the inline one.
 enum ContainerType : uint8_t {
 	CONTAINER_NORMAL,
@@ -709,6 +716,7 @@ struct ComputedStyle {
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
+	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 
 	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
 	// (inherited; `auto` leaves the colour to the control), resize (0 none, 1 both, 2 horizontal, 3 vertical).

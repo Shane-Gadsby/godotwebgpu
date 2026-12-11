@@ -336,20 +336,32 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	env.viewport_size = get_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds) {
-		int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
-		if (is_inside_tree() && get_window()) {
-			screen = ds->window_get_current_screen(get_window()->get_window_id());
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (!system_env.valid || now - system_env.polled_usec > 1000000) {
+		DisplayServer *ds = DisplayServer::get_singleton();
+		SystemEnv sys;
+		sys.valid = true;
+		sys.polled_usec = now;
+		if (ds) {
+			int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
+			if (is_inside_tree() && get_window()) {
+				screen = ds->window_get_current_screen(get_window()->get_window_id());
+			}
+			sys.device_pixel_ratio = ds->screen_get_scale(screen);
+			sys.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
+			sys.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
+			sys.prefers_contrast = ds->accessibility_should_increase_contrast() > 0 ? 1 : 0;
+			sys.touch_only = ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE);
 		}
-		env.device_pixel_ratio = ds->screen_get_scale(screen);
-		env.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
-		env.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
-		env.prefers_contrast = ds->accessibility_should_increase_contrast() > 0 ? 1 : 0;
-		if (ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE)) {
-			env.hover = false;
-			env.pointer_fine = false;
-		}
+		system_env = sys;
+	}
+	env.device_pixel_ratio = system_env.device_pixel_ratio;
+	env.prefers_dark = system_env.prefers_dark;
+	env.prefers_reduced_motion = system_env.prefers_reduced_motion;
+	env.prefers_contrast = system_env.prefers_contrast;
+	if (system_env.touch_only) {
+		env.hover = false;
+		env.pointer_fine = false;
 	}
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
@@ -397,6 +409,19 @@ Dictionary HtmlView::get_update_timings() const {
 	d["layout"] = (int64_t)update_timings.layout;
 	d["display_list"] = (int64_t)update_timings.display_list;
 	d["paint"] = (int64_t)update_timings.paint;
+	return d;
+}
+
+Dictionary HtmlView::get_paint_stats() const {
+	const HtmlUI::CanvasPainter::Stats &st = painter.get_stats();
+	Dictionary d;
+	d["items"] = painter.count_items();
+	d["created"] = st.created;
+	d["kept"] = st.kept;
+	d["freed"] = st.freed;
+	d["rows"] = st.rows;
+	d["full"] = st.full;
+	d["updates"] = (int64_t)update_serial;
 	return d;
 }
 
@@ -577,6 +602,7 @@ void HtmlView::_update(bool p_force) {
 	update_timings.layout = t_layout_done - t_style_done;
 	update_timings.display_list = t_list_done - t_layout_done;
 	update_timings.paint = t_paint_done - t_list_done;
+	update_serial++;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -896,6 +922,7 @@ void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+			system_env.valid = false; // Another window or screen may answer differently.
 			set_process_internal(true);
 			ensure_input_actions();
 			set_process_input(true); // the device the player uses (HtmlInputDevice) follows every input event, focused or not
@@ -1590,6 +1617,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
+	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
 	ClassDB::bind_method(D_METHOD("cancel_drag"), &HtmlView::cancel_drag);

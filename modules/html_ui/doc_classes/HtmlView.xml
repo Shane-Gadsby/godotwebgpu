@@ -228,6 +228,12 @@
 				Where the last update spent its time, in microseconds, as [code]{sheets, style, layout, display_list, paint}[/code] (stylesheet collection, style, layout, display list, canvas items). A stage that did not run reads 0. For profiling.
 			</description>
 		</method>
+		<method name="get_paint_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
+			</description>
+		</method>
 		<method name="is_dragging" qualifiers="const">
 			<return type="bool" />
 			<description>
