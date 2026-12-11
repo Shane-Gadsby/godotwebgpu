@@ -25,6 +25,7 @@ def get_doc_classes():
         "HtmlEvent",
         "HtmlDocument",
         "CssStyleSheet",
+        "HtmlUITester",
     ]
 
 

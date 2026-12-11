@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
+#include "core/input/input_map.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
@@ -486,14 +487,37 @@ bool HtmlUITester::press_key(Key p_key, bool p_shift, bool p_ctrl, bool p_alt) {
 bool HtmlUITester::press_action(const StringName &p_action, double p_hold_seconds) {
 	HtmlView *v = _view();
 	ERR_FAIL_NULL_V(v, false);
-	const bool handled = v->route_action(p_action, true);
+	if (!InputMap::get_singleton()) {
+		// A run with no InputMap (the unit test runner): the action events and the page's own handlers, which is all routing needs.
+		const bool handled = v->route_action(p_action, true);
+		step();
+		if (p_hold_seconds > 0.0) {
+			advance(p_hold_seconds);
+		}
+		v->route_action(p_action, false);
+		step();
+		return handled;
+	}
+	// An InputEventAction goes the way the player's key or button does: the action events, the focused element's own activation
+	// (a click, or the start of a hold), and the dialog's cancel.
+	Ref<InputEventAction> down;
+	down.instantiate();
+	down->set_action(p_action);
+	down->set_pressed(true);
+	down->set_strength(1.0f);
+	v->gui_input(down);
 	step();
 	if (p_hold_seconds > 0.0) {
 		advance(p_hold_seconds);
 	}
-	v->route_action(p_action, false);
+	Ref<InputEventAction> up;
+	up.instantiate();
+	up->set_action(p_action);
+	up->set_pressed(false);
+	up->set_strength(0.0f);
+	v->gui_input(up);
 	step();
-	return handled;
+	return true;
 }
 
 bool HtmlUITester::scroll(const Variant &p_target, const Vector2 &p_delta) {

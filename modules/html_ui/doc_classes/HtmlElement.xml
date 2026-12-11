@@ -100,7 +100,7 @@
 				Sets an inline style property; an empty value removes it.
 			</description>
 		</method>
-		<method name="set_shader_parameter">
+		<method name="set_shader_parameter" experimental="">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
@@ -108,7 +108,7 @@
 				Sets a uniform of the shader material this element has through the CSS property [code]-godot-material[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code] and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has no [code]-godot-material[/code].
 			</description>
 		</method>
-		<method name="get_shader_parameter">
+		<method name="get_shader_parameter" experimental="">
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
@@ -226,7 +226,7 @@
 				Like [method HtmlView.notify_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
 			</description>
 		</method>
-		<method name="get_binding_variable">
+		<method name="get_binding_variable" experimental="">
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>

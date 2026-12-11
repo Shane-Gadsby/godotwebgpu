@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/input/input.h"
+#include "core/input/input_map.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
@@ -52,6 +54,30 @@ struct Log : public Object {
 	Vector<String> log;
 	void on(const Ref<HtmlEvent> &p_event, const String &p_name) { log.push_back(p_event->get_type() + "@" + p_name); }
 	String joined() const { return String(",").join(log); }
+};
+
+// The InputMap and Input singletons a unit test run does not create, for the tests that press actions as a player does.
+struct InputGuard {
+	InputMap *owned_map = nullptr;
+	Input *owned_input = nullptr;
+	InputGuard() {
+		if (!InputMap::get_singleton()) {
+			owned_map = memnew(InputMap);
+			owned_map->load_default();
+		}
+		HtmlView::ensure_input_actions();
+		if (!Input::get_singleton()) {
+			owned_input = memnew(Input);
+		}
+	}
+	~InputGuard() {
+		if (owned_input) {
+			memdelete(owned_input);
+		}
+		if (owned_map) {
+			memdelete(owned_map);
+		}
+	}
 };
 
 static Ref<HtmlUITester> make(const String &p_html, const Vector2 &p_size = Vector2(400, 400)) {
@@ -147,17 +173,35 @@ TEST_CASE("[HtmlUI][Tester] type_text, press_key, focus and blur") {
 }
 
 TEST_CASE("[HtmlUI][Tester] press_action reaches the focused element; hold_seconds runs the clock between press and release") {
+	InputGuard input;
 	Ref<HtmlUITester> t = make("<button id='b'>b</button>");
 	Log log;
 	Ref<HtmlElement> b = t->query("#b");
 	b->add_event_listener("action", callable_mp(&log, &Log::on).bind("b"));
 	b->add_event_listener("actionup", callable_mp(&log, &Log::on).bind("b"));
+	b->add_event_listener("click", callable_mp(&log, &Log::on).bind("b"));
 	CHECK(t->focus("#b"));
 	t->press_action("ui_accept");
-	CHECK(log.joined() == "action@b,actionup@b");
+	CHECK(log.joined() == "action@b,click@b,actionup@b");
 	const double before = t->get_time();
 	t->press_action("ui_accept", 0.5);
 	CHECK(t->get_time() - before >= 0.5);
+}
+
+TEST_CASE("[HtmlUI][Tester] press_action holds: a hold-to-confirm button completes after its time and not before") {
+	InputGuard input;
+	Ref<HtmlUITester> t = make("<button id='h' style='-godot-hold-duration:1s'>hold</button>");
+	Log log;
+	Ref<HtmlElement> h = t->query("#h");
+	h->add_event_listener("holdcomplete", callable_mp(&log, &Log::on).bind("h"));
+	h->add_event_listener("holdcancel", callable_mp(&log, &Log::on).bind("h"));
+	h->add_event_listener("click", callable_mp(&log, &Log::on).bind("h"));
+	CHECK(t->focus("#h"));
+	t->press_action("ui_accept", 0.4);
+	CHECK(log.joined() == "holdcancel@h");
+	log.log.clear();
+	t->press_action("ui_accept", 1.2);
+	CHECK(log.joined() == "holdcomplete@h,click@h");
 }
 
 TEST_CASE("[HtmlUI][Tester] drag moves the pointer in steps and the drag and drop events follow") {
