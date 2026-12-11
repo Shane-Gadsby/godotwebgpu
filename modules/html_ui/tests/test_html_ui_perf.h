@@ -1,17 +1,17 @@
 #pragma once
 
+#include "core/io/file_access.h"
+#include "core/os/os.h"
+#include "core/string/print_string.h"
+#include "scene/resources/font.h"
+#include "tests/test_macros.h"
+
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/layout/paragraph_cache.h"
 #include "modules/html_ui/style/style_engine.h"
-
-#include "core/io/file_access.h"
-#include "core/os/os.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
-#include "core/string/print_string.h"
-#include "scene/resources/font.h"
-#include "tests/test_macros.h"
 
 #ifdef __linux__
 #include <dlfcn.h>

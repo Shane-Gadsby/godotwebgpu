@@ -52,9 +52,15 @@ _FORCE_INLINE_ uint64_t mix64(uint64_t p_hash, uint64_t p_value) {
 	return h ^ (h >> 29);
 }
 
-_FORCE_INLINE_ float snap_lu(float p_v) { return Math::round(p_v * 64.0f) / 64.0f; }
-_FORCE_INLINE_ float floor_lu(float p_v) { return Math::floor(p_v * 64.0f) / 64.0f; }
-_FORCE_INLINE_ float ceil_lu(float p_v) { return Math::ceil(p_v * 64.0f - 0.01f) / 64.0f; }
+_FORCE_INLINE_ float snap_lu(float p_v) {
+	return Math::round(p_v * 64.0f) / 64.0f;
+}
+_FORCE_INLINE_ float floor_lu(float p_v) {
+	return Math::floor(p_v * 64.0f) / 64.0f;
+}
+_FORCE_INLINE_ float ceil_lu(float p_v) {
+	return Math::ceil(p_v * 64.0f - 0.01f) / 64.0f;
+}
 
 // Resolves a <length-percentage> (FIXED kind only; keywords give 0) against a basis; basis < 0 counts percentages as 0.
 _FORCE_INLINE_ float resolve_len(const Length &p_len, float p_basis) {

@@ -30,8 +30,8 @@
 
 #pragma once
 
-#include "core/templates/rid.h"
 #include "core/string/ustring.h"
+#include "core/templates/rid.h"
 
 // A cache of shaped paragraphs (TextServer shaped text with its break opportunities), keyed by a 64-bit hash of what went into them: the
 // runs' text, fonts, sizes and features. Shaping and line breaking are most of what a layout costs, and the same paragraph

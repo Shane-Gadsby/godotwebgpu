@@ -28,18 +28,18 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "core/object/class_db.h"
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
 #include "html_parser_decl.h"
 
 #include "core/input/input.h"
-#include "core/os/main_loop.h"
-#include "scene/resources/font.h"
-#include "core/object/callable_mp.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
+#include "core/os/main_loop.h"
 #include "scene/main/window.h"
+#include "scene/resources/font.h"
 #include "servers/display/display_server.h"
 
 using namespace HtmlUI;

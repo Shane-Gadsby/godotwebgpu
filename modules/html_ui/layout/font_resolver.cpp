@@ -28,9 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../style/css_values.h"
 #include "layout_internal.h"
 #include "layout_tree.h"
-#include "../style/css_values.h"
 
 #include "core/os/os.h"
 #include "scene/resources/font.h"

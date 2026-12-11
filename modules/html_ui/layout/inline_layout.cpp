@@ -975,7 +975,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 	const float ell_w = (rs.text_overflow == TEXT_OVERFLOW_ELLIPSIS && (rs.overflow_x != OVERFLOW_VISIBLE)) ? [&]() {
 		FontMetricsPx fm = font_metrics(rs);
 		return fm.font.is_valid() ? fm.font->get_string_size(String::chr(0x2026), HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
-	}() : -1.0f;
+	}()
+																											: -1.0f;
 
 	Vector<LineBox> lines_out;
 	// Boxes whose first fragment must be reported (for union rects).
