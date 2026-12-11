@@ -61,7 +61,7 @@
 			<param index="0" name="screen" type="Variant" />
 			<param index="1" name="options" type="Dictionary" default="{}" />
 			<description>
-				Pushes a screen: an [HtmlView], an [HtmlDocument], the path of a [code].html[/code] file, or the tag of a registered component. The screen below becomes inert and its focus is remembered. [param options] may hold [code]blocks_input[/code] ([code]true[/code] by default; [code]false[/code] leaves the screen below active). Returns the new screen's view.
+				Pushes a screen: an [HtmlView], an [HtmlDocument], the path of a [code].html[/code] file, or the tag of a registered component. The screen below becomes inert and its focus is remembered. [param options] may hold [code]blocks_input[/code] ([code]true[/code] by default; [code]false[/code] leaves the screen below active) and [code]hide_below[/code] ([code]false[/code] by default; [code]true[/code] stops drawing and updating the screens under this one once its enter transition is over, for a full screen menu that covers them, and shows them again as soon as it is popped). Returns the new screen's view.
 			</description>
 		</method>
 		<method name="replace">

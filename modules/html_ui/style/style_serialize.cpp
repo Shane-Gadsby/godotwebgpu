@@ -1066,7 +1066,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return r;
 		}
 		case CSS_PROP_POSITION_ANCHOR:
-			return s.position_anchor_none ? String("none") : (s.position_anchor.is_empty() ? String("auto") : String(s.position_anchor));
+			return s.position_anchor_none ? String("none") : (s.position_anchor.is_empty() ? String(s.position_anchor_auto ? "auto" : "normal") : String(s.position_anchor));
 		case CSS_PROP_POSITION_AREA:
 			return css_serialize_position_area(s.position_area);
 		case CSS_PROP_POSITION_TRY_FALLBACKS:

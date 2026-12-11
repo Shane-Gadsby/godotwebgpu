@@ -59,6 +59,7 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 	rtl = style->direction == DIRECTION_RTL;
 	anchor_box = default_anchor_box();
 	anchor_valid = anchor_box != INVALID_BOX && ctx.anchored_ready(anchor_box);
+	fn_anchor_valid = anchor_valid && (style->position_anchor_auto || !style->position_anchor.is_empty());
 	if (style->position_area.is_set && anchor_valid) {
 		const Rect2 ar = ctx.b(anchor_box).border_rect;
 		const PositionArea &pa = style->position_area;
@@ -142,7 +143,7 @@ const Rect2 *AnchorSession::default_anchor_rect() const {
 
 bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect) {
 	BoxId a = anchor_box;
-	bool ok = anchor_valid;
+	bool ok = fn_anchor_valid;
 	if (p_has_name) {
 		a = find_anchor(p_name);
 		ok = a != INVALID_BOX && ctx.anchored_ready(a);
@@ -293,7 +294,7 @@ AnchorSession::Align AnchorSession::alignment(bool p_x) const {
 		case ALIGN_CENTER:
 			return ALIGN_MODE_CENTER;
 		case ALIGN_ANCHOR_CENTER:
-			return anchor_valid ? ALIGN_MODE_ANCHOR_CENTER : ALIGN_MODE_CENTER;
+			return fn_anchor_valid ? ALIGN_MODE_ANCHOR_CENTER : ALIGN_MODE_CENTER;
 		default:
 			break;
 	}
@@ -322,6 +323,11 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 	const float range_lo = p_lo_auto ? 0.0f : p_inset_lo;
 	const float range_hi = cb_size - (p_hi_auto ? 0.0f : p_inset_hi);
 	const float outer = p_size + p_margin_lo + p_margin_hi;
+	// Safe alignment (the default for an abspos box): what does not fit in the space starts at its start.
+	const AlignValue &av = p_x ? style->justify_self : style->align_self;
+	if (!av.unsafe && outer > range_hi - range_lo && p_align != ALIGN_MODE_START && p_align != ALIGN_MODE_ANCHOR_CENTER) {
+		return snap_lu(range_lo + p_margin_lo);
+	}
 	float pos;
 	switch (p_align) {
 		case ALIGN_MODE_END:
@@ -338,8 +344,8 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 			const Rect2 &ar = ctx.b(anchor_box).border_rect;
 			const float center = p_x ? ar.position.x + ar.size.x * 0.5f - imcb.position.x : ar.position.y + ar.size.y * 0.5f - imcb.position.y;
 			pos = center - outer * 0.5f + p_margin_lo;
-			// Safe alignment: a box that fits stays inside the cell, however far off the anchor's middle that puts it.
-			if (outer <= range_hi - range_lo) {
+			// A box that fits stays inside the cell, however far off the anchor's middle that puts it.
+			if (!av.unsafe && outer <= range_hi - range_lo) {
 				pos = CLAMP(pos, range_lo + p_margin_lo, range_hi - p_margin_hi - p_size);
 			}
 			break;

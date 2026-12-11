@@ -60,7 +60,8 @@ private:
 	Rect2 imcb; // cb narrowed to the position-area cell
 	bool area_active = false;
 	BoxId anchor_box = INVALID_BOX; // the default anchor
-	bool anchor_valid = false;
+	bool anchor_valid = false; // there is a default anchor (position-area and its default alignment use it)
+	bool fn_anchor_valid = false; // and anchor(), anchor-size() and anchor-center may use it: it is named, or `position-anchor: auto`
 	int cur_inset = -1; // 0 top, 1 right, 2 bottom, 3 left: the inset being resolved; -1 anything else
 	CalcNode::AnchorResolver *saved_resolver = nullptr;
 	bool installed = false;

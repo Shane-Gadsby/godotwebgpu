@@ -760,8 +760,9 @@ struct ComputedStyle {
 	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
 	// Anchor positioning (layout/anchor_layout.cpp). position-anchor: `auto` is the implicit anchor (a popover's invoker).
 	Vector<StringName> anchor_names; // anchor-name: the dashed idents this element is an anchor under
-	StringName position_anchor; // empty: auto
+	StringName position_anchor; // empty: normal or auto
 	bool position_anchor_none = false;
+	bool position_anchor_auto = false; // `auto`: the implicit anchor serves anchor() too (normal: only position-area uses it)
 	PositionArea position_area;
 	Vector<PositionTryOption> position_try_fallbacks;
 	uint8_t position_try_order = 0; // 0 normal, 1 most-width, 2 most-height, 3 most-block-size, 4 most-inline-size
@@ -774,7 +775,7 @@ struct ComputedStyle {
 	uint8_t position_visibility = POSITION_VISIBILITY_ANCHORS_VISIBLE;
 	// The inset or size of this box is an anchor() / anchor-size() expression (set by the parse of those properties).
 	bool uses_anchor_functions = false;
-	bool uses_anchor_positioning() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED ? (uses_anchor_functions || position_area.is_set || !position_try_fallbacks.is_empty() || position_anchor_none || !position_anchor.is_empty() || justify_self.value == ALIGN_ANCHOR_CENTER || align_self.value == ALIGN_ANCHOR_CENTER) : false; }
+	bool uses_anchor_positioning() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED ? (uses_anchor_functions || position_area.is_set || !position_try_fallbacks.is_empty() || position_anchor_none || !position_anchor.is_empty() || position_anchor_auto || justify_self.value == ALIGN_ANCHOR_CENTER || align_self.value == ALIGN_ANCHOR_CENTER) : false; }
 
 	Ref<CustomPropertyMap> custom_properties;
 

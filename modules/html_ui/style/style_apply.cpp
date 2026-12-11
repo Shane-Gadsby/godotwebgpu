@@ -508,6 +508,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		case CSS_PROP_POSITION_ANCHOR:
 			to.position_anchor = from.position_anchor;
 			to.position_anchor_none = from.position_anchor_none;
+			to.position_anchor_auto = from.position_anchor_auto;
 			return;
 			CP(CSS_PROP_APPEARANCE, appearance)
 			CP(CSS_PROP_RESIZE, resize)
@@ -2541,15 +2542,23 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return true;
 		}
 		case CSS_PROP_POSITION_ANCHOR: {
-			// auto | none | <dashed-ident>
+			// normal | auto | none | <dashed-ident>
+			if (r.accept_ident("normal")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = false;
+				s.position_anchor_auto = false;
+				return r.at_end();
+			}
 			if (r.accept_ident("auto")) {
 				s.position_anchor = StringName();
 				s.position_anchor_none = false;
+				s.position_anchor_auto = true;
 				return r.at_end();
 			}
 			if (r.accept_ident("none")) {
 				s.position_anchor = StringName();
 				s.position_anchor_none = true;
+				s.position_anchor_auto = false;
 				return r.at_end();
 			}
 			const CssToken *k = r.next();
@@ -2558,6 +2567,7 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.position_anchor = StringName(k->value);
 			s.position_anchor_none = false;
+			s.position_anchor_auto = false;
 			return true;
 		}
 		case CSS_PROP_POSITION_AREA: {
@@ -3062,6 +3072,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(anchor_names)
 	LAYOUT(position_anchor)
 	LAYOUT(position_anchor_none)
+	LAYOUT(position_anchor_auto)
 	LAYOUT(position_area)
 	LAYOUT(position_try_fallbacks)
 	LAYOUT(position_try_order)
