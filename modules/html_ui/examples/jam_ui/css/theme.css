@@ -1,0 +1,151 @@
+/* Shared look for every screen: palette, type, buttons, panels, toggles. Screens add their own layout on top. */
+
+@font-face {
+	font-family: "Inter";
+	src: url(../fonts/Inter_Regular.woff2);
+	font-weight: 400;
+}
+
+@font-face {
+	font-family: "Inter";
+	src: url(../fonts/Inter_Bold.woff2);
+	font-weight: 700;
+}
+
+:root {
+	--ink: #eaf0ff;
+	--muted: #8f9bc4;
+	--panel: rgba(20, 26, 48, 0.92);
+	--raised: #232b47;
+	--line: #36426e;
+	--accent: #ffb02e;
+	--accent-ink: #261a00;
+	--danger: #f4476b;
+	--good: #4ade80;
+	--radius: 0.5rem;
+}
+
+html {
+	font-family: "Inter", sans-serif;
+	font-size: 16px;
+	line-height: 1.4;
+	color: var(--ink);
+}
+
+*, *::before, *::after {
+	box-sizing: border-box;
+}
+
+html, body {
+	height: 100%;
+	margin: 0;
+}
+
+h1, h2, h3, p {
+	margin: 0;
+}
+
+button {
+	font: inherit;
+	color: inherit;
+}
+
+/* Buttons: one rule gives hover, keyboard focus and gamepad focus the same look; :active presses it down. */
+.btn {
+	padding: 0.75rem 1.5rem;
+	font-weight: 700;
+	text-align: center;
+	color: var(--ink);
+	background-color: var(--raised);
+	border: 2px solid var(--line);
+	border-radius: var(--radius);
+	cursor: pointer;
+	transition: background-color 0.15s ease-out, color 0.15s ease-out, border-color 0.15s ease-out, transform 0.12s ease-out, box-shadow 0.15s ease-out;
+}
+
+.btn:hover,
+.btn:focus-visible {
+	color: var(--accent-ink);
+	background-color: var(--accent);
+	border-color: #ffe2a8;
+	box-shadow: 0 0.35rem 1.25rem rgba(255, 176, 46, 0.4);
+	transform: translateY(-2px);
+}
+
+.btn:active {
+	background-color: #e69a1c;
+	box-shadow: 0 0 0 rgba(255, 176, 46, 0);
+	transform: translateY(1px);
+}
+
+.btn.danger:hover,
+.btn.danger:focus-visible {
+	color: #fff;
+	background-color: var(--danger);
+	border-color: #ffb3c2;
+	box-shadow: 0 0.35rem 1.25rem rgba(244, 71, 107, 0.4);
+}
+
+.btn.danger:active {
+	background-color: #cf2e52;
+}
+
+/* Gamepad focus gets a ring as well, because there is no pointer to say where you are. */
+.btn:-godot-gamepad {
+	outline: 3px solid #fff;
+	outline-offset: 3px;
+}
+
+/* Panels */
+.panel {
+	padding: 1.5rem;
+	background-color: var(--panel);
+	border: 2px solid var(--line);
+	border-radius: 0.75rem;
+	box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.45);
+}
+
+.screen-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 1.25rem;
+}
+
+.screen-head h1 {
+	font-size: 1.75rem;
+	letter-spacing: 0.04em;
+}
+
+.muted {
+	color: var(--muted);
+}
+
+/* Toggle and segmented buttons: state lives in the class list, set from script with toggle_class(). */
+.toggle {
+	min-width: 5.5rem;
+	padding: 0.5rem 1rem;
+	font-weight: 700;
+	color: var(--muted);
+	background-color: #151a2e;
+	border: 2px solid var(--line);
+	border-radius: 999px;
+	cursor: pointer;
+	transition: background-color 0.15s ease-out, color 0.15s ease-out;
+}
+
+.toggle:hover,
+.toggle:focus-visible {
+	border-color: var(--accent);
+}
+
+.toggle.on {
+	color: var(--accent-ink);
+	background-color: var(--accent);
+	border-color: var(--accent);
+}
+
+.toggle:-godot-gamepad {
+	outline: 3px solid #fff;
+	outline-offset: 2px;
+}

@@ -1,0 +1,135 @@
+/* Nothing in the HUD needs the mouse, so it never gets in the way of the game behind it. */
+.hud {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	height: 100%;
+	padding: 1.25rem 1.5rem;
+}
+
+.top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+}
+
+.vitals {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+}
+
+.bar {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 20rem;
+	height: 1.75rem;
+	overflow: hidden;
+	background-color: rgba(0, 0, 0, 0.55);
+	border: 2px solid var(--line);
+	border-radius: 999px;
+}
+
+.bar.small {
+	width: 14rem;
+	height: 0.75rem;
+}
+
+.fill {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 100%;
+	background: linear-gradient(to right, #16a34a, #86efac);
+	border-radius: 999px;
+	transition: width 0.3s ease-out;
+}
+
+.fill.low {
+	background: linear-gradient(to right, #e11d48, #fb7185);
+}
+
+.fill.stamina {
+	width: 70%;
+	background: linear-gradient(to right, #0ea5e9, #7dd3fc);
+}
+
+.bar-text {
+	position: relative;
+	font-size: 0.8125rem;
+	font-weight: 700;
+	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+/* A hit flashes the whole bar. The class is added and removed from script. */
+.bar.hit {
+	border-color: var(--danger);
+	box-shadow: 0 0 1.25rem rgba(244, 71, 107, 0.8);
+}
+
+.score {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: 0.25rem 1.5rem;
+	background-color: rgba(0, 0, 0, 0.4);
+	border-radius: var(--radius);
+}
+
+.score .label {
+	font-size: 0.75rem;
+	letter-spacing: 0.25em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+.score .value {
+	font-size: 2rem;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	color: var(--accent);
+}
+
+.minimap {
+	display: block;
+	width: 9rem;
+	height: 9rem;
+	border: 3px solid var(--line);
+	border-radius: 50%;
+	box-shadow: 0 0 1.5rem rgba(0, 0, 0, 0.5);
+}
+
+.toast {
+	align-self: center;
+	padding: 0.5rem 1.25rem;
+	font-weight: 700;
+	background-color: var(--panel);
+	border: 2px solid var(--line);
+	border-radius: 999px;
+	opacity: 0;
+	transition: opacity 0.25s ease-out;
+}
+
+.toast.show {
+	opacity: 1;
+}
+
+.keys {
+	display: flex;
+	gap: 1.5rem;
+	font-size: 0.8125rem;
+	color: var(--muted);
+}
+
+kbd {
+	padding: 0.125rem 0.5rem;
+	font: inherit;
+	font-weight: 700;
+	color: var(--ink);
+	background-color: var(--raised);
+	border: 1px solid var(--line);
+	border-radius: 0.25rem;
+}
