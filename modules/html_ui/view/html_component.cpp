@@ -767,11 +767,11 @@ void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_
 	_distribute_slots(p_view, p_host, light);
 
 	// Form controls need their state bits set from their attributes, as after a load.
-	static const StringName input("input"), button("button"), select("select"), textarea("textarea");
+	static const StringName tag_input("input"), tag_button("button"), tag_select("select"), tag_textarea("textarea");
 	for (NodeId n = dom.next_in_tree_order(p_host, p_host); n != INVALID_NODE; n = dom.next_in_tree_order(n, p_host)) {
 		if (dom.get(n).type == NODE_ELEMENT && scope_of.has(n)) {
 			const StringName &t = dom.get(n).tag;
-			if (t == input || t == button || t == select || t == textarea) {
+			if (t == tag_input || t == tag_button || t == tag_select || t == tag_textarea) {
 				p_view.note_node_changed(n);
 			}
 		}
