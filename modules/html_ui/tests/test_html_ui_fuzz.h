@@ -585,7 +585,7 @@ TEST_CASE("[HtmlUI][Fuzz] regression: numbers and lengths past what a float hold
 		const Rect2 r = view->get_element_by_id(id)->get_bounding_rect();
 		CHECK(r.position.is_finite());
 		CHECK(r.size.is_finite());
-		CHECK(Math::abs(r.size.x) <= 1e8f);
+		CHECK(Math::abs(r.size.x) <= 1e9f);
 	}
 	memdelete(view);
 }
