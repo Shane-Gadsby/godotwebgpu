@@ -55,6 +55,17 @@ overrides it per element. Auto picks MSDF for text under a transform that scales
 `FontResolver::resolve_msdf()` gives each face a twin made once (source size 48 px, range 16 px); the painter looks a
 glyph's twin up by font RID and draws bitmap when there is none.
 
+Presentational attributes (`style/presentational_hints.{h,cpp}`): each element's legacy attributes (`bgcolor`, `align`,
+`valign`, table `border`/`cellpadding`/`cellspacing`/`rules`, `width`/`height`, `<font>`, `<hr>`, list `type`, ...) become
+declaration text, parsed once and shared by elements with the same text. They cascade at `ORIGIN_PRESENTATIONAL`, between
+the user agent and every author rule (author declaration numbers start at 256). `TextAlign` gains `-webkit-left/-right/
+-center` (centres fixed-width block children, as Chrome does for `align=center` and `<center>`).
+
+IME and on-screen keyboards: `HtmlView::_set_text` receives the web virtual keyboard's text (as `LineEdit::_set_text`);
+the IME pre-edit is drawn at the caret and committed on blur; the candidate position follows the caret every tick;
+`HtmlView::vk_inset` shortens the visible height by `DisplayServer.virtual_keyboard_get_height()` (web: from
+`visualViewport`) and scrolls the focused field above it. Test seams `_ime_test_set`, `_ime_test_end`, `_vk_test_set`.
+
 ## Contract headers
 
 These are shared between work packages. Change one only by asking the lead (say what and why in your report); adding a
