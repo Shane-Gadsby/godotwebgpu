@@ -74,7 +74,7 @@ static const CssKeyword kw_vertical_align[] = {
 };
 static const CssKeyword kw_list_style_type[] = {
 	{ "disc", 0 }, { "circle", 1 }, { "square", 2 }, { "decimal", 3 }, { "none", 4 }, { "lower-alpha", 5 }, { "upper-alpha", 6 },
-	{ "lower-roman", 7 }, { "upper-roman", 8 }, { "lower-latin", 9 }, { "upper-latin", 10 }, { "decimal-leading-zero", 11 }, { "lower-greek", 12 }
+	{ "lower-roman", 7 }, { "upper-roman", 8 }, { "lower-latin", 9 }, { "upper-latin", 10 }, { "decimal-leading-zero", 11 }, { "lower-greek", 12 }, { "disclosure-closed", 13 }, { "disclosure-open", 14 }
 };
 static const CssKeyword kw_list_style_position[] = { { "outside", 0 }, { "inside", 1 } };
 static const CssKeyword kw_cursor[] = {

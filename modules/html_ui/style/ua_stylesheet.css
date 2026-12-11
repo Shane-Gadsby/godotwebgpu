@@ -75,6 +75,8 @@ fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove #c0
 
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: #ffffff; color: #000000 }
 
+details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
+details[open] > summary:first-of-type { list-style-type: disclosure-open }
 table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; text-indent: 0 }
 thead { display: table-header-group; vertical-align: middle }
 tbody { display: table-row-group; vertical-align: middle }

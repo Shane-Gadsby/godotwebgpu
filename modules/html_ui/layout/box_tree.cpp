@@ -411,6 +411,10 @@ String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_styl
 			return String::chr(0x25AA) + " ";
 		case 4:
 			return String();
+		case 13:
+			return String::chr(0x25B8) + " ";
+		case 14:
+			return String::chr(0x25BE) + " ";
 		default:
 			break;
 	}
@@ -528,7 +532,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
 		const ComputedStyle *inl_style = ms;
-		if (p_li_style->list_style_type <= 2) {
+		if (p_li_style->list_style_type <= 2 || p_li_style->list_style_type >= 13) {
 			// A symbol marker is as wide as Blink makes it: the bullet (ascent * 2/3 + 1) / 2 + 2 wide, a -1 start margin and
 			// a font-size end margin (measured against Chrome at 10, 16 and 24 px). Draw the bullet alone and let the
 			// margin make up the width.
@@ -538,7 +542,10 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			float symbol_w = (float)(((asc * 2 / 3) + 1) / 2 + 2);
 			float bullet_w = fm.font.is_valid() ? fm.font->get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x * ms->font_size / (float)fm.size : symbol_w;
 			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
-			is->margin[1] = Length::make_px(MAX(0.0f, symbol_w - 1.0f + ms->font_size - bullet_w));
+			// A disclosure triangle is a text marker in Blink ("▸ " in a fallback font, the 16.94 px of Chrome at 16 px, plus the glyph box the shaper adds); its advance is
+				// fixed here so it does not depend on which font the platform falls back to.
+				const float total = p_li_style->list_style_type >= 13 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
+				is->margin[1] = Length::make_px(MAX(0.0f, total - bullet_w));
 			inl_style = is;
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
@@ -700,8 +707,23 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	const Dom &dom = p_ctx.dom;
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
+	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
+	NodeId only_child = INVALID_NODE;
+	bool closed_details = false;
+	if (dom.get(p_element).tag == StringName("details") && !dom.has_attribute(p_element, StringName("open"))) {
+		closed_details = true;
+		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("summary")) {
+				only_child = c;
+				break;
+			}
+		}
+	}
 	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
+		if (closed_details && c != only_child) {
+			continue;
+		}
 		const Node &cn = dom.get(c);
 		if (cn.type == NODE_TEXT) {
 			if (cn.text.is_empty()) {

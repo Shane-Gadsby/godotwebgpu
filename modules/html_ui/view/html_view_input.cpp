@@ -1213,6 +1213,28 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			}
 			return;
 		}
+		if (node.tag == names().summary) {
+			// The first <summary> of a <details> toggles it (HTML 4.11.1) and fires `toggle` on the <details>.
+			const NodeId details = node.parent;
+			if (details != INVALID_NODE && dom.is_alive(details) && dom.get(details).tag == StringName("details")) {
+				NodeId first_summary = INVALID_NODE;
+				for (NodeId s = dom.get(details).first_child; s != INVALID_NODE; s = dom.get(s).next_sibling) {
+					if (dom.get(s).type == NODE_ELEMENT && dom.get(s).tag == names().summary) {
+						first_summary = s;
+						break;
+					}
+				}
+				if (first_summary == n) {
+					if (dom.has_attribute(details, StringName("open"))) {
+						dom.remove_attribute(details, StringName("open"));
+					} else {
+						dom.set_attribute(details, StringName("open"), String());
+					}
+					_fire("toggle", details, false, false);
+					return;
+				}
+			}
+		}
 		if (node.tag == names().label) {
 			// A label forwards the click to its control (the `for` target, or the first input inside it).
 			forms.activate_label(*this, n, p_node); // forms: focus or click the labelled control

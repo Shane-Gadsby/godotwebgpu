@@ -2,7 +2,9 @@
 
 #include "tests/test_macros.h"
 
+#include "core/object/callable_mp.h"
 #include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_event.h"
 #include "modules/html_ui/view/html_view.h"
 
 // Tables and position: sticky. The numbers that matter against Chrome are the parity fixtures (table_*, pos_sticky_*);
@@ -122,6 +124,33 @@ TEST_CASE("[HtmlUI][Tables] position: sticky is bounded by the parent's end") {
 	view->set_scroll_offset(Vector2(0, 400));
 	view->update_now();
 	CHECK(border_rect_of(view, "bar").position.y == 120.0f); // the bottom of its 150 px parent
+	memdelete(view);
+}
+
+struct ToggleCounter : public Object {
+	int count = 0;
+	void on(const Ref<HtmlEvent> &) { count++; }
+};
+
+TEST_CASE("[HtmlUI][Tables] a closed <details> shows only its summary, and clicking the summary toggles it") {
+	HtmlView *view = make_table_view("<style>body{margin:0}summary{height:20px}#c{height:30px}</style>"
+									 "<details id='d'><summary id='s'>sum</summary><div id='c'>body</div></details>");
+	ToggleCounter counter;
+	Ref<HtmlElement> d = view->get_element_by_id("d");
+	d->add_event_listener("toggle", callable_mp(&counter, &ToggleCounter::on), false);
+	CHECK_FALSE(view->get_layout_tree().node_to_box.has(view->get_element_by_id("c")->get_node()));
+	CHECK(border_rect_of(view, "d").size.y == 20.0f);
+	view->click_node(view->get_element_by_id("s")->get_node());
+	view->update_now();
+	CHECK(d->has_attribute("open"));
+	CHECK(counter.count == 1);
+	CHECK(border_rect_of(view, "c").size.y == 30.0f);
+	CHECK(border_rect_of(view, "d").size.y == 50.0f);
+	view->click_node(view->get_element_by_id("s")->get_node());
+	view->update_now();
+	CHECK_FALSE(d->has_attribute("open"));
+	CHECK(counter.count == 2);
+	CHECK(border_rect_of(view, "d").size.y == 20.0f);
 	memdelete(view);
 }
 
