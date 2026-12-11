@@ -12784,6 +12784,27 @@ removed and undo cases (`webgpu_tests/linked_resource_usage/run.sh`, a regressio
 (and 2000-player and 150x30-track variants) showed no difference beyond noise (median 6276 vs 6130 ms, min 5303 vs
 5285).
 
+**#118601, web microphone at full scale.** `AudioDriverWeb::_audio_driver_capture()` made its 32-bit sample with
+`int32_t(f * 32768.f) * (1U << 16)`; a float of exactly +1.0 gives 2^31 and wraps, so a clipping microphone read as
+-1.0. It now scales by 32767 and clamps first. `webgpu_tests/web_mic_overflow/run.sh` feeds a nothreads export a
+constant +1.0 through a stand-in `getUserMedia`: 46,336 of 46,336 samples -1.0 before, max 0.99997 and none negative
+after. Chrome's fake audio device cannot show it (a 16-bit WAV tops out at 32767/32768).
+
+**#123272, WebSocket data race on the web.** The browser's message events wrote `EMWSPeer`'s packet buffer on the main
+thread while a script thread read it: `_payload.data_left() < p.size` (`ERR_BUG`) and an empty packet. `EMWSPeer` now
+has a mutex taken by the JS callbacks and every method that touches the buffer or the socket.
+`webgpu_tests/web_websocket_threads/run.sh` (threaded export, local server pushing 3000 messages of 20,000 bytes at a
+reader thread): 3 of 3 runs hit the `ERR_BUG` before, 3 of 3 delivered every packet intact after.
+
+**#126326 taken again (multimesh fragment `instance_index` from `draw_call`).** The revert above feared one more storage
+buffer in the fragment stage. Counted over all 324 variants, the maximum is 10 before and after (the lightmap
+ubershaders already read `draw_call`); 11 other variants gain the `(3, 120)` binding (7 -> 8, 9 -> 10, 1 -> 2), so no
+device that ran a variant before loses it, and `engine.js` requests the adapter's limit (16 on the 4080 and the Razr 60's
+Mali-G615, 64 in Firefox). On the 4080, a 4000-sphere MultiMesh scene with a reflection probe: 6.93 -> 6.90 ms
+(MeshInstance3D control 3.01 / 3.04), screenshots byte-identical. `interface_reference.json` and `scan_reference.txt`
+regenerated for those 11 modules; `converter_smoke/storage_buffer_budget.py` pins the fragment maximum at 10;
+`webgpu_tests/multimesh_instance_index/run.sh` A/Bs two templates.
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
