@@ -762,6 +762,30 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	const ComputedStyle *style = box.style;
 	RID run = _run();
 	const Vector2 origin(frag.rect.position.x, frag.baseline);
+	// Layout measures letter- and word-spacing itself (inline_layout.cpp keeps the TextServer's spacing at 0), so the glyphs
+	// are given the same spacing here, rounded to whole pixels as the TextServer takes it; the stretch below absorbs the rest.
+	if (style && (style->letter_spacing != 0.0f || style->word_spacing != 0.0f)) {
+		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_GLYPH, (int64_t)Math::round(style->letter_spacing));
+		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_SPACE, (int64_t)Math::round(style->word_spacing));
+	}
+	// Layout places text at fractional font sizes by scaling the advances, but the glyphs were shaped at the rounded integer
+	// size: stretch the run horizontally about its origin so it fills the laid-out width exactly (only for the small
+	// differences that rounding causes; letter-spacing, justification or ellipsis make the widths differ on purpose).
+	RenderingServer *rs_text = RenderingServer::get_singleton();
+	bool scaled = false;
+	if (!frag.ellipsis) {
+		const float shaped_w = (float)TS->shaped_text_get_size(frag.shaped).x;
+		if (shaped_w > 1.0f && frag.rect.size.x > 1.0f) {
+			const float ratio = frag.rect.size.x / shaped_w;
+			if (Math::abs(ratio - 1.0f) > 0.0005f && Math::abs(ratio - 1.0f) < 0.03f) {
+				Transform2D t;
+				t.columns[0].x = ratio;
+				t.columns[2].x = origin.x * (1.0f - ratio);
+				rs_text->canvas_item_add_set_transform(run, t);
+				scaled = true;
+			}
+		}
+	}
 	if (style) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
 		for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
@@ -770,6 +794,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		}
 	}
 	TS->shaped_text_draw(frag.shaped, run, origin, -1, -1, p_op.color);
+	if (scaled) {
+		rs_text->canvas_item_add_set_transform(run, Transform2D());
+	}
 	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		float thickness = MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(frag.shaped));
