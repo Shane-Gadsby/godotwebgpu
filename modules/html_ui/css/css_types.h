@@ -199,6 +199,7 @@ struct Selector {
 
 struct SelectorList {
 	Vector<Selector> selectors;
+	bool scope_root = false; // The `:where(:scope)` a @scope body is nested in: a rule that names :scope is not made relative to it.
 };
 
 // ---- Stylesheet AST ----
@@ -212,6 +213,10 @@ enum CssRuleType : uint8_t {
 	CSS_RULE_FONT_FACE,
 	CSS_RULE_IMPORT,
 	CSS_RULE_PROPERTY, // @property
+	CSS_RULE_LAYER, // @layer: a block (name = the dotted layer name, empty when anonymous; child_rules) or a statement (layer_names)
+	CSS_RULE_SCOPE, // @scope (start) to (end): scope_start / scope_end, child_rules hold one synthetic `:where(:scope)` style rule
+	CSS_RULE_STARTING_STYLE, // @starting-style: child_rules apply only to the style an element is first shown with
+	CSS_RULE_VIEW_TRANSITION, // @view-transition: declarations (navigation, types)
 	CSS_RULE_UNKNOWN_AT, // Kept for round-tripping; ignored by the cascade.
 };
 
@@ -235,7 +240,13 @@ struct CssRule {
 	// At-rules.
 	StringName at_name; // "media", "keyframes", ...
 	CssTokenList prelude; // Raw prelude tokens (media query list, keyframes name, container query, import url...).
-	Vector<int> child_rules; // @media/@container/@supports bodies: indices into CssStyleSheetData::rules.
+	Vector<int> child_rules; // @media/@container/@supports/@layer/@scope/@starting-style bodies: indices into CssStyleSheetData::rules.
+	Vector<String> layer_names; // CSS_RULE_LAYER statement (`@layer a, b.c;`): the dotted names, in order.
+	SelectorList scope_start; // CSS_RULE_SCOPE: the scoping root selector; empty without a prelude (the document element).
+	SelectorList scope_end; // ... and the scoping limit (`to (...)`).
+	bool has_scope_end = false;
+	bool import_has_layer = false; // CSS_RULE_IMPORT with layer or layer(name): the imported sheet goes into a layer (name, "" = anonymous).
+	String import_layer;
 	Vector<CssKeyframe> keyframes; // @keyframes.
 	String name; // @keyframes / @container name, @property name.
 };

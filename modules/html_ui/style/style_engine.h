@@ -56,6 +56,10 @@ struct StyleSheetEntry {
 	const CssStyleSheetData *sheet = nullptr; // Not owned. Must outlive the engine's use of it.
 	CascadeOrigin origin = ORIGIN_AUTHOR;
 	int order = 0; // Document order among sheets of the same origin.
+	// A sheet pulled in by `@import url(...) layer(name)`: all its rules sit in that layer (dotted name, "" with in_layer: an anonymous
+	// layer of its own). The view resolves @import, so imported sheets come as entries of their own, before the importing sheet.
+	bool in_layer = false;
+	String layer;
 };
 
 // Where a computed value came from: used by the editor's styles inspector.

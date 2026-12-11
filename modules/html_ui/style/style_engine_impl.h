@@ -57,6 +57,25 @@ struct DeclSet {
 	// The @container conditions the rule sits in, outermost first (indices into Impl::container_conditions). Every one must
 	// match the element's own nearest matching query container.
 	LocalVector<int> container_conds;
+	// @layer: the layer node the rule sits in (Impl::layer_nodes; 0 = unlayered); @scope: the enclosing scopes, outermost first
+	// (Impl::scopes); @starting-style: the rule only applies to the style an element is first shown with.
+	int layer = 0;
+	LocalVector<int> scope_conds;
+	bool starting = false;
+};
+
+// One @layer: its place in the tree of layers, whose flattened order is the cascade order of layers (CSS Cascade 5, 6.4.2).
+struct LayerNode {
+	StringName name;
+	int parent = -1;
+	LocalVector<int> children;
+};
+
+// One @scope: the rules inside apply to elements that are descendants of a scoping root matching `start` (the document element
+// when there is no prelude) and not inside a scoping limit matching `end` below it.
+struct ScopeInfo {
+	const SelectorList *start = nullptr;
+	const SelectorList *end = nullptr;
 };
 
 // An @container rule: its prelude, the container name it asks for and the axes its size features read.
@@ -216,6 +235,20 @@ struct StyleEngine::Impl {
 	bool has_ancestor_deps = false;
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
+	// @layer, @scope, @starting-style (see DeclSet).
+	LocalVector<LayerNode> layer_nodes; // 0: the root, i.e. unlayered.
+	LocalVector<uint8_t> layer_rank; // Per node: 255 unlayered, 1..254 layers in cascade order (later wins), 0 left for presentational hints.
+	int current_layer = 0;
+	int anonymous_layers = 0;
+	LocalVector<ScopeInfo> scopes;
+	LocalVector<int> scope_stack;
+	int starting_depth = 0;
+	bool has_starting_rules = false;
+	int layer_find_or_add(int p_parent, const StringName &p_name);
+	int layer_path(int p_parent, const String &p_dotted);
+	void compute_layer_ranks();
+	bool scoped_match(const Dom &p_dom, NodeId p_node, const Selector &p_selector, const DeclSet &p_set, uint32_t &r_distance) const;
+	HashSet<uint64_t> styled_once; // (generation << 32 | id) of the elements that were styled before: only the first style starts from @starting-style.
 	bool has_attr_function = false; // attr() in a declaration of an element (not pseudo-element) rule: its computed style reads the element's attributes.
 	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
 
@@ -412,12 +445,13 @@ struct StyleEngine::Impl {
 
 	// Scratch.
 	CascadeResult cascade;
+	CascadeResult starting_cascade; // The cascade with @starting-style rules, for the style an element is first shown with.
 	AncestorFilter filter;
 
 	// ---- index (style_engine.cpp) ----
 	void ensure_index();
 	void rebuild_index();
-	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin);
+	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer);
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out);
@@ -425,8 +459,10 @@ struct StyleEngine::Impl {
 	const DeclSet *get_inline_set(const Dom &p_dom, NodeId p_node);
 
 	// ---- cascade (style_engine.cpp) ----
-	void collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out);
-	void consider(CascadeResult &r_out, const ExpandedDecl &p_decl, const DeclSet *p_set, uint32_t p_specificity, bool p_inline);
+	// p_starting: also the rules of @starting-style (the style an element is first shown with, see anim_style_changed()).
+	void collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, bool p_starting = false);
+	void consider(CascadeResult &r_out, const ExpandedDecl &p_decl, const DeclSet *p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance = UINT32_MAX);
+	uint64_t rank_of(const ExpandedDecl &p_decl, const DeclSet &p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) const;
 	void compute_style(const Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, PseudoElement p_pseudo, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	void apply_plain_declarations(const Vector<CssDeclaration> &p_decls, const String *p_base, ComputedStyle &r_style, const ComputedStyle *p_parent, const Dom *p_dom, NodeId p_node);
 	StyleContext make_context(ComputedStyle &p_style, const ComputedStyle *p_parent, const Dom *p_dom, NodeId p_node) const;

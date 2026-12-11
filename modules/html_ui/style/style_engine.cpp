@@ -219,14 +219,19 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 					continue;
 				}
 			}
-			if (!css_selector_matches(*s.selector, p_dom, p_node)) {
+			const DeclSet &matched = I.sets[s.set];
+			uint32_t distance = UINT32_MAX;
+			if (matched.scope_conds.is_empty()) {
+				if (!css_selector_matches(*s.selector, p_dom, p_node)) {
+					continue;
+				}
+			} else if (!I.scoped_match(p_dom, p_node, *s.selector, matched, distance)) {
 				continue;
 			}
-			const DeclSet &matched = I.sets[s.set];
 			if (!matched.container_conds.is_empty() && !I.container_conditions_match(p_dom, p_node, p_pseudo, matched)) {
 				continue;
 			}
-			p_fn(s, matched);
+			p_fn(s, matched, distance);
 		}
 	};
 	if (p_pseudo != PSEUDO_ELEMENT_NONE) {
@@ -574,6 +579,10 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	set.rule_index = p_rule;
 	set.origin = p_origin;
 	set.container_conds = container_stack;
+	set.layer = current_layer;
+	set.scope_conds = scope_stack;
+	set.starting = starting_depth > 0;
+	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path;
 	for (int i = 0; i < rule.declarations.size(); i++) {
 		expand_declaration(rule.declarations[i], i, base, set.decls);
@@ -1608,6 +1617,58 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 				}
 			}
 			break;
+		case CSS_RULE_LAYER: {
+			if (!r.layer_names.is_empty()) {
+				for (const String &name : r.layer_names) {
+					layer_path(current_layer, name); // A statement only says where each layer sits in the order.
+				}
+				break;
+			}
+			const int saved = current_layer;
+			current_layer = r.name.is_empty() ? layer_find_or_add(current_layer, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(current_layer, r.name);
+			for (int c : r.child_rules) {
+				walk_rule(p_sheet, c, p_origin, p_depth + 1);
+			}
+			current_layer = saved;
+			break;
+		}
+		case CSS_RULE_SCOPE: {
+			ScopeInfo info;
+			info.start = r.scope_start.selectors.is_empty() ? nullptr : &r.scope_start;
+			info.end = r.has_scope_end ? &r.scope_end : nullptr;
+			for (const SelectorList *list : { info.start, info.end }) {
+				if (!list) {
+					continue;
+				}
+				// A change of a class, attribute or state that the scope's root or limit selector reads can move every element below it
+				// in or out of the scope.
+				for (const Selector &sel : list->selectors) {
+					fp_collect_selector(sel);
+					register_invalidation_all(sel, INV_DESCENDANTS | INV_SIBLINGS);
+					register_has_selector(sel, INV_DESCENDANTS);
+					if (selector_is_structural(sel)) {
+						has_structural = true;
+						has_structural_nonsubject = true;
+					}
+					has_ancestor_deps = has_ancestor_deps || sel.compounds.size() > 1;
+				}
+			}
+			const int index = scopes.size();
+			scopes.push_back(info);
+			scope_stack.push_back(index);
+			for (int c : r.child_rules) {
+				walk_rule(p_sheet, c, p_origin, p_depth + 1);
+			}
+			scope_stack.resize(scope_stack.size() - 1);
+			break;
+		}
+		case CSS_RULE_STARTING_STYLE:
+			starting_depth++;
+			for (int c : r.child_rules) {
+				walk_rule(p_sheet, c, p_origin, p_depth + 1);
+			}
+			starting_depth--;
+			break;
 		case CSS_RULE_CONTAINER: {
 			// The rules inside apply to the elements whose nearest query container matches the condition; the style rules
 			// below carry it (DeclSet::container_conds) and each_match() evaluates it per element.
@@ -1687,13 +1748,110 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 	}
 }
 
-void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin) {
+void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer) {
 	if (!p_sheet) {
 		return;
+	}
+	const int saved = current_layer;
+	if (p_in_layer) {
+		current_layer = p_layer.is_empty() ? layer_find_or_add(0, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(0, p_layer);
 	}
 	for (int r : p_sheet->top_level) {
 		walk_rule(p_sheet, r, p_origin, 0);
 	}
+	current_layer = saved;
+}
+
+// ---- @layer, @scope ----
+
+int StyleEngine::Impl::layer_find_or_add(int p_parent, const StringName &p_name) {
+	for (int c : layer_nodes[p_parent].children) {
+		if (layer_nodes[c].name == p_name && !String(p_name).begins_with("#anonymous")) {
+			return c;
+		}
+	}
+	LayerNode node;
+	node.name = p_name;
+	node.parent = p_parent;
+	const int index = layer_nodes.size();
+	layer_nodes.push_back(node);
+	layer_nodes[p_parent].children.push_back(index);
+	return index;
+}
+
+// The node of a dotted layer name (`framework.base`) below p_parent, made on first mention.
+int StyleEngine::Impl::layer_path(int p_parent, const String &p_dotted) {
+	int node = p_parent;
+	const Vector<String> parts = p_dotted.split(".");
+	for (const String &part : parts) {
+		node = layer_find_or_add(node, StringName(part));
+	}
+	return node;
+}
+
+// Flattens the tree of layers into cascade order: a layer's sub-layers in order, then the layer's own rules; unlayered last of all.
+void StyleEngine::Impl::compute_layer_ranks() {
+	layer_rank.resize(layer_nodes.size());
+	layer_rank[0] = 255;
+	int counter = 1;
+	LocalVector<int> stack; // Iterative post-order walk: (node, next child) pairs.
+	LocalVector<int> next_child;
+	stack.push_back(0);
+	next_child.push_back(0);
+	while (!stack.is_empty()) {
+		const int node = stack[stack.size() - 1];
+		int &nc = next_child[next_child.size() - 1];
+		if (nc < (int)layer_nodes[node].children.size()) {
+			const int child = layer_nodes[node].children[nc++];
+			stack.push_back(child);
+			next_child.push_back(0);
+			continue;
+		}
+		if (node != 0) {
+			layer_rank[node] = (uint8_t)MIN(counter, 254);
+			counter++;
+		}
+		stack.resize(stack.size() - 1);
+		next_child.resize(next_child.size() - 1);
+	}
+}
+
+// Whether p_node is in a scope of p_set's innermost @scope for the selector, and the distance (in generations) to the scoping
+// root it is matched against; the outer scopes only have to contain the element.
+bool StyleEngine::Impl::scoped_match(const Dom &p_dom, NodeId p_node, const Selector &p_selector, const DeclSet &p_set, uint32_t &r_distance) const {
+	auto in_scope = [&](const ScopeInfo &p_scope, const Selector *p_selector_or_null, uint32_t &r_hops) {
+		uint32_t hops = 0;
+		for (NodeId root = p_node; root != INVALID_NODE && p_dom.get(root).type == NODE_ELEMENT; root = p_dom.get(root).parent, hops++) {
+			const bool is_root = p_scope.start ? css_selector_list_matches(*p_scope.start, p_dom, root) : p_dom.get(root).parent == 0;
+			if (!is_root) {
+				continue;
+			}
+			if (p_scope.end) {
+				bool limited = false;
+				for (NodeId x = p_node; x != root; x = p_dom.get(x).parent) {
+					if (css_selector_list_matches(*p_scope.end, p_dom, x, root)) {
+						limited = true;
+						break;
+					}
+				}
+				if (limited) {
+					continue;
+				}
+			}
+			if (!p_selector_or_null || css_selector_matches(*p_selector_or_null, p_dom, p_node, root)) {
+				r_hops = hops;
+				return true;
+			}
+		}
+		return false;
+	};
+	for (uint32_t i = 0; i + 1 < p_set.scope_conds.size(); i++) {
+		uint32_t unused = 0;
+		if (!in_scope(scopes[p_set.scope_conds[i]], nullptr, unused)) {
+			return false;
+		}
+	}
+	return in_scope(scopes[p_set.scope_conds[p_set.scope_conds.size() - 1]], &p_selector, r_distance);
 }
 
 void StyleEngine::Impl::rebuild_index() {
@@ -1732,6 +1890,15 @@ void StyleEngine::Impl::rebuild_index() {
 	state_sets.clear();
 	has_entries.clear();
 	has_has_selectors = false;
+	layer_nodes.clear();
+	layer_nodes.push_back(LayerNode());
+	layer_rank.clear();
+	current_layer = 0;
+	anonymous_layers = 0;
+	scopes.clear();
+	scope_stack.clear();
+	starting_depth = 0;
+	has_starting_rules = false;
 	// Author declarations number from 256 up: a presentational hint ranks below every one of them by its small index.
 	next_seq = 256;
 	inline_cache.clear();
@@ -1742,11 +1909,12 @@ void StyleEngine::Impl::rebuild_index() {
 			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text), ua_sheet);
 			ua_parsed = true;
 		}
-		register_sheet(&ua_sheet, ORIGIN_USER_AGENT);
+		register_sheet(&ua_sheet, ORIGIN_USER_AGENT, false, String());
 	}
 	for (const StyleSheetEntry &e : sheets) {
-		register_sheet(e.sheet, e.origin);
+		register_sheet(e.sheet, e.origin, e.in_layer, e.layer);
 	}
+	compute_layer_ranks();
 	index_valid = true;
 }
 
@@ -1804,18 +1972,29 @@ const DeclSet *StyleEngine::Impl::get_hint_set(const Dom &p_dom, NodeId p_node) 
 
 // ---- Cascade ----
 
-// The cascade order of one declaration: importance and origin, then (inline, specificity, source order). A presentational
-// hint is an author declaration of specificity zero whose order is below every real author rule (their numbers start at 256).
-static uint64_t declaration_rank(const ExpandedDecl &d, CascadeOrigin p_origin, uint32_t p_specificity, bool p_inline) {
+// The cascade order of one declaration (CSS Cascade 6): importance and origin, then element-attached style (inline), then the
+// layer (a later layer beats an earlier one and unlayered beats all, reversed for !important), then specificity, then the
+// proximity of the @scope root (nearer wins), then source order. A presentational hint is an author declaration of specificity
+// zero in a layer below every other author one, ordered below every real author rule (their numbers start at 256).
+// Bits: tier 63-61, inline 60, layer 59-52, specificity 51-28 (8 bits each of ids, classes and types), proximity 27-20, order 19-0.
+static uint64_t declaration_rank(const ExpandedDecl &d, CascadeOrigin p_origin, uint32_t p_specificity, bool p_inline, uint32_t p_layer_rank, uint32_t p_scope_distance) {
 	const bool ua = p_origin == ORIGIN_USER_AGENT;
 	const int tier = d.important ? (ua ? 4 : 3) : (ua ? 0 : 1);
 	const uint32_t seq = p_origin == ORIGIN_PRESENTATIONAL ? uint32_t(d.decl_index & 0xFF) : d.seq;
-	return (uint64_t(tier) << 56) | (uint64_t(p_inline ? 1 : 0) << 55) | (uint64_t(p_specificity & 0x3FFFFFFF) << 24) | uint64_t(seq & 0xFFFFFF);
+	const uint32_t layer = p_origin == ORIGIN_PRESENTATIONAL ? 0 : (d.important ? 255 - p_layer_rank : p_layer_rank);
+	const uint32_t spec = (MIN(p_specificity >> 20, 255u) << 16) | (MIN((p_specificity >> 10) & 1023, 255u) << 8) | MIN(p_specificity & 1023, 255u);
+	const uint32_t proximity = p_scope_distance == UINT32_MAX ? 0 : 255 - MIN(p_scope_distance, 254u);
+	return (uint64_t(tier) << 61) | (uint64_t(p_inline ? 1 : 0) << 60) | (uint64_t(layer & 0xFF) << 52) | (uint64_t(spec) << 28) | (uint64_t(proximity) << 20) | uint64_t(seq & 0xFFFFF);
 }
 
-void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const DeclSet *p_set, uint32_t p_specificity, bool p_inline) {
+uint64_t StyleEngine::Impl::rank_of(const ExpandedDecl &d, const DeclSet &p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) const {
+	const uint32_t layer_rank_value = p_set.layer >= 0 && (uint32_t)p_set.layer < layer_rank.size() ? (uint32_t)layer_rank[p_set.layer] : 255u;
+	return declaration_rank(d, p_set.origin, p_specificity, p_inline, layer_rank_value, p_scope_distance);
+}
+
+void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const DeclSet *p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) {
 	bool ua = p_set->origin == ORIGIN_USER_AGENT;
-	uint64_t rank = declaration_rank(d, p_set->origin, p_specificity, p_inline);
+	uint64_t rank = rank_of(d, *p_set, p_specificity, p_inline, p_scope_distance);
 	if (d.prop == CSS_PROP_CUSTOM) {
 		Winner &w = c.custom[d.custom];
 		if (!w.decl || rank > w.rank) {
@@ -1854,10 +2033,13 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 	}
 }
 
-void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out) {
-	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set) {
+void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, bool p_starting) {
+	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
+		if (set.starting && !p_starting) {
+			return;
+		}
 		for (const ExpandedDecl &d : set.decls) {
-			consider(r_out, d, &set, s.specificity, false);
+			consider(r_out, d, &set, s.specificity, false, p_distance);
 		}
 	});
 	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
@@ -2501,7 +2683,37 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			bool had_old = slot >= 0;
 			uint8_t diff;
-			I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+			// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
+			// @starting-style rules give, so a transition runs from it (CSS Transitions 2, section 2.2).
+			ComputedStyle starting_style;
+			bool from_starting = false;
+			if (I.has_starting_rules && !I.suppress_transitions) {
+				const uint64_t once_key = (uint64_t(cn.generation) << 32) | uint64_t(child);
+				const bool first = !I.styled_once.has(once_key);
+				if (first) {
+					if (I.styled_once.size() > 4 * p_dom.size() + 1024) {
+						I.styled_once.clear();
+					}
+					I.styled_once.insert(once_key);
+				}
+				from_starting = (first && !had_old) || (had_old && r_result.styles[slot].display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
+				if (from_starting && ns.display != DISPLAY_NONE) {
+					I.starting_cascade.clear();
+					I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.starting_cascade, true);
+					int starting_kw = kw;
+					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.starting_cascade, starting_style, starting_kw);
+					if (ElementAnim *running = I.anims.getptr(child)) {
+						running->base = starting_style;
+					}
+				} else {
+					from_starting = false;
+				}
+			}
+			if (from_starting) {
+				I.anim_style_changed(p_dom, child, parent_style, &starting_style, ns, true);
+			} else {
+				I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+			}
 			I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
 			if (const ElementAnim *running = I.anims.getptr(child)) {
 				if (!running->transitions.is_empty() || !running->animations.is_empty()) {
@@ -2753,9 +2965,12 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 		StringName custom;
 	};
 	LocalVector<Entry> entries;
-	auto add = [&](const DeclSet &set, uint32_t spec, bool inl) {
+	auto add = [&](const DeclSet &set, uint32_t spec, bool inl, uint32_t distance) {
+		if (set.starting) {
+			return;
+		}
 		for (const ExpandedDecl &d : set.decls) {
-			uint64_t rank = declaration_rank(d, set.origin, spec, inl);
+			uint64_t rank = I.rank_of(d, set, spec, inl, distance);
 			Entry e;
 			e.md.sheet = set.sheet;
 			e.md.rule_index = set.rule_index;
@@ -2776,14 +2991,14 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 			entries.push_back(e);
 		}
 	};
-	each_match(I, p_dom, p_node, PSEUDO_ELEMENT_NONE, nullptr, [&](const IndexedSelector &s, const DeclSet &set) { add(set, s.specificity, false); });
+	each_match(I, p_dom, p_node, PSEUDO_ELEMENT_NONE, nullptr, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) { add(set, s.specificity, false, p_distance); });
 	const DeclSet *hints = I.get_hint_set(p_dom, p_node);
 	if (hints) {
-		add(*hints, 0, false);
+		add(*hints, 0, false, UINT32_MAX);
 	}
 	const DeclSet *inl = I.get_inline_set(p_dom, p_node);
 	if (inl) {
-		add(*inl, 0, true);
+		add(*inl, 0, true, UINT32_MAX);
 	}
 	// A declaration is overridden when, for every property it sets, another has a higher rank.
 	for (uint32_t i = 0; i < entries.size(); i++) {

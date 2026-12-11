@@ -795,7 +795,15 @@ class SelectorParser {
 			// A :has() argument: the first compound relates to the anchor through the leading combinator (descendant by default).
 			r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
 		} else if (parent) {
-			const bool saw_nesting = nesting_count > nesting_before;
+			bool saw_nesting = nesting_count > nesting_before;
+			if (!saw_nesting && parent->scope_root) {
+				// In @scope a selector that names :scope already says where it starts.
+				for (const CompoundSelector &c : r_selector.compounds) {
+					for (const SimpleSelector &ss : c.simple) {
+						saw_nesting = saw_nesting || (ss.type == SEL_PSEUDO_CLASS && ss.pseudo == PSEUDO_SCOPE);
+					}
+				}
+			}
 			if (!saw_nesting) {
 				// A relative selector: "& " (or "& >" ...) in front.
 				CompoundSelector prefix;
