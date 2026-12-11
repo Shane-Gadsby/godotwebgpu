@@ -1,3 +1,33 @@
+/**************************************************************************/
+/*  test_html_ui_forms.h                                                  */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
 #pragma once
 
 #include "tests/test_macros.h"
@@ -667,6 +697,61 @@ TEST_CASE("[HtmlUI][Forms] painting: checked boxes, range thumb, progress and se
 	el(view, "c")->set_checked(false);
 	view->update_now();
 	CHECK(ops_for("c") < before);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Forms] ::placeholder and ::selection styles reach the painted ops") {
+	HtmlView *view = make_view("<input id='p' placeholder='hint' style='width:120px'><input id='s' value='select me' style='width:120px'>");
+	if (!has_shaped_text(view, "p")) {
+		MESSAGE("no font available here: skipping");
+		memdelete(view);
+		return;
+	}
+	view->add_stylesheet_string("input::placeholder { color: #ff0000 } input::selection { background-color: #00ff00 }");
+	view->update_now();
+	Ref<HtmlElement> p = el(view, "p"), s = el(view, "s");
+	const LayoutTree &tree = view->get_layout_tree();
+	const BoxId pb = tree.node_to_box[p->get_node()], sb = tree.node_to_box[s->get_node()];
+	bool placeholder_red = false;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_TEXT && op.box == pb && op.color == Color(1, 0, 0)) {
+			placeholder_red = true;
+		}
+	}
+	CHECK(placeholder_red);
+	s->focus();
+	s->set_selection_range(0, 6);
+	view->update_now();
+	bool selection_green = false;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_BOX && op.box == sb && op.color == Color(0, 1, 0)) {
+			selection_green = true;
+		}
+	}
+	CHECK(selection_green);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Forms] button states: disabled and active come from the style sheet") {
+	HtmlView *view = make_view("<button id='b'>Go</button><button id='d' disabled>No</button><input id='s' type='submit' value='Send'>");
+	Counter log;
+	Ref<HtmlElement> b = el(view, "b"), d = el(view, "d");
+	b->add_event_listener("click", callable_mp(&log, &Counter::on).bind("b"));
+	d->add_event_listener("click", callable_mp(&log, &Counter::on).bind("d"));
+	CHECK(b->get_computed_style("background-color") == "rgb(239, 239, 239)");
+	CHECK(d->get_computed_style("background-color") == "rgba(239, 239, 239, 0.3)");
+	CHECK(d->get_computed_style("color") == "rgba(16, 16, 16, 0.3)");
+	d->click(); // a disabled button gets no click
+	CHECK(log.count("d") == 0);
+	// :active while the button is held.
+	const Rect2 r = b->get_bounding_rect();
+	view->gui_input(mouse_button(r.get_center(), true));
+	CHECK(b->matches(":active"));
+	CHECK(b->get_computed_style("background-color") == "rgb(229, 229, 229)");
+	view->gui_input(mouse_button(r.get_center(), false));
+	CHECK_FALSE(b->matches(":active"));
+	CHECK(log.count("b") == 1);
+	CHECK(b->get_computed_style("background-color") == "rgb(239, 239, 239)");
 	memdelete(view);
 }
 
