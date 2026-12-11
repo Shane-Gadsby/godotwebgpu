@@ -114,6 +114,7 @@ struct Box {
 	Vector<TextFragment> text_fragments;
 	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
 	Vector<LineBox> lines; // IFC roots only
+	RID paragraph; // IFC roots only: the shaped paragraph the text fragments were cut from (freed in clear()).
 
 	// Replaced boxes.
 	Vector2 intrinsic_size = Vector2(-1, -1); // -1 = none
@@ -139,6 +140,10 @@ struct AvailableSpace {
 	float width = 0.0f;
 	Kind height_kind = DEFINITE; // height is indefinite in block layout unless set
 	float height = -1.0f; // -1 = indefinite
+	// Used border-box sizes imposed by the caller (flex/grid items after flexing or stretching, absolutely positioned
+	// boxes after solving their insets); -1 = none. min/max clamping is the caller's business when these are set.
+	float forced_width = -1.0f;
+	float forced_height = -1.0f;
 };
 
 class LayoutTree {
@@ -149,6 +154,8 @@ public:
 	float viewport_width = 0.0f;
 	float viewport_height = 0.0f;
 	Vector2 document_scroll_size;
+	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
+	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	void clear(); // frees shaped text RIDs and anonymous styles
@@ -169,6 +176,8 @@ public:
 
 	// ---- Shared, implemented in layout_engine.cpp (flow) ----
 	LayoutTree &get_tree() { return *tree; }
+	const Dom &get_dom() const { return *dom; }
+	const StyleResult &get_styles() const { return *styles; }
 	Box &box(BoxId p_box) { return tree->boxes[p_box]; }
 	// Lays out p_box (any type) given its containing block's content width/height (-1 = indefinite) and the available
 	// space; sets its size and its children's positions relative to... view space. The caller positions p_box afterwards
