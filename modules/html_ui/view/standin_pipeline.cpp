@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-// STAND-IN until parse, style, flow and flexgrid land. THE WHOLE FILE IS DELETED AT MERGE.
+// STAND-IN until the style package lands (parse, flow and flexgrid have). THE WHOLE FILE IS DELETED AT MERGE.
 //
 // It exists so the view package links and its tests run: a trivial Dom, a tag-only HTML parser, a handful of CSS properties
 // read from the `style` attribute, a layout that stacks blocks vertically, and the tiny part of selector matching the script
@@ -36,7 +36,6 @@
 
 #include "../layout/layout_tree.h"
 #include "../style/style_engine.h"
-#include "../layout/standin_flow.h"
 
 namespace HtmlUI {
 
@@ -268,166 +267,5 @@ String StyleEngine::get_computed_value_text(const Dom &p_dom, const StyleResult 
 	}
 	return String();
 }
-
-// =====================================================================================================================
-// Layout (flow package): blocks stacked vertically, text as a guess
-
-BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
-	for (int i = (int)boxes.size() - 1; i >= 1; i--) {
-		const Box &b = boxes[i];
-		if (b.node == INVALID_NODE || b.type == BOX_TEXT) {
-			continue;
-		}
-		Vector2 p = p_point;
-		for (BoxId a = b.parent; a != INVALID_BOX; a = boxes[a].parent) {
-			p += boxes[a].scroll_offset;
-		}
-		if (b.style && !b.style->pointer_events) {
-			continue;
-		}
-		if (b.border_rect.has_point(p)) {
-			return i;
-		}
-	}
-	return boxes.size() > 1 ? 1 : INVALID_BOX;
-}
-
-Dictionary LayoutTree::dump(const Dom &p_dom) const {
-	Dictionary d;
-	d["viewport"] = Vector2(viewport_width, viewport_height);
-	Array arr;
-	for (const Box &b : boxes) {
-		if (b.node == INVALID_NODE || b.type == BOX_TEXT) {
-			continue;
-		}
-		Dictionary e;
-		e["tag"] = String(p_dom.get(b.node).tag);
-		e["x"] = b.border_rect.position.x;
-		e["y"] = b.border_rect.position.y;
-		e["w"] = b.border_rect.size.x;
-		e["h"] = b.border_rect.size.y;
-		arr.push_back(e);
-	}
-	d["boxes"] = arr;
-	return d;
-}
-
-static float px_of(const Length &p_len, float p_basis) {
-	return p_len.kind == Length::FIXED ? p_len.resolve(p_basis) : 0.0f;
-}
-
-struct StandinLayout {
-	const Dom &dom;
-	const StyleResult &styles;
-	LayoutTree &tree;
-
-	BoxId make_box(NodeId p_node, BoxType p_type, BoxId p_parent) {
-		const BoxId id = tree.boxes.size();
-		Box b;
-		b.type = p_type;
-		b.node = p_node;
-		b.parent = p_parent;
-		b.style = styles.get(dom, p_node);
-		tree.boxes.push_back(b);
-		if (p_parent != INVALID_BOX) {
-			Box &par = tree.boxes[p_parent];
-			if (par.last_child == INVALID_BOX) {
-				par.first_child = id;
-			} else {
-				tree.boxes[par.last_child].next_sibling = id;
-			}
-			par.last_child = id;
-		}
-		if (p_node != INVALID_NODE) {
-			tree.node_to_box[p_node] = id;
-		}
-		return id;
-	}
-
-	// Returns the border-box height; the box is placed at (x, y) with border-box width w.
-	float layout(NodeId p_node, BoxId p_parent, float p_x, float p_y, float p_avail_w) {
-		const Node &n = dom.get(p_node);
-		if (n.type == NODE_TEXT) {
-			const String t = n.text.strip_edges();
-			if (t.is_empty()) {
-				return 0.0f;
-			}
-			const ComputedStyle *st = styles.get(dom, p_node);
-			const float fs = st ? st->font_size : 16.0f;
-			const int lines = MAX(1, (int)Math::ceil(t.length() * fs * 0.5f / MAX(p_avail_w, 1.0f)));
-			const BoxId id = make_box(p_node, BOX_TEXT, p_parent);
-			Box &b = tree.boxes[id];
-			b.text = t;
-			b.border_rect = Rect2(p_x, p_y, p_avail_w, lines * fs * 1.25f);
-			return b.border_rect.size.y;
-		}
-		if (n.type != NODE_ELEMENT) {
-			return 0.0f;
-		}
-		const ComputedStyle *st = styles.get(dom, p_node);
-		if (!st || st->display == DISPLAY_NONE) {
-			return 0.0f;
-		}
-		static const StringName img("img"), input("input"), slot("godot-slot");
-		const bool replaced = n.tag == img || n.tag == input || n.tag == slot;
-		const BoxId id = make_box(p_node, replaced ? BOX_REPLACED : BOX_BLOCK_CONTAINER, p_parent);
-		const float ml = px_of(st->margin[3], p_avail_w), mr = px_of(st->margin[1], p_avail_w), mt = px_of(st->margin[0], p_avail_w), mb = px_of(st->margin[2], p_avail_w);
-		const float pl = px_of(st->padding[3], p_avail_w), pr = px_of(st->padding[1], p_avail_w), pt = px_of(st->padding[0], p_avail_w), pb = px_of(st->padding[2], p_avail_w);
-		const float bw = st->border_width[0];
-		float w = p_avail_w - ml - mr;
-		if (st->width.kind == Length::FIXED) {
-			w = st->width.resolve(p_avail_w);
-		} else if (replaced) {
-			w = 100.0f;
-		}
-		const float x = p_x + ml, y = p_y + mt;
-		float content_h = 0.0f;
-		if (!replaced) {
-			float cy = y + bw + pt;
-			for (NodeId c = n.first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-				cy += layout(c, id, x + bw + pl, cy, MAX(0.0f, w - 2 * bw - pl - pr));
-			}
-			content_h = cy - (y + bw + pt);
-		} else {
-			content_h = 20.0f;
-		}
-		float h = content_h + 2 * bw + pt + pb;
-		if (st->height.kind == Length::FIXED) {
-			h = st->height.resolve(-1.0f);
-		}
-		Box &b = tree.boxes[id];
-		b.border_rect = Rect2(x, y, w, h);
-		b.border = EdgeSizes{ bw, bw, bw, bw };
-		b.padding = EdgeSizes{ pt, pr, pb, pl };
-		b.margin = EdgeSizes{ mt, mr, mb, ml };
-		b.scroll_size = Vector2(w, content_h + 2 * bw + pt + pb);
-		return h + mt + mb;
-	}
-};
-
-static void view_standin_layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
-	r_tree.clear();
-	r_tree.boxes.clear();
-	r_tree.node_to_box.clear();
-	r_tree.document_scroll_size = Vector2();
-	r_tree.viewport_width = p_viewport.x;
-	r_tree.viewport_height = p_viewport.y;
-	Box icb;
-	icb.border_rect = Rect2(Vector2(), p_viewport);
-	r_tree.boxes.push_back(icb);
-	const NodeId root = p_dom.get_document_element();
-	if (root == INVALID_NODE) {
-		return;
-	}
-	StandinLayout sl{ p_dom, p_styles, r_tree };
-	const float h = sl.layout(root, 0, 0, 0, p_viewport.x);
-	r_tree.document_scroll_size = Vector2(p_viewport.x, h);
-}
-
-namespace StandIn {
-static struct InstallHook {
-	InstallHook() { layout_hook = &view_standin_layout; }
-} install_hook;
-} // namespace StandIn
 
 } // namespace HtmlUI

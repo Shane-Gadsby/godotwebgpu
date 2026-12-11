@@ -1,0 +1,456 @@
+/**************************************************************************/
+/*  block_layout.cpp                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "layout_internal.h"
+
+// Block formatting context: CSS 2 sections 10.3.3 (block width), 10.6.3 (block height), 8.3.1 (margin collapsing),
+// and replaced elements (10.3.2 / 10.6.2) plus aspect-ratio (CSS Sizing 4).
+//
+// Floats and clearance are a later phase (design decision D3); `clear` is ignored.
+
+namespace HtmlUI {
+
+namespace {
+
+bool min_height_is_zero(const ComputedStyle &p_s) {
+	if (p_s.min_height.kind != Length::FIXED) {
+		return true; // auto
+	}
+	return p_s.min_height.px == 0.0f && !p_s.min_height.has_percent();
+}
+
+} // namespace
+
+float FlowCtx::child_x_for(BoxId p_child, float p_content_left, float p_content_width) {
+	Box &cb = b(p_child);
+	const ComputedStyle &s = *cb.style;
+	bool ml_auto = s.margin[3].kind == Length::AUTO;
+	bool mr_auto = s.margin[1].kind == Length::AUTO;
+	bool rtl = cb.parent != INVALID_BOX && b(cb.parent).style && b(cb.parent).style->direction == DIRECTION_RTL;
+	float ml = ml_auto ? 0.0f : cb.margin.left;
+	float mr = mr_auto ? 0.0f : cb.margin.right;
+	float free_space = p_content_width - cb.border_rect.size.x - ml - mr;
+	if (ml_auto && mr_auto) {
+		if (free_space >= 0.0f) {
+			ml = floor_lu(free_space / 2.0f);
+			mr = free_space - ml;
+		} else if (rtl) {
+			ml = free_space;
+		} else {
+			mr = free_space;
+		}
+	} else if (ml_auto) {
+		ml = MAX(0.0f, free_space);
+	} else if (mr_auto) {
+		mr = MAX(0.0f, free_space);
+	} else if (rtl) {
+		// Over-constrained: in right-to-left text the left margin is the one that absorbs the difference.
+		ml = free_space + ml;
+	}
+	cb.margin.left = ml;
+	cb.margin.right = mr;
+	return p_content_left + ml;
+}
+
+float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, bool p_top_adjoin, bool p_bottom_adjoin, BlockMargins &r_margins, bool &r_empty) {
+	float y = p_content_top;
+	MarginStrut pending;
+	MarginStrut top_strut;
+	bool at_start = true;
+	bool any_placed = false;
+	float first_bl = NAN;
+	float last_bl = NAN;
+	BoxId marker = INVALID_BOX;
+
+	for (BoxId c = b(p_box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+		if (is_outside_marker(c)) {
+			marker = c;
+			continue;
+		}
+		if (is_out_of_flow(c)) {
+			// Static position: where the box would have been in the flow (its margin edge, in this box's frame).
+			float sy = y + ((at_start && p_top_adjoin) ? 0.0f : pending.value());
+			b(c).border_rect = Rect2(p_content_left, sy, 0, 0);
+			continue;
+		}
+		AvailableSpace sp;
+		sp.width = p_content_width;
+		sp.height = p_cb_height;
+		BlockMargins m;
+		if (b(c).type == BOX_BLOCK_CONTAINER) {
+			m = layout_block(c, sp, p_content_width, p_cb_height);
+			if (establishes_positioned_cb(c)) {
+				layout_positioned(c);
+			}
+		} else {
+			b(c).border_rect.position = Vector2();
+			eng.layout_box(c, sp, p_content_width, p_cb_height);
+			resolve_edges(c, p_content_width);
+			m.top.add(b(c).margin.top);
+			m.bottom.add(b(c).margin.bottom);
+		}
+		float x = child_x_for(c, p_content_left, p_content_width);
+		if (m.through) {
+			MarginStrut all = m.top;
+			all.merge(m.bottom);
+			float pos_y;
+			if (at_start && p_top_adjoin) {
+				top_strut.merge(all);
+				pos_y = y;
+			} else {
+				pending.merge(all);
+				pos_y = y + pending.value();
+			}
+			eng.move_box(c, Vector2(x, pos_y));
+			continue;
+		}
+		float pos_y;
+		if (at_start && p_top_adjoin) {
+			top_strut.merge(m.top);
+			pos_y = y;
+		} else {
+			pending.merge(m.top);
+			pos_y = y + pending.value();
+		}
+		eng.move_box(c, Vector2(x, pos_y));
+		y = pos_y + b(c).border_rect.size.y;
+		pending = MarginStrut();
+		pending.merge(m.bottom);
+		at_start = false;
+		any_placed = true;
+		if (Math::is_nan(first_bl) && !Math::is_nan(b(c).first_baseline)) {
+			first_bl = b(c).first_baseline;
+		}
+		if (!Math::is_nan(b(c).last_baseline)) {
+			last_bl = b(c).last_baseline;
+		}
+	}
+
+	r_margins.top = top_strut;
+	float content_h;
+	if (p_bottom_adjoin) {
+		r_margins.bottom = pending;
+		content_h = y - p_content_top;
+	} else {
+		content_h = MAX(0.0f, y - p_content_top + pending.value());
+	}
+	r_empty = !any_placed;
+	Box &bx = b(p_box);
+	bx.first_baseline = first_bl;
+	bx.last_baseline = last_bl;
+	if (marker != INVALID_BOX) {
+		// The marker is placed by the caller once the box's own position is final (needs border_rect).
+	}
+	return content_h;
+}
+
+void FlowCtx::place_outside_marker(BoxId p_marker, BoxId p_item) {
+	AvailableSpace sp;
+	sp.width_kind = AvailableSpace::MAX_CONTENT;
+	sp.width = 100000.0f;
+	b(p_marker).border_rect.position = Vector2();
+	eng.layout_box(p_marker, sp, 100000.0f, -1.0f);
+	Box &mk = b(p_marker);
+	Box &item = b(p_item);
+	float w = mk.border_rect.size.x;
+	float content_left = item.border_rect.position.x + item.border.left + item.padding.left;
+	float content_top = item.border_rect.position.y + item.border.top + item.padding.top;
+	bool rtl = item.style->direction == DIRECTION_RTL;
+	float x;
+	if (rtl) {
+		float content_right = item.border_rect.position.x + item.border_rect.size.x - item.border.right - item.padding.right;
+		x = content_right;
+	} else {
+		x = content_left - w;
+	}
+	float marker_baseline = Math::is_nan(mk.first_baseline) ? 0.0f : mk.first_baseline - mk.border_rect.position.y;
+	float target_baseline = Math::is_nan(item.first_baseline) ? content_top + marker_baseline : item.first_baseline;
+	eng.move_box(p_marker, Vector2(x, target_baseline - marker_baseline));
+}
+
+BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	{
+		Box &bx = b(p_box);
+		bx.border_rect = Rect2();
+		bx.first_baseline = NAN;
+		bx.last_baseline = NAN;
+	}
+	const ComputedStyle &s = st(p_box);
+	resolve_edges(p_box, p_cb_width);
+	Box &bx = b(p_box);
+
+	const float bp_w = bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
+	const float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
+	const float mar_w = bx.margin.left + bx.margin.right;
+	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
+
+	// ---- Width (CSS 2 section 10.3.3; shrink-to-fit per 10.3.5 for atomic inline-level boxes).
+	const float forced_w = p_space.forced_width >= 0.0f ? p_space.forced_width : bx.forced_width;
+	const float forced_h = p_space.forced_height >= 0.0f ? p_space.forced_height : bx.forced_height;
+	float border_w;
+	if (forced_w >= 0.0f) {
+		border_w = forced_w;
+	} else {
+		const Length &w = s.width;
+		bool definite = w.kind == Length::FIXED && !(w.has_percent() && p_cb_width < 0.0f);
+		if (definite) {
+			float v = w.resolve(p_cb_width);
+			border_w = border_box_sizing ? MAX(v, bp_w) : v + bp_w;
+		} else if (w.kind == Length::MIN_CONTENT) {
+			border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
+		} else if (w.kind == Length::MAX_CONTENT) {
+			border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
+		} else if (w.kind == Length::FIT_CONTENT) {
+			float avail = MAX(0.0f, p_space.width - mar_w);
+			border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
+		} else {
+			if (p_space.width_kind == AvailableSpace::MIN_CONTENT) {
+				border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
+			} else if (p_space.width_kind == AvailableSpace::MAX_CONTENT || p_space.width < 0.0f) {
+				border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
+			} else if (bx.inline_level) {
+				float avail = MAX(0.0f, p_space.width - mar_w);
+				border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
+			} else {
+				border_w = MAX(p_space.width - mar_w, bp_w); // Fill the containing block.
+			}
+			// aspect-ratio: an auto width follows a definite height (only when the box is not filling the line).
+			float ratio = used_aspect_ratio(p_box);
+			if (ratio > 0.0f && bx.inline_level && s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
+				float hv = s.height.resolve(p_cb_height);
+				float ch = border_box_sizing ? MAX(0.0f, hv - bp_h) : hv;
+				border_w = ch * ratio + bp_w;
+			}
+		}
+		border_w = eng.clamp_width(p_box, border_w, p_cb_width);
+	}
+	border_w = snap_lu(border_w);
+	bx.border_rect.size.x = border_w;
+	const float content_w = MAX(0.0f, border_w - bp_w);
+
+	// ---- Specified height.
+	float spec_h = -1.0f; // border box, -1 = auto
+	if (forced_h >= 0.0f) {
+		spec_h = forced_h;
+	} else if (s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
+		float v = s.height.resolve(p_cb_height);
+		spec_h = border_box_sizing ? MAX(v, bp_h) : v + bp_h;
+		spec_h = eng.clamp_height(p_box, spec_h, p_cb_height);
+	}
+	const bool height_auto = spec_h < 0.0f;
+	const float child_cb_h = height_auto ? -1.0f : MAX(0.0f, spec_h - bp_h);
+
+	const float content_left = bx.border.left + bx.padding.left;
+	const float content_top = bx.border.top + bx.padding.top;
+	const bool top_adjoin = !bx.establishes_bfc && bx.border.top == 0.0f && bx.padding.top == 0.0f;
+	const bool bottom_adjoin = !bx.establishes_bfc && height_auto && bx.border.bottom == 0.0f && bx.padding.bottom == 0.0f && min_height_is_zero(s);
+
+	BlockMargins inner;
+	bool empty = true;
+	float content_h = 0.0f;
+	if (bx.has_inline_children) {
+		eng.layout_inline_content(p_box, content_w);
+		Box &b2 = b(p_box);
+		if (!b2.lines.is_empty()) {
+			content_h = b2.lines[b2.lines.size() - 1].rect.position.y + b2.lines[b2.lines.size() - 1].rect.size.y - content_top;
+			b2.first_baseline = b2.lines[0].baseline;
+			b2.last_baseline = b2.lines[b2.lines.size() - 1].baseline;
+			empty = false;
+		}
+	} else if (bx.first_child == INVALID_BOX && bx.intrinsic_size.y >= 0.0f) {
+		content_h = bx.intrinsic_size.y; // a leaf with a content size of its own
+		if (!Math::is_nan(bx.intrinsic_baseline)) {
+			bx.first_baseline = bx.intrinsic_baseline;
+			bx.last_baseline = bx.intrinsic_baseline;
+		}
+		empty = content_h == 0.0f;
+	} else if (bx.first_child != INVALID_BOX) {
+		content_h = layout_block_children(p_box, content_left, content_top, content_w, child_cb_h, top_adjoin, bottom_adjoin, inner, empty);
+	}
+
+	// ---- Used height.
+	float border_h;
+	if (!height_auto) {
+		border_h = spec_h;
+	} else {
+		border_h = content_h + bp_h;
+		float ratio = used_aspect_ratio(p_box);
+		if (ratio > 0.0f) {
+			float rh = border_box_sizing ? border_w / ratio : content_w / ratio + bp_h;
+			// min-height: auto (the content) still applies to a box whose overflow is visible.
+			border_h = s.is_scroll_container() ? rh : MAX(rh, border_h);
+		}
+		border_h = eng.clamp_height(p_box, border_h, p_cb_height);
+	}
+	bx.border_rect.size.y = snap_lu(border_h);
+
+	// ---- List item marker.
+	for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+		if (is_outside_marker(c)) {
+			place_outside_marker(c, p_box);
+			break;
+		}
+	}
+
+	// ---- Margins reported to the parent.
+	BlockMargins out;
+	out.top.add(bx.margin.top);
+	if (top_adjoin) {
+		out.top.merge(inner.top);
+	}
+	out.bottom.add(bx.margin.bottom);
+	if (bottom_adjoin) {
+		out.bottom.merge(inner.bottom);
+	}
+	out.through = top_adjoin && bottom_adjoin && empty && content_h == 0.0f && height_auto && bx.border_rect.size.y == 0.0f;
+	if (out.through) {
+		// Margins of an empty box are adjoining (CSS 2 section 8.3.1): the child margins were merged into inner.top.
+		out.top.merge(inner.top);
+	}
+	return out;
+}
+
+void LayoutEngine::layout_block_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	FlowCtx ctx(*this);
+	ctx.layout_block(p_box, p_space, p_cb_width, p_cb_height);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Replaced boxes
+
+void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	{
+		Box &bx = b(p_box);
+		bx.border_rect = Rect2();
+		bx.first_baseline = NAN;
+		bx.last_baseline = NAN;
+	}
+	const ComputedStyle &s = st(p_box);
+	resolve_edges(p_box, p_cb_width);
+	Box &bx = b(p_box);
+	const float bp_w = bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
+	const float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
+	const bool bs = s.box_sizing == BOX_SIZING_BORDER_BOX;
+
+	float sw = -1.0f; // specified content width
+	float sh = -1.0f;
+	const float forced_w = p_space.forced_width >= 0.0f ? p_space.forced_width : bx.forced_width;
+	const float forced_h = p_space.forced_height >= 0.0f ? p_space.forced_height : bx.forced_height;
+	if (forced_w >= 0.0f) {
+		sw = MAX(0.0f, forced_w - bp_w);
+	} else if (s.width.kind == Length::FIXED && !(s.width.has_percent() && p_cb_width < 0.0f)) {
+		float v = s.width.resolve(p_cb_width);
+		sw = bs ? MAX(0.0f, v - bp_w) : v;
+	}
+	if (forced_h >= 0.0f) {
+		sh = MAX(0.0f, forced_h - bp_h);
+	} else if (s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
+		float v = s.height.resolve(p_cb_height);
+		sh = bs ? MAX(0.0f, v - bp_h) : v;
+	}
+
+	float iw = bx.intrinsic_size.x;
+	float ih = bx.intrinsic_size.y;
+	float ratio = used_aspect_ratio(p_box);
+	if (iw < 0.0f && ih >= 0.0f && ratio > 0.0f) {
+		iw = ih * ratio;
+	}
+	if (ih < 0.0f && iw >= 0.0f && ratio > 0.0f) {
+		ih = iw / ratio;
+	}
+	float w, h;
+	if (sw >= 0.0f && sh >= 0.0f) {
+		w = sw;
+		h = sh;
+	} else if (sw >= 0.0f) {
+		w = sw;
+		h = ratio > 0.0f ? w / ratio : (ih >= 0.0f ? ih : 150.0f);
+	} else if (sh >= 0.0f) {
+		h = sh;
+		w = ratio > 0.0f ? h * ratio : (iw >= 0.0f ? iw : 300.0f);
+	} else if (iw >= 0.0f && ih >= 0.0f) {
+		w = iw;
+		h = ih;
+	} else if (iw >= 0.0f) {
+		w = iw;
+		h = ratio > 0.0f ? w / ratio : 150.0f;
+	} else if (ratio > 0.0f) {
+		// A ratio but no intrinsic size (an <svg viewBox> without width/height): fill the available width.
+		float avail = p_space.width - bx.margin.left - bx.margin.right - bp_w;
+		w = avail > 0.0f ? avail : 300.0f;
+		h = w / ratio;
+	} else {
+		w = 300.0f;
+		h = 150.0f;
+	}
+	float bw = w + bp_w;
+	float bh = h + bp_h;
+	float cw = eng.clamp_width(p_box, bw, p_cb_width);
+	float ch = eng.clamp_height(p_box, bh, p_cb_height);
+	if (ratio > 0.0f) {
+		// CSS 2 section 10.4: keep the ratio when only one dimension was constrained and the other is automatic.
+		if (cw != bw && ch == bh && sh < 0.0f) {
+			ch = eng.clamp_height(p_box, (cw - bp_w) / ratio + bp_h, p_cb_height);
+		} else if (ch != bh && cw == bw && sw < 0.0f) {
+			cw = eng.clamp_width(p_box, (ch - bp_h) * ratio + bp_w, p_cb_width);
+		}
+	}
+	bx.border_rect = Rect2(0, 0, snap_lu(cw), snap_lu(ch));
+
+	if (!Math::is_nan(bx.intrinsic_baseline)) {
+		bx.first_baseline = bx.intrinsic_baseline;
+		bx.last_baseline = bx.intrinsic_baseline;
+	}
+	// Text fields have a baseline: the text's, centred in the content box (Chrome); other replaced boxes sit on their
+	// bottom margin edge (NAN).
+	if (bx.node != INVALID_NODE && dom.is_alive(bx.node)) {
+		const StringName &tag = dom.get(bx.node).tag;
+		bool field = tag == StringName("select");
+		if (tag == StringName("input")) {
+			const String *type = dom.get_attribute(bx.node, StringName("type"));
+			String t = type ? type->to_lower() : String();
+			field = !(t == "checkbox" || t == "radio" || t == "range" || t == "color" || t == "image");
+		}
+		if (field) {
+			FontMetricsPx fm = font_metrics(s);
+			float content_h = bx.border_rect.size.y - bp_h;
+			float top = bx.border.top + bx.padding.top;
+			bx.first_baseline = top + MAX(0.0f, (content_h - (fm.ascent + fm.descent)) / 2.0f) + fm.ascent;
+			bx.last_baseline = bx.first_baseline;
+		}
+	}
+}
+
+void LayoutEngine::layout_replaced(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	FlowCtx ctx(*this);
+	ctx.layout_replaced_impl(p_box, p_space, p_cb_width, p_cb_height);
+}
+
+} // namespace HtmlUI
