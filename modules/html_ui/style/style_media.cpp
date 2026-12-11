@@ -234,9 +234,13 @@ String discrete_feature(const String &n, const MediaEval &me, bool &r_known) {
 		return env.pointer_fine ? "fine" : "coarse";
 	}
 	if (n == "prefers-contrast") {
-		return "no-preference";
+		static const char *const values[] = { "no-preference", "more", "less", "custom" };
+		return values[CLAMP(env.prefers_contrast, 0, 3)];
 	}
-	if (n == "forced-colors" || n == "inverted-colors") {
+	if (n == "forced-colors") {
+		return env.forced_colors ? "active" : "none";
+	}
+	if (n == "inverted-colors") {
 		return "none";
 	}
 	if (n == "update") {
@@ -260,7 +264,10 @@ String discrete_feature(const String &n, const MediaEval &me, bool &r_known) {
 	if (n == "scan") {
 		return "progressive";
 	}
-	if (n == "prefers-reduced-transparency" || n == "prefers-reduced-data") {
+	if (n == "prefers-reduced-transparency") {
+		return env.prefers_reduced_transparency ? "reduce" : "no-preference";
+	}
+	if (n == "prefers-reduced-data") {
 		return "no-preference";
 	}
 	r_known = false;

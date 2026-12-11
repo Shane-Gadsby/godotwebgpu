@@ -31,6 +31,7 @@
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
+#include "html_locale_format.h"
 #include "html_parser_decl.h"
 
 #include "core/config/project_settings.h"
@@ -40,6 +41,7 @@
 #include "core/object/class_db.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
+#include "scene/gui/color_rect.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "servers/display/display_server.h"
@@ -60,6 +62,8 @@ HtmlView::HtmlView() {
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	style_engine.set_user_agent_sheet_enabled(true);
+	localization.init(this); // localisation
+	dom.set_localizer(&localization);
 }
 
 // A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
@@ -83,6 +87,8 @@ void HtmlView::_on_child_renamed() {
 HtmlView::~HtmlView() {
 	_tooling_exit_tree();
 	_tooling_free();
+	_clear_overflow_overlay();
+	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
@@ -323,6 +329,8 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	localization.reset(); // localisation
+	localization.apply_root_attributes(dom);
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -344,28 +352,42 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	env.viewport_size = get_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds) {
-		int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
-		if (is_inside_tree() && get_window()) {
-			screen = ds->window_get_current_screen(get_window()->get_window_id());
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (!system_env.valid || now - system_env.polled_usec > 1000000) {
+		DisplayServer *ds = DisplayServer::get_singleton();
+		SystemEnv sys;
+		sys.valid = true;
+		sys.polled_usec = now;
+		if (ds) {
+			int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
+			if (is_inside_tree() && get_window()) {
+				screen = ds->window_get_current_screen(get_window()->get_window_id());
+			}
+			sys.device_pixel_ratio = ds->screen_get_scale(screen);
+			sys.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
+			sys.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
+			sys.prefers_contrast = ds->accessibility_should_increase_contrast() > 0 ? 1 : 0;
+			sys.touch_only = ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE);
 		}
-		env.device_pixel_ratio = ds->screen_get_scale(screen);
-		env.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
-		env.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
-		if (ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE)) {
-			env.hover = false;
-			env.pointer_fine = false;
-		}
+		system_env = sys;
+	}
+	env.device_pixel_ratio = system_env.device_pixel_ratio;
+	env.prefers_dark = system_env.prefers_dark;
+	env.prefers_reduced_motion = system_env.prefers_reduced_motion;
+	env.prefers_contrast = system_env.prefers_contrast;
+	if (system_env.touch_only) {
+		env.hover = false;
+		env.pointer_fine = false;
 	}
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
 	}
+	_apply_accessibility_environment(env);
 	return env;
 }
 
 static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
-	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
 }
 
 void HtmlView::queue_update() {
@@ -393,6 +415,7 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 void HtmlView::update_now() {
 	_update(true);
+	_refresh_overflow_report(); // localisation
 }
 
 Dictionary HtmlView::get_update_timings() const {
@@ -402,6 +425,19 @@ Dictionary HtmlView::get_update_timings() const {
 	d["layout"] = (int64_t)update_timings.layout;
 	d["display_list"] = (int64_t)update_timings.display_list;
 	d["paint"] = (int64_t)update_timings.paint;
+	return d;
+}
+
+Dictionary HtmlView::get_paint_stats() const {
+	const HtmlUI::CanvasPainter::Stats &st = painter.get_stats();
+	Dictionary d;
+	d["items"] = painter.count_items();
+	d["created"] = st.created;
+	d["kept"] = st.kept;
+	d["freed"] = st.freed;
+	d["rows"] = st.rows;
+	d["full"] = st.full;
+	d["updates"] = (int64_t)update_serial;
 	return d;
 }
 
@@ -470,8 +506,9 @@ void HtmlView::_update(bool p_force) {
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
 
-	// 3. Style.
+	// 3. Style. The controls' own parts (the thumb of a range, a select's picker) are elements the style pass styles.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
+		forms.sync_parts(*this); // forms
 		const bool changed = style_engine.update(dom, style_result, style_full);
 		style_full = false;
 		if (changed || style_engine.has_active_animations()) {
@@ -519,6 +556,17 @@ void HtmlView::_update(bool p_force) {
 				layout_engine.layout(dom, style_result, size, layout_tree);
 			}
 		}
+		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
+		for (int pass = 0; pass < 3; pass++) {
+			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this);
+			if (!forms.fit_parts(*this) && !placed) {
+				break;
+			}
+			if (style_engine.update(dom, style_result, false)) {
+				animating = true;
+			}
+			layout_engine.layout(dom, style_result, size, layout_tree);
+		}
 		_apply_scroll_offsets();
 		_position_slots();
 	} else if (root != INVALID_NODE && slots_dirty) {
@@ -527,6 +575,11 @@ void HtmlView::_update(bool p_force) {
 		layout_tree.clear();
 		display_list.clear();
 		painter.clear();
+	}
+	if (!laid_out && root != INVALID_NODE && forms.popup_needs_placing()) {
+		// The highlighted option of an open picker moved: scroll it into view (nothing else changed, so no layout ran).
+		const bool placed = forms.place_popup(*this);
+		(void)placed;
 	}
 
 	t_layout_done = OS::get_singleton()->get_ticks_usec();
@@ -557,6 +610,9 @@ void HtmlView::_update(bool p_force) {
 		paint_forced = false;
 		painted = true;
 	}
+	if (laid_out) {
+		a11y.mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
+	}
 	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
 	if (t_list_done < t_layout_done) {
 		t_list_done = t_layout_done; // Nothing to paint.
@@ -566,6 +622,7 @@ void HtmlView::_update(bool p_force) {
 	update_timings.layout = t_layout_done - t_style_done;
 	update_timings.display_list = t_list_done - t_layout_done;
 	update_timings.paint = t_paint_done - t_list_done;
+	update_serial++;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -617,6 +674,8 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
+	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
+	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	if (HtmlInputDevice::get_serial() != device_serial_seen) {
 		queue_update(); // another view saw the player switch device
 	}
@@ -627,6 +686,8 @@ void HtmlView::_frame(double p_delta) {
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
 	_tooling_tick(p_delta);
+	_a11y_frame();
+	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
@@ -732,7 +793,7 @@ void HtmlView::_position_slots() {
 	// A child Control that no slot names is not part of the layout: hide it, and bring it back when a slot appears.
 	for (int i = 0; i < get_child_count(); i++) {
 		Control *c = Object::cast_to<Control>(get_child(i));
-		if (!c || c->is_set_as_top_level() || matched.has(c)) {
+		if (!c || c == color_vision_rect || c->is_set_as_top_level() || matched.has(c)) {
 			continue;
 		}
 		if (c->is_visible()) {
@@ -816,6 +877,64 @@ Size2 HtmlView::get_minimum_size() const {
 // ---------------------------------------------------------------------------------------------------------------------
 // Notifications and cursor
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Localisation
+
+void HtmlView::set_auto_lang(bool p_enabled) {
+	if (localization.auto_lang == p_enabled) {
+		return;
+	}
+	localization.auto_lang = p_enabled;
+	retranslate();
+}
+
+void HtmlView::set_auto_direction(bool p_enabled) {
+	if (localization.auto_direction == p_enabled) {
+		return;
+	}
+	localization.auto_direction = p_enabled;
+	retranslate();
+}
+
+// Everything the page shows is asked again, and the root's lang and dir follow the locale, in one update.
+void HtmlView::retranslate() {
+	localization.invalidate_all(dom);
+	localization.apply_root_attributes(dom);
+	notify_changed(String()); // bindings that format with the locale (format_number ...) are evaluated again
+	style_full = true;
+	layout_forced = true;
+	paint_forced = true;
+	min_size_cache = Size2();
+	queue_update();
+	if (min_size_requested) {
+		update_minimum_size();
+	}
+}
+
+void HtmlView::set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language) {
+	Vector<Ref<Font>> fonts;
+	for (int i = 0; i < p_fonts.size(); i++) {
+		fonts.push_back(p_fonts[i]);
+	}
+	FontResolver::set_fallback_fonts(fonts, p_language);
+}
+
+String HtmlView::format_number(double p_value, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_number(p_value, p_decimals, p_locale);
+}
+
+String HtmlView::format_percent(double p_fraction, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_percent(p_fraction, p_decimals, p_locale);
+}
+
+String HtmlView::format_date(double p_unix_time, const String &p_style, const String &p_locale) {
+	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
+}
+
+void HtmlView::clear_fallback_fonts() {
+	FontResolver::clear_fallback_fonts();
+}
+
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	gamepad_connected = Input::get_singleton() && !Input::get_singleton()->get_connected_joypads().is_empty();
 	style_full = true;
@@ -826,6 +945,7 @@ void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_tooling_enter_tree();
+			system_env.valid = false; // Another window or screen may answer differently.
 			set_process_internal(true);
 			ensure_input_actions();
 			set_process_input(true); // the device the player uses (HtmlInputDevice) follows every input event, focused or not
@@ -836,15 +956,28 @@ void HtmlView::_notification(int p_what) {
 			style_full = true;
 			paint_forced = true;
 			queue_update();
+			_refresh_accessibility_settings();
+			if (ProjectSettings::get_singleton() && !ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
+				ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
+			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			_tooling_exit_tree();
+			if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
+				ProjectSettings::get_singleton()->disconnect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
+			}
 			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
 				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
 		} break;
 		case NOTIFICATION_CHILD_ORDER_CHANGED: {
 			_on_children_changed();
+		} break;
+		case NOTIFICATION_ACCESSIBILITY_UPDATE: {
+			_a11y_notification_update();
+		} break;
+		case NOTIFICATION_ACCESSIBILITY_INVALIDATE: {
+			a11y.reset_sync();
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
@@ -873,8 +1006,20 @@ void HtmlView::_notification(int p_what) {
 		case MainLoop::NOTIFICATION_OS_IME_UPDATE: {
 			forms.ime_update(*this); // forms
 		} break;
+		case NOTIFICATION_TRANSLATION_CHANGED: {
+			retranslate(); // localisation: the locale, the translations or the auto translate mode changed
+		} break;
+		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED: {
+			localization.apply_root_attributes(dom);
+			style_full = true;
+			queue_update();
+		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
+			drag_drop.mouse_exit(*this);
+		} break;
+		case NOTIFICATION_DRAG_END: {
+			drag_drop.notification(*this, p_what);
 		} break;
 		case NOTIFICATION_WM_GO_BACK_REQUEST: {
 			if (!external_action_routing && (has_focus() || _alive(focused))) {
@@ -943,6 +1088,9 @@ static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 }
 
 Control::CursorShape HtmlView::get_cursor_shape(const Point2 &p_pos) const {
+	if (drag_drop.is_active() && !drag_drop.is_foreign() && drag_drop.get_kind() != HtmlUI::DragDrop::KIND_KEYBOARD) {
+		return drag_drop.cursor();
+	}
 	const NodeId node = _node_at(p_pos);
 	if (node == INVALID_NODE) {
 		return Control::get_cursor_shape(p_pos);
@@ -1044,6 +1192,36 @@ Dictionary HtmlView::dump_layout() {
 
 Ref<HtmlElement> HtmlView::get_focused_element() {
 	return get_element_handle(get_focused_node());
+}
+
+void HtmlView::cancel_drag() {
+	drag_drop.cancel(*this);
+}
+
+bool HtmlView::pick_up(const Ref<HtmlElement> &p_element) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), false, "The element is not valid.");
+	return drag_drop.pick_up(*this, p_element->get_node());
+}
+
+bool HtmlView::put_down() {
+	return drag_drop.put_down(*this);
+}
+
+// A drag from a Control (or one of this page's, handed to Godot's drag and drop when it left the view) is over the page.
+bool HtmlView::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
+	HtmlView *self = const_cast<HtmlView *>(this);
+	if (self->drag_drop.can_drop(*self, p_point, p_data)) {
+		return true;
+	}
+	return Control::can_drop_data(p_point, p_data);
+}
+
+void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
+	if (drag_drop.is_active() && drag_drop.is_accepting()) {
+		drag_drop.drop(*this, p_point, p_data);
+		return;
+	}
+	Control::drop_data(p_point, p_data);
 }
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
@@ -1428,6 +1606,22 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+	ClassDB::bind_method(D_METHOD("set_auto_lang", "enabled"), &HtmlView::set_auto_lang);
+	ClassDB::bind_method(D_METHOD("get_auto_lang"), &HtmlView::get_auto_lang);
+	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
+	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
+	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 
@@ -1469,12 +1663,21 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("highlight_element", "element"), &HtmlView::highlight_element);
 	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
 	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at);
+	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
+	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
+	ClassDB::bind_method(D_METHOD("cancel_drag"), &HtmlView::cancel_drag);
+	ClassDB::bind_method(D_METHOD("pick_up", "element"), &HtmlView::pick_up);
+	ClassDB::bind_method(D_METHOD("put_down"), &HtmlView::put_down);
+	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
+	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
+	_bind_accessibility_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);

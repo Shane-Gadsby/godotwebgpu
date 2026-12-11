@@ -927,8 +927,8 @@ void HtmlView::_sync_device() {
 		return;
 	}
 	const uint32_t serial = HtmlInputDevice::get_serial();
-	const uint16_t all = STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH;
-	const uint16_t want = HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD ? STATE_DEVICE_GAMEPAD : (HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_TOUCH ? STATE_DEVICE_TOUCH : STATE_DEVICE_KEYBOARD);
+	const uint32_t all = STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH;
+	const uint32_t want = HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD ? STATE_DEVICE_GAMEPAD : (HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_TOUCH ? STATE_DEVICE_TOUCH : STATE_DEVICE_KEYBOARD);
 	if (serial == device_serial_seen && (dom.get(root).state & all) == want) {
 		return;
 	}

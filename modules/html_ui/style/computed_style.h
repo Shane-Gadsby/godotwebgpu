@@ -181,6 +181,14 @@ enum TextWrapMode : uint8_t {
 	TEXT_WRAP,
 	TEXT_NOWRAP
 };
+enum UnicodeBidi : uint8_t {
+	UNICODE_BIDI_NORMAL,
+	UNICODE_BIDI_EMBED,
+	UNICODE_BIDI_ISOLATE,
+	UNICODE_BIDI_BIDI_OVERRIDE,
+	UNICODE_BIDI_ISOLATE_OVERRIDE,
+	UNICODE_BIDI_PLAINTEXT
+};
 enum WordBreak : uint8_t {
 	WORD_BREAK_NORMAL,
 	WORD_BREAK_BREAK_ALL,
@@ -194,6 +202,13 @@ enum OverflowWrap : uint8_t {
 enum TextOverflow : uint8_t {
 	TEXT_OVERFLOW_CLIP,
 	TEXT_OVERFLOW_ELLIPSIS
+};
+// content-visibility (CSS Containment 2). AUTO skips painting an element that is off screen and clips what it paints to its padding
+// box (paint containment); HIDDEN never paints its contents. Layout is not skipped (no contain-intrinsic-size yet).
+enum ContentVisibility : uint8_t {
+	CONTENT_VISIBILITY_VISIBLE,
+	CONTENT_VISIBILITY_AUTO,
+	CONTENT_VISIBILITY_HIDDEN
 };
 // container-type (CSS Containment 3). SIZE contains both axes, INLINE_SIZE the inline one.
 enum ContainerType : uint8_t {
@@ -588,6 +603,8 @@ struct ComputedStyle {
 	WordBreak word_break = WORD_BREAK_NORMAL;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
+	UnicodeBidi unicode_bidi = UNICODE_BIDI_NORMAL;
+	StringName lang; // Inherited: the `lang` attribute of the nearest element that has one (the language of the text, for font choice and shaping).
 	uint8_t tab_size = 8;
 	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
 	bool font_kerning = true;
@@ -601,7 +618,17 @@ struct ComputedStyle {
 	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
+	// touch-action (not inherited; the view intersects it up the ancestors): which touch gestures the page leaves to the view.
+	enum TouchActionBits : uint8_t {
+		TOUCH_PAN_X = 1,
+		TOUCH_PAN_Y = 2,
+		TOUCH_PINCH_ZOOM = 4,
+		TOUCH_DOUBLE_TAP = 8,
+		TOUCH_ACTION_AUTO = 15,
+	};
+	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
+	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
@@ -689,7 +716,16 @@ struct ComputedStyle {
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
+	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 
+	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
+	// (inherited; `auto` leaves the colour to the control), resize (0 none, 1 both, 2 horizontal, 3 vertical).
+	uint8_t appearance = 0;
+	bool accent_auto = true;
+	Color accent_color;
+	bool caret_auto = true;
+	Color caret_color;
+	uint8_t resize = 0;
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits

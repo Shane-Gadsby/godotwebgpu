@@ -83,6 +83,7 @@ struct IndexedSelector {
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	uint32_t hashes[4] = {};
 	uint8_t hash_count = 0;
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4): the rule applies only for those appearances (see collect_matches()).
 };
 
 // Counting Bloom filter over the tags, ids and classes of the current element's ancestors.
@@ -252,13 +253,13 @@ struct StyleEngine::Impl {
 	HashMap<StringName, uint8_t> inv_id;
 	HashMap<StringName, uint8_t> inv_attr;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
-	uint16_t inv_state_descendants = 0, inv_state_siblings = 0;
+	uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
 	// A state pseudo-class (:hover, :focus...) on a compound that is not a selector's subject (`.slot:hover .tooltip`),
 	// indexed by what it can reach, like Blink's invalidation sets: a state change on E only restyles the descendants
 	// and following siblings that the selector's subject can be (its id, class or tag), and only when E matches the
 	// compound the state sits on. A state inside :is()/:not() arguments keeps using inv_state_descendants/siblings.
 	struct StateInvalidationSet {
-		uint16_t bits = 0; // The ElementState bits of the compound's state pseudo-classes.
+		uint32_t bits = 0; // The ElementState bits of the compound's state pseudo-classes.
 		uint8_t flags = 0; // INV_DESCENDANTS / INV_SIBLINGS.
 		bool compound_empty = true; // Nothing but state pseudo-classes: every element matches.
 		SimpleSelectorType key_type = SEL_UNIVERSAL; // The subject's id, class or tag; SEL_UNIVERSAL: none, the whole subtree.
@@ -341,7 +342,7 @@ struct StyleEngine::Impl {
 		StringName tag;
 		StringName id;
 		LocalVector<StringName> classes; // Only those a selector names, sorted.
-		uint16_t state = 0;
+		uint32_t state = 0;
 		bool is_root = false;
 		uint32_t hints = 0; // The presentational hints the element's attributes (and a table's or body's above it) ask for: an id of their text, 0 for none.
 		uint64_t sig[FP_WORDS] = {};
@@ -350,7 +351,7 @@ struct StyleEngine::Impl {
 	bool fp_ok = true; // false: more leaves than fit; element sharing is off, the cascade-signature sharing still works.
 	HashSet<StringName> fp_classes;
 	HashSet<StringName> fp_ids;
-	uint16_t fp_state_mask = 0;
+	uint32_t fp_state_mask = 0;
 	LocalVector<FpLeaf> fp_leaves;
 	HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
 	HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
@@ -394,7 +395,7 @@ struct StyleEngine::Impl {
 	const DeclSet *get_inline_set(const Dom &p_dom, NodeId p_node);
 
 	// ---- cascade (style_engine.cpp) ----
-	void collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out);
+	void collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent = nullptr);
 	void consider(CascadeResult &r_out, const ExpandedDecl &p_decl, const DeclSet *p_set, uint32_t p_specificity, bool p_inline);
 	void compute_style(const Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, PseudoElement p_pseudo, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	void apply_plain_declarations(const Vector<CssDeclaration> &p_decls, const String *p_base, ComputedStyle &r_style, const ComputedStyle *p_parent, const Dom *p_dom, NodeId p_node);

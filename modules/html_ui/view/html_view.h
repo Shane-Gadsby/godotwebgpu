@@ -37,16 +37,21 @@
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
+#include "html_accessibility.h"
 #include "html_binding.h" // binding
 #include "html_component.h" // components
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
 #include "html_input_glyphs.h"
+#include "html_localization.h" // localisation
+#include "html_view_interaction.h" // drag and drop, pointers, gestures
 
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
+#include "core/variant/typed_array.h"
 #include "scene/gui/control.h"
+#include "scene/resources/font.h"
 
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
@@ -80,6 +85,37 @@ public:
 		DEBUG_DRAW_PAINT_FLASH, // the regions recorded again by an update flash red and fade out
 	};
 
+	// Accessibility preferences (view/html_view_accessibility.cpp). Auto asks the project settings under
+	// html_ui/accessibility/, and those the operating system.
+	enum ColorScheme {
+		COLOR_SCHEME_AUTO,
+		COLOR_SCHEME_LIGHT,
+		COLOR_SCHEME_DARK,
+	};
+	enum MotionPreference {
+		MOTION_AUTO,
+		MOTION_NO_PREFERENCE,
+		MOTION_REDUCE,
+	};
+	enum ContrastPreference {
+		CONTRAST_AUTO,
+		CONTRAST_NO_PREFERENCE,
+		CONTRAST_MORE,
+		CONTRAST_LESS,
+	};
+	enum ForcedColors {
+		FORCED_COLORS_AUTO,
+		FORCED_COLORS_NONE,
+		FORCED_COLORS_ACTIVE,
+	};
+	enum ColorVision {
+		COLOR_VISION_NONE,
+		COLOR_VISION_PROTANOPIA,
+		COLOR_VISION_DEUTERANOPIA,
+		COLOR_VISION_TRITANOPIA,
+		COLOR_VISION_ACHROMATOPSIA,
+	};
+
 	struct NodeRef {
 		HtmlUI::NodeId id = HtmlUI::INVALID_NODE;
 		uint32_t generation = 0;
@@ -89,8 +125,13 @@ private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
+	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
+	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 	friend class HtmlUI::Inspector; // tooling: the remote inspector
+	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
+	friend class HtmlUI::AccessibilityBuilder;
+	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 
 	struct Listener {
 		StringName type;
@@ -127,7 +168,17 @@ private:
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
+	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
+	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
+	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
+	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	bool report_text_overflow = false;
+	uint64_t overflow_version = UINT64_MAX;
+	String overflow_names;
+	RID overflow_item;
+	void _refresh_overflow_report();
+	void _clear_overflow_overlay();
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -147,6 +198,7 @@ private:
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
 	} update_timings;
+	uint64_t update_serial = 0; // Counts the updates that did work, so a profiler knows whether get_update_timings() is new.
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -154,6 +206,18 @@ private:
 	Size2 min_size_cache;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
+	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
+	// is a portal call on Linux) and almost never change: they are asked once a second, not on every update.
+	struct SystemEnv {
+		uint64_t polled_usec = 0;
+		bool valid = false;
+		float device_pixel_ratio = 1.0f;
+		bool prefers_dark = false;
+		bool prefers_reduced_motion = false;
+		int prefers_contrast = 0;
+		bool touch_only = false;
+	};
+	mutable SystemEnv system_env;
 	bool gamepad_connected = false;
 	Size2 laid_out_size = Size2(-1, -1);
 
@@ -200,6 +264,29 @@ private:
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
 
+	// ---- Accessibility ----
+	HtmlUI::Accessibility a11y{ this };
+	ColorScheme color_scheme = COLOR_SCHEME_AUTO;
+	MotionPreference reduced_motion = MOTION_AUTO;
+	ContrastPreference contrast = CONTRAST_AUTO;
+	ForcedColors forced_colors = FORCED_COLORS_AUTO;
+	float text_scale = 1.0f;
+	float min_font_size = 0.0f;
+	ColorVision color_vision = COLOR_VISION_NONE;
+	bool color_vision_correction = false;
+	Ref<ShaderMaterial> color_vision_material;
+	class ColorRect *color_vision_rect = nullptr;
+	struct ProjectAccessibility { // html_ui/accessibility/* as last read
+		int color_scheme = 0, reduced_motion = 0, contrast = 0, forced_colors = 0, color_vision = 0;
+		float text_scale = 1.0f, min_font_size = 0.0f;
+		bool color_vision_correction = false;
+	} project_a11y;
+	void _refresh_accessibility_settings();
+	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
+	void _update_color_vision();
+	void _a11y_frame();
+	void _a11y_notification_update();
+	static void _bind_accessibility_methods();
 	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
 	struct ModalEntry {
 		NodeRef dialog;
@@ -393,9 +480,13 @@ protected:
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
+	virtual RID get_focused_accessibility_element() const override;
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
+	// Drag and drop onto the page, from a Control or from the page itself once Godot's drag and drop has it.
+	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override;
+	virtual void drop_data(const Point2 &p_point, const Variant &p_data) override;
 
 protected:
 public:
@@ -427,6 +518,23 @@ public:
 	bool get_bind_poll() const { return bindings.get_poll(); }
 	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
 	bool get_bind_preview() const { return bindings.get_preview(); }
+
+	// ---- Localisation (view/html_localization.cpp) ----
+	void set_auto_lang(bool p_enabled);
+	bool get_auto_lang() const { return localization.auto_lang; }
+	void set_auto_direction(bool p_enabled);
+	bool get_auto_direction() const { return localization.auto_direction; }
+	void retranslate();
+	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void clear_fallback_fonts();
+	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
+	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());
+	static String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String());
+	static String format_date(double p_unix_time, const String &p_style = "medium", const String &p_locale = String());
+	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
+	void set_report_text_overflow(bool p_enabled);
+	bool get_report_text_overflow() const { return report_text_overflow; }
+	Array find_text_overflows() const;
 	void notify_changed(const String &p_path = String());
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
@@ -478,6 +586,7 @@ public:
 	String edit_sheet_declaration(int p_sheet_index, int p_rule_index, int p_declaration_index, const String &p_value);
 	// The views in the scene tree, for the inspector.
 	static const LocalVector<HtmlView *> &get_live_views();
+	Dictionary get_paint_stats() const;
 	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
 	void _set_text(const String &p_text, bool p_emit_signal = false);
 	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send
@@ -489,6 +598,14 @@ public:
 	void _vk_test_set(int p_height);
 	Ref<HtmlElement> get_focused_element();
 
+	// Drag and drop (view/html_view_drag.cpp). A pick-up is the keyboard and gamepad way to drag: the element is carried,
+	// focus navigation moves between the targets that accept it, put_down() drops it and cancel_drag() gives it up.
+	bool is_dragging() const { return drag_drop.is_active(); }
+	void cancel_drag();
+	bool pick_up(const Ref<HtmlElement> &p_element);
+	bool put_down();
+	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
+	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
 	// Scopes, screens, actions, prompts and gamepad comfort (view/html_view_scopes.cpp; DESIGN.md "Screens and input").
 	void set_inert(bool p_inert);
 	bool is_inert() const { return view_inert; }
@@ -541,6 +658,32 @@ public:
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
+	// ---- Accessibility (view/html_view_accessibility.cpp; DESIGN.md "Accessibility") ----
+	void set_color_scheme(ColorScheme p_scheme);
+	ColorScheme get_color_scheme() const { return color_scheme; }
+	void set_reduced_motion(MotionPreference p_preference);
+	MotionPreference get_reduced_motion() const { return reduced_motion; }
+	void set_contrast(ContrastPreference p_preference);
+	ContrastPreference get_contrast() const { return contrast; }
+	void set_forced_colors(ForcedColors p_mode);
+	ForcedColors get_forced_colors() const { return forced_colors; }
+	void set_text_scale(float p_scale);
+	float get_text_scale() const { return text_scale; }
+	void set_min_font_size(float p_size);
+	float get_min_font_size() const { return min_font_size; }
+	void set_color_vision(ColorVision p_mode);
+	ColorVision get_color_vision() const { return color_vision; }
+	void set_color_vision_correction(bool p_correct);
+	bool get_color_vision_correction() const { return color_vision_correction; }
+	void refresh_accessibility_settings() { _refresh_accessibility_settings(); } // after changing html_ui/accessibility/* from script
+	Array audit_accessibility();
+	Dictionary get_accessibility_tree();
+	String get_accessibility_tree_text();
+	void announce(const String &p_text, bool p_assertive = false);
+	HtmlUI::Accessibility &get_accessibility() { return a11y; }
+	// What a screen reader asked an element to do (the callable behind each accessibility action).
+	void _accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action);
+
 	// ---- Native API (HtmlElement, tests, other packages) ----
 	HtmlUI::Dom &get_dom() { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
@@ -548,6 +691,8 @@ public:
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
+	HtmlUI::DragDrop &get_drag_drop() { return drag_drop; }
+	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
@@ -589,7 +734,10 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
-	void process_frame_for_test(double p_delta) { _frame(p_delta); }
+	void process_frame_for_test(double p_delta) {
+		pointers.advance_test_clock(p_delta);
+		_frame(p_delta);
+	}
 
 	HtmlView();
 	~HtmlView();
@@ -598,3 +746,8 @@ public:
 VARIANT_ENUM_CAST(HtmlView::Direction);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
 VARIANT_ENUM_CAST(HtmlView::DebugDraw);
+VARIANT_ENUM_CAST(HtmlView::ColorScheme);
+VARIANT_ENUM_CAST(HtmlView::MotionPreference);
+VARIANT_ENUM_CAST(HtmlView::ContrastPreference);
+VARIANT_ENUM_CAST(HtmlView::ForcedColors);
+VARIANT_ENUM_CAST(HtmlView::ColorVision);

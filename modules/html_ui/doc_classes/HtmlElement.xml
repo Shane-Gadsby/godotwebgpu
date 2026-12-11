@@ -206,6 +206,55 @@
 
 			</description>
 		</method>
+		<method name="check_validity" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the control satisfies its constraints ([code]required[/code], [code]minlength[/code], [code]pattern[/code], the type, [code]min[/code], [code]max[/code], [code]step[/code], a custom message). On a [code]form[/code], whether every control in it does. Fires a cancelable [code]invalid[/code] event on each control that does not.
+			</description>
+		</method>
+		<method name="report_validity" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Like [method check_validity], and focuses the first invalid control and shows its message in a bubble under it (the [code]::-godot-validation-bubble[/code] part).
+			</description>
+		</method>
+		<method name="will_validate" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the constraints apply to this element: not disabled, not hidden, not a button, not read-only.
+			</description>
+		</method>
+		<method name="get_validation_message" qualifiers="const">
+			<return type="String" />
+			<description>
+				The message that says why the control is invalid, or an empty string when it is valid.
+			</description>
+		</method>
+		<method name="set_custom_validity">
+			<return type="void" />
+			<param index="0" name="message" type="String" />
+			<description>
+				Makes the control invalid with [param message], until it is set to an empty string.
+			</description>
+		</method>
+		<method name="get_validity" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The validity state: the booleans [code]value_missing[/code], [code]type_mismatch[/code], [code]pattern_mismatch[/code], [code]too_long[/code], [code]too_short[/code], [code]range_underflow[/code], [code]range_overflow[/code], [code]step_mismatch[/code], [code]bad_input[/code], [code]custom_error[/code] and [code]valid[/code].
+			</description>
+		</method>
+		<method name="request_submit" qualifiers="const">
+			<return type="void" />
+			<description>
+				Submits the form as a submit button would: not while a control is invalid (the first one is shown instead), otherwise by firing [code]submit[/code].
+			</description>
+		</method>
+		<method name="reset_form" qualifiers="const">
+			<return type="void" />
+			<description>
+				Fires [code]reset[/code] on the form and, unless it is cancelled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
+			</description>
+		</method>
 		<method name="matches">
 			<return type="bool" />
 			<param index="0" name="selector" type="String" />
@@ -287,6 +336,27 @@
 			<return type="void" />
 			<description>
 				Dispatches a click as the mouse would, including the default action.
+			</description>
+		</method>
+		<method name="set_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Sends the pointer events (and the mouse events of the mouse) of [param pointer_id] to this element until the pointer is released, wherever the pointer goes: the way to build a slider thumb or a joystick. Call it from a [code]pointerdown[/code] listener. [code]gotpointercapture[/code] follows; [code]lostpointercapture[/code] when the pointer lifts or [method release_pointer_capture] is called. A touch is captured by the element it lands on without asking. The pointer must be down: the mouse has id 1 and a touch 2 plus its finger index.
+			</description>
+		</method>
+		<method name="release_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Ends this element's capture of [param pointer_id].
+			</description>
+		</method>
+		<method name="has_pointer_capture" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Returns [code]true[/code] when this element has captured [param pointer_id] (or has just asked to).
 			</description>
 		</method>
 		<method name="scroll_into_view">

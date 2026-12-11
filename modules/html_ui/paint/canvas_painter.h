@@ -84,7 +84,8 @@ private:
 		Kind kind = RUN;
 		RID item;
 		uint64_t key = 0; // what this node itself draws (a run: its ops; a group: the push op)
-		uint64_t content = 0; // key and the keys of everything below
+		uint64_t content = 0; // key and the keys of everything below (and, for a layer, its params)
+		uint64_t params = 0; // LAYER: the transform and the exact opacity, which a match updates in place instead of recording again
 		uint64_t digest = 0; // only with record_digest: what was recorded
 		uint64_t rows_digest = 0; // only with record_digest: the contents of its rows when it was recorded
 		int row_start = 0;
@@ -101,6 +102,7 @@ private:
 		Node::Kind kind = Node::RUN;
 		uint64_t key = 0;
 		uint64_t content = 0;
+		uint64_t params = 0; // LAYER: see Node::params
 		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
 		bool nearest = false; // RUN: its images sample with nearest filtering
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
@@ -134,7 +136,6 @@ private:
 
 	bool record_digest = false;
 	bool track_repaints = false;
-	int live_items = 0; // canvas items the painter has made and not freed
 	uint64_t cur_digest = 0;
 
 	RID _new_item(RID p_parent);
@@ -159,6 +160,8 @@ private:
 	Node *_create_node(Node *p_parent, int p_spec);
 	void _record_run(Node *p_node, const Spec &p_spec);
 	void _record_group(Node *p_node, const Spec &p_spec);
+	void _apply_layer(Node *p_node, const PaintOp &p_op);
+	uint64_t _layer_params(const PaintOp &p_op) const;
 	void _free_node(Node *p_node);
 	void _clear_tree();
 	uint64_t _fold_digest(const Node *p_node) const;
@@ -183,7 +186,8 @@ public:
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
 	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
 	const Stats &get_stats() const { return stats; }
-	int get_live_item_count() const { return live_items; }
+	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
+	int count_items() const;
 	bool is_available() const;
 
 	// Tests: with this on, every recorded node keeps a digest of what was recorded (rects, colours, data rows, glyphs) that

@@ -31,6 +31,7 @@
 #include "html_binding.h"
 
 #include "form_controls.h"
+#include "html_locale_format.h"
 #include "html_view.h"
 
 #include "core/io/json.h"
@@ -60,12 +61,42 @@ protected:
 				r_ret = *v;
 				return true;
 			}
+		} else if (Object *o = target.get_validated_object()) {
+			bool valid = false;
+			const Variant v = o->get(p_name, &valid);
+			if (valid) {
+				r_ret = v;
+				return true;
+			}
 		}
 		return false;
 	}
 
 public:
 	void set_target(const Variant &p_target) { target = p_target; }
+
+	// The locale helpers a binding expression can call next to the model's own members: `format_number(score)`,
+	// `format_percent(hp / max_hp)`, `format_date(stamp, "long")`. Anything else goes to the model when that is an Object.
+	virtual Variant call_const(const StringName &p_method, const Variant **p_args, int p_argcount, Callable::CallError &r_error) override {
+		const String m = p_method;
+		auto arg_or = [&](int p_i, const Variant &p_default) { return p_i < p_argcount ? *p_args[p_i] : p_default; };
+		r_error.error = Callable::CallError::CALL_OK;
+		if (m == "format_number" && p_argcount >= 1 && p_argcount <= 3) {
+			return HtmlUI::LocaleFormat::format_number(*p_args[0], arg_or(1, -1), arg_or(2, String()));
+		}
+		if (m == "format_percent" && p_argcount >= 1 && p_argcount <= 3) {
+			return HtmlUI::LocaleFormat::format_percent(*p_args[0], arg_or(1, 0), arg_or(2, String()));
+		}
+		if (m == "format_date" && p_argcount >= 1 && p_argcount <= 3) {
+			return HtmlUI::LocaleFormat::format_date(*p_args[0], arg_or(1, "medium"), arg_or(2, String()), true);
+		}
+		if (Object *o = target.get_validated_object()) {
+			if (o->has_method(p_method)) {
+				return o->call_const(p_method, p_args, p_argcount, r_error);
+			}
+		}
+		return Object::call_const(p_method, p_args, p_argcount, r_error);
+	}
 };
 
 } // namespace HtmlUI
@@ -1311,6 +1342,9 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 			return ST_UNAVAILABLE;
 		}
 		base = m.get_validated_object();
+		if (base && p_program.text.find("format_") >= 0) {
+			base = nullptr; // an expression that calls a locale helper goes through the proxy, which forwards to the model
+		}
 		if (!base) {
 			if (!proxy) {
 				proxy = memnew(HtmlBindProxy);

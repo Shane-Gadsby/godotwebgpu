@@ -74,7 +74,7 @@ enum DirtyFlags : uint8_t {
 };
 
 // Element state the selector engine reads (:hover, :focus, ...). Kept as bits so invalidation can diff them.
-enum ElementState : uint16_t {
+enum ElementState : uint32_t {
 	STATE_HOVER = 1 << 0,
 	STATE_ACTIVE = 1 << 1,
 	STATE_FOCUS = 1 << 2,
@@ -90,6 +90,16 @@ enum ElementState : uint16_t {
 	STATE_DEVICE_KEYBOARD = 1 << 12, // On the document element only: the input device last used (:-godot-device(keyboard)).
 	STATE_DEVICE_GAMEPAD = 1 << 13,
 	STATE_DEVICE_TOUCH = 1 << 14,
+	STATE_DRAGGING = 1 << 15, // :-godot-dragging, the source element of a drag.
+	STATE_DROP_TARGET = 1 << 16, // :-godot-drop-target, the element a dragover was accepted on.
+	STATE_DRAG_IMAGE = 1 << 17, // :-godot-drag-image, only while the drag image is being captured.
+	STATE_OPEN = 1 << 18, // :open, a select's picker is showing.
+	STATE_INVALID = 1 << 19, // :invalid (the constraint validation said so); :valid is its absence on a control that is a candidate.
+	STATE_USER_INVALID = 1 << 20, // :user-invalid, :invalid after the user interacted.
+	STATE_OUT_OF_RANGE = 1 << 21,
+	STATE_INDETERMINATE = 1 << 22,
+	STATE_SELECTED = 1 << 23, // :-godot-selected
+	STATE_USER_VALID = 1 << 24,
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -103,7 +113,7 @@ enum InvalidationKind : uint8_t {
 struct StyleInvalidation {
 	NodeId node = INVALID_NODE;
 	InvalidationKind kind = INVALIDATE_CLASS;
-	uint16_t state_bits = 0;
+	uint32_t state_bits = 0;
 	StringName name;
 };
 
@@ -117,7 +127,13 @@ struct Attribute {
 struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
-	uint16_t state = 0;
+	uint32_t state = 0;
+	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
+	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
+	// is a child of its control, after the control's own children; children, innerHTML, textContent and the structural
+	// selectors all skip it. Its tag is the reserved name of the part (`-godot-pe-slider-thumb`), which is what the
+	// pseudo-element selectors (`input::-webkit-slider-thumb`) match.
+	bool internal = false;
 	uint32_t generation = 0;
 
 	NodeId parent = INVALID_NODE;
@@ -136,14 +152,35 @@ struct Node {
 
 	// Text and comments.
 	String text;
+	// Localisation (view/html_localization.h): what a text node shows, cached against the source text it was made from and
+	// Dom::localization_generation. Reading it is Dom::get_display_text().
+	mutable String display_text;
+	mutable String display_source;
+	mutable uint32_t display_generation = 0;
 
 	// Per-node slot for the style engine (index into StyleEngine's computed style storage) and for script data.
 	int32_t style_index = -1;
 	uint64_t user_data = 0;
 };
 
+class Dom;
+
+// Translates what a page shows without touching the DOM: the text of a text node and the value of a translatable attribute
+// (placeholder, title, alt, aria-label, a button's value). The source stays in the DOM (textContent, innerHTML and the
+// editor see it); layout and the form controls read the translated form through Dom::get_display_text() and
+// Dom::get_display_attribute(). Implemented by the view (view/html_localization.cpp).
+class TextLocalizer {
+public:
+	virtual ~TextLocalizer() {}
+	// Returns true and the text to show when the node is translated; false to show the source.
+	virtual bool localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out) = 0;
+	virtual bool localize_attribute(const Dom &p_dom, NodeId p_element, const StringName &p_name, const String &p_source, String &r_out) = 0;
+};
+
 class Dom {
 	LocalVector<Node> nodes;
+	TextLocalizer *localizer = nullptr;
+	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
 	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	bool id_index_dirty = true;
@@ -154,7 +191,7 @@ class Dom {
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
-	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits = 0);
+	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits = 0);
 
 	// Position of each element among its parent's element children, for :nth-child() on long lists (a walk per element is
 	// quadratic). Filled a parent at a time, thrown away when the document changes.
@@ -192,6 +229,19 @@ public:
 	NodeId create_element(const StringName &p_tag);
 	NodeId create_text(const String &p_text);
 	NodeId create_comment(const String &p_text);
+	// Makes a part of p_host (see Node::internal) and appends it after the host's children.
+	NodeId create_internal(NodeId p_host, const StringName &p_tag);
+	// The children of p_node the script can see: the chain stops at the first internal part.
+	_FORCE_INLINE_ NodeId public_first_child(NodeId p_node) const {
+		const NodeId c = nodes[p_node].first_child;
+		return c != INVALID_NODE && nodes[c].internal ? INVALID_NODE : c;
+	}
+	_FORCE_INLINE_ NodeId public_next_sibling(NodeId p_node) const {
+		const NodeId c = nodes[p_node].next_sibling;
+		return c != INVALID_NODE && nodes[c].internal ? INVALID_NODE : c;
+	}
+	// The first internal part of p_node, or INVALID_NODE.
+	NodeId first_internal_child(NodeId p_node) const;
 
 	// Tree mutation. Each marks the affected nodes dirty and bumps the version.
 	void append_child(NodeId p_parent, NodeId p_child);
@@ -211,9 +261,15 @@ public:
 
 	void set_text(NodeId p_node, const String &p_text); // Text and comment nodes.
 	String get_text_content(NodeId p_node) const; // Concatenated descendant text, like Node.textContent.
+	// The localisation hooks. Without a localizer (or for a node it leaves alone) these are the source.
+	void set_localizer(TextLocalizer *p_localizer) { localizer = p_localizer; }
+	void bump_localization() { localization_generation++; }
+	const String &get_display_text(NodeId p_text_node) const;
+	String get_display_attribute(NodeId p_element, const StringName &p_name) const; // Empty when the attribute is absent.
+	String get_display_text_content(NodeId p_node) const; // get_text_content() of what is shown.
 	void set_text_content(NodeId p_node, const String &p_text); // Replaces all children with one text node.
 
-	void set_state(NodeId p_node, uint16_t p_state_bits, bool p_on); // Marks style dirty on change.
+	void set_state(NodeId p_node, uint32_t p_state_bits, bool p_on); // Marks style dirty on change.
 
 	NodeId get_element_by_id(const StringName &p_id);
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.

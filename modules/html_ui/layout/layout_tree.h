@@ -148,6 +148,7 @@ struct Box {
 	Rect2 border_rect;
 	EdgeSizes margin, border, padding; // used values, px
 	float first_baseline = NAN; // view-space y, NAN when none
+	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
 	Vector2 scroll_offset; // current scroll position (set by the view)
@@ -374,6 +375,11 @@ public:
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font);
 	static void clear_font_faces();
 	static Ref<Font> resolve(const ComputedStyle &p_style);
+	// Fallback faces for glyphs the page's fonts lack (CJK, Arabic, Hebrew, Thai, the Indic scripts ...): p_language "" is the
+	// general list, `ja`, `zh-hans`, `zh-hant`, `ko` ... the faces to try first for text in that language. Replaces what the
+	// project settings `html_ui/text/fallback_fonts` and `html_ui/text/fallback_fonts_by_language` gave for it.
+	static void set_fallback_fonts(const Vector<Ref<Font>> &p_fonts, const String &p_language = String());
+	static void clear_fallback_fonts();
 
 	// MSDF text (paint/text_rendering.h). Layout always measures with the bitmap fonts of resolve(); only painting draws from
 	// the MSDF ones, with the same glyph indices and (within rounding) the same advances. Every face has a twin of itself with

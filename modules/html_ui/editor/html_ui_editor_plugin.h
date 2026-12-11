@@ -169,6 +169,8 @@ class HtmlUIEditor : public EditorDock {
 	LineEdit *new_attribute_value = nullptr;
 	LineEdit *element_text = nullptr;
 	Tree *events_tree = nullptr;
+	ItemList *audit_list = nullptr; // the Accessibility tab: what HtmlView.audit_accessibility() found
+	Array audit_issues;
 
 	// Source.
 	CheckButton *source_toggle = nullptr;
@@ -189,6 +191,8 @@ class HtmlUIEditor : public EditorDock {
 	void _refresh_styles();
 	void _refresh_attributes();
 	void _refresh_events();
+	void _audit_run();
+	void _audit_selected(int p_index);
 	void _refresh_overlay();
 	void _update_stage_size();
 	void _apply_zoom();

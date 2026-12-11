@@ -48,6 +48,12 @@ static bool _attribute_affects_only_style(const StringName &p_name) {
 	return s.begins_with("data-") || s.begins_with("aria-");
 }
 
+// An attribute that decides whether, and how, the text below an element is translated.
+static bool _attribute_affects_localization(const StringName &p_name) {
+	static const StringName translate_name("translate");
+	return p_name == translate_name || String(p_name).begins_with("data-tr");
+}
+
 static _FORCE_INLINE_ bool _is_ascii_ws(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\f' || p_c == '\r';
 }
@@ -93,7 +99,7 @@ void Dom::clear() {
 
 // ---- Dirty marking ----
 
-void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits) {
+void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits) {
 	if (style_invalidations.size() >= 1024) {
 		invalidations_overflowed = true; // Nobody is consuming them (a Dom without a style engine): stop growing.
 		return;
@@ -275,6 +281,22 @@ NodeId Dom::create_comment(const String &p_text) {
 	return id;
 }
 
+NodeId Dom::create_internal(NodeId p_host, const StringName &p_tag) {
+	ERR_FAIL_COND_V(!is_alive(p_host) || nodes[p_host].type != NODE_ELEMENT, INVALID_NODE);
+	const NodeId id = create_element(p_tag);
+	nodes[id].internal = true;
+	append_child(p_host, id);
+	return id;
+}
+
+NodeId Dom::first_internal_child(NodeId p_node) const {
+	NodeId first = INVALID_NODE;
+	for (NodeId c = nodes[p_node].last_child; c != INVALID_NODE && nodes[c].internal; c = nodes[c].prev_sibling) {
+		first = c;
+	}
+	return first;
+}
+
 // ---- Tree mutation ----
 
 bool Dom::_can_insert(NodeId p_parent, NodeId p_child) const {
@@ -350,6 +372,10 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	}
 	if (nodes[p_child].parent != INVALID_NODE) {
 		remove_child(p_child);
+	}
+	if (p_reference == INVALID_NODE && !nodes[p_child].internal) {
+		// The parts of a control stay after the children the script adds.
+		p_reference = first_internal_child(p_parent);
 	}
 
 	const bool appended = p_reference == INVALID_NODE;
@@ -524,6 +550,10 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		}
 	}
 	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+	if (localizer && _attribute_affects_localization(name)) {
+		localization_generation++;
+		_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+	}
 	version++;
 }
 
@@ -549,6 +579,10 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 				_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 			}
 			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+			if (localizer && _attribute_affects_localization(name)) {
+				localization_generation++;
+				_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+			}
 			version++;
 			return;
 		}
@@ -587,6 +621,50 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 	version++;
 }
 
+const String &Dom::get_display_text(NodeId p_text_node) const {
+	const Node &n = nodes[p_text_node];
+	if (!localizer || n.type != NODE_TEXT || n.text.is_empty()) {
+		return n.text;
+	}
+	if (n.display_generation != localization_generation || n.display_source != n.text) {
+		n.display_generation = localization_generation;
+		n.display_source = n.text;
+		String out;
+		if (localizer->localize_text(*this, p_text_node, out)) {
+			n.display_text = out;
+		} else {
+			n.display_text = n.text;
+		}
+	}
+	return n.display_text;
+}
+
+String Dom::get_display_attribute(NodeId p_element, const StringName &p_name) const {
+	const String *a = get_attribute(p_element, p_name);
+	if (!a) {
+		return String();
+	}
+	String out;
+	if (localizer && !a->is_empty() && localizer->localize_attribute(*this, p_element, p_name, *a, out)) {
+		return out;
+	}
+	return *a;
+}
+
+String Dom::get_display_text_content(NodeId p_node) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), String());
+	if (nodes[p_node].type == NODE_TEXT) {
+		return get_display_text(p_node);
+	}
+	String out;
+	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = next_in_tree_order(n, p_node)) {
+		if (nodes[n].type == NODE_TEXT) {
+			out += get_display_text(n);
+		}
+	}
+	return out;
+}
+
 String Dom::get_text_content(NodeId p_node) const {
 	ERR_FAIL_COND_V(!is_alive(p_node), String());
 	const Node &root = nodes[p_node];
@@ -594,10 +672,15 @@ String Dom::get_text_content(NodeId p_node) const {
 		return root.text;
 	}
 	String out;
-	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = next_in_tree_order(n, p_node)) {
+	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE;) {
+		if (nodes[n].internal) {
+			n = next_skipping_children(n, p_node); // The parts of a control are not its text.
+			continue;
+		}
 		if (nodes[n].type == NODE_TEXT) {
 			out += nodes[n].text;
 		}
+		n = next_in_tree_order(n, p_node);
 	}
 	return out;
 }
@@ -610,8 +693,8 @@ void Dom::set_text_content(NodeId p_node, const String &p_text) {
 		return;
 	}
 	ERR_FAIL_COND_MSG(type != NODE_ELEMENT && type != NODE_DOCUMENT, "Dom: textContent needs an element, text or comment.");
-	while (nodes[p_node].first_child != INVALID_NODE) {
-		destroy_subtree(nodes[p_node].first_child);
+	while (public_first_child(p_node) != INVALID_NODE) {
+		destroy_subtree(public_first_child(p_node));
 	}
 	if (!p_text.is_empty()) {
 		append_child(p_node, create_text(p_text));
@@ -650,10 +733,10 @@ void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int
 	r_from_end = sibling_cache_total[p_node] - r_from_start + 1;
 }
 
-void Dom::set_state(NodeId p_node, uint16_t p_state_bits, bool p_on) {
+void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	Node &n = nodes[p_node];
-	const uint16_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
+	const uint32_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
 	if (next == n.state) {
 		return;
 	}
@@ -824,15 +907,15 @@ static void _serialize_close(const Dom &p_dom, NodeId p_id, String &r_out) {
 // Iterative so a deeply nested document cannot overflow the stack.
 static String _serialize(const Dom &p_dom, NodeId p_root, bool p_include_root) {
 	String out;
-	NodeId cur = p_include_root ? p_root : p_dom.get(p_root).first_child;
+	NodeId cur = p_include_root ? p_root : p_dom.public_first_child(p_root);
 	if (cur == INVALID_NODE) {
 		return out;
 	}
 	while (true) {
 		bool descend;
 		_serialize_open(p_dom, cur, out, descend);
-		if (descend && p_dom.get(cur).first_child != INVALID_NODE) {
-			cur = p_dom.get(cur).first_child;
+		if (descend && p_dom.public_first_child(cur) != INVALID_NODE) {
+			cur = p_dom.public_first_child(cur);
 			continue;
 		}
 		if (descend && !(p_include_root && cur == p_root && p_dom.get(cur).type == NODE_DOCUMENT)) {
@@ -843,7 +926,7 @@ static String _serialize(const Dom &p_dom, NodeId p_root, bool p_include_root) {
 			if (p_include_root && cur == p_root) {
 				return out;
 			}
-			const NodeId next = p_dom.get(cur).next_sibling;
+			const NodeId next = p_dom.public_next_sibling(cur);
 			if (next != INVALID_NODE) {
 				cur = next;
 				break;

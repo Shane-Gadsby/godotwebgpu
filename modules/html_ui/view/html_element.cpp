@@ -203,7 +203,7 @@ bool HtmlElement::has_class(const String &p_class) const {
 
 void HtmlElement::set_text_content(const String &p_text) {
 	ELEMENT_VIEW_QUIET();
-	for (NodeId c = view->dom.get(node).first_child; c != INVALID_NODE; c = view->dom.get(c).next_sibling) {
+	for (NodeId c = view->dom.public_first_child(node); c != INVALID_NODE; c = view->dom.public_next_sibling(c)) {
 		view->notify_subtree_removed(c);
 	}
 	view->dom.set_text_content(node, p_text);
@@ -220,9 +220,9 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(p_html, view->dom, node, fresh);
 	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
-	NodeId c = view->dom.get(node).first_child;
+	NodeId c = view->dom.public_first_child(node);
 	while (c != INVALID_NODE) {
-		const NodeId next = view->dom.get(c).next_sibling;
+		const NodeId next = view->dom.public_next_sibling(c);
 		view->notify_subtree_removed(c);
 		view->dom.destroy_subtree(c);
 		c = next;
@@ -253,6 +253,59 @@ void HtmlElement::set_value(const String &p_value) {
 String HtmlElement::get_value() const {
 	ELEMENT_VIEW(String());
 	return view->forms.get_value(*view, node);
+}
+
+bool HtmlElement::check_validity() const {
+	ELEMENT_VIEW(true);
+	return view->forms.check_validity(*view, node);
+}
+
+bool HtmlElement::report_validity() const {
+	ELEMENT_VIEW(true);
+	return view->forms.report_validity(*view, node);
+}
+
+bool HtmlElement::will_validate() const {
+	ELEMENT_VIEW(false);
+	return HtmlUI::FormControls::will_validate(view->dom, node);
+}
+
+String HtmlElement::get_validation_message() const {
+	ELEMENT_VIEW(String());
+	return view->forms.validation_message(*view, node);
+}
+
+void HtmlElement::set_custom_validity(const String &p_message) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_custom_validity(*view, node, p_message);
+}
+
+Dictionary HtmlElement::get_validity() const {
+	Dictionary d;
+	ELEMENT_VIEW(d);
+	const HtmlUI::Validity v = view->forms.get_validity(*view, node);
+	d["value_missing"] = v.value_missing;
+	d["type_mismatch"] = v.type_mismatch;
+	d["pattern_mismatch"] = v.pattern_mismatch;
+	d["too_long"] = v.too_long;
+	d["too_short"] = v.too_short;
+	d["range_underflow"] = v.range_underflow;
+	d["range_overflow"] = v.range_overflow;
+	d["step_mismatch"] = v.step_mismatch;
+	d["bad_input"] = v.bad_input;
+	d["custom_error"] = v.custom_error;
+	d["valid"] = v.is_valid();
+	return d;
+}
+
+void HtmlElement::request_submit() const {
+	ELEMENT_VIEW_QUIET();
+	view->forms.request_submit(*view, node, HtmlUI::INVALID_NODE);
+}
+
+void HtmlElement::reset_form() const {
+	ELEMENT_VIEW_QUIET();
+	view->forms.reset_form(*view, node);
 }
 
 void HtmlElement::set_checked(bool p_checked) {
@@ -326,14 +379,14 @@ Ref<HtmlElement> HtmlElement::get_parent() const {
 }
 
 static NodeId next_element(const Dom &p_dom, NodeId p_node) {
-	while (p_node != INVALID_NODE && p_dom.get(p_node).type != NODE_ELEMENT) {
+	while (p_node != INVALID_NODE && (p_dom.get(p_node).type != NODE_ELEMENT || p_dom.get(p_node).internal)) {
 		p_node = p_dom.get(p_node).next_sibling;
 	}
 	return p_node;
 }
 
 static NodeId prev_element(const Dom &p_dom, NodeId p_node) {
-	while (p_node != INVALID_NODE && p_dom.get(p_node).type != NODE_ELEMENT) {
+	while (p_node != INVALID_NODE && (p_dom.get(p_node).type != NODE_ELEMENT || p_dom.get(p_node).internal)) {
 		p_node = p_dom.get(p_node).prev_sibling;
 	}
 	return p_node;
@@ -512,6 +565,21 @@ bool HtmlElement::dispatch_event(const Ref<HtmlEvent> &p_event) {
 	return view->dispatch_event(p_event, node);
 }
 
+void HtmlElement::set_pointer_capture(int p_pointer_id) {
+	ELEMENT_VIEW_VOID();
+	view->pointers.set_capture(*view, node, p_pointer_id);
+}
+
+void HtmlElement::release_pointer_capture(int p_pointer_id) {
+	ELEMENT_VIEW_QUIET();
+	view->pointers.release_capture(*view, node, p_pointer_id);
+}
+
+bool HtmlElement::has_pointer_capture(int p_pointer_id) const {
+	ELEMENT_VIEW(false);
+	return view->pointers.has_capture(*view, node, p_pointer_id);
+}
+
 Rect2 HtmlElement::get_bounding_rect() const {
 	ELEMENT_VIEW(Rect2());
 	return view->get_node_rect(node, true);
@@ -607,6 +675,14 @@ void HtmlElement::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "inner_html"), "set_inner_html", "get_inner_html");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "outer_html", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_outer_html");
 
+	ClassDB::bind_method(D_METHOD("check_validity"), &HtmlElement::check_validity);
+	ClassDB::bind_method(D_METHOD("report_validity"), &HtmlElement::report_validity);
+	ClassDB::bind_method(D_METHOD("will_validate"), &HtmlElement::will_validate);
+	ClassDB::bind_method(D_METHOD("get_validation_message"), &HtmlElement::get_validation_message);
+	ClassDB::bind_method(D_METHOD("set_custom_validity", "message"), &HtmlElement::set_custom_validity);
+	ClassDB::bind_method(D_METHOD("get_validity"), &HtmlElement::get_validity);
+	ClassDB::bind_method(D_METHOD("request_submit"), &HtmlElement::request_submit);
+	ClassDB::bind_method(D_METHOD("reset_form"), &HtmlElement::reset_form);
 	ClassDB::bind_method(D_METHOD("set_value", "value"), &HtmlElement::set_value);
 	ClassDB::bind_method(D_METHOD("get_value"), &HtmlElement::get_value);
 	ClassDB::bind_method(D_METHOD("set_checked", "checked"), &HtmlElement::set_checked);
@@ -654,6 +730,9 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
+	ClassDB::bind_method(D_METHOD("set_pointer_capture", "pointer_id"), &HtmlElement::set_pointer_capture);
+	ClassDB::bind_method(D_METHOD("release_pointer_capture", "pointer_id"), &HtmlElement::release_pointer_capture);
+	ClassDB::bind_method(D_METHOD("has_pointer_capture", "pointer_id"), &HtmlElement::has_pointer_capture);
 	ClassDB::bind_method(D_METHOD("show"), &HtmlElement::show);
 	ClassDB::bind_method(D_METHOD("show_modal"), &HtmlElement::show_modal);
 	ClassDB::bind_method(D_METHOD("close", "return_value"), &HtmlElement::close, DEFVAL(Variant()));

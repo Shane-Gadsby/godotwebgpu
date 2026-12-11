@@ -36,6 +36,7 @@
 #include "view/css_style_sheet.h"
 #include "view/html_component.h"
 #include "view/html_debugger.h"
+#include "view/html_data_transfer.h"
 #include "view/html_document.h"
 #include "view/html_element.h"
 #include "view/html_event.h"
@@ -76,6 +77,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(CssStyleSheet);
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
 	GDREGISTER_CLASS(HtmlEvent);
+	GDREGISTER_CLASS(HtmlDataTransfer);
 	GDREGISTER_CLASS(HtmlView);
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
@@ -85,7 +87,30 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_motion", PROPERTY_HINT_ENUM, "Auto,No Preference,Reduce"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/contrast", PROPERTY_HINT_ENUM, "Auto,No Preference,More,Less"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/forced_colors", PROPERTY_HINT_ENUM, "Auto,Off,Active"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/accessibility/text_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/accessibility/min_font_size", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_vision", PROPERTY_HINT_ENUM, "None,Protanopia,Deuteranopia,Tritanopia,Achromatopsia"), 0);
+	GLOBAL_DEF("html_ui/accessibility/color_vision_correction", false);
+	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/text/fallback_fonts"), PackedStringArray());
+	GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "html_ui/text/fallback_fonts_by_language"), Dictionary());
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/text/msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), 64.0f);
+	// Drag and drop and gestures (view/html_view_drag.cpp, view/html_view_gestures.cpp).
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/threshold", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 5.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_edge", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 48.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_speed", PROPERTY_HINT_RANGE, "0,4000,10,suffix:px/s"), 700.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/touch_slop", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 8.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.5f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.3f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_distance", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 32.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_distance", PROPERTY_HINT_RANGE, "0,1024,1,suffix:px"), 48.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.6f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_velocity", PROPERTY_HINT_RANGE, "0,5000,10,suffix:px/s"), 250.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/pinch_threshold", PROPERTY_HINT_RANGE, "0,1,0.005"), 0.04f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/rotate_threshold", PROPERTY_HINT_RANGE, "0,90,0.5,suffix:deg"), 6.0f);
 
 	resource_loader_html_ui.instantiate();
 	ResourceLoader::add_resource_format_loader(resource_loader_html_ui);
