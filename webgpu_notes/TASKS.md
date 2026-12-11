@@ -12805,6 +12805,55 @@ Mali-G615, 64 in Firefox). On the 4080, a 4000-sphere MultiMesh scene with a ref
 regenerated for those 11 modules; `converter_smoke/storage_buffer_budget.py` pins the fragment maximum at 10;
 `webgpu_tests/multimesh_instance_index/run.sh` A/Bs two templates.
 
+**#126112, typed constant arrays and dictionaries lost packed-array elements.** `make_array_reduced_value()` and
+`make_dictionary_reduced_value()` filled the reduced container through `operator[]`, which stored a packed array element
+(`const A: Array[PackedStringArray] = [["a", "b"]]`) as a plain Array. Now `set()`; the PR's test passes.
+
+**#117472 (fewer temporaries for chained operators) not taken:** hand ported and the suites passed, but the only
+measurable effect was about 6% on a 10-operand chained call, for a change to when every temporary is released.
+
+**GDScript conditions: `not`, `while`, ternaries and int/float compares jump straight to their branches** (follow-on to
+#120660, done for the user before a game jam). `_parse_expression_cond()` returns a `CondTest`: `not x` takes the jump the
+other way round instead of computing NOT, `not (a and b)` becomes `not a or not b` (same operands, same order), `while`
+and the condition of `x if c else y` use the same TAKEN / NOT_TAKEN buffers, and a comparison of two statically typed
+ints or two floats is compiled into the jump itself: twelve opcodes `OPCODE_JUMP_IF_{INT,FLOAT}_{EQ,NE,LT,LE,GT,GE}`
+compare two stack values and jump when the result equals a flag in the instruction (so inversion never swaps the
+operator, and NaN behaves as in the C++ operators). They are chosen under the same static-type rule as the validated
+operators; mixed and Variant operands keep the old code. Optimised editor, 5M iterations, min of 7, median of 3
+interleaved rounds:
+
+| case | before | after |
+|---|---|---|
+| loop only (control) | 53.8 ms | 53.9 ms |
+| `while i < n` | 72.1 | 51.4 (-29%) |
+| `while i < n and f` | 120.5 | 64.8 (-46%) |
+| `while f or i < n` | 107.8 | 62.1 (-42%) |
+| untyped `while i < n and f` | 154.2 | 113.4 (-26%) |
+| `if not f` typed / untyped | 87.2 / 111.9 | 70.4 (-19%) / 82.0 (-27%) |
+| `if not (f and g)` | 113.8 | 73.5 (-35%) |
+| `if i < n` int / float | 87.3 / 88.4 | 68.0 (-22%) / 68.4 (-23%) |
+| `if i == 3` | 57.9 | 34.3 (-41%) |
+| `c += 1 if f and g else 2` | 132.1 | 104.6 (-21%) |
+| plain `if f`, plain ternary (controls) | 71.1 / 88.9 | 70.7 / 88.4 |
+
+**`match` on constants tests each branch with jumps.** A branch used to build a boolean per pattern (type check `and`
+value check, `or` between patterns) after a `typeof()` call for the whole match. A branch whose patterns are all
+constants (literals, enum values, `const`s) now does one `==` and a jump per pattern, with no type check when the
+value's static type is the constant's (String and StringName still count as one), no test for a lone `_` or bind, and
+no `typeof()` when no branch needs it. Arrays, dictionaries, non-constant expressions and guarded branches keep
+`_parse_match_pattern()`. Five branches: int value 531 -> 221 ms (-58%), enum-style 436 -> 175 (-60%), untyped String
+603 -> 415 (-31%).
+
+Tests: three generated differential scripts in `runtime/features/` compare the new codegen with the unchanged value
+codegen. `cond_codegen_differential.gd` runs 85 conditions as if, elif, if not, while and ternary over 16 bool inputs
+and 300 mixed values (empty containers, NaN, a freed object, null, Callables). `compare_jump_differential.gd` makes
+12,120 checks of the six operators on locals, members, constants and temporaries, with INT64 limits, ±0, ±INF, NaN and
+denormals. `match_codegen_differential.gd` compiles 37 matches three ways (jumps, `when true` on every pattern for the
+old code, a hand-written if chain). Each passes on the old binary and fails with a deliberately broken jump (a dropped
+negation, float `>=` as `>`, `typeof()` dropped, and so on). The GDScript suites (58,820 assertions) and
+`tests/braced_gdscript/run.sh --quick` pass. The generators stay out of the tree; regenerate by hand if the grammar
+changes. Bytecode is never serialised, so nothing to migrate; exports get it once the templates are rebuilt.
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
