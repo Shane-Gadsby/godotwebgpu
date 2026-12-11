@@ -752,7 +752,7 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 }
 
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
-	ERR_FAIL_INDEX(p_op.box, tree->boxes.size());
+	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
 	const Box &box = tree->boxes[p_op.box];
 	ERR_FAIL_INDEX(p_op.text_fragment, box.text_fragments.size());
 	const TextFragment &frag = box.text_fragments[p_op.text_fragment];

@@ -515,7 +515,7 @@ bool expand_font(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 		rest.append_array(c[j]);
 	}
 	// Split off the family list: first component is the size (maybe with /lh), the families start after it.
-	Toks size_toks, lh_toks = initial_value();
+	Toks lh_toks = initial_value();
 	Vector<Toks> rc;
 	split_components(rest.ptr(), rest.size(), rc);
 	int fam_start = 1;

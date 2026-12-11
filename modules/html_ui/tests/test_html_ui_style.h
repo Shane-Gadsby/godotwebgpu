@@ -43,6 +43,7 @@ namespace TestHtmlUIStyle {
 
 using namespace HtmlUI;
 
+#undef CHECK_NEAR
 #define CHECK_NEAR(m_got, m_want) CHECK_MESSAGE(Math::abs((double)(m_got) - (double)(m_want)) < 0.01, "got ", (double)(m_got), ", expected ", (double)(m_want))
 
 struct Page {

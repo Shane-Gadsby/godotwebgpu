@@ -429,7 +429,6 @@ struct InlineBuilder {
 
 	// ---- Shaping and the per-character tables.
 	void shape() {
-		const ComputedStyle &rs = ctx.st(ifc.root);
 		ifc.para = ts->create_shaped_text(ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT) {
@@ -931,7 +930,6 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 	int item_cursor = 0;
 	LocalVector<BoxId> open_stack;
 	float y_cursor = content_top;
-	LocalVector<float> unused;
 	const int item_count = ifc.items.size();
 	const float ell_w = (rs.text_overflow == TEXT_OVERFLOW_ELLIPSIS && (rs.overflow_x != OVERFLOW_VISIBLE)) ? [&]() {
 		FontMetricsPx fm = font_metrics(rs);
@@ -942,7 +940,6 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 	// Boxes whose first fragment must be reported (for union rects).
 	HashMap<BoxId, Rect2> inline_union;
 	HashMap<BoxId, Rect2> text_union;
-	LocalVector<BoxId> positioned_inline_cbs;
 
 	for (int li = 0; li < (int)spans.size(); li++) {
 		const int s = spans[li].s;
@@ -1453,18 +1450,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
 					if (!p.ellipsis && p.tail_hi > tail_from) {
 						int a = tail_from;
-						float x = tail_x;
+						float tx = tail_x;
 						int h = a;
 						while (h < p.tail_hi && (ifc.flags[h] & F_HANG) && !p.last_line && !(ifc.flags[h] & F_NL)) {
 							h++;
 						}
 						if (h > a) {
 							float hw = sum_adv(a, h);
-							emit(a, h, x, hw, false);
-							x += hw;
+							emit(a, h, tx, hw, false);
+							tx += hw;
 						}
 						if (h < p.tail_hi && (ifc.flags[h] & F_NL)) {
-							emit(h, h + 1, x, 0.0f, false);
+							emit(h, h + 1, tx, 0.0f, false);
 						}
 					}
 					if (p.ellipsis) {
