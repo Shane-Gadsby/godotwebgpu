@@ -525,7 +525,7 @@ void StyleEngine::Impl::register_invalidation_all(const Selector &p_selector, ui
 	}
 }
 
-void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags) {
+void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed) {
 	static const StringName class_name("class"), id_name("id");
 	switch (p_simple.type) {
 		case SEL_CLASS:
@@ -545,7 +545,7 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 			break;
 		case SEL_PSEUDO_CLASS: {
 			const uint16_t bits = invalidation_state_bits(p_simple.pseudo);
-			if (bits) {
+			if (bits && !p_state_indexed) {
 				if (p_flags & INV_DESCENDANTS) {
 					inv_state_descendants |= bits;
 				}
@@ -596,9 +596,43 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 					break;
 			}
 		}
+		StateInvalidationSet state_set;
+		if (j < n - 1) {
+			// The state pseudo-classes of this compound go into an invalidation set of their own.
+			for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
+				const uint16_t bits = ss.type == SEL_PSEUDO_CLASS && !ss.argument ? invalidation_state_bits(ss.pseudo) : 0;
+				if (bits) {
+					state_set.bits |= bits;
+				} else {
+					state_set.compound.compounds.resize(1);
+					state_set.compound.compounds.write[0].simple.push_back(ss);
+					state_set.compound_empty = false;
+				}
+			}
+			if (state_set.bits) {
+				state_set.flags = acc;
+				const CompoundSelector &subject = p_selector.compounds[n - 1];
+				const SimpleSelector *key_id = nullptr, *key_class = nullptr, *key_tag = nullptr;
+				for (const SimpleSelector &ss : subject.simple) {
+					if (ss.type == SEL_ID && !key_id) {
+						key_id = &ss;
+					} else if (ss.type == SEL_CLASS && !key_class) {
+						key_class = &ss;
+					} else if (ss.type == SEL_TYPE && !key_tag) {
+						key_tag = &ss;
+					}
+				}
+				const SimpleSelector *key = key_id ? key_id : (key_class ? key_class : key_tag);
+				if (key) {
+					state_set.key_type = key->type;
+					state_set.key_name = key->name;
+				}
+				state_sets.push_back(state_set);
+			}
+		}
 		for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
 			if (j < n - 1) {
-				register_invalidation_simple(ss, acc);
+				register_invalidation_simple(ss, acc, state_set.bits != 0);
 				if (ss.type == SEL_PSEUDO_CLASS && selector_is_structural_simple(ss)) {
 					has_structural_nonsubject = true;
 				}
@@ -635,6 +669,30 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 	return 0;
 }
 
+// Whether p_node is what an invalidation set's subject key names (always, when it has no key).
+static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name) {
+	switch (p_type) {
+		case SEL_ID:
+			return p_node.id == p_name;
+		case SEL_CLASS:
+			return p_node.classes.has(p_name);
+		case SEL_TYPE:
+			return p_node.tag == p_name;
+		default:
+			return true;
+	}
+}
+
+// Marks the elements below p_root (not p_root) that an invalidation set's subject can be.
+static void mark_keyed_descendants(Dom &p_dom, NodeId p_root, SimpleSelectorType p_type, const StringName &p_name) {
+	for (NodeId n = p_dom.next_in_tree_order(p_root, p_root); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_root)) {
+		const Node &node = p_dom.get(n);
+		if (node.type == NODE_ELEMENT && state_set_key_matches(node, p_type, p_name)) {
+			p_dom.mark_dirty(n, DIRTY_STYLE);
+		}
+	}
+}
+
 // Turns the Dom's change log into dirty bits: the element itself is dirty already; this adds the descendants and the
 // following siblings that a selector can read the change from.
 void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
@@ -653,6 +711,39 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 					p_dom.mark_dirty(s, DIRTY_STYLE);
 					if (has_ancestor_deps) {
 						p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
+					}
+				}
+			}
+		}
+		if (e.kind != INVALIDATE_STATE) {
+			continue;
+		}
+		for (const StateInvalidationSet &set : state_sets) {
+			if ((set.bits & e.state_bits) == 0 || (!set.compound_empty && !css_selector_matches(set.compound, p_dom, e.node))) {
+				continue;
+			}
+			const bool keyed = set.key_type != SEL_UNIVERSAL;
+			if (set.flags & INV_DESCENDANTS) {
+				if (keyed) {
+					mark_keyed_descendants(p_dom, e.node, set.key_type, set.key_name);
+				} else {
+					p_dom.mark_dirty(e.node, DIRTY_STYLE);
+					p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
+				}
+			}
+			if (set.flags & INV_SIBLINGS) {
+				for (NodeId s = p_dom.get(e.node).next_sibling; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
+					if (p_dom.get(s).type != NODE_ELEMENT) {
+						continue;
+					}
+					if (state_set_key_matches(p_dom.get(s), set.key_type, set.key_name)) {
+						p_dom.mark_dirty(s, DIRTY_STYLE);
+						if (!keyed && (set.flags & INV_DESCENDANTS)) {
+							p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
+						}
+					}
+					if (keyed && (set.flags & INV_DESCENDANTS)) {
+						mark_keyed_descendants(p_dom, s, set.key_type, set.key_name);
 					}
 				}
 			}
@@ -799,6 +890,7 @@ void StyleEngine::Impl::rebuild_index() {
 	inv_attr.clear();
 	inv_class_any = inv_id_any = inv_attr_any = 0;
 	inv_state_descendants = inv_state_siblings = 0;
+	state_sets.clear();
 	next_seq = 1;
 	inline_cache.clear();
 	shared_styles.clear();
