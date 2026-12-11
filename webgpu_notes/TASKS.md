@@ -12705,6 +12705,27 @@ thread. Reproduced natively (Vulkan Forward+, Xvfb, 400-instance MultiMesh at hi
 while testing it, not caused by it: every Separate-model quit aborts (exit 134), because `RenderingDevice::finalize()`
 is called off the render thread and refuses; stock 4.8 does the same (board task).
 
+**#120660, GDScript `if` with `and` / `or` jumps straight to its branches** instead of storing the operator's result in
+a temporary and testing that (`_parse_expression_cond()`; only `if` / `elif` conditions, not `while`, ternaries or
+assignments). Micro-benchmark, optimised editor, 10 million iterations, best of 3 interleaved runs of median-of-7:
+
+| condition | before | after |
+|---|---|---|
+| loop only (control) | 108 ms | 108 ms |
+| `a and b`, both false | 133 ms | 85 ms (-36%) |
+| `a and b`, both true | 265 ms | 187 ms (-29%) |
+| `a or b`, both false | 178 ms | 111 ms (-38%) |
+| `a or b`, first true | 194 ms | 151 ms (-22%) |
+| `x > 2 and x < 6 or flag` with an `else` | 507 ms | 355 ms (-30%) |
+| untyped `a and b or not a` | 339 ms | 194 ms (-43%) |
+
+The PR's own test only checks which branch runs for bools. `runtime/features/if_logical_op_differential.gd` adds 68
+generated conditions mixing `and` / `or` / `not` up to four levels deep, run as `if`, `elif` and `if not (...)` and
+compared with the same expression assigned to a variable (the unchanged codegen): branch and order of calls must agree
+for all bool inputs and 200 mixed truthy values (null, "", [], objects, 0.0). It passes before and after; with OR's
+left-operand jump inverted on purpose it fails, as do the PR's test and four existing scripts. The GDScript suites
+(`--test --test-suite="*GDScript*"`, 58,816 assertions) and `tests/braced_gdscript/run.sh` pass.
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
