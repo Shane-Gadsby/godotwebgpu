@@ -724,7 +724,6 @@ bool HtmlView::_scroll_for_key(const Ref<InputEventKey> &p_event) {
 	return box != INVALID_BOX && _scroll_box_by(box, delta);
 }
 
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Focus
 

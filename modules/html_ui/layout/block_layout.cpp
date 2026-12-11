@@ -127,7 +127,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			continue;
 		}
 		FloatContext *fc = eng.float_ctx;
-		const Vector2 fo = eng.float_origin;
+		const Vector2 flo = eng.float_origin;
 		if (fc && is_float(c)) {
 			// A float is out of the flow: it goes where the next line (or block) would start, beside the earlier floats.
 			float sy = y + ((at_start && p_top_adjoin) ? 0.0f : pending.value());
@@ -180,13 +180,13 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			if (b(c).style->clear != 0) {
 				float cbm = fc->clear_bottom(b(c).style->clear);
 				if (cbm > -1e29f) {
-					y_guess = MAX(y_guess, cbm - fo.y);
+					y_guess = MAX(y_guess, cbm - flo.y);
 				}
 			}
 			float_mark = fc->floats.size();
 			float_last_top = fc->last_top;
 			if (!avoids_floats) {
-				eng.float_origin = fo + Vector2(x_guess, y_guess);
+				eng.float_origin = flo + Vector2(x_guess, y_guess);
 			}
 		}
 		if (b(c).type == BOX_BLOCK_CONTAINER) {
@@ -201,7 +201,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			m.top.add(b(c).margin.top);
 			m.bottom.add(b(c).margin.bottom);
 		}
-		eng.float_origin = fo;
+		eng.float_origin = flo;
 		float x = child_x_for(c, p_content_left, p_content_width);
 		if (m.through) {
 			// The empty box sits where its top margin (collapsed with what is pending) puts it; its bottom margin then
@@ -228,10 +228,10 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			if (cbm > -1e29f) {
 				MarginStrut hs = (at_start && p_top_adjoin) ? top_strut : pending;
 				hs.merge(m.top);
-				const float hyp = fo.y + y + hs.value();
+				const float hyp = flo.y + y + hs.value();
 				if (cbm > hyp + 0.001f) {
 					cleared = true;
-					pos_y = cbm - fo.y;
+					pos_y = cbm - flo.y;
 				}
 			}
 		}
@@ -254,20 +254,20 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 				const bool ml_auto = b(c).style->margin[3].kind == Length::AUTO, mr_auto = b(c).style->margin[1].kind == Length::AUTO;
 				const float ml = ml_auto ? 0.0f : b(c).margin.left, mr = mr_auto ? 0.0f : b(c).margin.right;
 				for (int guard = 0; guard < 64; guard++) {
-					float l = fo.x + p_content_left, r = fo.x + p_content_left + p_content_width;
+					float l = flo.x + p_content_left, r = flo.x + p_content_left + p_content_width;
 					const float cl = l, cr = r;
-					fc->bounds(fo.y + pos_y, fo.y + pos_y + b(c).border_rect.size.y, l, r);
+					fc->bounds(flo.y + pos_y, flo.y + pos_y + b(c).border_rect.size.y, l, r);
 					if (l == cl && r == cr) {
 						break;
 					}
 					const float room = r - l - ml - mr;
 					const bool fits = width_auto ? eng.min_content_width(c) <= room : b(c).border_rect.size.x <= room;
 					if (!fits) {
-						float nb = fc->next_bottom(fo.y + pos_y, fo.y + pos_y + b(c).border_rect.size.y);
+						float nb = fc->next_bottom(flo.y + pos_y, flo.y + pos_y + b(c).border_rect.size.y);
 						if (nb == INFINITY) {
 							break;
 						}
-						pos_y = nb - fo.y;
+						pos_y = nb - flo.y;
 						continue;
 					}
 					if (width_auto) {
@@ -281,7 +281,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 							layout_positioned(c);
 						}
 					}
-					x = (ml_auto || mr_auto) ? child_x_for(c, l - fo.x, r - l) : l - fo.x + b(c).margin.left;
+					x = (ml_auto || mr_auto) ? child_x_for(c, l - flo.x, r - l) : l - flo.x + b(c).margin.left;
 					break;
 				}
 			}
@@ -289,7 +289,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 				// The frame the subtree was laid out in (and so where its floats went) was a guess that missed: redo it.
 				fc->floats.resize(float_mark);
 				fc->last_top = float_last_top;
-				eng.float_origin = fo + Vector2(x, pos_y);
+				eng.float_origin = flo + Vector2(x, pos_y);
 				if (b(c).type == BOX_BLOCK_CONTAINER) {
 					m = layout_block(c, sp, p_content_width, p_cb_height);
 					if (establishes_positioned_cb(c)) {
@@ -299,7 +299,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 					b(c).border_rect.position = Vector2();
 					eng.layout_box(c, sp, p_content_width, p_cb_height);
 				}
-				eng.float_origin = fo;
+				eng.float_origin = flo;
 			}
 		}
 		eng.move_box(c, Vector2(x, pos_y));

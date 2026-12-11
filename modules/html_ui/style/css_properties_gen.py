@@ -64,12 +64,12 @@ def generate_properties(json_path, out_path):
     ordered = longhands + shorthands
     ids = {p["name"]: i for i, p in enumerate(ordered)}
     for p in shorthands:
-        for l in p["shorthand"]:
-            if l not in ids or ids[l] >= len(longhands):
-                raise ValueError("shorthand %s names unknown longhand %s" % (p["name"], l))
+        for longhand in p["shorthand"]:
+            if longhand not in ids or ids[longhand] >= len(longhands):
+                raise ValueError("shorthand {} names unknown longhand {}".format(p["name"], longhand))
     for a in aliases:
         if a["of"] not in ids:
-            raise ValueError("alias %s of unknown %s" % (a["alias"], a["of"]))
+            raise ValueError("alias {} of unknown {}".format(a["alias"], a["of"]))
 
     out = []
     w = out.append
@@ -77,37 +77,39 @@ def generate_properties(json_path, out_path):
     w("#pragma once\n\n#include <stdint.h>\n\nnamespace HtmlUI {\n\n")
     w("enum CssProp : uint16_t {\n")
     for i, p in enumerate(ordered):
-        w("\t%s = %d,\n" % (_enum_name(p["name"]), i))
+        w(f"\t{_enum_name(p['name'])} = {i},\n")
         if i == len(longhands) - 1:
-            w("\tCSS_PROP_LONGHAND_COUNT = %d,\n" % len(longhands))
-    w("\tCSS_PROP_COUNT = %d,\n" % len(ordered))
+            w(f"\tCSS_PROP_LONGHAND_COUNT = {len(longhands)},\n")
+    w(f"\tCSS_PROP_COUNT = {len(ordered)},\n")
     w("\tCSS_PROP_CUSTOM = 0xFFFE, // A custom property (--name).\n")
     w("\tCSS_PROP_INVALID = 0xFFFF,\n};\n\n")
     w("enum CssShorthandKind : uint8_t {\n\tCSS_SHORTHAND_NONE = 0,\n")
     for k in SHORTHAND_KINDS:
-        w("\tCSS_SHORTHAND_%s,\n" % k.upper())
+        w(f"\tCSS_SHORTHAND_{k.upper()},\n")
     w("};\n\n")
     w("enum CssAnimType : uint8_t {\n")
     for k in ANIM_KINDS:
-        w("\tCSS_ANIM_%s,\n" % k.upper().replace("-", "_"))
+        w("\tCSS_ANIM_{},\n".format(k.upper().replace("-", "_")))
     w("};\n\n")
     w("struct CssPropertyInfo {\n\tconst char *name;\n\tconst char *initial;\n\tuint8_t anim;\n\tbool inherited;\n")
-    w("\tuint8_t shorthand_kind;\n\tuint8_t longhand_count;\n\tuint16_t longhand_start; // Index into css_shorthand_longhands.\n};\n\n")
+    w(
+        "\tuint8_t shorthand_kind;\n\tuint8_t longhand_count;\n\tuint16_t longhand_start; // Index into css_shorthand_longhands.\n};\n\n"
+    )
 
     flat = []
     w("static const CssPropertyInfo css_property_table[CSS_PROP_COUNT] = {\n")
     for p in ordered:
         if "shorthand" in p:
             start = len(flat)
-            flat += [ids[l] for l in p["shorthand"]]
+            flat += [ids[longhand] for longhand in p["shorthand"]]
             w(
-                '\t{ %s, "", CSS_ANIM_NONE, false, CSS_SHORTHAND_%s, %d, %d },\n'
-                % (_cstr(p["name"]), p["kind"].upper(), len(p["shorthand"]), start)
+                '\t{{ {}, "", CSS_ANIM_NONE, false, CSS_SHORTHAND_{}, {}, {} }},\n'.format(
+                    _cstr(p["name"]), p["kind"].upper(), len(p["shorthand"]), start
+                )
             )
         else:
             w(
-                "\t{ %s, %s, CSS_ANIM_%s, %s, CSS_SHORTHAND_NONE, 0, 0 },\n"
-                % (
+                "\t{{ {}, {}, CSS_ANIM_{}, {}, CSS_SHORTHAND_NONE, 0, 0 }},\n".format(
                     _cstr(p["name"]),
                     _cstr(p["initial"]),
                     p["anim"].upper().replace("-", "_"),
@@ -115,7 +117,7 @@ def generate_properties(json_path, out_path):
                 )
             )
     w("};\n\n")
-    w("static const uint16_t css_shorthand_longhands[] = { %s };\n\n" % ", ".join(str(x) for x in flat))
+    w("static const uint16_t css_shorthand_longhands[] = {{ {} }};\n\n".format(", ".join(str(x) for x in flat)))
 
     names = [(p["name"], ids[p["name"]]) for p in ordered] + [(a["alias"], ids[a["of"]]) for a in aliases]
     names.sort()
@@ -123,9 +125,9 @@ def generate_properties(json_path, out_path):
     w("// Sorted by name (strcmp order): every property and every alias.\n")
     w("static const CssPropertyNameEntry css_property_names[] = {\n")
     for n, i in names:
-        w("\t{ %s, %d },\n" % (_cstr(n), i))
+        w(f"\t{{ {_cstr(n)}, {i} }},\n")
     w("};\n")
-    w("static const int css_property_names_count = %d;\n\n" % len(names))
+    w(f"static const int css_property_names_count = {len(names)};\n\n")
     w("} // namespace HtmlUI\n")
     _write(out_path, "".join(out))
 

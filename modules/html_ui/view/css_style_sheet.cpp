@@ -28,8 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "core/object/class_db.h"
 #include "css_style_sheet.h"
+
+#include "core/object/class_db.h"
 
 void CssStyleSheet::_parse() const {
 	data = HtmlUI::CssStyleSheetData();

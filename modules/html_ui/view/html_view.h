@@ -155,6 +155,7 @@ private:
 	bool slots_checked = false;
 	bool keyboard_modality = false;
 	bool mouse_passthrough_empty = true;
+	bool content_minimum_size = true;
 	bool autofocus_pending = false;
 	bool fonts_dirty = true;
 	HashSet<ObjectID> warned_children;
@@ -241,7 +242,6 @@ public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 
 protected:
-
 public:
 	// ---- Script API ----
 	void set_document(const Ref<HtmlDocument> &p_document);
@@ -253,6 +253,8 @@ public:
 	void set_focus_on_click(bool p_enabled) { focus_on_click = p_enabled; }
 	void set_mouse_passthrough_empty(bool p_enabled) { mouse_passthrough_empty = p_enabled; }
 	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
+	void set_content_minimum_size(bool p_enabled);
+	bool get_content_minimum_size() const { return content_minimum_size; }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }

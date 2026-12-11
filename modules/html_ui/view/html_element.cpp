@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "core/object/class_db.h"
 #include "html_element.h"
 
 #include "../css/css_types.h"
@@ -36,18 +35,20 @@
 #include "html_parser_decl.h"
 #include "html_view.h"
 
+#include "core/object/class_db.h"
+
 using namespace HtmlUI;
 
-#define ELEMENT_VIEW(m_ret)                                                    \
-	HtmlView *view = _view();                                                  \
+#define ELEMENT_VIEW(m_ret) \
+	HtmlView *view = _view(); \
 	ERR_FAIL_NULL_V_MSG(view, m_ret, "HtmlElement is no longer valid (its element was removed or its view freed).");
-#define ELEMENT_VIEW_QUIET()                                                   \
-	HtmlView *view = _view();                                                  \
-	if (!view) {                                                               \
+#define ELEMENT_VIEW_QUIET() \
+	HtmlView *view = _view(); \
+	if (!view) { \
 		return; /* a timer firing after its element was removed is normal in games */ \
 	}
-#define ELEMENT_VIEW_VOID()                                                    \
-	HtmlView *view = _view();                                                  \
+#define ELEMENT_VIEW_VOID() \
+	HtmlView *view = _view(); \
 	ERR_FAIL_NULL_MSG(view, "HtmlElement is no longer valid (its element was removed or its view freed).");
 
 HtmlView *HtmlElement::_view() const {

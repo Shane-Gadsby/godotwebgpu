@@ -48,6 +48,8 @@ func _run() -> void:
 		var text := FileAccess.get_file_as_string(path)
 		# Dynamic calls: the script must parse in a build without the module too (checked above).
 		var view: Control = ClassDB.instantiate("HtmlView")
+		# A browser window does not grow to its content: keep the 800x600 viewport the references were taken at.
+		view.set("content_minimum_size", false)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.custom_minimum_size = VIEW_SIZE

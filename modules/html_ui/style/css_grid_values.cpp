@@ -34,7 +34,6 @@
 
 namespace HtmlUI {
 
-
 // <track-breadth> without fr (for minmax()'s min and fit-content).
 static bool _parse_breadth(TokenReader &r, const StyleContext &p_ctx, Length &r_out, bool p_allow_fr, float &r_fr, bool &r_is_fr) {
 	r_is_fr = false;

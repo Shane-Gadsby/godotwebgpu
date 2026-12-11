@@ -273,8 +273,8 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		return;
 	}
 	switch (p) {
-#define CP(prop, field)       \
-	case prop:                \
+#define CP(prop, field) \
+	case prop: \
 		to.field = from.field; \
 		return;
 		CP(CSS_PROP_DISPLAY, display)
@@ -290,100 +290,100 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.aspect_ratio = from.aspect_ratio;
 			to.aspect_ratio_auto = from.aspect_ratio_auto;
 			return;
-		CP(CSS_PROP_OUTLINE_WIDTH, outline_width)
-		CP(CSS_PROP_OUTLINE_STYLE, outline_style)
+			CP(CSS_PROP_OUTLINE_WIDTH, outline_width)
+			CP(CSS_PROP_OUTLINE_STYLE, outline_style)
 		case CSS_PROP_OUTLINE_COLOR:
 			to.outline_color = from_initial ? to.color : from.outline_color;
 			return;
-		CP(CSS_PROP_OUTLINE_OFFSET, outline_offset)
-		CP(CSS_PROP_OVERFLOW_X, overflow_x)
-		CP(CSS_PROP_OVERFLOW_Y, overflow_y)
+			CP(CSS_PROP_OUTLINE_OFFSET, outline_offset)
+			CP(CSS_PROP_OVERFLOW_X, overflow_x)
+			CP(CSS_PROP_OVERFLOW_Y, overflow_y)
 		case CSS_PROP_Z_INDEX:
 			to.z_index = from.z_index;
 			to.z_index_auto = from.z_index_auto;
 			return;
-		CP(CSS_PROP_VISIBILITY, visibility)
-		CP(CSS_PROP_OPACITY, opacity)
-		CP(CSS_PROP_FLOAT, float_side)
-		CP(CSS_PROP_CLEAR, clear)
-		CP(CSS_PROP_COLOR, color)
-		CP(CSS_PROP_FONT_FAMILY, font_family)
-		CP(CSS_PROP_FONT_SIZE, font_size)
-		CP(CSS_PROP_FONT_WEIGHT, font_weight)
-		CP(CSS_PROP_FONT_STYLE, font_style)
-		CP(CSS_PROP_FONT_STRETCH, font_stretch)
-		CP(CSS_PROP_LINE_HEIGHT, line_height)
-		CP(CSS_PROP_LETTER_SPACING, letter_spacing)
-		CP(CSS_PROP_WORD_SPACING, word_spacing)
-		CP(CSS_PROP_TEXT_INDENT, text_indent)
-		CP(CSS_PROP_TEXT_ALIGN, text_align)
-		CP(CSS_PROP_TEXT_ALIGN_LAST, text_align_last)
-		CP(CSS_PROP_TEXT_TRANSFORM, text_transform)
-		CP(CSS_PROP_WHITE_SPACE_COLLAPSE, white_space_collapse)
-		CP(CSS_PROP_TEXT_WRAP_MODE, text_wrap_mode)
-		CP(CSS_PROP_WORD_BREAK, word_break)
-		CP(CSS_PROP_OVERFLOW_WRAP, overflow_wrap)
-		CP(CSS_PROP_DIRECTION, direction)
-		CP(CSS_PROP_TAB_SIZE, tab_size)
-		CP(CSS_PROP_FONT_FEATURE_SETTINGS, font_feature_settings)
-		CP(CSS_PROP_FONT_KERNING, font_kerning)
-		CP(CSS_PROP_LIST_STYLE_TYPE, list_style_type)
-		CP(CSS_PROP_LIST_STYLE_POSITION, list_style_position)
-		CP(CSS_PROP_BORDER_COLLAPSE, border_collapse)
-		CP(CSS_PROP_CAPTION_SIDE, caption_bottom)
-		CP(CSS_PROP_TABLE_LAYOUT, table_layout_fixed)
+			CP(CSS_PROP_VISIBILITY, visibility)
+			CP(CSS_PROP_OPACITY, opacity)
+			CP(CSS_PROP_FLOAT, float_side)
+			CP(CSS_PROP_CLEAR, clear)
+			CP(CSS_PROP_COLOR, color)
+			CP(CSS_PROP_FONT_FAMILY, font_family)
+			CP(CSS_PROP_FONT_SIZE, font_size)
+			CP(CSS_PROP_FONT_WEIGHT, font_weight)
+			CP(CSS_PROP_FONT_STYLE, font_style)
+			CP(CSS_PROP_FONT_STRETCH, font_stretch)
+			CP(CSS_PROP_LINE_HEIGHT, line_height)
+			CP(CSS_PROP_LETTER_SPACING, letter_spacing)
+			CP(CSS_PROP_WORD_SPACING, word_spacing)
+			CP(CSS_PROP_TEXT_INDENT, text_indent)
+			CP(CSS_PROP_TEXT_ALIGN, text_align)
+			CP(CSS_PROP_TEXT_ALIGN_LAST, text_align_last)
+			CP(CSS_PROP_TEXT_TRANSFORM, text_transform)
+			CP(CSS_PROP_WHITE_SPACE_COLLAPSE, white_space_collapse)
+			CP(CSS_PROP_TEXT_WRAP_MODE, text_wrap_mode)
+			CP(CSS_PROP_WORD_BREAK, word_break)
+			CP(CSS_PROP_OVERFLOW_WRAP, overflow_wrap)
+			CP(CSS_PROP_DIRECTION, direction)
+			CP(CSS_PROP_TAB_SIZE, tab_size)
+			CP(CSS_PROP_FONT_FEATURE_SETTINGS, font_feature_settings)
+			CP(CSS_PROP_FONT_KERNING, font_kerning)
+			CP(CSS_PROP_LIST_STYLE_TYPE, list_style_type)
+			CP(CSS_PROP_LIST_STYLE_POSITION, list_style_position)
+			CP(CSS_PROP_BORDER_COLLAPSE, border_collapse)
+			CP(CSS_PROP_CAPTION_SIDE, caption_bottom)
+			CP(CSS_PROP_TABLE_LAYOUT, table_layout_fixed)
 		case CSS_PROP_BORDER_SPACING:
 			to.border_spacing_h = from.border_spacing_h;
 			to.border_spacing_v = from.border_spacing_v;
 			return;
-		CP(CSS_PROP_CURSOR, cursor)
-		CP(CSS_PROP_POINTER_EVENTS, pointer_events)
-		CP(CSS_PROP_USER_SELECT, user_select)
-		CP(CSS_PROP_TEXT_SHADOW, text_shadow)
-		CP(CSS_PROP_TEXT_DECORATION_LINE, text_decoration_line)
+			CP(CSS_PROP_CURSOR, cursor)
+			CP(CSS_PROP_POINTER_EVENTS, pointer_events)
+			CP(CSS_PROP_USER_SELECT, user_select)
+			CP(CSS_PROP_TEXT_SHADOW, text_shadow)
+			CP(CSS_PROP_TEXT_DECORATION_LINE, text_decoration_line)
 		case CSS_PROP_TEXT_DECORATION_COLOR:
 			to.text_decoration_color = from_initial ? to.color : from.text_decoration_color;
 			return;
-		CP(CSS_PROP_TEXT_DECORATION_STYLE, text_decoration_style)
-		CP(CSS_PROP_TEXT_DECORATION_THICKNESS, text_decoration_thickness)
-		CP(CSS_PROP_TEXT_OVERFLOW, text_overflow)
-		CP(CSS_PROP_VERTICAL_ALIGN, vertical_align)
-		CP(CSS_PROP_BACKGROUND_COLOR, background_color)
-		CP(CSS_PROP_BOX_SHADOW, box_shadow)
-		CP(CSS_PROP_TRANSFORM, transform)
+			CP(CSS_PROP_TEXT_DECORATION_STYLE, text_decoration_style)
+			CP(CSS_PROP_TEXT_DECORATION_THICKNESS, text_decoration_thickness)
+			CP(CSS_PROP_TEXT_OVERFLOW, text_overflow)
+			CP(CSS_PROP_VERTICAL_ALIGN, vertical_align)
+			CP(CSS_PROP_BACKGROUND_COLOR, background_color)
+			CP(CSS_PROP_BOX_SHADOW, box_shadow)
+			CP(CSS_PROP_TRANSFORM, transform)
 		case CSS_PROP_TRANSFORM_ORIGIN:
 			to.transform_origin[0] = from.transform_origin[0];
 			to.transform_origin[1] = from.transform_origin[1];
 			return;
-		CP(CSS_PROP_OBJECT_FIT, object_fit)
+			CP(CSS_PROP_OBJECT_FIT, object_fit)
 		case CSS_PROP_OBJECT_POSITION:
 			to.object_position[0] = from.object_position[0];
 			to.object_position[1] = from.object_position[1];
 			return;
-		CP(CSS_PROP_FLEX_DIRECTION, flex_direction)
-		CP(CSS_PROP_FLEX_WRAP, flex_wrap)
-		CP(CSS_PROP_FLEX_GROW, flex_grow)
-		CP(CSS_PROP_FLEX_SHRINK, flex_shrink)
-		CP(CSS_PROP_FLEX_BASIS, flex_basis)
-		CP(CSS_PROP_ORDER, order)
-		CP(CSS_PROP_JUSTIFY_CONTENT, justify_content)
-		CP(CSS_PROP_ALIGN_CONTENT, align_content)
-		CP(CSS_PROP_ALIGN_ITEMS, align_items)
-		CP(CSS_PROP_ALIGN_SELF, align_self)
-		CP(CSS_PROP_JUSTIFY_ITEMS, justify_items)
-		CP(CSS_PROP_JUSTIFY_SELF, justify_self)
-		CP(CSS_PROP_ROW_GAP, row_gap)
-		CP(CSS_PROP_COLUMN_GAP, column_gap)
-		CP(CSS_PROP_GRID_TEMPLATE_COLUMNS, grid_template_columns)
-		CP(CSS_PROP_GRID_TEMPLATE_ROWS, grid_template_rows)
-		CP(CSS_PROP_GRID_TEMPLATE_AREAS, grid_template_areas)
-		CP(CSS_PROP_GRID_AUTO_COLUMNS, grid_auto_columns)
-		CP(CSS_PROP_GRID_AUTO_ROWS, grid_auto_rows)
-		CP(CSS_PROP_GRID_AUTO_FLOW, grid_auto_flow)
-		CP(CSS_PROP_GRID_ROW_START, grid_row_start)
-		CP(CSS_PROP_GRID_ROW_END, grid_row_end)
-		CP(CSS_PROP_GRID_COLUMN_START, grid_column_start)
-		CP(CSS_PROP_GRID_COLUMN_END, grid_column_end)
+			CP(CSS_PROP_FLEX_DIRECTION, flex_direction)
+			CP(CSS_PROP_FLEX_WRAP, flex_wrap)
+			CP(CSS_PROP_FLEX_GROW, flex_grow)
+			CP(CSS_PROP_FLEX_SHRINK, flex_shrink)
+			CP(CSS_PROP_FLEX_BASIS, flex_basis)
+			CP(CSS_PROP_ORDER, order)
+			CP(CSS_PROP_JUSTIFY_CONTENT, justify_content)
+			CP(CSS_PROP_ALIGN_CONTENT, align_content)
+			CP(CSS_PROP_ALIGN_ITEMS, align_items)
+			CP(CSS_PROP_ALIGN_SELF, align_self)
+			CP(CSS_PROP_JUSTIFY_ITEMS, justify_items)
+			CP(CSS_PROP_JUSTIFY_SELF, justify_self)
+			CP(CSS_PROP_ROW_GAP, row_gap)
+			CP(CSS_PROP_COLUMN_GAP, column_gap)
+			CP(CSS_PROP_GRID_TEMPLATE_COLUMNS, grid_template_columns)
+			CP(CSS_PROP_GRID_TEMPLATE_ROWS, grid_template_rows)
+			CP(CSS_PROP_GRID_TEMPLATE_AREAS, grid_template_areas)
+			CP(CSS_PROP_GRID_AUTO_COLUMNS, grid_auto_columns)
+			CP(CSS_PROP_GRID_AUTO_ROWS, grid_auto_rows)
+			CP(CSS_PROP_GRID_AUTO_FLOW, grid_auto_flow)
+			CP(CSS_PROP_GRID_ROW_START, grid_row_start)
+			CP(CSS_PROP_GRID_ROW_END, grid_row_end)
+			CP(CSS_PROP_GRID_COLUMN_START, grid_column_start)
+			CP(CSS_PROP_GRID_COLUMN_END, grid_column_end)
 		case CSS_PROP_CONTENT:
 			to.content_none = from.content_none;
 			to.content_text = from.content_text;
@@ -2040,17 +2040,17 @@ bool eq(const Vector<T> &a, const Vector<T> &b) {
 
 uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	uint8_t d = 0;
-#define LAYOUT(f)                    \
-	if (!eq(a.f, b.f)) {             \
-		d |= STYLE_DIFF_LAYOUT;      \
+#define LAYOUT(f) \
+	if (!eq(a.f, b.f)) { \
+		d |= STYLE_DIFF_LAYOUT; \
 	}
-#define PAINT(f)                  \
-	if (!eq(a.f, b.f)) {          \
-		d |= STYLE_DIFF_PAINT;    \
+#define PAINT(f) \
+	if (!eq(a.f, b.f)) { \
+		d |= STYLE_DIFF_PAINT; \
 	}
-#define OTHER(f)                  \
-	if (!eq(a.f, b.f)) {          \
-		d |= STYLE_DIFF_OTHER;    \
+#define OTHER(f) \
+	if (!eq(a.f, b.f)) { \
+		d |= STYLE_DIFF_OTHER; \
 	}
 	LAYOUT(display)
 	LAYOUT(position)

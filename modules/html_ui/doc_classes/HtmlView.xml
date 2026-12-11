@@ -6,6 +6,8 @@
 	<description>
 		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
 	</description>
+	<tutorials>
+	</tutorials>
 	<methods>
 		<method name="register_component" qualifiers="static">
 			<return type="void" />
@@ -56,46 +58,46 @@
 			<return type="void" />
 			<param index="0" name="css" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="clear_stylesheet_strings">
 			<return type="void" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_document_element">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_body">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_element_by_id">
 			<return type="HtmlElement" />
 			<param index="0" name="id" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="query_selector">
 			<return type="HtmlElement" />
 			<param index="0" name="selectors" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="query_selector_all">
 			<return type="Array" />
 			<param index="0" name="selectors" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="create_element">
@@ -110,7 +112,7 @@
 			<param index="0" name="element" type="HtmlElement" />
 			<param index="1" name="property" type="String" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_matched_declarations">
@@ -135,20 +137,20 @@
 		<method name="get_focused_element">
 			<return type="HtmlElement" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="set_scroll_offset">
 			<return type="void" />
 			<param index="0" name="offset" type="Vector2" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="get_scroll_offset">
 			<return type="Vector2" />
 			<description>
-				
+
 			</description>
 		</method>
 		<method name="focus_next_element">
@@ -167,23 +169,26 @@
 		</method>
 	</methods>
 	<members>
+		<member name="content_minimum_size" type="bool" setter="set_content_minimum_size" getter="get_content_minimum_size" default="true">
+			When [code]true[/code], the view's minimum size follows its content: the narrowest width the page can take and the height it needs at that width, so a container grows the view to fit. When [code]false[/code] the view keeps the size it is given and the page overflows (scrolls) like a browser window, which is what the parity harness needs.
+		</member>
 		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
 			The document to show. Parsed synchronously when set.
+		</member>
+		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
+			Whether clicking an element takes Godot focus for the view.
+		</member>
+		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
+			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
+		</member>
+		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
+			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
 		</member>
 		<member name="stylesheets" type="Array" setter="set_stylesheets" getter="get_stylesheets" default="[]">
 			Extra [CssStyleSheet]s, applied before the document's own.
 		</member>
 		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
 			Whether the browser-like default style sheet is used.
-		</member>
-		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
-			Whether clicking an element takes Godot focus for the view.
-		</member>
-		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
-			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
-		</member>
-		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
-			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
 		</member>
 	</members>
 	<signals>
@@ -196,16 +201,16 @@
 	</signals>
 	<constants>
 		<constant name="DIR_UP" value="0" enum="Direction">
-			
+
 		</constant>
 		<constant name="DIR_DOWN" value="1" enum="Direction">
-			
+
 		</constant>
 		<constant name="DIR_LEFT" value="2" enum="Direction">
-			
+
 		</constant>
 		<constant name="DIR_RIGHT" value="3" enum="Direction">
-			
+
 		</constant>
 	</constants>
 </class>
