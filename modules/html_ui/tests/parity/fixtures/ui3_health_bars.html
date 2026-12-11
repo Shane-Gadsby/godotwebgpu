@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_health_bars</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.hb{display:flex;align-items:center;gap:8px;margin-bottom:6px;width:300px}
+.hb>label{width:24px;font-weight:700}
+.hb>.t{flex:1;height:14px;border:1px solid #000;position:relative}
+.hb>.t>.f{position:absolute;left:0;top:0;bottom:0}
+.hb>span{width:60px;text-align:right}
+</style>
+</head>
+<body>
+<div class="hb" id="r1"><label id="l1">HP</label><div class="t" id="t1"><div class="f" id="f1" style="width:70%;background:#c00"></div></div><span id="v1">70/100</span></div><div class="hb" id="r2"><label id="l2">MP</label><div class="t" id="t2"><div class="f" id="f2" style="width:25%;background:#00c"></div></div><span id="v2">5/20</span></div>
+</body>
+</html>
