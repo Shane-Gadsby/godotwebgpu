@@ -9569,6 +9569,13 @@ and never mix the two; and compare against the same scene with only the one swit
    When a fork change works around a third-party library, put a check that tests the *behaviour* (here: the decoded
    audio after a seek, `_check_decoded_seeks()`) where every tier runs it, so a library update that changes the rule fails.
 
+134. **An upstream change that moves bits under a named field breaks fork code that masks the raw word** (2026-12-11,
+   §4.130). Upstream PR #125808 moved `depth_layer` to the low four bits of Forward+'s `sort_key1`. The PR adjusts every
+   upstream reader, but the fork's shadow batching (`shadow_variant_equal()`, `SortByShadowVariant`) read the LOD index
+   as `sort_key1 & 0xFF`, and would have compared depth layer plus half the LOD instead: it compiles, batches wrongly,
+   and nothing short of a parity run would see it. Read bitfields through their names (`sort.lod_index`), and when taking
+   an upstream change to a packed key, grep the fork for raw masks of that word (`sort_key1 &`, `>>`).
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
@@ -12588,6 +12595,43 @@ it (a unit test now says so). All templates of all platforms go into the one `bu
 (`--no-template-link` to skip). The benchmark's WebGL baseline moved from official 4.7.2 to official 4.8 (template in
 `export_templates/4.8.stable`, editor in `godot-editors/editors/4.8-stable`); `readme_perf_table.py` labels the column
 with the version each run recorded, so the October table still reads 4.7.2 until the ramp is rerun.
+
+### 4.130 Upstream PRs taken before upstream merged them (December 2026) *(board task 166)*
+
+The board doc `upstream_prs_2026-12-11` (also `pb research 2`) surveyed the open godotengine/godot PRs for bug fixes and
+measured speed-ups worth taking early. Its "take now" set (24) and the "worth testing" PRs that a Godot reviewer has
+approved (9) were cherry-picked onto `webgpu-4.8`, each a commit with its upstream author, `-x` and "Upstream PR #N" in
+the message. 28 applied as they were. Five were merged by hand, each saying so in its commit:
+
+- #125577 (shadow redrawn every frame): the RD half was already the fork's own a87c84d4a5d; only the GLES3 half is new.
+- #125826 (roughness clamp against GGX NaNs): `alpha_ggx` keeps the fork's `light_specular_alpha_widen`.
+- #125808 (instance batching): the fork batches shadow passes through `shadow_variant_equal()`, so only the colour-pass
+  test uses the PR's stripped sort key, and the fork's raw `sort_key1 & 0xFF` LOD reads became `sort.lod_index`
+  (trap 134).
+- #126207 (cascade overlap): the Forward+ shader hunk is an equivalent rewrite (`x - x * 0.1` to `x * 0.9`), reapplied to
+  the fork's re-indented copy; the change that matters, the cascade bounds in `renderer_scene_cull.cpp`, applied as is.
+- #126338 (volumetric fog ping-pong): the fork's point sampler at binding 22 goes only into the main uniform set.
+
+#126326 (multimesh fragment `instance_index` from `draw_call`) was taken and then reverted: on WebGPU it made every
+Forward+ scene fragment shader bind the push-constant emulation buffer (3/120), one more storage buffer in a stage near
+the browser's limits, for a register saving measured only on AMD's offline compiler. The converter smoke test caught it
+as the only interface change in the set, and a shader cannot take it for native only (`RENDER_DRIVER_WEBGPU` is not
+reliable at bake time).
+
+In: #124897, #126268, #125562, #126016, #126331, #125577, #125826 (rendering); #124869, #123791, #126291, #107330,
+#125060, #111137, #124546, #124886, #117336, #125357, #126316, #126226, #126277, #111153, #125287, #125579 (core and
+GDScript); #124673, #125546 (web audio); #124138, #126159 (editor); #125808, #126207, #126338 (rendering, approved);
+#125434, #125598 (Vulkan allocator, approved). Behaviour changes to know about: #124869 runs the GDScript signature
+checks in exports too (an untyped override now inherits its parent's return type everywhere), #126277 stops scripts and
+extensions shadowing builtin members, and #125826 means roughness 0 no longer turns direct specular off.
+
+Tests: the `dev_mode=yes` editor and all three local_ci web templates built clean; unit tests 1549 of 1550 (the known
+`[IP] resolve_hostname`); the full braced GDScript suite passed; `local_ci.sh --dev-mode --no-safari` 36 passed, 0
+failed, 3 skipped (Safari, and Firefox fog smoothness on Xvfb), including converter smoke with no interface change,
+the scene smoketest in Chrome and Firefox, perf guard, the Forward+ matrix and its parity against native Vulkan, WebRTC,
+web audio end to end, resource lifecycle and screenshot comparison. The rest of the doc's "worth testing" list is next.
+When upstream merges these, the next sync sees the same changes; a PR that upstream changes before merging may
+conflict with our copy, so check each against its merged form then.
 
 ## 5. References: retired docs
 
