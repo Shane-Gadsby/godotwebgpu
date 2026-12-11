@@ -306,3 +306,15 @@ calls `_a11y_frame()`; `_update` and `_scroll_box_by` mark it dirty. Roles and f
 sizes and `css_apply_forced_colors()` (`style/forced_colors.cpp`) runs at the end of `compute_style`. The colour-vision
 filter is an internal ColorRect with a screen-texture shader that `_position_slots` skips. The audit's gamepad-reach check
 copies `navigate_spatial`'s scoring (`view/html_accessibility_audit.cpp`): keep them in step.
+
+## Performance at scale (task 199)
+
+The painter's layer key is only "group opacity or not"; a layer's transform and exact opacity (`Spec::params`) are applied to
+its canvas item in place, so scrolling or animating a layer records nothing again (`-godot-material` layers keep the full
+key). `content-visibility: auto` skips painting an element more than 256 px outside what is visible (viewport cut by every
+clip and moved by every scroll layer) and clips to its padding box; `hidden` never paints its contents. Style and layout
+still run for skipped content (`contain-intrinsic-size` is not parsed). HtmlView caches the display server's environment
+(scale, dark mode, reduced motion, contrast, touch) for 1 s; `NOTIFICATION_ENTER_TREE` invalidates it.
+`HtmlView.get_paint_stats()` reports the painter's item counts. The Control-vs-HtmlView suite is
+`tests/bench_vs_control/` (`run.sh`, `--check` against `baseline.json`): run it on every later HTML UI merge that can move
+performance.
