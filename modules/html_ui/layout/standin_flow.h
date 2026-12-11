@@ -45,6 +45,8 @@ extern HashMap<BoxId, float> min_content; // min-content content-box width when 
 extern HashMap<BoxId, float> baseline; // first baseline, from the content box top
 extern HashSet<BoxId> text_leaf; // wraps like text: height(w) = intrinsic_size.y * ceil(intrinsic_size.x / content width)
 void reset();
+// The view package's stand-in tree builder (view/standin_pipeline.cpp), run by LayoutEngine::layout() when installed.
+extern void (*layout_hook)(const Dom &, const StyleResult &, const Vector2 &, LayoutTree &);
 // Points a LayoutEngine at a hand-built LayoutTree (the engine's own layout() would need a Dom and styles).
 void attach(LayoutEngine &p_engine, LayoutTree &p_tree);
 

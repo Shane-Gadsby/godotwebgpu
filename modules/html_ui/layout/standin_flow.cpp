@@ -78,6 +78,8 @@ void attach(LayoutEngine &p_engine, LayoutTree &p_tree) {
 HashMap<BoxId, float> min_content;
 HashMap<BoxId, float> baseline;
 HashSet<BoxId> text_leaf;
+void (*layout_hook)(const Dom &, const StyleResult &, const Vector2 &, LayoutTree &) = nullptr;
+
 void reset() {
 	min_content.clear();
 	baseline.clear();
@@ -215,6 +217,9 @@ void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const V
 	tree = &r_tree;
 	r_tree.viewport_width = p_viewport.x;
 	r_tree.viewport_height = p_viewport.y;
+	if (StandIn::layout_hook) {
+		StandIn::layout_hook(p_dom, p_styles, p_viewport, r_tree);
+	}
 }
 
 void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {

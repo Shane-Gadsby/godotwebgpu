@@ -1,9 +1,41 @@
+/**************************************************************************/
+/*  html_view.cpp                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "core/object/class_db.h"
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
 #include "html_parser_decl.h"
 
 #include "core/input/input.h"
+#include "core/object/callable_mp.h"
 #include "core/io/resource_loader.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
@@ -54,7 +86,8 @@ void HtmlView::set_document(const Ref<HtmlDocument> &p_document) {
 }
 
 String HtmlView::_document_path() const {
-	return document.is_valid() ? document->get_path() : base_path;
+	// load_html_string() records the document's own path (or the caller's base_path): <link href> and url() resolve against it.
+	return base_path;
 }
 
 void HtmlView::_on_document_changed() {
@@ -139,7 +172,7 @@ void HtmlView::_collect_document_sheets() {
 	static const StringName link_tag("link"), style_tag("style"), rel_attr("rel"), href_attr("href");
 	const String doc_path = _document_path();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		const Node &node = dom.get(n);
+		const HtmlUI::Node &node = dom.get(n);
 		if (node.type != NODE_ELEMENT) {
 			continue;
 		}
@@ -287,7 +320,7 @@ void HtmlView::note_node_changed(NodeId p_node) {
 		static const StringName style_tag("style"), link_tag("link");
 		NodeId n = p_node;
 		// A <style> element's text lives in a child node.
-		const Node &node = dom.get(n);
+		const HtmlUI::Node &node = dom.get(n);
 		if (node.tag == style_tag || node.tag == link_tag || (node.type == NODE_TEXT && node.parent != INVALID_NODE && dom.get(node.parent).tag == style_tag)) {
 			sheets_dirty = true;
 		}
@@ -310,7 +343,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		if (!dom.is_alive(i)) {
 			continue;
 		}
-		Node &n = dom.get_mut(i);
+		HtmlUI::Node &n = dom.get_mut(i);
 		flags |= n.dirty;
 		if (p_clear) {
 			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_PAINT);
@@ -469,7 +502,7 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 void HtmlView::_position_slots() {
 	HashSet<Control *> matched;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		const Node &node = dom.get(n);
+		const HtmlUI::Node &node = dom.get(n);
 		if (node.type != NODE_ELEMENT || node.tag != tag_slot()) {
 			continue;
 		}
@@ -690,7 +723,7 @@ Ref<HtmlElement> HtmlView::get_element_handle(NodeId p_node, uint32_t p_generati
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
 		return Ref<HtmlElement>();
 	}
-	const Node &node = dom.get(p_node);
+	const HtmlUI::Node &node = dom.get(p_node);
 	if (node.type != NODE_ELEMENT && node.type != NODE_DOCUMENT) {
 		return Ref<HtmlElement>();
 	}

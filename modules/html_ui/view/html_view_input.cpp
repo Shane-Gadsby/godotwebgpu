@@ -1,3 +1,33 @@
+/**************************************************************************/
+/*  html_view_input.cpp                                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
 // HtmlView, part two: DOM events, focus, spatial navigation, scrolling and form controls.
 
 #include "html_view.h"
@@ -607,7 +637,7 @@ bool HtmlView::_is_text_input(NodeId p_node) const {
 	if (!dom.is_alive(p_node)) {
 		return false;
 	}
-	const Node &n = dom.get(p_node);
+	const HtmlUI::Node &n = dom.get(p_node);
 	if (n.tag == names().textarea) {
 		return true;
 	}
@@ -624,7 +654,7 @@ bool HtmlView::_is_text_input(NodeId p_node) const {
 
 // HTML Standard 6.6.3 (tabindex) and the elements that are focusable by default.
 int HtmlView::_tab_index(NodeId p_node) const {
-	const Node &n = dom.get(p_node);
+	const HtmlUI::Node &n = dom.get(p_node);
 	const String *ti = dom.get_attribute(p_node, names().tabindex);
 	if (ti && ti->strip_edges().is_valid_int()) {
 		return ti->strip_edges().to_int();
@@ -1030,7 +1060,7 @@ void HtmlView::_sync_form_state(NodeId p_node) {
 	if (!dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT) {
 		return;
 	}
-	const Node &n = dom.get(p_node);
+	const HtmlUI::Node &n = dom.get(p_node);
 	if (n.tag == names().input) {
 		dom.set_state(p_node, STATE_CHECKED, dom.has_attribute(p_node, names().checked));
 	}
@@ -1042,7 +1072,7 @@ void HtmlView::_sync_form_state(NodeId p_node) {
 void HtmlView::_default_click_action(NodeId p_node) {
 	// Activation behaviour: the nearest ancestor (or self) that does something when clicked.
 	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
-		const Node &node = dom.get(n);
+		const HtmlUI::Node &node = dom.get(n);
 		if (dom.has_attribute(n, names().disabled)) {
 			return;
 		}

@@ -1,15 +1,34 @@
+/**************************************************************************/
+/*  html_parser_decl.h                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
 #pragma once
 
-#include "../dom/html_dom.h"
-
-// STAND-IN until parse lands: the real declarations live in `dom/html_parser.h`. At merge, replace this file's body with
-// `#include "../dom/html_parser.h"` (the prototypes below are exactly the ones the lead specified).
-
-namespace HtmlUI {
-
-// Parses a whole document into p_dom (which the caller has cleared): <html><head/><body/></html> are always created.
-Error html_parse_document(const String &p_source, Dom &r_dom, Vector<String> *r_errors = nullptr);
-// Parses p_source as the children of p_context_element (innerHTML) and returns the new, detached nodes.
-Error html_parse_fragment(const String &p_source, Dom &r_dom, NodeId p_context_element, Vector<NodeId> &r_new_children);
-
-} // namespace HtmlUI
+// parse landed: the real declarations.
+#include "../dom/html_parser.h"
