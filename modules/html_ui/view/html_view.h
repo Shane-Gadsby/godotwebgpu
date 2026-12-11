@@ -230,6 +230,7 @@ private:
 	ColorVision color_vision = COLOR_VISION_NONE;
 	bool color_vision_correction = false;
 	Ref<ShaderMaterial> color_vision_material;
+	class ColorRect *color_vision_rect = nullptr;
 	struct ProjectAccessibility { // html_ui/accessibility/* as last read
 		int color_scheme = 0, reduced_motion = 0, contrast = 0, forced_colors = 0, color_vision = 0;
 		float text_scale = 1.0f, min_font_size = 0.0f;

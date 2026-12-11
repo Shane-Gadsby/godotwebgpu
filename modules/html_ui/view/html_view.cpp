@@ -40,6 +40,7 @@
 #include "core/object/class_db.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
+#include "scene/gui/color_rect.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "servers/display/display_server.h"
@@ -703,7 +704,7 @@ void HtmlView::_position_slots() {
 	// A child Control that no slot names is not part of the layout: hide it, and bring it back when a slot appears.
 	for (int i = 0; i < get_child_count(); i++) {
 		Control *c = Object::cast_to<Control>(get_child(i));
-		if (!c || c->is_set_as_top_level() || matched.has(c)) {
+		if (!c || c == color_vision_rect || c->is_set_as_top_level() || matched.has(c)) {
 			continue;
 		}
 		if (c->is_visible()) {

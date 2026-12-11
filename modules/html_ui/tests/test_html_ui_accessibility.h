@@ -782,6 +782,29 @@ TEST_CASE("[HtmlUI][Accessibility] a clean page has no findings, and focusables 
 	memdelete(stacked);
 }
 
+TEST_CASE("[HtmlUI][Accessibility] the colour vision filter is a rect over the page that exists only while it is on") {
+	HtmlView *v = make_view("<body><button>Go</button></body>");
+	CHECK(v->get_child_count(true) == 0);
+	v->set_color_vision(HtmlView::COLOR_VISION_DEUTERANOPIA);
+	REQUIRE(v->get_child_count(true) == 1);
+	CHECK(v->get_child_count(false) == 0); // internal: scripts and the slots never see it
+	Control *rect = Object::cast_to<Control>(v->get_child(0, true));
+	REQUIRE(rect);
+	CHECK(rect->get_mouse_filter() == Control::MOUSE_FILTER_IGNORE);
+	Ref<ShaderMaterial> mat = rect->get_material();
+	REQUIRE(mat.is_valid());
+	const Basis sim = mat->get_shader_parameter("sim");
+	CHECK(sim.get_column(0).x == doctest::Approx(0.367322f)); // Machado et al., deuteranopia
+	v->set_color_vision(HtmlView::COLOR_VISION_TRITANOPIA);
+	v->set_color_vision_correction(true);
+	CHECK(v->get_child_count(true) == 1);
+	CHECK(float(mat->get_shader_parameter("correct")) == 1.0f);
+	CHECK(Basis(mat->get_shader_parameter("sim")).get_column(0).x == doctest::Approx(1.255528f));
+	v->set_color_vision(HtmlView::COLOR_VISION_NONE);
+	CHECK(v->get_child_count(true) == 0);
+	memdelete(v);
+}
+
 TEST_CASE("[HtmlUI][Accessibility] the tree dump reads like a screen reader's view") {
 	HtmlView *v = make_view("<title>Doc</title><body><h1>Hi</h1><button disabled>Go</button><input type='checkbox' checked aria-label='Opt'></body>");
 	const String text = v->get_accessibility_tree_text();

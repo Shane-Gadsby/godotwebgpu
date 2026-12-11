@@ -34,6 +34,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/gui/color_rect.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/material.h"
@@ -217,17 +218,18 @@ shader_type canvas_item;
 uniform mat3 sim = mat3(1.0);
 uniform mat3 shift = mat3(0.0);
 uniform float correct = 0.0;
+uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
 vec3 to_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 vec3 to_srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 void fragment() {
-	vec4 col = texture(TEXTURE, UV);
+	vec4 col = textureLod(screen_tex, SCREEN_UV, 0.0);
 	vec3 lin = to_lin(col.rgb);
 	vec3 s = sim * lin;
 	vec3 o = s;
 	if (correct > 0.5) {
 		o = lin + shift * (lin - s);
 	}
-	COLOR = vec4(to_srgb(clamp(o, 0.0, 1.0)), col.a);
+	COLOR = vec4(to_srgb(clamp(o, 0.0, 1.0)), 1.0);
 }
 )";
 
@@ -330,21 +332,18 @@ void HtmlView::set_color_vision_correction(bool p_correct) {
 	}
 }
 
-// The filter is a ShaderMaterial on the view's canvas item, which draws as a canvas group: the page and its slot children
-// are drawn to an offscreen buffer the size of the view and then through the shader. That is one extra full-view pass (a
-// texture the size of the view, one fetch and a 3x3 multiply per pixel) and a copy of the page in memory while it is on; with
-// the filter off the item draws as before and none of this is allocated.
+// The filter is a ColorRect over the whole view (an internal child that ignores the mouse and is drawn after the page and the
+// slot controls) whose shader reads what has been drawn under it from the screen texture. Godot copies that region of the
+// back buffer once a frame for it, and the shader then runs once per pixel of the view (one fetch and a 3x3 multiply): a
+// full-view copy and a full-view pass while it is on. With the filter off the rect is freed and nothing of this is paid.
 void HtmlView::_update_color_vision() {
 	const int mode = color_vision != COLOR_VISION_NONE ? color_vision : project_a11y.color_vision;
 	const bool correct = color_vision != COLOR_VISION_NONE ? color_vision_correction : project_a11y.color_vision_correction;
-	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs) {
-		return;
-	}
 	if (mode == COLOR_VISION_NONE) {
-		if (color_vision_material.is_valid()) {
-			rs->canvas_item_set_canvas_group_mode(get_canvas_item(), RSE::CANVAS_GROUP_MODE_DISABLED);
-			rs->canvas_item_set_material(get_canvas_item(), get_material().is_valid() ? get_material()->get_rid() : RID());
+		if (color_vision_rect) {
+			remove_child(color_vision_rect);
+			memdelete(color_vision_rect);
+			color_vision_rect = nullptr;
 			color_vision_material.unref();
 		}
 		return;
@@ -355,6 +354,15 @@ void HtmlView::_update_color_vision() {
 		shader->set_code(COLOR_VISION_SHADER);
 		color_vision_material.instantiate();
 		color_vision_material->set_shader(shader);
+	}
+	if (!color_vision_rect) {
+		color_vision_rect = memnew(ColorRect);
+		color_vision_rect->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+		color_vision_rect->set_focus_mode(Control::FOCUS_NONE);
+		color_vision_rect->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		color_vision_rect->set_color(Color(1, 1, 1, 1));
+		color_vision_rect->set_material(color_vision_material);
+		add_child(color_vision_rect, false, Node::INTERNAL_MODE_BACK);
 	}
 	const float *m = SIM_DEUTAN;
 	Basis shift;
@@ -382,8 +390,6 @@ void HtmlView::_update_color_vision() {
 	color_vision_material->set_shader_parameter("sim", Basis(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]));
 	color_vision_material->set_shader_parameter("shift", shift);
 	color_vision_material->set_shader_parameter("correct", correct ? 1.0f : 0.0f);
-	rs->canvas_item_set_canvas_group_mode(get_canvas_item(), RSE::CANVAS_GROUP_MODE_TRANSPARENT, 0.0f, false, 0.0f, false);
-	rs->canvas_item_set_material(get_canvas_item(), color_vision_material->get_rid());
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

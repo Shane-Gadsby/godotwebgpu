@@ -188,8 +188,8 @@ Array Accessibility::audit() {
 	// ---- Target size ----
 	for (int i = 1; i < t.nodes.size(); i++) {
 		const A11yNode &n = t.nodes[i];
-		if (n.is_text || n.is_pseudo || !is_element(n.node) || n.disabled) {
-			continue;
+		if (n.is_text || n.is_pseudo || !is_element(n.node) || n.disabled || String(n.aria_role) == "option") {
+			continue; // an <option> is sized by its <select>
 		}
 		const bool interactive = (n.focusable && is_widget_role(n.aria_role)) || (n.actions & (1u << AccessibilityServerEnums::ACTION_CLICK) && is_widget_role(n.aria_role));
 		if (!interactive || n.bounds.size.x <= 0 || n.bounds.size.y <= 0) {
