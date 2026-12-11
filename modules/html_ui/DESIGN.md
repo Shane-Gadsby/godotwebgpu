@@ -318,3 +318,15 @@ still run for skipped content (`contain-intrinsic-size` is not parsed). HtmlView
 `HtmlView.get_paint_stats()` reports the painter's item counts. The Control-vs-HtmlView suite is
 `tests/bench_vs_control/` (`run.sh`, `--check` against `baseline.json`): run it on every later HTML UI merge that can move
 performance.
+
+## Form controls drawn from parts (task 187)
+
+Every form control is drawn from internal elements (`Node::internal`, `Dom::create_internal`): children after the control's
+own, tagged `-godot-pe-<name>`, invisible to script (children, innerHTML, textContent, `*`, structural selectors and event
+targets skip or retarget them) and matched only by selectors that name them: `::-webkit-x` and `::-godot-x` are rewritten at
+selector-parse time into a descendant type selector. The native look is UA rules carrying `:-godot-native` (-auto, -base),
+which the cascade drops for `appearance: none` on the control and its parts. Pickers (select, date, time, colour) and the
+validation bubble are `position: fixed` parts placed after layout (`FormControls::place_popup`), not Godot popups and not
+yet the top layer (task 215). `Node::state` / `ElementState` are 32 bits (187's states are bits 18-24). The pointer hit test
+follows scrolled boxes and the document scroll. `Box::border_edge_baseline` gives checkbox, radio and range Blink's
+border-box-bottom baseline. Constraint validation and `pattern` use a small JS-regex engine in the module.
