@@ -1354,7 +1354,14 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			return;
 		}
 		// Arrow keys move the focus the way the D-pad does (the keys only scroll where there is something to scroll).
-		if (p_event->is_pressed() && (kc == Key::UP || kc == Key::DOWN || kc == Key::LEFT || kc == Key::RIGHT)) {
+		// A select and a range slider own the arrow keys (they change their value), so focus stays on them.
+		bool owns_arrows = false;
+		if (f != INVALID_NODE && dom.is_alive(f)) {
+			const HtmlUI::Node &fn = dom.get(f);
+			const String *ft = dom.get_attribute(f, names().type);
+			owns_arrows = fn.tag == names().select || (fn.tag == names().input && ft && ft->to_lower() == "range");
+		}
+		if (!owns_arrows && (kc == Key::UP || kc == Key::DOWN || kc == Key::LEFT || kc == Key::RIGHT)) {
 			_handle_nav_action(p_event, true);
 		}
 	}
