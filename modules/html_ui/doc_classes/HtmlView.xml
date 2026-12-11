@@ -140,6 +140,31 @@
 				Where the last update spent its time, in microseconds, as [code]{sheets, style, layout, display_list, paint}[/code] (stylesheet collection, style, layout, display list, canvas items). A stage that did not run reads 0. For profiling.
 			</description>
 		</method>
+		<method name="is_dragging" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a drag started in or handed to this page is going on.
+			</description>
+		</method>
+		<method name="cancel_drag">
+			<return type="void" />
+			<description>
+				Gives up the drag in progress: [code]dragleave[/code] on the target, [code]dragend[/code] with a [member HtmlDataTransfer.drop_effect] of [code]none[/code]. The Escape key ([code]ui_cancel[/code]) does the same.
+			</description>
+		</method>
+		<method name="pick_up">
+			<return type="bool" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+				Starts a drag of [param element] (or the draggable it is inside, or the first draggable inside it) without a pointer, the way the keyboard and gamepad do it: [code]dragstart[/code] fires, and then the focus navigation actions ([code]ui_up[/code], [code]ui_down[/code], [code]ui_left[/code], [code]ui_right[/code]) move between the elements that accept the drag (only those whose [code]dragover[/code] is cancelled can be reached), [method put_down] or [code]ui_accept[/code] drops it, [code]ui_cancel[/code] gives it up. A focused draggable is picked up by the [code]ui_html_pick_up[/code] action when the project defines it, otherwise by [code]ui_accept[/code] or the bottom face button of a gamepad. Returns [code]false[/code] if nothing could be picked up or [code]dragstart[/code] was cancelled.
+			</description>
+		</method>
+		<method name="put_down">
+			<return type="bool" />
+			<description>
+				Drops the element carried by [method pick_up] on the current target. A target that does not accept the drag gets [code]dragleave[/code] instead. Returns [code]false[/code] when nothing is being carried.
+			</description>
+		</method>
 		<method name="get_focused_element">
 			<return type="HtmlElement" />
 			<description>
@@ -175,6 +200,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="drag_ghost_opacity" type="float" setter="set_drag_ghost_opacity" getter="get_drag_ghost_opacity" default="0.7">
+			How opaque the drag image is. The image is a snapshot of the dragged element, captured with [code]:-godot-drag-image[/code] set so a stylesheet can restyle it.
+		</member>
 		<member name="content_minimum_size" type="bool" setter="set_content_minimum_size" getter="get_content_minimum_size" default="true">
 			When [code]true[/code], the view's minimum size follows its content: the narrowest width the page can take and the height it needs at that width, so a container grows the view to fit. When [code]false[/code] the view keeps the size it is given and the page overflows (scrolls) like a browser window, which is what the parity harness needs.
 		</member>

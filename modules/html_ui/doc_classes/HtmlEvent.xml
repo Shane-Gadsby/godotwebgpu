@@ -4,7 +4,8 @@
 		A DOM event delivered to listeners and [code]on:[/code] handlers of an [HtmlView].
 	</brief_description>
 	<description>
-		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, transitionend and animationend.
+		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, pointercancel, gotpointercapture, lostpointercapture, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, transitionend and animationend.
+		Drag and drop: dragstart, drag and dragend on the dragged element; dragenter, dragover, dragleave and drop on the elements it passes over (all bubble; see [HtmlDataTransfer]). Gestures: [code]-godot-long-press[/code], [code]-godot-doubletap[/code], [code]-godot-swipe[/code], [code]-godot-gesturestart[/code], [code]-godot-pinch[/code], [code]-godot-rotate[/code], [code]-godot-gestureend[/code] and [code]-godot-pan[/code]; they are dispatched at the element under the gesture's start and bubble, and every one but [code]-godot-gestureend[/code] is cancelable. [code]prevent_default()[/code] on [code]-godot-long-press[/code] stops the context menu and the pick-up of a draggable, on [code]-godot-gesturestart[/code] stops that gesture's pinch and rotate events, on [code]-godot-pan[/code] stops the scroll it would make. The thresholds are project settings under [code]html_ui/gestures/[/code].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -103,6 +104,42 @@
 		</member>
 		<member name="input_event" type="InputEvent" setter="" getter="get_input_event">
 			The Godot input event this came from, or [code]null[/code].
+		</member>
+		<member name="pointer_id" type="int" setter="" getter="get_pointer_id">
+			Which pointer: the mouse is 1, a touch is 2 plus its finger index. 0 for a drag moved with the keyboard or a gamepad.
+		</member>
+		<member name="pointer_type" type="String" setter="" getter="get_pointer_type">
+			[code]"mouse"[/code], [code]"touch"[/code] or [code]"pen"[/code]; [code]"keyboard"[/code] for a drag moved with the keyboard or a gamepad.
+		</member>
+		<member name="pressure" type="float" setter="" getter="get_pressure">
+			The pen pressure, or 0.5 while a mouse button or finger is down and 0 otherwise.
+		</member>
+		<member name="is_primary" type="bool" setter="" getter="get_is_primary">
+			Whether this is the first finger down (always [code]true[/code] for the mouse).
+		</member>
+		<member name="data_transfer" type="HtmlDataTransfer" setter="" getter="get_data_transfer">
+			The data of the drag, on every drag and drop event.
+		</member>
+		<member name="scale" type="float" setter="" getter="get_scale">
+			Gestures: the factor of the pinch since the gesture began (1 at the start).
+		</member>
+		<member name="scale_delta" type="float" setter="" getter="get_scale_delta">
+			[code]-godot-pinch[/code]: the factor of this step alone, so zoom can be multiplied by it.
+		</member>
+		<member name="rotation" type="float" setter="" getter="get_rotation">
+			Gestures: the angle in radians the two touches have turned since the gesture began, clockwise on screen.
+		</member>
+		<member name="rotation_delta" type="float" setter="" getter="get_rotation_delta">
+			[code]-godot-rotate[/code]: the angle of this step alone.
+		</member>
+		<member name="velocity" type="Vector2" setter="" getter="get_velocity">
+			[code]-godot-swipe[/code]: the speed of the swipe in pixels per second.
+		</member>
+		<member name="direction" type="String" setter="" getter="get_direction">
+			[code]-godot-swipe[/code]: [code]"left"[/code], [code]"right"[/code], [code]"up"[/code] or [code]"down"[/code], the axis the finger travelled most along. [member delta] is the whole movement.
+		</member>
+		<member name="touch_count" type="int" setter="" getter="get_touch_count">
+			Gestures: how many fingers are down (0 for a trackpad gesture).
 		</member>
 	</members>
 	<constants>

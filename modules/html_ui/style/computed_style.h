@@ -531,6 +531,15 @@ struct ComputedStyle {
 	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
+	// touch-action (not inherited; the view intersects it up the ancestors): which touch gestures the page leaves to the view.
+	enum TouchActionBits : uint8_t {
+		TOUCH_PAN_X = 1,
+		TOUCH_PAN_Y = 2,
+		TOUCH_PINCH_ZOOM = 4,
+		TOUCH_DOUBLE_TAP = 8,
+		TOUCH_ACTION_AUTO = 15,
+	};
+	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
 	Vector<Shadow> text_shadow;
 

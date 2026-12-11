@@ -123,6 +123,9 @@ public:
 	void blur();
 	void click();
 	void scroll_into_view();
+	void set_pointer_capture(int p_pointer_id);
+	void release_pointer_capture(int p_pointer_id);
+	bool has_pointer_capture(int p_pointer_id) const;
 
 	~HtmlElement();
 };

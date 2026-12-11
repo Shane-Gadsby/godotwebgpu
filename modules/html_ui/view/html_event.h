@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../dom/html_dom.h"
+#include "html_data_transfer.h"
 
 #include "core/input/input_event.h"
 #include "core/object/ref_counted.h"
@@ -82,6 +83,26 @@ public:
 	Vector2 delta;
 	Ref<InputEvent> input_event;
 
+	// Pointer events (pointerdown, pointermove, pointerup, pointercancel, gotpointercapture, lostpointercapture) and every
+	// mouse event: which pointer, and what kind. The mouse is pointer 1; a touch is 2 + its index.
+	int pointer_id = 0;
+	String pointer_type;
+	float pressure = 0.0f;
+	bool is_primary = true;
+	// Drag and drop: shared by every event of one drag.
+	Ref<HtmlDataTransfer> data_transfer;
+	// Where the event was cancelled (the element whose listener called prevent_default()): the element a dragover accepted on.
+	HtmlUI::NodeId canceled_at = HtmlUI::INVALID_NODE;
+	uint32_t canceled_at_generation = 0;
+	// Gestures (-godot-pinch, -godot-rotate, -godot-swipe, -godot-pan, -godot-long-press, -godot-doubletap).
+	float scale = 1.0f; // pinch: the factor since the gesture began
+	float scale_delta = 1.0f; // pinch: the factor of this step
+	float rotation = 0.0f; // rotate: radians since the gesture began, clockwise on screen
+	float rotation_delta = 0.0f;
+	Vector2 velocity; // swipe: px per second
+	String direction; // swipe: left, right, up or down
+	int touch_count = 0; // gestures: fingers down
+
 protected:
 	static void _bind_methods();
 
@@ -108,6 +129,10 @@ public:
 	}
 	void prevent_default() {
 		if (cancelable) {
+			if (!default_prevented) {
+				canceled_at = current_target;
+				canceled_at_generation = current_target_generation;
+			}
 			default_prevented = true;
 		}
 	}
@@ -125,6 +150,18 @@ public:
 	bool get_meta_key() const { return meta_key; }
 	Vector2 get_delta() const { return delta; }
 	Ref<InputEvent> get_input_event() const { return input_event; }
+	int get_pointer_id() const { return pointer_id; }
+	String get_pointer_type() const { return pointer_type; }
+	float get_pressure() const { return pressure; }
+	bool get_is_primary() const { return is_primary; }
+	Ref<HtmlDataTransfer> get_data_transfer() const { return data_transfer; }
+	float get_scale() const { return scale; }
+	float get_scale_delta() const { return scale_delta; }
+	float get_rotation() const { return rotation; }
+	float get_rotation_delta() const { return rotation_delta; }
+	Vector2 get_velocity() const { return velocity; }
+	String get_direction() const { return direction; }
+	int get_touch_count() const { return touch_count; }
 
 	// DOM `key` and `code` strings for a Godot key event (UI Events: KeyboardEvent.key / .code).
 	static String dom_key_for(const Ref<InputEventKey> &p_event);

@@ -63,6 +63,7 @@ HtmlView::HtmlView() {
 }
 
 HtmlView::~HtmlView() {
+	drag_drop.clear(*this);
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
@@ -565,6 +566,8 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
+	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
+	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	_update(false);
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
@@ -806,6 +809,10 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
+			drag_drop.mouse_exit(*this);
+		} break;
+		case NOTIFICATION_DRAG_END: {
+			drag_drop.notification(*this, p_what);
 		} break;
 	}
 }
@@ -869,6 +876,9 @@ static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 }
 
 Control::CursorShape HtmlView::get_cursor_shape(const Point2 &p_pos) const {
+	if (drag_drop.is_active() && !drag_drop.is_foreign() && drag_drop.get_kind() != HtmlUI::DragDrop::KIND_KEYBOARD) {
+		return drag_drop.cursor();
+	}
 	const NodeId node = _node_at(p_pos);
 	if (node == INVALID_NODE) {
 		return Control::get_cursor_shape(p_pos);
@@ -970,6 +980,36 @@ Dictionary HtmlView::dump_layout() {
 
 Ref<HtmlElement> HtmlView::get_focused_element() {
 	return get_element_handle(get_focused_node());
+}
+
+void HtmlView::cancel_drag() {
+	drag_drop.cancel(*this);
+}
+
+bool HtmlView::pick_up(const Ref<HtmlElement> &p_element) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), false, "The element is not valid.");
+	return drag_drop.pick_up(*this, p_element->get_node());
+}
+
+bool HtmlView::put_down() {
+	return drag_drop.put_down(*this);
+}
+
+// A drag from a Control (or one of this page's, handed to Godot's drag and drop when it left the view) is over the page.
+bool HtmlView::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
+	HtmlView *self = const_cast<HtmlView *>(this);
+	if (self->drag_drop.can_drop(*self, p_point, p_data)) {
+		return true;
+	}
+	return Control::can_drop_data(p_point, p_data);
+}
+
+void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
+	if (drag_drop.is_active() && drag_drop.is_accepting()) {
+		drag_drop.drop(*this, p_point, p_data);
+		return;
+	}
+	Control::drop_data(p_point, p_data);
 }
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
@@ -1311,6 +1351,13 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
+	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
+	ClassDB::bind_method(D_METHOD("cancel_drag"), &HtmlView::cancel_drag);
+	ClassDB::bind_method(D_METHOD("pick_up", "element"), &HtmlView::pick_up);
+	ClassDB::bind_method(D_METHOD("put_down"), &HtmlView::put_down);
+	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
+	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));

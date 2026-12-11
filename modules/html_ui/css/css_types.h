@@ -141,6 +141,9 @@ enum PseudoClass : uint8_t {
 	PSEUDO_LANG,
 	PSEUDO_DIR,
 	PSEUDO_GAMEPAD, // -godot-gamepad: focus moved by gamepad navigation (extension, prefixed in CSS as :-godot-gamepad).
+	PSEUDO_DRAGGING, // -godot-dragging: the source element of a drag.
+	PSEUDO_DROP_TARGET, // -godot-drop-target: the element a dragover was accepted on.
+	PSEUDO_DRAG_IMAGE, // -godot-drag-image: matches while the drag image of the source is captured, to style the ghost.
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 };
 

@@ -84,6 +84,9 @@ enum ElementState : uint16_t {
 	STATE_DISABLED = 1 << 6,
 	STATE_TARGET = 1 << 7,
 	STATE_GAMEPAD = 1 << 8, // :-godot-gamepad, focus moved by gamepad navigation.
+	STATE_DRAGGING = 1 << 9, // :-godot-dragging, the source element of a drag.
+	STATE_DROP_TARGET = 1 << 10, // :-godot-drop-target, the element a dragover was accepted on.
+	STATE_DRAG_IMAGE = 1 << 11, // :-godot-drag-image, only while the drag image is being captured.
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).

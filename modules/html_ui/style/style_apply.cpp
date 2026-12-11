@@ -340,6 +340,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_CURSOR, cursor)
 			CP(CSS_PROP_POINTER_EVENTS, pointer_events)
 			CP(CSS_PROP_USER_SELECT, user_select)
+			CP(CSS_PROP_TOUCH_ACTION, touch_action)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_TEXT_SHADOW, text_shadow)
 			CP(CSS_PROP_TEXT_DECORATION_LINE, text_decoration_line)
@@ -1386,6 +1387,45 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			return false;
 		}
+		case CSS_PROP_TOUCH_ACTION: {
+			// auto | none | manipulation | [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] || pinch-zoom
+			if (r.at_end()) {
+				return false;
+			}
+			int bits = 0;
+			bool single = false;
+			int words = 0;
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				words++;
+				if (css_ascii_eq(k->value, "auto")) {
+					bits = ComputedStyle::TOUCH_ACTION_AUTO;
+					single = true;
+				} else if (css_ascii_eq(k->value, "none")) {
+					bits = 0;
+					single = true;
+				} else if (css_ascii_eq(k->value, "manipulation")) {
+					bits = ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y | ComputedStyle::TOUCH_PINCH_ZOOM;
+					single = true;
+				} else if (css_ascii_eq(k->value, "pan-x") || css_ascii_eq(k->value, "pan-left") || css_ascii_eq(k->value, "pan-right")) {
+					bits |= ComputedStyle::TOUCH_PAN_X;
+				} else if (css_ascii_eq(k->value, "pan-y") || css_ascii_eq(k->value, "pan-up") || css_ascii_eq(k->value, "pan-down")) {
+					bits |= ComputedStyle::TOUCH_PAN_Y;
+				} else if (css_ascii_eq(k->value, "pinch-zoom")) {
+					bits |= ComputedStyle::TOUCH_PINCH_ZOOM;
+				} else {
+					return false;
+				}
+			}
+			if ((single && words > 1) || (bits == 0 && !single)) {
+				return false;
+			}
+			s.touch_action = (uint8_t)bits;
+			return true;
+		}
 		case CSS_PROP_USER_SELECT:
 			if (!kw_only(r, kw_user_select, v)) {
 				return false;
@@ -2270,6 +2310,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(cursor)
 	OTHER(pointer_events)
 	OTHER(user_select)
+	OTHER(touch_action)
 	PAINT(text_rendering)
 	PAINT(text_shadow)
 	PAINT(text_decoration_line)

@@ -429,6 +429,9 @@ class SelectorParser {
 			{ "visited", PSEUDO_VISITED },
 			{ "placeholder-shown", PSEUDO_PLACEHOLDER_SHOWN },
 			{ "-godot-gamepad", PSEUDO_GAMEPAD },
+			{ "-godot-dragging", PSEUDO_DRAGGING },
+			{ "-godot-drop-target", PSEUDO_DROP_TARGET },
+			{ "-godot-drag-image", PSEUDO_DRAG_IMAGE },
 			{ "scope", PSEUDO_SCOPE },
 		};
 		for (const Entry &e : table) {
@@ -910,6 +913,12 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return node.state & STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return node.state & STATE_GAMEPAD;
+		case PSEUDO_DRAGGING:
+			return node.state & STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return node.state & STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return node.state & STATE_DRAG_IMAGE;
 		case PSEUDO_DISABLED:
 			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, "disabled"));
 		case PSEUDO_ENABLED:

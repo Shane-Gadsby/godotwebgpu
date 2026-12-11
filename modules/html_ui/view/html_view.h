@@ -40,6 +40,7 @@
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
+#include "html_view_interaction.h" // drag and drop, pointers, gestures
 
 #include "core/templates/hash_map.h"
 #include "scene/gui/control.h"
@@ -74,6 +75,8 @@ private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
+	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
+	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 
 	struct Listener {
 		StringName type;
@@ -110,6 +113,9 @@ private:
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
+	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
+	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
+	float drag_ghost_opacity = 0.7f;
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -254,6 +260,8 @@ protected:
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
+	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override;
+	virtual void drop_data(const Point2 &p_point, const Variant &p_data) override;
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
@@ -312,6 +320,15 @@ public:
 	// Pretends the virtual keyboard is p_height pixels tall (0: hidden, -1: ask the display server again).
 	void _vk_test_set(int p_height);
 	Ref<HtmlElement> get_focused_element();
+
+	// Drag and drop (view/html_view_drag.cpp). A pick-up is the keyboard and gamepad way to drag: the element is carried,
+	// focus navigation moves between the targets that accept it, put_down() drops it and cancel_drag() gives it up.
+	bool is_dragging() const { return drag_drop.is_active(); }
+	void cancel_drag();
+	bool pick_up(const Ref<HtmlElement> &p_element);
+	bool put_down();
+	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
+	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
@@ -322,6 +339,8 @@ public:
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
+	HtmlUI::DragDrop &get_drag_drop() { return drag_drop; }
+	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
@@ -363,7 +382,10 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
-	void process_frame_for_test(double p_delta) { _frame(p_delta); }
+	void process_frame_for_test(double p_delta) {
+		pointers.advance_test_clock(p_delta);
+		_frame(p_delta);
+	}
 
 	HtmlView();
 	~HtmlView();

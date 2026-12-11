@@ -540,6 +540,28 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.pointer_events ? "auto" : "none";
 		case CSS_PROP_USER_SELECT:
 			return css_keyword_name(s.user_select, kw_user_select);
+		case CSS_PROP_TOUCH_ACTION: {
+			if (s.touch_action == ComputedStyle::TOUCH_ACTION_AUTO) {
+				return "auto";
+			}
+			if (s.touch_action == 0) {
+				return "none";
+			}
+			if (s.touch_action == (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y | ComputedStyle::TOUCH_PINCH_ZOOM)) {
+				return "manipulation";
+			}
+			String out;
+			const struct {
+				uint8_t bit;
+				const char *name;
+			} words[] = { { ComputedStyle::TOUCH_PAN_X, "pan-x" }, { ComputedStyle::TOUCH_PAN_Y, "pan-y" }, { ComputedStyle::TOUCH_PINCH_ZOOM, "pinch-zoom" } };
+			for (const auto &w : words) {
+				if (s.touch_action & w.bit) {
+					out += (out.is_empty() ? "" : " ") + String(w.name);
+				}
+			}
+			return out;
+		}
 		case CSS_PROP__GODOT_TEXT_RENDERING:
 			return css_keyword_name(s.text_rendering, kw_text_rendering);
 		case CSS_PROP_TEXT_SHADOW:

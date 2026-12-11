@@ -707,6 +707,12 @@ static uint16_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return STATE_GAMEPAD;
+		case PSEUDO_DRAGGING:
+			return STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return STATE_DRAG_IMAGE;
 		default:
 			return 0;
 	}
@@ -1080,6 +1086,15 @@ void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 							break;
 						case PSEUDO_GAMEPAD:
 							fp_state_mask |= STATE_GAMEPAD;
+							break;
+						case PSEUDO_DRAGGING:
+							fp_state_mask |= STATE_DRAGGING;
+							break;
+						case PSEUDO_DROP_TARGET:
+							fp_state_mask |= STATE_DROP_TARGET;
+							break;
+						case PSEUDO_DRAG_IMAGE:
+							fp_state_mask |= STATE_DRAG_IMAGE;
 							break;
 						case PSEUDO_NOT:
 						case PSEUDO_IS:

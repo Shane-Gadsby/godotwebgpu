@@ -1,0 +1,1113 @@
+/**************************************************************************/
+/*  html_view_drag.cpp                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+
+// HtmlView, part six: drag and drop. HTML Standard section 6.11 (the processing model: dragstart, drag, dragenter, dragover,
+// dragleave, drop, dragend), for a mouse, a touch, the keyboard and a gamepad, with Godot's own drag and drop where the
+// pointer leaves the page.
+
+#include "html_view.h"
+
+#include "core/input/input.h"
+#include "core/input/input_map.h"
+#include "scene/main/viewport.h"
+#include "servers/rendering/rendering_server.h"
+#include "servers/rendering/rendering_server_enums.h"
+
+using namespace HtmlUI;
+
+namespace {
+DomRef make_ref(const Dom &p_dom, NodeId p_node) {
+	DomRef r;
+	if (p_node != INVALID_NODE && p_dom.is_alive(p_node)) {
+		r.id = p_node;
+		r.generation = p_dom.get(p_node).generation;
+	}
+	return r;
+}
+bool ref_alive(const Dom &p_dom, const DomRef &p_ref) {
+	return p_ref.id != INVALID_NODE && p_dom.is_alive(p_ref.id, p_ref.generation);
+}
+bool joy_accept(const Ref<InputEvent> &p_event) {
+	Ref<InputEventJoypadButton> jb = p_event;
+	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
+}
+// The action that picks an element up: `ui_html_pick_up` when the project defines it, otherwise ui_accept (and the bottom
+// face button of a pad).
+bool is_pick_up(const Ref<InputEvent> &p_event) {
+	if (!p_event->is_pressed() || p_event->is_echo()) {
+		return false;
+	}
+	if (InputMap::get_singleton() && InputMap::get_singleton()->has_action("ui_html_pick_up")) {
+		return p_event->is_action_pressed("ui_html_pick_up");
+	}
+	return p_event->is_action_pressed("ui_accept") || joy_accept(p_event);
+}
+bool is_put_down(const Ref<InputEvent> &p_event) {
+	if (is_pick_up(p_event)) {
+		return true;
+	}
+	return p_event->is_pressed() && !p_event->is_echo() && (p_event->is_action_pressed("ui_accept") || joy_accept(p_event));
+}
+} // namespace
+
+DragDrop::~DragDrop() {
+	ghost_painter.clear();
+}
+
+NodeId DragDrop::draggable_for(HtmlView &p_view, NodeId p_node) {
+	static const StringName draggable("draggable");
+	for (NodeId n = p_node; n != INVALID_NODE && p_view.dom.is_alive(n) && p_view.dom.get(n).type == NODE_ELEMENT; n = p_view.dom.get(n).parent) {
+		const String *a = p_view.dom.get_attribute(n, draggable);
+		if (a && a->strip_edges().to_lower() == "true") {
+			return n;
+		}
+	}
+	return INVALID_NODE;
+}
+
+NodeId DragDrop::_hit(HtmlView &p_view, const Vector2 &p_pos) const {
+	const NodeId n = p_view._node_at(p_pos);
+	return n != INVALID_NODE ? n : p_view._root_element();
+}
+
+void DragDrop::_read_modifiers(const Ref<InputEvent> &p_event) {
+	Ref<InputEventWithModifiers> m = p_event;
+	if (m.is_valid()) {
+		shift = m->is_shift_pressed();
+		ctrl = m->is_ctrl_pressed();
+		alt = m->is_alt_pressed();
+		meta = m->is_meta_pressed();
+	}
+	Ref<InputEventMouse> mouse = p_event;
+	if (mouse.is_valid()) {
+		buttons = (int)mouse->get_button_mask();
+	}
+}
+
+Ref<HtmlEvent> DragDrop::_fire(HtmlView &p_view, const char *p_type, NodeId p_target, NodeId p_related, bool p_cancelable, const Vector2 &p_pos) {
+	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target)) {
+		return Ref<HtmlEvent>();
+	}
+	Ref<HtmlEvent> ev = p_view._new_event(p_type, p_target, true, p_cancelable);
+	ev->position = p_pos;
+	ev->data_transfer = transfer;
+	ev->buttons = buttons;
+	ev->shift_key = shift;
+	ev->ctrl_key = ctrl;
+	ev->alt_key = alt;
+	ev->meta_key = meta;
+	switch (kind) {
+		case KIND_MOUSE:
+			ev->pointer_id = 1;
+			ev->pointer_type = "mouse";
+			break;
+		case KIND_TOUCH:
+			ev->pointer_id = 2 + touch_index;
+			ev->pointer_type = "touch";
+			break;
+		case KIND_KEYBOARD:
+			ev->pointer_id = 0;
+			ev->pointer_type = "keyboard";
+			break;
+	}
+	if (p_related != INVALID_NODE && p_view.dom.is_alive(p_related)) {
+		ev->related_target = p_related;
+		ev->related_target_generation = p_view.dom.get(p_related).generation;
+	}
+	p_view.dispatch_event(ev, p_target);
+	return ev;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pending: a press on a draggable element
+
+bool DragDrop::_start_pending(HtmlView &p_view, NodeId p_node, Kind p_kind, const Vector2 &p_pos, int p_touch_index, bool p_needs_hold) {
+	if (phase == PHASE_ACTIVE) {
+		return false;
+	}
+	phase = PHASE_IDLE;
+	if (p_node == INVALID_NODE || p_view._is_text_input(p_node)) {
+		return false;
+	}
+	const NodeId d = draggable_for(p_view, p_node);
+	if (d == INVALID_NODE) {
+		return false;
+	}
+	source = make_ref(p_view.dom, d);
+	press_pos = pos = p_pos;
+	kind = p_kind;
+	touch_index = p_touch_index;
+	needs_hold = p_needs_hold;
+	phase = PHASE_PENDING;
+	return true;
+}
+
+void DragDrop::mouse_press(HtmlView &p_view, NodeId p_node, const Ref<InputEventMouseButton> &p_event) {
+	if (p_event->get_button_index() != MouseButton::LEFT || Pointers::is_emulated(p_event)) {
+		return;
+	}
+	_read_modifiers(p_event);
+	_start_pending(p_view, p_node, KIND_MOUSE, p_event->get_position(), -1, false);
+}
+
+void DragDrop::touch_down(HtmlView &p_view, NodeId p_node, int p_index, const Vector2 &p_pos, uint8_t p_touch_action) {
+	// touch-action: none hands the touch to the page, so it may drag at once; otherwise the element is picked up by a long
+	// press and a plain swipe scrolls.
+	const bool hold = (p_touch_action & (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y)) != 0;
+	_start_pending(p_view, p_node, KIND_TOUCH, p_pos, p_index, hold);
+}
+
+bool DragDrop::touch_hold(HtmlView &p_view, int p_index) {
+	if (phase != PHASE_PENDING || kind != KIND_TOUCH || touch_index != p_index || !needs_hold) {
+		return false;
+	}
+	return _begin(p_view, source.id, KIND_TOUCH, pos);
+}
+
+bool DragDrop::touch_move(HtmlView &p_view, int p_index, const Vector2 &p_pos) {
+	if (kind != KIND_TOUCH || touch_index != p_index) {
+		return false;
+	}
+	if (phase == PHASE_PENDING) {
+		pos = p_pos;
+		const float dist = p_pos.distance_to(press_pos);
+		if (needs_hold) {
+			if (dist > interaction_setting("html_ui/gestures/touch_slop", 8.0f)) {
+				phase = PHASE_IDLE; // it moved before the hold: a scroll, not a drag
+			}
+			return false;
+		}
+		if (dist >= interaction_setting("html_ui/drag/threshold", 5.0f)) {
+			return _begin(p_view, source.id, KIND_TOUCH, p_pos);
+		}
+		return true; // touch-action: none, below the threshold: still the page's
+	}
+	if (phase == PHASE_ACTIVE) {
+		if (!native) {
+			if (!Rect2(Vector2(), p_view.get_size()).has_point(p_pos) && p_view.is_inside_tree() && Input::get_singleton() && Input::get_singleton()->is_emulating_mouse_from_touch()) {
+				pos = p_pos;
+				_to_native(p_view);
+			} else {
+				_step(p_view, p_pos);
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+bool DragDrop::touch_up(HtmlView &p_view, int p_index, const Vector2 &p_pos, bool p_cancelled) {
+	if (kind != KIND_TOUCH || touch_index != p_index) {
+		return false;
+	}
+	if (phase == PHASE_PENDING) {
+		phase = PHASE_IDLE;
+		return false;
+	}
+	if (phase != PHASE_ACTIVE) {
+		return false;
+	}
+	if (native) {
+		// The Viewport finishes it with the emulated mouse release.
+		return true;
+	}
+	if (!p_cancelled && p_pos != pos) {
+		_step(p_view, p_pos);
+	}
+	_finish(p_view, !p_cancelled, p_pos);
+	return true;
+}
+
+bool DragDrop::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
+	const bool emulated = Pointers::is_emulated(p_event);
+	_read_modifiers(p_event);
+	if (phase == PHASE_PENDING && kind == KIND_MOUSE) {
+		if (emulated) {
+			return false;
+		}
+		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+			phase = PHASE_IDLE; // the release went elsewhere
+			return false;
+		}
+		if (p_event->get_position().distance_to(press_pos) >= interaction_setting("html_ui/drag/threshold", 5.0f)) {
+			return _begin(p_view, source.id, KIND_MOUSE, p_event->get_position());
+		}
+		return false;
+	}
+	if (phase != PHASE_ACTIVE) {
+		return false;
+	}
+	if (kind == KIND_TOUCH) {
+		return true; // the touch drives it; the mouse Godot made from the touch is swallowed
+	}
+	if (kind == KIND_MOUSE && !emulated) {
+		if (native) {
+			return false;
+		}
+		const Vector2 p = p_event->get_position();
+		if (!Rect2(Vector2(), p_view.get_size()).has_point(p) && p_view.is_inside_tree()) {
+			pos = p;
+			_to_native(p_view);
+		} else {
+			_step(p_view, p);
+		}
+		return true;
+	}
+	return false;
+}
+
+bool DragDrop::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event) {
+	if (p_event->get_button_index() != MouseButton::LEFT) {
+		return false;
+	}
+	const bool emulated = Pointers::is_emulated(p_event);
+	if (phase == PHASE_PENDING && kind == KIND_MOUSE && !emulated) {
+		phase = PHASE_IDLE;
+		return false;
+	}
+	if (phase != PHASE_ACTIVE) {
+		return false;
+	}
+	if (kind == KIND_TOUCH) {
+		return emulated;
+	}
+	if (kind == KIND_MOUSE && !emulated && !native) {
+		_read_modifiers(p_event);
+		const Vector2 p = p_event->get_position();
+		if (p != pos && Rect2(Vector2(), p_view.get_size()).has_point(p)) {
+			_step(p_view, p);
+		}
+		_finish(p_view, true, p);
+		return true;
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Starting a drag
+
+bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vector2 &p_pos) {
+	if (p_source == INVALID_NODE || !p_view.dom.is_alive(p_source)) {
+		phase = PHASE_IDLE;
+		return false;
+	}
+	kind = p_kind;
+	source = make_ref(p_view.dom, p_source);
+	pos = p_pos;
+	canvas_pos = p_view.get_global_transform().xform(p_pos);
+	accepting = false;
+	native = foreign = dropped_here = finishing = false;
+	over = accepted = DomRef();
+	since_over = 0.0;
+	transfer.instantiate();
+	transfer->set_source(p_view.get_instance_id(), p_source, source.generation);
+	phase = PHASE_ACTIVE;
+	fresh = true;
+
+	Ref<HtmlEvent> start = _fire(p_view, "dragstart", p_source, INVALID_NODE, true, p_pos);
+	if (start.is_null() || start->default_prevented || phase != PHASE_ACTIVE || !p_view.dom.is_alive(p_source)) {
+		if (phase == PHASE_ACTIVE) {
+			phase = PHASE_IDLE;
+			transfer.unref();
+			source = DomRef();
+		}
+		return false;
+	}
+	// The pointer is the drag's from here on: the page gets pointercancel and no more mouse or pointer events.
+	if (kind == KIND_MOUSE) {
+		p_view.pointers.cancel_pointer(p_view, 1);
+	} else if (kind == KIND_TOUCH) {
+		p_view.pointers.cancel_pointer(p_view, 2 + touch_index);
+	}
+	if (p_view._alive(p_view.active_chain)) {
+		p_view._set_active_chain(p_view.active_chain.id, false);
+	}
+	for (int i = 0; i < 3; i++) {
+		p_view.pressed_target[i] = HtmlView::NodeRef();
+	}
+	p_view.dom.set_state(p_source, STATE_DRAGGING, true);
+	p_view.queue_update();
+
+	Vector2 grab;
+	if (kind == KIND_KEYBOARD) {
+		grab = p_view._rect_of(p_source, true).size * 0.5f;
+	} else {
+		grab = p_pos - p_view._rect_of(p_source, true).position;
+	}
+	_build_ghost(p_view, p_source, grab);
+
+	if (kind == KIND_KEYBOARD) {
+		_fire(p_view, "drag", p_source, INVALID_NODE, true, p_pos);
+		if (phase == PHASE_ACTIVE) {
+			_set_target(p_view, p_source, p_pos);
+		}
+		if (phase == PHASE_ACTIVE) {
+			_dragover(p_view, p_pos);
+		}
+	} else {
+		_step(p_view, p_pos);
+	}
+	return phase == PHASE_ACTIVE;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Moving: drag, dragenter, dragover, dragleave
+
+void DragDrop::_step(HtmlView &p_view, const Vector2 &p_pos) {
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	pos = p_pos;
+	canvas_pos = p_view.get_global_transform().xform(p_pos);
+	_move_ghost(p_view);
+	since_over = 0.0;
+	if (!foreign) {
+		_fire(p_view, "drag", source.id, INVALID_NODE, true, p_pos);
+		if (phase != PHASE_ACTIVE) {
+			return;
+		}
+	}
+	_set_target(p_view, _hit(p_view, p_pos), p_pos);
+	if (phase == PHASE_ACTIVE) {
+		_dragover(p_view, p_pos);
+	}
+}
+
+void DragDrop::_set_target(HtmlView &p_view, NodeId p_hit, const Vector2 &p_pos) {
+	const bool had = ref_alive(p_view.dom, over);
+	if (had && over.id == p_hit) {
+		return;
+	}
+	const NodeId prev = had ? over.id : INVALID_NODE;
+	over = make_ref(p_view.dom, p_hit);
+	if (p_hit != INVALID_NODE) {
+		// dragenter first, then dragleave on the element that was current (the processing model's order).
+		_fire(p_view, "dragenter", p_hit, prev, true, p_pos);
+	}
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	if (prev != INVALID_NODE && p_view.dom.is_alive(prev)) {
+		_fire(p_view, "dragleave", prev, p_hit, false, p_pos);
+	}
+	if (phase == PHASE_ACTIVE) {
+		_set_accepted(p_view, INVALID_NODE, false);
+	}
+}
+
+void DragDrop::_set_accepted(HtmlView &p_view, NodeId p_node, bool p_accepting) {
+	if (ref_alive(p_view.dom, accepted) && accepted.id != p_node) {
+		p_view.dom.set_state(accepted.id, STATE_DROP_TARGET, false);
+	}
+	accepted = make_ref(p_view.dom, p_node);
+	if (accepted.id != INVALID_NODE) {
+		p_view.dom.set_state(accepted.id, STATE_DROP_TARGET, true);
+	}
+	accepting = p_accepting;
+}
+
+void DragDrop::_dragover(HtmlView &p_view, const Vector2 &p_pos) {
+	if (!ref_alive(p_view.dom, over)) {
+		_set_accepted(p_view, INVALID_NODE, false);
+		return;
+	}
+	// Each dragover starts from the effect the allowed ones and the modifier keys give; a listener may change it.
+	transfer->set_drop_effect(HtmlDataTransfer::default_drop_effect(transfer->get_effect_allowed(), ctrl, shift, alt));
+	Ref<HtmlEvent> ev = _fire(p_view, "dragover", over.id, INVALID_NODE, true, p_pos);
+	if (phase != PHASE_ACTIVE || ev.is_null()) {
+		return;
+	}
+	const bool ok = ev->default_prevented && HtmlDataTransfer::effect_permits(transfer->get_effect_allowed(), transfer->get_drop_effect());
+	NodeId acc = INVALID_NODE;
+	if (ok) {
+		acc = ev->canceled_at;
+		if (acc == INVALID_NODE || !p_view.dom.is_alive(acc)) {
+			acc = over.id;
+		}
+	}
+	_set_accepted(p_view, acc, ok);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ending: drop and dragend
+
+void DragDrop::_finish(HtmlView &p_view, bool p_commit, const Vector2 &p_pos) {
+	if (phase != PHASE_ACTIVE || finishing) {
+		return;
+	}
+	finishing = true;
+	pos = p_pos;
+	const bool do_drop = p_commit && accepting && ref_alive(p_view.dom, over);
+	if (do_drop) {
+		_fire(p_view, "drop", over.id, INVALID_NODE, true, p_pos);
+	} else {
+		if (ref_alive(p_view.dom, over)) {
+			_fire(p_view, "dragleave", over.id, INVALID_NODE, false, p_pos);
+		}
+		if (transfer.is_valid()) {
+			transfer->set_drop_effect("none");
+		}
+	}
+	if (!foreign && ref_alive(p_view.dom, source)) {
+		_fire(p_view, "dragend", source.id, INVALID_NODE, false, p_pos);
+	}
+	_reset(p_view);
+}
+
+void DragDrop::_reset(HtmlView &p_view) {
+	if (ref_alive(p_view.dom, source)) {
+		p_view.dom.set_state(source.id, STATE_DRAGGING, false);
+	}
+	if (ref_alive(p_view.dom, accepted)) {
+		p_view.dom.set_state(accepted.id, STATE_DROP_TARGET, false);
+	}
+	_free_ghost(p_view);
+	const Kind was = kind;
+	phase = PHASE_IDLE;
+	source = over = accepted = DomRef();
+	accepting = native = foreign = dropped_here = finishing = false;
+	transfer.unref();
+	touch_index = -1;
+	needs_hold = false;
+	p_view.queue_update();
+	if (was == KIND_MOUSE && p_view.is_inside_tree()) {
+		// The pointer is back to hovering.
+		const NodeId hovered_now = p_view._node_at(pos);
+		p_view._set_hover(hovered_now != INVALID_NODE ? hovered_now : p_view._root_element(), Ref<InputEventMouse>());
+	}
+}
+
+void DragDrop::cancel(HtmlView &p_view) {
+	if (phase == PHASE_PENDING) {
+		phase = PHASE_IDLE;
+		return;
+	}
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	if (native && p_view.is_inside_tree()) {
+		p_view.get_viewport()->gui_cancel_drag(); // DRAG_END finishes it
+		return;
+	}
+	_finish(p_view, false, pos);
+}
+
+void DragDrop::clear(HtmlView &p_view) {
+	if (ref_alive(p_view.dom, source)) {
+		p_view.dom.set_state(source.id, STATE_DRAGGING, false);
+	}
+	_free_ghost(p_view);
+	phase = PHASE_IDLE;
+	source = over = accepted = DomRef();
+	accepting = native = foreign = dropped_here = finishing = false;
+	transfer.unref();
+}
+
+void DragDrop::node_removed(HtmlView &p_view, NodeId p_node) {
+	if (phase == PHASE_IDLE) {
+		return;
+	}
+	if (source.id == p_node) {
+		if (phase == PHASE_PENDING) {
+			phase = PHASE_IDLE;
+		} else {
+			cancel(p_view);
+		}
+		return;
+	}
+	if (over.id == p_node) {
+		over = DomRef();
+	}
+	if (accepted.id == p_node) {
+		accepted = DomRef();
+		accepting = false;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Godot's drag and drop
+
+void DragDrop::_to_native(HtmlView &p_view) {
+	if (native || kind == KIND_KEYBOARD || !p_view.is_inside_tree() || phase != PHASE_ACTIVE) {
+		return;
+	}
+	// The pointer left the page: leave the current target and let the Viewport carry the drag over the other Controls. The
+	// page stays a drop target through can_drop_data / drop_data, and the source gets its dragend when the Viewport is done.
+	if (ref_alive(p_view.dom, over)) {
+		_fire(p_view, "dragleave", over.id, INVALID_NODE, false, pos);
+	}
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	over = DomRef();
+	_set_accepted(p_view, INVALID_NODE, false);
+	native = true;
+	p_view.force_drag(Variant(transfer), nullptr);
+}
+
+bool DragDrop::can_drop(HtmlView &p_view, const Point2 &p_point, const Variant &p_data) {
+	if (phase == PHASE_IDLE || phase == PHASE_PENDING) {
+		Ref<HtmlDataTransfer> dt = HtmlDataTransfer::from_variant(p_data);
+		phase = PHASE_IDLE;
+		transfer = dt;
+		foreign = true;
+		kind = KIND_MOUSE;
+		native = false;
+		dropped_here = false;
+		finishing = false;
+		accepting = false;
+		over = accepted = DomRef();
+		source = DomRef();
+		foreign_data = p_data;
+		if (Input::get_singleton()) {
+			ctrl = Input::get_singleton()->is_key_pressed(Key::CTRL);
+			shift = Input::get_singleton()->is_key_pressed(Key::SHIFT);
+			alt = Input::get_singleton()->is_key_pressed(Key::ALT);
+			meta = Input::get_singleton()->is_key_pressed(Key::META);
+		}
+		phase = PHASE_ACTIVE;
+	} else {
+		if (foreign) {
+			if (!(foreign_data == p_data)) {
+				return false;
+			}
+		} else {
+			Ref<HtmlDataTransfer> own = p_data;
+			if (own.is_null() || own != transfer || !native) {
+				return false;
+			}
+		}
+	}
+	pos = p_point;
+	canvas_pos = p_view.get_global_transform().xform(p_point);
+	_set_target(p_view, _hit(p_view, p_point), p_point);
+	if (phase == PHASE_ACTIVE) {
+		_dragover(p_view, p_point);
+	}
+	return phase == PHASE_ACTIVE && accepting;
+}
+
+void DragDrop::drop(HtmlView &p_view, const Point2 &p_point, const Variant &p_data) {
+	if (phase != PHASE_ACTIVE || !accepting || !ref_alive(p_view.dom, over)) {
+		return;
+	}
+	pos = p_point;
+	_fire(p_view, "drop", over.id, INVALID_NODE, true, p_point);
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	if (foreign) {
+		_reset(p_view);
+	} else {
+		dropped_here = true; // the Viewport's DRAG_END gives the source its dragend
+	}
+}
+
+void DragDrop::mouse_exit(HtmlView &p_view) {
+	if (phase != PHASE_ACTIVE || !(foreign || native)) {
+		return;
+	}
+	if (ref_alive(p_view.dom, over)) {
+		_fire(p_view, "dragleave", over.id, INVALID_NODE, false, pos);
+	}
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	over = DomRef();
+	_set_accepted(p_view, INVALID_NODE, false);
+}
+
+void DragDrop::notification(HtmlView &p_view, int p_what) {
+	if (p_what != Control::NOTIFICATION_DRAG_END || phase != PHASE_ACTIVE || finishing) {
+		return;
+	}
+	if (foreign) {
+		if (ref_alive(p_view.dom, over)) {
+			_fire(p_view, "dragleave", over.id, INVALID_NODE, false, pos);
+		}
+		if (phase == PHASE_ACTIVE) {
+			_reset(p_view);
+		}
+		return;
+	}
+	if (!native) {
+		return;
+	}
+	finishing = true;
+	const bool success = p_view.is_inside_tree() && p_view.get_viewport()->gui_is_drag_successful();
+	if (!dropped_here && ref_alive(p_view.dom, over)) {
+		_fire(p_view, "dragleave", over.id, INVALID_NODE, false, pos);
+	}
+	if (success) {
+		if (transfer->get_drop_effect() == "none") {
+			transfer->set_drop_effect(HtmlDataTransfer::default_drop_effect(transfer->get_effect_allowed(), ctrl, shift, alt));
+		}
+	} else {
+		transfer->set_drop_effect("none");
+	}
+	if (ref_alive(p_view.dom, source)) {
+		_fire(p_view, "dragend", source.id, INVALID_NODE, false, pos);
+	}
+	_reset(p_view);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Each frame
+
+void DragDrop::tick(HtmlView &p_view, double p_delta) {
+	if (phase != PHASE_ACTIVE || kind == KIND_KEYBOARD) {
+		return;
+	}
+	if (native) {
+		// The Viewport owns the pointer: follow it for the ghost and the drag events.
+		if (!p_view.is_inside_tree()) {
+			return;
+		}
+		Viewport *vp = p_view.get_viewport();
+		const Vector2 m = vp->get_mouse_position();
+		const Vector2 local = p_view.get_global_transform_with_canvas().affine_inverse().xform(m);
+		const Vector2 canvas = vp->get_canvas_transform().affine_inverse().xform(m);
+		if (canvas != canvas_pos) {
+			canvas_pos = canvas;
+			pos = local;
+			_move_ghost(p_view);
+			_fire(p_view, "drag", source.id, INVALID_NODE, true, local);
+		}
+		return;
+	}
+	if (foreign) {
+		if (p_view.is_inside_tree() && !Rect2(Vector2(), p_view.get_size()).has_point(p_view.get_local_mouse_position())) {
+			mouse_exit(p_view);
+			if (phase == PHASE_ACTIVE && !ref_alive(p_view.dom, over)) {
+				// Nothing under it any more; the Viewport's DRAG_END or the next can_drop_data ends the session.
+			}
+			return;
+		}
+	}
+	const bool scrolled = _autoscroll(p_view, p_delta);
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	if (fresh) {
+		fresh = false; // the frame that started it has nothing to repeat yet
+		return;
+	}
+	since_over += p_delta;
+	if (scrolled) {
+		// What is under the pointer changed without it moving.
+		_set_target(p_view, _hit(p_view, pos), pos);
+		if (phase == PHASE_ACTIVE) {
+			_dragover(p_view, pos);
+		}
+		since_over = 0.0;
+	} else if (since_over >= 0.35) {
+		// The processing model repeats drag and dragover while the pointer rests.
+		if (foreign) {
+			since_over = 0.0;
+			_dragover(p_view, pos);
+		} else {
+			_step(p_view, pos);
+		}
+	}
+}
+
+// Scrolls the scroll container under the pointer when it is near that container's edge. Returns whether anything moved.
+bool DragDrop::_autoscroll(HtmlView &p_view, double p_delta) {
+	const float edge = interaction_setting("html_ui/drag/autoscroll_edge", 48.0f);
+	const float speed = interaction_setting("html_ui/drag/autoscroll_speed", 700.0f);
+	if (edge <= 0.0f || speed <= 0.0f || p_view.layout_tree.boxes.size() < 2) {
+		return false;
+	}
+	if (!Rect2(Vector2(), p_view.get_size()).has_point(pos)) {
+		return false;
+	}
+	const NodeId hit = _hit(p_view, pos);
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(hit);
+	BoxId b = it ? it->value : 0;
+	for (; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
+		const Box &box = p_view.layout_tree.boxes[b];
+		Rect2 r;
+		bool can_x = false, can_y = false;
+		const Vector2 max_scroll = p_view._max_scroll(b);
+		if (b == 0) {
+			r = Rect2(Vector2(), p_view.get_size());
+			const ComputedStyle *root_style = p_view.layout_tree.root() != INVALID_BOX ? p_view.layout_tree.boxes[p_view.layout_tree.root()].style : nullptr;
+			can_y = (!root_style || (root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP)) && max_scroll.y > 0.0f;
+			can_x = (!root_style || (root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP)) && max_scroll.x > 0.0f;
+		} else if (box.style && !box.anonymous) {
+			r = box.padding_rect();
+			r.position -= p_view._scroll_of_ancestors(b);
+			can_y = (box.style->overflow_y == OVERFLOW_AUTO || box.style->overflow_y == OVERFLOW_SCROLL) && max_scroll.y > 0.0f;
+			can_x = (box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL) && max_scroll.x > 0.0f;
+		}
+		if (!can_x && !can_y) {
+			continue;
+		}
+		const float reach = MIN(edge, MIN(r.size.x, r.size.y) * 0.5f);
+		Vector2 d;
+		if (can_y && pos.x >= r.position.x && pos.x <= r.position.x + r.size.x) {
+			const float top = pos.y - r.position.y, bottom = r.position.y + r.size.y - pos.y;
+			if (top < reach) {
+				d.y = -(reach - MAX(top, 0.0f)) / reach;
+			} else if (bottom < reach) {
+				d.y = (reach - MAX(bottom, 0.0f)) / reach;
+			}
+		}
+		if (can_x && pos.y >= r.position.y && pos.y <= r.position.y + r.size.y) {
+			const float left = pos.x - r.position.x, right = r.position.x + r.size.x - pos.x;
+			if (left < reach) {
+				d.x = -(reach - MAX(left, 0.0f)) / reach;
+			} else if (right < reach) {
+				d.x = (reach - MAX(right, 0.0f)) / reach;
+			}
+		}
+		if (d == Vector2()) {
+			continue;
+		}
+		if (p_view._scroll_box_by(b, d * speed * (float)p_delta)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The drag image
+
+void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_grab) {
+	_free_ghost(p_view);
+	NodeId img = p_source;
+	Vector2 offset = p_grab;
+	if (transfer->has_drag_image() && p_view.dom.is_alive(transfer->get_image_node(), transfer->get_image_generation())) {
+		img = transfer->get_image_node();
+		offset = transfer->get_image_offset();
+	}
+	// Capture with :-godot-drag-image set, so a stylesheet can restyle the snapshot (a tilt, a shadow) without touching the source.
+	p_view.dom.set_state(img, STATE_DRAG_IMAGE, true);
+	p_view.update_now();
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(img);
+	Rect2 rect;
+	ghost_list.clear();
+	ghost_ops = 0;
+	if (it) {
+		const BoxId root = it->value;
+		rect = p_view.layout_tree.boxes[root].border_rect;
+		LocalVector<bool> included;
+		const Vector<PaintOp> &ops = p_view.display_list.ops;
+		for (int i = 0; i < ops.size(); i++) {
+			const PaintOp &op = ops[i];
+			bool inc = false;
+			switch (op.type) {
+				case PAINT_POP_CLIP:
+				case PAINT_POP_LAYER: {
+					if (!included.is_empty()) {
+						inc = included[included.size() - 1];
+						included.resize(included.size() - 1);
+					}
+				} break;
+				case PAINT_PUSH_CLIP:
+				case PAINT_PUSH_LAYER:
+				default: {
+					for (BoxId b = op.box; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
+						if (b == root) {
+							inc = true;
+							break;
+						}
+					}
+					if (op.type == PAINT_SLOT) {
+						inc = false;
+					}
+					if (op.type == PAINT_PUSH_CLIP || op.type == PAINT_PUSH_LAYER) {
+						included.push_back(inc);
+					}
+				} break;
+			}
+			if (inc) {
+				ghost_list.ops.push_back(op);
+			}
+		}
+		ghost_list.gradients = p_view.display_list.gradients;
+		ghost_ops = ghost_list.ops.size();
+	}
+	p_view.dom.set_state(img, STATE_DRAG_IMAGE, false);
+	p_view.queue_update();
+	ghost_offset = offset;
+	ghost_size = rect.size;
+
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || !p_view.is_inside_tree() || ghost_list.ops.is_empty() || !ghost_painter.is_available()) {
+		return;
+	}
+	Viewport *vp = p_view.get_viewport();
+	if (!vp) {
+		return;
+	}
+	Control *g = memnew(Control);
+	g->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+	g->set_as_top_level(true);
+	g->set_focus_mode(Control::FOCUS_NONE);
+	g->set_modulate(Color(1, 1, 1, CLAMP(p_view.drag_ghost_opacity, 0.0f, 1.0f)));
+	g->set_z_index(RSE::CANVAS_ITEM_Z_MAX);
+	g->set_z_as_relative(false);
+	g->set_size(rect.size);
+	vp->add_child(g);
+	g->move_to_front();
+	ghost_id = g->get_instance_id();
+	ghost_holder = rs->canvas_item_create();
+	rs->canvas_item_set_parent(ghost_holder, g->get_canvas_item());
+	rs->canvas_item_set_transform(ghost_holder, Transform2D(0.0f, -rect.position));
+	ghost_painter.replay(p_view.layout_tree, ghost_list, ghost_holder, true);
+	_move_ghost(p_view);
+}
+
+Control *DragDrop::get_ghost(HtmlView &p_view) const {
+	return ghost_id.is_valid() ? ObjectDB::get_instance<Control>(ghost_id) : nullptr;
+}
+
+void DragDrop::_move_ghost(HtmlView &p_view) {
+	Control *g = get_ghost(p_view);
+	if (g) {
+		g->set_position(canvas_pos - ghost_offset);
+	}
+}
+
+void DragDrop::_free_ghost(HtmlView &p_view) {
+	ghost_painter.clear();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (ghost_holder.is_valid() && rs) {
+		rs->free_rid(ghost_holder);
+	}
+	ghost_holder = RID();
+	Control *g = get_ghost(p_view);
+	if (g) {
+		if (g->is_inside_tree()) {
+			g->get_parent()->remove_child(g);
+		}
+		memdelete(g);
+	}
+	ghost_id = ObjectID();
+	ghost_ops = 0;
+	ghost_list.clear();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Keyboard and gamepad
+
+bool DragDrop::pick_up(HtmlView &p_view, NodeId p_node) {
+	p_view.update_now();
+	if (phase == PHASE_ACTIVE || p_node == INVALID_NODE || !p_view.dom.is_alive(p_node)) {
+		return false;
+	}
+	// The element itself, else the draggable it sits in, else the first draggable inside it.
+	NodeId d = draggable_for(p_view, p_node);
+	if (d == INVALID_NODE) {
+		static const StringName draggable("draggable");
+		for (NodeId n = p_view.dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, p_node)) {
+			const String *a = p_view.dom.get_attribute(n, draggable);
+			if (a && a->strip_edges().to_lower() == "true") {
+				d = n;
+				break;
+			}
+		}
+	}
+	if (d == INVALID_NODE) {
+		return false;
+	}
+	shift = ctrl = alt = meta = false;
+	buttons = 0;
+	const Rect2 r = p_view._rect_of(d, true);
+	return _begin(p_view, d, KIND_KEYBOARD, r.position + r.size * 0.5f);
+}
+
+bool DragDrop::put_down(HtmlView &p_view) {
+	if (phase != PHASE_ACTIVE || kind != KIND_KEYBOARD) {
+		return false;
+	}
+	_finish(p_view, true, pos);
+	return true;
+}
+
+bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
+	if (p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag") || !InputMap::get_singleton()) {
+		return false;
+	}
+	if (phase == PHASE_ACTIVE && !foreign) {
+		if (p_event->is_pressed() && p_event->is_action_pressed("ui_cancel")) {
+			cancel(p_view);
+			return true;
+		}
+		if (kind != KIND_KEYBOARD) {
+			return false;
+		}
+		if (!p_event->is_pressed()) {
+			return false;
+		}
+		if (is_put_down(p_event)) {
+			put_down(p_view);
+			return true;
+		}
+		if (p_event->is_action_pressed("ui_up", true)) {
+			_kbd_navigate(p_view, HtmlView::DIR_UP);
+			return true;
+		}
+		if (p_event->is_action_pressed("ui_down", true)) {
+			_kbd_navigate(p_view, HtmlView::DIR_DOWN);
+			return true;
+		}
+		if (p_event->is_action_pressed("ui_left", true)) {
+			_kbd_navigate(p_view, HtmlView::DIR_LEFT);
+			return true;
+		}
+		if (p_event->is_action_pressed("ui_right", true)) {
+			_kbd_navigate(p_view, HtmlView::DIR_RIGHT);
+			return true;
+		}
+		return false;
+	}
+	if (phase == PHASE_IDLE && is_pick_up(p_event) && p_view._alive(p_view.focused)) {
+		return pick_up(p_view, p_view.focused.id);
+	}
+	return false;
+}
+
+// Moves the carried element's target to the nearest element in a direction that accepts it. Candidates are the focusable
+// elements and the elements with a dragover or drop listener; each is asked with a dragover event, and the first to cancel it
+// wins (so the page sees dragover for the elements passed over, as it would for a pointer).
+bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
+	p_view.update_now();
+	const NodeId cur_node = ref_alive(p_view.dom, over) ? over.id : source.id;
+	if (cur_node == INVALID_NODE || !p_view.dom.is_alive(cur_node)) {
+		return false;
+	}
+	auto to_dir = [&](const Rect2 &r) {
+		switch (p_direction) {
+			case HtmlView::DIR_RIGHT:
+				return r;
+			case HtmlView::DIR_LEFT:
+				return Rect2(Vector2(-(r.position.x + r.size.x), r.position.y), r.size);
+			case HtmlView::DIR_DOWN:
+				return Rect2(Vector2(r.position.y, r.position.x), Vector2(r.size.y, r.size.x));
+			default:
+				return Rect2(Vector2(-(r.position.y + r.size.y), r.position.x), Vector2(r.size.y, r.size.x));
+		}
+	};
+	static const StringName t_dragover("dragover"), t_dragenter("dragenter"), t_drop("drop");
+	static const StringName a_dragover("on:dragover"), a_drop("on:drop");
+	struct Candidate {
+		NodeId node;
+		float score;
+	};
+	LocalVector<Candidate> found;
+	const Rect2 cur = to_dir(p_view._rect_of(cur_node, true));
+	const NodeId doc = p_view.dom.get_document();
+	for (NodeId n = p_view.dom.next_in_tree_order(doc, doc); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, doc)) {
+		if (p_view.dom.get(n).type != NODE_ELEMENT || n == cur_node || p_view.dom.is_inclusive_ancestor(n, cur_node) || p_view.dom.is_inclusive_ancestor(cur_node, n)) {
+			continue;
+		}
+		bool candidate = p_view._is_focusable(n);
+		if (!candidate) {
+			if (p_view.dom.has_attribute(n, a_dragover) || p_view.dom.has_attribute(n, a_drop)) {
+				candidate = true;
+			} else {
+				HashMap<NodeId, Vector<HtmlView::Listener>>::ConstIterator li = p_view.listeners.find(n);
+				if (li) {
+					for (const HtmlView::Listener &l : li->value) {
+						if (l.type == t_dragover || l.type == t_dragenter || l.type == t_drop) {
+							candidate = true;
+							break;
+						}
+					}
+				}
+			}
+		}
+		if (!candidate || !p_view.layout_tree.node_to_box.has(n)) {
+			continue;
+		}
+		const Rect2 c = to_dir(p_view._rect_of(n, true));
+		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
+			continue;
+		}
+		const float cur_end = cur.position.x + cur.size.x;
+		const float c_end = c.position.x + c.size.x;
+		if (!(c.position.x + c.size.x * 0.5f > cur.position.x + cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
+			continue;
+		}
+		const float along = MAX(0.0f, c.position.x - cur_end);
+		const float gap = MAX(0.0f, MAX(c.position.y - (cur.position.y + cur.size.y), cur.position.y - (c.position.y + c.size.y)));
+		const float overlap = MAX(0.0f, MIN(c.position.y + c.size.y, cur.position.y + cur.size.y) - MAX(c.position.y, cur.position.y));
+		const float center_dy = Math::abs((c.position.y + c.size.y * 0.5f) - (cur.position.y + cur.size.y * 0.5f));
+		Candidate cand;
+		cand.node = n;
+		cand.score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
+		found.push_back(cand);
+	}
+	for (uint32_t i = 1; i < found.size(); i++) { // by score, nearest first
+		Candidate v = found[i];
+		int j = (int)i - 1;
+		while (j >= 0 && found[j].score > v.score) {
+			found[j + 1] = found[j];
+			j--;
+		}
+		found[j + 1] = v;
+	}
+	for (const Candidate &cand : found) {
+		const Rect2 r = p_view._rect_of(cand.node, true);
+		const Vector2 center = r.position + r.size * 0.5f;
+		transfer->set_drop_effect(HtmlDataTransfer::default_drop_effect(transfer->get_effect_allowed(), ctrl, shift, alt));
+		Ref<HtmlEvent> probe = _fire(p_view, "dragover", cand.node, INVALID_NODE, true, center);
+		if (phase != PHASE_ACTIVE) {
+			return true;
+		}
+		if (probe.is_null() || !probe->default_prevented || !HtmlDataTransfer::effect_permits(transfer->get_effect_allowed(), transfer->get_drop_effect())) {
+			continue;
+		}
+		pos = center;
+		canvas_pos = p_view.get_global_transform().xform(center);
+		_move_ghost(p_view);
+		_fire(p_view, "drag", source.id, INVALID_NODE, true, center);
+		if (phase != PHASE_ACTIVE) {
+			return true;
+		}
+		_set_target(p_view, cand.node, center);
+		if (phase == PHASE_ACTIVE) {
+			_dragover(p_view, center);
+		}
+		if (phase == PHASE_ACTIVE) {
+			const NodeId f = p_view._focusable_ancestor(cand.node);
+			if (f != INVALID_NODE) {
+				p_view._set_focus(f, true);
+			}
+			p_view.scroll_node_into_view(cand.node);
+		}
+		return true;
+	}
+	return true;
+}
