@@ -246,6 +246,22 @@ class Tokenizer {
 			}
 		}
 		r_repr = String::utf32(Span(s + start, pos - start));
+		// String::to_float() adds up the exponent's digits in an int: `1e777777777` overflowed it. Anything past four digits is
+		// infinity or zero already, so it is cut to four.
+		const int e = MAX(r_repr.find_char('e'), r_repr.find_char('E'));
+		if (e >= 0) {
+			String exponent = r_repr.substr(e + 1);
+			const bool negative = exponent.begins_with("-");
+			if (negative || exponent.begins_with("+")) {
+				exponent = exponent.substr(1);
+			}
+			while (exponent.length() > 1 && exponent.begins_with("0")) {
+				exponent = exponent.substr(1);
+			}
+			if (exponent.length() > 4) {
+				return (r_repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float();
+			}
+		}
 		return r_repr.to_float();
 	}
 

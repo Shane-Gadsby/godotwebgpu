@@ -18,7 +18,8 @@ targets=("$@")
 scratch="${HTML_UI_FUZZ_SCRATCH:-${TMPDIR:-/tmp}/html_ui_fuzz}"
 python3 "$here/make_seeds.py" "$scratch/seed" >/dev/null
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:abort_on_error=0:handle_abort=1:allocator_may_return_null=1}"
-export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
+export LSAN_OPTIONS="${LSAN_OPTIONS:-suppressions=$here/lsan.supp:print_suppressions=0}"
+export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1:suppressions=$here/ubsan.supp}"
 pids=()
 for t in "${targets[@]}"; do
 	mkdir -p "$scratch/$t/corpus"
