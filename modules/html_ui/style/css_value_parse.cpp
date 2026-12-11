@@ -2,6 +2,8 @@
 
 #include "core/math/math_funcs.h"
 
+#include <cstdio>
+
 // Numbers, lengths, calc(), angles, times, positions, urls, easing functions, shadows and transforms.
 
 namespace HtmlUI {
@@ -148,7 +150,7 @@ FontMetrics css_get_font_metrics(const ComputedStyle &p_style) {
 Ref<CalcNode> CalcNode::make_leaf(float p_px, float p_pct) {
 	Ref<CalcNode> n;
 	n.instantiate();
-	n->op = LEAF;
+	n->op = OP_LEAF;
 	n->px = p_px;
 	n->pct = p_pct;
 	return n;
@@ -156,27 +158,27 @@ Ref<CalcNode> CalcNode::make_leaf(float p_px, float p_pct) {
 
 float CalcNode::eval(float p_basis) const {
 	switch (op) {
-		case LEAF:
+		case OP_LEAF:
 			return px + (p_basis >= 0.0f ? pct * p_basis / 100.0f : 0.0f);
-		case SUM:
+		case OP_SUM:
 			return args[0]->eval(p_basis) + args[1]->eval(p_basis);
-		case SCALE:
+		case OP_SCALE:
 			return args[0]->eval(p_basis) * scale;
-		case MIN: {
+		case OP_MIN: {
 			float r = INFINITY;
 			for (const Ref<CalcNode> &a : args) {
 				r = MIN(r, a->eval(p_basis));
 			}
 			return r;
 		}
-		case MAX: {
+		case OP_MAX: {
 			float r = -INFINITY;
 			for (const Ref<CalcNode> &a : args) {
 				r = MAX(r, a->eval(p_basis));
 			}
 			return r;
 		}
-		case CLAMP: {
+		case OP_CLAMP: {
 			float lo = args[0]->eval(p_basis);
 			float v = args[1]->eval(p_basis);
 			float hi = args[2]->eval(p_basis);
@@ -200,16 +202,16 @@ static String _calc_term_text(float p_px, float p_pct) {
 
 String CalcNode::to_text() const {
 	switch (op) {
-		case LEAF:
+		case OP_LEAF:
 			return _calc_term_text(px, pct);
-		case SUM:
+		case OP_SUM:
 			return args[0]->to_text() + " + " + args[1]->to_text();
-		case SCALE:
+		case OP_SCALE:
 			return "(" + args[0]->to_text() + ") * " + css_format_number(scale);
-		case MIN:
-		case MAX:
-		case CLAMP: {
-			String s = op == MIN ? "min(" : (op == MAX ? "max(" : "clamp(");
+		case OP_MIN:
+		case OP_MAX:
+		case OP_CLAMP: {
+			String s = op == OP_MIN ? "min(" : (op == OP_MAX ? "max(" : "clamp(");
 			for (int i = 0; i < args.size(); i++) {
 				if (i > 0) {
 					s += ", ";
@@ -271,14 +273,14 @@ static bool _calc_add(const CalcValue &p_a, const CalcValue &p_b, bool p_sub, Ca
 	if (p_sub) {
 		Ref<CalcNode> neg;
 		neg.instantiate();
-		neg->op = CalcNode::SCALE;
+		neg->op = CalcNode::OP_SCALE;
 		neg->scale = -1.0f;
 		neg->args.push_back(rhs);
 		rhs = neg;
 	}
 	Ref<CalcNode> sum;
 	sum.instantiate();
-	sum->op = CalcNode::SUM;
+	sum->op = CalcNode::OP_SUM;
 	sum->args.push_back(_calc_to_node(p_a));
 	sum->args.push_back(rhs);
 	r_out.node = sum;
@@ -299,7 +301,7 @@ static bool _calc_scale(const CalcValue &p_v, double p_factor, CalcValue &r_out)
 	}
 	Ref<CalcNode> s;
 	s.instantiate();
-	s->op = CalcNode::SCALE;
+	s->op = CalcNode::OP_SCALE;
 	s->scale = (float)p_factor;
 	s->args.push_back(p_v.node);
 	r_out.node = s;
@@ -398,7 +400,7 @@ static bool _calc_function(const String &p_name, TokenReader &r_args, const Styl
 	}
 	Ref<CalcNode> node;
 	node.instantiate();
-	node->op = name == "min" ? CalcNode::MIN : (name == "max" ? CalcNode::MAX : CalcNode::CLAMP);
+	node->op = name == "min" ? CalcNode::OP_MIN : (name == "max" ? CalcNode::OP_MAX : CalcNode::OP_CLAMP);
 	for (const CalcValue &a : args) {
 		node->args.push_back(_calc_to_node(a));
 	}
@@ -1473,9 +1475,9 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 			args.push_back(part);
 		}
 		int n = args.size();
-		auto lp = [&](int idx, Length &l) { return css_parse_length_percentage(args.write[idx], p_ctx, l) && args[idx].at_end(); };
-		auto num = [&](int idx, double &d) { return css_parse_number(args.write[idx], p_ctx, d) && args[idx].at_end(); };
-		auto ang = [&](int idx, double &d) { return css_parse_angle(args.write[idx], p_ctx, d, true) && args[idx].at_end(); };
+		auto lp = [&](int idx, Length &l) { return css_parse_length_percentage(args.write[idx], p_ctx, l) && args.write[idx].at_end(); };
+		auto num = [&](int idx, double &d) { return css_parse_number(args.write[idx], p_ctx, d) && args.write[idx].at_end(); };
+		auto ang = [&](int idx, double &d) { return css_parse_angle(args.write[idx], p_ctx, d, true) && args.write[idx].at_end(); };
 		bool ok = false;
 		double d0 = 0, d1 = 0, d2 = 0;
 		if (name == "translate" && (n == 1 || n == 2)) {

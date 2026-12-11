@@ -39,13 +39,7 @@
 
 namespace HtmlUI {
 
-float Length::resolve(float p_basis) const {
-	return px + (p_basis < 0.0f ? 0.0f : percent * p_basis / 100.0f);
-}
-
-bool Length::operator==(const Length &p_other) const {
-	return kind == p_other.kind && px == p_other.px && percent == p_other.percent;
-}
+// (Length::resolve and Length::operator== now live in style/computed_style.cpp.)
 
 Rect2 Box::content_rect() const {
 	return Rect2(border_rect.position + Vector2(border.left + padding.left, border.top + padding.top),

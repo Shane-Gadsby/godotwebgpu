@@ -44,15 +44,15 @@ Length lerp_length(const Length &a, const Length &b, double t) {
 	};
 	Ref<CalcNode> sa, sb, sum;
 	sa.instantiate();
-	sa->op = CalcNode::SCALE;
+	sa->op = CalcNode::OP_SCALE;
 	sa->scale = (float)(1.0 - t);
 	sa->args.push_back(node(a));
 	sb.instantiate();
-	sb->op = CalcNode::SCALE;
+	sb->op = CalcNode::OP_SCALE;
 	sb->scale = (float)t;
 	sb->args.push_back(node(b));
 	sum.instantiate();
-	sum->op = CalcNode::SUM;
+	sum->op = CalcNode::OP_SUM;
 	sum->args.push_back(sa);
 	sum->args.push_back(sb);
 	Length l;

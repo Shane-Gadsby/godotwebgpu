@@ -131,14 +131,14 @@ class CalcNode : public RefCounted {
 
 public:
 	enum Op : uint8_t {
-		LEAF, // px + pct%
-		SUM, // args[0] + args[1]
-		SCALE, // args[0] * scale
-		MIN, // min(args...)
-		MAX, // max(args...)
-		CLAMP, // max(args[0], min(args[1], args[2]))
+		OP_LEAF, // px + pct%
+		OP_SUM, // args[0] + args[1]
+		OP_SCALE, // args[0] * scale
+		OP_MIN, // min(args...)
+		OP_MAX, // max(args...)
+		OP_CLAMP, // max(args[0], min(args[1], args[2]))
 	};
-	Op op = LEAF;
+	Op op = OP_LEAF;
 	float px = 0.0f;
 	float pct = 0.0f;
 	float scale = 1.0f;

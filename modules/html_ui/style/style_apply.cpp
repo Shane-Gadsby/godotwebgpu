@@ -1817,6 +1817,8 @@ template <typename T>
 bool eq(const T &a, const T &b) {
 	return a == b;
 }
+template <typename T>
+bool eq(const Vector<T> &a, const Vector<T> &b);
 bool eq(const Shadow &a, const Shadow &b) {
 	return a.color == b.color && a.offset_x == b.offset_x && a.offset_y == b.offset_y && a.blur == b.blur && a.spread == b.spread && a.inset == b.inset;
 }
@@ -1837,18 +1839,6 @@ bool eq(const EasingFunction &a, const EasingFunction &b) {
 	}
 	for (int i = 0; i < a.linear_points.size(); i++) {
 		if (a.linear_points[i] != b.linear_points[i]) {
-			return false;
-		}
-	}
-	return true;
-}
-template <typename T>
-bool eq(const Vector<T> &a, const Vector<T> &b) {
-	if (a.size() != b.size()) {
-		return false;
-	}
-	for (int i = 0; i < a.size(); i++) {
-		if (!eq(a[i], b[i])) {
 			return false;
 		}
 	}
@@ -1955,6 +1945,18 @@ bool eq(const Ref<CustomPropertyMap> &a, const Ref<CustomPropertyMap> &b) {
 	return true;
 }
 
+template <typename T>
+bool eq(const Vector<T> &a, const Vector<T> &b) {
+	if (a.size() != b.size()) {
+		return false;
+	}
+	for (int i = 0; i < a.size(); i++) {
+		if (!eq(a[i], b[i])) {
+			return false;
+		}
+	}
+	return true;
+}
 } // namespace
 
 uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {

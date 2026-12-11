@@ -35,11 +35,6 @@ for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/"]:
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
 
-# STAND-IN until parse lands (style package): a minimal CSS tokenizer/parser/selector matcher and a Dom, so style tests
-# run on their own. Delete the style/standin/ folder and this block at merge.
-if Dir("style/standin").exists():
-    env_html_ui.add_source_files(module_obj, "style/standin/*.cpp")
-
 env.modules_sources += module_obj
 env.Depends(module_obj, [properties_gen, ua_gen])
 env.Depends(module_obj, thirdparty_obj)

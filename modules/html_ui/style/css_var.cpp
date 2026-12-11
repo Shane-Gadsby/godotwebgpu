@@ -139,10 +139,10 @@ String css_serialize_tokens(const CssToken *p_tokens, int p_count) {
 				s += t.value;
 				break;
 			case CSS_TOKEN_NUMBER:
-				s += css_format_number(t.number);
+				s += t.value.is_empty() ? css_format_number(t.number) : t.value;
 				break;
 			case CSS_TOKEN_PERCENTAGE:
-				s += css_format_number(t.number) + "%";
+				s += (t.value.is_empty() ? css_format_number(t.number) : t.value) + "%";
 				break;
 			case CSS_TOKEN_DIMENSION:
 				s += css_format_number(t.number) + t.value;
