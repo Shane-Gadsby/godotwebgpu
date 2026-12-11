@@ -449,6 +449,7 @@ uniform sampler2D picture : filter_linear, repeat_disable;
 uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
 uniform int blend_mode = 0;
 uniform float opacity = 1.0;
+uniform float nested = 0.0; // 1: drawn into another layer's viewport, where the engine's copy of the target has lost its alpha
 
 float lum(vec3 c) {
 	return dot(c, vec3(0.3, 0.59, 0.11));
@@ -549,6 +550,10 @@ vec3 blend(int m, vec3 cb, vec3 cs) {
 void fragment() {
 	vec4 p = texture(picture, UV) * opacity; // premultiplied
 	vec4 b = textureLod(screen_texture, SCREEN_UV, 0.0); // premultiplied
+	if (nested > 0.5) {
+		// The back buffer copy sets alpha to one. Where the layer has drawn nothing yet its colour is black: read that as no backdrop.
+		b.a = max(max(b.r, b.g), b.b) > 0.004 ? 1.0 : 0.0;
+	}
 	if (blend_mode == 16) { // plus-lighter
 		COLOR = min(p + b, vec4(1.0));
 	} else {

@@ -1674,6 +1674,7 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
 	rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
 	rs->material_set_param(p_node->material, "opacity", p_spec.opacity);
+	rs->material_set_param(p_node->material, "nested", p_node->in_viewport ? 1.0f : 0.0f);
 	p_node->material_hash = _viewport_hash(p_spec);
 }
 
@@ -1689,6 +1690,7 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->kind = spec.kind;
 	node->key = spec.key;
 	node->content = spec.content;
+	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
 	if (spec.kind == Node::RUN) {
