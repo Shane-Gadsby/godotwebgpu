@@ -31,6 +31,7 @@
 #include "canvas_painter.h"
 
 #include "core/io/image.h"
+#include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/text/text_server.h"
 
@@ -1073,6 +1074,16 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		}
 	}
 	_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf);
+	if (frag.ellipsis && style) {
+		// text-overflow: ellipsis and the last line of a -webkit-line-clamp: layout cut the text and left room for the ellipsis after it.
+		Ref<Font> font = FontResolver::resolve(*style);
+		if (font.is_valid()) {
+			RID ellipsis = TS->create_shaped_text();
+			TS->shaped_text_add_string(ellipsis, String::chr(0x2026), font->get_rids(), MAX(1, (int)Math::round(style->font_size)), Dictionary(), String());
+			_draw_glyphs(ellipsis, run, origin + Vector2(frag.rect.size.x, 0), p_op.color, msdf);
+			TS->free_rid(ellipsis);
+		}
+	}
 	if (scaled) {
 		rs_text->canvas_item_add_set_transform(run, Transform2D());
 	}

@@ -1112,6 +1112,15 @@ void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
 	}
 }
 
+bool StyleEngine::has_active_animations() const {
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		if (!kv.value.transitions.is_empty() || !kv.value.animations.is_empty()) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 	Impl &I = *impl;
 	I.now = p_time;

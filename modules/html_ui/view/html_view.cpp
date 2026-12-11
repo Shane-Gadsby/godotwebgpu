@@ -412,8 +412,8 @@ void HtmlView::_update(bool p_force) {
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
 		const bool changed = style_engine.update(dom, style_result, style_full);
 		style_full = false;
-		if (changed) {
-			animating = true; // transitions may have started
+		if (changed || style_engine.has_active_animations()) {
+			animating = true; // transitions may have started (a new one shows its old value, so it changes nothing yet)
 		}
 		if (fonts_dirty) {
 			fonts_dirty = false;

@@ -1148,6 +1148,12 @@ class Builder {
 					col.seq = r_lists.seq++;
 					(col.z < 0 ? r_lists.neg : (col.z == 0 ? r_lists.zero : r_lists.pos)).push_back(col);
 				}
+				// A positioned box that is no stacking context and no clip (a `position: relative` wrapper) collects nothing for
+				// itself when it is painted, so the positioned boxes inside it belong to this context's lists: without this they
+				// were never painted.
+				if (!is_stacking_context(c) && !clips(c) && !(st && st->position == POSITION_FIXED)) {
+					_collect_rec(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists);
+				}
 				continue;
 			}
 			const bool is_clip = clips(c);

@@ -98,6 +98,18 @@ static Rect2 union_rect(const Vector<PaintOp> &p_ops) {
 	return r;
 }
 
+// ---- Painting ----
+
+TEST_CASE("[HtmlUI][CssArt] a positioned box inside a position: relative wrapper is painted") {
+	HtmlView *view = make_view("<div style='position:relative;width:200px;height:100px'><div style='position:absolute;left:10px;top:10px;width:50px;height:50px;background:#e00'>x</div></div>");
+	int red = 0;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		red += (op.type == PAINT_BOX && op.color.r > 0.8f && op.color.g < 0.1f) ? 1 : 0;
+	}
+	CHECK(red == 1);
+	memdelete(view);
+}
+
 // ---- Properties ----
 
 TEST_CASE("[HtmlUI][CssArt] border-image longhands parse and serialise") {
@@ -221,10 +233,13 @@ TEST_CASE("[HtmlUI][CssArt] shader params parse, serialise and blend") {
 	TestHtmlUIStyle::Page p("<div id=a></div>", "#a { -godot-shader-params: glow 0, tint #000, offset 0 0; transition: -godot-shader-params 1s linear } #a.on { -godot-shader-params: glow 1, tint #fff, offset 10 20 }");
 	p.engine.animate(p.dom, p.result, 0.0);
 	p.set_attr("a", "class", "on");
+	// A transition that has only just started changes nothing on screen yet, but the view must know to keep ticking.
+	CHECK(p.engine.has_active_animations());
 	p.engine.animate(p.dom, p.result, 0.5);
 	CHECK(p.computed("a", "-godot-shader-params") == "glow 0.5, tint rgb(128, 128, 128), offset 5 10");
 	p.engine.animate(p.dom, p.result, 1.5);
 	CHECK(p.computed("a", "-godot-shader-params") == "glow 1, tint rgb(255, 255, 255), offset 10 20");
+	CHECK_FALSE(p.engine.has_active_animations());
 }
 
 // ---- border-image geometry ----
