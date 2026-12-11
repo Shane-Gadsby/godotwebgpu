@@ -250,3 +250,18 @@ hash into the content), so a uniform change is a `material_set_param`, not a re-
 (CSS centres repeated tiles; `canvas_item_add_nine_patch` cannot), scaled pieces from cached region textures so neighbours
 never bleed. `TextFragment::clamped` marks lines past a line clamp. `StyleEngine::has_active_animations()` keeps the view
 ticking while a transition runs. Pixel harness against Chrome: `tests/pixel/` (README there).
+
+## Screens and input (task 194)
+
+`HtmlScreenStack` (`view/html_screens.{h,cpp}`) is a Control whose screens are separate `HtmlView`s (an HtmlView, an
+HtmlDocument, a `.html` path or a component tag), so each keeps its own DOM, focus, scroll and transitions and overlays
+compose with Godot's draw order. The root element carries `data-state` and a matching class (`-godot-screen-entering`,
+`-active`, `-inactive`, `-leaving`); a popped screen stays until its transition ends. Screens below the top are inert
+(`HtmlView.inert`) and remember their focus; actions route top-down through the active screens, and back goes to
+`request_cancel()` (closes a modal dialog, else a cancelable `cancel`, else pop).
+Focus scopes: inert is the `inert` attribute plus `STATE_INERT` on the roots a modal `<dialog>` or a covered screen leaves out;
+hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-focus-group` live in `HtmlView::_spatial_impl`
+(`view/html_view_scopes.cpp`). Device state is process-wide in `HtmlInputDevice`, mirrored as `STATE_DEVICE_*` on the
+document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
+one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
+`dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
