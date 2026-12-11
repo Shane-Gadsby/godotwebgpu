@@ -472,11 +472,9 @@ bool expand_font(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Toks style = initial_value(), weight = initial_value(), stretch = initial_value();
 	int i = 0;
 	bool hs = false, hw = false, ht = false;
-	int normals = 0;
 	for (; i < c.size(); i++) {
 		const Toks &comp = c[i];
 		if (is_ident(comp, "normal")) {
-			normals++;
 			continue;
 		}
 		if (!hs && sc.ok(CSS_PROP_FONT_STYLE, comp) && !is_ident(comp, "normal")) {
@@ -515,7 +513,7 @@ bool expand_font(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 		rest.append_array(c[j]);
 	}
 	// Split off the family list: first component is the size (maybe with /lh), the families start after it.
-	Toks size_toks, lh_toks = initial_value();
+	Toks lh_toks = initial_value();
 	Vector<Toks> rc;
 	split_components(rest.ptr(), rest.size(), rc);
 	int fam_start = 1;

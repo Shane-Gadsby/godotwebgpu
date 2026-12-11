@@ -508,7 +508,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
 		const ComputedStyle *inl_style = ms;
-		if (p_li_style->list_style_type >= 0 && p_li_style->list_style_type <= 2) {
+		if (p_li_style->list_style_type <= 2) {
 			// A symbol marker is as wide as Blink makes it: the bullet (ascent * 2/3 + 1) / 2 + 2 wide, a -1 start margin and
 			// a font-size end margin (measured against Chrome at 10, 16 and 24 px). Draw the bullet alone and let the
 			// margin make up the width.

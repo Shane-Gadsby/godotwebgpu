@@ -365,10 +365,9 @@ TEST_CASE("[HtmlUI][View] overflow scroll: wheel scrolls the box and moves hit t
 TEST_CASE("[HtmlUI][View] display list: paint order and ops") {
 	HtmlView *view = make_view("<div id='a' style='background-color:red;width:100px;height:40px;border:2px solid blue'>hi</div>");
 	const DisplayList &list = view->get_display_list();
-	int box_index = -1, text_index = -1, box_ops = 0;
+	int box_index = -1, text_index = -1;
 	for (int i = 0; i < list.ops.size(); i++) {
 		if (list.ops[i].type == PAINT_BOX) {
-			box_ops++;
 			if (box_index < 0 && list.ops[i].color.a > 0.0f && list.ops[i].border_widths[0] > 0.0f) {
 				box_index = i;
 			}

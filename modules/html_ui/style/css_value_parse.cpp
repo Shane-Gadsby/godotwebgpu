@@ -770,7 +770,7 @@ bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ct
 
 bool css_parse_length(TokenReader &r_reader, const StyleContext &p_ctx, float &r_px, bool p_non_negative) {
 	Length l;
-	if (!css_parse_length_percentage(r_reader, p_ctx, l, LP_NO_PERCENT | (p_non_negative ? LP_NON_NEGATIVE : 0))) {
+	if (!css_parse_length_percentage(r_reader, p_ctx, l, LP_NO_PERCENT | (p_non_negative ? (int)LP_NON_NEGATIVE : 0))) {
 		return false;
 	}
 	if (l.calc.is_valid()) {
@@ -1225,7 +1225,6 @@ bool css_parse_easing(TokenReader &r_reader, const StyleContext &p_ctx, EasingFu
 		if (ok) {
 			// Expand double-position entries, then fill positions (CSS Easing 2, linear() processing).
 			Vector<Vector2> pts;
-			Vector<bool> known;
 			for (const Entry &e : entries) {
 				pts.push_back(Vector2(Math::is_nan(e.x0) ? NAN : (float)e.x0, (float)e.y));
 				if (!Math::is_nan(e.x1)) {
