@@ -376,6 +376,8 @@ struct StyleEngine::Impl {
 
 	// Animation.
 	HashMap<NodeId, ElementAnim> anims;
+	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
+	bool warned_animations = false;
 	Vector<StyleEvent> events;
 	double now = 0.0;
 

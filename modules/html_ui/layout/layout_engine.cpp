@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "../dom/html_limits.h"
 #include "paragraph_cache.h"
 
 // LayoutEngine: the entry point, the layout_box dispatch, intrinsic sizes and the box-model helpers shared by every
@@ -118,6 +119,9 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 		if (cached >= 0.0f) {
 			return cached;
 		}
+	}
+	if (UpdateBudget::exceeded()) {
+		return 0.0f; // The update is over time (dom/html_limits.h): the view throws this layout away.
 	}
 	const ComputedStyle &s = st(p_box);
 	float bp = horizontal_bp(s, -1.0f);
@@ -348,6 +352,9 @@ float LayoutEngine::content_to_border_height(BoxId p_box, float p_content_height
 // layout_box / move_box
 
 void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame) {
+	if (UpdateBudget::exceeded()) {
+		return; // The update is over time (dom/html_limits.h): the view throws this layout away.
+	}
 	Box &bx = tree->boxes[p_box];
 	bx.last_space = p_space;
 	bx.last_cb_width = p_cb_width;

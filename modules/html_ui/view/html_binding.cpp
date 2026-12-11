@@ -1616,6 +1616,10 @@ void ViewBindings::_apply_value(HtmlView &p_view, Binding &p_binding, const Vari
 
 NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	Dom &dom = p_view.get_dom();
+	if (dom.is_full()) {
+		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		return INVALID_NODE;
+	}
 	const NodeType type = dom.get(p_source).type;
 	if (type == NODE_TEXT) {
 		return dom.create_text(dom.get(p_source).text);

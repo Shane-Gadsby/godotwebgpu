@@ -42,6 +42,7 @@
 #include "view/html_input_glyphs.h"
 #include "view/html_screens.h"
 #include "view/html_ui_resource_format.h"
+#include "view/html_ui_tester.h"
 #include "view/html_view.h"
 
 #include "core/config/project_settings.h"
@@ -79,6 +80,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlScreenStack);
+	GDREGISTER_CLASS(HtmlUITester);
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
@@ -96,6 +98,21 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_velocity", PROPERTY_HINT_RANGE, "0,5000,10,suffix:px/s"), 250.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/pinch_threshold", PROPERTY_HINT_RANGE, "0,1,0.005"), 0.04f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/rotate_threshold", PROPERTY_HINT_RANGE, "0,90,0.5,suffix:deg"), 6.0f);
+
+	// Limits and sandbox for user and mod content (dom/html_limits.h): every HtmlView starts with these; the same names are
+	// properties of HtmlView. 0 turns a limit off.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_dom_nodes", PROPERTY_HINT_RANGE, "0,10000000,1,or_greater"), 200000);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_dom_depth", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), 256);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_stylesheet_bytes", PROPERTY_HINT_RANGE, "0,1073741824,1,or_greater,suffix:B"), 4 * 1024 * 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_style_rules", PROPERTY_HINT_RANGE, "0,10000000,1,or_greater"), 50000);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_selector_complexity", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), 64);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_import_depth", PROPERTY_HINT_RANGE, "0,64,1,or_greater"), 8);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_image_dimension", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:px"), 8192);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_images", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_animations", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 2048);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/update_budget_ms", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 1000);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/security/sandbox"), false);
+	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/security/allowed_roots"), PackedStringArray({ "res://" }));
 
 	resource_loader_html_ui.instantiate();
 	ResourceLoader::add_resource_format_loader(resource_loader_html_ui);

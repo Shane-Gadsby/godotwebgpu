@@ -60,6 +60,12 @@ HtmlView::HtmlView() {
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	style_engine.set_user_agent_sheet_enabled(true);
+	limits = Limits::from_project_settings();
+	gate.set_limits(&limits);
+	layout_engine.gate = &gate;
+	measure_engine.gate = &gate;
+	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
+	style_engine.set_max_animations(limits.max_animations);
 }
 
 // A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
@@ -89,6 +95,9 @@ HtmlView::~HtmlView() {
 		_disconnect_sheet(s);
 	}
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
+		_disconnect_sheet(s);
+	}
+	for (const Ref<CssStyleSheet> &s : import_sheets) {
 		_disconnect_sheet(s);
 	}
 	if (document.is_valid()) {
@@ -178,6 +187,7 @@ void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
 void HtmlView::add_stylesheet_string(const String &p_css) {
 	Ref<CssStyleSheet> sheet;
 	sheet.instantiate();
+	sheet->set_limits(limits);
 	sheet->set_source(p_css);
 	string_sheets.push_back(sheet);
 	sheets_dirty = true;
@@ -216,6 +226,10 @@ void HtmlView::_collect_document_sheets() {
 			if (!path.contains("://") && !path.begins_with("/") && !doc_path.is_empty()) {
 				path = doc_path.get_base_dir().path_join(path).simplify_path();
 			}
+			if (!gate.allows_path(path)) {
+				gate.warn_once("path:" + path, vformat("HtmlView: <link href> '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+				continue;
+			}
 			Ref<CssStyleSheet> sheet = ResourceLoader::load(path, "CssStyleSheet");
 			if (sheet.is_null()) {
 				print_verbose(vformat("HtmlView: stylesheet '%s' could not be loaded.", path));
@@ -226,6 +240,7 @@ void HtmlView::_collect_document_sheets() {
 		} else if (node.tag == style_tag) {
 			Ref<CssStyleSheet> sheet;
 			sheet.instantiate();
+			sheet->set_limits(limits);
 			sheet->set_source(dom.get_text_content(n));
 			document_sheets.push_back(sheet);
 		}
@@ -234,34 +249,23 @@ void HtmlView::_collect_document_sheets() {
 
 void HtmlView::_rebuild_sheet_entries() {
 	sheet_entries.clear();
+	for (const Ref<CssStyleSheet> &s : import_sheets) {
+		_disconnect_sheet(s);
+	}
+	import_sheets.clear();
 	int order = 0;
+	Vector<String> import_stack;
 	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 }
 
@@ -270,6 +274,9 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
+	gate.reset();
+	update_suspended = false;
+	warned_budget = false;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
 	painter.clear();
 	layout_tree.clear();
@@ -409,12 +416,16 @@ void HtmlView::_update(bool p_force) {
 	if (updating) {
 		return;
 	}
+	if (_update_blocked(p_force)) {
+		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
+	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
 	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !style_full) {
 		return;
 	}
 	updating = true;
 	update_queued = false;
+	UpdateBudget::begin(limits.update_budget_ms);
 	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
@@ -467,6 +478,10 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	t_style_done = OS::get_singleton()->get_ticks_usec();
+	if (UpdateBudget::was_tripped()) {
+		_suspend_update("style");
+		return;
+	}
 
 	// 4. Layout, if style or the tree marked it dirty.
 	uint8_t flags = 0;
@@ -512,6 +527,10 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	t_layout_done = OS::get_singleton()->get_ticks_usec();
+	if (UpdateBudget::was_tripped()) {
+		_suspend_update("layout");
+		return;
+	}
 
 	// 5. Display list and canvas items.
 	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
@@ -532,9 +551,14 @@ void HtmlView::_update(bool p_force) {
 		}
 		ctx.font_size_animating = &font_size_animating;
 		ctx.script_shader_params = &script_shader_params;
+		ctx.gate = &gate;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		t_list_done = OS::get_singleton()->get_ticks_usec();
+		if (UpdateBudget::was_tripped()) {
+			_suspend_update("paint");
+			return;
+		}
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
 	}
@@ -547,6 +571,7 @@ void HtmlView::_update(bool p_force) {
 	update_timings.layout = t_layout_done - t_style_done;
 	update_timings.display_list = t_list_done - t_layout_done;
 	update_timings.paint = t_paint_done - t_list_done;
+	UpdateBudget::end();
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -836,7 +861,9 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
-			_frame(get_process_delta_time());
+			if (!manual_clock) {
+				_frame(get_process_delta_time());
+			}
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
 			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
@@ -1014,6 +1041,7 @@ TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) 
 
 Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
 	ERR_FAIL_COND_V_MSG(p_tag.is_empty(), Ref<HtmlElement>(), "An element needs a tag name.");
+	ERR_FAIL_COND_V_MSG(dom.is_full(), Ref<HtmlElement>(), vformat("The page has reached max_dom_nodes (%d).", dom.get_max_nodes()));
 	return get_element_handle(dom.create_element(StringName(p_tag.to_lower())));
 }
 
@@ -1288,6 +1316,10 @@ void HtmlView::_register_font_faces() {
 		if (!path.contains("://") && !path.begins_with("/") && !base.is_empty()) {
 			path = base.get_base_dir().path_join(path).simplify_path();
 		}
+		if (!gate.allows_path(path)) {
+			gate.warn_once("path:" + path, vformat("HtmlView: @font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path));
+			continue;
+		}
 		// An exported project holds the imported .fontdata, not the source .woff2/.ttf (the import remap), so go through
 		// the resource loader first; reading the raw file only works from a project folder.
 		Ref<FontFile> font = ResourceLoader::exists(path) ? ResourceLoader::load(path, "FontFile") : Ref<Resource>();
@@ -1515,4 +1547,6 @@ void HtmlView::_bind_methods() {
 	BIND_ENUM_CONSTANT(DIR_DOWN);
 	BIND_ENUM_CONSTANT(DIR_LEFT);
 	BIND_ENUM_CONSTANT(DIR_RIGHT);
+	_bind_limits_methods();
+	_bind_test_methods();
 }

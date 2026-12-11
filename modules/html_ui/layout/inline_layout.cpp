@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "../dom/html_limits.h"
 #include "paragraph_cache.h"
 
 #include "servers/text/text_server.h"
@@ -1898,6 +1899,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 }
 
 void LayoutEngine::layout_inline_content(BoxId p_ifc_root, float p_content_width, float p_content_height) {
+	if (UpdateBudget::exceeded()) {
+		return;
+	}
 	FlowCtx ctx(*this);
 	ctx.layout_inline(p_ifc_root, p_content_width, p_content_height);
 }

@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_limits.h"
 #include "presentational_hints.h"
 #include "style_engine_impl.h"
 #include "ua_stylesheet.gen.h"
@@ -1961,6 +1962,11 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 	return marked;
 }
 
+void StyleEngine::set_max_animations(int32_t p_max) {
+	impl->max_animations = MAX(0, p_max);
+	impl->warned_animations = false;
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
@@ -2035,6 +2041,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	I.filter = AncestorFilter();
 	while (!stack.is_empty()) {
+		if (UpdateBudget::exceeded()) {
+			break; // The view discards this update (view/html_view.cpp); what is half styled is never laid out.
+		}
 		Frame &top = stack[stack.size() - 1];
 		if (top.next == INVALID_NODE) {
 			if (top.bloom) {
