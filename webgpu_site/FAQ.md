@@ -104,7 +104,7 @@ What is left is ordinary main-thread work: engine initialisation, scene loading,
 - **Omni light shadows**: each light now uses its own `omni_shadow_mode` (cube by default), as on native. Until 2026-10-17 dual-paraboloid was forced, which was cheaper (2 passes per light instead of 6) but did not match native. Scenes with many shadowed omni lights can get that speed back by setting `omni_shadow_mode = SHADOW_DUAL_PARABOLOID` on those lights
 - **Shader startup**: ~15s first-time compilation (native has no equivalent cost)
 - **Texture readback**: 1-frame async delay (native is synchronous)
-- **No multi-threaded command recording**: single queue. Rendering runs on a separate thread in thread-enabled exports by default (export option `variant/separate_render_thread`; main thread −57% to −97% per frame on the measured scenes, see `PERFORMANCE_AND_OPTIMIZATION.md`), but it is one thread recording.
+- **No multi-threaded command recording**: single queue. Rendering can run on a separate thread in thread-enabled exports (export option `variant/separate_render_thread`, off by default since 2026-12-11; main thread −57% to −97% per frame on the measured scenes, see `PERFORMANCE_AND_OPTIMIZATION.md`), but it is one thread recording.
 - **No GPU-driven rendering**: Indirect draw count always uses max (wastes some GPU cycles)
 
 ---
@@ -208,7 +208,7 @@ What a phone is actually limited by is the GPU, not the browser overhead this ba
 WebGPU does **not** require SharedArrayBuffer or cross-origin isolation headers. This means:
 - Non-threaded WebGPU builds work on any hosting provider (GitHub Pages, Netlify, etc.)
 - No special server configuration needed
-- Only threaded builds need COOP/COEP, and they are what unlocks the separate render thread (on by default for such exports, `variant/separate_render_thread`), which moves rendering off the main thread
+- Only threaded builds need COOP/COEP, and they are what unlocks the separate render thread (opt-in for such exports, `variant/separate_render_thread`), which moves rendering off the main thread
 
 This is a significant deployment advantage over threaded web builds.
 

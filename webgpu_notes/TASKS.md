@@ -970,7 +970,7 @@ target=editor`, i.e. **without `webgpu=yes`**: silently has no shader baker, exp
 `baked: 0, translated: 355` with no warning (it cost three rebuilds here; `local_ci.sh` passes `webgpu=yes`). And the
 version hash is the git HEAD at build time, so any commit between building the editor and the template unbaked the export.
 
-### 2.5 Decide whether threading is worth having `DONE 2026-10-16`: yes: the separate render thread is the default for thread-enabled exports *(old Task 14 subtask 1.5.8.5, Task 12)*
+### 2.5 Decide whether threading is worth having `DONE 2026-10-16`: yes: the separate render thread is the default for thread-enabled exports (default turned off again 2026-12-11, §2.91) *(old Task 14 subtask 1.5.8.5, Task 12)*
 
 **Closed 2026-10-16.** Implemented, measured (table below: main thread −82% on average across seven scenes) and made the
 default through `variant/separate_render_thread` (`b4de0b0b4b`). What stays open underneath it, tracked here rather than as
@@ -8280,6 +8280,28 @@ Set the Environment's `tonemap_mode` to Custom. `DisplayServer.window_is_hdr_out
   glow on an HDR display with this curve.
 - The Windows HDR path shares the shaders and was not touched.
 
+### 2.91 Why the web's separate render thread is slow, and whether it should be the default again `OPEN; default turned off 2026-12-11` *(board task 168)*
+
+`variant/separate_render_thread` was on by default for thread-enabled exports since §2.5. Measuring upstream PR #125987
+(§4.131) showed two things on an RTX 4080 SUPER, Chrome, threaded release template, under Xvfb with the `uncapped` flags:
+
+- **A floor:** with the separate render thread a frame never took less than 17.2 ms (~58 Hz), even with one animated
+  character (median 17.2 ms), while the Safe model ran the 150-character scene at 6.5 ms. §2.5 measured 292 fps uncapped
+  in October, so either something has changed since, or the cap only exists on Xvfb (the worker's `OffscreenCanvas`
+  presenting at the virtual display's rate, which the `uncapped` flags may not lift for a worker).
+- **Slower when CPU-bound:** 600 characters took 42 ms a frame against Safe's 27 ms; with #125987 (one command a skeleton
+  instead of one a bone) 28 against 26 ms. Per-command cost through the wasm command queue looks high.
+
+So the option is now off by default (users' existing presets keep the value they saved; new presets get Safe), until:
+
+1. The floor is checked on a real display (the user's, or the Razr 60), and against the October build if it is real.
+2. The per-command queue cost is profiled (`cpu_steady.mjs` on both threads), and the main thread's wait on the render
+   thread looked at.
+3. The §2.5 scene set is re-measured Safe against Separate; turn the default back on only where Separate wins.
+
+The benchmark: PR #125987's `skeleton_bench` (its main loop as `application/run/main_loop_type` plus an empty main scene,
+so the same project runs natively and on the web), N characters set in `bench.gd`.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -12654,7 +12676,7 @@ CPU-bound), RTX 4080 SUPER under Xvfb, before 3adf4cb6f81 and after, mean frame 
 So it pays where every bone was a command-queue push, which our threaded web exports do by default. Under this
 harness (Xvfb, Chrome with `uncapped`) the web separate render thread never ran faster than 17.2 ms a frame, even with one
 character (median 17.2 ms), hence the 600-character rerun; whether that ~58 Hz ceiling exists on a real display or only
-on Xvfb is still to be checked (board task 167's log). Even with the PR, the separate render thread is slower than Safe on this
+on Xvfb is §2.91. Even with the PR, the separate render thread is slower than Safe on this
 CPU-bound scene on the web (28 against 26 ms). One behaviour change: a skin bind naming a bone past the skeleton's
 count now uploads an identity transform for it (with the same error), where it used to leave the previous value.
 
