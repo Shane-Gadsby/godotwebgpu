@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "css_counters.h"
 #include "layout_tree.h"
 
 #include "core/math/math_funcs.h"
@@ -209,6 +210,7 @@ public:
 	LayoutTree &tree;
 	const Dom &dom;
 	const StyleResult &styles;
+	CounterScope counters; // The CSS counters in scope at the point of the document the box tree is being built.
 
 	explicit FlowCtx(LayoutEngine &p_engine) :
 			eng(p_engine), tree(p_engine.get_tree()), dom(p_engine.get_dom()), styles(p_engine.get_styles()) {}
@@ -223,7 +225,20 @@ public:
 
 	// ---- layout_engine.cpp ----
 	void layout_everything(const Vector2 &p_viewport);
-	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	void layout_root(const Vector2 &p_viewport); // layout_everything() without the box tree build: the layout from the ICB down
+	// The layout cache. cache_lookup() says whether the subtree below p_box is still what laying it out with these inputs would
+	// give (CACHE_HIT), or at least what the box's other recent call gave, size and baselines (CACHE_SUMMARY, the geometry stays
+	// for the next call); cache_apply() answers from the cache, cache_store() records the layout that just finished.
+	enum CacheResult : uint8_t {
+		CACHE_MISS,
+		CACHE_HIT,
+		CACHE_SUMMARY,
+	};
+	CacheResult cache_lookup(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	void cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins);
+	void cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_margins);
+	void cache_invalidate(BoxId p_box);
+	void settle_summaries();
 	void shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_foreign_positioned);
 	float intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode);
 	float intrinsic_contribution(BoxId p_box, IntrinsicMode p_mode, float p_cb_width); // outer (with margins), for parents

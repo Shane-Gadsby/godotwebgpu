@@ -883,6 +883,61 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 	}
 }
 
+// TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
+// is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
+// positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
+void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf) {
+	if (!p_msdf) {
+		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
+		return;
+	}
+	const bool rtl = TS->shaped_text_get_direction(p_shaped) == TextServer::DIRECTION_RTL;
+	const int ellipsis_pos = TS->shaped_text_get_ellipsis_pos(p_shaped);
+	const int trim_pos = TS->shaped_text_get_trim_pos(p_shaped);
+	const Glyph *ellipsis_glyphs = TS->shaped_text_get_ellipsis_glyphs(p_shaped);
+	const int ellipsis_count = TS->shaped_text_get_ellipsis_glyph_count(p_shaped);
+	const int count = TS->shaped_text_get_glyph_count(p_shaped);
+	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_shaped);
+	RID last_from;
+	RID last_to;
+	Vector2 ofs;
+	auto draw = [&](const Glyph &p_glyph) {
+		RID font = p_glyph.font_rid;
+		if (font != last_from) {
+			last_from = font;
+			last_to = FontResolver::msdf_twin_rid(font);
+		}
+		for (int j = 0; j < p_glyph.repeat; j++) {
+			if (p_glyph.font_rid.is_valid()) {
+				TS->font_draw_glyph(last_to.is_valid() ? last_to : font, p_canvas, p_glyph.font_size, ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off), p_glyph.index, p_color);
+			}
+			ofs.x += p_glyph.advance;
+		}
+	};
+	if (rtl && ellipsis_pos >= 0) {
+		for (int i = ellipsis_count - 1; i >= 0; i--) {
+			draw(ellipsis_glyphs[i]);
+		}
+	}
+	for (int i = 0; i < count; i++) {
+		if (trim_pos >= 0) {
+			if (rtl) {
+				if (i < trim_pos) {
+					continue;
+				}
+			} else if (i >= trim_pos) {
+				break;
+			}
+		}
+		draw(glyphs[i]);
+	}
+	if (!rtl && ellipsis_pos >= 0) {
+		for (int i = 0; i < ellipsis_count; i++) {
+			draw(ellipsis_glyphs[i]);
+		}
+	}
+}
+
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
 	const Box &box = tree->boxes[p_op.box];
@@ -897,6 +952,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
 		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
+		cur_digest = hmix(cur_digest, p_op.text_msdf ? 1 : 0);
 		const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
 		const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
 		for (int64_t g = 0; g < glyph_count; g++) {
@@ -922,6 +978,17 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	// size: stretch the run horizontally about its origin so it fills the laid-out width exactly (only for the small
 	// differences that rounding causes; letter-spacing, justification or ellipsis make the widths differ on purpose).
 	RenderingServer *rs_text = RenderingServer::get_singleton();
+	// MSDF glyphs scale to any size, so the fractional part of font-size can show: the text server shaped at the rounded size, and the
+	// bitmap path only stretches horizontally to the laid-out width. Here the glyphs also stretch vertically, by the same factor.
+	const bool msdf = p_op.text_msdf && style;
+	float size_ratio = 1.0f;
+	if (msdf) {
+		const Glyph *g0 = TS->shaped_text_get_glyphs(frag.shaped);
+		if (TS->shaped_text_get_glyph_count(frag.shaped) > 0 && g0[0].font_size > 0) {
+			size_ratio = CLAMP(style->font_size / (float)g0[0].font_size, 0.75f, 1.34f);
+		}
+		FontResolver::resolve_msdf(*style); // Registers the MSDF fonts the glyphs below look up.
+	}
 	bool scaled = false;
 	if (!frag.ellipsis) {
 		const float shaped_w = (float)TS->shaped_text_get_size(frag.shaped).x;
@@ -931,19 +998,30 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 				Transform2D t;
 				t.columns[0].x = ratio;
 				t.columns[2].x = origin.x * (1.0f - ratio);
+				if (msdf) {
+					t.columns[1].y = size_ratio;
+					t.columns[2].y = origin.y * (1.0f - size_ratio);
+				}
 				rs_text->canvas_item_add_set_transform(run, t);
 				scaled = true;
 			}
 		}
 	}
+	if (msdf && !scaled && Math::abs(size_ratio - 1.0f) > 0.0005f) {
+		Transform2D t;
+		t.columns[1].y = size_ratio;
+		t.columns[2].y = origin.y * (1.0f - size_ratio);
+		rs_text->canvas_item_add_set_transform(run, t);
+		scaled = true;
+	}
 	if (style) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
 		for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
 			const Shadow &sh = style->text_shadow[i];
-			TS->shaped_text_draw(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), -1, -1, sh.color);
+			_draw_glyphs(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), sh.color, msdf);
 		}
 	}
-	TS->shaped_text_draw(frag.shaped, run, origin, -1, -1, p_op.color);
+	_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf);
 	if (scaled) {
 		rs_text->canvas_item_add_set_transform(run, Transform2D());
 	}
@@ -1003,6 +1081,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			break;
 		case PAINT_TEXT: {
 			h = hbytes(h, &p_op.color, sizeof(Color));
+			h = hmix(h, p_op.text_msdf ? 1 : 0);
 			if (!tree || p_op.box >= (BoxId)tree->boxes.size()) {
 				break;
 			}

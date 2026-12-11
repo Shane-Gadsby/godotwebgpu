@@ -123,6 +123,9 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	float bp = horizontal_bp(s, -1.0f);
 	float result = 0.0f;
 	BoxType type = b(p_box).type;
+	if (type != BOX_REPLACED && (s.contained_axes() & CONTAINER_AXIS_INLINE)) {
+		type = BOX_TEXT; // Inline-size containment: the content contributes nothing, only the padding and border do.
+	}
 	switch (type) {
 		case BOX_FLEX:
 			result = eng.flex_intrinsic_width(p_box, p_mode == INTRINSIC_MAX);
@@ -217,6 +220,18 @@ float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
 	if (const float *memo = height_memo.getptr(memo_key)) {
 		return *memo;
 	}
+	{
+		// An incremental layout over a box that did not change: the height it had at this width.
+		const Box &hb = tree->boxes[p_box];
+		if (cache_enabled && hb.hfw_valid) {
+			uint32_t cached_bits;
+			memcpy(&cached_bits, &hb.hfw_width, sizeof(cached_bits));
+			if (cached_bits == width_bits) {
+				height_memo[memo_key] = hb.hfw_height;
+				return hb.hfw_height;
+			}
+		}
+	}
 	// The height of the content at that width: the box's own height, min-height and max-height do not count.
 	Box &bx = tree->boxes[p_box];
 	const ComputedStyle *original = bx.style;
@@ -252,6 +267,15 @@ float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
 	}
 	const float height = tree->boxes[p_box].border_rect.size.y;
 	height_memo[memo_key] = height;
+	{
+		// The measurement left the box laid out at this width and without its height: not what a layout of it gives.
+		Box &mb = tree->boxes[p_box];
+		mb.cache_cur.valid = false;
+		mb.summary_state = false;
+		mb.hfw_valid = true;
+		mb.hfw_width = p_border_box_width;
+		mb.hfw_height = height;
+	}
 	return height;
 }
 
@@ -323,7 +347,7 @@ float LayoutEngine::content_to_border_height(BoxId p_box, float p_content_height
 // ---------------------------------------------------------------------------------------------------------------------
 // layout_box / move_box
 
-void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame) {
 	Box &bx = tree->boxes[p_box];
 	bx.last_space = p_space;
 	bx.last_cb_width = p_cb_width;
@@ -334,18 +358,42 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 	// Block and replaced layout works in the box's own frame (border box at the origin); the box is then moved back to where
 	// it was. Flex and grid containers lay out in place.
 	const Vector2 pos = bx.border_rect.position;
+	FlowCtx ctx(*this);
+	bool kept = false; // the cached subtree was kept: nothing below was laid out
 	switch (bx.type) {
 		case BOX_BLOCK_CONTAINER:
 			bx.border_rect.position = Vector2();
 			layout_block_container(p_box, p_space, p_cb_width, p_cb_height);
+			kept = block_hit;
 			move_box(p_box, pos);
 			break;
 		case BOX_FLEX:
-			layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
-			break;
-		case BOX_GRID:
-			layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
-			break;
+		case BOX_GRID: {
+			const FlowCtx::CacheResult cached = ctx.cache_lookup(p_box, p_space, p_cb_width, p_cb_height);
+			if (cached != FlowCtx::CACHE_MISS) {
+				kept = true;
+				ctx.cache_apply(p_box, cached, nullptr);
+				if (!p_origin_frame) {
+					move_box(p_box, pos);
+				}
+				break;
+			}
+			if (bx.laid_pass != cache_pass) {
+				// The first time in this layout the container is laid out: its out-of-flow children have the rectangle a new box has
+				// (the algorithms leave it as it is when they have no static position to give, and a later call sees the earlier one's).
+				for (BoxId c = bx.first_child; c != INVALID_BOX; c = tree->boxes[c].next_sibling) {
+					if (ctx.is_out_of_flow(c)) {
+						tree->boxes[c].border_rect = Rect2();
+					}
+				}
+			}
+			if (bx.type == BOX_FLEX) {
+				layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
+			} else {
+				layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
+			}
+			ctx.cache_store(p_box, p_space, p_cb_width, p_cb_height, nullptr);
+		} break;
 		case BOX_REPLACED:
 			bx.border_rect.position = Vector2();
 			layout_replaced(p_box, p_space, p_cb_width, p_cb_height);
@@ -355,9 +403,154 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 			bx.border_rect = Rect2(pos.x, pos.y, 0, 0);
 			break;
 	}
-	FlowCtx ctx(*this);
-	if (bx.type != BOX_INLINE && bx.type != BOX_TEXT && ctx.establishes_positioned_cb(p_box)) {
+	if (!kept && bx.type != BOX_INLINE && bx.type != BOX_TEXT && ctx.establishes_positioned_cb(p_box)) {
 		layout_positioned_descendants(p_box);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The layout cache
+//
+// An incremental layout that cannot be confined to a region with a size of its own lays the page out again from the initial
+// containing block, with the boxes that did not change answered from the previous layout. A box that is not dirty (not on the
+// chain from a changed element to the root, not rebuilt) holds the geometry of its subtree and the inputs that geometry was
+// computed from (Box::cache_cur). Layout of a subtree is a function of those inputs alone, apart from where it sits, so when
+// a parent asks for the same result the subtree is only translated. The parents' own algorithms (block flow, flex, grid) run
+// again over their children, which is cheap next to laying the children out, and are therefore exactly what a full layout runs.
+// What cannot be answered this way: a subtree holding a positioned box whose containing block is outside it (its place is
+// decided by a box above), and anything measured with a different style (height_for_width()).
+
+namespace {
+
+bool same_available_space(const AvailableSpace &p_a, const AvailableSpace &p_b) {
+	return p_a.width_kind == p_b.width_kind && p_a.width == p_b.width && p_a.height_kind == p_b.height_kind && p_a.height == p_b.height && p_a.forced_width == p_b.forced_width && p_a.forced_height == p_b.forced_height;
+}
+
+} // namespace
+
+namespace {
+
+bool keys_match(const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	return p_key.style == p_box.style && p_key.cb_width == p_cb_width && p_key.cb_height == p_cb_height && p_key.forced_width == p_box.forced_width && p_key.forced_height == p_box.forced_height && same_available_space(p_key.space, p_space);
+}
+
+} // namespace
+
+FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	if (!eng.cache_enabled) {
+		return CACHE_MISS;
+	}
+	const Box &bx = b(p_box);
+	if (!bx.cache_cur.valid || bx.leak_pass == eng.cache_pass) {
+		return CACHE_MISS;
+	}
+	if (bx.style && (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED)) {
+		return CACHE_MISS; // The flow overwrites the rectangle of an out-of-flow box with its static position, size included.
+	}
+	if (keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height)) {
+		return CACHE_HIT;
+	}
+	if (bx.cache_prev.valid && keys_match(bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height)) {
+		return CACHE_SUMMARY;
+	}
+	return CACHE_MISS;
+}
+
+void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins) {
+	Box &bx = b(p_box);
+	CacheEntry e;
+	e.key.space = p_space;
+	e.key.cb_width = p_cb_width;
+	e.key.cb_height = p_cb_height;
+	e.key.forced_width = bx.forced_width;
+	e.key.forced_height = bx.forced_height;
+	e.key.style = bx.style;
+	e.valid = true;
+	e.size = bx.border_rect.size;
+	const float top = bx.border_rect.position.y;
+	e.first_baseline = Math::is_nan(bx.first_baseline) ? NAN : bx.first_baseline - top;
+	e.last_baseline = Math::is_nan(bx.last_baseline) ? NAN : bx.last_baseline - top;
+	e.margin = bx.margin;
+	e.padding = bx.padding;
+	e.border = bx.border;
+	if (p_margins) {
+		e.margins[0] = p_margins->top.pos;
+		e.margins[1] = p_margins->top.neg;
+		e.margins[2] = p_margins->bottom.pos;
+		e.margins[3] = p_margins->bottom.neg;
+		e.through = p_margins->through;
+	}
+	if (bx.cache_cur.valid && !keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height)) {
+		bx.cache_prev = bx.cache_cur; // what the call before this one gave: a parent that asks twice asks the same twice next time
+	}
+	bx.cache_cur = e;
+	bx.summary_state = false;
+	bx.anchor = bx.border_rect.position;
+	bx.lazy_origin = false;
+	bx.hit_pass = 0;
+	bx.laid_pass = eng.cache_pass;
+}
+
+void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_margins) {
+	Box &bx = b(p_box);
+	const CacheEntry &e = p_result == CACHE_SUMMARY ? bx.cache_prev : bx.cache_cur;
+	// The geometry sits at the anchor, whatever the caller did to the rectangle; the size and the rest are what this call's
+	// layout gave.
+	bx.border_rect = Rect2(bx.anchor, e.size);
+	bx.first_baseline = Math::is_nan(e.first_baseline) ? NAN : bx.anchor.y + e.first_baseline;
+	bx.last_baseline = Math::is_nan(e.last_baseline) ? NAN : bx.anchor.y + e.last_baseline;
+	bx.margin = e.margin;
+	bx.padding = e.padding;
+	bx.border = e.border;
+	bx.lazy_origin = true;
+	// Relative offsets inside a subtree kept from an earlier layout are applied; inside one laid out in this pass they are not yet.
+	bx.hit_pass = bx.laid_pass == eng.cache_pass ? 0 : eng.cache_pass;
+	if (p_result == CACHE_SUMMARY) {
+		bx.summary_state = true;
+		eng.summary_boxes.push_back(p_box);
+	} else {
+		bx.summary_state = false;
+	}
+	if (r_margins) {
+		r_margins->top.pos = e.margins[0];
+		r_margins->top.neg = e.margins[1];
+		r_margins->bottom.pos = e.margins[2];
+		r_margins->bottom.neg = e.margins[3];
+		r_margins->through = e.through;
+	}
+}
+
+void FlowCtx::cache_invalidate(BoxId p_box) {
+	Box &bx = b(p_box);
+	bx.cache_cur.valid = false;
+	bx.cache_prev.valid = false;
+	bx.summary_state = false;
+	bx.hfw_valid = false;
+}
+
+// A box that answered from its summary (cache_prev) and was not asked again for the result its geometry has: the parent got the
+// size and baselines it would have got, so the geometry is laid out again with those inputs, in place.
+void FlowCtx::settle_summaries() {
+	for (uint32_t i = 0; i < eng.summary_boxes.size(); i++) {
+		const BoxId id = eng.summary_boxes[i];
+		if (!b(id).summary_state) {
+			continue;
+		}
+		Box &bx = b(id);
+		const LayoutCacheKey key = bx.cache_prev.key;
+		const EdgeSizes margin = bx.margin;
+		const float saved_fw = bx.forced_width, saved_fh = bx.forced_height;
+		bx.summary_state = false;
+		bx.cache_cur.valid = false; // a lookup would find the summary again
+		bx.forced_width = key.forced_width;
+		bx.forced_height = key.forced_height;
+		eng.layout_box(id, key.space, key.cb_width, key.cb_height);
+		Box &after = b(id);
+		after.forced_width = saved_fw;
+		after.forced_height = saved_fh;
+		after.margin.left = margin.left; // the parent's resolution of auto margins
+		after.margin.right = margin.right;
+		apply_relative_offsets(id);
 	}
 }
 
@@ -372,6 +565,14 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		stack.resize(stack.size() - 1);
 		Box &bx = b(id);
 		bx.border_rect.position += p_delta;
+		bx.anchor += p_delta;
+		// Rectangles a flex or grid container keeps for its out-of-flow children are in view space too.
+		if (bx.has_static_area) {
+			bx.static_area.position += p_delta;
+		}
+		if (bx.has_abspos_cb) {
+			bx.abspos_cb.position += p_delta;
+		}
 		if (!Math::is_nan(bx.first_baseline)) {
 			bx.first_baseline += p_delta.y;
 		}
@@ -411,8 +612,15 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 }
 
 void LayoutEngine::move_box(BoxId p_box, const Vector2 &p_delta) {
+	Vector2 delta = p_delta;
+	Box &bx = tree->boxes[p_box];
+	if (bx.lazy_origin) {
+		// A cached subtree that was kept where it was laid out: the caller counted from the origin.
+		bx.lazy_origin = false;
+		delta -= bx.border_rect.position;
+	}
 	FlowCtx ctx(*this);
-	ctx.shift_subtree(p_box, p_delta, false);
+	ctx.shift_subtree(p_box, delta, false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -466,6 +674,10 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	if (tree.boxes.size() < 2) {
 		return;
 	}
+	layout_root(p_viewport);
+}
+
+void FlowCtx::layout_root(const Vector2 &p_viewport) {
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	BlockMargins margins;
 	bool empty = false;
@@ -478,6 +690,9 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);
 	apply_relative_offsets();
+	if (eng.cache_enabled) {
+		settle_summaries();
+	}
 	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : tree.split_groups) {
 		Rect2 u = b(kv.key).border_rect;
 		for (BoxId m : kv.value) {
@@ -497,7 +712,8 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 // Incremental layout (perf package)
 //
 // A full layout rebuilds the box tree and lays everything out. When only a few elements changed, the change is confined to
-// a region that cannot affect anything outside it:
+// a region that cannot affect anything outside it, or, when it is not, laid out from the root with the unchanged boxes
+// answered from a cache:
 //   1. Every node with DIRTY_LAYOUT_SELF (its own style changed in a way that matters to layout, its child list or text
 //      changed) names an owner: its parent element, whose child boxes are rebuilt from the DOM. The owner's own style is
 //      unchanged, so its box type and place in the tree are too.
@@ -505,11 +721,19 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 //      flex or grid container that establishes a formatting context, is in flow, has a fixed px width and height, and is
 //      not a flex/grid item whose automatic minimum size could read its content. Nothing above B can see a change inside
 //      it (its intrinsic contributions are its fixed size), so B is laid out again with the inputs of its last layout and
-//      put back where it was.
-//   3. Anything that could leak out (an absolutely positioned box in B whose containing block is outside it, a changed
-//      size or baseline of B, no boundary below the root) falls back to the full layout.
-// What this does not do: reuse the layout of clean boxes inside B (they are laid out again), or avoid relaying out the
-// document when the change is not under a fixed size box.
+//      put back where it was. (Boxes inside B are laid out again; clean ones do not use the cache here.)
+//   3. When there is no such B (the change sits under content-sized ancestors), or B came out another size, or something
+//      could leak out of it (an absolutely positioned box whose containing block is outside B), the layout runs again from
+//      the initial containing block with LayoutEngine::cache_enabled: the owner and every ancestor are laid out again, and
+//      every other box that is asked for the result it already has (same available space, containing block, forced size and
+//      style, see Box::cache_cur) is only translated. The ancestors' own algorithms (block flow with its margin collapsing,
+//      flex, grid) run over their children as in a full layout, which is what makes the result the same, and flex and grid
+//      containers therefore see every item whatever changed in one of them. The cost is the algorithms of the boxes above
+//      the change plus a key comparison per child, not a layout of the page.
+//   The cache cannot answer for a subtree with a positioned box below it whose containing block is above it (the containing
+//   block places it from the static position the flow gives it), so such subtrees, and the chain above the change, are laid
+//   out again. Floats, tables and sticky boxes make the layout a full one, as before: a float reaches across its siblings
+//   and a table sizes its columns from every cell.
 
 namespace {
 
@@ -571,6 +795,61 @@ bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssig
 	return true;
 }
 
+// The containing blocks of every absolutely and fixed positioned box, the way FlowCtx::build() assigns them, with each
+// containing block's list in tree order.
+void assign_containing_blocks(FlowCtx &p_ctx, LayoutTree &r_tree) {
+	r_tree.positioned_children.clear();
+	struct Frame {
+		BoxId box;
+		BoxId abs_cb;
+		BoxId fixed_cb;
+	};
+	LocalVector<Frame> stack;
+	stack.push_back({ 0, 0, 0 });
+	LocalVector<BoxId> kids;
+	while (!stack.is_empty()) {
+		Frame f = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		BoxId abs_cb = f.abs_cb;
+		BoxId fixed_cb = f.fixed_cb;
+		Box &bx = p_ctx.b(f.box);
+		if (f.box != 0 && bx.style && bx.type != BOX_TEXT) {
+			if (bx.style->position == POSITION_ABSOLUTE) {
+				bx.containing_block = f.abs_cb;
+				r_tree.positioned_children[f.abs_cb].push_back(f.box);
+			} else if (bx.style->position == POSITION_FIXED) {
+				bx.containing_block = f.fixed_cb;
+				r_tree.positioned_children[f.fixed_cb].push_back(f.box);
+			}
+			if (p_ctx.establishes_positioned_cb(f.box)) {
+				abs_cb = f.box;
+				if (!bx.style->transform.is_empty()) {
+					fixed_cb = f.box;
+				}
+			}
+		}
+		kids.clear();
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			kids.push_back(c);
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back({ kids[i], abs_cb, fixed_cb });
+		}
+	}
+}
+
+// Marks (Box::leak_pass) every box with a positioned box below it whose containing block is above it: such a subtree cannot be
+// kept, as its positioned boxes are placed by the containing block's layout, from the static position the flow leaves them.
+void mark_leaking_boxes(FlowCtx &p_ctx, const LayoutTree &p_tree, uint32_t p_pass) {
+	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : p_tree.positioned_children) {
+		for (BoxId d : kv.value) {
+			for (BoxId a = p_ctx.b(d).parent; a != INVALID_BOX && a != kv.key; a = p_ctx.b(a).parent) {
+				p_ctx.b(a).leak_pass = p_pass;
+			}
+		}
+	}
+}
+
 // Frees the text server resources of a box and resets its slot. The slot stays in the array, unused.
 void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 	Box &bx = p_tree.boxes[p_id];
@@ -607,6 +886,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 	if (r_tree.dead_boxes > 512 && r_tree.dead_boxes * 2 > r_tree.boxes.size()) {
 		return false; // Compact with a full layout.
+	}
+	if (r_tree.counters_author || r_tree.counters_exotic) {
+		return false; // A counter's value depends on the whole document before it.
 	}
 	// Floats and inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
 	if (!r_tree.split_groups.is_empty()) {
@@ -679,13 +961,16 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	// 2. The region root of each owner: the nearest box that is isolated (see above). When some owner has none, the change is
+	// not confined and the page is laid out from the initial containing block with the cache.
+	bool confined = true;
 	LocalVector<BoxId> regions;
 	for (BoxId ob : kept) {
-		// 2. The region root.
 		BoxId root = ob;
 		while (true) {
 			if (root == INVALID_BOX || root == 0) {
-				return false; // The caller falls back to the full layout; boxes rebuilt so far are rebuilt again by it.
+				confined = false;
+				break;
 			}
 			const Box &rb = ctx.b(root);
 			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && length_is_fixed_px(rb.style->width) && length_is_fixed_px(rb.style->height);
@@ -698,27 +983,35 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			}
 			root = rb.parent;
 		}
+		if (!confined) {
+			break;
+		}
 		regions.push_back(root);
 	}
 	// A region inside another is covered by it.
 	LocalVector<BoxId> tops;
-	for (BoxId r : regions) {
-		bool nested = false;
-		for (BoxId other : regions) {
-			if (other == r) {
-				continue;
+	if (confined) {
+		for (BoxId r : regions) {
+			bool nested = false;
+			for (BoxId other : regions) {
+				if (other == r) {
+					continue;
+				}
+				for (BoxId a = ctx.b(r).parent; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
+					nested = a == other;
+				}
 			}
-			for (BoxId a = ctx.b(r).parent; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
-				nested = a == other;
+			if (!nested && !tops.has(r)) {
+				tops.push_back(r);
 			}
-		}
-		if (!nested && !tops.has(r)) {
-			tops.push_back(r);
 		}
 	}
 
 	// 3. Rebuild the owners' boxes. This cannot be undone: from here a failure is a full layout.
-	for (BoxId ob : kept) {
+	const uint32_t first_new = r_tree.boxes.size();
+	bool positioned_changed = false;
+	for (uint32_t ki = 0; ki < kept.size(); ki++) {
+		const BoxId ob = kept[ki];
 		LocalVector<BoxId> doomed;
 		for (BoxId c = ctx.b(ob).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
 			doomed.push_back(c);
@@ -730,62 +1023,139 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 		// Children first would be neater; order does not matter to tombstone_box().
 		for (BoxId d : doomed) {
+			const Box &db = ctx.b(d);
+			if (db.style && db.type != BOX_TEXT && (db.style->position == POSITION_ABSOLUTE || db.style->position == POSITION_FIXED)) {
+				positioned_changed = true;
+			}
 			tombstone_box(r_tree, d, ts);
 		}
+		{
+			// The owner may have been a root of inline content: its lines and paragraph belong to the children just freed.
+			Box &owner_box = ctx.b(ob);
+			owner_box.lines.clear();
+			if (ts) {
+				paragraph_cache_release(owner_box.paragraph);
+			}
+			owner_box.paragraph = RID();
+		}
 		ctx.rebuild_children(ob);
-		// Intrinsic sizes of the owner and of every ancestor up to the region root depend on what changed.
+		if (r_tree.counters_author || r_tree.counters_exotic) {
+			return false; // The rebuilt part brought counters in.
+		}
+		// Intrinsic sizes of the owner and of every ancestor up to the root depend on what changed. So do the heights measured
+		// for them and the layouts they cached, up to the region root (a confined change cannot be seen above it).
+		const BoxId stop = confined ? regions[ki] : INVALID_BOX;
+		bool below_stop = true;
 		for (BoxId a = ob; a != INVALID_BOX; a = ctx.b(a).parent) {
-			ctx.b(a).cached_min_content = -1.0f;
-			ctx.b(a).cached_max_content = -1.0f;
+			Box &ab = ctx.b(a);
+			ab.cached_min_content = -1.0f;
+			ab.cached_max_content = -1.0f;
+			if (below_stop) {
+				ctx.cache_invalidate(a);
+			}
+			if (a == stop) {
+				below_stop = false;
+			}
+		}
+	}
+	// What the new boxes may not be (they would reach across their siblings, which the cache cannot see).
+	for (uint32_t i = first_new; i < r_tree.boxes.size(); i++) {
+		const Box &nb = r_tree.boxes[i];
+		if (!nb.style || nb.type == BOX_TEXT) {
+			continue;
+		}
+		if (nb.style->position == POSITION_ABSOLUTE || nb.style->position == POSITION_FIXED) {
+			positioned_changed = true;
+		}
+		if (nb.style->float_side != 0 || nb.style->position == POSITION_STICKY || (nb.style->display >= DISPLAY_TABLE && nb.style->display <= DISPLAY_TABLE_CAPTION)) {
+			return false;
+		}
+	}
+	if (!r_tree.split_groups.is_empty()) {
+		return false;
+	}
+
+	// 4. Lay the confined regions out again.
+	bool done = false;
+	if (confined) {
+		done = true;
+		for (BoxId root : tops) {
+			LocalVector<CbAssignment> cbs;
+			if (!collect_containing_blocks(ctx, root, cbs)) {
+				done = false;
+				positioned_changed = true;
+				break;
+			}
+			// Forget the lists of the containing blocks inside the region, then fill them in tree order.
+			LocalVector<BoxId> walk;
+			walk.push_back(root);
+			while (!walk.is_empty()) {
+				BoxId id = walk[walk.size() - 1];
+				walk.resize(walk.size() - 1);
+				r_tree.positioned_children.erase(id);
+				for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					walk.push_back(c);
+				}
+			}
+			for (const CbAssignment &a : cbs) {
+				ctx.b(a.box).containing_block = a.cb;
+				r_tree.positioned_children[a.cb].push_back(a.box);
+			}
+			Box &rb = ctx.b(root);
+			// The chain between the owner and the region root: intrinsic sizes read the old content.
+			const AvailableSpace space = rb.last_space;
+			const float cbw = rb.last_cb_width, cbh = rb.last_cb_height;
+			struct Done {
+				Vector2 size;
+				float first_baseline;
+				float last_baseline;
+			} d = { rb.border_rect.size, rb.first_baseline, rb.last_baseline };
+			rb.forced_width = rb.last_forced_width;
+			rb.forced_height = rb.last_forced_height;
+			for (BoxId a = root; a != INVALID_BOX; a = ctx.b(a).parent) {
+				ctx.b(a).cached_min_content = -1.0f;
+				ctx.b(a).cached_max_content = -1.0f;
+			}
+			layout_box(root, space, cbw, cbh);
+			Box &after = ctx.b(root);
+			after.forced_width = -1.0f;
+			after.forced_height = -1.0f;
+			ctx.apply_relative_offsets(root);
+			if (after.border_rect.size != d.size || !floats_equal_or_both_nan(after.first_baseline, d.first_baseline) || !floats_equal_or_both_nan(after.last_baseline, d.last_baseline)) {
+				done = false; // The page around it moves: lay it all out again, keeping what did not change.
+				break;
+			}
 		}
 	}
 
-	// 4. Containing blocks, then lay the regions out again.
-	struct Done {
-		BoxId root;
-		Vector2 size;
-		float first_baseline;
-		float last_baseline;
-	};
-	for (BoxId root : tops) {
-		LocalVector<CbAssignment> cbs;
-		if (!collect_containing_blocks(ctx, root, cbs)) {
-			return false;
+	// 5. Not confined (or a region changed size): the page from the initial containing block, the unchanged boxes from the cache.
+	if (!done) {
+		if (positioned_changed) {
+			assign_containing_blocks(ctx, r_tree);
 		}
-		// Forget the lists of the containing blocks inside the region, then fill them in tree order.
-		LocalVector<BoxId> walk;
-		walk.push_back(root);
-		while (!walk.is_empty()) {
-			BoxId id = walk[walk.size() - 1];
-			walk.resize(walk.size() - 1);
-			r_tree.positioned_children.erase(id);
-			for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-				walk.push_back(c);
+		// Everything above a changed element is laid out again; the rest is asked for the same result as last time.
+		for (BoxId ob : kept) {
+			for (BoxId a = ob; a != INVALID_BOX; a = ctx.b(a).parent) {
+				Box &ab = ctx.b(a);
+				ctx.cache_invalidate(a);
+				ab.cached_min_content = -1.0f;
+				ab.cached_max_content = -1.0f;
 			}
 		}
-		for (const CbAssignment &a : cbs) {
-			ctx.b(a.box).containing_block = a.cb;
-			r_tree.positioned_children[a.cb].push_back(a.box);
+		// What the regions above laid out has its relative offsets applied: for the cache it dates from before this pass.
+		cache_pass++;
+		mark_leaking_boxes(ctx, r_tree, cache_pass);
+		summary_boxes.clear();
+		cache_enabled = true;
+		height_memo.clear();
+		ctx.layout_root(p_viewport);
+		cache_enabled = false;
+		for (BoxId sb : summary_boxes) {
+			if (ctx.b(sb).summary_state) {
+				return false; // (settle_summaries() lays each of them out again: this is a guard)
+			}
 		}
-		Box &rb = ctx.b(root);
-		// The chain between the owner and the region root: intrinsic sizes read the old content.
-		const AvailableSpace space = rb.last_space;
-		const float cbw = rb.last_cb_width, cbh = rb.last_cb_height;
-		Done d = { root, rb.border_rect.size, rb.first_baseline, rb.last_baseline };
-		rb.forced_width = rb.last_forced_width;
-		rb.forced_height = rb.last_forced_height;
-		for (BoxId a = root; a != INVALID_BOX; a = ctx.b(a).parent) {
-			ctx.b(a).cached_min_content = -1.0f;
-			ctx.b(a).cached_max_content = -1.0f;
-		}
-		layout_box(root, space, cbw, cbh);
-		Box &after = ctx.b(root);
-		after.forced_width = -1.0f;
-		after.forced_height = -1.0f;
-		ctx.apply_relative_offsets(root);
-		if (after.border_rect.size != d.size || !floats_equal_or_both_nan(after.first_baseline, d.first_baseline) || !floats_equal_or_both_nan(after.last_baseline, d.last_baseline)) {
-			return false;
-		}
+		return true;
 	}
 
 	Rect2 ink = compute_overflow(ctx, 0);
@@ -794,6 +1164,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 }
 
 void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	cache_pass++; // names this layout, whichever way it goes
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;
 		return;

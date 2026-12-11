@@ -45,11 +45,56 @@ random pages with sharing on and off and compares every computed value).
    (the "leaves"; a leaf is only asked of elements its compound could match). The one thing it cannot hold is what a
    sibling combinator (`+`, `~`) reads of the previous siblings: a cascade that walked one is never taken as a donor
    (`css_selector_sibling_combinator_steps()`), so such an element always matches. Not shared at all: elements with an inline
-   style, any element when a declaration uses `inherit` on a non-inherited property or `attr()` in an element rule, and any
-   element when the stylesheets have more than 256 leaves (layer 1 still applies).
+   style, any element when a declaration uses `attr()` in an element rule, when the stylesheets have container queries or `cq`
+   units (a container's size is not in a fingerprint), or when they have more than 256 leaves (layer 1 still applies).
 
 `StyleEngine::set_style_sharing_enabled()` and `get_sharing_stats()` exist for the tests and the benchmarks.
 `HtmlView.get_update_timings()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
+
+Container queries make style depend on layout. After layout, `HtmlView::_update()` asks `StyleEngine::get_query_containers()`
+for the elements that are query containers and reports each one's content box with `set_container_size()`. The engine
+evaluates `@container` conditions and `cq` units against the last reported size, and when a size change could change an
+answer it marks the container's descendants for restyle and returns true: the view then runs `update()` and layout again
+(at most `MAX_CONTAINER_QUERY_PASSES` rounds per frame). A rule inside `@container` carries its conditions
+(`DeclSet::container_conds`) and `each_match()` checks them per element; `container-type` also gives the box an independent
+formatting context and (inline-)size containment (`ComputedStyle::contained_axes()`, read by the block, flex, grid and
+intrinsic size code).
+
+Registered custom properties (`@property`) live in `RegisteredProperty` (syntax, inherits, computed initial value) in the
+style engine; `style/css_registered.cpp` parses `syntax` strings and computes and interpolates typed values as token lists.
+Animated custom properties are injected into the cascade through `ElementAnim::custom_applied`, so every `var()` reader and
+inheriting descendant follows them. Counters live in `layout/css_counters.{h,cpp}`, driven by the box-tree build in
+document order; `ComputedStyle` carries `counter_reset`, `counter_increment`, `counter_set` and `content_items`. A document
+with author counters lays out in full (`LayoutTree::counters_author`, `counters_exotic`); plain lists stay incremental.
+
+MSDF text: text is drawn from the text server's bitmap glyph atlas at the rendered size, or from multichannel signed
+distance field glyphs. Layout always measures with the bitmap fonts, so geometry is identical in every mode; only paint
+chooses, per text fragment, in the display list builder (`PaintOp::text_msdf`, `paint/text_rendering.h`).
+`HtmlView.text_rendering` (project setting `html_ui/text/rendering`) is Auto, Bitmap or MSDF, and `-godot-text-rendering`
+overrides it per element. Auto picks MSDF for text under a transform that scales, rotates or skews, for text whose
+`font-size` is animating (`StyleEngine::get_font_size_animating`), and for text at least `msdf_min_size` px on screen.
+`FontResolver::resolve_msdf()` gives each face a twin made once (source size 48 px, range 16 px); the painter looks a
+glyph's twin up by font RID and draws bitmap when there is none.
+
+Presentational attributes (`style/presentational_hints.{h,cpp}`): each element's legacy attributes (`bgcolor`, `align`,
+`valign`, table `border`/`cellpadding`/`cellspacing`/`rules`, `width`/`height`, `<font>`, `<hr>`, list `type`, ...) become
+declaration text, parsed once and shared by elements with the same text. They cascade at `ORIGIN_PRESENTATIONAL`, between
+the user agent and every author rule (author declaration numbers start at 256). `TextAlign` gains `-webkit-left/-right/
+-center` (centres fixed-width block children, as Chrome does for `align=center` and `<center>`).
+
+IME and on-screen keyboards: `HtmlView::_set_text` receives the web virtual keyboard's text (as `LineEdit::_set_text`);
+the IME pre-edit is drawn at the caret and committed on blur; the candidate position follows the caret every tick;
+`HtmlView::vk_inset` shortens the visible height by `DisplayServer.virtual_keyboard_get_height()` (web: from
+`visualViewport`) and scrolls the focused field above it. Test seams `_ime_test_set`, `_ime_test_end`, `_vk_test_set`.
+
+Incremental layout: a change under a box with a fixed pixel width and height is confined to that box. Otherwise the
+changed element's parent has its boxes rebuilt and the page is laid out from the initial containing block, with a per-box
+cache (`Box` fields in `layout_tree.h`): a box asked for the same result as last time (same available space, containing
+block, forced size and style) is translated instead of laid out. Flex and grid lay out all their items as in a full pass;
+a box laid out twice by its parent (measure, then place) answers the first call from a summary of the second. Floats,
+tables, sticky, split inlines and author counters still lay out the whole page; a box with a positioned descendant whose
+containing block is above it is always laid out again. `[HtmlUI][Perf][Incremental]` compares every incremental result
+box for box with a full layout (`HTML_UI_INC_SOAK=<n>` for longer random runs).
 
 ## Contract headers
 

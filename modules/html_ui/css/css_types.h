@@ -243,6 +243,7 @@ struct CssStyleSheetData {
 
 enum CascadeOrigin : uint8_t {
 	ORIGIN_USER_AGENT,
+	ORIGIN_PRESENTATIONAL, // HTML presentational attributes (bgcolor, align, ...): author level, specificity zero, before every author rule.
 	ORIGIN_AUTHOR,
 	ORIGIN_INLINE, // style="" attribute; also script-set element.style values.
 	ORIGIN_ANIMATION,

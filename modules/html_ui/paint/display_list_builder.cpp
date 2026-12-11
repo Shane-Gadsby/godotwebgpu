@@ -217,6 +217,9 @@ class Builder {
 		bool operator()(const Collected &a, const Collected &b) const { return a.z != b.z ? a.z < b.z : a.seq < b.seq; }
 	};
 	LocalVector<BoxId> fixed_list;
+	// The transform of the layers the painting is inside of (a layer's transform is relative to its parent layer).
+	Transform2D layer_transform;
+	LocalVector<Transform2D> layer_transforms;
 	// Outlines found while painting a context, drawn after it (CSS 2 Appendix E step 10).
 	Vector<PaintOp> outline_ops;
 
@@ -299,6 +302,10 @@ class Builder {
 	void emit(const PaintOp &p_op) { out.ops.push_back(p_op); }
 
 	void emit_simple(PaintOpType p_type, BoxId p_box = INVALID_BOX) {
+		if (p_type == PAINT_POP_LAYER && !layer_transforms.is_empty()) {
+			layer_transform = layer_transforms[layer_transforms.size() - 1];
+			layer_transforms.remove_at(layer_transforms.size() - 1);
+		}
 		PaintOp op;
 		op.type = p_type;
 		op.box = p_box;
@@ -320,6 +327,21 @@ class Builder {
 		op.opacity = p_opacity;
 		op.transform = p_transform;
 		emit(op);
+		layer_transforms.push_back(layer_transform);
+		layer_transform = layer_transform * p_transform;
+	}
+
+	// Whether a font-size transition or animation is running on the element of this box or one above it.
+	bool font_size_is_animating(BoxId p_id) const {
+		if (!ctx.font_size_animating || ctx.font_size_animating->is_empty()) {
+			return false;
+		}
+		for (BoxId b = p_id; b != INVALID_BOX; b = box(b).parent) {
+			if (box(b).node != INVALID_NODE && ctx.font_size_animating->has(box(b).node)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	static bool side_has_border(const ComputedStyle &p_style, int p_side) {
@@ -683,6 +705,12 @@ class Builder {
 			op.box = p_id;
 			op.text_fragment = i;
 			op.color = st->color;
+			TextRenderingFacts facts;
+			facts.element_mode = st->text_rendering;
+			facts.font_size = st->font_size;
+			facts.layer_transform = layer_transform;
+			facts.font_size_animating = font_size_is_animating(p_id);
+			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
 			emit(op);
 		}
 	}

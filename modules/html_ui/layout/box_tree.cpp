@@ -191,6 +191,8 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 	a->clear = 0;
 	a->text_decoration_line = 0;
 	a->text_overflow = TEXT_OVERFLOW_CLIP;
+	a->container_type = CONTAINER_NORMAL;
+	a->container_names.clear();
 	a->vertical_align = VerticalAlign();
 	a->background_color = Color(0, 0, 0, 0);
 	a->background_layers.clear();
@@ -272,8 +274,11 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	Vector2 size(-1, -1);
 	float ratio = 0.0f;
 	float aw = -1, ah = -1;
-	bool has_aw = parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
-	bool has_ah = parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
+	// An <img>'s width and height attributes are presentational hints (style/presentational_hints.cpp: width, height and
+	// aspect-ratio), so an author rule can override them; the other replaced elements read them here.
+	const bool is_img = tag == StringName("img");
+	bool has_aw = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
+	bool has_ah = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
 
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
@@ -288,20 +293,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			size = natural;
 			ratio = natural.y > 0 ? natural.x / natural.y : 0.0f;
 		}
-		// width/height attributes are presentational hints: they replace the natural size (and give a ratio when the
-		// image has none yet).
-		if (has_aw && has_ah) {
-			size = Vector2(aw, ah);
-			if (ah > 0) {
-				ratio = aw / ah;
-			}
-		} else if (has_aw) {
-			size.x = aw;
-			size.y = ratio > 0 ? aw / ratio : (natural.x >= 0 ? natural.y : 0.0f);
-		} else if (has_ah) {
-			size.y = ah;
-			size.x = ratio > 0 ? ah * ratio : (natural.x >= 0 ? natural.x : 0.0f);
-		} else if (natural.x < 0) {
+		if (natural.x < 0) {
 			size = Vector2(0, 0); // Broken image without alt text.
 		}
 	} else if (tag == StringName("svg")) {
@@ -410,68 +402,173 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	}
 }
 
-String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style) {
-	switch (p_style.list_style_type) {
+// ---- Counters (css_counters.h) ----
+
+bool is_list_container(const StringName &p_tag) {
+	return p_tag == StringName("ol") || p_tag == StringName("ul") || p_tag == StringName("menu") || p_tag == StringName("dir");
+}
+
+bool is_numeric_list_style(uint8_t p_type) {
+	return p_type == 3 || (p_type >= 5 && p_type <= 12);
+}
+
+// The step the list-item counter takes in a list: -1 in an <ol reversed>, else 1.
+int list_item_step(const Dom &p_dom, NodeId p_parent) {
+	if (p_parent != INVALID_NODE && p_dom.get(p_parent).type == NODE_ELEMENT && p_dom.get(p_parent).tag == StringName("ol") && p_dom.has_attribute(p_parent, StringName("reversed"))) {
+		return -1;
+	}
+	return 1;
+}
+
+// What a list resets list-item to: the value before the first item. <ol start> and <ol reversed> (HTML 15.3.2) count here.
+int list_reset_value(FlowCtx &p_ctx, NodeId p_list) {
+	const Dom &dom = p_ctx.dom;
+	if (dom.get(p_list).tag != StringName("ol")) {
+		return 0;
+	}
+	const int step = list_item_step(dom, p_list);
+	int start = 1;
+	const String *sv = dom.get_attribute(p_list, StringName("start"));
+	if (sv && sv->is_valid_int()) {
+		start = sv->to_int();
+	} else if (step < 0) {
+		start = 0;
+		for (NodeId c = dom.get(p_list).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			const ComputedStyle *cs = dom.get(c).type == NODE_ELEMENT ? p_ctx.styles.get(dom, c) : nullptr;
+			if (cs && cs->display == DISPLAY_LIST_ITEM) {
+				start++;
+			}
+		}
+	}
+	return start - step;
+}
+
+// ::marker is font-variant-numeric: tabular-nums in Blink's UA style, so the digits of a number all have one width.
+void add_tabular_nums(ComputedStyle &r_style) {
+	r_style.font_feature_settings = r_style.font_feature_settings.is_empty() ? String("\"tnum\" 1") : r_style.font_feature_settings + ", \"tnum\" 1";
+}
+
+bool counter_ops_name(const Vector<CounterOp> &p_ops, const StringName &p_name) {
+	for (const CounterOp &op : p_ops) {
+		if (op.name == p_name) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Applies the counter properties of an element, or of a pseudo-element p_creator_parent is the parent of.
+void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element) {
+	const Dom &dom = p_ctx.dom;
+	const StringName list_item("list-item");
+	if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
+		p_ctx.tree.counters_author = true;
+	}
+	for (const CounterOp &op : p_style.counter_reset) {
+		p_ctx.counters.reset(op.name, op.value, p_creator_parent);
+	}
+	if (p_is_element && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
+		p_ctx.counters.reset(list_item, list_reset_value(p_ctx, p_node), p_creator_parent);
+	}
+	for (const CounterOp &op : p_style.counter_increment) {
+		p_ctx.counters.increment(op.name, op.value, p_creator_parent);
+	}
+	const bool is_item = p_is_element && p_display == DISPLAY_LIST_ITEM;
+	if (is_item && !counter_ops_name(p_style.counter_increment, list_item)) {
+		const NodeId parent = dom.get(p_node).parent;
+		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || !is_list_container(dom.get(parent).tag)) {
+			if (is_numeric_list_style(p_style.list_style_type)) {
+				p_ctx.tree.counters_exotic = true;
+			}
+		}
+		p_ctx.counters.increment(list_item, list_item_step(dom, parent), p_creator_parent);
+	}
+	for (const CounterOp &op : p_style.counter_set) {
+		p_ctx.counters.set(op.name, op.value, p_creator_parent);
+	}
+	if (is_item && dom.get(p_node).tag == StringName("li") && !counter_ops_name(p_style.counter_set, list_item)) {
+		const String *v = dom.get_attribute(p_node, StringName("value"));
+		if (v && v->is_valid_int()) {
+			p_ctx.counters.set(list_item, v->to_int(), p_creator_parent);
+		}
+	}
+}
+
+// An element enters the scope its children and ::before/::after are built in; counters_leave() ends it.
+void counters_enter(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display) {
+	counters_apply(p_ctx, p_node, p_style, p_display, p_ctx.dom.get(p_node).parent, true);
+	p_ctx.counters.push_frame();
+}
+
+void counters_leave(FlowCtx &p_ctx) {
+	p_ctx.counters.pop_frame();
+}
+
+// A list item rebuilt on its own (incremental layout) lost the counter its list made: the value before it is what the earlier
+// items of the list leave.
+void counters_seed_list_item(FlowCtx &p_ctx, NodeId p_li) {
+	const Dom &dom = p_ctx.dom;
+	const NodeId parent = dom.get(p_li).parent;
+	if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT) {
+		return;
+	}
+	const int step = list_item_step(dom, parent);
+	int value = is_list_container(dom.get(parent).tag) ? list_reset_value(p_ctx, parent) : 0;
+	for (NodeId c = dom.get(parent).first_child; c != INVALID_NODE && c != p_li; c = dom.get(c).next_sibling) {
+		const ComputedStyle *cs = dom.get(c).type == NODE_ELEMENT ? p_ctx.styles.get(dom, c) : nullptr;
+		if (!cs || cs->display != DISPLAY_LIST_ITEM) {
+			continue;
+		}
+		value += step;
+		const String *v = dom.get_attribute(c, StringName("value"));
+		if (v && v->is_valid_int() && dom.get(c).tag == StringName("li")) {
+			value = v->to_int();
+		}
+	}
+	p_ctx.counters.reset(StringName("list-item"), value, dom.get(parent).parent);
+}
+
+// The text of a `content` value: its strings, and the counters against the ones in scope.
+String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_creator_parent) {
+	if (p_style.content_items.is_empty()) {
+		return p_style.content_text;
+	}
+	p_ctx.tree.counters_author = true;
+	String text;
+	for (const ContentItem &it : p_style.content_items) {
+		switch (it.kind) {
+			case ContentItem::TEXT:
+				text += it.text;
+				break;
+			case ContentItem::COUNTER:
+				text += css_counter_style_text(p_ctx.counters.value(it.name, p_creator_parent), it.style);
+				break;
+			case ContentItem::COUNTERS:
+				text += p_ctx.counters.counters_text(it.name, it.text, it.style, p_creator_parent);
+				break;
+		}
+	}
+	return text;
+}
+
+String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style, const ComputedStyle *p_marker_style) {
+	if (p_marker_style && !p_marker_style->content_none) {
+		return evaluate_content(p_ctx, *p_marker_style, p_li);
+	}
+	const uint8_t type = p_style.list_style_type;
+	switch (type) {
 		case 0:
-			return String::chr(0x2022) + " ";
 		case 1:
-			return String::chr(0x25E6) + " ";
 		case 2:
-			return String::chr(0x25AA) + " ";
+		case 13:
+		case 14:
+			return css_counter_style_text(0, type) + " ";
 		case 4:
 			return String();
-		case 13:
-			return String::chr(0x25B8) + " ";
-		case 14:
-			return String::chr(0x25BE) + " ";
 		default:
 			break;
 	}
-	// Decimal: count the list items before this one (CSS Lists 3 list-item counter, with <ol start/reversed> and <li value>).
-	const Dom &dom = p_ctx.dom;
-	NodeId parent = dom.get(p_li).parent;
-	int start = 1;
-	bool reversed = false;
-	int step = 1;
-	if (parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT) {
-		if (dom.has_attribute(parent, StringName("reversed"))) {
-			reversed = true;
-			step = -1;
-		}
-		const String *sv = dom.get_attribute(parent, StringName("start"));
-		if (sv && sv->is_valid_int()) {
-			start = sv->to_int();
-		} else if (reversed) {
-			start = 0;
-			for (NodeId c = dom.get(parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-				const ComputedStyle *cs = dom.get(c).type == NODE_ELEMENT ? p_ctx.styles.get(dom, c) : nullptr;
-				if (cs && cs->display == DISPLAY_LIST_ITEM) {
-					start++;
-				}
-			}
-		}
-	}
-	int counter = start - step;
-	if (parent != INVALID_NODE) {
-		for (NodeId c = dom.get(parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).type != NODE_ELEMENT) {
-				continue;
-			}
-			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
-			if (!cs || cs->display != DISPLAY_LIST_ITEM) {
-				continue;
-			}
-			counter += step;
-			const String *v = dom.get_attribute(c, StringName("value"));
-			if (v && v->is_valid_int()) {
-				counter = v->to_int();
-			}
-			if (c == p_li) {
-				break;
-			}
-		}
-	}
-	return itos(counter) + ". ";
+	return css_counter_style_text(p_ctx.counters.value(StringName("list-item"), p_ctx.dom.get(p_li).parent), type) + ". ";
 }
 
 void build_children(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, bool p_parent_flex_or_grid);
@@ -517,14 +614,16 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 		default:
 			break;
 	}
+	counters_apply(p_ctx, p_element, *ps, d, p_element, false);
+	const String content = evaluate_content(p_ctx, *ps, p_element);
 	BoxId id = add_box(p_ctx, type, p_element, ps, p_which, false);
 	p_ctx.b(id).inline_level = inline_level;
 	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || ps->overflow_x == OVERFLOW_HIDDEN || ps->overflow_x == OVERFLOW_SCROLL || ps->overflow_x == OVERFLOW_AUTO || ps->position == POSITION_ABSOLUTE || ps->position == POSITION_FIXED;
 	append_child_box(p_ctx, p_parent, id);
-	if (!ps->content_text.is_empty()) {
+	if (!content.is_empty()) {
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ps, p_which, true);
 		p_ctx.b(t).inline_level = true;
-		p_ctx.b(t).text = ps->content_text;
+		p_ctx.b(t).text = content;
 		append_child_box(p_ctx, id, t);
 	}
 }
@@ -534,7 +633,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	if (!ms) {
 		ms = p_li_style;
 	}
-	String text = list_marker_text(p_ctx, p_li, *p_li_style);
+	String text = list_marker_text(p_ctx, p_li, *p_li_style, p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER));
 	if (text.is_empty()) {
 		return;
 	}
@@ -559,7 +658,13 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(inl).inline_level = true;
-		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ms, PSEUDO_ELEMENT_MARKER, true);
+		const ComputedStyle *text_style = ms;
+		if (is_numeric_list_style(p_li_style->list_style_type)) {
+			ComputedStyle *tn = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
+			add_tabular_nums(*tn);
+			text_style = tn;
+		}
+		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, text_style, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
 		append_child_box(p_ctx, inl, t);
@@ -568,6 +673,9 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		ComputedStyle *as = p_ctx.make_anonymous_style(ms, DISPLAY_BLOCK);
 		as->white_space_collapse = WS_PRESERVE; // Never collapse or wrap the marker.
 		as->text_wrap_mode = TEXT_NOWRAP;
+		if (is_numeric_list_style(p_li_style->list_style_type)) {
+			add_tabular_nums(*as);
+		}
 		BoxId blk = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(blk).establishes_bfc = true;
 		p_ctx.b(blk).has_inline_children = true;
@@ -627,7 +735,16 @@ BoxId hoist_block(FlowCtx &p_ctx, BoxId p_inline, NodeId p_node, const ComputedS
 	return innermost;
 }
 
+BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root);
+
 BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
+	counters_enter(p_ctx, p_node, *p_style, p_display);
+	BoxId id = build_element_box_inner(p_ctx, p_parent, p_node, p_style, p_display, p_parent_flex_or_grid, p_is_root);
+	counters_leave(p_ctx);
+	return id;
+}
+
+BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
 	bool replaced = is_replaced_tag(tag);
@@ -672,7 +789,7 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	append_child_box(p_ctx, p_parent, id);
@@ -1178,12 +1295,20 @@ void FlowCtx::rebuild_children(BoxId p_box) {
 	const bool parent_flex_or_grid = bx.parent != INVALID_BOX && (b(bx.parent).type == BOX_FLEX || b(bx.parent).type == BOX_GRID);
 	const Display d = effective_display(*style, parent_flex_or_grid, bx.parent == 0);
 	const uint32_t first_new = tree.boxes.size();
+	// Counters are rebuilt from the owner on: the document has none of its own (layout_incremental() checks), so what a list
+	// item needs is its list's counter.
+	counters.clear();
+	if (d == DISPLAY_LIST_ITEM) {
+		counters_seed_list_item(*this, node);
+	}
+	counters_enter(*this, node, *style, d);
 	if (d == DISPLAY_LIST_ITEM) {
 		build_list_marker(*this, p_box, node, style);
 	}
 	build_pseudo(*this, p_box, node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);
 	build_children(*this, p_box, node, flex_or_grid);
 	build_pseudo(*this, p_box, node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
+	counters_leave(*this);
 	fix_up_container(*this, p_box);
 	const uint32_t count = tree.boxes.size();
 	for (uint32_t i = first_new; i < count; i++) {

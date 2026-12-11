@@ -584,7 +584,7 @@ TEST_CASE("[HtmlUI][Style] @media in sheets follows the environment") {
 	Page p("<div id=a></div>", "#a { width: 1px } @media (min-width: 600px) { #a { width: 2px } } @media (max-width: 500px) { #a { width: 3px } }"
 							   "@media (input: gamepad) { #a { height: 4px } } @container (min-width: 1px) { #a { height: 9px } }");
 	CHECK(p.computed("a", "width") == "2px");
-	CHECK(p.computed("a", "height") == "auto"); // Container queries never match.
+	CHECK(p.computed("a", "height") == "auto"); // No query container above it: @container never matches.
 	MediaEnvironment env = p.engine.get_environment();
 	env.viewport_size = Vector2(400, 300);
 	env.input_gamepad = true;
