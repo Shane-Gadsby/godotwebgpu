@@ -130,6 +130,7 @@ private:
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
 	} update_timings;
+	uint64_t update_serial = 0; // Counts the updates that did work, so a profiler knows whether get_update_timings() is new.
 	bool animating = false;
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
@@ -319,6 +320,7 @@ public:
 	Dictionary dump_layout();
 	void update_now();
 	Dictionary get_update_timings() const;
+	Dictionary get_paint_stats() const;
 	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
 	void _set_text(const String &p_text, bool p_emit_signal = false);
 	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send

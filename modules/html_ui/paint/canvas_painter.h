@@ -171,6 +171,8 @@ public:
 	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
 	int get_item_count() const { return stats.created; }
 	const Stats &get_stats() const { return stats; }
+	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
+	int count_items() const;
 	bool is_available() const;
 
 	// Tests: with this on, every recorded node keeps a digest of what was recorded (rects, colours, data rows, glyphs) that

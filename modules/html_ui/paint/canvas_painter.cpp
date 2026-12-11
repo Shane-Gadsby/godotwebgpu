@@ -1618,6 +1618,26 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	}
 }
 
+int CanvasPainter::count_items() const {
+	if (!root) {
+		return 0;
+	}
+	int n = 0;
+	LocalVector<const Node *> todo;
+	todo.push_back(root);
+	while (!todo.is_empty()) {
+		const Node *node = todo[todo.size() - 1];
+		todo.resize(todo.size() - 1);
+		if (node != root) {
+			n++;
+		}
+		for (const Node *c : node->children) {
+			todo.push_back(c);
+		}
+	}
+	return n;
+}
+
 int CanvasPainter::_count_rows_used() const {
 	int n = 0;
 	for (uint32_t i = 0; i < row_used.size(); i++) {

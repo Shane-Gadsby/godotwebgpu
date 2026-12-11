@@ -371,6 +371,19 @@ Dictionary HtmlView::get_update_timings() const {
 	return d;
 }
 
+Dictionary HtmlView::get_paint_stats() const {
+	const HtmlUI::CanvasPainter::Stats &st = painter.get_stats();
+	Dictionary d;
+	d["items"] = painter.count_items();
+	d["created"] = st.created;
+	d["kept"] = st.kept;
+	d["freed"] = st.freed;
+	d["rows"] = st.rows;
+	d["full"] = st.full;
+	d["updates"] = (int64_t)update_serial;
+	return d;
+}
+
 void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 	uint8_t flags = 0;
 	for (uint32_t i = 0; i < dom.size(); i++) {
@@ -519,6 +532,7 @@ void HtmlView::_update(bool p_force) {
 	update_timings.layout = t_layout_done - t_style_done;
 	update_timings.display_list = t_list_done - t_layout_done;
 	update_timings.paint = t_paint_done - t_list_done;
+	update_serial++;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -1378,6 +1392,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
+	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);

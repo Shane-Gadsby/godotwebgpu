@@ -1,0 +1,275 @@
+{
+ "native-forward_plus": {
+  "adapter": "NVIDIA GeForce RTX 4080 SUPER",
+  "engine": "4.8-stable (custom_build)",
+  "metrics": {
+   "hud/canvas_items.median": {
+    "html": 10,
+    "kind": "abs",
+    "value": 10
+   },
+   "hud/frame.draw_calls.median": {
+    "html": 35.0,
+    "kind": "abs",
+    "value": 35.0
+   },
+   "hud/frame.render_cpu_ms.median": {
+    "control": 0.0710000023245811,
+    "html": 0.068000003695488,
+    "kind": "ratio",
+    "value": 0.9577464995651914
+   },
+   "hud/frame.update_ms.median": {
+    "control": 0.392,
+    "html": 1.418,
+    "kind": "ratio",
+    "value": 3.6173469387755097
+   },
+   "hud/load_ready_ms.median": {
+    "control": 2.649,
+    "html": 10.435,
+    "kind": "ratio",
+    "value": 3.9392223480558703
+   },
+   "hud/memory_static_kb.median": {
+    "html": 747.65625,
+    "kind": "mem",
+    "value": 747.65625
+   },
+   "hud/video_memory_kb.median": {
+    "html": 16.0,
+    "kind": "mem",
+    "value": 16.0
+   },
+   "inventory/canvas_items.median": {
+    "html": 93,
+    "kind": "abs",
+    "value": 93
+   },
+   "inventory/frame.draw_calls.median": {
+    "html": 1001.0,
+    "kind": "abs",
+    "value": 1001.0
+   },
+   "inventory/frame.render_cpu_ms.median": {
+    "control": 0.952000021934509,
+    "html": 0.263000011444092,
+    "kind": "ratio",
+    "value": 0.2762605098576191
+   },
+   "inventory/frame.update_ms.median": {
+    "control": 0.344,
+    "html": 2.694,
+    "kind": "ratio",
+    "value": 7.8313953488372094
+   },
+   "inventory/load_ready_ms.median": {
+    "control": 43.053,
+    "html": 23.962,
+    "kind": "ratio",
+    "value": 0.5565698093048104
+   },
+   "inventory/memory_static_kb.median": {
+    "html": 9424.486328125,
+    "kind": "mem",
+    "value": 9424.486328125
+   },
+   "inventory/video_memory_kb.median": {
+    "html": 512.0,
+    "kind": "mem",
+    "value": 512.0
+   },
+   "list/canvas_items.median": {
+    "html": 518,
+    "kind": "abs",
+    "value": 518
+   },
+   "list/frame.draw_calls.median": {
+    "html": 106.0,
+    "kind": "abs",
+    "value": 106.0
+   },
+   "list/frame.render_cpu_ms.median": {
+    "control": 2.6470000743866,
+    "html": 1.12899994850159,
+    "kind": "ratio",
+    "value": 0.4265205579048644
+   },
+   "list/frame.update_ms.median": {
+    "control": 23.776,
+    "html": 70.056,
+    "kind": "ratio",
+    "value": 2.94650067294751
+   },
+   "list/load_ready_ms.median": {
+    "control": 836.005,
+    "html": 341.497,
+    "kind": "ratio",
+    "value": 0.4084867913469417
+   },
+   "list/memory_static_kb.median": {
+    "html": 145795.365234375,
+    "kind": "mem",
+    "value": 145795.365234375
+   },
+   "list/video_memory_kb.median": {
+    "html": 2048.0,
+    "kind": "mem",
+    "value": 2048.0
+   },
+   "main_menu/canvas_items.median": {
+    "html": 1,
+    "kind": "abs",
+    "value": 1
+   },
+   "main_menu/frame.draw_calls.median": {
+    "html": 22.0,
+    "kind": "abs",
+    "value": 22.0
+   },
+   "main_menu/frame.render_cpu_ms.median": {
+    "control": 0.063000001013279,
+    "html": 0.0540000014007092,
+    "kind": "ratio",
+    "value": 0.8571428655902275
+   },
+   "main_menu/frame.update_ms.median": {
+    "control": 0.074,
+    "html": 0.104,
+    "kind": "ratio",
+    "value": 1.4054054054054055
+   },
+   "main_menu/load_ready_ms.median": {
+    "control": 2.616,
+    "html": 28.474,
+    "kind": "ratio",
+    "value": 10.884556574923547
+   },
+   "main_menu/memory_static_kb.median": {
+    "html": 591.552734375,
+    "kind": "mem",
+    "value": 591.552734375
+   },
+   "main_menu/video_memory_kb.median": {
+    "html": 16.0,
+    "kind": "mem",
+    "value": 16.0
+   },
+   "settings/canvas_items.median": {
+    "html": 24,
+    "kind": "abs",
+    "value": 24
+   },
+   "settings/frame.draw_calls.median": {
+    "html": 85.0,
+    "kind": "abs",
+    "value": 85.0
+   },
+   "settings/frame.render_cpu_ms.median": {
+    "control": 0.115000002086163,
+    "html": 0.0740000009536743,
+    "kind": "ratio",
+    "value": 0.6434782574893372
+   },
+   "settings/frame.update_ms.median": {
+    "control": 0.219,
+    "html": 1.015,
+    "kind": "ratio",
+    "value": 4.634703196347031
+   },
+   "settings/load_ready_ms.median": {
+    "control": 6.997,
+    "html": 12.828,
+    "kind": "ratio",
+    "value": 1.8333571530655994
+   },
+   "settings/memory_static_kb.median": {
+    "html": 1012.7890625,
+    "kind": "mem",
+    "value": 1012.7890625
+   },
+   "settings/video_memory_kb.median": {
+    "html": 32.0,
+    "kind": "mem",
+    "value": 32.0
+   },
+   "tooltips/canvas_items.median": {
+    "html": 15,
+    "kind": "abs",
+    "value": 15
+   },
+   "tooltips/frame.draw_calls.median": {
+    "html": 603.0,
+    "kind": "abs",
+    "value": 603.0
+   },
+   "tooltips/frame.render_cpu_ms.median": {
+    "control": 0.470999985933304,
+    "html": 0.172000005841255,
+    "kind": "ratio",
+    "value": 0.3651804903994436
+   },
+   "tooltips/frame.update_ms.median": {
+    "control": 0.478,
+    "html": 2.22,
+    "kind": "ratio",
+    "value": 4.644351464435147
+   },
+   "tooltips/load_ready_ms.median": {
+    "control": 19.993,
+    "html": 11.6,
+    "kind": "ratio",
+    "value": 0.5802030710748762
+   },
+   "tooltips/memory_static_kb.median": {
+    "html": 4903.201171875,
+    "kind": "mem",
+    "value": 4903.201171875
+   },
+   "tooltips/video_memory_kb.median": {
+    "html": -128.0,
+    "kind": "mem",
+    "value": -128.0
+   },
+   "transitions/canvas_items.median": {
+    "html": 3,
+    "kind": "abs",
+    "value": 3
+   },
+   "transitions/frame.draw_calls.median": {
+    "html": 122.0,
+    "kind": "abs",
+    "value": 122.0
+   },
+   "transitions/frame.render_cpu_ms.median": {
+    "control": 0.123999997973442,
+    "html": 0.11599999666214,
+    "kind": "ratio",
+    "value": 0.9354838593383251
+   },
+   "transitions/frame.update_ms.median": {
+    "control": 1.395,
+    "html": 0.12,
+    "kind": "ratio",
+    "value": 0.08602150537634408
+   },
+   "transitions/load_ready_ms.median": {
+    "control": 5.528,
+    "html": 11.418,
+    "kind": "ratio",
+    "value": 2.0654848046309695
+   },
+   "transitions/memory_static_kb.median": {
+    "html": -696.115234375,
+    "kind": "mem",
+    "value": -696.115234375
+   },
+   "transitions/video_memory_kb.median": {
+    "html": -1120.0,
+    "kind": "mem",
+    "value": -1120.0
+   }
+  },
+  "recorded": "2026-12-12"
+ }
+}
