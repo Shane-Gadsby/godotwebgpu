@@ -11,11 +11,35 @@ thirdparty_obj = []
 if env.get("builtin_lexbor", True) and Dir("#thirdparty/lexbor").exists():
     SConscript("lexbor.SCsub", exports=["env_html_ui", "thirdparty_obj"])
 
+# style package: generated property table and embedded UA stylesheet (style/css_properties_gen.py).
+import os
+import sys
+
+sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "style"))
+import css_properties_gen
+
+properties_gen = env_html_ui.CommandNoCache(
+    "style/css_properties.gen.h",
+    ["style/properties.json", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_properties_header),
+)
+ua_gen = env_html_ui.CommandNoCache(
+    "style/ua_stylesheet.gen.h",
+    ["style/ua_stylesheet.css", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_ua_header),
+)
+
 module_obj = []
 for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/"]:
     env_html_ui.add_source_files(module_obj, sub + "*.cpp")
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
 
+# STAND-IN until parse lands (style package): a minimal CSS tokenizer/parser/selector matcher and a Dom, so style tests
+# run on their own. Delete the style/standin/ folder and this block at merge.
+if Dir("style/standin").exists():
+    env_html_ui.add_source_files(module_obj, "style/standin/*.cpp")
+
 env.modules_sources += module_obj
+env.Depends(module_obj, [properties_gen, ua_gen])
 env.Depends(module_obj, thirdparty_obj)

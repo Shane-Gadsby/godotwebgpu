@@ -554,6 +554,8 @@ struct StyleResult {
 		int32_t style_index = -1;
 	};
 	Vector<PseudoStyle> pseudo_styles;
+	// (element << 8 | PseudoElement) -> index in pseudo_styles. Maintained by the style engine. (Contract addition.)
+	HashMap<uint64_t, int32_t> pseudo_index;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 };
