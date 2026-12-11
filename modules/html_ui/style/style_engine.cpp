@@ -689,6 +689,10 @@ static uint16_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_TARGET;
 		case PSEUDO_GAMEPAD:
 			return STATE_GAMEPAD;
+		case PSEUDO_MODAL:
+			return STATE_MODAL;
+		case PSEUDO_HOLDING:
+			return STATE_HOLDING;
 		default:
 			return 0;
 	}
@@ -731,6 +735,14 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				}
 			}
 			switch (p_simple.pseudo) {
+				case PSEUDO_INERT:
+					// Read from the element's ancestors, whatever the compound it is in: the subtree below restyles.
+					inv_attr[StringName("inert")] |= INV_DESCENDANTS;
+					inv_state_descendants |= STATE_INERT;
+					break;
+				case PSEUDO_DEVICE:
+					inv_state_descendants |= STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH; // on the root: everything restyles
+					break;
 				case PSEUDO_CHECKED:
 				case PSEUDO_DISABLED:
 				case PSEUDO_ENABLED:

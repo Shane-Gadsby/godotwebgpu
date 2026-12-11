@@ -38,6 +38,8 @@
 #include "view/html_document.h"
 #include "view/html_element.h"
 #include "view/html_event.h"
+#include "view/html_input_glyphs.h"
+#include "view/html_screens.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_view.h"
 
@@ -73,6 +75,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlView);
 	GDREGISTER_CLASS(HtmlComponent);
+	GDREGISTER_CLASS(HtmlInputGlyphs);
+	GDREGISTER_CLASS(HtmlScreenStack);
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/text/msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), 64.0f);
@@ -99,4 +104,5 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlUI::html_ui_clear_image_cache();
+	HtmlInputGlyphs::free_default();
 }

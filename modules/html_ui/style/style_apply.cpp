@@ -148,6 +148,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
 	s.text_rendering = p.text_rendering;
+	s.haptic = p.haptic;
 	s.text_shadow = p.text_shadow;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
@@ -196,6 +197,9 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 float *css_float_field(CssProp p, ComputedStyle &s) {
 	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
 		return &s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH];
+	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		return &s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP];
 	}
 	switch (p) {
 		case CSS_PROP_OUTLINE_WIDTH:
@@ -271,6 +275,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 	}
 	if (p >= CSS_PROP_BORDER_TOP_LEFT_RADIUS && p <= CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS) {
 		to.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS] = from.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS];
+		return;
+	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		to.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP] = from.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP];
 		return;
 	}
 	switch (p) {
@@ -396,6 +404,11 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
+			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
+			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
+			CP(CSS_PROP__GODOT_HAPTIC, haptic)
+			CP(CSS_PROP_SCROLL_BEHAVIOR, scroll_behavior)
 #undef CP
 		default:
 			break;
@@ -922,6 +935,9 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 	}
 	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
 		return parse_border_width(r, ctx, s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]) && r.at_end();
+	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		return css_parse_length(r, ctx, s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]) && r.at_end();
 	}
 	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
 		if (!kw_only(r, kw_border_style, v)) {
@@ -1919,6 +1935,59 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.container_type = (ContainerType)v;
 			return true;
+		case CSS_PROP__GODOT_FOCUS_WRAP:
+			if (!kw_only(r, kw_focus_wrap, v)) {
+				return false;
+			}
+			s.focus_wrap = (uint8_t)v;
+			return true;
+		case CSS_PROP__GODOT_HAPTIC:
+			if (!kw_only(r, kw_haptic, v)) {
+				return false;
+			}
+			s.haptic = (uint8_t)v;
+			return true;
+		case CSS_PROP_SCROLL_BEHAVIOR:
+			if (!kw_only(r, kw_scroll_behavior, v)) {
+				return false;
+			}
+			s.scroll_behavior = (uint8_t)v;
+			return true;
+		case CSS_PROP__GODOT_HOLD_DURATION: {
+			double seconds = 0.0;
+			if (!css_parse_time(r, ctx, seconds) || !r.at_end() || seconds < 0.0) {
+				return false;
+			}
+			s.hold_duration = (float)seconds;
+			return true;
+		}
+		case CSS_PROP__GODOT_FOCUS_GROUP: {
+			// none | group [up | down | left | right]*: the directions are the exits.
+			uint8_t bits = 0;
+			if (r.accept_ident("none")) {
+				s.focus_group = 0;
+				return r.at_end();
+			}
+			if (!r.accept_ident("group")) {
+				return false;
+			}
+			bits = ComputedStyle::FOCUS_GROUP;
+			while (!r.at_end()) {
+				if (r.accept_ident("up")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_UP;
+				} else if (r.accept_ident("down")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_DOWN;
+				} else if (r.accept_ident("left")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_LEFT;
+				} else if (r.accept_ident("right")) {
+					bits |= ComputedStyle::FOCUS_GROUP_EXIT_RIGHT;
+				} else {
+					return false;
+				}
+			}
+			s.focus_group = bits;
+			return true;
+		}
 		case CSS_PROP_CONTAINER_NAME: {
 			// none | <custom-ident>+
 			Vector<StringName> names;
@@ -2321,6 +2390,14 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	OTHER(focus_wrap)
+	OTHER(focus_group)
+	OTHER(hold_duration)
+	OTHER(haptic)
+	OTHER(scroll_behavior)
+	for (int i = 0; i < 4; i++) {
+		OTHER(scroll_margin[i])
+	}
 	OTHER(custom_properties)
 #undef LAYOUT
 #undef PAINT

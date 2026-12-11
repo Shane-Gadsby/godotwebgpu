@@ -57,5 +57,8 @@ void build_display_list(const LayoutTree &p_tree, const DisplayListContext &p_co
 // p_base_path's folder. Returns a null Ref when it does not load.
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path);
 void html_ui_clear_image_cache();
+// Makes an `src` / url() of the form `scheme://name` (one that contains "://") resolve to p_texture, for images that are not
+// files (input glyphs). A null texture forgets the url.
+void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture);
 
 } // namespace HtmlUI

@@ -141,6 +141,10 @@ enum PseudoClass : uint8_t {
 	PSEUDO_LANG,
 	PSEUDO_DIR,
 	PSEUDO_GAMEPAD, // -godot-gamepad: focus moved by gamepad navigation (extension, prefixed in CSS as :-godot-gamepad).
+	PSEUDO_INERT, // -godot-inert: the element, or an ancestor, is inert (the `inert` attribute, a modal dialog, a covered screen).
+	PSEUDO_MODAL, // modal: a dialog shown with showModal().
+	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
+	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 };
 

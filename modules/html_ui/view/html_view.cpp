@@ -382,6 +382,12 @@ void HtmlView::_update(bool p_force) {
 	updating = true;
 	update_queued = false;
 
+	// 0. What the view adds to the DOM itself: scopes, the input device, glyph prompts, the virtual cursor.
+	_sync_scopes();
+	_sync_device();
+	_sync_prompts();
+	_sync_cursor_element();
+
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
@@ -536,6 +542,13 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
+	if (HtmlInputDevice::get_serial() != device_serial_seen) {
+		queue_update(); // another view saw the player switch device
+	}
+	_hold_tick(p_delta);
+	_tick_scroll_comfort(p_delta);
+	_tick_smooth_scroll(p_delta);
+	_tick_virtual_cursor(p_delta);
 	_update(false);
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
@@ -735,6 +748,8 @@ void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			set_process_internal(true);
+			ensure_input_actions();
+			set_process_input(true); // the device the player uses (HtmlInputDevice) follows every input event, focused or not
 			if (Input::get_singleton()) {
 				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
 				Input::get_singleton()->connect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
@@ -762,7 +777,7 @@ void HtmlView::_notification(int p_what) {
 			_frame(get_process_delta_time());
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
-			if (_alive(remembered_focus) && !_alive(focused)) {
+			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
 				_set_focus(remembered_focus.id, keyboard_modality);
 			}
 		} break;
@@ -777,6 +792,11 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
+		} break;
+		case NOTIFICATION_WM_GO_BACK_REQUEST: {
+			if (!external_action_routing && (has_focus() || _alive(focused))) {
+				request_cancel(); // the Android back button closes a modal dialog
+			}
 		} break;
 	}
 }
@@ -1286,7 +1306,37 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
+	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
+	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
+	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);
+	ClassDB::bind_method(D_METHOD("set_haptics_enabled", "enabled"), &HtmlView::set_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("get_haptics_enabled"), &HtmlView::get_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("set_stick_scroll_enabled", "enabled"), &HtmlView::set_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("get_stick_scroll_enabled"), &HtmlView::get_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("set_stick_scroll_speed", "speed"), &HtmlView::set_stick_scroll_speed);
+	ClassDB::bind_method(D_METHOD("get_stick_scroll_speed"), &HtmlView::get_stick_scroll_speed);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_enabled", "enabled"), &HtmlView::set_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_enabled"), &HtmlView::get_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_speed", "speed"), &HtmlView::set_virtual_cursor_speed);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_speed"), &HtmlView::get_virtual_cursor_speed);
+	ClassDB::bind_method(D_METHOD("set_virtual_cursor_position", "position"), &HtmlView::set_virtual_cursor_position);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_position"), &HtmlView::get_virtual_cursor_position);
+	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("request_cancel"), &HtmlView::request_cancel);
+	ClassDB::bind_method(D_METHOD("haptic", "preset", "device"), &HtmlView::haptic, DEFVAL(-1));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("ensure_input_actions"), &HtmlView::ensure_input_actions);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_input_device"), &HtmlView::get_input_device);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_gamepad_family"), &HtmlView::get_gamepad_family);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device", "device", "gamepad_family"), &HtmlView::set_input_device, DEFVAL("generic"));
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "inert"), "set_inert", "is_inert");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "haptics_enabled"), "set_haptics_enabled", "get_haptics_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "stick_scroll_enabled"), "set_stick_scroll_enabled", "get_stick_scroll_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "stick_scroll_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_stick_scroll_speed", "get_stick_scroll_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_cursor_enabled"), "set_virtual_cursor_enabled", "get_virtual_cursor_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_cursor_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_virtual_cursor_speed", "get_virtual_cursor_speed");
+
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
+	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);

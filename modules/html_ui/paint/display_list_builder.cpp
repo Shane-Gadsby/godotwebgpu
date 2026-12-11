@@ -60,6 +60,14 @@ void html_ui_clear_image_cache() {
 	image_cache().clear();
 }
 
+void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture) {
+	if (p_texture.is_null()) {
+		image_cache().erase(p_url);
+	} else {
+		image_cache()[p_url] = p_texture;
+	}
+}
+
 static String resolve_url(const String &p_url, const String &p_base_path) {
 	String url = p_url.strip_edges();
 	if (url.is_empty() || url.begins_with("data:") || url.begins_with("http:") || url.begins_with("https:")) {

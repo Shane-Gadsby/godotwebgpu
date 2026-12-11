@@ -487,6 +487,51 @@ void HtmlElement::scroll_into_view() {
 	view->scroll_node_into_view(node);
 }
 
+void HtmlElement::show() {
+	ELEMENT_VIEW_VOID();
+	view->dialog_show(node, false);
+}
+
+void HtmlElement::show_modal() {
+	ELEMENT_VIEW_VOID();
+	view->dialog_show(node, true);
+}
+
+void HtmlElement::close(const Variant &p_return_value) {
+	ELEMENT_VIEW_QUIET();
+	if (p_return_value.get_type() == Variant::NIL) {
+		view->dialog_close(node);
+	} else {
+		const String value = p_return_value;
+		view->dialog_close(node, &value);
+	}
+}
+
+bool HtmlElement::is_open() const {
+	ELEMENT_VIEW(false);
+	return view->dialog_is_open(node);
+}
+
+bool HtmlElement::is_modal() const {
+	ELEMENT_VIEW(false);
+	return view->dialog_is_modal(node);
+}
+
+void HtmlElement::set_return_value(const String &p_value) {
+	ELEMENT_VIEW_QUIET();
+	view->dialog_set_return_value(node, p_value);
+}
+
+String HtmlElement::get_return_value() const {
+	ELEMENT_VIEW(String());
+	return view->dialog_get_return_value(node);
+}
+
+bool HtmlElement::is_inert() const {
+	ELEMENT_VIEW(false);
+	return view->is_node_inert(node);
+}
+
 void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);
 	ClassDB::bind_method(D_METHOD("is_same", "other"), &HtmlElement::is_same);
@@ -552,4 +597,13 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
+	ClassDB::bind_method(D_METHOD("show"), &HtmlElement::show);
+	ClassDB::bind_method(D_METHOD("show_modal"), &HtmlElement::show_modal);
+	ClassDB::bind_method(D_METHOD("close", "return_value"), &HtmlElement::close, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("is_open"), &HtmlElement::is_open);
+	ClassDB::bind_method(D_METHOD("is_modal"), &HtmlElement::is_modal);
+	ClassDB::bind_method(D_METHOD("set_return_value", "value"), &HtmlElement::set_return_value);
+	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlElement::get_return_value);
+	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlElement::is_inert);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "set_return_value", "get_return_value");
 }

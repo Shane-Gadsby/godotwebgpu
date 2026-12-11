@@ -595,7 +595,23 @@ struct ComputedStyle {
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
 
+	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
+	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
+	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
+	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
+	uint8_t haptic = 0; // -godot-haptic (inherited): index of kw_haptic, 0 none
+	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
+	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
+
 	Ref<CustomPropertyMap> custom_properties;
+
+	enum FocusGroupBits : uint8_t {
+		FOCUS_GROUP = 1 << 0, // arrow navigation stays inside
+		FOCUS_GROUP_EXIT_UP = 1 << 1,
+		FOCUS_GROUP_EXIT_DOWN = 1 << 2,
+		FOCUS_GROUP_EXIT_LEFT = 1 << 3,
+		FOCUS_GROUP_EXIT_RIGHT = 1 << 4,
+	};
 
 	// Helpers used by layout.
 	bool is_table_part() const { return display >= DISPLAY_TABLE_ROW_GROUP && display <= DISPLAY_TABLE_CAPTION; } // not table / inline-table themselves

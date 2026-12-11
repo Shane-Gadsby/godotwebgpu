@@ -222,6 +222,10 @@ NodeId Dom::get_body() const {
 NodeId Dom::create_element(const StringName &p_tag) {
 	const NodeId id = _alloc_node(NODE_ELEMENT);
 	nodes[id].tag = _lower_name(p_tag);
+	static const StringName prompt_tag("godot-input");
+	if (nodes[id].tag == prompt_tag) {
+		input_prompt_seen = true;
+	}
 	return id;
 }
 

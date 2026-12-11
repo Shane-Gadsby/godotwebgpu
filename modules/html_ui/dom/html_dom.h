@@ -84,6 +84,12 @@ enum ElementState : uint16_t {
 	STATE_DISABLED = 1 << 6,
 	STATE_TARGET = 1 << 7,
 	STATE_GAMEPAD = 1 << 8, // :-godot-gamepad, focus moved by gamepad navigation.
+	STATE_INERT = 1 << 9, // :-godot-inert on the roots of subtrees a modal dialog or a screen stack made inert (the `inert` attribute is read from the DOM).
+	STATE_MODAL = 1 << 10, // :modal, a dialog opened with showModal().
+	STATE_HOLDING = 1 << 11, // :-godot-holding, a hold-to-confirm element whose hold is in progress.
+	STATE_DEVICE_KEYBOARD = 1 << 12, // On the document element only: the input device last used (:-godot-device(keyboard)).
+	STATE_DEVICE_GAMEPAD = 1 << 13,
+	STATE_DEVICE_TOUCH = 1 << 14,
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -142,6 +148,7 @@ class Dom {
 	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
+	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
@@ -161,6 +168,7 @@ public:
 
 	void clear();
 	uint64_t get_version() const { return version; }
+	bool has_seen_input_prompt() const { return input_prompt_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
 	_FORCE_INLINE_ bool is_alive(NodeId p_node) const { return p_node < nodes.size() && nodes[p_node].type != NODE_FREE; }

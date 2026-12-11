@@ -411,6 +411,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
 		return px(s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]);
 	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		return px(s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]);
+	}
 	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
 		return css_keyword_name(s.border_style[p - CSS_PROP_BORDER_TOP_STYLE], kw_border_style);
 	}
@@ -872,6 +875,33 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP__GODOT_FOCUS_WRAP:
+			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
+		case CSS_PROP__GODOT_HAPTIC:
+			return css_keyword_name(s.haptic, kw_haptic);
+		case CSS_PROP_SCROLL_BEHAVIOR:
+			return css_keyword_name(s.scroll_behavior, kw_scroll_behavior);
+		case CSS_PROP__GODOT_HOLD_DURATION:
+			return String::num(s.hold_duration, 3) + "s";
+		case CSS_PROP__GODOT_FOCUS_GROUP: {
+			if (!(s.focus_group & ComputedStyle::FOCUS_GROUP)) {
+				return "none";
+			}
+			String r = "group";
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_UP) {
+				r += " up";
+			}
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_DOWN) {
+				r += " down";
+			}
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_LEFT) {
+				r += " left";
+			}
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_RIGHT) {
+				r += " right";
+			}
+			return r;
+		}
 		case CSS_PROP_CONTAINER_TYPE:
 			return css_keyword_name(s.container_type, kw_container_type);
 		case CSS_PROP_CONTAINER_NAME: {
@@ -908,6 +938,13 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			String v[4];
 			for (int i = 0; i < 4; i++) {
 				v[i] = css_serialize_length(s.inset[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_SCROLL_MARGIN: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = px(s.scroll_margin[i]);
 			}
 			return box4_text(v);
 		}
