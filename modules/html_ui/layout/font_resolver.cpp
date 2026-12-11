@@ -407,12 +407,8 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	}
 	float ra = Math::round(a);
 	float rd = Math::round(d);
-	// SimpleFontData::PlatformInit: on Linux with sub-pixel positioning the descent borrows a pixel from the ascent when
-	// it was rounded down.
-	if (rd < d && ra >= 1.0f) {
-		rd += 1.0f;
-		ra -= 1.0f;
-	}
+	// Chrome (Linux, headless) does not borrow a pixel from the ascent when the descent rounds down: that needs sub-pixel
+	// text positioning in the font render style, which the parity references show it is not using.
 	m.ascent = ra;
 	m.descent = rd;
 	m.x_height = glyph_top(m.font, 'x', S) * k;
