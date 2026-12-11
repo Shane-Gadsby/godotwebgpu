@@ -182,6 +182,9 @@ TEST_CASE("[HtmlUI][ParityDump] parse, style and lay out every parity fixture") 
 		LayoutEngine layout;
 		layout.base_path = fixture_path;
 		layout.layout(dom, styles, Vector2(800, 600), tree);
+		// HtmlView applies the scroll offsets (0 here) after every layout; sticky boxes already sit away from their static
+		// position at scroll 0 when they are stuck to the bottom or right edge of the viewport.
+		layout.apply_sticky_offsets(dom, styles, tree);
 		Dictionary dump = tree.dump(dom);
 		Ref<FileAccess> out = FileAccess::open(dir.path_join("results").path_join(name + ".json"), FileAccess::WRITE);
 		REQUIRE(out.is_valid());
