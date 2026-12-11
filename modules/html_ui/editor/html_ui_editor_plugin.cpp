@@ -538,7 +538,9 @@ void HtmlUIEditor::_build_ui() {
 	Object *view_object = ClassDB::class_exists("HtmlView") ? ClassDB::instantiate("HtmlView") : nullptr;
 	view = Object::cast_to<Control>(view_object);
 	if (view) {
-		view->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		// Top-left anchors, sized by _update_stage_size(): with full-rect anchors the scaled stage makes Godot resolve the size
+		// as stage size / scale, so the page was laid out far wider than the device size and cut off at the right.
+		view->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
 		stage->add_child(view);
 		view->connect("html_event", callable_mp(this, &HtmlUIEditor::_on_html_event));
 	} else {
@@ -550,7 +552,7 @@ void HtmlUIEditor::_build_ui() {
 		stage->add_child(preview_message);
 	}
 	overlay = memnew(HtmlUIOverlay);
-	overlay->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+	overlay->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
 	stage->add_child(overlay);
 
 	code_edit = memnew(CodeEdit);

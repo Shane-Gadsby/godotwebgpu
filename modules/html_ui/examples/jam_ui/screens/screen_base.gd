@@ -10,9 +10,14 @@ var back_to: StringName = &"menu"
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if back_to != &"" and event.is_action_pressed("ui_cancel"):
+	if back_to != &"" and (event.is_action_pressed("ui_cancel") or _is_pad_back(event)):
 		get_viewport().set_input_as_handled()
 		navigate.emit(back_to)
+
+
+## The right face button (B, Circle) goes back too: Godot's default ui_cancel has no gamepad button.
+func _is_pad_back(event: InputEvent) -> bool:
+	return event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B
 
 
 ## Wire to any "Back" button with on:click="_on_back".

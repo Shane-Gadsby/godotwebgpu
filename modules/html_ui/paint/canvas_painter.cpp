@@ -317,7 +317,21 @@ void fragment() {
 }
 )";
 
+// The shader of a rounded clip's mask item. A canvas group in CLIP_ONLY mode composites its children through the OWNER's draw:
+// with no material the engine uses its own clip shader (the owner's alpha masks the group's picture), but a custom material
+// replaces that shader, so the owner's own shape was drawn on top and the children never appeared. This variant is the painter
+// shader with the engine's clip-children body: the colour is the group's picture (screen texture), the alpha the rounded
+// shape's coverage. It is a separate shader because using the screen texture makes the engine copy the back buffer for every
+// item that has the material.
+static String mask_shader_code() {
+	String code = PAINTER_SHADER;
+	code = code.replace("uniform sampler2D ops : filter_nearest, repeat_disable;", "uniform sampler2D ops : filter_nearest, repeat_disable;\nuniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;");
+	code = code.replace("COLOR = res * v_mod;", "COLOR = vec4(textureLod(screen_texture, SCREEN_UV, 0.0).rgb, res.a * v_mod.a);");
+	return code;
+}
+
 static RID shared_shader;
+static RID shared_mask_shader;
 
 static RID get_shared_shader() {
 	if (!shared_shader.is_valid() && RenderingServer::get_singleton()) {
@@ -332,6 +346,18 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(shared_shader);
 	}
 	shared_shader = RID();
+	if (shared_mask_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(shared_mask_shader);
+	}
+	shared_mask_shader = RID();
+}
+
+static RID get_shared_mask_shader() {
+	if (!shared_mask_shader.is_valid() && RenderingServer::get_singleton()) {
+		shared_mask_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shared_mask_shader, mask_shader_code());
+	}
+	return shared_mask_shader;
 }
 
 bool CanvasPainter::is_available() const {
@@ -349,7 +375,11 @@ void CanvasPainter::free_resources() {
 	if (ops_texture.is_valid()) {
 		rs->free_rid(ops_texture);
 	}
+	if (mask_material.is_valid()) {
+		rs->free_rid(mask_material);
+	}
 	material = RID();
+	mask_material = RID();
 	ops_texture = RID();
 	tex_pages = 0;
 	tex_rows = 0;
@@ -371,6 +401,9 @@ RID CanvasPainter::_new_item(RID p_parent) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	RID item = rs->canvas_item_create();
 	rs->canvas_item_set_parent(item, p_parent);
+	// Sibling canvas items are sorted by draw index (unstable otherwise): keep creation order, or clip/layer items
+	// created later can draw under earlier siblings.
+	rs->canvas_item_set_draw_index(item, (int)items.size());
 	items.push_back(item);
 	return item;
 }
@@ -414,6 +447,9 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 		rs->material_set_shader(material, get_shared_shader());
 	}
 	rs->material_set_param(material, "ops", ops_texture);
+	if (mask_material.is_valid()) {
+		rs->material_set_param(mask_material, "ops", ops_texture);
+	}
 }
 
 float *CanvasPainter::_alloc_rows(int p_count, int &r_row) {
@@ -729,6 +765,30 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	const ComputedStyle *style = box.style;
 	RID run = _run();
 	const Vector2 origin(frag.rect.position.x, frag.baseline);
+	// Layout measures letter- and word-spacing itself (inline_layout.cpp keeps the TextServer's spacing at 0), so the glyphs
+	// are given the same spacing here, rounded to whole pixels as the TextServer takes it; the stretch below absorbs the rest.
+	if (style && (style->letter_spacing != 0.0f || style->word_spacing != 0.0f)) {
+		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_GLYPH, (int64_t)Math::round(style->letter_spacing));
+		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_SPACE, (int64_t)Math::round(style->word_spacing));
+	}
+	// Layout places text at fractional font sizes by scaling the advances, but the glyphs were shaped at the rounded integer
+	// size: stretch the run horizontally about its origin so it fills the laid-out width exactly (only for the small
+	// differences that rounding causes; letter-spacing, justification or ellipsis make the widths differ on purpose).
+	RenderingServer *rs_text = RenderingServer::get_singleton();
+	bool scaled = false;
+	if (!frag.ellipsis) {
+		const float shaped_w = (float)TS->shaped_text_get_size(frag.shaped).x;
+		if (shaped_w > 1.0f && frag.rect.size.x > 1.0f) {
+			const float ratio = frag.rect.size.x / shaped_w;
+			if (Math::abs(ratio - 1.0f) > 0.0005f && Math::abs(ratio - 1.0f) < 0.03f) {
+				Transform2D t;
+				t.columns[0].x = ratio;
+				t.columns[2].x = origin.x * (1.0f - ratio);
+				rs_text->canvas_item_add_set_transform(run, t);
+				scaled = true;
+			}
+		}
+	}
 	if (style) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
 		for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
@@ -737,6 +797,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		}
 	}
 	TS->shaped_text_draw(frag.shaped, run, origin, -1, -1, p_op.color);
+	if (scaled) {
+		rs_text->canvas_item_add_set_transform(run, Transform2D());
+	}
 	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		float thickness = MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(frag.shaped));
@@ -772,7 +835,12 @@ void CanvasPainter::_push_clip(const PaintOp &p_op) {
 		rs->canvas_item_set_custom_rect(item, true, p_op.shape.rect);
 	} else {
 		// A rounded clip: the item draws the shape itself and, as a clip-only canvas group, masks its children with it.
-		rs->canvas_item_set_material(item, material);
+		if (!mask_material.is_valid()) {
+			mask_material = rs->material_create();
+			rs->material_set_shader(mask_material, get_shared_mask_shader());
+			rs->material_set_param(mask_material, "ops", ops_texture);
+		}
+		rs->canvas_item_set_material(item, mask_material);
 		rs->canvas_item_set_canvas_group_mode(item, RSE::CANVAS_GROUP_MODE_CLIP_ONLY, 5.0f, false, 0.0f, false);
 		PaintOp mask;
 		mask.shape = p_op.shape;

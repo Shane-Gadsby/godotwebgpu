@@ -226,6 +226,41 @@ String HtmlElement::get_outer_html() const {
 	return view->dom.serialize(node);
 }
 
+void HtmlElement::set_value(const String &p_value) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_value(*view, node, p_value);
+}
+
+String HtmlElement::get_value() const {
+	ELEMENT_VIEW(String());
+	return view->forms.get_value(*view, node);
+}
+
+void HtmlElement::set_checked(bool p_checked) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_checked(*view, node, p_checked);
+}
+
+bool HtmlElement::is_checked() const {
+	ELEMENT_VIEW(false);
+	return view->forms.get_checked(*view, node);
+}
+
+void HtmlElement::set_selection_range(int p_start, int p_end) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_selection(*view, node, p_start, p_end);
+}
+
+Vector2i HtmlElement::get_selection_range() const {
+	ELEMENT_VIEW(Vector2i());
+	return view->forms.get_selection(*view, node);
+}
+
+String HtmlElement::get_selected_text() const {
+	ELEMENT_VIEW(String());
+	return view->forms.get_selected_text(*view, node);
+}
+
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
 	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.to_lower()), p_value);
@@ -458,6 +493,16 @@ void HtmlElement::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "text_content"), "set_text_content", "get_text_content");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "inner_html"), "set_inner_html", "get_inner_html");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "outer_html", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_outer_html");
+
+	ClassDB::bind_method(D_METHOD("set_value", "value"), &HtmlElement::set_value);
+	ClassDB::bind_method(D_METHOD("get_value"), &HtmlElement::get_value);
+	ClassDB::bind_method(D_METHOD("set_checked", "checked"), &HtmlElement::set_checked);
+	ClassDB::bind_method(D_METHOD("is_checked"), &HtmlElement::is_checked);
+	ClassDB::bind_method(D_METHOD("set_selection_range", "start", "end"), &HtmlElement::set_selection_range);
+	ClassDB::bind_method(D_METHOD("get_selection_range"), &HtmlElement::get_selection_range);
+	ClassDB::bind_method(D_METHOD("get_selected_text"), &HtmlElement::get_selected_text);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "value"), "set_value", "get_value");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "checked"), "set_checked", "is_checked");
 
 	ClassDB::bind_method(D_METHOD("set_style", "property", "value"), &HtmlElement::set_style);
 	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);

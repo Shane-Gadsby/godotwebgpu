@@ -97,7 +97,9 @@ omitted. Comparison: each element's border box within 0.5 px.
   `append_child(el)`, `insert_before(el, ref)`, `remove()`, `query_selector`, `query_selector_all`, `matches(selector)`,
   `closest(selector)`.
 - `add_event_listener(type: String, callback: Callable, capture: bool = false)`, `remove_event_listener(...)`.
-- `get_bounding_rect() -> Rect2` (border box, view space), `focus()`, `blur()`, `click()`, `scroll_into_view()`.
+- `get_bounding_rect() -> Rect2` (border box, view space), `focus()`, `blur()`, `click()`, `scroll_into_view()`, `is_same(other)`.
+- Form controls: properties `value` and `checked`, `get_selection_range()`, `set_selection_range(start, end)`,
+  `get_selected_text()`.
 
 `HtmlEvent` (RefCounted): `type`, `target`, `current_target`, `event_phase` (1 capture, 2 at target, 3 bubble),
 `bubbles`, `cancelable`, `default_prevented`, `stop_propagation()`, `stop_immediate_propagation()`,

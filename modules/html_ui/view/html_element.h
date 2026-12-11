@@ -84,6 +84,15 @@ public:
 	String get_inner_html() const;
 	String get_outer_html() const;
 
+	// Form controls (view/form_controls.cpp): the live value, `checked`, and the selection of text fields.
+	void set_value(const String &p_value);
+	String get_value() const;
+	void set_checked(bool p_checked);
+	bool is_checked() const;
+	void set_selection_range(int p_start, int p_end);
+	Vector2i get_selection_range() const;
+	String get_selected_text() const;
+
 	void set_style(const String &p_property, const String &p_value);
 	String get_style(const String &p_property) const;
 	String get_computed_style(const String &p_property) const;

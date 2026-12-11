@@ -211,7 +211,7 @@ If a stylesheet uses these, the declaration or rule is ignored, and the rest of 
 | Selectors | `:has()`, `:visited` (never matches), `::first-line`, `::first-letter`, `::backdrop` |
 | At-rules | `@container` (parsed, but never matches), `@layer` (contents are ignored), `@scope`, `@starting-style`, `@view-transition` |
 | Scrolling | `scroll-snap-*`, `scroll-behavior`, scroll-driven animations, styling of scrollbars |
-| Forms | Most form control styling hooks: `appearance`, `accent-color`, `caret-color`, `resize` |
+| Forms | Most form control styling hooks: `appearance`, `accent-color`, `caret-color`, `resize`; `<select multiple>` and `size` (drawn as a drop-down), `reset` buttons, date/colour/file inputs, validation (`required`, `pattern`, `:invalid`) |
 | Scripting | JavaScript. `<script>` elements, `javascript:` URLs and inline `onclick="..."` code do nothing. Use `on:click="_method"` instead, which names a GDScript method |
 | Other | `@font-face` `unicode-range`, `env()`, `image-set()`, `<canvas>`, `<video>`, `<iframe>`, `<svg>` (use `<img>` with a raster image or a `<godot-slot>`) |
 

@@ -10,7 +10,7 @@
 		<method name="load_html_string">
 			<return type="void" />
 			<param index="0" name="html" type="String" />
-			<param index="1" name="base_path" type="String" default="""" />
+			<param index="1" name="base_path" type="String" default="&quot;&quot;" />
 			<description>
 				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path).
 			</description>

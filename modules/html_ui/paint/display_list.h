@@ -63,7 +63,7 @@ struct PaintOp {
 	PaintOpType type = PAINT_BOX;
 	BoxId box = INVALID_BOX;
 	RoundedRect shape;
-	Color color; // background / text colour / shadow colour
+	Color color = Color(0, 0, 0, 0); // background / text colour / shadow colour (transparent by default: outlines and focus rings fill nothing)
 	float border_widths[4] = {};
 	Color border_colors[4];
 	BorderStyle border_styles[4] = {};

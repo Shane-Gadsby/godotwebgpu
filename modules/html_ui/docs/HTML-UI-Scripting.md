@@ -112,6 +112,24 @@ To empty a container, set `inner_html = ""`. That drops the children and their l
 A `div` is not focusable by default. Give it `tabindex="0"` to put it in the Tab order and make it reachable by the
 gamepad.
 
+### Form controls
+
+`input` (text, password, number, email, search, url, tel, checkbox, radio, range, button types), `textarea`, `select`,
+`progress` and `meter` are drawn by the view and styled by CSS. Text fields have a caret, selection, clipboard (Ctrl+A, C,
+X, V), undo (Ctrl+Z, Ctrl+Y), the IME and the virtual keyboard on phones and the web.
+
+| Member | Meaning |
+| --- | --- |
+| `value` | The live value. A text field's text, a range's number, the value of a `select`'s chosen option. Setting it fires no events |
+| `checked` | A checkbox or radio button. Checking a radio button unchecks the others with the same `name` in the same `form` |
+| `get_selection_range()`, `set_selection_range(start, end)`, `get_selected_text()` | The selection of a text field |
+
+A field's value also lives in the DOM (the `value` attribute, or a `textarea`'s text), so `:placeholder-shown`,
+`input[value=""]` and `inner_html` see it. `input` fires on every edit and `change` when a field loses focus, or Enter is
+pressed, with a different value. Enter in a text field clicks the form's submit button, or fires `submit` when it has no
+button and only one field; call `prevent_default()` in a `submit` listener, as the page decides what submitting does.
+Clicking a `label` focuses or clicks the control it names. A `select` opens a Godot `PopupMenu` under itself.
+
 ## HtmlEvent
 
 An event is a `RefCounted` object passed to your handler.
@@ -239,7 +257,13 @@ Call `stop_propagation()` to keep an event from reaching the parents, `prevent_d
 ## Keyboard and gamepad
 
 Keyboard events go to the focused element, or to `<body>` when nothing is focused. Enter and Space on a focused button
-dispatch a `click`, so `on:click` handles the mouse, the keyboard and a gamepad's accept button with one attribute.
+dispatch a `click`, so `on:click` handles the mouse, the keyboard and a gamepad's accept button with one attribute. The
+arrow keys and the D-pad move the focus between focusable elements (an arrow key scrolls instead where the page can
+scroll), and the gamepad's bottom face button (A, Cross) activates the focused element.
+
+Godot's own `ui_accept` and `ui_cancel` actions have no gamepad button in this engine, so a gamepad "Back" is yours to
+add: test for `InputEventJoypadButton` with `JOY_BUTTON_B` in `_unhandled_input()`, as `screens/screen_base.gd` in the
+`jam_ui` example does.
 
 Handle Escape or a hotkey in the usual Godot way with `_unhandled_input()` on the script; the view does not consume keys
 it has no use for.
