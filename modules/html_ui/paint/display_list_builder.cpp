@@ -283,7 +283,7 @@ static RoundedRect grow_shape(const RoundedRect &p_shape, float p_amount) {
 	return r;
 }
 
-static Transform2D build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
+Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
 	Transform2D m;
 	for (const TransformFunction &fn : p_style.transform) {
 		Transform2D t;
@@ -1301,7 +1301,7 @@ class Builder {
 			outline_ops.clear();
 		}
 		if (layer) {
-			push_layer(p_id, st->opacity, st->transform.is_empty() ? Transform2D() : build_transform(*st, b.border_rect), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)));
+			push_layer(p_id, st->opacity, st->transform.is_empty() ? Transform2D() : html_ui_build_transform(*st, b.border_rect), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)));
 		}
 		emit_own(p_id);
 

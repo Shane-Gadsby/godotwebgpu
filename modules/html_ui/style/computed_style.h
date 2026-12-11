@@ -708,6 +708,7 @@ struct ComputedStyle {
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
+	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap

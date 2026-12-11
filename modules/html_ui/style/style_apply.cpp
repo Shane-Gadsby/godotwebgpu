@@ -494,6 +494,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP_VIEW_TRANSITION_NAME, view_transition_name)
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
@@ -2480,6 +2481,20 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.container_names = names;
 			return true;
 		}
+		case CSS_PROP_VIEW_TRANSITION_NAME: {
+			// none | <custom-ident>
+			if (r.accept_ident("none")) {
+				s.view_transition_name = StringName();
+				return r.at_end();
+			}
+			const CssToken *k = r.next();
+			const String lower = k && k->type == CSS_TOKEN_IDENT ? k->value.to_lower() : String();
+			if (!k || k->type != CSS_TOKEN_IDENT || lower == "auto" || lower == "match-element" || is_css_wide_keyword(lower) || !r.at_end()) {
+				return false;
+			}
+			s.view_transition_name = StringName(k->value);
+			return true;
+		}
 		default:
 			return false;
 	}
@@ -2892,6 +2907,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	PAINT(view_transition_name)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
 	OTHER(hold_duration)

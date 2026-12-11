@@ -1045,6 +1045,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_VIEW_TRANSITION_NAME:
+			return s.view_transition_name == StringName() ? String("none") : String(s.view_transition_name);
 		case CSS_PROP_CONTAINER: {
 			const String name = css_serialize_property(CSS_PROP_CONTAINER_NAME, s);
 			return s.container_type == CONTAINER_NORMAL ? name : name + " / " + css_serialize_property(CSS_PROP_CONTAINER_TYPE, s);

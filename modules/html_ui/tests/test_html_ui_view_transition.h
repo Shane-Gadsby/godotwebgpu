@@ -1,0 +1,269 @@
+/**************************************************************************/
+/*  test_html_ui_view_transition.h                                       */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/object/callable_mp.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+#include "modules/html_ui/view/html_view_transition.h"
+
+// View transitions: the old and the new state snapshotted around a script's change, the pseudo-elements the view adds while it runs
+// (styled and animated by the cascade), their default animations at fixed times, what authors can restyle, and how it ends.
+
+namespace TestHtmlUIViewTransition {
+
+using namespace HtmlUI;
+
+struct Changer : public Object {
+	HtmlView *view = nullptr;
+	int calls = 0;
+	String id;
+	String style;
+	bool remove = false;
+	bool add = false;
+	void run() {
+		calls++;
+		if (remove) {
+			view->get_element_by_id(id)->remove();
+			return;
+		}
+		if (add) {
+			Ref<HtmlElement> e = view->create_element("div");
+			e->set_attribute("id", id);
+			e->set_attribute("style", style);
+			view->get_body()->append_child(e);
+			return;
+		}
+		view->get_element_by_id(id)->set_attribute("style", style);
+	}
+};
+
+static const char *CARD_STYLE = "view-transition-name:card;position:absolute;background:#f00;";
+
+static HtmlView *make(const String &p_body, const String &p_css = String()) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>html,body{margin:0} " + p_css + "</style>" + p_body);
+	view->update_now();
+	return view;
+}
+
+static String value(HtmlView *p_view, const String &p_selector, const String &p_property) {
+	Ref<HtmlElement> e = p_view->query_selector(p_selector);
+	REQUIRE_MESSAGE(e.is_valid(), p_selector);
+	return e->get_computed_style(p_property);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] a named element morphs from where it was to where it is") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div>");
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	REQUIRE(t.is_valid());
+	CHECK(changer.calls == 1);
+	CHECK_FALSE(t->is_finished());
+	CHECK(view->get_view_transition() == t);
+	const PackedStringArray names = t->get_names();
+	REQUIRE(names.size() == 2);
+	CHECK(names[0] == "root");
+	CHECK(names[1] == "card");
+	// The page already has its new state; the group still shows the old rectangle.
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "210px");
+	CHECK(value(view, "::view-transition-group(card)", "left") == "10px");
+	CHECK(value(view, "::view-transition-group(card)", "top") == "20px");
+	CHECK(value(view, "::view-transition-group(card)", "width") == "100px");
+	CHECK(value(view, "::view-transition-group(card)", "height") == "50px");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.125); // halfway through 0.25s: ease is not linear, so look only for "between"
+	const float mid_left = value(view, "::view-transition-group(card)", "left").trim_suffix("px").to_float();
+	CHECK(mid_left > 10.0f);
+	CHECK(mid_left < 210.0f);
+	const float mid_width = value(view, "::view-transition-group(card)", "width").trim_suffix("px").to_float();
+	CHECK(mid_width > 100.0f);
+	CHECK(mid_width < 200.0f);
+	view->process_frame_for_test(0.11);
+	CHECK(value(view, "::view-transition-group(card)", "left").trim_suffix("px").to_float() > 205.0f); // nearly there, still animating
+	CHECK_FALSE(t->is_finished());
+	view->process_frame_for_test(0.05);
+	CHECK(t->is_finished()); // the animations ended: the pseudo-elements are gone
+	CHECK_FALSE(t->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	CHECK(view->query_selector("::view-transition-group(card)").is_null()); // the pseudo-elements went with it
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] the default is a cross-fade of the old and the new image") {
+	HtmlView *view = make("<p id='p'>before</p>");
+	Changer changer;
+	changer.view = view;
+	changer.id = "p";
+	changer.style = "color:#00f";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(value(view, "::view-transition-old(root)", "opacity") == "1");
+	CHECK(value(view, "::view-transition-new(root)", "opacity") == "0");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.2);
+	const float old_opacity = value(view, "::view-transition-old(root)", "opacity").to_float();
+	const float new_opacity = value(view, "::view-transition-new(root)", "opacity").to_float();
+	CHECK(old_opacity < 1.0f);
+	CHECK(old_opacity > 0.0f);
+	CHECK(new_opacity > 0.0f);
+	CHECK(new_opacity < 1.0f);
+	CHECK(Math::is_equal_approx(old_opacity + new_opacity, 1.0f)); // the two fades mirror each other
+	view->process_frame_for_test(0.2);
+	view->process_frame_for_test(0.1);
+	CHECK(t->is_finished());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] the pseudo-elements take author rules and animations") {
+	const String css = "::view-transition-group(card) { animation-duration: 1s; animation-timing-function: linear }"
+					   "::view-transition-old(root), ::view-transition-new(root) { animation: none }"
+					   "::view-transition-old(card) { animation-name: custom-out; animation-duration: 2s; animation-timing-function: linear }"
+					   "@keyframes custom-out { from { opacity: 1 } to { opacity: 0.5 } }";
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:0;top:0;width:100px;height:100px'></div>", css);
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:100px;top:0;width:100px;height:100px";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.5);
+	CHECK(value(view, "::view-transition-group(card)", "left") == "50px"); // linear, one second
+	CHECK(value(view, "::view-transition-old(card)", "opacity") == "0.875"); // a quarter of the way from 1 to 0.5
+	CHECK(value(view, "::view-transition-old(root)", "opacity") == "1"); // `animation: none` froze the cross-fade
+	CHECK_FALSE(t->is_finished());
+	view->process_frame_for_test(0.6);
+	CHECK_FALSE(t->is_finished()); // the old image's animation runs for two seconds
+	view->process_frame_for_test(1.0);
+	view->process_frame_for_test(0.1);
+	CHECK(t->is_finished());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] an element that goes away fades out, one that comes fades in") {
+	HtmlView *view = make(String("<div id='gone' style='") + CARD_STYLE + "left:0;top:0;width:50px;height:50px'></div>");
+	view->get_element_by_id("gone")->set_attribute("style", String("view-transition-name:old-one;position:absolute;left:0;top:0;width:50px;height:50px;background:#f00"));
+	view->update_now();
+	Changer remove;
+	remove.view = view;
+	remove.id = "gone";
+	remove.remove = true;
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&remove, &Changer::run));
+	PackedStringArray names = t->get_names();
+	REQUIRE(names.size() == 2);
+	CHECK(names[1] == "old-one");
+	CHECK(view->query_selector("::view-transition-old(old-one)").is_valid());
+	CHECK(view->query_selector("::view-transition-new(old-one)").is_null()); // nothing to show of the new state
+	CHECK(value(view, "::view-transition-group(old-one)", "width") == "50px");
+	t->skip_transition();
+	memdelete(view);
+
+	view = make("<p>page</p>");
+	Changer add;
+	add.view = view;
+	add.id = "fresh";
+	add.add = true;
+	add.style = "view-transition-name:fresh;position:absolute;left:30px;top:40px;width:60px;height:70px;background:#0f0";
+	t = view->start_view_transition(callable_mp(&add, &Changer::run));
+	names = t->get_names();
+	REQUIRE(names.size() == 2);
+	CHECK(names[1] == "fresh");
+	CHECK(view->query_selector("::view-transition-old(fresh)").is_null());
+	CHECK(view->query_selector("::view-transition-new(fresh)").is_valid());
+	CHECK(value(view, "::view-transition-group(fresh)", "left") == "30px");
+	CHECK(value(view, "::view-transition-new(fresh)", "opacity") == "0");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] skipping, a second transition, and names that cannot work") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:0;top:0;width:10px;height:10px'></div>");
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:50px;top:0;width:10px;height:10px";
+	Ref<HtmlViewTransition> first = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK_FALSE(first->is_finished());
+	first->skip_transition();
+	CHECK(first->is_finished());
+	CHECK(first->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	CHECK(view->query_selector("::view-transition-group(root)").is_null());
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "50px"); // the new state stays
+
+	changer.style = String(CARD_STYLE) + "left:80px;top:0;width:10px;height:10px";
+	Ref<HtmlViewTransition> second = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	changer.style = String(CARD_STYLE) + "left:90px;top:0;width:10px;height:10px";
+	Ref<HtmlViewTransition> third = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(second->is_finished()); // a new transition skips the one that was running
+	CHECK(second->is_skipped());
+	CHECK_FALSE(third->is_finished());
+	CHECK(changer.calls == 3);
+	third->skip_transition();
+
+	// Two elements with one name: the change still happens, nothing animates.
+	view->get_body()->append_child(view->create_element("div"));
+	Ref<HtmlElement> b = view->get_body()->get_last_child();
+	b->set_attribute("style", String(CARD_STYLE) + "left:0;top:50px;width:10px;height:10px");
+	view->update_now();
+	changer.style = String(CARD_STYLE) + "left:5px;top:0;width:10px;height:10px";
+	Ref<HtmlViewTransition> twice = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(twice->is_skipped());
+	CHECK(twice->is_finished());
+	CHECK(changer.calls == 4);
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "5px");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] @view-transition and view-transition-name parse") {
+	CssStyleSheetData sheet;
+	css_parse_stylesheet("@view-transition { navigation: auto } a { view-transition-name: hero }", sheet);
+	REQUIRE(sheet.top_level.size() == 2);
+	CHECK(sheet.rules[sheet.top_level[0]].type == CSS_RULE_VIEW_TRANSITION);
+	CHECK(sheet.rules[sheet.top_level[0]].declarations.size() == 1);
+	HtmlView *view = make("<div id='a' style='view-transition-name: hero'></div><div id='b' style='view-transition-name: none'></div><div id='c' style='view-transition-name: auto'></div>");
+	CHECK(view->get_element_by_id("a")->get_computed_style("view-transition-name") == "hero");
+	CHECK(view->get_element_by_id("b")->get_computed_style("view-transition-name") == "none");
+	CHECK(view->get_element_by_id("c")->get_computed_style("view-transition-name") == "none"); // `auto` is not a name
+	memdelete(view);
+	SelectorList list;
+	CHECK(css_parse_selector_list("::view-transition", list));
+	CHECK(css_parse_selector_list(":root::view-transition-group(*)", list));
+	CHECK(css_parse_selector_list("html::view-transition-old(card), ::view-transition-new(card)", list));
+	CHECK_FALSE(css_parse_selector_list("::view-transition-group", list)); // a name is needed
+	CHECK_FALSE(css_parse_selector_list("div::view-transition-group(a)", list)); // only the root has them
+}
+
+} // namespace TestHtmlUIViewTransition

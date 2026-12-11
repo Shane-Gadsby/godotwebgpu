@@ -84,6 +84,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	view_transitions.clear(*this);
 	_clear_overflow_overlay();
 	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
@@ -180,6 +181,14 @@ void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
 	style_engine.set_user_agent_sheet_enabled(p_enabled);
 	style_full = true;
 	queue_update();
+}
+
+Ref<HtmlViewTransition> HtmlView::start_view_transition(const Callable &p_update) {
+	return view_transitions.start(*this, p_update);
+}
+
+Ref<HtmlViewTransition> HtmlView::get_view_transition() const {
+	return view_transitions.get_current();
 }
 
 void HtmlView::add_stylesheet_string(const String &p_css) {
@@ -319,9 +328,18 @@ void HtmlView::_rebuild_sheet_entries() {
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
 		_append_sheet_entries(s, order, false, String(), 0);
 	}
+	if (CssStyleSheet *transition_sheet = view_transitions.get_sheet()) {
+		// The user agent rules of a running view transition's pseudo-elements: below every author rule that styles them.
+		StyleSheetEntry e;
+		e.sheet = &transition_sheet->get_data();
+		e.origin = ORIGIN_USER_AGENT;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	view_transitions.clear(*this); // before the DOM it added its elements to goes
 	bindings.clear(*this); // binding
 	components.clear(*this, true); // components
 	_clear_interaction_state();
@@ -594,7 +612,7 @@ void HtmlView::_update(bool p_force) {
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		t_list_done = OS::get_singleton()->get_ticks_usec();
-		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
+		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 	}
 	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
@@ -667,6 +685,7 @@ void HtmlView::_frame(double p_delta) {
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	view_transitions.tick(*this);
 	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
@@ -1593,6 +1612,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
+	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
+	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 
 	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);

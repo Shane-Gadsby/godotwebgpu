@@ -109,7 +109,7 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "input", "textarea", "select", "progress", "meter", nullptr };
+	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", "select", "progress", "meter", nullptr };
 	for (int i = 0; tags[i]; i++) {
 		if (p_tag == StringName(tags[i])) {
 			return true;
@@ -378,6 +378,13 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			}
 		}
 		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent);
+	} else if (tag == StringName("godot-vt-old") || tag == StringName("godot-vt-new")) {
+		// The snapshot of a view transition: as big as the element it shows was, which sets the ratio its group keeps.
+		float w = 0.0f, h = 0.0f;
+		parse_px_attr(attr_or_empty(dom, p_node, "data-vt-w"), w);
+		parse_px_attr(attr_or_empty(dom, p_node, "data-vt-h"), h);
+		size = Vector2(w, h);
+		ratio = h > 0.0f ? w / h : 0.0f;
 	} else if (tag == StringName("progress")) {
 		size = Vector2(10 * s.font_size, s.font_size);
 	} else if (tag == StringName("meter")) {

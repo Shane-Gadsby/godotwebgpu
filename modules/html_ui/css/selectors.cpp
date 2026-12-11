@@ -490,6 +490,75 @@ class SelectorParser {
 		if (j >= end) {
 			return false;
 		}
+		if (double_colon && (T[j].type == CSS_TOKEN_IDENT || T[j].type == CSS_TOKEN_FUNCTION)) {
+			// The pseudo-elements of a view transition are elements the view adds while it runs (view/html_view_transition.cpp), so the
+			// selector is that element's tag, with the transition name in an attribute: ::view-transition-group(card) is
+			// godot-vt-group[data-vt-name="card"]. `html::view-transition-group(...)` and `:root::...` are what authors write: the root
+			// part goes, since these elements sit in a tree of their own.
+			static const struct {
+				const char *pseudo;
+				const char *tag;
+				bool named;
+			} view_transition_pseudos[] = {
+				{ "view-transition", "godot-view-transition", false },
+				{ "view-transition-group", "godot-vt-group", true },
+				{ "view-transition-image-pair", "godot-vt-image-pair", true },
+				{ "view-transition-old", "godot-vt-old", true },
+				{ "view-transition-new", "godot-vt-new", true },
+			};
+			const String pseudo_name = T[j].value.to_lower();
+			for (const auto &vt : view_transition_pseudos) {
+				if (pseudo_name != vt.pseudo) {
+					continue;
+				}
+				const bool is_function = T[j].type == CSS_TOKEN_FUNCTION;
+				if (is_function != vt.named) {
+					return false;
+				}
+				for (const SimpleSelector &existing : r_compound.simple) {
+					const bool root_part = existing.type == SEL_UNIVERSAL || (existing.type == SEL_TYPE && existing.name == "html") || (existing.type == SEL_PSEUDO_CLASS && existing.pseudo == PSEUDO_ROOT);
+					if (!root_part) {
+						return false;
+					}
+				}
+				r_compound.simple.clear();
+				SimpleSelector tag;
+				tag.type = SEL_TYPE;
+				tag.name = StringName(vt.tag);
+				r_compound.simple.push_back(tag);
+				int next = j + 1;
+				if (is_function) {
+					const int close = find_close(j);
+					if (close < 0) {
+						return false;
+					}
+					int k = j + 1;
+					while (k < close && T[k].type == CSS_TOKEN_WHITESPACE) {
+						k++;
+					}
+					if (k >= close || (T[k].type != CSS_TOKEN_IDENT && !is_delim(k, '*'))) {
+						return false;
+					}
+					const String argument = T[k].type == CSS_TOKEN_IDENT ? T[k].value : String("*");
+					for (int m = k + 1; m < close; m++) {
+						if (T[m].type != CSS_TOKEN_WHITESPACE) {
+							return false;
+						}
+					}
+					if (argument != "*") {
+						SimpleSelector attribute;
+						attribute.type = SEL_ATTRIBUTE;
+						attribute.name = StringName("data-vt-name");
+						attribute.attr_op = ATTR_EQUALS;
+						attribute.value = argument;
+						r_compound.simple.push_back(attribute);
+					}
+					next = close + 1;
+				}
+				i = next;
+				return true;
+			}
+		}
 		SimpleSelector simple;
 		if (T[j].type == CSS_TOKEN_IDENT) {
 			const String name = T[j].value.to_lower();

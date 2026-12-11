@@ -1124,6 +1124,24 @@ void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
 	}
 }
 
+bool StyleEngine::node_has_running_animation(NodeId p_node) const {
+	const ElementAnim *ea = impl->anims.getptr(p_node);
+	if (!ea) {
+		return false;
+	}
+	for (const RunningTransition &t : ea->transitions) {
+		if (!t.finished) {
+			return true;
+		}
+	}
+	for (const RunningAnimation &a : ea->animations) {
+		if (!a.ended) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool StyleEngine::has_active_animations() const {
 	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
 		if (!kv.value.transitions.is_empty() || !kv.value.animations.is_empty()) {

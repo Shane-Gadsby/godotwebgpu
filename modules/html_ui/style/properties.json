@@ -165,6 +165,7 @@
 {"name": "counter-set", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "container-type", "inherited": 0, "initial": "normal", "anim": "discrete"},
 {"name": "container-name", "inherited": 0, "initial": "none", "anim": "discrete"},
+{"name": "view-transition-name", "inherited": 0, "initial": "none", "anim": "none"},
 {"name": "-godot-focus-wrap", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-godot-focus-group", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-godot-hold-duration", "inherited": 0, "initial": "0s", "anim": "discrete"},

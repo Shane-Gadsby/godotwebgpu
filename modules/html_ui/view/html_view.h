@@ -44,6 +44,7 @@
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
+#include "html_view_transition.h" // view transitions
 
 #include "core/templates/hash_map.h"
 #include "core/variant/typed_array.h"
@@ -84,6 +85,8 @@ private:
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
+	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
+	friend class HtmlViewTransition;
 
 	struct Listener {
 		StringName type;
@@ -125,6 +128,7 @@ private:
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
 	uint64_t overflow_version = UINT64_MAX;
 	String overflow_names;
@@ -438,6 +442,10 @@ public:
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
 	Dictionary dump_layout();
 	void update_now();
+	// CSS View Transitions: the page as it is now is snapshotted, p_update runs (it changes the document), and the page animates from the
+	// snapshots to its new state. Returns the transition, which says when it is ready and finished and can be skipped.
+	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update);
+	Ref<HtmlViewTransition> get_view_transition() const;
 	Dictionary get_update_timings() const;
 	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
 	void _set_text(const String &p_text, bool p_emit_signal = false);
