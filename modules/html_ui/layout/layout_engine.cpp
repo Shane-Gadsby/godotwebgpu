@@ -441,7 +441,11 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : tree.split_groups) {
 		Rect2 u = b(kv.key).border_rect;
 		for (BoxId m : kv.value) {
-			u = u.merge(b(m).border_rect);
+			// getBoundingClientRect() leaves out the empty rectangles after the first (CSSOM View).
+			const Rect2 &r = b(m).border_rect;
+			if (r.size.x > 0.0f && r.size.y > 0.0f) {
+				u = u.merge(r);
+			}
 		}
 		b(kv.key).border_rect = u;
 	}
