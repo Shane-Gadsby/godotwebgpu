@@ -983,10 +983,11 @@ void CanvasPainter::_apply_material(Node *p_node, const MaterialSpec &p_spec) {
 
 // The variance (px^2) of each mip level of the back buffer, which the engine blurs as it makes it (CopyEffects::gaussian_blur: each
 // level adds a Gaussian of about 1.8 of its own texels, so the deviation roughly doubles per level). Measured on the compute
-// path (Forward+) by blurring an edge and reading the width of its slope; the raster path (Mobile) is a lighter 13-tap kernel.
+// path (Forward+) by blurring an edge and reading the width of its slope, and the same on the raster path (Mobile, a lighter 13-tap kernel;
+// the last three of its levels are extrapolated, the 8 bit buffer cannot show their slope).
 static PackedFloat32Array _filter_lod_variances() {
 	static const float compute_path[8] = { 0.0f, 12.8f, 60.9f, 260.0f, 1049.0f, 4200.0f, 16800.0f, 67000.0f };
-	static const float raster_path[8] = { 0.0f, 2.2f, 10.0f, 43.0f, 175.0f, 700.0f, 2800.0f, 11200.0f };
+	static const float raster_path[8] = { 0.0f, 3.0f, 13.2f, 41.0f, 204.0f, 860.0f, 3600.0f, 15000.0f };
 	static const bool mobile = RenderingServer::get_singleton() && RenderingServer::get_singleton()->get_current_rendering_method() != "forward_plus";
 	const float *src = mobile ? raster_path : compute_path;
 	PackedFloat32Array a;
@@ -1681,7 +1682,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	p_node->canvas = rs->canvas_create();
 	rs->viewport_attach_canvas(p_node->viewport, p_node->canvas);
 	rs->viewport_set_transparent_background(p_node->viewport, true);
-	rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ALWAYS);
+	// Only while its picture is drawn by a visible item: a hidden page costs no render.
+	rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
 	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
 	rs->viewport_set_disable_3d(p_node->viewport, true);
 	rs->viewport_set_active(p_node->viewport, true);
