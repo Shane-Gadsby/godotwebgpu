@@ -34,6 +34,7 @@
 
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/style/css_values.h"
 #include "modules/html_ui/style/style_engine.h"
 
 #include "core/io/dir_access.h"
@@ -193,6 +194,31 @@ TEST_CASE("[HtmlUI][ParityDump] parse, style and lay out every parity fixture") 
 	}
 	FontResolver::clear_font_faces();
 	CHECK(written > 0);
+}
+
+// The style engine's ex, ch, cap and line-height: normal come from the real font (Chrome's numbers for Inter, whole-pixel
+// ascent and descent, fractional x-height and advance).
+TEST_CASE("[HtmlUI][ParityFontMetrics] the style engine reads real font metrics") {
+	Ref<FontFile> ff;
+	ff.instantiate();
+	REQUIRE(ff->load_dynamic_font("thirdparty/fonts/Inter_Regular.woff2") == OK);
+	FontResolver::clear_font_faces();
+	FontResolver::register_font_face("MetricsInter", 400, FONT_STYLE_NORMAL, ff);
+	ComputedStyle s;
+	s.font_family.push_back("MetricsInter");
+	s.font_size = 16.0f;
+	FontMetrics m = css_get_font_metrics(s);
+	CHECK(m.ascent == 16.0f);
+	CHECK(m.descent == 4.0f);
+	CHECK(m.zero_advance == doctest::Approx(10.094f).epsilon(0.01));
+	CHECK(m.x_height == doctest::Approx(8.73f).epsilon(0.02));
+	CHECK(m.cap_height == doctest::Approx(11.64f).epsilon(0.02));
+	CHECK(s.computed_line_height() == 20.0f); // line-height: normal
+	s.font_size = 10.0f; // fractional metrics round: ascent 9.69 -> 10, descent 2.41 -> 2
+	m = css_get_font_metrics(s);
+	CHECK(m.ascent == 10.0f);
+	CHECK(m.descent == 2.0f);
+	FontResolver::clear_font_faces();
 }
 
 } // namespace TestHtmlUIParity
