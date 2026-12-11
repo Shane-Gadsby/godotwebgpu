@@ -66,6 +66,15 @@ the IME pre-edit is drawn at the caret and committed on blur; the candidate posi
 `HtmlView::vk_inset` shortens the visible height by `DisplayServer.virtual_keyboard_get_height()` (web: from
 `visualViewport`) and scrolls the focused field above it. Test seams `_ime_test_set`, `_ime_test_end`, `_vk_test_set`.
 
+Incremental layout: a change under a box with a fixed pixel width and height is confined to that box. Otherwise the
+changed element's parent has its boxes rebuilt and the page is laid out from the initial containing block, with a per-box
+cache (`Box` fields in `layout_tree.h`): a box asked for the same result as last time (same available space, containing
+block, forced size and style) is translated instead of laid out. Flex and grid lay out all their items as in a full pass;
+a box laid out twice by its parent (measure, then place) answers the first call from a summary of the second. Floats,
+tables, sticky, split inlines and author counters still lay out the whole page; a box with a positioned descendant whose
+containing block is above it is always laid out again. `[HtmlUI][Perf][Incremental]` compares every incremental result
+box for box with a full layout (`HTML_UI_INC_SOAK=<n>` for longer random runs).
+
 ## Contract headers
 
 These are shared between work packages. Change one only by asking the lead (say what and why in your report); adding a
