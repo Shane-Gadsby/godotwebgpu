@@ -96,11 +96,14 @@ void LayoutEngine::layout_positioned_descendants(BoxId p_containing_block) {
 	ctx.layout_positioned(p_containing_block);
 }
 
-void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr) {
+void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	const ComputedStyle &s = st(p_box);
 	Box &bx0 = b(p_box);
+	Rect2 p_cbr = bx0.has_abspos_cb ? bx0.abspos_cb : p_cbr_in; // a grid area replaces the padding box
 	Vector2 static_pos = bx0.border_rect.position;
-	if (bx0.parent != INVALID_BOX && (b(bx0.parent).type == BOX_FLEX || b(bx0.parent).type == BOX_GRID)) {
+	if (bx0.has_static_area) {
+		static_pos = bx0.static_area.position; // aligned within the area once the size is known, below
+	} else if (bx0.parent != INVALID_BOX && (b(bx0.parent).type == BOX_FLEX || b(bx0.parent).type == BOX_GRID)) {
 		const Box &par = b(bx0.parent);
 		static_pos = Vector2(par.border_rect.position.x + par.border.left + par.padding.left, par.border_rect.position.y + par.border.top + par.padding.top);
 	}
@@ -198,6 +201,10 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr) {
 		x_border = cb_w - right - mr - border_w;
 	} else if (!l_auto && r_auto) {
 		x_border = left + ml;
+	} else if (bx0.has_static_area) {
+		float outer = border_w + ml + mr;
+		float off = bx0.static_align_x == 1 ? (bx0.static_area.size.x - outer) / 2.0f : (bx0.static_align_x == 2 ? bx0.static_area.size.x - outer : 0.0f);
+		x_border = static_x + off + ml;
 	} else {
 		x_border = static_x + ml;
 	}
@@ -250,6 +257,10 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr) {
 		y_border = cb_h - bottom - mb - border_h;
 	} else if (!t_auto && b_auto) {
 		y_border = top + mt;
+	} else if (bx0.has_static_area) {
+		float outer = border_h + mt + mb;
+		float off = bx0.static_align_y == 1 ? (bx0.static_area.size.y - outer) / 2.0f : (bx0.static_align_y == 2 ? bx0.static_area.size.y - outer : 0.0f);
+		y_border = static_y + off + mt;
 	} else {
 		y_border = static_y + mt;
 	}

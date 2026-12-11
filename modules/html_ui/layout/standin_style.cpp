@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-// STAND-IN until the parse (Dom) and style (StyleResult, Length) work packages land: delete this file then.
+// STAND-IN until the style work package lands (StyleResult, Length, ComputedStyle): delete this file then.
 // Minimal, weak definitions of just what the flow package's code and tests call, so the module links on its own.
 
 #include "layout_internal.h"
@@ -37,105 +37,11 @@
 
 namespace HtmlUI {
 
-// ---- Dom ----
-
-HU_WEAK Dom::Dom() {
-	Node doc;
-	doc.type = NODE_DOCUMENT;
-	nodes.push_back(doc);
-}
-
-HU_WEAK void Dom::clear() {
-	nodes.clear();
-	free_list.clear();
-	id_index.clear();
-	Node doc;
-	doc.type = NODE_DOCUMENT;
-	nodes.push_back(doc);
-	version++;
-}
-
-HU_WEAK void Dom::_mark_dirty_up(NodeId, uint8_t) {
-	version++;
-}
-
-HU_WEAK NodeId Dom::get_document_element() const {
-	for (NodeId c = nodes[0].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
-		if (nodes[c].type == NODE_ELEMENT) {
-			return c;
-		}
-	}
-	return INVALID_NODE;
-}
-
-HU_WEAK NodeId Dom::create_element(const StringName &p_tag) {
-	Node n;
-	n.type = NODE_ELEMENT;
-	n.tag = p_tag;
-	nodes.push_back(n);
-	return nodes.size() - 1;
-}
-
-HU_WEAK NodeId Dom::create_text(const String &p_text) {
-	Node n;
-	n.type = NODE_TEXT;
-	n.text = p_text;
-	nodes.push_back(n);
-	return nodes.size() - 1;
-}
-
-HU_WEAK void Dom::append_child(NodeId p_parent, NodeId p_child) {
-	Node &p = nodes[p_parent];
-	Node &c = nodes[p_child];
-	c.parent = p_parent;
-	c.prev_sibling = p.last_child;
-	c.next_sibling = INVALID_NODE;
-	if (p.last_child != INVALID_NODE) {
-		nodes[p.last_child].next_sibling = p_child;
-	} else {
-		p.first_child = p_child;
-	}
-	nodes[p_parent].last_child = p_child;
-}
-
-HU_WEAK const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const {
-	for (const Attribute &a : nodes[p_node].attributes) {
-		if (a.name == p_name) {
-			return &a.value;
-		}
-	}
-	return nullptr;
-}
-
-HU_WEAK bool Dom::has_attribute(NodeId p_node, const StringName &p_name) const {
-	return get_attribute(p_node, p_name) != nullptr;
-}
-
-HU_WEAK void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p_value) {
-	for (Attribute &a : nodes[p_node].attributes) {
-		if (a.name == p_name) {
-			a.value = p_value;
-			return;
-		}
-	}
-	Attribute a;
-	a.name = p_name;
-	a.value = p_value;
-	nodes[p_node].attributes.push_back(a);
-}
-
-HU_WEAK String Dom::get_text_content(NodeId p_node) const {
-	if (nodes[p_node].type == NODE_TEXT) {
-		return nodes[p_node].text;
-	}
-	String s;
-	for (NodeId c = nodes[p_node].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
-		s += get_text_content(c);
-	}
-	return s;
-}
-
 // ---- Length / ComputedStyle / StyleResult ----
+
+HU_WEAK bool Length::operator==(const Length &p_other) const {
+	return kind == p_other.kind && px == p_other.px && percent == p_other.percent;
+}
 
 HU_WEAK float Length::resolve(float p_basis) const {
 	if (kind != FIXED) {

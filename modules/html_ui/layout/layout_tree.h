@@ -118,6 +118,7 @@ struct Box {
 
 	// Replaced boxes.
 	Vector2 intrinsic_size = Vector2(-1, -1); // -1 = none
+	float intrinsic_baseline = NAN; // leaf boxes with an intrinsic size: first baseline measured from the border-box top
 	float intrinsic_ratio = 0.0f;
 
 	// Intrinsic size cache (cleared when the box is marked dirty).
@@ -190,6 +191,14 @@ class LayoutEngine {
 public:
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
+
+	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that
+	// build their own boxes). layout() does this itself.
+	void attach(LayoutTree &p_tree, const Dom &p_dom, const StyleResult &p_styles) {
+		tree = &p_tree;
+		dom = &p_dom;
+		styles = &p_styles;
+	}
 
 	// ---- Shared, implemented in layout_engine.cpp (flow) ----
 	LayoutTree &get_tree() { return *tree; }

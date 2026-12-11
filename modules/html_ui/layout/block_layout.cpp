@@ -110,6 +110,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 				layout_positioned(c);
 			}
 		} else {
+			b(c).border_rect.position = Vector2();
 			eng.layout_box(c, sp, p_content_width, p_cb_height);
 			resolve_edges(c, p_content_width);
 			m.top.add(b(c).margin.top);
@@ -174,6 +175,7 @@ void FlowCtx::place_outside_marker(BoxId p_marker, BoxId p_item) {
 	AvailableSpace sp;
 	sp.width_kind = AvailableSpace::MAX_CONTENT;
 	sp.width = 100000.0f;
+	b(p_marker).border_rect.position = Vector2();
 	eng.layout_box(p_marker, sp, 100000.0f, -1.0f);
 	Box &mk = b(p_marker);
 	Box &item = b(p_item);
@@ -210,9 +212,11 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
 
 	// ---- Width (CSS 2 section 10.3.3; shrink-to-fit per 10.3.5 for atomic inline-level boxes).
+	const float forced_w = p_space.forced_width >= 0.0f ? p_space.forced_width : bx.forced_width;
+	const float forced_h = p_space.forced_height >= 0.0f ? p_space.forced_height : bx.forced_height;
 	float border_w;
-	if (p_space.forced_width >= 0.0f) {
-		border_w = p_space.forced_width;
+	if (forced_w >= 0.0f) {
+		border_w = forced_w;
 	} else {
 		const Length &w = s.width;
 		bool definite = w.kind == Length::FIXED && !(w.has_percent() && p_cb_width < 0.0f);
@@ -253,8 +257,8 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 
 	// ---- Specified height.
 	float spec_h = -1.0f; // border box, -1 = auto
-	if (p_space.forced_height >= 0.0f) {
-		spec_h = p_space.forced_height;
+	if (forced_h >= 0.0f) {
+		spec_h = forced_h;
 	} else if (s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
 		float v = s.height.resolve(p_cb_height);
 		spec_h = border_box_sizing ? MAX(v, bp_h) : v + bp_h;
@@ -280,6 +284,13 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			b2.last_baseline = b2.lines[b2.lines.size() - 1].baseline;
 			empty = false;
 		}
+	} else if (bx.first_child == INVALID_BOX && bx.intrinsic_size.y >= 0.0f) {
+		content_h = bx.intrinsic_size.y; // a leaf with a content size of its own
+		if (!Math::is_nan(bx.intrinsic_baseline)) {
+			bx.first_baseline = bx.intrinsic_baseline;
+			bx.last_baseline = bx.intrinsic_baseline;
+		}
+		empty = content_h == 0.0f;
 	} else if (bx.first_child != INVALID_BOX) {
 		content_h = layout_block_children(p_box, content_left, content_top, content_w, child_cb_h, top_adjoin, bottom_adjoin, inner, empty);
 	}
@@ -350,14 +361,16 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 
 	float sw = -1.0f; // specified content width
 	float sh = -1.0f;
-	if (p_space.forced_width >= 0.0f) {
-		sw = MAX(0.0f, p_space.forced_width - bp_w);
+	const float forced_w = p_space.forced_width >= 0.0f ? p_space.forced_width : bx.forced_width;
+	const float forced_h = p_space.forced_height >= 0.0f ? p_space.forced_height : bx.forced_height;
+	if (forced_w >= 0.0f) {
+		sw = MAX(0.0f, forced_w - bp_w);
 	} else if (s.width.kind == Length::FIXED && !(s.width.has_percent() && p_cb_width < 0.0f)) {
 		float v = s.width.resolve(p_cb_width);
 		sw = bs ? MAX(0.0f, v - bp_w) : v;
 	}
-	if (p_space.forced_height >= 0.0f) {
-		sh = MAX(0.0f, p_space.forced_height - bp_h);
+	if (forced_h >= 0.0f) {
+		sh = MAX(0.0f, forced_h - bp_h);
 	} else if (s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
 		float v = s.height.resolve(p_cb_height);
 		sh = bs ? MAX(0.0f, v - bp_h) : v;
@@ -411,6 +424,10 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 	}
 	bx.border_rect = Rect2(0, 0, snap_lu(cw), snap_lu(ch));
 
+	if (!Math::is_nan(bx.intrinsic_baseline)) {
+		bx.first_baseline = bx.intrinsic_baseline;
+		bx.last_baseline = bx.intrinsic_baseline;
+	}
 	// Text fields have a baseline: the text's, centred in the content box (Chrome); other replaced boxes sit on their
 	// bottom margin edge (NAN).
 	if (bx.node != INVALID_NODE && dom.is_alive(bx.node)) {

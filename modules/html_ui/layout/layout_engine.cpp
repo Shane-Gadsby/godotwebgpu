@@ -151,26 +151,24 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 		case BOX_REPLACED: {
 			const Box &bx = b(p_box);
 			float content;
-			if (s.width.kind == Length::FIXED && !s.width.has_percent()) {
-				float w = s.width.resolve(-1.0f);
-				content = s.box_sizing == BOX_SIZING_BORDER_BOX ? MAX(0.0f, w - bp) : w;
-			} else if (s.width.kind == Length::FIXED && s.width.has_percent() && p_mode == INTRINSIC_MIN) {
-				content = 0.0f; // A compressible replaced element's min-content contribution (CSS Sizing 3 section 5.2.2).
+			float ratio = used_aspect_ratio(p_box);
+			if (bx.intrinsic_size.x >= 0.0f) {
+				content = bx.intrinsic_size.x;
+			} else if (ratio > 0.0f && s.height.kind == Length::FIXED && !s.height.has_percent()) {
+				content = s.height.resolve(-1.0f) * ratio;
 			} else {
-				float ratio = used_aspect_ratio(p_box);
-				if (bx.intrinsic_size.x >= 0.0f) {
-					content = bx.intrinsic_size.x;
-				} else if (ratio > 0.0f && s.height.kind == Length::FIXED && !s.height.has_percent()) {
-					content = s.height.resolve(-1.0f) * ratio;
-				} else {
-					content = ratio > 0.0f ? 0.0f : 300.0f;
-				}
+				content = ratio > 0.0f ? 0.0f : 300.0f;
+			}
+			if (s.width.kind == Length::FIXED && s.width.has_percent() && p_mode == INTRINSIC_MIN && !s.width.calc.is_valid() && s.width.px == 0.0f) {
+				content = 0.0f; // A compressible replaced element's min-content contribution (CSS Sizing 3 section 5.2.2).
 			}
 			result = content + bp;
 		} break;
 		case BOX_BLOCK_CONTAINER: {
 			float content = 0.0f;
-			if (b(p_box).has_inline_children) {
+			if (b(p_box).first_child == INVALID_BOX && b(p_box).intrinsic_size.x >= 0.0f) {
+				content = b(p_box).intrinsic_size.x; // a leaf with a content size of its own
+			} else if (b(p_box).has_inline_children) {
 				float mn, mx;
 				inline_intrinsic(p_box, mn, mx);
 				content = p_mode == INTRINSIC_MIN ? mn : mx;
@@ -227,11 +225,26 @@ float LayoutEngine::max_content_width(BoxId p_box) {
 }
 
 float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
+	// The height of the content at that width: the box's own height, min-height and max-height do not count.
+	Box &bx = tree->boxes[p_box];
+	const ComputedStyle *original = bx.style;
+	ComputedStyle content_only = *original;
+	content_only.height = Length::make(Length::AUTO);
+	content_only.min_height = Length::make(Length::AUTO);
+	content_only.max_height = Length::make(Length::NONE);
+	content_only.aspect_ratio = 0.0f;
+	bx.style = &content_only;
+	const float saved_fw = bx.forced_width;
+	const float saved_fh = bx.forced_height;
+	bx.forced_width = p_border_box_width;
+	bx.forced_height = -1.0f;
 	AvailableSpace space;
 	space.width = p_border_box_width;
-	space.forced_width = p_border_box_width;
 	layout_box(p_box, space, p_border_box_width, -1.0f);
-	return box(p_box).border_rect.size.y;
+	tree->boxes[p_box].style = original;
+	tree->boxes[p_box].forced_width = saved_fw;
+	tree->boxes[p_box].forced_height = saved_fh;
+	return tree->boxes[p_box].border_rect.size.y;
 }
 
 void LayoutEngine::resolve_box_edges(BoxId p_box, float p_cb_width) {
@@ -304,9 +317,14 @@ float LayoutEngine::content_to_border_height(BoxId p_box, float p_content_height
 
 void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
 	Box &bx = tree->boxes[p_box];
+	// Block and replaced layout works in the box's own frame (border box at the origin); the box is then moved back to where
+	// it was. Flex and grid containers lay out in place.
+	const Vector2 pos = bx.border_rect.position;
 	switch (bx.type) {
 		case BOX_BLOCK_CONTAINER:
+			bx.border_rect.position = Vector2();
 			layout_block_container(p_box, p_space, p_cb_width, p_cb_height);
+			move_box(p_box, pos);
 			break;
 		case BOX_FLEX:
 			layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
@@ -315,10 +333,12 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 			layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
 			break;
 		case BOX_REPLACED:
+			bx.border_rect.position = Vector2();
 			layout_replaced(p_box, p_space, p_cb_width, p_cb_height);
+			move_box(p_box, pos);
 			break;
 		default:
-			bx.border_rect = Rect2(0, 0, 0, 0);
+			bx.border_rect = Rect2(pos.x, pos.y, 0, 0);
 			break;
 	}
 	FlowCtx ctx(*this);
@@ -446,9 +466,7 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 
 void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	r_tree.clear();
-	tree = &r_tree;
-	dom = &p_dom;
-	styles = &p_styles;
+	attach(r_tree, p_dom, p_styles);
 	FlowCtx ctx(*this);
 	ctx.layout_everything(p_viewport);
 }
