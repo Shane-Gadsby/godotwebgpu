@@ -1,0 +1,213 @@
+/**************************************************************************/
+/*  layout_tree.h                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../style/computed_style.h"
+
+#include "core/math/rect2.h"
+#include "core/templates/rid.h"
+#include "core/variant/dictionary.h"
+
+class Font;
+
+// The box tree and the layout engine. Box generation and block/inline/positioned layout belong to the flow work package
+// (box_tree.cpp, block_layout.cpp, inline_layout.cpp, positioned_layout.cpp); flex and grid to the flexgrid work
+// package (flex_layout.cpp, grid_layout.cpp). Shared helpers (layout_engine.cpp) belong to flow.
+// Contract file: changing a declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
+// All geometry is in CSS px, relative to the HtmlView's top-left (the initial containing block origin), y down.
+
+namespace HtmlUI {
+
+typedef uint32_t BoxId;
+static constexpr BoxId INVALID_BOX = UINT32_MAX;
+
+enum BoxType : uint8_t {
+	BOX_BLOCK_CONTAINER, // block, flow-root, list-item, inline-block (as atomic inline), anonymous block
+	BOX_INLINE, // non-atomic inline box (<span>); its children are inline content
+	BOX_TEXT, // a run of text from one text node (or generated content)
+	BOX_FLEX,
+	BOX_GRID,
+	BOX_REPLACED, // <img>, <svg>, <godot-slot>, form controls drawn natively
+	BOX_LINE_BREAK, // <br>
+};
+
+struct EdgeSizes {
+	float top = 0, right = 0, bottom = 0, left = 0;
+};
+
+// One fragment of a text box on one line: shaped text from the TextServer, positioned in view space.
+struct TextFragment {
+	RID shaped; // TextServer shaped text for this line's piece (owned by the LayoutTree; freed in clear()).
+	Rect2 rect; // Border box of the fragment's line piece (x, y of its top-left; height = line box height share).
+	float baseline = 0.0f; // y of the baseline in view space.
+	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
+	int32_t text_end = 0;
+	bool ellipsis = false;
+};
+
+// One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
+struct InlineFragment {
+	Rect2 border_rect;
+	bool first = true; // has the inline-start edge
+	bool last = true; // has the inline-end edge
+};
+
+struct LineBox {
+	Rect2 rect; // view space
+	float baseline = 0.0f;
+};
+
+struct Box {
+	BoxType type = BOX_BLOCK_CONTAINER;
+	bool anonymous = false;
+	bool inline_level = false; // participates in an inline formatting context (inline, inline-block, text, replaced inline)
+	bool establishes_bfc = false;
+	bool has_inline_children = false; // block container whose children are all inline-level (an IFC root)
+	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
+	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
+	const ComputedStyle *style = nullptr; // Anonymous boxes point at an owned anonymous style (LayoutTree::anonymous_styles)
+
+	BoxId parent = INVALID_BOX;
+	BoxId first_child = INVALID_BOX;
+	BoxId last_child = INVALID_BOX;
+	BoxId next_sibling = INVALID_BOX;
+	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
+
+	// Results. Position of the border box in view space; size of the border box.
+	Rect2 border_rect;
+	EdgeSizes margin, border, padding; // used values, px
+	float first_baseline = NAN; // view-space y, NAN when none
+	float last_baseline = NAN;
+	Vector2 scroll_size; // scrollable overflow size, for scroll containers
+	Vector2 scroll_offset; // current scroll position (set by the view)
+
+	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
+	String text;
+	Vector<TextFragment> text_fragments;
+	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
+	Vector<LineBox> lines; // IFC roots only
+
+	// Replaced boxes.
+	Vector2 intrinsic_size = Vector2(-1, -1); // -1 = none
+	float intrinsic_ratio = 0.0f;
+
+	// Intrinsic size cache (cleared when the box is marked dirty).
+	float cached_min_content = -1.0f;
+	float cached_max_content = -1.0f;
+
+	Rect2 content_rect() const;
+	Rect2 padding_rect() const;
+	Rect2 margin_rect() const;
+};
+
+// Space offered to a box by its formatting context (CSS Sizing's available space).
+struct AvailableSpace {
+	enum Kind : uint8_t {
+		DEFINITE,
+		MIN_CONTENT,
+		MAX_CONTENT
+	};
+	Kind width_kind = DEFINITE;
+	float width = 0.0f;
+	Kind height_kind = DEFINITE; // height is indefinite in block layout unless set
+	float height = -1.0f; // -1 = indefinite
+};
+
+class LayoutTree {
+public:
+	LocalVector<Box> boxes; // boxes[0] is the initial containing block (viewport); its child is the root element's box
+	LocalVector<ComputedStyle *> anonymous_styles; // owned
+	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
+	float viewport_width = 0.0f;
+	float viewport_height = 0.0f;
+	Vector2 document_scroll_size;
+
+	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
+	void clear(); // frees shaped text RIDs and anonymous styles
+	~LayoutTree() { clear(); }
+
+	BoxId hit_test(const Vector2 &p_point) const; // topmost box under the point, honouring stacking order, clips, pointer-events
+	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"
+};
+
+class LayoutEngine {
+	LayoutTree *tree = nullptr;
+	const Dom *dom = nullptr;
+	const StyleResult *styles = nullptr;
+
+public:
+	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
+	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
+
+	// ---- Shared, implemented in layout_engine.cpp (flow) ----
+	LayoutTree &get_tree() { return *tree; }
+	Box &box(BoxId p_box) { return tree->boxes[p_box]; }
+	// Lays out p_box (any type) given its containing block's content width/height (-1 = indefinite) and the available
+	// space; sets its size and its children's positions relative to... view space. The caller positions p_box afterwards
+	// with move_box(); a box's descendants move with it.
+	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	void move_box(BoxId p_box, const Vector2 &p_delta); // translates a laid-out box and everything in it
+	float min_content_width(BoxId p_box); // border-box, cached
+	float max_content_width(BoxId p_box);
+	// Height for a given border-box width (used by flex/grid for content-based heights): lays the box out at that width.
+	float height_for_width(BoxId p_box, float p_border_box_width);
+	// Resolves margin/border/padding into the box's EdgeSizes (percentages of the containing block width).
+	void resolve_box_edges(BoxId p_box, float p_cb_width);
+	// Applies min/max-width/height and box-sizing: converts a used width/height of the given kind into a border-box size.
+	float clamp_width(BoxId p_box, float p_border_box_width, float p_cb_width);
+	float clamp_height(BoxId p_box, float p_border_box_height, float p_cb_height);
+	float content_to_border_width(BoxId p_box, float p_content_width);
+	float content_to_border_height(BoxId p_box, float p_content_height);
+
+	// ---- Per formatting context ----
+	void build_box_tree(); // box_tree.cpp (flow)
+	void layout_block_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
+	void layout_inline_content(BoxId p_ifc_root, float p_content_width); // inline_layout.cpp (flow): fills lines/fragments
+	float inline_min_content(BoxId p_ifc_root); // inline_layout.cpp
+	float inline_max_content(BoxId p_ifc_root);
+	void layout_positioned_descendants(BoxId p_containing_block); // positioned_layout.cpp (flow): abs/fixed/relative
+	void layout_flex_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // flex_layout.cpp (flexgrid)
+	float flex_intrinsic_width(BoxId p_box, bool p_max); // flex_layout.cpp
+	void layout_grid_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // grid_layout.cpp (flexgrid)
+	float grid_intrinsic_width(BoxId p_box, bool p_max); // grid_layout.cpp
+	void layout_replaced(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
+};
+
+// Font resolution shared by layout (shaping) and paint: maps a computed style to a Godot Font (system fonts for
+// generic families, @font-face FontFiles registered by the view). layout/font_resolver.cpp (flow).
+class FontResolver {
+public:
+	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font);
+	static void clear_font_faces();
+	static Ref<Font> resolve(const ComputedStyle &p_style);
+};
+
+} // namespace HtmlUI

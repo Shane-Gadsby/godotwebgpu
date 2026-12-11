@@ -1,0 +1,113 @@
+/**************************************************************************/
+/*  style_engine.h                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "computed_style.h"
+
+#include "core/math/vector2.h"
+
+// Cascade, inheritance and computed values for one Dom. Owned by the style work package.
+// Contract file: changing a public declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
+
+namespace HtmlUI {
+
+// What media and container queries are evaluated against.
+struct MediaEnvironment {
+	Vector2 viewport_size = Vector2(1280, 720); // CSS px
+	float device_pixel_ratio = 1.0f;
+	bool prefers_dark = false;
+	bool prefers_reduced_motion = false;
+	bool input_gamepad = false; // (input: gamepad) extension, true once a joypad is connected
+	bool hover = true; // (hover: hover)
+	bool pointer_fine = true; // (pointer: fine)
+	float root_font_size = 16.0f; // updated from the root element's computed font-size
+};
+
+struct StyleSheetEntry {
+	const CssStyleSheetData *sheet = nullptr; // Not owned. Must outlive the engine's use of it.
+	CascadeOrigin origin = ORIGIN_AUTHOR;
+	int order = 0; // Document order among sheets of the same origin.
+};
+
+// Where a computed value came from: used by the editor's styles inspector.
+struct MatchedDeclaration {
+	const CssStyleSheetData *sheet = nullptr; // nullptr for the style attribute
+	int rule_index = -1;
+	int declaration_index = -1;
+	uint32_t specificity = 0;
+	CascadeOrigin origin = ORIGIN_AUTHOR;
+	bool overridden = false;
+};
+
+class StyleEngine {
+public:
+	struct Impl;
+
+private:
+	Impl *impl = nullptr;
+
+public:
+	StyleEngine();
+	~StyleEngine();
+
+	void set_user_agent_sheet_enabled(bool p_enabled); // Default on: the HTML UA stylesheet (style/ua_stylesheet.css)
+	void set_sheets(const Vector<StyleSheetEntry> &p_sheets); // Author sheets (<link>, <style>, HtmlView.stylesheets)
+	void set_environment(const MediaEnvironment &p_env);
+	const MediaEnvironment &get_environment() const;
+
+	// Recomputes styles for nodes marked DIRTY_STYLE (and everything below them that inherits a changed value), or for
+	// the whole tree when p_full. Clears DIRTY_STYLE/DIRTY_CHILD_STYLE and sets DIRTY_LAYOUT/DIRTY_PAINT where a value
+	// that matters to layout/paint changed. Returns true if any computed value changed.
+	bool update(Dom &p_dom, StyleResult &r_result, bool p_full = false);
+
+	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
+	// writes animated values into r_result. Returns true while anything is still running.
+	bool animate(Dom &p_dom, StyleResult &r_result, double p_time);
+
+	// Script-set inline style (element.style.set_property). p_value "" removes it.
+	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;
+
+	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).
+	String get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const;
+	Vector<MatchedDeclaration> get_matched_declarations(const Dom &p_dom, NodeId p_node) const;
+
+	// Keyframes by name, for the animation code and the editor.
+	const CssRule *find_keyframes(const StringName &p_name) const;
+	// @font-face rules in effect, in order.
+	Vector<const CssRule *> get_font_face_rules() const;
+};
+
+// The list of supported properties (generated from style/properties.json by style/css_properties_gen.py).
+bool css_is_supported_property(const StringName &p_name);
+Vector<StringName> css_get_supported_properties();
+
+} // namespace HtmlUI
