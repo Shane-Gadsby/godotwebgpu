@@ -1351,12 +1351,17 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 		}
 		if (_scroll_for_key(p_event)) {
 			accept_event();
+			return;
+		}
+		// Arrow keys move the focus the way the D-pad does (the keys only scroll where there is something to scroll).
+		if (p_event->is_pressed() && (kc == Key::UP || kc == Key::DOWN || kc == Key::LEFT || kc == Key::RIGHT)) {
+			_handle_nav_action(p_event, true);
 		}
 	}
 }
 
-bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event) {
-	if (p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
+bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key) {
+	if ((!p_allow_key && p_event->is_class("InputEventKey")) || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
 	}
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {

@@ -197,7 +197,7 @@ private:
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
-	bool _handle_nav_action(const Ref<InputEvent> &p_event);
+	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
 	void _activate(HtmlUI::NodeId p_node, bool p_from_keyboard);
 	void _default_click_action(HtmlUI::NodeId p_node);
 	void _text_input(HtmlUI::NodeId p_node, const Ref<InputEventKey> &p_event);
