@@ -87,7 +87,7 @@ struct CssDeclaration {
 	SourceSpan value_span;
 };
 
-// ---- Selectors (Selectors Level 4 subset; :has() later) ----
+// ---- Selectors (Selectors Level 4 subset) ----
 
 enum SimpleSelectorType : uint8_t {
 	SEL_UNIVERSAL,
@@ -149,6 +149,7 @@ enum PseudoClass : uint8_t {
 	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
 	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
+	PSEUDO_HAS, // :has(<relative selector list>): argument's selectors are relative, compounds[0].combinator relates to the anchor.
 };
 
 enum PseudoElement : uint8_t {
@@ -275,5 +276,9 @@ bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, Nod
 bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element);
 // Running count of the sibling combinators matching has walked; the difference over a cascade says it read siblings.
 uint32_t css_selector_sibling_combinator_steps();
+// Running count of :has() evaluations (each asks about the element's descendants or following siblings).
+uint32_t css_selector_has_evaluations();
+// Whether a :has() relative selector (list) matches with p_anchor as the element it is asked of. For the tests.
+bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope = INVALID_NODE);
 
 } // namespace HtmlUI

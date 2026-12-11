@@ -273,7 +273,7 @@ bool selector_is_structural_simple(const SimpleSelector &ss) {
 		default:
 			break;
 	}
-	if (ss.argument) {
+	if (ss.argument && ss.pseudo != PSEUDO_HAS) { // A :has() argument is read forward from the anchor: the :has() index watches it.
 		for (const Selector &inner : ss.argument->selectors) {
 			if (selector_is_structural(inner)) {
 				return true;
@@ -308,7 +308,7 @@ bool selector_is_structural(const Selector &s) {
 				default:
 					break;
 			}
-			if (ss.argument) {
+			if (ss.argument && ss.pseudo != PSEUDO_HAS) {
 				for (const Selector &inner : ss.argument->selectors) {
 					if (selector_is_structural(inner)) {
 						return true;
@@ -657,6 +657,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		}
 		fp_collect_selector(sel);
 		register_invalidation(sel);
+		register_has_selector(sel, 0);
 		// Bucket by the subject's most selective simple selector.
 		int idx = selectors.size();
 		selectors.push_back(is);
@@ -849,12 +850,304 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 				if (ss.type == SEL_PSEUDO_CLASS && selector_is_structural_simple(ss)) {
 					has_structural_nonsubject = true;
 				}
-			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument) {
+			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument && ss.pseudo != PSEUDO_HAS) {
 				// The subject's own :not(.a) reads this element only; a complex argument reads its surroundings.
 				for (const Selector &inner : ss.argument->selectors) {
 					if (inner.compounds.size() > 1) {
 						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS);
 						has_structural_nonsubject = has_structural_nonsubject || selector_is_structural(inner);
+					}
+				}
+			}
+		}
+	}
+}
+
+// ---- :has() invalidation ----
+
+static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name);
+
+// What one compound of a relative selector reads of its element (and what is nested in its arguments).
+static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const SimpleSelector &p_simple);
+
+static void has_collect_nested(StyleEngine::Impl::HasCompound &r_compound, const Selector &p_selector) {
+	if (p_selector.compounds.size() > 1) {
+		r_compound.wide = true; // :is(.a .b): the elements it reads are not this one.
+	}
+	for (const CompoundSelector &c : p_selector.compounds) {
+		for (const SimpleSelector &ss : c.simple) {
+			has_collect_simple(r_compound, ss);
+		}
+	}
+}
+
+static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const SimpleSelector &p_simple) {
+	static const StringName class_name("class"), id_name("id");
+	switch (p_simple.type) {
+		case SEL_CLASS:
+			r_compound.classes.insert(p_simple.name);
+			break;
+		case SEL_ID:
+			r_compound.ids.insert(p_simple.name);
+			break;
+		case SEL_ATTRIBUTE:
+			if (p_simple.name == class_name) {
+				r_compound.any_class = true;
+			} else if (p_simple.name == id_name) {
+				r_compound.any_id = true;
+			} else {
+				r_compound.attrs.insert(p_simple.name);
+			}
+			break;
+		case SEL_PSEUDO_CLASS:
+			r_compound.state_bits |= invalidation_state_bits(p_simple.pseudo);
+			switch (p_simple.pseudo) {
+				case PSEUDO_INERT:
+					r_compound.attrs.insert(StringName("inert"));
+					r_compound.state_bits |= STATE_INERT;
+					r_compound.wide = true; // Inherited down the tree.
+					break;
+				case PSEUDO_CHECKED:
+				case PSEUDO_DISABLED:
+				case PSEUDO_ENABLED:
+				case PSEUDO_LINK:
+				case PSEUDO_VISITED:
+				case PSEUDO_PLACEHOLDER_SHOWN:
+					r_compound.any_attr = true;
+					break;
+				case PSEUDO_LANG:
+				case PSEUDO_DIR:
+				case PSEUDO_DEVICE:
+					r_compound.any_attr = true;
+					r_compound.wide = true; // Read from the ancestors.
+					break;
+				case PSEUDO_FOCUS_WITHIN:
+					r_compound.wide = true;
+					break;
+				case PSEUDO_NTH_CHILD:
+				case PSEUDO_NTH_LAST_CHILD:
+					if (p_simple.argument) {
+						r_compound.wide = true; // `of S` reads the siblings.
+					}
+					break;
+				default:
+					break;
+			}
+			if (p_simple.argument) {
+				for (const Selector &inner : p_simple.argument->selectors) {
+					has_collect_nested(r_compound, inner);
+				}
+			}
+			break;
+		default:
+			break;
+	}
+}
+
+// p_outer_flags: what a change of the :has() result restyles because of where it sits in an enclosing selector.
+void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_t p_outer_flags) {
+	const int n = p_selector.compounds.size();
+	uint8_t acc = 0;
+	for (int j = n - 1; j >= 0; j--) {
+		if (j < n - 1) {
+			switch (p_selector.compounds[j + 1].combinator) {
+				case COMBINATOR_DESCENDANT:
+				case COMBINATOR_CHILD:
+					acc |= INV_DESCENDANTS;
+					break;
+				case COMBINATOR_NEXT_SIBLING:
+				case COMBINATOR_SUBSEQUENT_SIBLING:
+					acc |= INV_SIBLINGS;
+					break;
+				default:
+					break;
+			}
+		}
+		const CompoundSelector &compound = p_selector.compounds[j];
+		const SimpleSelector *key_id = nullptr, *key_class = nullptr, *key_tag = nullptr;
+		for (const SimpleSelector &ss : compound.simple) {
+			if (ss.type == SEL_ID && !key_id) {
+				key_id = &ss;
+			} else if (ss.type == SEL_CLASS && !key_class) {
+				key_class = &ss;
+			} else if (ss.type == SEL_TYPE && !key_tag) {
+				key_tag = &ss;
+			}
+		}
+		const SimpleSelector *key = key_id ? key_id : (key_class ? key_class : key_tag);
+		for (const SimpleSelector &ss : compound.simple) {
+			if (ss.type != SEL_PSEUDO_CLASS || !ss.argument) {
+				continue;
+			}
+			const uint8_t flags = p_outer_flags | (j < n - 1 ? acc : 0);
+			if (ss.pseudo == PSEUDO_HAS) {
+				HasEntry entry;
+				entry.flags = flags;
+				if (key) {
+					entry.key_type = key->type;
+					entry.key_name = key->name;
+				}
+				for (const Selector &relative : ss.argument->selectors) {
+					HasRelative rel;
+					for (const CompoundSelector &rc : relative.compounds) {
+						HasCompound hc;
+						hc.combinator = rc.combinator;
+						if (rc.combinator == COMBINATOR_NEXT_SIBLING || rc.combinator == COMBINATOR_SUBSEQUENT_SIBLING) {
+							entry.sibling_args = true;
+						}
+						for (const SimpleSelector &rs : rc.simple) {
+							has_collect_simple(hc, rs);
+						}
+						entry.wide = entry.wide || hc.wide;
+						rel.compounds.push_back(hc);
+					}
+					entry.relatives.push_back(rel);
+				}
+				has_entries.push_back(entry);
+				has_has_selectors = true;
+			} else {
+				for (const Selector &inner : ss.argument->selectors) {
+					register_has_selector(inner, flags | (inner.compounds.size() > 1 ? (INV_DESCENDANTS | INV_SIBLINGS) : 0));
+				}
+			}
+		}
+	}
+}
+
+// Marks what a changed :has() result of p_anchor restyles: the anchor, and what the enclosing selector reads from it.
+void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry) {
+	const Node &an = p_dom.get(p_anchor);
+	if (an.type != NODE_ELEMENT || !state_set_key_matches(an, p_entry.key_type, p_entry.key_name)) {
+		return;
+	}
+	p_dom.mark_dirty(p_anchor, DIRTY_STYLE);
+	if (p_entry.flags & INV_DESCENDANTS) {
+		p_dom.get_mut(p_anchor).dirty |= DIRTY_SUBTREE_STYLE;
+	}
+	if (p_entry.flags & INV_SIBLINGS) {
+		for (NodeId s = p_dom.get(p_anchor).next_sibling; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
+			if (p_dom.get(s).type == NODE_ELEMENT) {
+				p_dom.mark_dirty(s, DIRTY_STYLE);
+				if (has_ancestor_deps) {
+					p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
+				}
+			}
+		}
+	}
+}
+
+static bool has_compound_reads(const StyleEngine::Impl::HasCompound &p_compound, const StyleInvalidation &p_entry) {
+	switch (p_entry.kind) {
+		case INVALIDATE_CLASS:
+			return p_compound.any_class || p_compound.classes.has(p_entry.name);
+		case INVALIDATE_ID:
+			return p_compound.any_id || p_compound.ids.has(p_entry.name);
+		case INVALIDATE_ATTRIBUTE:
+			return p_compound.any_attr || p_compound.attrs.has(p_entry.name);
+		case INVALIDATE_STATE:
+			return (p_compound.state_bits & p_entry.state_bits) != 0;
+		case INVALIDATE_TREE:
+			return true;
+	}
+	return false;
+}
+
+static void has_add_unique(LocalVector<NodeId> &r_set, NodeId p_node) {
+	for (NodeId n : r_set) {
+		if (n == p_node) {
+			return;
+		}
+	}
+	r_set.push_back(p_node);
+}
+
+// The elements one combinator reaches backwards from p_from: what could be the element before it in the relative selector.
+static void has_step_back(const Dom &p_dom, NodeId p_from, uint8_t p_combinator, LocalVector<NodeId> &r_out) {
+	switch (p_combinator) {
+		case COMBINATOR_CHILD: {
+			const NodeId parent = p_dom.get(p_from).parent;
+			if (parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT) {
+				has_add_unique(r_out, parent);
+			}
+		} break;
+		case COMBINATOR_NEXT_SIBLING:
+		case COMBINATOR_SUBSEQUENT_SIBLING:
+			for (NodeId s = p_dom.get(p_from).prev_sibling; s != INVALID_NODE; s = p_dom.get(s).prev_sibling) {
+				if (p_dom.get(s).type == NODE_ELEMENT) {
+					has_add_unique(r_out, s);
+					if (p_combinator == COMBINATOR_NEXT_SIBLING) {
+						break;
+					}
+				}
+			}
+			break;
+		default: // Descendant.
+			for (NodeId a = p_dom.get(p_from).parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
+				has_add_unique(r_out, a);
+			}
+			break;
+	}
+}
+
+// A change at p_entry.node (or, for INVALIDATE_TREE, in its child list): the elements a :has() can see it from.
+void StyleEngine::Impl::apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry) {
+	const bool tree = p_entry.kind == INVALIDATE_TREE;
+	for (const HasEntry &h : has_entries) {
+		for (const HasRelative &rel : h.relatives) {
+			for (int k = 0; k < (int)rel.compounds.size(); k++) {
+				const HasCompound &hc = rel.compounds[k];
+				if (!has_compound_reads(hc, p_entry)) {
+					continue;
+				}
+				LocalVector<NodeId> frontier;
+				if (tree) {
+					// An element came or went among the children of the node: it plays this compound, so the elements it could be
+					// reached backwards from are the node's children (siblings), the node and its ancestors.
+					const NodeId parent = p_entry.node;
+					switch (hc.combinator) {
+						case COMBINATOR_NEXT_SIBLING:
+						case COMBINATOR_SUBSEQUENT_SIBLING:
+							for (NodeId c = p_dom.get(parent).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+								if (p_dom.get(c).type == NODE_ELEMENT) {
+									frontier.push_back(c);
+								}
+							}
+							break;
+						case COMBINATOR_CHILD:
+							frontier.push_back(parent);
+							break;
+						default:
+							for (NodeId a = parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
+								frontier.push_back(a);
+							}
+							break;
+					}
+				} else {
+					has_step_back(p_dom, p_entry.node, hc.combinator, frontier);
+				}
+				for (int i = k - 1; i >= 0; i--) {
+					LocalVector<NodeId> next;
+					for (NodeId x : frontier) {
+						has_step_back(p_dom, x, rel.compounds[i].combinator, next);
+					}
+					frontier = next;
+				}
+				for (NodeId anchor : frontier) {
+					mark_has_anchor(p_dom, anchor, h);
+				}
+				if (hc.wide && !tree) {
+					// It reads what is around its element: any ancestor, earlier sibling and descendant of E can be the anchor.
+					for (NodeId a = p_dom.get(p_entry.node).parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
+						mark_has_anchor(p_dom, a, h);
+						for (NodeId sib = p_dom.get(a).prev_sibling; sib != INVALID_NODE; sib = p_dom.get(sib).prev_sibling) {
+							mark_has_anchor(p_dom, sib, h);
+						}
+					}
+					for (NodeId sib = p_dom.get(p_entry.node).prev_sibling; sib != INVALID_NODE; sib = p_dom.get(sib).prev_sibling) {
+						mark_has_anchor(p_dom, sib, h);
+					}
+					for (NodeId n = p_dom.next_in_tree_order(p_entry.node, p_entry.node); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_entry.node)) {
+						mark_has_anchor(p_dom, n, h);
 					}
 				}
 			}
@@ -881,6 +1174,8 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 		}
 		case INVALIDATE_STATE:
 			return ((p_entry.state_bits & inv_state_descendants) ? INV_DESCENDANTS : 0) | ((p_entry.state_bits & inv_state_siblings) ? INV_SIBLINGS : 0);
+		case INVALIDATE_TREE:
+			return 0; // Only a :has() reads a child list change from further up (apply_has_invalidation()).
 	}
 	return 0;
 }
@@ -917,6 +1212,9 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 			continue;
 		}
 		const uint8_t f = invalidation_flags(e);
+		if (has_has_selectors) {
+			apply_has_invalidation(p_dom, e);
+		}
 		if (f & INV_DESCENDANTS) {
 			p_dom.mark_dirty(e.node, DIRTY_STYLE);
 			p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
@@ -1432,6 +1730,8 @@ void StyleEngine::Impl::rebuild_index() {
 	inv_class_any = inv_id_any = inv_attr_any = 0;
 	inv_state_descendants = inv_state_siblings = 0;
 	state_sets.clear();
+	has_entries.clear();
+	has_has_selectors = false;
 	// Author declarations number from 256 up: a presentational hint ranks below every one of them by its small index.
 	next_seq = 256;
 	inline_cache.clear();
@@ -1983,6 +2283,7 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
+	p_dom.set_track_tree_changes(I.has_has_selectors); // :has() reads child list changes from the ancestors
 	I.suppress_transitions = I.initial_container_restyle;
 	I.initial_container_restyle = false;
 	bool full = p_full || I.force_full;

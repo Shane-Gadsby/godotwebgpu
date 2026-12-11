@@ -267,6 +267,37 @@ struct StyleEngine::Impl {
 	};
 	LocalVector<StateInvalidationSet> state_sets;
 	void register_invalidation(const Selector &p_selector);
+	// :has(): a change inside an element (a class, id, attribute or state change, an insertion or a removal) can change what an
+	// ancestor, or an earlier sibling of it or of an ancestor, matches. Each :has() in a selector is an entry: its relative
+	// selectors with the features each compound reads, what the anchor's result change restyles besides the anchor, and the key
+	// (id, class or tag) the anchor's own compound requires. A change at E is taken for each compound that reads what changed and
+	// walked backwards through the combinators to the elements that can be the anchor (as Blink's invalidation sets), so a class
+	// on a card's child restyles that card and not the cards before it.
+	struct HasCompound {
+		HashSet<StringName> classes, ids, attrs;
+		uint32_t state_bits = 0;
+		bool any_class = false; // [class] or similar: any class change.
+		bool any_id = false;
+		bool any_attr = false; // A pseudo-class derived from attributes (:checked, :disabled, :placeholder-shown ...).
+		bool wide = false; // Reads other elements than its own (:is(.a .b), :nth-child(of S)): a change anywhere near can matter.
+		uint8_t combinator = 0; // Combinator to the element before it (the anchor, for the first compound).
+	};
+	struct HasRelative {
+		LocalVector<HasCompound> compounds;
+	};
+	struct HasEntry {
+		uint8_t flags = 0; // INV_DESCENDANTS / INV_SIBLINGS: what a changed result restyles of the anchor's surroundings.
+		bool wide = false;
+		bool sibling_args = false;
+		SimpleSelectorType key_type = SEL_UNIVERSAL; // The anchor compound's id, class or tag; SEL_UNIVERSAL: any element.
+		StringName key_name;
+		LocalVector<HasRelative> relatives;
+	};
+	LocalVector<HasEntry> has_entries;
+	bool has_has_selectors = false;
+	void register_has_selector(const Selector &p_selector, uint8_t p_outer_flags);
+	void apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry);
+	void mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry);
 	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed = false);
 	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags);
 	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;

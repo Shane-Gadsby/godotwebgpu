@@ -101,6 +101,8 @@ class SelectorParser {
 	const SelectorList *parent; // Non-null inside a style rule: '&' and relative selectors refer to it.
 	Ref<CssSelectorListHolder> parent_holder;
 	int nesting_count = 0; // '&' met so far, in this parser and the ones it spawned for arguments.
+	bool relative = false; // Parsing a :has() argument: each selector may start with a combinator, relative to the anchor.
+	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
 
 	_FORCE_INLINE_ bool at_end() const { return i >= end; }
 
@@ -298,6 +300,7 @@ class SelectorParser {
 
 	bool parse_selector_argument(int p_begin, int p_end, bool p_forgiving, SimpleSelector &r_simple) {
 		SelectorParser sub(T, p_begin, p_end, parent);
+		sub.in_has = in_has;
 		Ref<CssSelectorListHolder> holder;
 		holder.instantiate();
 		if (!sub.parse_list(holder->list, p_forgiving)) {
@@ -305,6 +308,30 @@ class SelectorParser {
 		}
 		if (!p_forgiving && holder->list.selectors.is_empty()) {
 			return false;
+		}
+		r_simple.argument = &holder->list;
+		r_simple.argument_holder = holder;
+		nesting_count += sub.nesting_count;
+		return true;
+	}
+
+	// The relative selector list of :has(): unforgiving, no pseudo-elements, no nested :has().
+	bool parse_has_argument(int p_begin, int p_end, SimpleSelector &r_simple) {
+		if (in_has) {
+			return false;
+		}
+		SelectorParser sub(T, p_begin, p_end, parent);
+		sub.relative = true;
+		sub.in_has = true;
+		Ref<CssSelectorListHolder> holder;
+		holder.instantiate();
+		if (!sub.parse_list(holder->list, false) || holder->list.selectors.is_empty()) {
+			return false;
+		}
+		for (const Selector &sel : holder->list.selectors) {
+			if (sel.pseudo_element != PSEUDO_ELEMENT_NONE) {
+				return false;
+			}
 		}
 		r_simple.argument = &holder->list;
 		r_simple.argument_holder = holder;
@@ -499,6 +526,11 @@ class SelectorParser {
 			if (!parse_selector_argument(j + 1, close, name != "not", simple)) {
 				return false;
 			}
+		} else if (name == "has") {
+			simple.pseudo = PSEUDO_HAS;
+			if (!parse_has_argument(j + 1, close, simple)) {
+				return false;
+			}
 		} else if (name == "nth-child" || name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type") {
 			simple.pseudo = name == "nth-child" ? PSEUDO_NTH_CHILD : (name == "nth-last-child" ? PSEUDO_NTH_LAST_CHILD : (name == "nth-of-type" ? PSEUDO_NTH_OF_TYPE : PSEUDO_NTH_LAST_OF_TYPE));
 			int anb_end = close;
@@ -663,6 +695,7 @@ class SelectorParser {
 								break; // Zero.
 							case PSEUDO_IS:
 							case PSEUDO_NOT:
+							case PSEUDO_HAS:
 								arg = _max_specificity(s.argument);
 								a += arg >> 20;
 								b += (arg >> 10) & 1023;
@@ -713,7 +746,7 @@ class SelectorParser {
 		const int nesting_before = nesting_count;
 		skip_ws();
 		Combinator leading = COMBINATOR_NONE;
-		if (parent && !at_end()) {
+		if ((parent || relative) && !at_end()) {
 			if (is_delim(i, '>')) {
 				leading = COMBINATOR_CHILD;
 			} else if (is_delim(i, '+')) {
@@ -758,7 +791,10 @@ class SelectorParser {
 			}
 		}
 
-		if (parent) {
+		if (relative) {
+			// A :has() argument: the first compound relates to the anchor through the leading combinator (descendant by default).
+			r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
+		} else if (parent) {
 			const bool saw_nesting = nesting_count > nesting_before;
 			if (!saw_nesting) {
 				// A relative selector: "& " (or "& >" ...) in front.
@@ -948,6 +984,49 @@ static bool _resolved_direction_is_rtl(const Dom &p_dom, NodeId p_element) {
 // around a cascade to tell whether the result depended on the element's previous siblings.
 static thread_local uint32_t g_sibling_combinator_steps = 0;
 
+static thread_local uint32_t g_has_evaluations = 0;
+
+static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
+
+// Whether compound p_index of the relative selector matches below or beside p_base (through its combinator) and the rest of the
+// selector matches from there on (:has() looks forward from the anchor, the reverse of every other selector).
+static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
+	const CompoundSelector &compound = p_selector.compounds[p_index];
+	const bool last = p_index == p_selector.compounds.size() - 1;
+	auto candidate = [&](NodeId p_node) {
+		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, p_index + 1, p_dom, p_node, p_scope));
+	};
+	switch (compound.combinator) {
+		case COMBINATOR_CHILD:
+			for (NodeId c = p_dom.get(p_base).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+				if (p_dom.get(c).type == NODE_ELEMENT && candidate(c)) {
+					return true;
+				}
+			}
+			return false;
+		case COMBINATOR_NEXT_SIBLING: {
+			g_sibling_combinator_steps++;
+			const NodeId next = _next_element(p_dom, p_base);
+			return next != INVALID_NODE && candidate(next);
+		}
+		case COMBINATOR_SUBSEQUENT_SIBLING:
+			g_sibling_combinator_steps++;
+			for (NodeId s = _next_element(p_dom, p_base); s != INVALID_NODE; s = _next_element(p_dom, s)) {
+				if (candidate(s)) {
+					return true;
+				}
+			}
+			return false;
+		default:
+			for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_base)) {
+				if (p_dom.get(n).type == NODE_ELEMENT && candidate(n)) {
+					return true;
+				}
+			}
+			return false;
+	}
+}
+
 static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	const Node &node = p_dom.get(p_element);
 	switch (p_simple.pseudo) {
@@ -1072,6 +1151,18 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_IS:
 		case PSEUDO_WHERE:
 			return p_simple.argument && css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+		case PSEUDO_HAS: {
+			g_has_evaluations++;
+			if (!p_simple.argument) {
+				return false;
+			}
+			for (const Selector &relative : p_simple.argument->selectors) {
+				if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_element, p_scope)) {
+					return true;
+				}
+			}
+			return false;
+		}
 		case PSEUDO_LINK:
 			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href");
 		case PSEUDO_VISITED:
@@ -1307,6 +1398,22 @@ bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_do
 
 uint32_t css_selector_sibling_combinator_steps() {
 	return g_sibling_combinator_steps;
+}
+
+uint32_t css_selector_has_evaluations() {
+	return g_has_evaluations;
+}
+
+bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope) {
+	if (!p_dom.is_alive(p_anchor) || p_dom.get(p_anchor).type != NODE_ELEMENT) {
+		return false;
+	}
+	for (const Selector &relative : p_list.selectors) {
+		if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_anchor, p_scope)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

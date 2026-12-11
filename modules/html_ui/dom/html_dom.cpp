@@ -375,6 +375,9 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	}
 	nodes[p_parent].dirty |= DIRTY_CHILDREN_CHANGED;
 	_mark_dirty_up(p_parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	if (track_tree_changes) {
+		_log_invalidation(p_parent, INVALIDATE_TREE, StringName());
+	}
 	_invalidate_dir_auto_from(p_parent);
 	id_index_dirty = true;
 	version++;
@@ -400,6 +403,9 @@ void Dom::remove_child(NodeId p_child) {
 	}
 	nodes[parent].dirty |= DIRTY_CHILDREN_CHANGED;
 	_mark_dirty_up(parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	if (track_tree_changes) {
+		_log_invalidation(parent, INVALIDATE_TREE, StringName());
+	}
 	_invalidate_dir_auto_from(parent);
 	id_index_dirty = true;
 	version++;
