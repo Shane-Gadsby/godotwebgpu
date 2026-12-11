@@ -704,7 +704,7 @@ bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ct
 				return false;
 			}
 			r_out = css_length_from_calc(v);
-			break;
+			return true; // Negative results of calc() are clamped at use time, not invalid.
 		}
 		case CSS_TOKEN_IDENT: {
 			Length::Kind kind;
