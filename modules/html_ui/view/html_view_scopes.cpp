@@ -1084,47 +1084,9 @@ void HtmlView::_tick_scroll_comfort(double p_delta) {
 		box = _find_scroll_box(_root_element(), delta);
 	}
 	if (box != INVALID_BOX) {
-		const NodeId owner = box == 0 ? INVALID_NODE : layout_tree.boxes[box].node;
-		for (uint32_t i = 0; i < smooth_scrolls.size(); i++) {
-			if (smooth_scrolls[i].node == owner) {
-				smooth_scrolls.remove_at(i);
-				break;
-			}
-		}
+		scroller.cancel(*this, box); // the stick takes over from an animation
 		_scroll_box_by(box, delta);
 	}
-}
-
-void HtmlView::_tick_smooth_scroll(double p_delta) {
-	if (smooth_scrolls.is_empty()) {
-		return;
-	}
-	const float k = 1.0f - Math::exp(-14.0f * (float)p_delta);
-	for (int i = (int)smooth_scrolls.size() - 1; i >= 0; i--) {
-		const SmoothScroll &s = smooth_scrolls[i];
-		BoxId box = 0;
-		if (s.node != INVALID_NODE) {
-			HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(s.node);
-			if (!it) {
-				smooth_scrolls.remove_at(i);
-				continue;
-			}
-			box = it->value;
-		}
-		if (box >= layout_tree.boxes.size()) {
-			smooth_scrolls.remove_at(i);
-			continue;
-		}
-		const Vector2 cur = box == 0 ? document_scroll : layout_tree.boxes[box].scroll_offset;
-		const Vector2 diff = s.target - cur;
-		if (diff.length() < 0.5f) {
-			_scroll_box_by(box, diff);
-			smooth_scrolls.remove_at(i);
-		} else if (!_scroll_box_by(box, diff * k)) {
-			smooth_scrolls.remove_at(i);
-		}
-	}
-	queue_update();
 }
 
 void HtmlView::set_virtual_cursor_enabled(bool p_enabled) {

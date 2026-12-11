@@ -213,6 +213,8 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_target"), &HtmlEvent::get_target);
 	ClassDB::bind_method(D_METHOD("get_current_target"), &HtmlEvent::get_current_target);
 	ClassDB::bind_method(D_METHOD("get_related_target"), &HtmlEvent::get_related_target);
+	ClassDB::bind_method(D_METHOD("get_snap_target_block"), &HtmlEvent::get_snap_target_block);
+	ClassDB::bind_method(D_METHOD("get_snap_target_inline"), &HtmlEvent::get_snap_target_inline);
 	ClassDB::bind_method(D_METHOD("get_event_phase"), &HtmlEvent::get_event_phase);
 	ClassDB::bind_method(D_METHOD("get_bubbles"), &HtmlEvent::get_bubbles);
 	ClassDB::bind_method(D_METHOD("get_cancelable"), &HtmlEvent::get_cancelable);
@@ -255,6 +257,8 @@ void HtmlEvent::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "target", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_target");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "current_target", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_current_target");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "related_target", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_related_target");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "snap_target_block", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_snap_target_block");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "snap_target_inline", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_snap_target_inline");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "event_phase"), "", "get_event_phase");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bubbles"), "", "get_bubbles");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cancelable"), "", "get_cancelable");

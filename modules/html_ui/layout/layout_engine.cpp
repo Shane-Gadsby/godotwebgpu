@@ -50,6 +50,11 @@ Rect2 Box::padding_rect() const {
 			MAX(0.0f, border_rect.size.x - border.left - border.right), MAX(0.0f, border_rect.size.y - border.top - border.bottom));
 }
 
+Rect2 Box::scrollport_rect() const {
+	const Rect2 pr = padding_rect();
+	return Rect2(pr.position.x + scrollbar.left, pr.position.y + scrollbar.top, MAX(0.0f, pr.size.x - scrollbar.left - scrollbar.right), MAX(0.0f, pr.size.y - scrollbar.top - scrollbar.bottom));
+}
+
 Rect2 Box::margin_rect() const {
 	return Rect2(border_rect.position.x - margin.left, border_rect.position.y - margin.top,
 			border_rect.size.x + margin.left + margin.right, border_rect.size.y + margin.top + margin.bottom);
@@ -655,6 +660,7 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		Rect2 pr = bx2.padding_rect();
 		Rect2 all = have_children ? ink.merge(children_ink) : ink;
 		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x), MAX(pr.size.y, all.position.y + all.size.y - pr.position.y));
+		p_ctx.tree.scroll_containers.push_back(p_box);
 	} else {
 		bx2.scroll_size = Vector2(bx2.padding_rect().size.x, bx2.padding_rect().size.y);
 	}
@@ -704,6 +710,7 @@ void FlowCtx::layout_root(const Vector2 &p_viewport) {
 		}
 		b(kv.key).border_rect = u;
 	}
+	tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(*this, 0);
 	tree.document_scroll_size = Vector2(MAX(p_viewport.x, ink.position.x + ink.size.x), MAX(p_viewport.y, ink.position.y + ink.size.y));
 }
@@ -1158,6 +1165,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		return true;
 	}
 
+	r_tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(ctx, 0);
 	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x, ink.position.x + ink.size.x), MAX(p_viewport.y, ink.position.y + ink.size.y));
 	return true;

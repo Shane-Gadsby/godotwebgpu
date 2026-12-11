@@ -623,7 +623,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Wheel, touch and scrolling
 
-BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta) const {
+BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r_contained) const {
+	if (r_contained) {
+		*r_contained = false;
+	}
 	BoxId b = INVALID_BOX;
 	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_start);
 	if (it) {
@@ -648,6 +651,15 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta) const {
 		const bool x_ok = p_delta.x != 0.0f && can_x && (p_delta.x > 0.0f ? cur.x < max_scroll.x - 0.01f : cur.x > 0.01f);
 		if (y_ok || x_ok) {
 			return b;
+		}
+		// A scroll container that can scroll along an axis the input is on, but is at its end, passes the scroll on to the one
+		// outside it unless overscroll-behavior says it does not.
+		const ComputedStyle *os = b == 0 ? _style_of(_root_element()) : box.style;
+		if (os && ((p_delta.y != 0.0f && can_y && os->overscroll_behavior[1] != 0) || (p_delta.x != 0.0f && can_x && os->overscroll_behavior[0] != 0))) {
+			if (r_contained) {
+				*r_contained = true;
+			}
+			return INVALID_BOX;
 		}
 	}
 	return INVALID_BOX;
@@ -678,6 +690,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 	_position_slots();
 	paint_forced = true;
 	queue_update();
+	scroller.moved(*this, p_box);
 	if (event_node != INVALID_NODE) {
 		_fire("scroll", event_node, p_box == 0, false);
 	}
@@ -724,10 +737,13 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 			accept_event();
 			return;
 		}
-		const BoxId box = _find_scroll_box(node, delta);
+		bool contained = false;
+		const BoxId box = _find_scroll_box(node, delta, &contained);
 		if (box != INVALID_BOX) {
-			_scroll_box_by(box, delta);
+			scroller.scroll_by(*this, box, delta, HtmlUI::ScrollController::SOURCE_WHEEL);
 			accept_event();
+		} else if (contained) {
+			accept_event(); // overscroll-behavior: the wheel stops here, and does not reach a Control around the view either
 		}
 	} else {
 		accept_event();
@@ -753,6 +769,9 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				if (touch.box == INVALID_BOX) {
 					touch.box = _find_scroll_box(node, Vector2(-1, -1));
 				}
+				if (touch.box != INVALID_BOX) {
+					scroller.cancel(*this, touch.box); // a finger stops a snap or smooth animation where it is
+				}
 				if (!(allowed & (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y))) {
 					touch.box = INVALID_BOX; // touch-action: none, or a gesture or drag has it
 				}
@@ -760,6 +779,10 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 		} else if (touch.active && touch.index == t->get_index()) {
 			touch.active = false;
 			touch.inertia = touch.box != INVALID_BOX && touch.velocity.length() > 60.0f;
+			if (touch.box != INVALID_BOX && scroller.snaps(*this, touch.box)) {
+				touch.inertia = false; // a snapping container does not coast: the fling picks the snap position it lands on
+				scroller.fling(*this, touch.box, touch.velocity);
+			}
 		}
 	} else if (d.is_valid() && touch.active && touch.index == d->get_index()) {
 		if (touch.box != INVALID_BOX) {
@@ -805,8 +828,13 @@ bool HtmlView::_scroll_for_key(const Ref<InputEventKey> &p_event) {
 			return false;
 	}
 	NodeId start = _alive(focused) ? focused.id : (_alive(hovered) ? hovered.id : _root_element());
-	const BoxId box = _find_scroll_box(start, delta);
-	return box != INVALID_BOX && _scroll_box_by(box, delta);
+	bool contained = false;
+	const BoxId box = _find_scroll_box(start, delta, &contained);
+	if (box == INVALID_BOX) {
+		return contained;
+	}
+	const bool paging = p_event->get_keycode() == Key::PAGEUP || p_event->get_keycode() == Key::PAGEDOWN;
+	return scroller.scroll_by(*this, box, delta, paging ? HtmlUI::ScrollController::SOURCE_PAGE : HtmlUI::ScrollController::SOURCE_KEY);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1083,7 +1111,7 @@ bool HtmlView::navigate_spatial(Direction p_direction) {
 	return _spatial_impl(p_direction, trapped);
 }
 
-void HtmlView::scroll_node_into_view(NodeId p_node) {
+void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 	update_now();
 	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
@@ -1107,50 +1135,64 @@ void HtmlView::scroll_node_into_view(NodeId p_node) {
 		Rect2 target = _rect_of(p_node, true);
 		target.position -= Vector2(margin.w, margin.x);
 		target.size += Vector2(margin.w + margin.y, margin.x + margin.z);
-		Rect2 client = b == 0 ? Rect2(Vector2(), get_size()) : layout_tree.boxes[b].padding_rect();
+		Rect2 client = b == 0 ? Rect2(Vector2(), get_size()) : layout_tree.boxes[b].scrollport_rect();
 		if (b != 0) {
 			client.position -= _scroll_of_ancestors(b);
 		}
 		// What the virtual keyboard covers is not visible, whichever container it is that has to scroll.
 		client.size.y = MAX(0.0f, MIN(client.position.y + client.size.y, get_size().y - vk_inset) - client.position.y);
-		Vector2 delta;
-		if (target.position.y < client.position.y) {
-			delta.y = target.position.y - client.position.y;
-		} else if (target.position.y + target.size.y > client.position.y + client.size.y) {
-			delta.y = MIN(target.position.y - client.position.y, target.position.y + target.size.y - (client.position.y + client.size.y));
-		}
-		if (target.position.x < client.position.x) {
-			delta.x = target.position.x - client.position.x;
-		} else if (target.position.x + target.size.x > client.position.x + client.size.x) {
-			delta.x = MIN(target.position.x - client.position.x, target.position.x + target.size.x - (client.position.x + client.size.x));
-		}
-		if (delta == Vector2()) {
-			continue;
-		}
-		// `scroll-behavior: smooth` on the container eases there over the next frames.
-		const NodeId owner = b == 0 ? INVALID_NODE : layout_tree.boxes[b].node;
+		// scroll-padding shrinks the region the target has to lie in.
 		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
-		if (container_style && container_style->scroll_behavior == 1) {
-			const Vector2 cur = b == 0 ? document_scroll : layout_tree.boxes[b].scroll_offset;
-			const Vector2 goal = (cur + delta).clamp(Vector2(), max_scroll);
-			bool found = false;
-			for (SmoothScroll &s : smooth_scrolls) {
-				if (s.node == owner) {
-					s.target = goal;
-					found = true;
+		if (container_style) {
+			const float pad[4] = {
+				container_style->scroll_padding[0].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[0].resolve(client.size.y),
+				container_style->scroll_padding[1].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[1].resolve(client.size.x),
+				container_style->scroll_padding[2].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[2].resolve(client.size.y),
+				container_style->scroll_padding[3].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[3].resolve(client.size.x),
+			};
+			client.position += Vector2(pad[3], pad[0]);
+			client.size -= Vector2(pad[3] + pad[1], pad[0] + pad[2]);
+		}
+		Vector2 delta;
+		if (p_align_start) {
+			// An in-page link puts the target at the start of the scrollport, as far as the scroll range allows.
+			delta.y = target.position.y - client.position.y;
+			if (target.position.x < client.position.x || target.position.x + target.size.x > client.position.x + client.size.x) {
+				delta.x = target.position.x - client.position.x;
+			}
+		} else {
+			if (target.position.y < client.position.y) {
+				delta.y = target.position.y - client.position.y;
+			} else if (target.position.y + target.size.y > client.position.y + client.size.y) {
+				delta.y = MIN(target.position.y - client.position.y, target.position.y + target.size.y - (client.position.y + client.size.y));
+			}
+			if (target.position.x < client.position.x) {
+				delta.x = target.position.x - client.position.x;
+			} else if (target.position.x + target.size.x > client.position.x + client.size.x) {
+				delta.x = MIN(target.position.x - client.position.x, target.position.x + target.size.x - (client.position.x + client.size.x));
+			}
+		}
+		Vector2 goal = scroller.destination(*this, b) + delta;
+		// A snap container puts the target (or the snap area it is in) at its alignment, not just in view.
+		if (scroller.snap_style(*this, b)) {
+			for (NodeId a = p_node; a != INVALID_NODE && dom.is_alive(a) && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
+				bool found = false;
+				for (int axis = 0; axis < 2; axis++) {
+					float pos = 0.0f;
+					if ((axis == 0 ? delta.x != 0.0f : delta.y != 0.0f) && scroller.snap_position_of(*this, b, a, axis, pos)) {
+						goal[axis] = pos;
+						found = true;
+					}
+				}
+				if (found) {
 					break;
 				}
 			}
-			if (!found) {
-				SmoothScroll s;
-				s.node = owner;
-				s.target = goal;
-				smooth_scrolls.push_back(s);
-			}
-			queue_update();
+		}
+		if (delta == Vector2() && goal == scroller.destination(*this, b)) {
 			continue;
 		}
-		_scroll_box_by(b, delta);
+		scroller.scroll_to(*this, b, goal, HtmlUI::ScrollController::SOURCE_FOCUS);
 	}
 }
 
@@ -1186,6 +1228,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		drag_drop.node_removed(*this, n);
 		pointers.node_removed(*this, n);
 		scroll_positions.erase(n);
+		scroller.node_removed(n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
 			sheets_dirty = true;
 		}
@@ -1212,7 +1255,7 @@ void HtmlView::_clear_interaction_state() {
 	group_memory.clear();
 	prompt_keys.clear();
 	prompts_seen_version = UINT64_MAX;
-	smooth_scrolls.clear();
+	scroller.clear();
 	hold = Hold();
 	mouse_hold_press = false;
 	cursor_node = INVALID_NODE;
@@ -1349,7 +1392,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 						}
 					}
 					dom.set_state(target, STATE_TARGET, true);
-					scroll_node_into_view(target);
+					scroll_node_into_view(target, true);
 				}
 			}
 			return;

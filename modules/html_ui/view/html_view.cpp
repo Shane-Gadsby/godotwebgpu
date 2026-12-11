@@ -547,6 +547,7 @@ void HtmlView::_update(bool p_force) {
 			}
 		}
 		_apply_scroll_offsets();
+		scroller.after_layout(*this);
 		_position_slots();
 	} else if (root != INVALID_NODE && slots_dirty) {
 		_position_slots();
@@ -653,7 +654,7 @@ void HtmlView::_frame(double p_delta) {
 	}
 	_hold_tick(p_delta);
 	_tick_scroll_comfort(p_delta);
-	_tick_smooth_scroll(p_delta);
+	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
@@ -700,8 +701,29 @@ Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 		return Vector2(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
 	}
 	const Box &b = layout_tree.boxes[p_box];
-	const Vector2 client = b.padding_rect().size;
+	const Vector2 client = b.scrollport_rect().size;
 	return Vector2(MAX(0.0f, b.scroll_size.x - client.x), MAX(0.0f, b.scroll_size.y - client.y));
+}
+
+Vector2 HtmlView::_scrollport_size(BoxId p_box) const {
+	if (p_box == 0 || p_box >= layout_tree.boxes.size()) {
+		return get_size();
+	}
+	return layout_tree.boxes[p_box].scrollport_rect().size;
+}
+
+void HtmlView::_set_scroll_quiet(BoxId p_box, const Vector2 &p_offset) {
+	if (p_box >= layout_tree.boxes.size()) {
+		return;
+	}
+	if (p_box == 0) {
+		document_scroll = p_offset;
+	} else if (layout_tree.boxes[p_box].node != INVALID_NODE) {
+		scroll_positions[layout_tree.boxes[p_box].node] = p_offset;
+	}
+	layout_tree.boxes[p_box].scroll_offset = p_offset;
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
+	paint_forced = true;
 }
 
 Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
@@ -1193,6 +1215,64 @@ void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
 	Control::drop_data(p_point, p_data);
 }
 
+static HtmlUI::ScrollController::Behavior to_scroll_behavior(HtmlView::ScrollBehavior p_behavior) {
+	return p_behavior == HtmlView::SCROLL_BEHAVIOR_INSTANT ? HtmlUI::ScrollController::BEHAVIOR_INSTANT : (p_behavior == HtmlView::SCROLL_BEHAVIOR_SMOOTH ? HtmlUI::ScrollController::BEHAVIOR_SMOOTH : HtmlUI::ScrollController::BEHAVIOR_AUTO);
+}
+
+// <html> and <body> stand for the document, as they do in a browser, unless the body scrolls by itself.
+NodeId HtmlView::_scroller_node(NodeId p_node) const {
+	if (p_node == INVALID_NODE || p_node == _root_element()) {
+		return INVALID_NODE;
+	}
+	if (p_node == dom.get_body()) {
+		const ComputedStyle *st = _style_of(p_node);
+		const ComputedStyle *root = _style_of(_root_element());
+		if (!st || !st->is_scroll_container() || (root && !root->is_scroll_container() && st->overflow_y == OVERFLOW_VISIBLE)) {
+			return INVALID_NODE;
+		}
+	}
+	return p_node;
+}
+
+void HtmlView::scroll_node_to(NodeId p_node, const Vector2 &p_position, ScrollBehavior p_behavior) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
+		return;
+	}
+	scroller.scroll_to(*this, box, p_position, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+}
+
+void HtmlView::scroll_node_by(NodeId p_node, const Vector2 &p_delta, ScrollBehavior p_behavior) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
+		return;
+	}
+	scroller.scroll_to(*this, box, scroller.destination(*this, box) + p_delta, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+}
+
+Vector2 HtmlView::get_node_scroll(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	return box == INVALID_BOX ? Vector2() : scroller._current(*this, box);
+}
+
+Vector2 HtmlView::get_node_scroll_size(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX) {
+		return Vector2();
+	}
+	return box == 0 ? layout_tree.document_scroll_size : layout_tree.boxes[box].scroll_size;
+}
+
+Vector2 HtmlView::get_node_client_size(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	return box == INVALID_BOX ? Vector2() : _scrollport_size(box);
+}
+
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	update_now();
 	document_scroll = p_offset.clamp(Vector2(), _max_scroll(0));
@@ -1621,6 +1701,8 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
+	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
+	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
@@ -1657,6 +1739,9 @@ void HtmlView::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_AUTO);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_INSTANT);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_SMOOTH);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_MSDF);

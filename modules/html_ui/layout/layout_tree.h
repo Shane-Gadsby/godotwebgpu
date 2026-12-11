@@ -151,6 +151,9 @@ struct Box {
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
 	Vector2 scroll_offset; // current scroll position (set by the view)
+	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
+	// includes it). Zero for overlay scrollbars.
+	EdgeSizes scrollbar;
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -231,6 +234,7 @@ struct Box {
 
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
+	Rect2 scrollport_rect() const; // the padding box less the scrollbars: what scrolls
 	Rect2 margin_rect() const;
 };
 
@@ -261,6 +265,8 @@ public:
 	HashMap<BoxId, LocalVector<BoxId>> split_groups;
 	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
 	bool has_sticky = false;
+	// The boxes that are scroll containers (what overflow clips and scrolls), found by the last layout, the document's box 0 not among them.
+	LocalVector<BoxId> scroll_containers;
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
