@@ -37,7 +37,7 @@ func _ready() -> void:
 	_frame.add_event_listener("pointerup", _on_map_up)
 	_equip.equipped.connect(_on_equipped)
 	if "--demo" in OS.get_cmdline_user_args():
-		var demo := load("res://demo.gd").new()
+		var demo: Node = load("res://demo.gd").new()
 		add_child(demo)
 		demo.run(_page)
 

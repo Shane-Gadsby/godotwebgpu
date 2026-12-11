@@ -8,7 +8,7 @@ signal equipped(item: Dictionary, source: HtmlElement)
 
 
 func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
-	var accepts := data is HtmlDataTransfer and data.has_data("application/x-item") \
+	var accepts: bool = data is HtmlDataTransfer and data.has_data("application/x-item") \
 			and data.get_data("application/x-item").get("equippable", false)
 	modulate = Color(0.7, 1.0, 0.75) if accepts else Color.WHITE
 	return accepts
