@@ -259,10 +259,10 @@ class Tokenizer {
 				exponent = exponent.substr(1);
 			}
 			if (exponent.length() > 4) {
-				return (r_repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float();
+				return CLAMP((r_repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float(), -3.4e38, 3.4e38);
 			}
 		}
-		return r_repr.to_float();
+		return CLAMP(r_repr.to_float(), -3.4e38, 3.4e38); // 1e400 is infinity to strtod; CSS numbers are floats
 	}
 
 	// 4.3.5, after the opening quote has been consumed. Returns false for a bad string.

@@ -38,14 +38,16 @@ float Length::resolve(float p_basis) const {
 	if (kind != FIXED) {
 		return 0.0f;
 	}
+	float r;
 	if (calc.is_valid()) {
-		return Object::cast_to<CalcNode>(calc.ptr())->eval(p_basis);
+		r = Object::cast_to<CalcNode>(calc.ptr())->eval(p_basis);
+	} else {
+		r = px;
+		if (p_basis >= 0.0f && percent != 0.0f) {
+			r += percent * p_basis / 100.0f;
+		}
 	}
-	float r = px;
-	if (p_basis >= 0.0f && percent != 0.0f) {
-		r += percent * p_basis / 100.0f;
-	}
-	return r;
+	return r != r ? 0.0f : CLAMP(r, -CSS_MAX_LENGTH, CSS_MAX_LENGTH); // NaN is 0, infinity is the largest length
 }
 
 bool Length::operator==(const Length &p_other) const {

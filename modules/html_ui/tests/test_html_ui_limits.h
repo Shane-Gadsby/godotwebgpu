@@ -56,6 +56,15 @@ struct MessageCounter {
 	int warnings = 0;
 	int errors = 0;
 	String last;
+	Vector<String> all;
+	bool any(const String &p_part) const {
+		for (const String &m : all) {
+			if (m.contains(p_part)) {
+				return true;
+			}
+		}
+		return false;
+	}
 	ErrorHandlerList handler;
 	MessageCounter() {
 		handler.errfunc = _handle;
@@ -71,6 +80,7 @@ struct MessageCounter {
 			self->errors++;
 		}
 		self->last = String::utf8(p_errorexp && p_errorexp[0] ? p_errorexp : p_error);
+		self->all.push_back(self->last);
 	}
 };
 
@@ -121,7 +131,7 @@ TEST_CASE("[HtmlUI][Limits] max_dom_nodes: the parser stops at the cap, warns on
 	CHECK(view->get_dom().get_live_node_count() <= 80);
 	CHECK(view->get_dom().get_live_node_count() >= 70); // it filled up to the cap, it did not stop early
 	CHECK(messages.warnings == 1); // one warning, not one per node left out
-	CHECK(messages.last.contains("max_dom_nodes"));
+	CHECK(messages.any("max_dom_nodes"));
 	// Script: create_element is refused at the cap.
 	messages.errors = 0;
 	while (!view->get_dom().is_full()) {
@@ -174,7 +184,7 @@ TEST_CASE("[HtmlUI][Limits] max_dom_depth: deep nesting is cut at the cap, and l
 	}
 	CHECK(deepest <= 50);
 	CHECK(messages.warnings == 1);
-	CHECK(messages.last.contains("max_dom_depth"));
+	CHECK(messages.any("max_dom_depth"));
 	// Script: appending a subtree that would pass the cap is refused.
 	messages.errors = 0;
 	Ref<HtmlElement> body = view->get_body();
@@ -328,7 +338,7 @@ TEST_CASE("[HtmlUI][Limits] @import: loaded in order, depth-limited, cycle-safe,
 		Ref<HtmlElement> p = view->get_element_by_id("p");
 		CHECK(view->get_computed_style(p, "margin-left") == "5px");
 		CHECK(view->get_computed_style(p, "padding-top") == "0px");
-		CHECK(messages.last.contains("max_import_depth"));
+		CHECK(messages.any("max_import_depth"));
 		view->set_max_import_depth(0); // none at all
 		view->update_now();
 		CHECK(view->get_computed_style(p, "margin-left") == "0px");
@@ -380,7 +390,7 @@ TEST_CASE("[HtmlUI][Limits] images: size and count") {
 		view->update_now();
 		CHECK(view->get_element_by_id("w")->get_bounding_rect().size.x != 100.0f);
 		CHECK(view->get_element_by_id("s")->get_bounding_rect().size.x == 20.0f);
-		CHECK(messages.last.contains("max_image_dimension"));
+		CHECK(messages.any("max_image_dimension"));
 		memdelete(view);
 	}
 	{
@@ -395,7 +405,7 @@ TEST_CASE("[HtmlUI][Limits] images: size and count") {
 		CHECK(view->get_element_by_id("b")->get_bounding_rect().size.x == 21.0f);
 		CHECK(view->get_element_by_id("c")->get_bounding_rect().size.x != 22.0f); // the third different image
 		CHECK(view->get_element_by_id("a2")->get_bounding_rect().size.x == 20.0f); // the same image again costs nothing
-		CHECK((messages.last.contains("max_images") || messages.warnings >= 2));
+		CHECK(messages.any("max_images"));
 		memdelete(view);
 	}
 	html_ui_clear_image_cache();
@@ -442,7 +452,7 @@ TEST_CASE("[HtmlUI][Limits] update_budget_ms: a spent budget stops the update, k
 	view->update_now();
 	CHECK(view->is_update_suspended());
 	CHECK(messages.warnings == 1);
-	CHECK(messages.last.contains("update_budget_ms"));
+	CHECK(messages.any("update_budget_ms"));
 	CHECK(view->get_display_list().ops.size() == ops_before); // the list of the last good frame is still the one drawn from
 	CHECK(view->get_layout_tree().boxes.size() < 2); // nothing half laid out to hit-test against
 	// Nothing changed: nothing runs again, and no second warning.

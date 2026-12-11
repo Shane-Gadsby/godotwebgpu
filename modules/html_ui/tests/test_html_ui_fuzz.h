@@ -560,4 +560,34 @@ TEST_CASE("[HtmlUI][Fuzz] regression: a font size of a billion pixels is clamped
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Fuzz] regression: numbers and lengths past what a float holds are clamped, so layout and paint stay finite") {
+	// UBSan: String::to_float overflowed an int on a seven hundred million exponent; a billion-px margin minus another gave NaN
+	// positions, which the text server turned into an int.
+	CssTokenList tokens;
+	css_tokenize("1e777777777 1e-777777777 -1e999999999 1e400", tokens);
+	Vector<double> numbers;
+	for (const CssToken &t : tokens) {
+		if (t.type == CSS_TOKEN_NUMBER) {
+			numbers.push_back(t.number);
+		}
+	}
+	REQUIRE(numbers.size() == 4);
+	CHECK(numbers[0] == doctest::Approx(3.4e38));
+	CHECK(numbers[1] == 0.0);
+	CHECK(numbers[2] == doctest::Approx(-3.4e38));
+	CHECK(numbers[3] == doctest::Approx(3.4e38));
+	Quiet quiet;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 300));
+	view->load_html_string("<div id='a' style='width:1e30px;margin-left:-1e30px;margin-right:1e30px;padding:1e300px'>text</div><p id='b' style='margin:calc(1e30px - 1e30px);width:calc(0px / 0)'>y</p>");
+	view->update_now();
+	for (const char *id : { "a", "b" }) {
+		const Rect2 r = view->get_element_by_id(id)->get_bounding_rect();
+		CHECK(r.position.is_finite());
+		CHECK(r.size.is_finite());
+		CHECK(Math::abs(r.size.x) <= 1e8f);
+	}
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFuzz
