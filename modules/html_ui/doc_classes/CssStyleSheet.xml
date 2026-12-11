@@ -15,7 +15,7 @@
 		</method>
 	</methods>
 	<members>
-		<member name="source" type="String" setter="set_source" getter="get_source" default="""">
+		<member name="source" type="String" setter="set_source" getter="get_source" default="&quot;&quot;">
 			The CSS text.
 		</member>
 	</members>
