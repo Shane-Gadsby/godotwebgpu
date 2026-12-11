@@ -120,7 +120,7 @@
 			<return type="Array" />
 			<param index="0" name="element" type="HtmlElement" />
 			<description>
-				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code] and [code]overridden[/code].
+				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code] and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit.
 			</description>
 		</method>
 		<method name="dump_layout">
@@ -139,6 +139,51 @@
 			<return type="Dictionary" />
 			<description>
 				Where the last update spent its time, in microseconds, as [code]{sheets, style, layout, display_list, paint}[/code] (stylesheet collection, style, layout, display list, canvas items). A stage that did not run reads 0. For profiling.
+			</description>
+		</method>
+		<method name="get_update_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				What the last update did, for profiling and the editor's HTML UI debugger tab. The timings of [method get_update_timings] (microseconds: [code]sheets[/code], [code]style[/code], [code]layout[/code], [code]display_list[/code], [code]paint[/code]) and [code]total[/code], and:
+				[code]elements[/code] and [code]boxes[/code] in the DOM and the layout tree; [code]canvas_items[/code] the view's painter has made and [code]recorded_items[/code], [code]kept_items[/code] of the last paint (what was recorded again, what was kept); [code]display_ops[/code] in the display list; [code]restyled_elements[/code] the style engine computed (or shared) in that update; [code]laid_out[/code], [code]full_layout[/code] and [code]relaid_boxes[/code] (the block, flex and grid boxes laid out again, all of them after a full layout); [code]painted[/code]; [code]incremental_layouts[/code] and [code]full_layouts[/code] since the view was made; [code]update_serial[/code] (counts updates, so a graph can tell a new one from none) and [code]frame_draw_calls[/code] (the whole frame's draw calls, all viewports: the rendering server does not count them per view). With [method set_debug_draw] set to [constant DEBUG_DRAW_OVERDRAW] it also has [code]overdraw_max_layers[/code], [code]overdraw_average_layers[/code], [code]covered_area[/code] and [code]overdrawn_area[/code] (px squared, at 4 px cell resolution).
+			</description>
+		</method>
+		<method name="get_css_warnings">
+			<return type="Array" />
+			<description>
+				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code] or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect.
+			</description>
+		</method>
+		<method name="set_debug_draw">
+			<return type="void" />
+			<param index="0" name="mode" type="int" enum="HtmlView.DebugDraw" />
+			<description>
+				Tints what the view paints: [constant DEBUG_DRAW_OVERDRAW] colours every painted area by how many layers cover it, [constant DEBUG_DRAW_PAINT_FLASH] flashes the regions an update recorded again.
+			</description>
+		</method>
+		<method name="get_debug_draw" qualifiers="const">
+			<return type="int" enum="HtmlView.DebugDraw" />
+			<description>
+			</description>
+		</method>
+		<method name="highlight_element">
+			<return type="void" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+				Draws the element's margin, border, padding and content boxes over the page, with a label, as a browser's inspector does. The editor's debugger tab uses it to show the element selected there.
+			</description>
+		</method>
+		<method name="clear_highlight">
+			<return type="void" />
+			<description>
+				Takes the highlight (and the lighter hover highlight) away.
+			</description>
+		</method>
+		<method name="get_element_at">
+			<return type="HtmlElement" />
+			<param index="0" name="point" type="Vector2" />
+			<description>
+				The element a click at [param point] (in the view's own coordinates) would reach, or [code]null[/code].
 			</description>
 		</method>
 		<method name="get_focused_element">
@@ -332,6 +377,15 @@
 		</constant>
 		<constant name="TEXT_RENDERING_MSDF" value="2" enum="TextRendering">
 			Always MSDF glyphs.
+		</constant>
+		<constant name="DEBUG_DRAW_NONE" value="0" enum="DebugDraw">
+			The page as it is.
+		</constant>
+		<constant name="DEBUG_DRAW_OVERDRAW" value="1" enum="DebugDraw">
+			Every painted area is tinted by how many painted layers (backgrounds, borders, shadows, images, text) cover it: blue 1, green 2, yellow 3, orange 4, red 5 or more. Clips and transforms are honoured. The numbers are in [method get_update_stats].
+		</constant>
+		<constant name="DEBUG_DRAW_PAINT_FLASH" value="2" enum="DebugDraw">
+			The regions an update recorded again flash red and fade out over about half a second. The first flash is the whole view, when the mode is turned on. The granularity is the painter's: a run of paint operations that changed is recorded again as a whole.
 		</constant>
 		<constant name="DIR_UP" value="0" enum="Direction">
 

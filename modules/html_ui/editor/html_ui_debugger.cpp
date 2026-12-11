@@ -114,13 +114,17 @@ void HtmlUIProfilerGraph::_notification(int p_what) {
 			draw_string(font, Point2(2, y + fs / 2 - 1), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 2, Color(1, 1, 1, 0.6));
 		}
 	}
-	// The legend, with the last value.
+	// The legend, with the largest value on the graph.
 	float lx = plot.position.x;
 	for (int s = 0; s < series.size(); s++) {
 		draw_rect(Rect2(Point2(lx, 4), Size2(fs - 2, fs - 2)), series[s].color);
 		String text = series[s].name;
 		if (!samples.is_empty()) {
-			text += " " + String::num(samples[samples.size() - 1][s], 2);
+			float high = 0.0f;
+			for (const Vector<float> &sample : samples) {
+				high = MAX(high, sample[s]);
+			}
+			text += " max " + String::num(high, high < 10 ? 2 : 0);
 		}
 		if (font.is_valid()) {
 			draw_string(font, Point2(lx + fs, fs + 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 2, Color(1, 1, 1, 0.85));
@@ -579,7 +583,10 @@ void HtmlUIDebuggerTab::_views(const Array &p_views) {
 	updating_ui = false;
 	if (p_views.is_empty()) {
 		_set_status(TTR("The game has no HtmlView in its scene tree."));
-	} else if (changed || dom_items.is_empty()) {
+	} else {
+		_set_status(vformat(TTR("%d HtmlView(s) in the running game."), p_views.size()));
+	}
+	if (!p_views.is_empty() && (changed || dom_items.is_empty())) {
 		selected_node = -1;
 		_request_tree();
 		_request_warnings();
@@ -1074,7 +1081,8 @@ void HtmlUIDebuggerTab::_profile_toggled(bool p_on) {
 
 void HtmlUIDebuggerTab::_pane_changed(int p_tab) {
 	// The numbers only flow while the profiler is on screen.
-	const bool want = panes->get_child(p_tab) && panes->get_child(p_tab)->get_name() == String(TTR("Profiler"));
+	Control *pane = panes->get_tab_control(p_tab);
+	const bool want = pane && pane->get_name() == String(TTR("Profiler"));
 	if (want != profile_toggle->is_pressed()) {
 		profile_toggle->set_pressed(want); // Emits toggled.
 	}

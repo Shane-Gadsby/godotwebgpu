@@ -97,6 +97,16 @@ TEST_CASE("[HtmlUI][Tooling][EditorTools] moving an absolutely positioned elemen
 	CHECK(props_text(r.properties) == "right: 270px");
 }
 
+TEST_CASE("[HtmlUI][Tooling][EditorTools] a drag lands on whole pixels unless it snapped") {
+	VisualTarget t = absolute_target();
+	VisualEditResult r = VisualEdit::drag(t, VH_MOVE, Vector2(7.4f, -2.6f), nullptr, 0);
+	CHECK(props_text(r.properties) == "left: 17px; top: 17px");
+	VisualSnap snap;
+	snap.x.push_back(140.5f);
+	r = VisualEdit::drag(t, VH_MOVE, Vector2(28.0f, 0), &snap, 6); // left edge 138 -> the line at 140.5
+	CHECK(props_text(r.properties) == "left: 40.5px");
+}
+
 TEST_CASE("[HtmlUI][Tooling][EditorTools] moving an element in the flow or a relative one") {
 	VisualTarget flow;
 	flow.border_rect = Rect2(8, 8, 200, 30);

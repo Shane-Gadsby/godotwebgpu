@@ -515,6 +515,7 @@ void HtmlUIEditorTools::build_overlay(Control *p_stage) {
 }
 
 void HtmlUIEditorTools::build_tabs(TabContainer *p_tabs) {
+	p_tabs->set_custom_minimum_size(Size2(540, 0) * EDSCALE); // Five tabs fit side by side.
 	VBoxContainer *box = memnew(VBoxContainer);
 	box->set_name(TTR("Warnings"));
 	p_tabs->add_child(box);
@@ -602,6 +603,8 @@ void HtmlUIEditorTools::_visual_update(const PackedStringArray &p_names, const P
 	if (el.is_null()) {
 		return;
 	}
+	editor->overlay->clear_selection(); // The element is being moved: the box of where it was no longer applies.
+	editor->overlay->clear_hover();
 	// A property written by an earlier update of this drag and not by this one goes back.
 	for (int i = live_properties.size() - 1; i >= 0; i--) {
 		if (!p_names.has(live_properties[i])) {
@@ -866,13 +869,18 @@ HtmlUIKeyframesPanel::HtmlUIKeyframesPanel(HtmlUIEditorTools *p_tools) :
 	play->set_text(TTR("Play"));
 	play->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIKeyframesPanel::_play_toggled));
 	row->add_child(play);
+	HBoxContainer *scrub_row = memnew(HBoxContainer);
+	add_child(scrub_row);
+	Label *scrub_label = memnew(Label);
+	scrub_label->set_text(TTR("Scrub"));
+	scrub_row->add_child(scrub_label);
 	scrub = memnew(HSlider);
 	scrub->set_min(0);
 	scrub->set_max(1);
 	scrub->set_step(0.001);
 	scrub->set_h_size_flags(SIZE_EXPAND_FILL);
 	scrub->connect(SceneStringName(value_changed), callable_mp(this, &HtmlUIKeyframesPanel::_scrub_changed));
-	row->add_child(scrub);
+	scrub_row->add_child(scrub);
 
 	values = memnew(Tree);
 	values->set_columns(2);

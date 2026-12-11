@@ -282,6 +282,14 @@ VisualEditResult VisualEdit::drag(const VisualTarget &p_target, VisualHandle p_h
 		}
 	}
 
+	// A drag by the mouse lands on whole pixels, unless a snap line put it somewhere else.
+	if (hit_x.is_empty()) {
+		d.x = Math::round(d.x);
+	}
+	if (hit_y.is_empty()) {
+		d.y = Math::round(d.y);
+	}
+
 	Rect2 r = old_rect;
 	if (moves) {
 		r.position += d;

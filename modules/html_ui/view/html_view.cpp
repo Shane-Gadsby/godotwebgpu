@@ -458,6 +458,7 @@ void HtmlView::_update(bool p_force) {
 	if (sheets_dirty) {
 		_collect_document_sheets();
 		_rebuild_sheet_entries();
+		_tooling_warn_css();
 		style_engine.set_sheets(sheet_entries);
 		sheets_dirty = false;
 		fonts_dirty = true;

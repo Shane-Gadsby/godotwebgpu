@@ -45,6 +45,7 @@
 #include "html_input_glyphs.h"
 
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "scene/gui/control.h"
 
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
@@ -306,6 +307,8 @@ private:
 	void _tooling_enter_tree();
 	void _tooling_exit_tree();
 	void _tooling_free();
+	void _tooling_warn_css();
+	HashSet<String> warned_css; // the lint findings already reported to the debugger
 	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
 	void _tooling_tick(double p_delta);
 	void _tooling_draw();

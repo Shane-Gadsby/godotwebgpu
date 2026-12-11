@@ -37,6 +37,7 @@
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
+#include "core/debugger/engine_debugger.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -181,6 +182,36 @@ Array HtmlView::get_css_warnings() {
 		}
 	}
 	return result;
+}
+
+// While the game runs under the editor's debugger, each ignored declaration of the sheets is reported once as a warning that
+// names its CSS file and line, so it lands in the debugger's Errors tab (`html_ui/debug/warn_unsupported_css`).
+void HtmlView::_tooling_warn_css() {
+#ifdef DEBUG_ENABLED
+	if (!EngineDebugger::is_active() || !ProjectSettings::get_singleton() || !GLOBAL_GET("html_ui/debug/warn_unsupported_css")) {
+		return;
+	}
+	HashSet<const CssStyleSheetData *> seen;
+	for (const StyleSheetEntry &e : sheet_entries) {
+		if (!e.sheet || seen.has(e.sheet)) {
+			continue;
+		}
+		seen.insert(e.sheet);
+		Vector<CssWarning> warnings;
+		css_lint_sheet(*e.sheet, warnings);
+		for (const CssWarning &w : warnings) {
+			const Dictionary loc = _locate(e.sheet, w.offset >= 0 ? w.offset : 0);
+			const String file = loc["file"];
+			const int line = w.offset >= 0 ? int(loc["line"]) : w.line;
+			const String key = vformat("%s:%d:%d:%s", file, line, w.column, w.message);
+			if (warned_css.has(key)) {
+				continue;
+			}
+			warned_css.insert(key);
+			_err_print_error("HtmlView", file.utf8().get_data(), line, w.message, false, ERR_HANDLER_WARNING);
+		}
+	}
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
