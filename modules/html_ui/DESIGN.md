@@ -42,7 +42,8 @@ random pages with sharing on and off and compares every computed value).
    cousins under alike parents share too) holds what the matcher can read: the tag, the id and the classes only when a
    selector names them, the state bits selectors test, and the result of each attribute selector and each pseudo-class
    that reads the tree (`:nth-child`, `:first-child`, `:empty`, `:disabled`, `:lang`...), asked of the element itself
-   (the "leaves"; a leaf is only asked of elements its compound could match). The one thing it cannot hold is what a
+   (the "leaves"; a leaf is only asked of elements its compound could match), plus the element's presentational hint text
+   (`css_presentational_hints()`, which includes what a table or the body passes down), interned. The one thing it cannot hold is what a
    sibling combinator (`+`, `~`) reads of the previous siblings: a cascade that walked one is never taken as a donor
    (`css_selector_sibling_combinator_steps()`), so such an element always matches. Not shared at all: elements with an inline
    style, any element when a declaration uses `attr()` in an element rule, when the stylesheets have container queries or `cq`
