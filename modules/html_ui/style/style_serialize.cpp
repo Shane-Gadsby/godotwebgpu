@@ -874,6 +874,14 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTAINER_TYPE:
 			return css_keyword_name(s.container_type, kw_container_type);
+		case CSS_PROP_APPEARANCE:
+			return css_keyword_name(s.appearance, kw_appearance);
+		case CSS_PROP_RESIZE:
+			return css_keyword_name(s.resize, kw_resize);
+		case CSS_PROP_ACCENT_COLOR:
+			return s.accent_auto ? String("auto") : css_serialize_color(s.accent_color);
+		case CSS_PROP_CARET_COLOR:
+			return s.caret_auto ? String("auto") : css_serialize_color(s.caret_color);
 		case CSS_PROP_CONTAINER_NAME: {
 			if (s.container_names.is_empty()) {
 				return "none";

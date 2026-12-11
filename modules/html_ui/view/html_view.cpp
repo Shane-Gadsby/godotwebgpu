@@ -408,8 +408,9 @@ void HtmlView::_update(bool p_force) {
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
 
-	// 3. Style.
+	// 3. Style. The controls' own parts (the thumb of a range, a select's picker) are elements the style pass styles.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
+		forms.sync_parts(*this); // forms
 		const bool changed = style_engine.update(dom, style_result, style_full);
 		style_full = false;
 		if (changed) {
@@ -455,12 +456,28 @@ void HtmlView::_update(bool p_force) {
 				layout_engine.layout(dom, style_result, size, layout_tree);
 			}
 		}
+		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
+		for (int pass = 0; pass < 3; pass++) {
+			const bool placed = forms.place_popup(*this);
+			if (!forms.fit_parts(*this) && !placed) {
+				break;
+			}
+			if (style_engine.update(dom, style_result, false)) {
+				animating = true;
+			}
+			layout_engine.layout(dom, style_result, size, layout_tree);
+		}
 		_apply_scroll_offsets();
 		_position_slots();
 	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
 		layout_tree.clear();
 		display_list.clear();
 		painter.clear();
+	}
+	if (!laid_out && root != INVALID_NODE && forms.popup_needs_placing()) {
+		// The highlighted option of an open picker moved: scroll it into view (nothing else changed, so no layout ran).
+		const bool placed = forms.place_popup(*this);
+		(void)placed;
 	}
 
 	// 5. Display list and canvas items.

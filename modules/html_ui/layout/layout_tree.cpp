@@ -262,8 +262,8 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			continue;
 		}
 		NodeId parent = p_dom.get(bx.node).parent;
-		if (parent == INVALID_NODE) {
-			continue;
+		if (parent == INVALID_NODE || p_dom.get(parent).tag == StringName("option")) {
+			continue; // Blink reports no client rects for the text of an option.
 		}
 		Array &arr = text_rects[parent];
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
@@ -283,7 +283,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = boxes[id];
-		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
+		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT && !p_dom.get(bx.node).internal) {
 			Dictionary e;
 			e["path"] = element_path(p_dom, bx.node);
 			e["id"] = String(p_dom.get(bx.node).id);
@@ -303,6 +303,27 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		for (int i = (int)kids.size() - 1; i >= 0; i--) {
 			stack.push_back(kids[i]);
 		}
+	}
+	// The options of a select that is closed have no box here (they are in its picker, or in its list box); Blink gives them an
+	// empty one, so a page's options are reported the same way.
+	for (NodeId n = 1; n < p_dom.size(); n++) {
+		if (!p_dom.is_alive(n) || p_dom.get(n).type != NODE_ELEMENT || p_dom.get(n).internal || node_to_box.has(n)) {
+			continue;
+		}
+		const StringName &tag = p_dom.get(n).tag;
+		if (tag != StringName("option") && tag != StringName("optgroup")) {
+			continue;
+		}
+		Dictionary e;
+		e["path"] = element_path(p_dom, n);
+		e["id"] = String(p_dom.get(n).id);
+		e["tag"] = String(tag);
+		e["x"] = 0.0f;
+		e["y"] = 0.0f;
+		e["w"] = 0.0f;
+		e["h"] = 0.0f;
+		e["text"] = Array();
+		list.push_back(e);
 	}
 	out["boxes"] = list;
 	return out;

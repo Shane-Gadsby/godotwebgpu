@@ -39,7 +39,6 @@
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
-#include "scene/gui/popup_menu.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
@@ -51,12 +50,19 @@ namespace HtmlUI {
 
 namespace {
 
+bool is_list_box_select(const Dom &p_dom, NodeId p_select) {
+	if (p_dom.has_attribute(p_select, StringName("multiple"))) {
+		return true;
+	}
+	const String *s = p_dom.get_attribute(p_select, StringName("size"));
+	return s && s->strip_edges().is_valid_int() && s->strip_edges().to_int() > 1;
+}
+
 const Color ACCENT = Color(0.0f, 0.4588f, 1.0f, 1.0f); // Chrome's default accent colour, #0075ff
 const Color CONTROL_BORDER = Color(0.4627f, 0.4627f, 0.4627f, 1.0f); // #767676
 const Color PLACEHOLDER_DEFAULT = Color(0.4588f, 0.4588f, 0.4588f, 1.0f); // #757575
 const Color SELECTION_DEFAULT = Color(0.70f, 0.84f, 1.0f, 1.0f);
 const float CARET_BLINK_HALF_PERIOD = 0.53f;
-const float SELECT_ARROW_WIDTH = 18.0f;
 
 struct Names {
 	StringName input{ "input" }, textarea{ "textarea" }, select{ "select" }, option{ "option" }, optgroup{ "optgroup" }, progress{ "progress" }, meter{ "meter" };
@@ -297,60 +303,6 @@ NodeId first_text_child(const Dom &p_dom, NodeId p_node, bool &r_only) {
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The select popup's Godot-side glue: signals need an Object.
-
-class FormPopupHelper : public Object {
-	GDCLASS(FormPopupHelper, Object);
-
-	FormControls *owner = nullptr;
-	ObjectID view_id;
-	NodeId node = INVALID_NODE;
-	uint32_t generation = 0;
-	LocalVector<NodeId> options;
-
-	void _chosen(int p_id) {
-		HtmlView *view = Object::cast_to<HtmlView>(ObjectDB::get_instance(view_id));
-		if (!view || !owner || p_id < 0 || p_id >= (int)options.size()) {
-			return;
-		}
-		Dom &dom = view->get_dom();
-		if (!dom.is_alive(node, generation) || !dom.is_alive(options[p_id])) {
-			return;
-		}
-		owner->select_option(*view, node, options[p_id], true);
-		view->queue_update();
-	}
-
-	void _hidden() {
-		if (owner) {
-			owner->_close_popup();
-		}
-	}
-
-	void _free_self() { memdelete(this); }
-
-protected:
-	static void _bind_methods() {}
-
-public:
-	void setup(FormControls *p_owner, HtmlView *p_view, NodeId p_node, uint32_t p_generation, const LocalVector<NodeId> &p_options) {
-		owner = p_owner;
-		view_id = p_view->get_instance_id();
-		node = p_node;
-		generation = p_generation;
-		options = p_options;
-	}
-	void attach(PopupMenu *p_popup) {
-		p_popup->connect("id_pressed", callable_mp(this, &FormPopupHelper::_chosen));
-		p_popup->connect("popup_hide", callable_mp(this, &FormPopupHelper::_hidden), CONNECT_DEFERRED);
-	}
-	void release() {
-		owner = nullptr;
-		callable_mp(this, &FormPopupHelper::_free_self).call_deferred();
-	}
-};
-
-// ---------------------------------------------------------------------------------------------------------------------
 // Classification
 
 FormControls::Kind FormControls::kind_of(const Dom &p_dom, NodeId p_node) {
@@ -432,29 +384,13 @@ NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
 // State and values
 
 FormControls::~FormControls() {
-	_close_popup();
 }
 
 void FormControls::clear() {
 	states.clear();
-	_close_popup();
-}
-
-void FormControls::_close_popup() {
-	if (popup_id.is_valid()) {
-		Object *o = ObjectDB::get_instance(popup_id);
-		popup_id = ObjectID();
-		if (PopupMenu *pm = Object::cast_to<PopupMenu>(o)) {
-			pm->queue_free();
-		}
-	}
-	if (popup_helper_id.is_valid()) {
-		FormPopupHelper *h = Object::cast_to<FormPopupHelper>(ObjectDB::get_instance(popup_helper_id));
-		popup_helper_id = ObjectID();
-		if (h) {
-			h->release();
-		}
-	}
+	parts_version = UINT64_MAX;
+	popup_node = INVALID_NODE;
+	popup_highlight = INVALID_NODE;
 }
 
 FormControls::State &FormControls::_state(const Dom &p_dom, NodeId p_node) {
@@ -585,6 +521,7 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 			const String s = p_value.strip_edges();
 			const double v = s.is_valid_float() ? s.to_float() : p.min + (p.max - p.min) / 2.0;
 			write_attr_quiet(p_view, dom, p_node, names().value, format_number(range_snap(p, v)));
+			_sync_range(p_view, p_node);
 			_touch(p_view, p_node);
 		} break;
 		case KIND_SELECT: {
@@ -1207,6 +1144,20 @@ bool FormControls::_number_step_key(HtmlView &p_view, NodeId p_node, State &p_st
 // ---------------------------------------------------------------------------------------------------------------------
 // Range, radio and select keys
 
+// A range's track, the filled part before the thumb, the thumb and the rest of the track: a flex row whose two spacers grow
+// by the fraction the value is along the range, so the thumb sits where the value says whatever its own width is.
+void FormControls::_sync_range(HtmlView &p_view, NodeId p_node) {
+	static const PartSpec specs[] = { { "slider-track", -1 }, { "slider-progress", 0 }, { "slider-thumb", 0 }, { "slider-rest", 0 } };
+	LocalVector<NodeId> ids;
+	_ensure_parts(p_view, p_node, specs, 4, ids);
+	const double mn = number_attr(p_view.dom, p_node, names().min, 0.0);
+	const double mx = MAX(mn, number_attr(p_view.dom, p_node, names().max, 100.0));
+	const double v = range_value(p_view.dom, p_node);
+	const double t = mx > mn ? CLAMP((v - mn) / (mx - mn), 0.0, 1.0) : 0.0;
+	_set_part_style(p_view, ids[1], vformat("flex-grow:%s", String::num(t, 6)));
+	_set_part_style(p_view, ids[3], vformat("flex-grow:%s", String::num(1.0 - t, 6)));
+}
+
 bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event) {
 	Dom &dom = p_view.dom;
 	const RangeParams p = range_params(dom, p_node);
@@ -1240,6 +1191,7 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	v = range_snap(p, v);
 	if (v != before) {
 		write_attr_quiet(p_view, dom, p_node, names().value, format_number(v));
+		_sync_range(p_view, p_node);
 		_touch(p_view, p_node);
 		p_view._fire("input", p_node, true, false);
 		p_view._fire("change", p_node, true, false);
@@ -1253,8 +1205,20 @@ bool FormControls::_set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x,
 	if (!it) {
 		return false;
 	}
-	const Rect2 c = p_view.layout_tree.boxes[it->value].content_rect();
-	const float r = MIN(8.0f, c.size.y * 0.5f);
+	// The thumb travels the track less its own width: where the pointer puts its centre is the value.
+	Rect2 c = p_view.layout_tree.boxes[it->value].content_rect();
+	float thumb_w = 16.0f;
+	const NodeId track = _find_part(dom, p_node, "slider-track");
+	const NodeId thumb = _find_part(dom, p_node, "slider-thumb");
+	HashMap<NodeId, BoxId>::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : HashMap<NodeId, BoxId>::ConstIterator();
+	if (tit) {
+		c = p_view.layout_tree.boxes[tit->value].border_rect;
+	}
+	HashMap<NodeId, BoxId>::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : HashMap<NodeId, BoxId>::ConstIterator();
+	if (hit) {
+		thumb_w = p_view.layout_tree.boxes[hit->value].border_rect.size.x;
+	}
+	const float r = thumb_w * 0.5f;
 	const float usable = MAX(1.0f, c.size.x - 2.0f * r);
 	const double t = CLAMP((p_x - c.position.x - r) / usable, 0.0f, 1.0f);
 	const RangeParams p = range_params(dom, p_node);
@@ -1264,103 +1228,12 @@ bool FormControls::_set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x,
 		return false;
 	}
 	write_attr_quiet(p_view, dom, p_node, names().value, nv);
+	_sync_range(p_view, p_node);
 	_touch(p_view, p_node);
 	if (p_fire) {
 		p_view._fire("input", p_node, true, false);
 	}
 	return true;
-}
-
-bool FormControls::_select_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event) {
-	Dom &dom = p_view.dom;
-	LocalVector<NodeId> options;
-	collect_options(dom, p_node, options);
-	const Key kc = p_event->get_keycode();
-	if (kc == Key::SPACE || kc == Key::ENTER || kc == Key::KP_ENTER || (kc == Key::DOWN && p_event->is_alt_pressed()) || (kc == Key::UP && p_event->is_alt_pressed())) {
-		_open_select_popup(p_view, p_node);
-		return true;
-	}
-	if (options.is_empty()) {
-		return false;
-	}
-	const NodeId cur = selected_option(dom, p_node);
-	int idx = 0;
-	for (uint32_t i = 0; i < options.size(); i++) {
-		if (options[i] == cur) {
-			idx = i;
-		}
-	}
-	int step = 0;
-	int target = idx;
-	switch (kc) {
-		case Key::UP:
-		case Key::LEFT:
-			step = -1;
-			break;
-		case Key::DOWN:
-		case Key::RIGHT:
-			step = 1;
-			break;
-		case Key::HOME:
-			target = -1;
-			step = 1;
-			break;
-		case Key::END:
-			target = options.size();
-			step = -1;
-			break;
-		default: {
-			// Type-ahead: the next option that starts with the typed character.
-			const char32_t u = p_event->get_unicode();
-			if (u < 32 || p_event->is_ctrl_pressed() || p_event->is_meta_pressed()) {
-				return false;
-			}
-			const String c = String::chr(u).to_lower();
-			for (int k = 1; k <= (int)options.size(); k++) {
-				const int i = (idx + k) % options.size();
-				if (!dom.has_attribute(options[i], names().disabled) && option_label(dom, options[i]).to_lower().begins_with(c)) {
-					select_option(p_view, p_node, options[i], true);
-					break;
-				}
-			}
-			return true;
-		}
-	}
-	for (int i = target + step; i >= 0 && i < (int)options.size(); i += step) {
-		if (!dom.has_attribute(options[i], names().disabled)) {
-			select_option(p_view, p_node, options[i], true);
-			break;
-		}
-	}
-	return true;
-}
-
-void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node) {
-	Dom &dom = p_view.dom;
-	if (!p_view.is_inside_tree() || is_disabled(dom, p_node)) {
-		return;
-	}
-	_close_popup();
-	LocalVector<NodeId> options;
-	collect_options(dom, p_node, options);
-	if (options.is_empty()) {
-		return;
-	}
-	PopupMenu *pm = memnew(PopupMenu);
-	const NodeId selected = selected_option(dom, p_node);
-	for (uint32_t i = 0; i < options.size(); i++) {
-		pm->add_radio_check_item(option_label(dom, options[i]), i);
-		pm->set_item_checked(i, options[i] == selected);
-		pm->set_item_disabled(i, dom.has_attribute(options[i], names().disabled));
-	}
-	FormPopupHelper *helper = memnew(FormPopupHelper);
-	helper->setup(this, &p_view, p_node, dom.get(p_node).generation, options);
-	helper->attach(pm);
-	popup_id = pm->get_instance_id();
-	popup_helper_id = helper->get_instance_id();
-	p_view.add_child(pm);
-	const Rect2 r = p_view._rect_of(p_node, true);
-	pm->popup_on_parent(Rect2i(Point2i(p_view.get_global_position() + r.position + Vector2(0, r.size.y)), Size2i((int)r.size.x, 0)));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1429,7 +1302,7 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 // ---------------------------------------------------------------------------------------------------------------------
 // Pointer
 
-bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, const Ref<InputEventMouseButton> &p_event) {
+bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Ref<InputEventMouseButton> &p_event) {
 	Dom &dom = p_view.dom;
 	if (p_event->get_button_index() != MouseButton::LEFT) {
 		return false;
@@ -1452,6 +1325,30 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, const Ref<InputE
 	}
 	const Vector2 pos = p_event->get_position() + p_view._scroll_of_ancestors(it->value);
 	if (kind == KIND_SELECT) {
+		// A click on an option of the open picker chooses it; anywhere else on the select opens or closes the picker.
+		if (popup_node == node) {
+			for (NodeId o = p_hit; o != INVALID_NODE && o != node; o = dom.get(o).parent) {
+				if (dom.get(o).tag == names().option && !dom.get(o).internal) {
+					if (_option_usable(dom, o)) {
+						select_option(p_view, node, o, true);
+						close_popup(p_view);
+					}
+					return true;
+				}
+			}
+			if (dom.get(p_hit).internal) {
+				for (NodeId o = p_hit; o != INVALID_NODE && o != node; o = dom.get(o).parent) {
+					if (dom.get(o).tag == StringName("-godot-pe-picker")) {
+						return true; // The picker's own padding or scroll bar.
+					}
+				}
+			}
+			close_popup(p_view);
+			return true;
+		}
+		if (is_list_box_select(dom, node)) {
+			return _list_press(p_view, node, p_hit, p_event);
+		}
 		_open_select_popup(p_view, node);
 		return true;
 	}
@@ -1757,8 +1654,8 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 		}
 		_touch(p_view, p_old);
 	}
-	if (p_old != INVALID_NODE && dom.is_alive(p_old) && kind_of(dom, p_old) == KIND_SELECT) {
-		_close_popup();
+	if (popup_node != INVALID_NODE && p_new != popup_node) {
+		close_popup(p_view);
 	}
 	if (p_new != INVALID_NODE && dom.is_alive(p_new) && is_text_field(dom, p_new)) {
 		State &st = _state(dom, p_new);
@@ -2099,10 +1996,6 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 
 	// Geometry.
 	Rect2 content = box.content_rect();
-	if (p_kind == KIND_SELECT) {
-		content.position.x += 2.0f;
-		content.size.x = MAX(0.0f, content.size.x - SELECT_ARROW_WIDTH - 2.0f);
-	}
 	const bool geometry_changed = content.size != st.content.size || Math::abs(content.position.x - st.content.position.x) > 0.01f || Math::abs(content.position.y - st.content.position.y) > 0.01f;
 	st.content = content;
 
@@ -2335,21 +2228,9 @@ bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, Box
 	}
 	const Kind kind = kind_of(p_dom, box.node);
 	switch (kind) {
-		case KIND_CHECKBOX:
-		case KIND_RADIO:
-			_paint_checkbox(p_dom, p_tree, p_box, kind == KIND_RADIO, r_ops);
-			return true;
-		case KIND_RANGE:
-			_paint_range(p_dom, p_tree, p_box, r_ops);
-			return true;
-		case KIND_PROGRESS:
-		case KIND_METER:
-			_paint_progress(p_dom, p_tree, p_box, kind == KIND_METER, r_ops);
-			return true;
 		case KIND_TEXT:
 		case KIND_TEXTAREA:
 		case KIND_BUTTON:
-		case KIND_SELECT:
 			_paint_text(p_dom, p_tree, p_box, kind, r_ops);
 			return true;
 		default:
@@ -2360,14 +2241,6 @@ bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, Box
 void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const {
 	const Box &box = p_tree.boxes[p_box];
 	const State *st = _find_state(p_dom, box.node);
-	if (p_kind == KIND_SELECT) {
-		// The arrow, in the strip the text does not use.
-		const Rect2 c = box.content_rect();
-		const Vector2 centre(c.position.x + c.size.x - SELECT_ARROW_WIDTH * 0.5f, c.position.y + c.size.y * 0.5f);
-		const Color arrow = is_disabled(p_dom, box.node) ? Color(0.4f, 0.4f, 0.4f, 1.0f) : Color(0.063f, 0.063f, 0.063f, 1.0f);
-		add_segment(r_ops, p_box, centre + Vector2(-3.5f, -1.5f), centre + Vector2(0.0f, 2.0f), 1.5f, arrow);
-		add_segment(r_ops, p_box, centre + Vector2(0.0f, 2.0f), centre + Vector2(3.5f, -1.5f), 1.5f, arrow);
-	}
 	if (!st || !st->shaped_ok) {
 		return;
 	}
@@ -2406,110 +2279,6 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 		r_ops.push_back(make_box(p_box, st->caret_rect, 0.0f, st->text_color));
 	}
 	pop_clip_op(r_ops);
-}
-
-void FormControls::_paint_checkbox(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, bool p_radio, Vector<PaintOp> &r_ops) const {
-	const Box &box = p_tree.boxes[p_box];
-	const ComputedStyle *style = box.style;
-	const Rect2 c = box.content_rect();
-	const Rect2 r = c.size.x > 0 && c.size.y > 0 ? c : box.border_rect;
-	const bool checked = (p_dom.get(box.node).state & STATE_CHECKED) != 0;
-	const bool disabled = is_disabled(p_dom, box.node);
-	// An author who styled the box (border or background) gets that instead of the native frame.
-	const bool framed = style && (box.border.top > 0.0f || style->background_color.a > 0.0f);
-	const float k = MIN(r.size.x, r.size.y) / 13.0f;
-	const float fade = disabled ? 0.3f : 1.0f;
-	Color accent = ACCENT;
-	accent.a = fade;
-	Color border = CONTROL_BORDER;
-	border.a = fade;
-	Color fill = Color(1, 1, 1, disabled ? 0.3f : 1.0f);
-	if (!framed) {
-		if (p_radio) {
-			r_ops.push_back(make_box(p_box, r, r.size.x, fill, 1.0f, checked ? accent : border));
-		} else if (checked) {
-			r_ops.push_back(make_box(p_box, r, 2.0f * k, accent, 1.0f, accent));
-		} else {
-			r_ops.push_back(make_box(p_box, r, 2.0f * k, fill, 1.0f, border));
-		}
-	}
-	if (!checked) {
-		return;
-	}
-	if (p_radio) {
-		r_ops.push_back(make_box(p_box, r.grow(-3.0f * k), r.size.x, accent));
-	} else {
-		const Color mark = Color(1, 1, 1, fade);
-		const Vector2 o = r.position;
-		add_segment(r_ops, p_box, o + Vector2(3.2f, 6.9f) * k, o + Vector2(5.6f, 9.3f) * k, 1.7f * k, mark);
-		add_segment(r_ops, p_box, o + Vector2(5.6f, 9.3f) * k, o + Vector2(9.9f, 4.4f) * k, 1.7f * k, mark);
-	}
-}
-
-void FormControls::_paint_range(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const {
-	const Box &box = p_tree.boxes[p_box];
-	const Rect2 c = box.content_rect();
-	if (c.size.x <= 0 || c.size.y <= 0) {
-		return;
-	}
-	const bool disabled = is_disabled(p_dom, box.node);
-	const RangeParams p = range_params(p_dom, box.node);
-	const double v = range_value(p_dom, box.node);
-	const double t = p.max > p.min ? (v - p.min) / (p.max - p.min) : 0.0;
-	const float r = MIN(8.0f, c.size.y * 0.5f);
-	const float thumb_x = c.position.x + r + (float)t * MAX(0.0f, c.size.x - 2.0f * r);
-	const float cy = c.position.y + c.size.y * 0.5f;
-	Color accent = disabled ? Color(0.7f, 0.7f, 0.7f, 1.0f) : ACCENT;
-	const Color track = disabled ? Color(0.85f, 0.85f, 0.85f, 1.0f) : Color(0.7f, 0.7f, 0.7f, 1.0f);
-	const Rect2 bar(c.position.x + 1.0f, cy - 2.0f, MAX(0.0f, c.size.x - 2.0f), 4.0f);
-	r_ops.push_back(make_box(p_box, bar, 2.0f, track));
-	r_ops.push_back(make_box(p_box, Rect2(bar.position, Vector2(MAX(0.0f, thumb_x - bar.position.x), 4.0f)), 2.0f, accent));
-	r_ops.push_back(make_box(p_box, Rect2(thumb_x - r, cy - r, r * 2.0f, r * 2.0f), r, accent));
-}
-
-void FormControls::_paint_progress(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, bool p_meter, Vector<PaintOp> &r_ops) const {
-	const Box &box = p_tree.boxes[p_box];
-	const Rect2 c = box.content_rect();
-	if (c.size.x <= 0 || c.size.y <= 0) {
-		return;
-	}
-	const float radius = c.size.y * 0.5f;
-	r_ops.push_back(make_box(p_box, c, radius, Color(0.902f, 0.902f, 0.902f, 1.0f), 1.0f, Color(0.8f, 0.8f, 0.8f, 1.0f)));
-	if (!p_meter) {
-		// <progress>: value / max, or an indeterminate bar when there is no value.
-		const double mx = MAX(0.0001, number_attr(p_dom, box.node, names().max, 1.0));
-		if (has_attr(p_dom, box.node, names().value)) {
-			const double v = CLAMP(number_attr(p_dom, box.node, names().value, 0.0) / mx, 0.0, 1.0);
-			if (v > 0.0) {
-				r_ops.push_back(make_box(p_box, Rect2(c.position, Vector2(MAX(c.size.y, (float)v * c.size.x), c.size.y)), radius, ACCENT));
-			}
-		} else {
-			r_ops.push_back(make_box(p_box, Rect2(c.position.x + c.size.x * 0.3f, c.position.y, c.size.x * 0.35f, c.size.y), radius, ACCENT));
-		}
-		return;
-	}
-	// <meter>: green in the optimum region, yellow next to it, red furthest (HTML Standard 4.10.14).
-	const double mn = number_attr(p_dom, box.node, names().min, 0.0);
-	const double mx = MAX(mn, number_attr(p_dom, box.node, names().max, 1.0));
-	const double v = CLAMP(number_attr(p_dom, box.node, names().value, 0.0), mn, mx);
-	const double low = CLAMP(number_attr(p_dom, box.node, names().low, mn), mn, mx);
-	const double high = CLAMP(number_attr(p_dom, box.node, names().high, mx), low, mx);
-	const double opt = CLAMP(number_attr(p_dom, box.node, names().optimum, (mn + mx) * 0.5), mn, mx);
-	int region = 1; // 0 low, 1 middle, 2 high
-	if (v < low) {
-		region = 0;
-	} else if (v > high) {
-		region = 2;
-	}
-	const int opt_region = opt < low ? 0 : (opt > high ? 2 : 1);
-	Color color = Color(0.063f, 0.639f, 0.247f, 1.0f);
-	if (region != opt_region) {
-		color = Math::abs(region - opt_region) == 1 && opt_region != 1 ? Color(0.98f, 0.8f, 0.0f, 1.0f) : (region == 1 ? Color(0.98f, 0.8f, 0.0f, 1.0f) : Color(0.9f, 0.2f, 0.15f, 1.0f));
-	}
-	const double t = mx > mn ? (v - mn) / (mx - mn) : 0.0;
-	if (t > 0.0) {
-		r_ops.push_back(make_box(p_box, Rect2(c.position, Vector2(MAX(c.size.y, (float)t * c.size.x), c.size.y)), radius, color));
-	}
 }
 
 } // namespace HtmlUI

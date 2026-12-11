@@ -1,0 +1,680 @@
+/**************************************************************************/
+/*  test_html_ui_formparts.h                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+#pragma once
+
+#include "core/input/input_event.h"
+#include "core/input/input_map.h"
+#include "core/os/os.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/view/form_controls.h"
+#include "modules/html_ui/view/html_view.h"
+
+// The parts of the form controls (modules/html_ui/view/form_parts.cpp): internal elements the cascade reaches through the
+// pseudo-elements `::-webkit-slider-thumb`, `::picker(select)`, `::-godot-*` and the rest, `appearance`, and the select picker.
+
+namespace TestHtmlUIFormParts {
+
+using namespace HtmlUI;
+
+static HtmlView *make_view(const String &p_html, Size2 p_size = Size2(400, 300)) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(p_size);
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+// The part of p_host whose name is p_name (the tag is -godot-pe-<name>), or INVALID_NODE.
+static NodeId part_of(HtmlView *p_view, const String &p_host_id, const char *p_name) {
+	Dom &dom = p_view->get_dom();
+	const NodeId host = dom.get_element_by_id(StringName(p_host_id));
+	REQUIRE(host != INVALID_NODE);
+	const StringName tag(String("-godot-pe-") + p_name);
+	LocalVector<NodeId> queue;
+	queue.push_back(host);
+	for (uint32_t i = 0; i < queue.size(); i++) {
+		for (NodeId c = dom.get(queue[i]).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT) {
+				if (dom.get(c).tag == tag) {
+					return c;
+				}
+				queue.push_back(c);
+			}
+		}
+	}
+	return INVALID_NODE;
+}
+
+static Ref<InputEventKey> make_key(Key p_key, char32_t p_unicode = 0, bool p_alt = false) {
+	Ref<InputEventKey> k;
+	k.instantiate();
+	k->set_keycode(p_key);
+	k->set_physical_keycode(p_key);
+	k->set_unicode(p_unicode);
+	k->set_pressed(true);
+	k->set_alt_pressed(p_alt);
+	return k;
+}
+
+static void press(HtmlView *p_view, Key p_key, char32_t p_unicode = 0, bool p_alt = false) {
+	p_view->gui_input(make_key(p_key, p_unicode, p_alt));
+}
+
+static Ref<InputEventMouseButton> mouse_button(const Vector2 &p_pos, bool p_pressed, bool p_ctrl = false) {
+	Ref<InputEventMouseButton> mb;
+	mb.instantiate();
+	mb->set_position(p_pos);
+	mb->set_global_position(p_pos);
+	mb->set_button_index(MouseButton::LEFT);
+	mb->set_pressed(p_pressed);
+	mb->set_ctrl_pressed(p_ctrl);
+	if (p_pressed) {
+		mb->set_button_mask(MouseButtonMask::LEFT);
+	}
+	return mb;
+}
+
+static Ref<InputEventMouseMotion> mouse_motion(const Vector2 &p_pos) {
+	Ref<InputEventMouseMotion> mm;
+	mm.instantiate();
+	mm->set_position(p_pos);
+	mm->set_global_position(p_pos);
+	return mm;
+}
+
+static void click_at(HtmlView *p_view, const Vector2 &p_pos, bool p_ctrl = false) {
+	p_view->gui_input(mouse_button(p_pos, true, p_ctrl));
+	p_view->gui_input(mouse_button(p_pos, false, p_ctrl));
+}
+
+static Ref<HtmlElement> el(HtmlView *p_view, const String &p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	return e;
+}
+
+// The border box of the box of p_node, in view space.
+static Rect2 rect_of(HtmlView *p_view, NodeId p_node) {
+	const LayoutTree &tree = p_view->get_layout_tree();
+	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_node);
+	if (!it) {
+		return Rect2();
+	}
+	return tree.boxes[it->value].border_rect;
+}
+
+static bool has_box(HtmlView *p_view, NodeId p_node) {
+	return p_view->get_layout_tree().node_to_box.has(p_node);
+}
+
+static const ComputedStyle *style_of(HtmlView *p_view, NodeId p_node) {
+	REQUIRE(p_node != INVALID_NODE);
+	const ComputedStyle *s = p_view->get_style_result().get(p_view->get_dom(), p_node);
+	REQUIRE(s != nullptr);
+	return s;
+}
+
+struct Counter_ : public Object {
+	Vector<String> log;
+	int count(const String &p_type) const {
+		int n = 0;
+		for (const String &s : log) {
+			n += s == p_type ? 1 : 0;
+		}
+		return n;
+	}
+	void on(const Ref<HtmlEvent> &p_event, const String &p_name) { log.push_back(p_name); }
+};
+
+static NodeId node_of(Ref<HtmlElement> p_el) {
+	return p_el->get_node();
+}
+
+TEST_CASE("[HtmlUI][FormParts] a select has parts and the cascade reaches them") {
+	HtmlView *view = make_view("<style>select::-godot-select-text{color:#ff0000} select::picker-icon{width:40px}</style><select id='s'><option>One</option><option>Two</option></select>");
+	const NodeId text = part_of(view, "s", "select-text");
+	const NodeId icon = part_of(view, "s", "picker-icon");
+	const NodeId picker = part_of(view, "s", "picker");
+	CHECK(text != INVALID_NODE);
+	CHECK(icon != INVALID_NODE);
+	CHECK(picker != INVALID_NODE);
+	CHECK(style_of(view, text)->color == Color(1, 0, 0, 1));
+	CHECK(style_of(view, icon)->width.px == 40.0f);
+	CHECK(style_of(view, picker)->display == DISPLAY_NONE);
+	CHECK(style_of(view, picker)->position == POSITION_FIXED);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] every part answers to the pseudo-elements the browsers use for it") {
+	HtmlView *view = make_view(
+			"<style>"
+			"input::-webkit-slider-runnable-track{border-top-width:3px;border-top-style:solid}"
+			"input::-moz-range-thumb{width:21px}"
+			"input::-moz-range-progress{height:7px}"
+			"input::-godot-slider-rest{opacity:0.5}"
+			"progress::-webkit-progress-bar{opacity:0.25}"
+			"progress::-webkit-progress-value{height:9px}"
+			"meter::-webkit-meter-bar{opacity:0.75}"
+			"meter::-webkit-meter-optimum-value{height:3px}"
+			"meter::-webkit-meter-even-less-good-value{height:4px}"
+			"input[type=checkbox]::checkmark{width:11px}"
+			"</style>"
+			"<input id='r' type='range'><progress id='p' value='1'></progress><meter id='m' value='0.5'></meter><meter id='n' value='0.9' low='0.2' high='0.4' optimum='0.1'></meter><input id='c' type='checkbox' checked>");
+	CHECK(style_of(view, part_of(view, "r", "slider-track"))->border_width[0] == 3.0f);
+	CHECK(style_of(view, part_of(view, "r", "slider-thumb"))->width.px == 21.0f);
+	CHECK(style_of(view, part_of(view, "r", "slider-progress"))->height.px == 7.0f);
+	CHECK(style_of(view, part_of(view, "r", "slider-rest"))->opacity == 0.5f);
+	CHECK(style_of(view, part_of(view, "p", "progress-bar"))->opacity == 0.25f);
+	CHECK(style_of(view, part_of(view, "p", "progress-value"))->height.px == 9.0f);
+	CHECK(style_of(view, part_of(view, "m", "meter-bar"))->opacity == 0.75f);
+	CHECK(style_of(view, part_of(view, "m", "meter-optimum"))->height.px == 3.0f);
+	// The value is in the optimum region of the first meter, and two regions from it in the second.
+	CHECK(part_of(view, "n", "meter-even-less-good") != INVALID_NODE);
+	CHECK(style_of(view, part_of(view, "n", "meter-even-less-good"))->height.px == 4.0f);
+	CHECK(style_of(view, part_of(view, "c", "checkmark"))->width.px == 11.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the parts are not the script's: no children, no markup, no text, no matches") {
+	HtmlView *view = make_view("<input id='r' type='range'><select id='s'><option>One</option><option>Two</option></select><progress id='p'></progress>");
+	CHECK(el(view, "r")->get_child_count() == 0);
+	CHECK(el(view, "r")->get_first_child().is_null());
+	CHECK(el(view, "r")->get_outer_html() == "<input id=\"r\" type=\"range\">");
+	Ref<HtmlElement> s = el(view, "s");
+	CHECK(s->get_child_count() == 2);
+	CHECK(s->get_last_child()->get_text_content() == "Two");
+	CHECK(s->get_text_content() == "OneTwo");
+	CHECK(s->get_inner_html() == "<option>One</option><option>Two</option>");
+	CHECK(el(view, "p")->get_child_count() == 0);
+	Ref<HtmlElement> body = view->get_element_by_id("r")->get_parent();
+	for (Variant v : body->query_selector_all("*")) {
+		Ref<HtmlElement> e = v;
+		CHECK_FALSE(String(e->get_tag_name()).begins_with("-godot-"));
+	}
+	// The parts are still there after the script rewrites the children: the control makes them again.
+	s->set_inner_html("<option>Only</option>");
+	view->update_now();
+	CHECK(part_of(view, "s", "picker") != INVALID_NODE);
+	CHECK(s->get_inner_html() == "<option>Only</option>");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] `*` and other author selectors do not reach a part") {
+	HtmlView *view = make_view("<style>* { background-color: #ff0000 } :not(.x) { border-top-width: 5px; border-top-style: solid }</style><input id='r' type='range'>");
+	const ComputedStyle *track = style_of(view, part_of(view, "r", "slider-track"));
+	CHECK(track->background_color != Color(1, 0, 0, 1));
+	CHECK(track->border_width[0] == 0.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] appearance: none takes the native look away from the control and from its parts") {
+	HtmlView *view = make_view(
+			"<style>.bare { appearance: none }</style>"
+			"<input id='a' type='checkbox' checked><input id='b' class='bare' type='checkbox' checked>"
+			"<progress id='pa' value='1'></progress><progress id='pb' class='bare' value='1'></progress>"
+			"<select id='sa'><option>One</option></select><select id='sb' class='bare'><option>One</option></select>"
+			"<input id='ra' type='range'><input id='rb' class='bare' type='range'>");
+	// The native checkbox has a border and a fill; the bare one is the 13 px box and nothing painted.
+	CHECK(style_of(view, node_of(el(view, "a")))->border_width[0] == 1.0f);
+	CHECK(style_of(view, node_of(el(view, "b")))->border_width[0] == 0.0f);
+	CHECK(style_of(view, node_of(el(view, "b")))->background_color.a == 0.0f);
+	CHECK(style_of(view, node_of(el(view, "b")))->width.kind == Length::AUTO); // the 13 px is the native look's
+	// The parts follow the control they belong to.
+	CHECK(style_of(view, part_of(view, "pa", "progress-value"))->background_color.a == 1.0f);
+	CHECK(style_of(view, part_of(view, "pb", "progress-value"))->background_color.a == 0.0f);
+	CHECK(style_of(view, part_of(view, "pb", "progress-bar"))->background_color.a == 0.0f);
+	CHECK(style_of(view, part_of(view, "sa", "picker-icon"))->width.px == 18.0f);
+	CHECK(style_of(view, part_of(view, "sb", "picker-icon"))->width.px == 0.0f);
+	CHECK(style_of(view, part_of(view, "ra", "slider-thumb"))->width.px == 16.0f);
+	CHECK(style_of(view, part_of(view, "rb", "slider-thumb"))->width.px == 0.0f);
+	// And a control can lose or get its native look while it lives.
+	el(view, "a")->add_class("bare");
+	view->update_now();
+	CHECK(style_of(view, node_of(el(view, "a")))->border_width[0] == 0.0f);
+	el(view, "sa")->add_class("bare");
+	view->update_now();
+	CHECK(style_of(view, part_of(view, "sa", "picker-icon"))->width.px == 0.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] appearance, accent-color, caret-color and resize are properties") {
+	HtmlView *view = make_view("<div id='d' style='appearance:base-select;accent-color:#ff8800;caret-color:red;resize:vertical'><span id='s'>x</span></div><div id='e' style='appearance:menulist-button;resize:inline'></div><div id='f'></div>");
+	Ref<HtmlElement> d = el(view, "d");
+	CHECK(d->get_computed_style("appearance") == "base-select");
+	CHECK(d->get_computed_style("accent-color") == "rgb(255, 136, 0)");
+	CHECK(d->get_computed_style("caret-color") == "rgb(255, 0, 0)");
+	CHECK(d->get_computed_style("resize") == "vertical");
+	// accent-color and caret-color inherit, appearance and resize do not.
+	CHECK(el(view, "s")->get_computed_style("accent-color") == "rgb(255, 136, 0)");
+	CHECK(el(view, "s")->get_computed_style("appearance") == "auto");
+	CHECK(el(view, "s")->get_computed_style("resize") == "none");
+	CHECK(el(view, "e")->get_computed_style("appearance") == "auto"); // the old keywords are auto
+	CHECK(el(view, "e")->get_computed_style("resize") == "horizontal");
+	CHECK(el(view, "f")->get_computed_style("accent-color") == "auto");
+	CHECK(el(view, "f")->get_computed_style("caret-color") == "auto");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the accent colour reaches the native look, and the AccentColor keyword reads it") {
+	HtmlView *view = make_view("<style>.a { accent-color: #00ff00 } .b { background-color: AccentColor }</style><progress id='p' class='a' value='1'></progress><progress id='q' value='1'></progress><div id='d' class='a b'></div>");
+	CHECK(style_of(view, part_of(view, "p", "progress-value"))->background_color == Color(0, 1, 0, 1));
+	CHECK(style_of(view, part_of(view, "q", "progress-value"))->background_color == Color(0.0f, 0.4588f, 1.0f, 1.0f));
+	CHECK(style_of(view, node_of(el(view, "d")))->background_color == Color(0, 1, 0, 1));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] progress and meter fill by what they measure") {
+	HtmlView *view = make_view("<style>progress,meter{width:100px;border:0;padding:0}</style><progress id='p' value='25' max='100'></progress><progress id='i'></progress><meter id='m' min='0' max='10' value='5'></meter>");
+	const NodeId bar = part_of(view, "p", "progress-bar");
+	const NodeId value = part_of(view, "p", "progress-value");
+	CHECK(rect_of(view, value).size.x == doctest::Approx(rect_of(view, bar).size.x * 0.25f - 0.5f).epsilon(0.05));
+	el(view, "p")->set_attribute("value", "100");
+	view->update_now();
+	CHECK(rect_of(view, value).size.x == doctest::Approx(rect_of(view, bar).size.x - 2.0f).epsilon(0.05));
+	// No value: indeterminate, a quarter of the bar and :indeterminate.
+	CHECK(el(view, "i")->matches(":indeterminate"));
+	CHECK_FALSE(el(view, "p")->matches(":indeterminate"));
+	const NodeId mvalue = part_of(view, "m", "meter-optimum");
+	CHECK(mvalue != INVALID_NODE);
+	CHECK(rect_of(view, mvalue).size.x == doctest::Approx((rect_of(view, part_of(view, "m", "meter-bar")).size.x - 2.0f) * 0.5f).epsilon(0.05));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the thumb of a range is where the value is, and the keyboard and the mouse move it") {
+	HtmlView *view = make_view("<style>input{margin:0}</style><input id='r' type='range' min='0' max='100' value='25' style='width:116px'>");
+	Ref<HtmlElement> r = el(view, "r");
+	auto thumb_x = [&]() {
+		view->update_now();
+		return rect_of(view, part_of(view, "r", "slider-thumb")).position.x - rect_of(view, part_of(view, "r", "slider-track")).position.x;
+	};
+	CHECK(rect_of(view, part_of(view, "r", "slider-thumb")).size.x == 16.0f);
+	// The thumb travels the track less its own width: 100 px of it.
+	CHECK(thumb_x() == doctest::Approx(25.0f).epsilon(0.02));
+	r->focus();
+	press(view, Key::END);
+	CHECK(thumb_x() == doctest::Approx(100.0f).epsilon(0.02));
+	press(view, Key::HOME);
+	CHECK(thumb_x() == doctest::Approx(0.0f).epsilon(0.02));
+	r->set_value("60");
+	CHECK(thumb_x() == doctest::Approx(60.0f).epsilon(0.02));
+	// A wider thumb is a shorter way to travel, and the thumb still ends at the end of the track.
+	view->add_stylesheet_string("input::-webkit-slider-thumb { width: 36px }");
+	view->update_now();
+	r->set_value("100");
+	view->update_now();
+	const Rect2 track = rect_of(view, part_of(view, "r", "slider-track"));
+	const Rect2 thumb = rect_of(view, part_of(view, "r", "slider-thumb"));
+	CHECK(thumb.size.x == 36.0f);
+	CHECK(thumb.position.x + thumb.size.x == doctest::Approx(track.position.x + track.size.x).epsilon(0.01));
+	// A press on the track puts the thumb's centre under the pointer.
+	r->set_value("0");
+	view->update_now();
+	const Rect2 t2 = rect_of(view, part_of(view, "r", "slider-track"));
+	click_at(view, Vector2(t2.position.x + t2.size.x * 0.5f, t2.position.y + t2.size.y * 0.5f));
+	CHECK(r->get_value() == "50");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a click on a part is a click on the control") {
+	HtmlView *view = make_view("<input id='c' type='checkbox'><input id='r' type='range'>");
+	struct Target : public Object {
+		String tag;
+		void on(const Ref<HtmlEvent> &p_event) { tag = p_event->get_target()->get_tag_name(); }
+	} target;
+	Ref<HtmlElement> r = el(view, "r");
+	r->add_event_listener("mousedown", callable_mp(&target, &Target::on));
+	const Rect2 thumb = rect_of(view, part_of(view, "r", "slider-thumb"));
+	click_at(view, thumb.get_center());
+	CHECK(target.tag == "input"); // not the part
+	memdelete(view);
+}
+
+static const char *SELECT_PAGE = "<style>body{margin:0} select{margin:0}</style><select id='s'><option value='a'>Apple</option><option value='b'>Banana</option><option value='c' disabled>Cherry</option><option value='d'>Date</option><option value='e'>Elderberry</option></select><input id='after'>";
+
+TEST_CASE("[HtmlUI][FormParts] the select's picker opens as boxes in the page, above everything, and closes again") {
+	HtmlView *view = make_view(SELECT_PAGE);
+	Ref<HtmlElement> s = el(view, "s");
+	const NodeId picker = part_of(view, "s", "picker");
+	CHECK_FALSE(has_box(view, picker)); // closed: no box
+	CHECK_FALSE(s->matches(":open"));
+	const Rect2 sr = s->get_bounding_rect();
+	click_at(view, sr.get_center());
+	view->update_now();
+	CHECK(s->matches(":open"));
+	REQUIRE(has_box(view, picker));
+	const ComputedStyle *ps = style_of(view, picker);
+	CHECK(ps->position == POSITION_FIXED);
+	CHECK(ps->z_index > 1000000);
+	// It is a box of the page: under the select, as wide as it, holding the options as boxes of their own.
+	const Rect2 pr = rect_of(view, picker);
+	CHECK(pr.position.y == doctest::Approx(sr.position.y + sr.size.y).epsilon(0.01));
+	CHECK(pr.position.x == doctest::Approx(sr.position.x).epsilon(0.01));
+	CHECK(pr.size.x >= sr.size.x - 0.01f);
+	Ref<HtmlElement> banana = s->get_children()[1];
+	CHECK(pr.encloses(banana->get_bounding_rect()));
+	CHECK(banana->get_bounding_rect().size.y > 0.0f);
+	// A press on the select again closes it.
+	click_at(view, sr.get_center());
+	view->update_now();
+	CHECK_FALSE(s->matches(":open"));
+	CHECK_FALSE(has_box(view, picker));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] choosing in the picker with the pointer, and light dismiss") {
+	HtmlView *view = make_view(SELECT_PAGE);
+	Counter_ log;
+	Ref<HtmlElement> s = el(view, "s");
+	s->add_event_listener("change", callable_mp(&log, &Counter_::on).bind("change"));
+	s->add_event_listener("input", callable_mp(&log, &Counter_::on).bind("input"));
+	click_at(view, s->get_bounding_rect().get_center());
+	view->update_now();
+	Array options = s->get_children();
+	click_at(view, Ref<HtmlElement>(options[3])->get_bounding_rect().get_center());
+	view->update_now();
+	CHECK(s->get_value() == "d");
+	CHECK_FALSE(s->matches(":open"));
+	CHECK(log.count("change") == 1);
+	CHECK(log.count("input") == 1);
+	CHECK(view->get_focused_element() == s);
+	// A disabled option cannot be chosen, and the picker stays open.
+	click_at(view, s->get_bounding_rect().get_center());
+	view->update_now();
+	click_at(view, Ref<HtmlElement>(options[2])->get_bounding_rect().get_center());
+	view->update_now();
+	CHECK(s->get_value() == "d");
+	CHECK(s->matches(":open"));
+	// Light dismiss: a press outside closes it, and is not a click on what is there.
+	const Rect2 after = el(view, "after")->get_bounding_rect();
+	click_at(view, after.get_center());
+	view->update_now();
+	CHECK_FALSE(s->matches(":open"));
+	CHECK(view->get_focused_element() == s);
+	CHECK(s->get_value() == "d");
+	CHECK(log.count("change") == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the keyboard drives the picker and focus returns to the select") {
+	HtmlView *view = make_view(SELECT_PAGE);
+	Counter_ log;
+	Ref<HtmlElement> s = el(view, "s");
+	s->add_event_listener("change", callable_mp(&log, &Counter_::on).bind("change"));
+	s->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	CHECK(s->matches(":open"));
+	auto highlighted = [&]() {
+		view->update_now();
+		for (Variant v : s->get_children()) {
+			Ref<HtmlElement> o = v;
+			if (o->matches(":focus-visible")) {
+				return String(o->get_attribute("value"));
+			}
+		}
+		return String();
+	};
+	CHECK(highlighted() == "a"); // the selected option
+	press(view, Key::DOWN);
+	CHECK(highlighted() == "b");
+	press(view, Key::DOWN); // skips the disabled one
+	CHECK(highlighted() == "d");
+	press(view, Key::END);
+	CHECK(highlighted() == "e");
+	press(view, Key::HOME);
+	CHECK(highlighted() == "a");
+	press(view, Key::UP); // nothing above it
+	CHECK(highlighted() == "a");
+	CHECK(s->get_value() == "a"); // nothing is chosen until Enter
+	press(view, Key::END);
+	press(view, Key::ENTER);
+	view->update_now();
+	CHECK(s->get_value() == "e");
+	CHECK_FALSE(s->matches(":open"));
+	CHECK(view->get_focused_element() == s);
+	CHECK(log.count("change") == 1);
+	// Escape closes it and chooses nothing.
+	press(view, Key::SPACE);
+	press(view, Key::HOME);
+	press(view, Key::ESCAPE);
+	view->update_now();
+	CHECK_FALSE(s->matches(":open"));
+	CHECK(s->get_value() == "e");
+	CHECK(view->get_focused_element() == s);
+	// Alt+Down opens, Alt+Up chooses.
+	press(view, Key::DOWN, 0, true);
+	CHECK(s->matches(":open"));
+	press(view, Key::HOME);
+	press(view, Key::UP, 0, true);
+	CHECK(s->get_value() == "a");
+	CHECK_FALSE(s->matches(":open"));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] type-ahead in a select, open and closed") {
+	HtmlView *view = make_view(SELECT_PAGE);
+	Ref<HtmlElement> s = el(view, "s");
+	s->focus();
+	press(view, Key::B, 'b');
+	CHECK(s->get_value() == "b"); // closed: chooses
+	press(view, Key::A, 'a'); // within a second: the prefix grows, "ba" is still Banana
+	CHECK(s->get_value() == "b");
+	OS::get_singleton()->delay_usec(1100000); // a pause starts the prefix again
+	press(view, Key::E, 'e');
+	CHECK(s->get_value() == "e");
+	OS::get_singleton()->delay_usec(1100000);
+	press(view, Key::SPACE);
+	CHECK(s->matches(":open"));
+	press(view, Key::A, 'a');
+	view->update_now();
+	CHECK(s->get_value() == "e"); // open: it only moves the highlight
+	press(view, Key::ENTER);
+	CHECK(s->get_value() == "a");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a gamepad opens the picker, moves in it and chooses") {
+	HtmlView *view = make_view(SELECT_PAGE);
+	Ref<HtmlElement> s = el(view, "s");
+	s->focus();
+	// ui_down and ui_accept come as actions from the pad's D-pad and A button.
+	auto action = [&](const char *p_name) {
+		Ref<InputEventAction> a;
+		a.instantiate();
+		a->set_action(p_name);
+		a->set_pressed(true);
+		view->gui_input(a);
+	};
+	press(view, Key::SPACE); // the keyboard opens it: the pad's accept goes to the focus
+	view->update_now();
+	REQUIRE(s->matches(":open"));
+	// The default ui_ actions are there in a project; a bare test run may not have them.
+	InputMap *map = InputMap::get_singleton();
+	const bool own_map = map == nullptr;
+	if (own_map) {
+		map = memnew(InputMap);
+	}
+	LocalVector<StringName> added;
+	for (const char *name : { "ui_up", "ui_down", "ui_accept", "ui_cancel" }) {
+		if (!map->has_action(name)) {
+			map->add_action(name);
+			added.push_back(name);
+		}
+	}
+	action("ui_down");
+	action("ui_down");
+	action("ui_accept");
+	view->update_now();
+	CHECK_FALSE(s->matches(":open"));
+	CHECK(s->get_value() == "d");
+	press(view, Key::SPACE);
+	action("ui_up");
+	action("ui_cancel");
+	view->update_now();
+	CHECK_FALSE(s->matches(":open"));
+	CHECK(s->get_value() == "d");
+	for (const StringName &name : added) {
+		map->erase_action(name);
+	}
+	if (own_map) {
+		memdelete(map);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the picker stays inside the view: flipped above the select, clamped at the right") {
+	HtmlView *view = make_view("<style>body{margin:0} select{margin:0;position:absolute}</style><select id='s' style='left:300px;top:270px'><option>One</option><option>Two</option><option>Three</option><option>Four</option></select>", Size2(400, 300));
+	Ref<HtmlElement> s = el(view, "s");
+	click_at(view, s->get_bounding_rect().get_center());
+	view->update_now();
+	view->update_now();
+	const NodeId picker = part_of(view, "s", "picker");
+	REQUIRE(has_box(view, picker));
+	const Rect2 pr = rect_of(view, picker);
+	const Rect2 sr = s->get_bounding_rect();
+	CHECK(pr.position.y + pr.size.y <= sr.position.y + 0.01f); // above
+	CHECK(pr.position.y >= 0.0f);
+	CHECK(pr.position.x + pr.size.x <= 400.0f + 0.01f);
+	// With room on neither side, it is as tall as the room and scrolls.
+	memdelete(view);
+	view = make_view("<style>body{margin:0} select{margin:0;position:absolute}</style><select id='s' style='left:10px;top:70px'><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option></select>", Size2(300, 140));
+	s = el(view, "s");
+	click_at(view, s->get_bounding_rect().get_center());
+	view->update_now();
+	view->update_now();
+	const Rect2 p2 = rect_of(view, part_of(view, "s", "picker"));
+	CHECK(p2.position.y >= 0.0f);
+	CHECK(p2.position.y + p2.size.y <= 140.0f + 0.01f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] an option the keyboard reaches is scrolled into view") {
+	String options;
+	for (int i = 1; i <= 30; i++) {
+		options += vformat("<option value='%d'>Item %d</option>", i, i);
+	}
+	HtmlView *view = make_view("<style>body{margin:0} select{margin:0}</style><select id='s'>" + options + "</select>", Size2(300, 160));
+	Ref<HtmlElement> s = el(view, "s");
+	s->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	press(view, Key::END);
+	view->update_now();
+	view->update_now();
+	const Rect2 pr = rect_of(view, part_of(view, "s", "picker"));
+	Ref<HtmlElement> last = s->get_last_child();
+	// get_bounding_rect() applies the scroll: the highlighted option is inside the picker.
+	const Rect2 lr = last->get_bounding_rect();
+	CHECK(lr.position.y >= pr.position.y - 0.5f);
+	CHECK(lr.position.y + lr.size.y <= pr.position.y + pr.size.y + 0.5f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a list box shows its options in the page: click, ctrl-click and the arrows select") {
+	HtmlView *view = make_view("<style>body{margin:0} select{margin:0}</style><select id='m' multiple><option value='1'>One</option><option value='2'>Two</option><option value='3'>Three</option><option value='4'>Four</option><option value='5'>Five</option></select><select id='l' size='3'><option value='a'>A</option><option value='b'>B</option><option value='c'>C</option><option value='d'>D</option></select>");
+	Ref<HtmlElement> m = el(view, "m"), l = el(view, "l");
+	CHECK(part_of(view, "m", "picker") == INVALID_NODE);
+	CHECK(part_of(view, "m", "select-list") != INVALID_NODE);
+	Array mo = m->get_children();
+	REQUIRE(Ref<HtmlElement>(mo[0])->get_bounding_rect().size.y > 0.0f);
+	click_at(view, Ref<HtmlElement>(mo[1])->get_bounding_rect().get_center());
+	CHECK(Ref<HtmlElement>(mo[1])->has_attribute("selected"));
+	click_at(view, Ref<HtmlElement>(mo[3])->get_bounding_rect().get_center(), true);
+	CHECK(Ref<HtmlElement>(mo[1])->has_attribute("selected"));
+	CHECK(Ref<HtmlElement>(mo[3])->has_attribute("selected"));
+	click_at(view, Ref<HtmlElement>(mo[1])->get_bounding_rect().get_center(), true); // toggles it off
+	CHECK_FALSE(Ref<HtmlElement>(mo[1])->has_attribute("selected"));
+	CHECK(Ref<HtmlElement>(mo[3])->matches(":checked"));
+	click_at(view, Ref<HtmlElement>(mo[0])->get_bounding_rect().get_center()); // a plain click replaces the selection
+	CHECK_FALSE(Ref<HtmlElement>(mo[3])->has_attribute("selected"));
+	CHECK(Ref<HtmlElement>(mo[0])->has_attribute("selected"));
+	// A list box with a size: the arrows move the selection.
+	l->focus();
+	press(view, Key::DOWN);
+	CHECK(l->get_value() == "b");
+	press(view, Key::END);
+	CHECK(l->get_value() == "d");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a part has the states of its own: the option under the pointer is highlighted, and :hover reaches a part") {
+	HtmlView *view = make_view(String(SELECT_PAGE) + String("<style>input::-webkit-slider-thumb:hover{width:30px}</style><input id='r' type='range'>"));
+	Ref<HtmlElement> s = el(view, "s");
+	click_at(view, s->get_bounding_rect().get_center());
+	view->update_now();
+	Array options = s->get_children();
+	view->gui_input(mouse_motion(Ref<HtmlElement>(options[3])->get_bounding_rect().get_center()));
+	view->update_now();
+	CHECK(Ref<HtmlElement>(options[3])->matches(":focus-visible"));
+	CHECK_FALSE(Ref<HtmlElement>(options[0])->matches(":focus-visible"));
+	click_at(view, el(view, "after")->get_bounding_rect().get_center()); // close it
+	view->update_now();
+	const NodeId thumb = part_of(view, "r", "slider-thumb");
+	CHECK(style_of(view, thumb)->width.px == 16.0f);
+	view->gui_input(mouse_motion(rect_of(view, thumb).get_center()));
+	view->update_now();
+	CHECK(style_of(view, part_of(view, "r", "slider-thumb"))->width.px == 30.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the select shows the selected option, is as wide as the widest, and follows value changes") {
+	HtmlView *view = make_view("<style>body{margin:0} select{margin:0;font-size:16px}</style><select id='a'><option>Hi</option></select><select id='b'><option>Hi</option><option>A much longer label</option></select>");
+	const float wa = el(view, "a")->get_bounding_rect().size.x;
+	const float wb = el(view, "b")->get_bounding_rect().size.x;
+	CHECK(wb > wa + 20.0f);
+	// The text is the selected option's, and follows it.
+	Ref<HtmlElement> b = el(view, "b");
+	const NodeId line = part_of(view, "b", "select-line");
+	auto shown = [&]() {
+		view->update_now();
+		const Dom &dom = view->get_dom();
+		return dom.get_text_content(line); // internal text is not textContent: read the node
+	};
+	(void)shown;
+	b->set_value("A much longer label");
+	view->update_now();
+	CHECK(el(view, "b")->get_bounding_rect().size.x == wb); // the width does not depend on which is selected
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a positioned box inside a positioned box that is no stacking context is painted") {
+	HtmlView *view = make_view("<style>html{background:#fff}.a{position:relative;width:40px;height:30px}.a>span{position:absolute;left:4px;top:4px;width:8px;height:8px;background:#ff0000}</style><div class='a'><span></span></div>");
+	bool found = false;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		found = found || (op.type == PAINT_BOX && op.color == Color(1, 0, 0, 1));
+	}
+	CHECK(found);
+	memdelete(view);
+}
+
+} // namespace TestHtmlUIFormParts

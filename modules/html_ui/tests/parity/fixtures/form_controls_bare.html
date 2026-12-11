@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_controls_bare</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.row{display:flex;align-items:flex-start;gap:6px;margin-bottom:8px}
+.bare{appearance:none}
+</style>
+</head>
+<body>
+<div class="row"><input id="a" class="bare" type="checkbox"><input id="b" class="bare" type="radio" checked><input id="c" class="bare" type="range"><progress id="d" class="bare" value="30" max="100"></progress><meter id="e" class="bare" value="0.5"></meter></div>
+<div class="row"><select id="f" class="bare"><option>Alpha</option><option>Bravo charlie</option></select><select id="g" class="bare" multiple style="width:100px"><option>One</option><option>Two</option></select><select id="h" class="bare" style="padding:3px 7px;border-width:3px"><option>Pad</option></select></div>
+<div class="row"><input id="i" type="checkbox" checked><input id="j" type="radio"><input id="k" type="range" min="0" max="10" value="3" style="width:200px"><progress id="l" style="width:120px"></progress></div>
+</body>
+</html>

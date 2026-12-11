@@ -296,6 +296,9 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 bool HtmlView::dispatch_event(const Ref<HtmlEvent> &p_event, NodeId p_target) {
 	ERR_FAIL_COND_V(p_event.is_null(), false);
 	ERR_FAIL_COND_V_MSG(p_target == INVALID_NODE || !dom.is_alive(p_target), false, "Cannot dispatch an event to a removed element.");
+	while (dom.get(p_target).internal && dom.get(p_target).parent != INVALID_NODE) {
+		p_target = dom.get(p_target).parent; // The parts of a control are not the script's: it sees the control.
+	}
 	HtmlEvent &ev = **p_event;
 	ev.view_id = get_instance_id();
 	ev.target = p_target;
@@ -463,6 +466,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 		node = _root_element();
 	}
 	_set_hover(node, p_event);
+	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
 	_fire_mouse("pointermove", node, true, false, p_event, 0);
 	_fire_mouse("mousemove", node, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
@@ -488,6 +492,12 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 	last_mouse_pos = p_event->get_position();
 	if (p_event->is_pressed()) {
 		keyboard_modality = false;
+		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
+			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
+			forms.close_popup(*this);
+			accept_event();
+			return;
+		}
 		_set_hover(node, p_event);
 		last_press_double = p_event->is_double_click();
 		const bool pointer_ok = _fire_mouse("pointerdown", node, true, true, p_event, button);
@@ -508,7 +518,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 		}
 		if (ok && button == 0) {
-			forms.mouse_press(*this, node, p_event); // forms: caret, range thumb, select popup
+			forms.mouse_press(*this, node, node, p_event); // forms: caret, range thumb, select popup
 		}
 		if (button == 2) {
 			_fire_mouse("contextmenu", node, true, true, p_event, button);
@@ -1362,6 +1372,10 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	}
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
+	}
+	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+		accept_event();
+		return true;
 	}
 	Direction d;
 	if (p_event->is_action_pressed("ui_up", true)) {

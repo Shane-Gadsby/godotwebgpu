@@ -87,6 +87,8 @@ static const CssKeyword kw_cursor[] = {
 };
 static const CssKeyword kw_user_select[] = { { "auto", 0 }, { "none", 1 }, { "text", 2 }, { "all", 3 }, { "contain", 2 } };
 // -godot-text-rendering: which glyph source draws text (0 auto, 1 bitmap, 2 msdf); the values are HtmlView.TextRendering.
+static const CssKeyword kw_appearance[] = { { "auto", 0 }, { "none", 1 }, { "base-select", 2 }, { "base", 2 }, { "button", 0 }, { "textfield", 0 }, { "menulist", 0 }, { "menulist-button", 0 }, { "checkbox", 0 }, { "radio", 0 }, { "searchfield", 0 }, { "textarea", 0 }, { "listbox", 0 }, { "push-button", 0 }, { "slider-horizontal", 0 }, { "square-button", 0 }, { "meter", 0 }, { "progress-bar", 0 }, { "inner-spin-button", 0 }, { "slider-vertical", 0 }, { "sliderthumb-horizontal", 0 }, { "sliderthumb-vertical", 0 }, { "media-slider", 0 }, { "caret", 0 }, { "menulist-text", 0 }, { "menulist-textfield", 0 }, { "scrollbarbutton-down", 0 } };
+static const CssKeyword kw_resize[] = { { "none", 0 }, { "both", 1 }, { "horizontal", 2 }, { "vertical", 3 }, { "block", 3 }, { "inline", 2 } };
 static const CssKeyword kw_text_rendering[] = { { "auto", 0 }, { "bitmap", 1 }, { "msdf", 2 } };
 static const CssKeyword kw_object_fit[] = { { "fill", 0 }, { "contain", 1 }, { "cover", 2 }, { "none", 3 }, { "scale-down", 4 } };
 static const CssKeyword kw_flex_direction[] = { { "row", FLEX_ROW }, { "row-reverse", FLEX_ROW_REVERSE }, { "column", FLEX_COLUMN }, { "column-reverse", FLEX_COLUMN_REVERSE } };

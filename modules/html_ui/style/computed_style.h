@@ -595,6 +595,15 @@ struct ComputedStyle {
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
 
+	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
+	// (inherited; `auto` leaves the colour to the control), resize (0 none, 1 both, 2 horizontal, 3 vertical).
+	uint8_t appearance = 0;
+	bool accent_auto = true;
+	Color accent_color;
+	bool caret_auto = true;
+	Color caret_color;
+	uint8_t resize = 0;
+
 	Ref<CustomPropertyMap> custom_properties;
 
 	// Helpers used by layout.

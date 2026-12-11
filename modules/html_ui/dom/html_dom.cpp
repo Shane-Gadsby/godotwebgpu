@@ -237,6 +237,22 @@ NodeId Dom::create_comment(const String &p_text) {
 	return id;
 }
 
+NodeId Dom::create_internal(NodeId p_host, const StringName &p_tag) {
+	ERR_FAIL_COND_V(!is_alive(p_host) || nodes[p_host].type != NODE_ELEMENT, INVALID_NODE);
+	const NodeId id = create_element(p_tag);
+	nodes[id].internal = true;
+	append_child(p_host, id);
+	return id;
+}
+
+NodeId Dom::first_internal_child(NodeId p_node) const {
+	NodeId first = INVALID_NODE;
+	for (NodeId c = nodes[p_node].last_child; c != INVALID_NODE && nodes[c].internal; c = nodes[c].prev_sibling) {
+		first = c;
+	}
+	return first;
+}
+
 // ---- Tree mutation ----
 
 bool Dom::_can_insert(NodeId p_parent, NodeId p_child) const {
@@ -312,6 +328,10 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	}
 	if (nodes[p_child].parent != INVALID_NODE) {
 		remove_child(p_child);
+	}
+	if (p_reference == INVALID_NODE && !nodes[p_child].internal) {
+		// The parts of a control stay after the children the script adds.
+		p_reference = first_internal_child(p_parent);
 	}
 
 	const bool appended = p_reference == INVALID_NODE;
@@ -545,10 +565,15 @@ String Dom::get_text_content(NodeId p_node) const {
 		return root.text;
 	}
 	String out;
-	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = next_in_tree_order(n, p_node)) {
+	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE;) {
+		if (nodes[n].internal) {
+			n = next_skipping_children(n, p_node); // The parts of a control are not its text.
+			continue;
+		}
 		if (nodes[n].type == NODE_TEXT) {
 			out += nodes[n].text;
 		}
+		n = next_in_tree_order(n, p_node);
 	}
 	return out;
 }
@@ -561,8 +586,8 @@ void Dom::set_text_content(NodeId p_node, const String &p_text) {
 		return;
 	}
 	ERR_FAIL_COND_MSG(type != NODE_ELEMENT && type != NODE_DOCUMENT, "Dom: textContent needs an element, text or comment.");
-	while (nodes[p_node].first_child != INVALID_NODE) {
-		destroy_subtree(nodes[p_node].first_child);
+	while (public_first_child(p_node) != INVALID_NODE) {
+		destroy_subtree(public_first_child(p_node));
 	}
 	if (!p_text.is_empty()) {
 		append_child(p_node, create_text(p_text));
@@ -743,15 +768,15 @@ static void _serialize_close(const Dom &p_dom, NodeId p_id, String &r_out) {
 // Iterative so a deeply nested document cannot overflow the stack.
 static String _serialize(const Dom &p_dom, NodeId p_root, bool p_include_root) {
 	String out;
-	NodeId cur = p_include_root ? p_root : p_dom.get(p_root).first_child;
+	NodeId cur = p_include_root ? p_root : p_dom.public_first_child(p_root);
 	if (cur == INVALID_NODE) {
 		return out;
 	}
 	while (true) {
 		bool descend;
 		_serialize_open(p_dom, cur, out, descend);
-		if (descend && p_dom.get(cur).first_child != INVALID_NODE) {
-			cur = p_dom.get(cur).first_child;
+		if (descend && p_dom.public_first_child(cur) != INVALID_NODE) {
+			cur = p_dom.public_first_child(cur);
 			continue;
 		}
 		if (descend && !(p_include_root && cur == p_root && p_dom.get(cur).type == NODE_DOCUMENT)) {
@@ -762,7 +787,7 @@ static String _serialize(const Dom &p_dom, NodeId p_root, bool p_include_root) {
 			if (p_include_root && cur == p_root) {
 				return out;
 			}
-			const NodeId next = p_dom.get(cur).next_sibling;
+			const NodeId next = p_dom.public_next_sibling(cur);
 			if (next != INVALID_NODE) {
 				cur = next;
 				break;

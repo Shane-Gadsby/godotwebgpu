@@ -799,6 +799,14 @@ bool parse_color_value(TokenReader &r, const StyleContext &p_ctx, Color &r_out, 
 				r.next();
 				return true;
 			}
+			if ((css_ascii_eq(k->value, "accentcolor") || css_ascii_eq(k->value, "accentcolortext")) && p_ctx.style) {
+				// The accent-color of the element (a control's own colour), Chrome's blue when it has none.
+				const bool text = css_ascii_eq(k->value, "accentcolortext");
+				const Color accent = p_ctx.style->accent_auto ? Color(0.0f, 0.4588f, 1.0f, 1.0f) : p_ctx.style->accent_color;
+				r_out = text ? (accent.get_luminance() > 0.5f ? Color(0, 0, 0, 1) : Color(1, 1, 1, 1)) : accent;
+				r.next();
+				return true;
+			}
 			if (css_named_color(k->value, r_out)) {
 				r.next();
 				return true;

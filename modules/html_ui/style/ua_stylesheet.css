@@ -64,12 +64,13 @@ button, input[type=button], input[type=submit], input[type=reset], select { box-
 button { padding: 1px 6px; border: 2px outset #767676; background-color: #efefef }
 input[type=button], input[type=submit], input[type=reset] { padding: 1px 6px; border: 2px outset #767676; background-color: #efefef }
 input { padding: 1px 2px; border: 2px inset #767676; background-color: #ffffff; text-align: start; cursor: text }
-input[type=checkbox], input[type=radio] { width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default }
-input[type=range] { margin: 2px; padding: 0; border: none; background-color: transparent }
+input[type=checkbox], input[type=radio] { margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default }
+input[type=range] { margin: 2px; padding: 0; border: none; background-color: transparent; width: 129px; height: 16px; display: inline-flex; align-items: center }
 input[type=hidden] { display: none }
 textarea { padding: 2px; border: 1px solid #767676; background-color: #ffffff; text-align: start; font-family: monospace; cursor: text }
 select { border: 1px solid #767676; background-color: #ffffff; text-align: start; cursor: default }
-progress { display: inline-block; width: 10em; height: 1em; box-sizing: border-box; vertical-align: -0.2em }
+progress, meter { display: inline-block; width: 10em; height: 1em; box-sizing: border-box; vertical-align: -0.2em }
+meter { width: 5em }
 fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove #c0c0c0 }
 
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: #ffffff; color: #000000 }
@@ -92,3 +93,65 @@ input::placeholder, textarea::placeholder { color: #757575 }
 input:disabled, textarea:disabled, select:disabled { color: #545454; background-color: rgba(239, 239, 239, 0.3) }
 button:disabled, input[type=button]:disabled, input[type=submit]:disabled, input[type=reset]:disabled { color: rgba(16, 16, 16, 0.3); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3) }
 button:active:enabled, input[type=button]:active:enabled, input[type=submit]:active:enabled, input[type=reset]:active:enabled { background-color: #e5e5e5 }
+
+/* ---- Form controls drawn from parts (view/form_parts.cpp makes the parts: Node::internal elements named by ::-webkit-*, ::picker(),
+   ::-godot-* pseudo-elements). Rules with :-godot-native are Chrome's native look and are dropped by `appearance: none`;
+   :-godot-native-auto is the classic look only, :-godot-native-base the customizable one (appearance: base-select). ---- */
+
+/* select */
+select { display: inline-flex; align-items: center; white-space: pre }
+select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; min-height: 1.2em; overflow: hidden }
+select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis }
+select:-godot-native::-godot-select-text { padding: 1px 0 1px 2px }
+select::-godot-select-sizer { display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre }
+select::-godot-select-list { display: block; overflow: auto; white-space: pre }
+select:-godot-native::picker-icon { display: block; flex: none; width: 18px; position: relative }
+select:-godot-native::picker-icon::before { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -4px 0 0 -3.5px; border-right: 1.5px solid #101010; border-bottom: 1.5px solid #101010; transform: rotate(45deg) }
+select:-godot-native:disabled::picker-icon::before { border-color: #6b6b6b }
+select[multiple], select[size]:not([size="0"]):not([size="1"]) { display: inline-block; align-items: normal }
+select::picker(select) { display: none; position: fixed; left: 0; top: 0; z-index: 2147483647; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0 }
+select:open::picker(select) { display: block }
+select:-godot-native-auto::picker(select) { background-color: #ffffff; border: 1px solid #767676; color: #000000 }
+option, optgroup { display: block }
+option { padding: 0 2px 1px; min-height: 1.2em; white-space: pre }
+optgroup { font-weight: bold }
+optgroup > option { font-weight: normal; padding-left: 20px }
+optgroup::before { content: attr(label); display: block; padding: 0 2px 1px; font-weight: bold }
+option:-godot-native-auto:hover, option:-godot-native-auto:focus-visible { background-color: highlight; color: highlighttext }
+option:-godot-native:disabled, optgroup:-godot-native:disabled { color: graytext }
+select:-godot-native-auto:not(:open) option:checked { background-color: #c8c8c8 }
+select:-godot-native-auto:focus:not(:open) option:checked { background-color: highlight; color: highlighttext }
+
+/* progress and meter */
+progress::-webkit-progress-bar, meter::-webkit-meter-bar { display: block; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden }
+progress::-webkit-progress-value, meter::-webkit-meter-optimum-value, meter::-webkit-meter-suboptimum-value, meter::-webkit-meter-even-less-good-value { display: block; height: 100% }
+progress:-godot-native::-webkit-progress-bar { position: relative; top: 50%; height: 8px; max-height: 100%; transform: translateY(-50%); background-color: #efefef; border: 1px solid #d0d0d0; border-radius: 4px }
+meter:-godot-native::-webkit-meter-bar { position: relative; top: 50%; height: 7px; max-height: 100%; transform: translateY(-50%); background-color: #efefef; border: 1px solid #cbcbcb; border-radius: 4px }
+progress:-godot-native::-webkit-progress-value { background-color: AccentColor; border-radius: 4px }
+meter:-godot-native::-webkit-meter-optimum-value { background-color: #107c10; border-radius: 4px }
+meter:-godot-native::-webkit-meter-suboptimum-value, meter:-godot-native::-webkit-meter-even-less-good-value { background-color: #d83b01; border-radius: 4px }
+
+/* checkbox and radio: the box is the control, the mark is its ::checkmark (shown when checked) */
+input[type=checkbox]::checkmark, input[type=radio]::checkmark { display: none }
+input[type=checkbox]:checked::checkmark, input[type=radio]:checked::checkmark { display: block }
+input[type=checkbox]:-godot-native, input[type=radio]:-godot-native { width: 13px; height: 13px; box-sizing: border-box; border: 1px solid #767676; border-radius: 2px; background-color: #ffffff }
+input[type=radio]:-godot-native { border-radius: 50% }
+input[type=checkbox]:-godot-native:checked { background-color: AccentColor; border-color: AccentColor }
+input[type=radio]:-godot-native:checked { border-color: AccentColor }
+input[type=checkbox]:-godot-native::checkmark { box-sizing: border-box; width: 5px; height: 8px; margin: 0 auto; border: solid #ffffff; border-width: 0 2px 2px 0; transform: translateY(0.5px) rotate(45deg) }
+input[type=radio]:-godot-native::checkmark { width: 7px; height: 7px; margin: 1px auto 0; border-radius: 50%; background-color: AccentColor }
+input[type=checkbox]:-godot-native:disabled, input[type=radio]:-godot-native:disabled { border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3) }
+input[type=checkbox]:-godot-native:checked:disabled { background-color: #c4c4c4; border-color: #c4c4c4 }
+input[type=radio]:-godot-native:checked:disabled { border-color: #c4c4c4 }
+input[type=radio]:-godot-native:disabled::checkmark { background-color: #c4c4c4 }
+
+/* range: a track (a flex row: the part before the thumb, the thumb, the rest) inside the control */
+input[type=range]::-webkit-slider-runnable-track { display: flex; flex: 1 1 auto; min-width: 0; align-items: flex-start; box-sizing: border-box }
+input[type=range]::-moz-range-progress, input[type=range]::-godot-slider-rest { display: block; flex: 1 1 0%; min-width: 0; height: 100%; box-sizing: border-box }
+input[type=range]::-webkit-slider-thumb { display: block; flex: none; box-sizing: border-box }
+input[type=range]:-godot-native::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background-color: #efefef; box-shadow: inset 0 0 0 1px #b2b2b2 }
+input[type=range]:-godot-native::-moz-range-progress { background-color: AccentColor; border-radius: 4px 0 0 4px }
+input[type=range]:-godot-native::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -4px; border-radius: 50%; background-color: AccentColor }
+input[type=range]:-godot-native:disabled::-webkit-slider-runnable-track { background-color: #f5f5f5; box-shadow: inset 0 0 0 1px #d4d4d4 }
+input[type=range]:-godot-native:disabled::-moz-range-progress, input[type=range]:-godot-native:disabled::-webkit-slider-thumb { background-color: #c4c4c4 }
+input[type=radio] { margin: 3px 3px 0px 5px }

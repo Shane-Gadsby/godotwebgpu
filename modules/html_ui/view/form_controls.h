@@ -45,8 +45,6 @@ class HtmlView;
 
 namespace HtmlUI {
 
-class FormPopupHelper;
-
 // Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
 // <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
 // <select>, <progress> and <meter>, plus <label> activation and implicit form submission.
@@ -145,8 +143,18 @@ private:
 	};
 
 	HashMap<NodeId, State> states;
-	ObjectID popup_id; // The open <select> popup, if any.
-	ObjectID popup_helper_id;
+	// The open <select> picker (at most one: it is a popup, and light dismiss closes the one that was open).
+	NodeId popup_node = INVALID_NODE;
+	uint32_t popup_generation = 0;
+	NodeId popup_highlight = INVALID_NODE; // The option the keyboard, the gamepad or the pointer is on.
+	bool popup_scroll_pending = false; // Scroll the highlighted option into view after the next layout.
+	NodeId list_cursor = INVALID_NODE; // A list box: the option the keyboard is on.
+	NodeId list_anchor = INVALID_NODE; // A list box: where a shift selection starts.
+	String type_buffer; // Type-ahead in a select.
+	uint64_t type_ms = 0;
+	uint64_t parts_version = UINT64_MAX; // Dom::get_version() at the last sync_parts().
+	LocalVector<NodeId> select_hosts; // The (non list box) selects sync_parts() saw.
+	LocalVector<NodeId> list_hosts; // The list boxes.
 	double last_tick_ms = 0.0;
 	int vk_height = 0; // The virtual keyboard's height last seen, in window pixels.
 	NodeId vk_node = INVALID_NODE; // The field that was last scrolled clear of it.
@@ -175,7 +183,6 @@ private:
 	void _close_ime(HtmlView &p_view, State *p_state);
 	bool _is_editable(const Dom &p_dom, NodeId p_node) const;
 	void _follow_virtual_keyboard(HtmlView &p_view, NodeId p_node);
-	void _close_popup();
 	void _show_virtual_keyboard(HtmlView &p_view, NodeId p_node, const State &p_state);
 
 	// Range and number.
@@ -183,19 +190,36 @@ private:
 	bool _number_step_key(HtmlView &p_view, NodeId p_node, State &p_state, int p_direction);
 	bool _set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x, bool p_fire);
 
-	// Select.
+	// Select (view/form_select.cpp).
 	bool _select_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	void _open_select_popup(HtmlView &p_view, NodeId p_node);
+	void _sync_select(HtmlView &p_view, NodeId p_node);
+	void _set_highlight(HtmlView &p_view, NodeId p_option, bool p_scroll);
+	void _move_highlight(HtmlView &p_view, NodeId p_select, int p_direction, bool p_absolute);
+	bool _choose_highlighted(HtmlView &p_view);
+	bool _type_ahead(HtmlView &p_view, NodeId p_select, char32_t p_char);
+	bool _list_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
+	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
+	void _select_range(HtmlView &p_view, NodeId p_select, const LocalVector<NodeId> &p_options, NodeId p_from, NodeId p_to);
+	static bool _option_usable(const Dom &p_dom, NodeId p_option);
+	// Parts: the internal elements of the controls (view/form_parts.cpp).
+	struct PartSpec {
+		const char *name; // The part's name; its tag is -godot-pe-<name>.
+		int parent; // Index of the part it is a child of, or -1 for a child of the control.
+	};
+	void _ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec *p_specs, int p_count, LocalVector<NodeId> &r_ids);
+	void _set_part_style(HtmlView &p_view, NodeId p_part, const String &p_style);
+	void _sync_input(HtmlView &p_view, NodeId p_node);
+	void _sync_range(HtmlView &p_view, NodeId p_node);
+	void _sync_progress(HtmlView &p_view, NodeId p_node);
+	void _sync_meter(HtmlView &p_view, NodeId p_node);
+	static NodeId _find_part(const Dom &p_dom, NodeId p_host, const char *p_name);
 
 	// Painting helpers.
-	void _paint_checkbox(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, bool p_radio, Vector<PaintOp> &r_ops) const;
-	void _paint_range(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const;
-	void _paint_progress(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, bool p_meter, Vector<PaintOp> &r_ops) const;
 	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const;
 
 	void _build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh);
-
-	friend class FormPopupHelper;
 
 public:
 	static Kind kind_of(const Dom &p_dom, NodeId p_node);
@@ -218,6 +242,28 @@ public:
 	// Selects the option and fires `input` and `change` when it changed and p_fire is set.
 	bool select_option(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_fire);
 
+	// ---- Parts and the select picker ----
+	// Makes the internal elements every control needs (and removes the ones it no longer does), and refreshes what they show.
+	// Runs before the style pass when the DOM changed.
+	void sync_parts(HtmlView &p_view);
+	bool popup_open() const { return popup_node != INVALID_NODE; }
+	// The open picker has a highlighted option to scroll into view, which needs the layout it has now.
+	bool popup_needs_placing() const { return popup_node != INVALID_NODE && popup_scroll_pending; }
+	NodeId popup_owner() const { return popup_node; }
+	// Whether p_node (a node the pointer or a click hit) belongs to the open picker or its select.
+	bool popup_owns(const Dom &p_dom, NodeId p_node) const;
+	void close_popup(HtmlView &p_view);
+	// After layout: puts the picker beside its select inside the view (flipped and clamped) and scrolls the highlighted option
+	// into view. True when that changed a style, so the caller must restyle and lay out again.
+	bool place_popup(HtmlView &p_view);
+	// After layout: the width Blink gives a select is its widest option rounded up to a whole pixel; sets that on the sizer
+	// part of each select. True when a style changed.
+	bool fit_parts(HtmlView &p_view);
+	// The pointer moved over p_node: the option under it becomes the highlighted one.
+	void popup_hover(HtmlView &p_view, NodeId p_node);
+	// ui_up, ui_down, ui_accept, ui_cancel (gamepad, keyboard actions) while the picker is open. True when it was consumed.
+	bool popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event);
+
 	// Selection API for text fields (selectionStart / selectionEnd / select()).
 	void set_selection(HtmlView &p_view, NodeId p_node, int p_start, int p_end);
 	Vector2i get_selection(HtmlView &p_view, NodeId p_node);
@@ -236,7 +282,7 @@ public:
 	// A key press on the focused element. True when it was consumed.
 	bool key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	// A left button press on p_node (after focus was handled). Returns true when it started an interaction.
-	bool mouse_press(HtmlView &p_view, NodeId p_node, const Ref<InputEventMouseButton> &p_event);
+	bool mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
 	void mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
 	// Wheel over a textarea whose text overflows. True when it scrolled.

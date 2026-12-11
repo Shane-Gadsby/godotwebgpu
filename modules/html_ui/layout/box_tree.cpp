@@ -109,13 +109,28 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "input", "textarea", "select", "progress", "meter", nullptr };
+	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "input", "textarea", nullptr };
 	for (int i = 0; tags[i]; i++) {
 		if (p_tag == StringName(tags[i])) {
 			return true;
 		}
 	}
 	return false;
+}
+
+// The form controls drawn from parts (the internal elements of Node::internal, which the style sheet lays out and paints like
+// any element) are ordinary boxes; only the text fields and the button inputs are replaced boxes the form code draws itself.
+bool is_replaced_element(const Dom &p_dom, NodeId p_node) {
+	const StringName &tag = p_dom.get(p_node).tag;
+	if (!is_replaced_tag(tag)) {
+		return false;
+	}
+	if (tag == StringName("input")) {
+		const String *t = p_dom.get_attribute(p_node, StringName("type"));
+		const String type = t ? t->strip_edges().to_lower() : String();
+		return !(type == "checkbox" || type == "radio" || type == "range");
+	}
+	return true;
 }
 
 bool parse_px_attr(const String &p_value, float &r_out) {
@@ -747,7 +762,7 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
-	bool replaced = is_replaced_tag(tag);
+	bool replaced = is_replaced_element(dom, p_node);
 	if (replaced && tag == StringName("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
 		return INVALID_BOX;
 	}
@@ -792,6 +807,9 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
+	if (tag == StringName("input") && !replaced) {
+		p_ctx.b(id).border_edge_baseline = true;
+	}
 	append_child_box(p_ctx, p_parent, id);
 	if (!p_parent_flex_or_grid && p_style->float_side != 0 && p_style->position != POSITION_ABSOLUTE && p_style->position != POSITION_FIXED) {
 		// Block layout looks ahead for floats in a subtree only where there are some.
@@ -833,6 +851,17 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	const Dom &dom = p_ctx.dom;
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
+	// Which children become boxes. A select shows its own parts, or (a list box, or its picker, which is a part of its own)
+	// its options; an option is not part of what the select lays out otherwise.
+	enum ChildMode { CHILDREN_ALL,
+		CHILDREN_PUBLIC,
+		CHILDREN_INTERNAL } mode = CHILDREN_ALL;
+	if (dom.get(p_element).tag == StringName("select")) {
+		mode = CHILDREN_INTERNAL;
+	} else if (dom.get(p_element).internal && (dom.get(p_element).tag == StringName("-godot-pe-picker") || dom.get(p_element).tag == StringName("-godot-pe-select-list"))) {
+		mode = CHILDREN_PUBLIC;
+		p_element = dom.get(p_element).parent; // The picker (or the list of a list box) holds the options of its select.
+	}
 	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
 	NodeId only_child = INVALID_NODE;
 	bool closed_details = false;
@@ -851,6 +880,9 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 			continue;
 		}
 		const Node &cn = dom.get(c);
+		if ((mode == CHILDREN_PUBLIC && cn.internal) || (mode == CHILDREN_INTERNAL && !cn.internal)) {
+			continue;
+		}
 		if (cn.type == NODE_TEXT) {
 			if (cn.text.is_empty()) {
 				continue;

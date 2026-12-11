@@ -1,0 +1,977 @@
+/**************************************************************************/
+/*  form_parts.cpp                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+// The parts of the form controls: the user agent's own elements (Node::internal) that every control is drawn from, so that
+// the cascade reaches each of them (`select::picker(select)`, `input::-webkit-slider-thumb`, `progress::-webkit-progress-value`
+// ...). This file makes them, keeps what they show up to date, and runs the select's picker (a part that is laid out and
+// painted like any other box, in the top layer). See view/form_controls.h and style/ua_stylesheet.css.
+
+#include "form_controls.h"
+#include "html_view.h"
+
+#include "core/os/keyboard.h"
+#include "core/os/os.h"
+
+namespace HtmlUI {
+
+namespace {
+
+const StringName &tag_select() {
+	static const StringName s("select");
+	return s;
+}
+const StringName &tag_option() {
+	static const StringName s("option");
+	return s;
+}
+const StringName &attr_selected() {
+	static const StringName s("selected");
+	return s;
+}
+const StringName &attr_disabled() {
+	static const StringName s("disabled");
+	return s;
+}
+const StringName &attr_style() {
+	static const StringName s("style");
+	return s;
+}
+
+bool is_disabled_node(const Dom &p_dom, NodeId p_node) {
+	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, attr_disabled());
+}
+
+String attr_text(const Dom &p_dom, NodeId p_node, const char *p_name) {
+	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+	return v ? *v : String();
+}
+
+double attr_number(const Dom &p_dom, NodeId p_node, const char *p_name, double p_default) {
+	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+	if (!v) {
+		return p_default;
+	}
+	const String s = v->strip_edges();
+	return s.is_valid_float() ? s.to_float() : p_default;
+}
+
+StringName part_tag(const char *p_name) {
+	return StringName(String("-godot-pe-") + p_name);
+}
+
+bool is_list_box(const Dom &p_dom, NodeId p_select) {
+	if (p_dom.has_attribute(p_select, StringName("multiple"))) {
+		return true;
+	}
+	const String *s = p_dom.get_attribute(p_select, StringName("size"));
+	return s && s->strip_edges().is_valid_int() && s->strip_edges().to_int() > 1;
+}
+
+// The internal text node of a part, made when it is missing.
+NodeId part_text_node(Dom &p_dom, NodeId p_part) {
+	for (NodeId c = p_dom.get(p_part).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		if (p_dom.get(c).type == NODE_TEXT) {
+			return c;
+		}
+	}
+	const NodeId t = p_dom.create_text(String());
+	p_dom.get_mut(t).internal = true;
+	// Before the part's own children (the sizer of a select), so the first line, and with it the baseline, is the text.
+	NodeId before = INVALID_NODE;
+	for (NodeId c = p_dom.get(p_part).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		if (p_dom.get(c).type == NODE_ELEMENT) {
+			before = c;
+			break;
+		}
+	}
+	p_dom.insert_before(p_part, t, before);
+	return t;
+}
+
+void set_part_text(Dom &p_dom, NodeId p_part, const String &p_text) {
+	const NodeId t = part_text_node(p_dom, p_part);
+	if (p_dom.get(t).text != p_text) {
+		p_dom.set_text(t, p_text);
+	}
+}
+
+String percent_text(double p_fraction) {
+	return String::num(CLAMP(p_fraction, 0.0, 1.0) * 100.0, 3) + "%";
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Parts
+
+NodeId FormControls::_find_part(const Dom &p_dom, NodeId p_host, const char *p_name) {
+	const StringName tag = part_tag(p_name);
+	LocalVector<NodeId> queue;
+	queue.push_back(p_host);
+	for (uint32_t i = 0; i < queue.size(); i++) {
+		for (NodeId c = p_dom.get(queue[i]).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+			const Node &cn = p_dom.get(c);
+			if (cn.internal && cn.type == NODE_ELEMENT) {
+				if (cn.tag == tag) {
+					return c;
+				}
+				queue.push_back(c);
+			}
+		}
+	}
+	return INVALID_NODE;
+}
+
+void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec *p_specs, int p_count, LocalVector<NodeId> &r_ids) {
+	Dom &dom = p_view.dom;
+	r_ids.clear();
+	// What is there, depth first.
+	LocalVector<NodeId> have;
+	LocalVector<NodeId> have_parent;
+	LocalVector<NodeId> stack;
+	// Children of the host come in order; push in reverse for a stack.
+	auto push_children = [&](NodeId p_parent) {
+		LocalVector<NodeId> kids;
+		for (NodeId c = dom.get(p_parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT) {
+				kids.push_back(c);
+			}
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back(kids[i]);
+		}
+	};
+	push_children(p_host);
+	while (!stack.is_empty()) {
+		const NodeId n = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		have.push_back(n);
+		have_parent.push_back(dom.get(n).parent);
+		push_children(n);
+	}
+	bool same = (int)have.size() == p_count;
+	for (int i = 0; same && i < p_count; i++) {
+		const NodeId want_parent = p_specs[i].parent < 0 ? p_host : have[p_specs[i].parent];
+		same = dom.get(have[i]).tag == part_tag(p_specs[i].name) && have_parent[i] == want_parent;
+	}
+	if (same) {
+		r_ids = have;
+		return;
+	}
+	// Remove every part of the host and make them again.
+	LocalVector<NodeId> doomed;
+	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		if (dom.get(c).internal) {
+			doomed.push_back(c);
+		}
+	}
+	for (NodeId c : doomed) {
+		p_view.notify_subtree_removed(c);
+		dom.destroy_subtree(c);
+	}
+	for (int i = 0; i < p_count; i++) {
+		const NodeId parent = p_specs[i].parent < 0 ? p_host : r_ids[p_specs[i].parent];
+		r_ids.push_back(dom.create_internal(parent, part_tag(p_specs[i].name)));
+	}
+}
+
+void FormControls::_set_part_style(HtmlView &p_view, NodeId p_part, const String &p_style) {
+	Dom &dom = p_view.dom;
+	const String *cur = dom.get_attribute(p_part, attr_style());
+	if (p_style.is_empty() && !cur) {
+		return;
+	}
+	if (cur && *cur == p_style) {
+		return;
+	}
+	dom.set_attribute(p_part, attr_style(), p_style);
+}
+
+void FormControls::sync_parts(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	if (dom.get_version() == parts_version) {
+		return;
+	}
+	LocalVector<NodeId> hosts;
+	for (NodeId i = 1; i < dom.size(); i++) {
+		if (!dom.is_alive(i)) {
+			continue;
+		}
+		const Node &n = dom.get(i);
+		if (n.type != NODE_ELEMENT || n.internal) {
+			continue;
+		}
+		static const StringName t_progress("progress"), t_meter("meter"), t_input("input");
+		if (n.tag == tag_select() || n.tag == t_progress || n.tag == t_meter || n.tag == t_input) {
+			hosts.push_back(i);
+		}
+	}
+	select_hosts.clear();
+	list_hosts.clear();
+	for (NodeId h : hosts) {
+		if (!dom.is_alive(h)) {
+			continue;
+		}
+		const StringName tag = dom.get(h).tag;
+		if (tag == tag_select()) {
+			_sync_select(p_view, h);
+		} else if (tag == StringName("input")) {
+			_sync_input(p_view, h);
+		} else if (tag == StringName("progress")) {
+			_sync_progress(p_view, h);
+		} else {
+			_sync_meter(p_view, h);
+		}
+	}
+	if (popup_node != INVALID_NODE && (!dom.is_alive(popup_node, popup_generation) || is_list_box(dom, popup_node))) {
+		popup_node = INVALID_NODE;
+		popup_highlight = INVALID_NODE;
+	}
+	parts_version = dom.get_version();
+}
+
+// The parts of an <input> of the types that are drawn from parts; none for the others.
+void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
+	Dom &dom = p_view.dom;
+	switch (kind_of(dom, p_node)) {
+		case KIND_CHECKBOX:
+		case KIND_RADIO: {
+			static const PartSpec specs[] = { { "checkmark", -1 } };
+			LocalVector<NodeId> ids;
+			_ensure_parts(p_view, p_node, specs, 1, ids);
+		} break;
+		case KIND_RANGE:
+			_sync_range(p_view, p_node);
+			break;
+		default: {
+			bool has_parts = false;
+			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
+				has_parts = dom.get(c).internal;
+			}
+			if (has_parts) {
+				LocalVector<NodeId> none;
+				_ensure_parts(p_view, p_node, nullptr, 0, none);
+			}
+		} break;
+	}
+}
+
+void FormControls::_sync_progress(HtmlView &p_view, NodeId p_node) {
+	Dom &dom = p_view.dom;
+	static const PartSpec specs[] = { { "progress-bar", -1 }, { "progress-value", 0 } };
+	LocalVector<NodeId> ids;
+	_ensure_parts(p_view, p_node, specs, 2, ids);
+	const double max = MAX(0.0001, attr_number(dom, p_node, "max", 1.0));
+	const bool determinate = dom.has_attribute(p_node, StringName("value")) && attr_text(dom, p_node, "value").strip_edges().is_valid_float();
+	if (determinate) {
+		const double v = CLAMP(attr_number(dom, p_node, "value", 0.0) / max, 0.0, 1.0);
+		_set_part_style(p_view, ids[1], "width:" + percent_text(v));
+	} else {
+		_set_part_style(p_view, ids[1], "width:25%");
+	}
+	if (((dom.get(p_node).state & STATE_INDETERMINATE) != 0) == determinate) {
+		dom.set_state(p_node, STATE_INDETERMINATE, !determinate);
+	}
+}
+
+void FormControls::_sync_meter(HtmlView &p_view, NodeId p_node) {
+	Dom &dom = p_view.dom;
+	const double mn = attr_number(dom, p_node, "min", 0.0);
+	const double mx = MAX(mn, attr_number(dom, p_node, "max", 1.0));
+	const double v = CLAMP(attr_number(dom, p_node, "value", 0.0), mn, mx);
+	const double low = CLAMP(attr_number(dom, p_node, "low", mn), mn, mx);
+	const double high = CLAMP(attr_number(dom, p_node, "high", mx), low, mx);
+	const double opt = CLAMP(attr_number(dom, p_node, "optimum", (mn + mx) * 0.5), mn, mx);
+	// HTML 4.10.14: the region of the value against the region of the optimum.
+	const int region = v < low ? 0 : (v > high ? 2 : 1);
+	const int opt_region = opt < low ? 0 : (opt > high ? 2 : 1);
+	const int distance = Math::abs(region - opt_region);
+	const char *value_part = distance == 0 ? "meter-optimum" : (distance == 1 ? "meter-suboptimum" : "meter-even-less-good");
+	const PartSpec specs[] = { { "meter-bar", -1 }, { value_part, 0 } };
+	LocalVector<NodeId> ids;
+	_ensure_parts(p_view, p_node, specs, 2, ids);
+	const double t = mx > mn ? (v - mn) / (mx - mn) : 0.0;
+	_set_part_style(p_view, ids[1], "width:" + percent_text(t));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// <select>
+
+bool FormControls::_option_usable(const Dom &p_dom, NodeId p_option) {
+	if (p_dom.get(p_option).tag != tag_option()) {
+		return false;
+	}
+	for (NodeId n = p_option; n != INVALID_NODE && p_dom.get(n).tag != tag_select(); n = p_dom.get(n).parent) {
+		if (p_dom.has_attribute(n, attr_disabled())) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void FormControls::_sync_select(HtmlView &p_view, NodeId p_node) {
+	Dom &dom = p_view.dom;
+	LocalVector<NodeId> options;
+	collect_options(dom, p_node, options);
+	const bool list = is_list_box(dom, p_node);
+	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+	const NodeId selected = selected_option(dom, p_node);
+	for (NodeId o : options) {
+		const bool on = dom.has_attribute(o, attr_selected()) || (!multiple && o == selected);
+		if (((dom.get(o).state & STATE_CHECKED) != 0) != on) {
+			dom.set_state(o, STATE_CHECKED, on);
+		}
+	}
+	if (list) {
+		static const PartSpec list_specs[] = { { "select-list", -1 } };
+		LocalVector<NodeId> list_ids;
+		_ensure_parts(p_view, p_node, list_specs, 1, list_ids);
+		// fit_parts() gives it the height of `size` rows (four unless `size` says otherwise) once it knows how tall a row is.
+		list_hosts.push_back(p_node);
+		return;
+	}
+	static const PartSpec specs[] = { { "select-text", -1 }, { "select-line", 0 }, { "select-sizer", 0 }, { "picker-icon", -1 }, { "picker", -1 } };
+	LocalVector<NodeId> ids;
+	_ensure_parts(p_view, p_node, specs, 5, ids);
+	select_hosts.push_back(p_node);
+	// An empty label still has a line, so the select keeps its baseline and height.
+	const String label = selected == INVALID_NODE ? String() : option_label(dom, selected);
+	set_part_text(dom, ids[1], label.is_empty() ? String::chr(0x200B) : label);
+	// The sizer gives the select the width of its longest option, whichever is showing.
+	String labels;
+	for (uint32_t i = 0; i < options.size(); i++) {
+		labels += (i ? "\n" : "") + option_label(dom, options[i]);
+	}
+	set_part_text(dom, ids[2], labels);
+	const bool open = popup_node == p_node;
+	if (((dom.get(ids[4]).state & STATE_OPEN) != 0) != open) {
+		dom.set_state(ids[4], STATE_OPEN, open);
+	}
+}
+
+void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node) {
+	Dom &dom = p_view.dom;
+	if (is_disabled_node(dom, p_node) || is_list_box(dom, p_node)) {
+		return;
+	}
+	if (popup_node != INVALID_NODE) {
+		close_popup(p_view);
+	}
+	LocalVector<NodeId> options;
+	collect_options(dom, p_node, options);
+	if (options.is_empty()) {
+		return;
+	}
+	popup_node = p_node;
+	popup_generation = dom.get(p_node).generation;
+	popup_highlight = INVALID_NODE;
+	type_buffer = String();
+	dom.set_state(p_node, STATE_OPEN, true);
+	const NodeId picker = _find_part(dom, p_node, "picker");
+	if (picker != INVALID_NODE) {
+		dom.set_state(picker, STATE_OPEN, true);
+	}
+	NodeId start = selected_option(dom, p_node);
+	if (start == INVALID_NODE || !_option_usable(dom, start)) {
+		start = INVALID_NODE;
+		for (NodeId o : options) {
+			if (_option_usable(dom, o)) {
+				start = o;
+				break;
+			}
+		}
+	}
+	_set_highlight(p_view, start, true);
+	p_view.queue_update();
+}
+
+void FormControls::close_popup(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	if (popup_node == INVALID_NODE) {
+		return;
+	}
+	const NodeId node = popup_node;
+	const bool alive = dom.is_alive(node, popup_generation);
+	_set_highlight(p_view, INVALID_NODE, false);
+	popup_node = INVALID_NODE;
+	if (alive) {
+		dom.set_state(node, STATE_OPEN, false);
+		const NodeId picker = _find_part(dom, node, "picker");
+		if (picker != INVALID_NODE) {
+			dom.set_state(picker, STATE_OPEN, false);
+		}
+	}
+	p_view.queue_update();
+}
+
+bool FormControls::popup_owns(const Dom &p_dom, NodeId p_node) const {
+	if (popup_node == INVALID_NODE || !p_dom.is_alive(popup_node, popup_generation)) {
+		return false;
+	}
+	for (NodeId n = p_node; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		if (n == popup_node) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void FormControls::_set_highlight(HtmlView &p_view, NodeId p_option, bool p_scroll) {
+	Dom &dom = p_view.dom;
+	if (popup_highlight != INVALID_NODE && popup_highlight != p_option && dom.is_alive(popup_highlight)) {
+		dom.set_state(popup_highlight, STATE_FOCUS | STATE_FOCUS_VISIBLE, false);
+	}
+	popup_highlight = p_option;
+	if (p_option != INVALID_NODE && dom.is_alive(p_option)) {
+		dom.set_state(p_option, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
+	}
+	popup_scroll_pending = p_scroll && p_option != INVALID_NODE;
+	p_view.queue_update();
+}
+
+void FormControls::_move_highlight(HtmlView &p_view, NodeId p_select, int p_direction, bool p_absolute) {
+	Dom &dom = p_view.dom;
+	LocalVector<NodeId> options;
+	collect_options(dom, p_select, options);
+	if (options.is_empty()) {
+		return;
+	}
+	int at = -1;
+	for (uint32_t i = 0; i < options.size(); i++) {
+		if (options[i] == popup_highlight) {
+			at = i;
+		}
+	}
+	int target = -1;
+	const int step = p_direction < 0 ? -1 : 1;
+	if (p_absolute) {
+		for (int i = p_direction < 0 ? 0 : (int)options.size() - 1; i >= 0 && i < (int)options.size(); i -= step) {
+			if (_option_usable(dom, options[i])) {
+				target = i;
+				break;
+			}
+		}
+	} else {
+		int count = Math::abs(p_direction);
+		for (int i = at + step; i >= 0 && i < (int)options.size(); i += step) {
+			if (_option_usable(dom, options[i])) {
+				target = i;
+				if (--count <= 0) {
+					break;
+				}
+			}
+		}
+	}
+	if (target >= 0) {
+		_set_highlight(p_view, options[target], true);
+	}
+}
+
+bool FormControls::_choose_highlighted(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	if (popup_node == INVALID_NODE || popup_highlight == INVALID_NODE || !dom.is_alive(popup_highlight) || !_option_usable(dom, popup_highlight)) {
+		return false;
+	}
+	const NodeId select = popup_node;
+	const NodeId option = popup_highlight;
+	close_popup(p_view);
+	select_option(p_view, select, option, true);
+	return true;
+}
+
+bool FormControls::_type_ahead(HtmlView &p_view, NodeId p_select, char32_t p_char) {
+	Dom &dom = p_view.dom;
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (now - type_ms > 1000) {
+		type_buffer = String();
+	}
+	type_ms = now;
+	type_buffer += String::chr(p_char).to_lower();
+	LocalVector<NodeId> options;
+	collect_options(dom, p_select, options);
+	if (options.is_empty()) {
+		return true;
+	}
+	NodeId current = popup_node == p_select ? popup_highlight : selected_option(dom, p_select);
+	int at = 0;
+	for (uint32_t i = 0; i < options.size(); i++) {
+		if (options[i] == current) {
+			at = i;
+		}
+	}
+	// One repeated letter cycles through the options that start with it; a longer prefix looks from the current option on.
+	const bool repeated = type_buffer.length() > 1 && type_buffer.count(type_buffer.substr(0, 1)) == type_buffer.length();
+	const String wanted = repeated ? type_buffer.substr(0, 1) : type_buffer;
+	const int first = type_buffer.length() == 1 || repeated ? 1 : 0;
+	for (int k = first; k < (int)options.size() + first; k++) {
+		const int i = (at + k) % options.size();
+		if (_option_usable(dom, options[i]) && option_label(dom, options[i]).to_lower().begins_with(wanted)) {
+			if (popup_node == p_select) {
+				_set_highlight(p_view, options[i], true);
+			} else {
+				select_option(p_view, p_select, options[i], true);
+			}
+			return true;
+		}
+	}
+	return true;
+}
+
+bool FormControls::_select_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event) {
+	Dom &dom = p_view.dom;
+	const Key kc = p_event->get_keycode();
+	const bool open = popup_node == p_node;
+	const char32_t unicode = p_event->get_unicode();
+	const bool printable = unicode >= 32 && unicode != 127 && !p_event->is_ctrl_pressed() && !p_event->is_meta_pressed() && !p_event->is_alt_pressed();
+	if (is_list_box(dom, p_node)) {
+		return _list_key(p_view, p_node, p_event);
+	}
+	if (open) {
+		switch (kc) {
+			case Key::ESCAPE:
+				close_popup(p_view);
+				return true;
+			case Key::ENTER:
+			case Key::KP_ENTER:
+				_choose_highlighted(p_view);
+				return true;
+			case Key::SPACE:
+				if (type_buffer.is_empty() || OS::get_singleton()->get_ticks_msec() - type_ms > 1000) {
+					_choose_highlighted(p_view);
+					return true;
+				}
+				return _type_ahead(p_view, p_node, ' ');
+			case Key::UP:
+			case Key::DOWN:
+				if (p_event->is_alt_pressed()) {
+					_choose_highlighted(p_view);
+				} else {
+					_move_highlight(p_view, p_node, kc == Key::UP ? -1 : 1, false);
+				}
+				return true;
+			case Key::LEFT:
+			case Key::RIGHT:
+				_move_highlight(p_view, p_node, kc == Key::LEFT ? -1 : 1, false);
+				return true;
+			case Key::PAGEUP:
+			case Key::PAGEDOWN:
+				_move_highlight(p_view, p_node, kc == Key::PAGEUP ? -9 : 9, false);
+				return true;
+			case Key::HOME:
+			case Key::END:
+				_move_highlight(p_view, p_node, kc == Key::HOME ? -1 : 1, true);
+				return true;
+			case Key::TAB:
+				_choose_highlighted(p_view);
+				return false; // The focus moves on.
+			default:
+				if (printable) {
+					return _type_ahead(p_view, p_node, unicode);
+				}
+				return true;
+		}
+	}
+	if (kc == Key::SPACE && !type_buffer.is_empty() && OS::get_singleton()->get_ticks_msec() - type_ms <= 1000) {
+		return _type_ahead(p_view, p_node, ' ');
+	}
+	if (kc == Key::SPACE || kc == Key::ENTER || kc == Key::KP_ENTER || kc == Key::F4 || ((kc == Key::DOWN || kc == Key::UP) && p_event->is_alt_pressed())) {
+		_open_select_popup(p_view, p_node);
+		return true;
+	}
+	LocalVector<NodeId> options;
+	collect_options(dom, p_node, options);
+	if (options.is_empty()) {
+		return false;
+	}
+	const NodeId cur = selected_option(dom, p_node);
+	int idx = 0;
+	for (uint32_t i = 0; i < options.size(); i++) {
+		if (options[i] == cur) {
+			idx = i;
+		}
+	}
+	int step = 0;
+	int target = idx;
+	switch (kc) {
+		case Key::UP:
+		case Key::LEFT:
+			step = -1;
+			break;
+		case Key::DOWN:
+		case Key::RIGHT:
+			step = 1;
+			break;
+		case Key::HOME:
+			target = -1;
+			step = 1;
+			break;
+		case Key::END:
+			target = options.size();
+			step = -1;
+			break;
+		default:
+			if (printable) {
+				return _type_ahead(p_view, p_node, unicode);
+			}
+			return false;
+	}
+	for (int i = target + step; i >= 0 && i < (int)options.size(); i += step) {
+		if (_option_usable(dom, options[i])) {
+			select_option(p_view, p_node, options[i], true);
+			break;
+		}
+	}
+	return true;
+}
+
+// A list box (`multiple`, or `size` above one): the options are in the page; the arrows move the one that is selected.
+bool FormControls::_list_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event) {
+	Dom &dom = p_view.dom;
+	LocalVector<NodeId> options;
+	collect_options(dom, p_node, options);
+	if (options.is_empty()) {
+		return false;
+	}
+	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+	int cur = -1;
+	for (uint32_t i = 0; i < options.size(); i++) {
+		if (options[i] == list_cursor) {
+			cur = i;
+		}
+	}
+	if (cur < 0) {
+		const NodeId selected = selected_option(dom, p_node);
+		for (uint32_t i = 0; i < options.size(); i++) {
+			if (options[i] == selected) {
+				cur = i;
+			}
+		}
+	}
+	int target = cur;
+	int step = 0;
+	switch (p_event->get_keycode()) {
+		case Key::UP:
+			step = -1;
+			break;
+		case Key::DOWN:
+			step = 1;
+			break;
+		case Key::HOME:
+			target = -1;
+			step = 1;
+			break;
+		case Key::END:
+			target = options.size();
+			step = -1;
+			break;
+		case Key::SPACE:
+			if (multiple && cur >= 0 && _option_usable(dom, options[cur])) {
+				_set_option_selected(p_view, p_node, options[cur], !dom.has_attribute(options[cur], attr_selected()));
+				return true;
+			}
+			return false;
+		default: {
+			const char32_t u = p_event->get_unicode();
+			if (u >= 32 && !p_event->is_ctrl_pressed() && !p_event->is_alt_pressed() && !p_event->is_meta_pressed()) {
+				return _type_ahead(p_view, p_node, u);
+			}
+			return false;
+		}
+	}
+	for (int i = target + step; i >= 0 && i < (int)options.size(); i += step) {
+		if (_option_usable(dom, options[i])) {
+			list_cursor = options[i];
+			if (multiple && p_event->is_shift_pressed()) {
+				_select_range(p_view, p_node, options, list_anchor == INVALID_NODE ? options[cur < 0 ? 0 : cur] : list_anchor, options[i]);
+			} else if (multiple && p_event->is_ctrl_pressed()) {
+				// Ctrl moves the cursor and leaves the selection (Space toggles).
+			} else {
+				list_anchor = options[i];
+				select_option(p_view, p_node, options[i], true);
+			}
+			p_view.queue_update();
+			return true;
+		}
+	}
+	return true;
+}
+
+void FormControls::_set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on) {
+	Dom &dom = p_view.dom;
+	if (dom.has_attribute(p_option, attr_selected()) == p_on) {
+		return;
+	}
+	if (p_on) {
+		dom.set_attribute(p_option, attr_selected(), String());
+	} else {
+		dom.remove_attribute(p_option, attr_selected());
+	}
+	_touch(p_view, p_select);
+	p_view._fire("input", p_select, true, false);
+	p_view._fire("change", p_select, true, false);
+}
+
+void FormControls::_select_range(HtmlView &p_view, NodeId p_select, const LocalVector<NodeId> &p_options, NodeId p_from, NodeId p_to) {
+	Dom &dom = p_view.dom;
+	int a = -1, b = -1;
+	for (uint32_t i = 0; i < p_options.size(); i++) {
+		if (p_options[i] == p_from) {
+			a = i;
+		}
+		if (p_options[i] == p_to) {
+			b = i;
+		}
+	}
+	if (a < 0 || b < 0) {
+		return;
+	}
+	bool changed = false;
+	for (int i = 0; i < (int)p_options.size(); i++) {
+		const bool on = i >= MIN(a, b) && i <= MAX(a, b) && _option_usable(dom, p_options[i]);
+		if (dom.has_attribute(p_options[i], attr_selected()) != on) {
+			if (on) {
+				dom.set_attribute(p_options[i], attr_selected(), String());
+			} else {
+				dom.remove_attribute(p_options[i], attr_selected());
+			}
+			changed = true;
+		}
+	}
+	if (changed) {
+		_touch(p_view, p_select);
+		p_view._fire("input", p_select, true, false);
+		p_view._fire("change", p_select, true, false);
+	}
+}
+
+// A press on an option of a list box.
+bool FormControls::_list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event) {
+	Dom &dom = p_view.dom;
+	NodeId option = INVALID_NODE;
+	for (NodeId o = p_hit; o != INVALID_NODE && o != p_select; o = dom.get(o).parent) {
+		if (dom.get(o).tag == tag_option() && !dom.get(o).internal) {
+			option = o;
+			break;
+		}
+	}
+	if (option == INVALID_NODE || !_option_usable(dom, option)) {
+		return true;
+	}
+	const bool multiple = dom.has_attribute(p_select, StringName("multiple"));
+	LocalVector<NodeId> options;
+	collect_options(dom, p_select, options);
+	if (multiple && p_event->is_shift_pressed()) {
+		_select_range(p_view, p_select, options, list_anchor == INVALID_NODE ? option : list_anchor, option);
+	} else if (multiple && (p_event->is_ctrl_pressed() || p_event->is_meta_pressed())) {
+		_set_option_selected(p_view, p_select, option, !dom.has_attribute(option, attr_selected()));
+		list_anchor = option;
+	} else {
+		if (multiple) {
+			for (NodeId o : options) {
+				if (o != option && dom.has_attribute(o, attr_selected())) {
+					dom.remove_attribute(o, attr_selected());
+				}
+			}
+		}
+		select_option(p_view, p_select, option, true);
+		list_anchor = option;
+	}
+	list_cursor = option;
+	return true;
+}
+
+void FormControls::popup_hover(HtmlView &p_view, NodeId p_node) {
+	Dom &dom = p_view.dom;
+	if (popup_node == INVALID_NODE || !dom.is_alive(popup_node, popup_generation)) {
+		return;
+	}
+	for (NodeId o = p_node; o != INVALID_NODE && o != popup_node; o = dom.get(o).parent) {
+		if (dom.get(o).tag == tag_option() && !dom.get(o).internal) {
+			if (o != popup_highlight && _option_usable(dom, o)) {
+				_set_highlight(p_view, o, false);
+			}
+			return;
+		}
+	}
+}
+
+bool FormControls::popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event) {
+	if (popup_node == INVALID_NODE || p_event.is_null() || !p_event->is_pressed()) {
+		return false;
+	}
+	if (p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouse")) {
+		return false; // The keys come through key_down().
+	}
+	if (p_event->is_action_pressed("ui_up", true)) {
+		_move_highlight(p_view, popup_node, -1, false);
+	} else if (p_event->is_action_pressed("ui_down", true)) {
+		_move_highlight(p_view, popup_node, 1, false);
+	} else if (p_event->is_action_pressed("ui_accept") || (p_event->is_class("InputEventJoypadButton") && Object::cast_to<InputEventJoypadButton>(*p_event) && Object::cast_to<InputEventJoypadButton>(*p_event)->get_button_index() == JoyButton::A)) {
+		_choose_highlighted(p_view);
+	} else if (p_event->is_action_pressed("ui_cancel") || (p_event->is_class("InputEventJoypadButton") && Object::cast_to<InputEventJoypadButton>(*p_event) && Object::cast_to<InputEventJoypadButton>(*p_event)->get_button_index() == JoyButton::B)) {
+		close_popup(p_view);
+	} else if (p_event->is_action_pressed("ui_left", true) || p_event->is_action_pressed("ui_right", true)) {
+		// Sideways does nothing in a list but must not move the focus away from the open picker.
+	} else {
+		return false;
+	}
+	return true;
+}
+
+bool FormControls::fit_parts(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	bool changed = false;
+	for (NodeId select : select_hosts) {
+		if (!dom.is_alive(select)) {
+			continue;
+		}
+		const NodeId sizer = _find_part(dom, select, "select-sizer");
+		HashMap<NodeId, BoxId>::ConstIterator it = sizer != INVALID_NODE ? p_view.layout_tree.node_to_box.find(sizer) : HashMap<NodeId, BoxId>::ConstIterator();
+		if (!it || it->value >= p_view.layout_tree.boxes.size()) {
+			continue;
+		}
+		// The widest line of the option labels.
+		float widest = 0.0f;
+		LocalVector<BoxId> stack;
+		stack.push_back(it->value);
+		while (!stack.is_empty()) {
+			const BoxId b = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const Box &box = p_view.layout_tree.boxes[b];
+			for (int i = 0; i < box.text_fragments.size(); i++) {
+				widest = MAX(widest, box.text_fragments[i].rect.size.x);
+			}
+			for (BoxId c = box.first_child; c != INVALID_BOX; c = p_view.layout_tree.boxes[c].next_sibling) {
+				stack.push_back(c);
+			}
+		}
+		const String want = widest > 0.0f ? vformat("width:%dpx", (int)Math::ceil(widest - 0.01f)) : String();
+		const String *cur = dom.get_attribute(sizer, attr_style());
+		if ((cur ? *cur : String()) != want) {
+			_set_part_style(p_view, sizer, want);
+			changed = true;
+		}
+	}
+	for (NodeId select : list_hosts) {
+		if (!dom.is_alive(select)) {
+			continue;
+		}
+		const NodeId list = _find_part(dom, select, "select-list");
+		LocalVector<NodeId> options;
+		collect_options(dom, select, options);
+		if (list == INVALID_NODE || options.is_empty()) {
+			continue;
+		}
+		HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(options[0]);
+		if (!it || it->value >= p_view.layout_tree.boxes.size()) {
+			continue;
+		}
+		const float row = p_view.layout_tree.boxes[it->value].border_rect.size.y;
+		const String *size = dom.get_attribute(select, StringName("size"));
+		const int rows = size && size->strip_edges().is_valid_int() && size->strip_edges().to_int() > 1 ? size->strip_edges().to_int() : 4;
+		const String want = row > 0.0f ? vformat("height:%spx", String::num(row * rows, 3)) : String();
+		const String *cur = dom.get_attribute(list, attr_style());
+		if ((cur ? *cur : String()) != want) {
+			_set_part_style(p_view, list, want);
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+// The picker is `position: fixed` (a top layer box): where it goes is the select's rectangle in the view, below it or, when
+// there is more room, above it, and inside the view either way.
+bool FormControls::place_popup(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	if (popup_node == INVALID_NODE) {
+		return false;
+	}
+	if (!dom.is_alive(popup_node, popup_generation)) {
+		popup_node = INVALID_NODE;
+		return false;
+	}
+	const NodeId picker = _find_part(dom, popup_node, "picker");
+	if (picker == INVALID_NODE) {
+		return false;
+	}
+	HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
+	if (!pit || pit->value >= p_view.layout_tree.boxes.size()) {
+		return false;
+	}
+	const Box &pb = p_view.layout_tree.boxes[pit->value];
+	if (pb.node != picker) {
+		return false;
+	}
+	const Rect2 host = p_view._rect_of(popup_node, true);
+	const Size2 view = p_view.get_size();
+	const float gap = 0.0f;
+	// The height it would have without a limit.
+	const float natural_h = pb.border_rect.size.y + MAX(0.0f, pb.scroll_size.y - pb.padding_rect().size.y);
+	const float width = MAX(pb.border_rect.size.x, host.size.x);
+	const float below = view.y - (host.position.y + host.size.y) - gap;
+	const float above = host.position.y - gap;
+	const bool place_below = natural_h <= below || below >= above;
+	const float room = MAX(40.0f, place_below ? below : above);
+	const float h = MIN(natural_h, room);
+	float top = place_below ? host.position.y + host.size.y + gap : host.position.y - gap - h;
+	top = CLAMP(top, 0.0f, MAX(0.0f, view.y - h));
+	float left = host.position.x;
+	left = CLAMP(left, 0.0f, MAX(0.0f, view.x - width));
+	const String style = vformat("left:%spx;top:%spx;min-width:%spx;max-height:%spx", String::num(left, 2), String::num(top, 2), String::num(host.size.x, 2), String::num(room, 2));
+	bool changed = false;
+	const String *cur = dom.get_attribute(picker, attr_style());
+	if (!cur || *cur != style) {
+		dom.set_attribute(picker, attr_style(), style);
+		changed = true;
+	}
+	if (popup_scroll_pending && !changed) {
+		popup_scroll_pending = false;
+		HashMap<NodeId, BoxId>::ConstIterator oit = popup_highlight != INVALID_NODE ? p_view.layout_tree.node_to_box.find(popup_highlight) : HashMap<NodeId, BoxId>::ConstIterator();
+		if (oit && oit->value < p_view.layout_tree.boxes.size()) {
+			const Box &ob = p_view.layout_tree.boxes[oit->value];
+			const Rect2 client = pb.padding_rect();
+			const float top_in = ob.border_rect.position.y - client.position.y;
+			const float bottom_in = top_in + ob.border_rect.size.y;
+			const float scroll = pb.scroll_offset.y;
+			float delta = 0.0f;
+			if (top_in < scroll) {
+				delta = top_in - scroll;
+			} else if (bottom_in > scroll + client.size.y) {
+				delta = bottom_in - (scroll + client.size.y);
+			}
+			if (delta != 0.0f) {
+				p_view._scroll_box_by(pit->value, Vector2(0.0f, delta));
+			}
+		}
+	}
+	return changed;
+}
+
+} // namespace HtmlUI
