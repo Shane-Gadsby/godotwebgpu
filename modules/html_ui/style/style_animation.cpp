@@ -329,30 +329,6 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 
 namespace {
 
-// The transition entry that applies to a longhand: the last entry naming it, a shorthand containing it, or `all`.
-const TransitionDef *match_transition(const ComputedStyle &s, CssProp p) {
-	const TransitionDef *found = nullptr;
-	for (const TransitionDef &d : s.transitions) {
-		String name = d.property;
-		if (name == "all") {
-			found = &d;
-			continue;
-		}
-		CssProp dp = css_property_from_name(d.property);
-		if (dp == p) {
-			found = &d;
-		} else if (dp != CSS_PROP_INVALID && css_is_shorthand(dp)) {
-			const CssPropertyInfo &info = css_property_table[dp];
-			for (int i = 0; i < info.longhand_count; i++) {
-				if (css_shorthand_longhands[info.longhand_start + i] == p) {
-					found = &d;
-				}
-			}
-		}
-	}
-	return found;
-}
-
 // True when the property certainly has the same value in both styles (a typed comparison where the field is easy to reach).
 // False means "do not know": callers then compare serialised values.
 bool property_certainly_equal(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
@@ -550,6 +526,28 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 	// Transitions: compare before-change and after-change styles. Nothing can start when nothing changed.
 	const bool unchanged = have_old && ea->transitions.is_empty() && css_diff_styles(old_base, ns) == 0;
 	if (have_old && !unchanged) {
+		// The transition entry of every longhand, the way match_transition() finds it, in one pass over the entries.
+		const TransitionDef *defs[CSS_PROP_LONGHAND_COUNT] = {};
+		for (const TransitionDef &d : ns.transitions) {
+			if (String(d.property) == "all") {
+				for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
+					defs[pi] = &d;
+				}
+				continue;
+			}
+			const CssProp dp = css_property_from_name(d.property);
+			if (dp == CSS_PROP_INVALID) {
+				continue;
+			}
+			if (css_is_shorthand(dp)) {
+				const CssPropertyInfo &info = css_property_table[dp];
+				for (int i = 0; i < info.longhand_count; i++) {
+					defs[css_shorthand_longhands[info.longhand_start + i]] = &d;
+				}
+			} else if (dp < CSS_PROP_LONGHAND_COUNT) {
+				defs[dp] = &d;
+			}
+		}
 		for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
 			CssProp p = (CssProp)pi;
 			int running = -1;
@@ -558,10 +556,10 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 					running = i;
 				}
 			}
-			if (running < 0 && property_certainly_equal(p, old_base, ns)) {
-				continue; // Not changing, not transitioning.
+			const TransitionDef *def = defs[p];
+			if (running < 0 && (!def || property_certainly_equal(p, old_base, ns))) {
+				continue; // Not transitioning, or not changing.
 			}
-			const TransitionDef *def = match_transition(ns, p);
 			if (!def) {
 				if (running >= 0) {
 					ea->transitions.remove_at(running);

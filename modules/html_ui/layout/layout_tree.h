@@ -203,6 +203,8 @@ public:
 };
 
 class LayoutEngine {
+	// height_for_width() answers within one layout run (perf): flex and grid ask again and again for the same box and width.
+	HashMap<uint64_t, float> height_memo;
 	LayoutTree *tree = nullptr;
 	const Dom *dom = nullptr;
 	const StyleResult *styles = nullptr;

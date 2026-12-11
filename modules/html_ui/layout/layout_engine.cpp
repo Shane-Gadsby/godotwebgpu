@@ -204,6 +204,12 @@ float LayoutEngine::max_content_width(BoxId p_box) {
 }
 
 float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
+	uint32_t width_bits;
+	memcpy(&width_bits, &p_border_box_width, sizeof(width_bits));
+	const uint64_t memo_key = ((uint64_t)p_box << 32) | width_bits;
+	if (const float *memo = height_memo.getptr(memo_key)) {
+		return *memo;
+	}
 	// The height of the content at that width: the box's own height, min-height and max-height do not count.
 	Box &bx = tree->boxes[p_box];
 	const ComputedStyle *original = bx.style;
@@ -237,7 +243,9 @@ float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
 		after.last_forced_height = saved_lfh;
 		after.has_last_input = saved_has;
 	}
-	return tree->boxes[p_box].border_rect.size.y;
+	const float height = tree->boxes[p_box].border_rect.size.y;
+	height_memo[memo_key] = height;
+	return height;
 }
 
 void LayoutEngine::resolve_box_edges(BoxId p_box, float p_cb_width) {
@@ -579,6 +587,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		return false; // Compact with a full layout.
 	}
 	attach(r_tree, p_dom, p_styles);
+	height_memo.clear();
 	FlowCtx ctx(*this);
 
 	// 1. Owners of the dirty nodes.
@@ -761,6 +770,7 @@ void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const V
 	r_tree.full_layouts = full_count;
 	r_tree.incremental_enabled = incremental;
 	attach(r_tree, p_dom, p_styles);
+	height_memo.clear();
 	FlowCtx ctx(*this);
 	ctx.layout_everything(p_viewport);
 	r_tree.retained = incremental;
