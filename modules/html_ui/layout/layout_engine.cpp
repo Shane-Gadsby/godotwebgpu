@@ -747,7 +747,6 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		float first_baseline;
 		float last_baseline;
 	};
-	LocalVector<Done> done;
 	for (BoxId root : tops) {
 		LocalVector<CbAssignment> cbs;
 		if (!collect_containing_blocks(ctx, root, cbs)) {

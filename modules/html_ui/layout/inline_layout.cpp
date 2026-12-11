@@ -448,7 +448,6 @@ struct InlineBuilder {
 
 	// ---- Shaping and the per-character tables.
 	void shape() {
-		const ComputedStyle &rs = ctx.st(ifc.root);
 		// A paragraph shaped from the same runs before is reused (paragraph_cache.h); the signature lists what shaping reads.
 		uint64_t signature = ifc.rtl ? 1 : 2;
 		for (const Item &it : ifc.items) {
