@@ -9,6 +9,8 @@
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/layout/paragraph_cache.h"
+#include "modules/html_ui/paint/canvas_painter.h"
+#include "modules/html_ui/paint/display_list_builder.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
@@ -64,6 +66,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; color: var(--text); b
 .row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px; border-bottom: 1px solid #263044; }
 .row:nth-child(odd) { background: #181e2b; }
 .row:hover { background: #26304a; }
+.row.flash { background: #702020; }
 .row .name { flex: 1 1 auto; color: var(--text); }
 .row .qty { width: 60px; text-align: right; color: var(--accent); }
 .row .tag { color: #8a93a8; font-size: 11px; }
@@ -122,6 +125,12 @@ struct Page {
 
 	double t_style = 0;
 	double t_layout = 0;
+	double t_build = 0; // build_display_list
+	double t_paint = 0; // CanvasPainter::replay
+	bool painted = false;
+	DisplayList display_list;
+	CanvasPainter painter;
+	RID canvas_item; // what the painter attaches to
 	bool relaid_out = false;
 	bool layout_was_incremental = false;
 
@@ -148,9 +157,12 @@ struct Page {
 		MediaEnvironment env;
 		env.viewport_size = viewport;
 		engine.set_environment(env);
+		canvas_item = RenderingServer::get_singleton()->canvas_item_create();
 	}
 
 	~Page() {
+		painter.clear();
+		RenderingServer::get_singleton()->free_rid(canvas_item);
 		tree.clear();
 		paragraph_cache_clear();
 		FontResolver::clear_font_faces();
@@ -159,7 +171,10 @@ struct Page {
 	NodeId root_element() const { return dom.get_document_element(); }
 
 	// What HtmlView::_update does between style and the display list: style, then layout when anything is layout dirty.
+	double anim_time = 0.0;
+	bool paint_enabled = false; // the timed rows below turn it on
 	void update(bool p_full = false) {
+		const bool p_paint = paint_enabled;
 		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		engine.update(dom, result, p_full);
 		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
@@ -178,6 +193,21 @@ struct Page {
 			layout_was_incremental = tree.incremental_layouts != before;
 		}
 		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		// What HtmlView::_update does next: the display list and the canvas items, when layout ran or paint is dirty.
+		painted = relaid_out || (flags & DIRTY_PAINT);
+		t_build = t_paint = 0;
+		if (painted && p_paint) {
+			DisplayListContext ctx;
+			ctx.dom = &dom;
+			ctx.viewport_size = viewport;
+			const uint64_t p0 = OS::get_singleton()->get_ticks_usec();
+			build_display_list(tree, ctx, display_list);
+			const uint64_t p1 = OS::get_singleton()->get_ticks_usec();
+			painter.replay(tree, display_list, canvas_item);
+			const uint64_t p2 = OS::get_singleton()->get_ticks_usec();
+			t_build = double(p1 - p0);
+			t_paint = double(p2 - p1);
+		}
 		for (uint32_t i = 0; i < dom.size(); i++) {
 			if (dom.is_alive(i)) {
 				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
@@ -194,6 +224,8 @@ struct Sample {
 	LocalVector<double> total;
 	LocalVector<double> style;
 	LocalVector<double> layout;
+	LocalVector<double> build;
+	LocalVector<double> paint;
 	int relayouts = 0;
 	int incremental = 0;
 
@@ -208,7 +240,9 @@ struct Sample {
 	void add(const Page &p_page) {
 		style.push_back(p_page.t_style);
 		layout.push_back(p_page.t_layout);
-		total.push_back(p_page.t_style + p_page.t_layout);
+		build.push_back(p_page.t_build);
+		paint.push_back(p_page.t_paint);
+		total.push_back(p_page.t_style + p_page.t_layout + p_page.t_build + p_page.t_paint);
 		relayouts += p_page.relaid_out ? 1 : 0;
 		incremental += p_page.layout_was_incremental ? 1 : 0;
 	}
@@ -217,7 +251,7 @@ struct Sample {
 static void print_row(const String &p_name, const Sample &p_s, double p_target_ms = -1.0) {
 	const double total = Sample::median(p_s.total) / 1000.0;
 	String verdict = p_target_ms < 0 ? String() : (total <= p_target_ms ? "  ok" : "  OVER");
-	print_line(vformat("| %-52s | %8.3f | %8.3f | %8.3f | %3d inc / %2d |%s", p_name, total, Sample::median(p_s.style) / 1000.0, Sample::median(p_s.layout) / 1000.0, p_s.incremental, p_s.relayouts, verdict));
+	print_line(vformat("| %-52s | %8.3f | %8.3f | %8.3f | %8.3f | %8.3f | %3d inc / %2d |%s", p_name, total, Sample::median(p_s.style) / 1000.0, Sample::median(p_s.layout) / 1000.0, Sample::median(p_s.build) / 1000.0, Sample::median(p_s.paint) / 1000.0, p_s.incremental, p_s.relayouts, verdict));
 }
 
 struct Op {
@@ -232,6 +266,9 @@ static const Op OPS[] = {
 	{ "a2", "a2 update with nothing dirty", 0.05 },
 	{ "b1", "b1 :hover on one slot (shows its absolute tooltip)", 0.6 },
 	{ "b2", "b2 class toggled on one slot (paint only)", 0.6 },
+	{ "b2t", "b2t class toggled on one slot, one transition frame", 0.6 },
+	{ "b5", "b5 :hover on a list row (background only)", 0.6 },
+	{ "b6", "b6 class toggled on a list row (colour only)", 0.6 },
 	{ "b3", "b3 class toggled on one slot (size change inside)", 0.6 },
 	{ "c", "c  text changed (score counter, fixed size panel)", 0.6 },
 	{ "c2", "c2 text changed in a list row (fixed height row)", 0.6 },
@@ -256,6 +293,18 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 		p.update();
 	} else if (key == "b2") {
 		p.dom.set_attribute(p.id("s43"), "class", (p_iter & 1) == 0 ? "slot selected" : "slot");
+		p.update();
+	} else if (key == "b2t") {
+		p.dom.set_attribute(p.id("s43"), "class", (p_iter & 1) == 0 ? "slot selected" : "slot");
+		p.update();
+		p.anim_time += 0.05; // a transition started by that update is a third of the way through now
+		p.engine.animate(p.dom, p.result, p.anim_time);
+		p.update();
+	} else if (key == "b5") {
+		p.dom.set_state(p.id("r60"), STATE_HOVER, (p_iter & 1) == 0);
+		p.update();
+	} else if (key == "b6") {
+		p.dom.set_attribute(p.id("r61"), "class", (p_iter & 1) == 0 ? "row flash" : "row");
 		p.update();
 	} else if (key == "b3") {
 		p.dom.set_attribute(p.id("s44"), "class", (p_iter & 1) == 0 ? "slot big" : "slot");
@@ -683,10 +732,11 @@ TEST_CASE("[HtmlUI][Perf] game UI of about 1,100 elements") {
 
 	print_line("");
 	print_line("html_ui perf: median of 50 runs, milliseconds, native single thread (G3 target: 0.6 ms native = 2 ms wasm)");
-	print_line("| operation                                            |    total |    style |   layout | layouts of 50    |");
-	print_line("|------------------------------------------------------|----------|----------|----------|------------------|");
+	print_line("| operation                                            |    total |    style |   layout |    build |    paint | layouts of 50    |");
+	print_line("|------------------------------------------------------|----------|----------|----------|----------|----------|------------------|");
 	print_line(vformat("elements: %d, rules: %d", elements, page.sheet.rules.size()));
 
+	page.paint_enabled = true;
 	page.update(true);
 	for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
 		Sample s;

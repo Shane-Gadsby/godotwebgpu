@@ -46,6 +46,15 @@ namespace HtmlUI {
 // *source rectangle in pixels of the draw texture*, carries the row address. Plain draws through the same material (glyphs
 // from TextServer, images, decoration rectangles) have UV below 2.0 and fall straight through the shader. A stacking
 // context therefore needs one canvas item per run of ops, not one per material switch.
+//
+// Incremental replay: the display list is cut into a tree of nodes, and a node is only recorded again when its content
+// changed. A node is either a run of consecutive draw ops (cut at content-defined boundaries, so an insertion does not
+// shift every later cut, and capped in length) with a canvas item of its own, or a clip / layer group whose children are
+// nodes in turn. Each node has a 64 bit key made from everything its ops draw (never from positions in the list or box
+// ids), the new tree is matched against the previous one by key, matched nodes keep their canvas item and their rows of the
+// data texture, and only the others are recorded and uploaded. The rows are handed out by a first-fit allocator over the
+// texture, so a kept node's rows stay valid while others come and go. When the texture is too small (or full of holes) the
+// painter falls back to the old way: free everything and record the whole list.
 class CanvasPainter {
 public:
 	struct Level {
@@ -54,20 +63,73 @@ public:
 		bool draws_on_item = false; // clip masks draw their own shape on `item`.
 	};
 
+	struct Stats {
+		int created = 0; // canvas items recorded by the last replay
+		int kept = 0; // nodes of the last replay that were matched and not touched
+		int freed = 0; // canvas items freed by the last replay
+		int rows = 0; // rows of the data texture in use
+		bool full = false; // the last replay recorded everything
+		bool uploaded = false; // the last replay uploaded the data texture
+	};
+
 private:
+	struct Node {
+		enum Kind : uint8_t {
+			ROOT,
+			RUN,
+			CLIP,
+			LAYER,
+		};
+		Kind kind = RUN;
+		RID item;
+		uint64_t key = 0; // what this node itself draws (a run: its ops; a group: the push op)
+		uint64_t content = 0; // key and the keys of everything below
+		uint64_t digest = 0; // only with record_digest: what was recorded
+		uint64_t rows_digest = 0; // only with record_digest: the contents of its rows when it was recorded
+		int row_start = 0;
+		int row_count = 0;
+		int index = -1; // draw index among its siblings
+		LocalVector<Node *> children;
+	};
+
+	// One node of the new tree, before it is matched against the old one.
+	struct Spec {
+		Node::Kind kind = Node::RUN;
+		uint64_t key = 0;
+		uint64_t content = 0;
+		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
+		int op_end = 0;
+		int first_child = -1;
+		int last_child = -1;
+		int next = -1;
+	};
+
 	RID ops_texture;
 	RID material;
 	RID mask_material; // rounded clips only: see mask_shader_code()
 	int tex_pages = 0;
 	int tex_rows = 0; // rows per page
 	Vector<uint8_t> ops_bytes; // RGBA8 image data of the whole data texture.
-	int next_row = 0; // rows handed out in this replay (page-major: page = row / tex_rows)
+	LocalVector<uint8_t> row_used; // one flag per row of the texture
+	int row_hint = 0; // no free row below this one
+	int next_row = 0; // rows handed out to the node being recorded (page-major: page = row / tex_rows)
+	int row_limit = 0;
+	bool rows_dirty = false; // rows were written since the last upload
+	bool alloc_failed = false;
 
-	LocalVector<RID> items;
+	Node *root = nullptr;
+	LocalVector<Spec> specs;
+	LocalVector<uint64_t> op_hashes;
 	LocalVector<Level> stack;
 	RID parent_item;
 	const LayoutTree *tree = nullptr;
 	const DisplayList *list = nullptr;
+	Stats stats;
+
+	bool record_digest = false;
+	uint64_t cur_digest = 0;
+	LocalVector<int> rec_rows; // first row of each allocation made while recording a node (digest only)
+	LocalVector<int> rec_counts;
 
 	RID _new_item(RID p_parent);
 	RID _run();
@@ -76,22 +138,48 @@ private:
 	void _upload();
 	void _draw_quad(RID p_item, const Rect2 &p_rect, int p_row);
 
+	int _alloc_range(int p_count);
+	void _free_range(int p_start, int p_count);
+	void _begin_record(RID p_item, int p_start, int p_count);
+	void _end_record(Node *p_node);
+	uint64_t _rows_digest(int p_start, int p_count) const;
+
+	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
+	int _add_spec(int p_parent, const Spec &p_spec);
+	uint64_t _hash_op(const PaintOp &p_op) const;
+	int _run_rows(int p_begin, int p_end) const;
+	void _reconcile(Node *p_node, int p_spec);
+	Node *_create_node(Node *p_parent, int p_spec);
+	void _record_run(Node *p_node, const Spec &p_spec);
+	void _record_group(Node *p_node, const Spec &p_spec);
+	void _free_node(Node *p_node);
+	void _clear_tree();
+	uint64_t _fold_digest(const Node *p_node) const;
+	bool _check_node(const Node *p_node, LocalVector<int> &r_owner, int p_depth, String &r_error) const;
+
 	void _draw_box(const PaintOp &p_op);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_gradient(const PaintOp &p_op);
 	void _draw_image(const PaintOp &p_op);
 	void _draw_text(const PaintOp &p_op);
-	void _push_clip(const PaintOp &p_op);
-	void _push_layer(const PaintOp &p_op);
-	void _pop();
 
 public:
-	// Rebuilds all items from the list. p_parent is the canvas item to attach to (Control::get_canvas_item()).
-	void replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent);
+	// Brings the canvas items under p_parent (Control::get_canvas_item()) in line with the list: records what changed, keeps
+	// the rest. p_full records the whole list again (fonts, sheets or the like changed in ways the keys cannot see).
+	void replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent, bool p_full = false);
 	void clear();
-	// Number of canvas items created by the last replay (the cost of a repaint), for tests and tuning.
-	int get_item_count() const { return items.size(); }
+	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
+	int get_item_count() const { return stats.created; }
+	const Stats &get_stats() const { return stats; }
 	bool is_available() const;
+
+	// Tests: with this on, every recorded node keeps a digest of what was recorded (rects, colours, data rows, glyphs) that
+	// does not depend on where the rows or items ended up, so an incrementally kept tree can be compared with a fresh one.
+	void set_record_digest(bool p_enabled) { record_digest = p_enabled; }
+	uint64_t get_recorded_digest() const;
+	// Checks the row ownership (no two nodes share a row, every row inside the texture, a node's rows unchanged since it
+	// was recorded). Returns false and fills r_error on the first problem.
+	bool check_integrity(String &r_error) const;
 
 	~CanvasPainter() { clear(); free_resources(); }
 
