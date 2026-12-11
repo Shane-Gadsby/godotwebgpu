@@ -1207,7 +1207,9 @@ void HtmlUIEditor::_refresh_styles() {
 		String group = kind + "|" + sheet + "|" + selector + "|" + String::num_int64((int)e.get("style_index", -1)) + "|" + String::num_int64((int)e.get("rule_index", -1));
 		if (!group_item || group != last_group) {
 			group_item = styles_tree->create_item(root);
-			String source_label = kind == "inline" ? TTR("style attribute") : kind == "style" ? TTR("<style>") : kind == "ua" ? TTR("user agent") : sheet.get_file();
+			String source_label = kind == "inline" ? TTR("style attribute") : kind == "style" ? TTR("<style>")
+					: kind == "ua"															  ? TTR("user agent")
+																							  : sheet.get_file();
 			group_item->set_text(0, selector);
 			group_item->set_text(1, source_label);
 			group_item->set_custom_color(1, Color(0.6, 0.6, 0.6));
