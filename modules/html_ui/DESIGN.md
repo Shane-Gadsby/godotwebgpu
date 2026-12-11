@@ -265,3 +265,17 @@ hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-fo
 document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
 one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
 `dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
+
+## Drag and drop, pointers and gestures (task 196)
+
+`ElementState` and `Node::state` are `uint32_t` (194 uses bits 9-14, 196 bits 15-17: `STATE_DRAGGING`, `STATE_DROP_TARGET`,
+`STATE_DRAG_IMAGE`). `HtmlUI::DragDrop` (`view/html_view_drag.cpp`) and `HtmlUI::Pointers` (`view/html_view_pointer.cpp`,
+`view/html_view_gestures.cpp`), declared in `view/html_view_interaction.h`, are friends of `HtmlView` called from fixed hook
+points in `html_view_input.cpp`. A target accepts a drop only by cancelling `dragover`; `:-godot-drop-target` marks the
+element whose listener cancelled it. The ghost is the source's part of the display list (ops selected by geometry inside
+its border box, since box ops carry no box id), captured with `:-godot-drag-image` set and drawn by a second
+`CanvasPainter` in a top-level Control. A drag leaving the view is handed to the Viewport (`force_drag`) with the
+`HtmlDataTransfer` as its data; a Control's drag arrives through `can_drop_data`/`drop_data`. Mouse is pointer 1, a touch
+`2 + index`; mouse events emulated from touch fire no pointer events. `touch-action` is intersected up the ancestors and
+touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
+(`HtmlView::process_frame_for_test(dt)` switches to a test clock).
