@@ -870,6 +870,22 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_CONTAINER_TYPE:
+			return css_keyword_name(s.container_type, kw_container_type);
+		case CSS_PROP_CONTAINER_NAME: {
+			if (s.container_names.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.container_names.size(); i++) {
+				r += (i ? " " : "") + String(s.container_names[i]);
+			}
+			return r;
+		}
+		case CSS_PROP_CONTAINER: {
+			const String name = css_serialize_property(CSS_PROP_CONTAINER_NAME, s);
+			return s.container_type == CONTAINER_NORMAL ? name : name + " / " + css_serialize_property(CSS_PROP_CONTAINER_TYPE, s);
+		}
 
 		// ---- Shorthands ----
 		case CSS_PROP_MARGIN: {

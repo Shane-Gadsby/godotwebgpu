@@ -652,6 +652,35 @@ bool expand_gap(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue
 	return true;
 }
 
+// container: <'container-name'> [ / <'container-type'> ]?
+bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
+	int slash = -1;
+	for (int i = 0; i < v.size(); i++) {
+		if (v[i].type == CSS_TOKEN_DELIM && v[i].value == "/") {
+			if (slash >= 0) {
+				return false;
+			}
+			slash = i;
+		}
+	}
+	Toks name, type;
+	for (int i = 0; i < v.size(); i++) {
+		if (slash < 0 || i < slash) {
+			name.push_back(v[i]);
+		} else if (i > slash) {
+			type.push_back(v[i]);
+		}
+	}
+	trim(name);
+	trim(type);
+	if (name.is_empty() || (slash >= 0 && type.is_empty())) {
+		return false;
+	}
+	put(out, CSS_PROP_CONTAINER_NAME, name);
+	put(out, CSS_PROP_CONTAINER_TYPE, slash >= 0 ? type : tok("normal"));
+	return true;
+}
+
 bool expand_textdecoration(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
@@ -1209,6 +1238,8 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_gap(info, v, r_out);
 		case CSS_SHORTHAND_OVERFLOW:
 			return expand_overflow(v, r_out);
+		case CSS_SHORTHAND_CONTAINER:
+			return expand_container(v, r_out);
 		case CSS_SHORTHAND_TEXTDECORATION:
 			return expand_textdecoration(v, sc, r_out);
 		case CSS_SHORTHAND_TRANSITION:

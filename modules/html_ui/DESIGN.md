@@ -30,6 +30,15 @@ This file is the working contract for the people (and agents) building it.
 is dirty it runs style -> layout -> paint in that order, only the stages that are dirty. Input events are hit-tested
 against the LayoutTree and dispatched through the DOM (capture, target, bubble).
 
+Container queries make style depend on layout. After layout, `HtmlView::_update()` asks `StyleEngine::get_query_containers()`
+for the elements that are query containers and reports each one's content box with `set_container_size()`. The engine
+evaluates `@container` conditions and `cq` units against the last reported size, and when a size change could change an
+answer it marks the container's descendants for restyle and returns true: the view then runs `update()` and layout again
+(at most `MAX_CONTAINER_QUERY_PASSES` rounds per frame). A rule inside `@container` carries its conditions
+(`DeclSet::container_conds`) and `each_match()` checks them per element; `container-type` also gives the box an independent
+formatting context and (inline-)size containment (`ComputedStyle::contained_axes()`, read by the block, flex, grid and
+intrinsic size code).
+
 ## Contract headers
 
 These are shared between work packages. Change one only by asking the lead (say what and why in your report); adding a

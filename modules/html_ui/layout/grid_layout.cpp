@@ -1929,7 +1929,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		place_box(e, it.id, Vector2(x, area.position.y + it.y_off));
 	}
 
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : snap(inner_h + cs.pbv));
+	// Size containment: the content does not make the box taller (min-height and max-height still apply).
+	const bool size_contained = (style.contained_axes() & CONTAINER_AXIS_BLOCK) != 0;
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv, p_cb_h)) : snap(inner_h + cs.pbv)));
 	place_out_of_flow(content_origin);
 	set_baselines();
 }
@@ -1975,6 +1977,9 @@ void LayoutEngine::layout_grid_container(BoxId p_box, const AvailableSpace &p_sp
 }
 
 float LayoutEngine::grid_intrinsic_width(BoxId p_box, bool p_max) {
+	if (box(p_box).style->contained_axes() & CONTAINER_AXIS_INLINE) {
+		return FlexGrid::snap(FlexGrid::style_pb(*box(p_box).style, true)); // Inline-size containment: no content size.
+	}
 	GridLayout layout(*this, p_box);
 	return layout.intrinsic_width(p_max);
 }

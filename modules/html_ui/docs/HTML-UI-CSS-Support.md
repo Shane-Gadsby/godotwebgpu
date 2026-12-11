@@ -47,6 +47,14 @@ logical forms), `overflow` and `overflow-x`/`-y` (`visible`, `hidden`, `clip`, `
 
 Percentages, `auto` margins (centring), negative margins and margin collapsing work as in Chrome.
 
+`container-type` (`normal`, `size`, `inline-size`), `container-name` and the `container` shorthand
+(`container: card / inline-size`) make an element a query container for `@container` rules and the `cq` units. Like in
+Chrome, `size` and `inline-size` imply containment: the box becomes an independent formatting context (it contains its
+floats and its children's margins do not collapse through it), and its content stops counting towards its size
+(`inline-size`: its width in a flex row, a grid track, a float or an inline-block ignores what is inside; `size`: its height
+too). It does not become the containing block of absolutely positioned descendants, nor a stacking context. A container
+with `display: inline`, `contents`, `none` or a table part is not one.
+
 ### Flex and grid
 
 `flex-direction`, `flex-wrap`, `flex-flow`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `order`, `gap`, `row-gap`,
@@ -118,7 +126,7 @@ palette and spacing scale of the whole UI.
 
 | Kind | Supported |
 | --- | --- |
-| Lengths | `px`, `em`, `rem`, `ex`, `ch`, `lh`, `vw`, `vh`, `vmin`, `vmax`, `%` |
+| Lengths | `px`, `em`, `rem`, `ex`, `ch`, `lh`, `vw`, `vh`, `vmin`, `vmax`, `%`, and the container units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` |
 | Grid | `fr` |
 | Angles | `deg`, `rad`, `grad`, `turn` |
 | Time | `s`, `ms` |
@@ -135,11 +143,38 @@ relative to the view, not to the window.
 | Rule | Notes |
 | --- | --- |
 | `@media` | `width`, `height`, `aspect-ratio`, `resolution`, `orientation`, `hover`, `pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, range syntax (`width >= 800px`), `and`, `or`, `not`, and the Godot feature `input` below |
+| `@container` | `@container [name] <condition>`: `width`, `height`, `inline-size`, `block-size`, `aspect-ratio` and `orientation` of the nearest ancestor query container (`min-`/`max-` forms and range syntax such as `(400px <= width < 800px)` work), `and`, `or`, `not`, nested `@container` rules. A condition that names `width` needs a `size` or `inline-size` container, one that names `height` a `size` container. Style and scroll-state queries do not match. See below |
 | `@font-face` | `font-family`, `src: url(...)`, `font-weight`, `font-style`. WOFF2, WOFF, TTF and OTF files that Godot can load |
 | `@keyframes` | Names, percentages, `from` and `to` |
 | `@supports` | Property and value tests |
 | `@import` | A stylesheet by path |
 | `@property` | Registered custom properties: `syntax`, `inherits`, `initial-value`, typed, inherited or not, animatable |
+
+### Container queries
+
+A rule inside `@container` applies to an element when the nearest ancestor query container (with the given name, if the
+rule has one, and containing the axes the condition reads) answers the condition. The container is the element's own
+parent chain, never the element itself; a pseudo-element can query the element it belongs to. The size is the container's
+content box.
+
+Style depends on layout here, so a frame runs style, then layout, then restyles the descendants of the containers whose
+answer changed, and lays out again, until nothing changes (a container's width never depends on what it contains, so
+this ends; in practice it is as many rounds as there are nested containers that change). Nothing restyles when a
+container's size changes but no condition of the stylesheet changes its answer for that container, unless a `cq` unit is in
+use, which restyles that container's subtree on every size change. A container that is laid out for the first time starts
+no transitions: the style it settles on is the one on show.
+
+```css
+.card-area { container: card / inline-size; }
+.card { display: flex; flex-direction: column; }
+@container card (min-width: 400px) {
+  .card { flex-direction: row; }
+}
+.card .title { font-size: clamp(14px, 4cqi, 22px); }
+```
+
+A `cq` unit with no matching container falls back to the viewport (`cqw` is then 1% of the view's width). `cqh` and `cqb`
+need a `size` container; `cqw` and `cqi` work with `inline-size` too.
 
 ## Godot extensions
 
@@ -226,7 +261,7 @@ If a stylesheet uses these, the declaration or rule is ignored, and the rest of 
 | Effects | `filter`, `backdrop-filter`, `mix-blend-mode`, `clip-path`, `mask`, `text-stroke`, `box-reflect` |
 | Transforms | 3D transforms (`perspective`, `rotateX`, `translateZ`, `preserve-3d`), the individual `translate`, `rotate` and `scale` properties |
 | Selectors | `:has()`, `:visited` (never matches), `::first-line`, `::first-letter`, `::backdrop` |
-| At-rules | `@container` (parsed, but never matches), `@layer` (contents are ignored), `@scope`, `@starting-style`, `@view-transition` |
+| At-rules | `@container` style and scroll-state queries (size queries work), `@layer` (contents are ignored), `@scope`, `@starting-style`, `@view-transition` |
 | Scrolling | `scroll-snap-*`, `scroll-behavior`, scroll-driven animations, styling of scrollbars |
 | Forms | Most form control styling hooks: `appearance`, `accent-color`, `caret-color`, `resize`; `<select multiple>` and `size` (drawn as a drop-down), `reset` buttons, date/colour/file inputs, validation (`required`, `pattern`, `:invalid`) |
 | Scripting | JavaScript. `<script>` elements, `javascript:` URLs and inline `onclick="..."` code do nothing. Use `on:click="_method"` instead, which names a GDScript method |
