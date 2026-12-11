@@ -42,10 +42,13 @@
 #include "html_element.h"
 #include "html_event.h"
 #include "html_input_glyphs.h"
+#include "html_localization.h" // localisation
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 
 #include "core/templates/hash_map.h"
+#include "core/variant/typed_array.h"
 #include "scene/gui/control.h"
+#include "scene/resources/font.h"
 
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
@@ -80,6 +83,7 @@ private:
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
+	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 
 	struct Listener {
 		StringName type;
@@ -120,6 +124,13 @@ private:
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
+	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	bool report_text_overflow = false;
+	uint64_t overflow_version = UINT64_MAX;
+	String overflow_names;
+	RID overflow_item;
+	void _refresh_overflow_report();
+	void _clear_overflow_overlay();
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -393,6 +404,23 @@ public:
 	bool get_bind_poll() const { return bindings.get_poll(); }
 	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
 	bool get_bind_preview() const { return bindings.get_preview(); }
+
+	// ---- Localisation (view/html_localization.cpp) ----
+	void set_auto_lang(bool p_enabled);
+	bool get_auto_lang() const { return localization.auto_lang; }
+	void set_auto_direction(bool p_enabled);
+	bool get_auto_direction() const { return localization.auto_direction; }
+	void retranslate();
+	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void clear_fallback_fonts();
+	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
+	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());
+	static String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String());
+	static String format_date(double p_unix_time, const String &p_style = "medium", const String &p_locale = String());
+	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
+	void set_report_text_overflow(bool p_enabled);
+	bool get_report_text_overflow() const { return report_text_overflow; }
+	Array find_text_overflows() const;
 	void notify_changed(const String &p_path = String());
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }

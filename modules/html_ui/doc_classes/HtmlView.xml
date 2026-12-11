@@ -5,11 +5,65 @@
 	</brief_description>
 	<description>
 		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. [code]bind:*[/code] attributes tie text, attributes, classes, inline styles, visibility, lists and form values to [member model] without script touching the document. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
+		The page's text and its [code]placeholder[/code], [code]title[/code], [code]alt[/code], [code]aria-label[/code], button [code]value[/code] and option [code]label[/code] are translated with the [TranslationServer], as a [Control] does with [member Node.auto_translate_mode]: each text node is a message (white space collapsed), [code]data-tr-context[/code] gives the message context, [code]data-tr="KEY"[/code] makes the key the message (the page's text is the default), [code]data-tr-plural[/code] with [code]data-tr-n[/code] makes it a plural, and [code]translate="no"[/code] leaves a subtree alone. What a [code]bind:text[/code] writes is the data's and is not translated unless [code]translate="yes"[/code] is on the element. The DOM keeps the source text; layout shows the translation.
 		[b]Screens and input.[/b] The [code]inert[/code] attribute removes a subtree from focus, hit testing and events, and [code]:-godot-inert[/code] matches it. A [code]&lt;dialog&gt;[/code] opens with [method HtmlElement.show] or [method HtmlElement.show_modal]; a modal one makes the rest of the page inert, keeps Tab and the D-pad inside it, closes on Escape or [code]ui_cancel[/code] (after a cancelable [code]cancel[/code] event, then [code]close[/code]) and gives focus back to what had it. [code]-godot-focus-wrap: wrap[/code] makes a container's focus wrap at its edges; [code]-godot-focus-group: group [left] [right] [up] [down][/code] keeps the arrows inside a group (leaving by the listed directions only) and remembers its last focused child. Actions are routed as [code]action[/code] events ([code]on:action.ui_accept="_method"[/code]); [code]-godot-hold-duration[/code] (or a [code]hold-duration[/code] attribute) makes an element hold-to-confirm, with [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code] events and a [code]--hold-progress[/code] custom property from 0 to 1. [code]&lt;godot-input action="ui_accept"&gt;&lt;/godot-input&gt;[/code] draws the button or key for the action on the device in use, from an [HtmlInputGlyphs] set. A stack of screens is an [HtmlScreenStack].
 	</description>
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="retranslate">
+			<return type="void" />
+			<description>
+				Asks the translation catalogue again for everything the page shows, sets [code]lang[/code] and [code]dir[/code] on the root element from the locale and evaluates the bindings again, in one update. This happens by itself when the locale, the translations or [member Node.auto_translate_mode] change; call it after adding a translation at run time.
+			</description>
+		</method>
+		<method name="find_text_overflows" qualifiers="const">
+			<return type="Array" />
+			<description>
+				Returns the boxes whose text does not fit: each entry is a [Dictionary] with [code]element[/code] ([HtmlElement]), [code]rect[/code] ([Rect2], its border box in the view), [code]overflow[/code] ([Vector2], how far the text goes past the right and bottom edges of the padding box) and [code]ellipsis[/code] ([bool], the text is cut by [code]text-overflow: ellipsis[/code]). A box is the limit of its text when it clips ([code]overflow[/code] other than [code]visible[/code]) or has a [code]width[/code] or [code]height[/code] of its own. Use it with pseudolocalisation (project settings [code]internationalization/pseudolocalization[/code], with an expansion ratio) to find the layouts a longer translation breaks.
+			</description>
+		</method>
+		<method name="set_fallback_fonts" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="fonts" type="Font[]" />
+			<param index="1" name="language" type="String" default="&quot;&quot;" />
+			<description>
+				Sets the fonts that draw the glyphs the page's own fonts lack, such as CJK, Arabic, Hebrew, Thai and the Indic scripts. With an empty [param language] it is the list for all text; with [code]"ja"[/code], [code]"zh-Hans"[/code], [code]"zh-Hant"[/code], [code]"ko"[/code] and so on, the fonts to try first for text in that language (from [code]lang[/code] on the element or an ancestor), which is how the same Han character gets the Japanese or the Chinese form. The project settings [code]html_ui/text/fallback_fonts[/code] and [code]html_ui/text/fallback_fonts_by_language[/code] give the same lists as font paths. A web export has no system fonts, so list the faces your languages need. Editor builds add the engine's own Noto faces last.
+			</description>
+		</method>
+		<method name="clear_fallback_fonts" qualifiers="static">
+			<return type="void" />
+			<description>
+				Forgets every list set by [method set_fallback_fonts] and by the project settings.
+			</description>
+		</method>
+		<method name="format_number" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="value" type="float" />
+			<param index="1" name="decimals" type="int" default="-1" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes [param value] with the group and decimal separators and the digits of [param locale] (the project's locale when empty): [code]1,234.5[/code], [code]1.234,5[/code], [code]12,34,567[/code] in India, Arabic-Indic digits for [code]ar[/code]. [param decimals] [code]-1[/code] keeps the value's own decimals. Binding expressions can call it, as [code]format_number(score)[/code], and are evaluated again when the locale changes.
+			</description>
+		</method>
+		<method name="format_percent" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="fraction" type="float" />
+			<param index="1" name="decimals" type="int" default="0" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes [code]fraction * 100[/code] and a percent sign the way [param locale] does ([code]26%[/code], [code]26 %[/code] in German and French).
+			</description>
+		</method>
+		<method name="format_date" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="unix_time" type="float" />
+			<param index="1" name="style" type="String" default="&quot;medium&quot;" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes a time stamp in the local time zone. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalogue (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
+			</description>
+		</method>
 		<method name="register_component" qualifiers="static">
 			<return type="void" />
 			<param index="0" name="tag" type="String" />
@@ -284,6 +338,15 @@
 		</method>
 	</methods>
 	<members>
+		<member name="auto_direction" type="bool" setter="set_auto_direction" getter="get_auto_direction" default="true">
+			When [code]true[/code], the root element gets [code]dir="rtl"[/code] while the view's layout direction is right to left (its locale, as for a [Control]: see [member Control.layout_direction]), so the whole page mirrors, and loses it again otherwise. A [code]dir[/code] the page's own [code]&lt;html&gt;[/code] carries is never touched.
+		</member>
+		<member name="auto_lang" type="bool" setter="set_auto_lang" getter="get_auto_lang" default="true">
+			When [code]true[/code], the root element's [code]lang[/code] is the locale ([code]fr-CA[/code] for [code]fr_CA[/code]) and follows it, which is what [code]:lang()[/code], the choice of CJK glyph forms and the fallback fonts read. Turn it off to keep the [code]lang[/code] the page was written with.
+		</member>
+		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false">
+			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalised or long translations.
+		</member>
 		<member name="drag_ghost_opacity" type="float" setter="set_drag_ghost_opacity" getter="get_drag_ghost_opacity" default="0.7">
 			How opaque the drag image is. The image is a snapshot of the dragged element, captured with [code]:-godot-drag-image[/code] set so a stylesheet can restyle it.
 		</member>

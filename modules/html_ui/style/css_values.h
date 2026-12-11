@@ -212,6 +212,9 @@ struct StyleContext {
 	float cq_width = -1.0f;
 	float cq_height = -1.0f;
 	const String *base_path = nullptr; // For url() resolution.
+	// The direction of the element being styled, which the inline-start and inline-end properties resolve against (the
+	// cascade sets it once `direction` has been applied; validation leaves it at ltr).
+	bool rtl = false;
 	const Dom *dom = nullptr; // For attr().
 	NodeId node = INVALID_NODE;
 	// Written by the font-size property: 0..7 for xx-small..xxx-large, 8 for any other value, -1 untouched.
@@ -359,6 +362,12 @@ _FORCE_INLINE_ bool css_is_shorthand(CssProp p_prop) {
 	return p_prop >= CSS_PROP_LONGHAND_COUNT && p_prop < CSS_PROP_COUNT;
 }
 const CssPropertyInfo &css_property_info(CssProp p_prop);
+// Logical properties that depend on the element's direction: margin-inline-start, border-start-end-radius, ... They have no
+// field of their own; the cascade applies each as the physical property it names for the element's `direction`.
+_FORCE_INLINE_ bool css_is_logical(CssProp p_prop) {
+	return p_prop >= CSS_PROP_MARGIN_INLINE_START && p_prop <= CSS_PROP_BORDER_END_END_RADIUS;
+}
+CssProp css_logical_to_physical(CssProp p_prop, bool p_rtl); // p_prop itself when it is not logical.
 
 // One longhand's value after shorthand expansion.
 struct LonghandValue {

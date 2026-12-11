@@ -1633,6 +1633,12 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
 	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE) {
+		static const StringName lang_name("lang");
+		if (const String *lang = p_dom.get_attribute(p_node, lang_name)) {
+			s.lang = lang->strip_edges().is_empty() ? StringName() : StringName(lang->strip_edges());
+		}
+	}
 	r_kw = p_parent ? p_parent_kw : 3;
 	StyleContext ctx = make_context(s, p_parent, &p_dom, p_node);
 	if (has_cq_units) {
@@ -1697,9 +1703,19 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	CustomLookup lookup(s.custom_properties.ptr());
 	int count;
 	const uint16_t *order = css_property_apply_order(count);
+	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
+		// A logical property (margin-inline-start ...) applies as the physical one it names for this element's direction, unless
+		// a physical declaration (applied before it) is later in the cascade.
+		const CssProp pp = css_logical_to_physical(p, ctx.rtl);
+		if (w.decl && pp != p) {
+			const Winner &physical = cr.winners[pp];
+			if (physical.decl && physical.rank > w.rank) {
+				continue;
+			}
+		}
 		if (w.decl) {
 			int depth = 0;
 			const Winner *cur = &w;
@@ -1740,7 +1756,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				const ComputedStyle *unset_src = css_is_inherited(p) && p_parent ? p_parent : &css_initial_style();
 				if (failed) {
-					css_copy_property(p, *unset_src, s);
+					css_copy_property(pp, *unset_src, s);
 					if (p == CSS_PROP_FONT_SIZE) {
 						r_kw = css_is_inherited(p) && p_parent ? p_parent_kw : 3;
 					}
@@ -1758,14 +1774,14 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 						which = 2; // unset
 					}
 					const ComputedStyle *src = which == 0 ? &css_initial_style() : (which == 1 ? (p_parent ? p_parent : &css_initial_style()) : unset_src);
-					css_copy_property(p, *src, s);
+					css_copy_property(pp, *src, s);
 					if (p == CSS_PROP_FONT_SIZE) {
 						r_kw = (which == 0 || !p_parent) ? 3 : p_parent_kw;
 					}
 				} else {
 					ctx.font_size_keyword = -1;
 					if (!css_apply_longhand(p, toks, n, ctx)) {
-						css_copy_property(p, *unset_src, s);
+						css_copy_property(pp, *unset_src, s);
 						if (p == CSS_PROP_FONT_SIZE) {
 							r_kw = css_is_inherited(p) && p_parent ? p_parent_kw : 3;
 						}
@@ -1775,6 +1791,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				break;
 			}
+		}
+		if (p == CSS_PROP_DIRECTION) {
+			ctx.rtl = s.direction == DIRECTION_RTL;
 		}
 		if (p == CSS_PROP_FONT_SIZE) {
 			css_apply_font_size_keyword(s, r_kw);
@@ -2109,6 +2128,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				static const StringName style_attribute("style");
 				const String *inline_style = p_dom.get_attribute(child, style_attribute);
 				shareable = !inline_style || inline_style->is_empty();
+			}
+			if (shareable) {
+				static const StringName lang_attribute("lang");
+				shareable = !p_dom.has_attribute(child, lang_attribute); // its language is its own
 			}
 			uint32_t style_class = 0;
 			bool uses_customs = false;

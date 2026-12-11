@@ -31,6 +31,7 @@
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
+#include "html_locale_format.h"
 #include "html_parser_decl.h"
 
 #include "core/config/project_settings.h"
@@ -60,6 +61,8 @@ HtmlView::HtmlView() {
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	style_engine.set_user_agent_sheet_enabled(true);
+	localization.init(this); // localisation
+	dom.set_localizer(&localization);
 }
 
 // A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
@@ -81,6 +84,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	_clear_overflow_overlay();
 	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
@@ -308,6 +312,8 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	localization.reset(); // localisation
+	localization.apply_root_attributes(dom);
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -389,6 +395,7 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 void HtmlView::update_now() {
 	_update(true);
+	_refresh_overflow_report(); // localisation
 }
 
 Dictionary HtmlView::get_update_timings() const {
@@ -633,6 +640,7 @@ void HtmlView::_frame(double p_delta) {
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
@@ -822,6 +830,64 @@ Size2 HtmlView::get_minimum_size() const {
 // ---------------------------------------------------------------------------------------------------------------------
 // Notifications and cursor
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Localisation
+
+void HtmlView::set_auto_lang(bool p_enabled) {
+	if (localization.auto_lang == p_enabled) {
+		return;
+	}
+	localization.auto_lang = p_enabled;
+	retranslate();
+}
+
+void HtmlView::set_auto_direction(bool p_enabled) {
+	if (localization.auto_direction == p_enabled) {
+		return;
+	}
+	localization.auto_direction = p_enabled;
+	retranslate();
+}
+
+// Everything the page shows is asked again, and the root's lang and dir follow the locale, in one update.
+void HtmlView::retranslate() {
+	localization.invalidate_all(dom);
+	localization.apply_root_attributes(dom);
+	notify_changed(String()); // bindings that format with the locale (format_number ...) are evaluated again
+	style_full = true;
+	layout_forced = true;
+	paint_forced = true;
+	min_size_cache = Size2();
+	queue_update();
+	if (min_size_requested) {
+		update_minimum_size();
+	}
+}
+
+void HtmlView::set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language) {
+	Vector<Ref<Font>> fonts;
+	for (int i = 0; i < p_fonts.size(); i++) {
+		fonts.push_back(p_fonts[i]);
+	}
+	FontResolver::set_fallback_fonts(fonts, p_language);
+}
+
+String HtmlView::format_number(double p_value, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_number(p_value, p_decimals, p_locale);
+}
+
+String HtmlView::format_percent(double p_fraction, int p_decimals, const String &p_locale) {
+	return LocaleFormat::format_percent(p_fraction, p_decimals, p_locale);
+}
+
+String HtmlView::format_date(double p_unix_time, const String &p_style, const String &p_locale) {
+	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
+}
+
+void HtmlView::clear_fallback_fonts() {
+	FontResolver::clear_fallback_fonts();
+}
+
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	gamepad_connected = Input::get_singleton() && !Input::get_singleton()->get_connected_joypads().is_empty();
 	style_full = true;
@@ -877,6 +943,14 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case MainLoop::NOTIFICATION_OS_IME_UPDATE: {
 			forms.ime_update(*this); // forms
+		} break;
+		case NOTIFICATION_TRANSLATION_CHANGED: {
+			retranslate(); // localisation: the locale, the translations or the auto translate mode changed
+		} break;
+		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED: {
+			localization.apply_root_attributes(dom);
+			style_full = true;
+			queue_update();
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
@@ -1455,6 +1529,22 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+	ClassDB::bind_method(D_METHOD("set_auto_lang", "enabled"), &HtmlView::set_auto_lang);
+	ClassDB::bind_method(D_METHOD("get_auto_lang"), &HtmlView::get_auto_lang);
+	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
+	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
+	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 

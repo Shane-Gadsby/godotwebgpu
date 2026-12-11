@@ -48,6 +48,12 @@ static bool _attribute_affects_only_style(const StringName &p_name) {
 	return s.begins_with("data-") || s.begins_with("aria-");
 }
 
+// An attribute that decides whether, and how, the text below an element is translated.
+static bool _attribute_affects_localization(const StringName &p_name) {
+	static const StringName translate_name("translate");
+	return p_name == translate_name || String(p_name).begins_with("data-tr");
+}
+
 static _FORCE_INLINE_ bool _is_ascii_ws(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\f' || p_c == '\r';
 }
@@ -524,6 +530,10 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		}
 	}
 	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+	if (localizer && _attribute_affects_localization(name)) {
+		localization_generation++;
+		_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+	}
 	version++;
 }
 
@@ -549,6 +559,10 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 				_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 			}
 			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+			if (localizer && _attribute_affects_localization(name)) {
+				localization_generation++;
+				_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+			}
 			version++;
 			return;
 		}
@@ -585,6 +599,50 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 		_invalidate_dir_auto_from(nodes[p_node].parent);
 	}
 	version++;
+}
+
+const String &Dom::get_display_text(NodeId p_text_node) const {
+	const Node &n = nodes[p_text_node];
+	if (!localizer || n.type != NODE_TEXT || n.text.is_empty()) {
+		return n.text;
+	}
+	if (n.display_generation != localization_generation || n.display_source != n.text) {
+		n.display_generation = localization_generation;
+		n.display_source = n.text;
+		String out;
+		if (localizer->localize_text(*this, p_text_node, out)) {
+			n.display_text = out;
+		} else {
+			n.display_text = n.text;
+		}
+	}
+	return n.display_text;
+}
+
+String Dom::get_display_attribute(NodeId p_element, const StringName &p_name) const {
+	const String *a = get_attribute(p_element, p_name);
+	if (!a) {
+		return String();
+	}
+	String out;
+	if (localizer && !a->is_empty() && localizer->localize_attribute(*this, p_element, p_name, *a, out)) {
+		return out;
+	}
+	return *a;
+}
+
+String Dom::get_display_text_content(NodeId p_node) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), String());
+	if (nodes[p_node].type == NODE_TEXT) {
+		return get_display_text(p_node);
+	}
+	String out;
+	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = next_in_tree_order(n, p_node)) {
+		if (nodes[n].type == NODE_TEXT) {
+			out += get_display_text(n);
+		}
+	}
+	return out;
 }
 
 String Dom::get_text_content(NodeId p_node) const {
