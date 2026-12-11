@@ -1,0 +1,97 @@
+<!-- <inventory-slot item-name="Lantern" desc="Lights the way." color="#ffb02e" rarity="rare" count="3">
+     One inventory cell. The script beside this file fills it from the attributes; the styles below apply
+     inside instances only, and :host is the <inventory-slot> element itself. -->
+<style>
+	:host {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background-color: #151a2e;
+		border: 2px solid var(--line);
+		border-radius: var(--radius);
+		cursor: pointer;
+		transition: border-color 0.12s ease-out, background-color 0.12s ease-out, transform 0.12s ease-out;
+	}
+
+	:host(:hover),
+	:host(:focus-visible) {
+		background-color: var(--raised);
+		border-color: #ffe2a8;
+		transform: scale(1.06);
+		z-index: 2;
+	}
+
+	:host(:active) {
+		transform: scale(0.97);
+	}
+
+	:host(:-godot-gamepad) {
+		outline: 3px solid #fff;
+		outline-offset: 2px;
+	}
+
+	:host(.selected) {
+		background-color: var(--raised);
+		border-color: var(--accent);
+		box-shadow: 0 0 1rem rgba(255, 176, 46, 0.5);
+	}
+
+	:host(.rarity-rare) { border-color: #38bdf8; }
+	:host(.rarity-epic) { border-color: #c084fc; }
+	:host(.selected.rarity-rare), :host(.selected.rarity-epic) { border-color: var(--accent); }
+
+	:host(.empty) .icon,
+	:host(.empty) .count,
+	:host(.empty) .tip {
+		display: none !important;
+	}
+
+	.icon {
+		width: 2.25rem;
+		height: 2.25rem;
+		border-radius: 0.5rem;
+		box-shadow: inset 0 -0.35rem 0 rgba(0, 0, 0, 0.25);
+	}
+
+	.count {
+		position: absolute;
+		right: 0.25rem;
+		bottom: 0.125rem;
+		font-size: 0.75rem;
+		font-weight: 700;
+		text-shadow: 0 1px 2px #000;
+	}
+
+	/* The tooltip is positioned against the slot and only shown while the slot is hovered or focused. */
+	.tip {
+		position: absolute;
+		bottom: 100%;
+		left: 50%;
+		display: none;
+		width: 13rem;
+		margin: 0 0 0.5rem -6.5rem;
+		padding: 0.5rem 0.75rem;
+		font-size: 0.8125rem;
+		text-align: left;
+		pointer-events: none;
+		background-color: #0b0f1d;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.5);
+	}
+
+	.tip strong {
+		display: block;
+		margin-bottom: 0.125rem;
+		color: var(--accent);
+	}
+
+	:host(:hover) .tip,
+	:host(:focus-visible) .tip {
+		display: block;
+	}
+</style>
+<span class="icon"></span>
+<span class="count"></span>
+<div class="tip"><strong class="name"></strong><span class="desc"></span><slot></slot></div>

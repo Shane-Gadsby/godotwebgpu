@@ -36,6 +36,7 @@
 #include "../style/style_engine.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
+#include "html_component.h" // components
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
@@ -100,6 +101,7 @@ private:
 	HtmlUI::DisplayList display_list;
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
+	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
@@ -253,6 +255,13 @@ public:
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 
+	// Components (view/html_component.cpp; DESIGN.md "Components"). The registry is process-wide.
+	static void register_component(const String &p_tag, const String &p_html_path, const String &p_script_path = "");
+	static void register_component_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script = Ref<Script>());
+	static void unregister_component(const String &p_tag);
+	static void rescan_components();
+	static PackedStringArray get_registered_components();
+
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
 	void clear_stylesheet_strings();
@@ -275,6 +284,7 @@ public:
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
+	HtmlUI::ViewComponents &get_components() { return components; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	uint32_t get_epoch() const { return epoch; }

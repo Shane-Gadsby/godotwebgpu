@@ -204,7 +204,7 @@ If a stylesheet uses these, the declaration or rule is ignored, and the rest of 
 
 | Area | Missing |
 | --- | --- |
-| Layout | Tables (`display: table` lays out as a block), floats and `clear`, multi-column layout, `position: sticky`, subgrid, masonry |
+| Layout | Multi-column layout, subgrid, masonry (floats, tables and `position: sticky` are supported) |
 | Writing | Vertical writing modes, `ruby`, `text-orientation` |
 | Effects | `filter`, `backdrop-filter`, `mix-blend-mode`, `clip-path`, `mask`, `text-stroke`, `box-reflect` |
 | Transforms | 3D transforms (`perspective`, `rotateX`, `translateZ`, `preserve-3d`), the individual `translate`, `rotate` and `scale` properties |
@@ -215,7 +215,7 @@ If a stylesheet uses these, the declaration or rule is ignored, and the rest of 
 | Scripting | JavaScript. `<script>` elements, `javascript:` URLs and inline `onclick="..."` code do nothing. Use `on:click="_method"` instead, which names a GDScript method |
 | Other | `@font-face` `unicode-range`, `env()`, `image-set()`, `<canvas>`, `<video>`, `<iframe>`, `<svg>` (use `<img>` with a raster image or a `<godot-slot>`) |
 
-If you need one of them in a jam, there is nearly always a way around: a table is a grid, a float is a flex row, a filter
+If you need one of them in a jam, there is nearly always a way around: a counter is a value you write from script, a filter
 is a pre-baked image or a `<godot-slot>` hosting a Godot Control with a shader. The
 [Jam Cheatsheet](HTML-UI-Jam-Cheatsheet) has the common ones.
 

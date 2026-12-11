@@ -7,6 +7,43 @@
 		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
 	</description>
 	<methods>
+		<method name="register_component" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="tag" type="String" />
+			<param index="1" name="html_path" type="String" />
+			<param index="2" name="script_path" type="String" default="&quot;&quot;" />
+			<description>
+				Registers the [code].html[/code] file at [param html_path] as the component [param tag] (lower case, with a hyphen). Every element with that tag, in every [HtmlView], gets the file's template instantiated inside it. The script is [param script_path], or a [code].gd[/code] or [code].gdb[/code] with the same base name beside the [code].html[/code]. Files in the project setting [code]html_ui/components/folder[/code] register themselves.
+			</description>
+		</method>
+		<method name="register_component_source" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="tag" type="String" />
+			<param index="1" name="html" type="String" />
+			<param index="2" name="script" type="Script" default="null" />
+			<description>
+				Like [method register_component], with the template as text and the script as a resource.
+			</description>
+		</method>
+		<method name="unregister_component" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="tag" type="String" />
+			<description>
+				Forgets a component. Elements already expanded keep what they have.
+			</description>
+		</method>
+		<method name="rescan_components" qualifiers="static">
+			<return type="void" />
+			<description>
+				Reads the components folder again (after adding a file while the game runs).
+			</description>
+		</method>
+		<method name="get_registered_components" qualifiers="static">
+			<return type="PackedStringArray" />
+			<description>
+				The tags of every registered component.
+			</description>
+		</method>
 		<method name="load_html_string">
 			<return type="void" />
 			<param index="0" name="html" type="String" />

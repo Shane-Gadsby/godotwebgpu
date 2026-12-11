@@ -56,6 +56,7 @@ HtmlView::HtmlView() {
 }
 
 HtmlView::~HtmlView() {
+	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
@@ -207,6 +208,13 @@ void HtmlView::_collect_document_sheets() {
 void HtmlView::_rebuild_sheet_entries() {
 	sheet_entries.clear();
 	int order = 0;
+	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
+		StyleSheetEntry e;
+		e.sheet = &s->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		StyleSheetEntry e;
 		e.sheet = &s->get_data();
@@ -231,6 +239,7 @@ void HtmlView::_rebuild_sheet_entries() {
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
@@ -269,6 +278,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
 	}
+	components.expand_all(*this); // components
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -1088,6 +1098,11 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component_source", "tag", "html", "script"), &HtmlView::register_component_source, DEFVAL(Ref<Script>()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("unregister_component", "tag"), &HtmlView::unregister_component);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 

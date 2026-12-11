@@ -209,8 +209,9 @@ func _ready() -> void:
 .screen { animation: fade-in 0.3s ease-out both; }
 ```
 
-**No table, no float.** A table is a grid (`display: grid; grid-template-columns: 4rem 1fr 7rem;` on each row). A float is
-a flex row with `margin-left: auto` on the item that goes right.
+**Tables and floats work, but flex and grid are usually shorter.** A score table is a `<table>`, or a grid with
+`grid-template-columns: 4rem 1fr 7rem;` on each row. Something pushed to the right is a flex row with
+`margin-left: auto` on the item that goes right, or a `float: right` if text should wrap around it.
 
 ## See also
 
