@@ -56,6 +56,7 @@ HtmlView::HtmlView() {
 }
 
 HtmlView::~HtmlView() {
+	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
@@ -239,6 +240,7 @@ void HtmlView::_rebuild_sheet_entries() {
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	bindings.clear(*this); // binding
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
@@ -279,6 +281,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 		_sync_form_state(n);
 	}
 	components.expand_all(*this); // components
+	bindings.scan(*this, dom.get_document()); // binding
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -370,6 +373,7 @@ void HtmlView::_update(bool p_force) {
 	if (updating) {
 		return;
 	}
+	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
 	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !style_full) {
 		return;
 	}
@@ -519,6 +523,7 @@ void HtmlView::_frame(double p_delta) {
 		queue_update();
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
+	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
@@ -1159,6 +1164,57 @@ void HtmlView::_apply_autofocus() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Data binding (view/html_binding.cpp)
+
+void HtmlView::set_model(const Variant &p_model) {
+	bindings.set_model(*this, p_model);
+}
+
+void HtmlView::notify_changed(const String &p_path) {
+	bindings.notify_changed(*this, p_path, INVALID_NODE, p_path.strip_edges().is_empty());
+}
+
+void HtmlView::bound_object_changed(uint64_t p_object) {
+	bindings.object_changed(*this, ObjectID(p_object));
+}
+
+Dictionary HtmlView::get_binding_stats() const {
+	const ViewBindings::Stats &s = bindings.get_stats();
+	Dictionary d;
+	d["bindings"] = bindings.get_binding_count();
+	d["evaluations"] = (int64_t)s.evaluations;
+	d["key_evaluations"] = (int64_t)s.key_evaluations;
+	d["dom_writes"] = (int64_t)s.dom_writes;
+	d["rows_created"] = (int64_t)s.rows_created;
+	d["rows_removed"] = (int64_t)s.rows_removed;
+	d["rows_moved"] = (int64_t)s.rows_moved;
+	d["write_backs"] = (int64_t)s.write_backs;
+	d["errors"] = (int64_t)s.errors;
+	d["flushes"] = (int64_t)s.flushes;
+	return d;
+}
+
+void HtmlView::drop_interaction(NodeId p_root) {
+	if (p_root == INVALID_NODE || !dom.is_alive(p_root)) {
+		return;
+	}
+	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		if (_alive(focused) && focused.id == n) {
+			_set_focus(INVALID_NODE, false);
+		}
+		if (_alive(hovered) && hovered.id == n) {
+			hovered = NodeRef();
+		}
+		if (_alive(active_chain) && active_chain.id == n) {
+			active_chain = NodeRef();
+		}
+		if (_alive(remembered_focus) && remembered_focus.id == n) {
+			remembered_focus = NodeRef();
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Binding
 
 void HtmlView::_bind_methods() {
@@ -1185,6 +1241,18 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+
+	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);
+	ClassDB::bind_method(D_METHOD("get_model"), &HtmlView::get_model);
+	ClassDB::bind_method(D_METHOD("set_bind_poll", "enabled"), &HtmlView::set_bind_poll);
+	ClassDB::bind_method(D_METHOD("get_bind_poll"), &HtmlView::get_bind_poll);
+	ClassDB::bind_method(D_METHOD("set_bind_preview", "enabled"), &HtmlView::set_bind_preview);
+	ClassDB::bind_method(D_METHOD("get_bind_preview"), &HtmlView::get_bind_preview);
+	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlView::notify_changed, DEFVAL(""));
+	ClassDB::bind_method(D_METHOD("get_binding_stats"), &HtmlView::get_binding_stats);
+	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_poll"), "set_bind_poll", "get_bind_poll");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_preview"), "set_bind_preview", "get_bind_preview");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));

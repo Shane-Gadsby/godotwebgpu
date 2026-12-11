@@ -4,7 +4,7 @@
 		Shows an HTML document laid out and painted with CSS.
 	</brief_description>
 	<description>
-		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
+		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. [code]bind:*[/code] attributes tie text, attributes, classes, inline styles, visibility, lists and form values to [member model] without script touching the document. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -169,6 +169,12 @@
 		</method>
 	</methods>
 	<members>
+		<member name="bind_poll" type="bool" setter="set_bind_poll" getter="get_bind_poll" default="false">
+			When [code]true[/code], every data binding is evaluated every frame and compared with its last result, so the model can change without [method notify_changed]. Only differences are written, but the evaluations themselves cost a little per binding per frame; leave it off for large pages and announce changes instead.
+		</member>
+		<member name="bind_preview" type="bool" setter="set_bind_preview" getter="get_bind_preview" default="false">
+			For tools that show a page without its game: while [member model] is [code]null[/code], bindings read the JSON of the document's [code]&lt;script type="application/json" id="html-sample-model"&gt;[/code] element as the model (when there is none, they leave the page's static content alone), and a binding that cannot be read is logged only with [code]--verbose[/code], never as a warning. The HTML UI editor's preview turns this on.
+		</member>
 		<member name="content_minimum_size" type="bool" setter="set_content_minimum_size" getter="get_content_minimum_size" default="true">
 			When [code]true[/code], the view's minimum size follows its content: the narrowest width the page can take and the height it needs at that width, so a container grows the view to fit. When [code]false[/code] the view keeps the size it is given and the page overflows (scrolls) like a browser window, which is what the parity harness needs.
 		</member>
@@ -177,6 +183,9 @@
 		</member>
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view.
+		</member>
+		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
+			The data the page's [code]bind:*[/code] attributes read: an [Object] (a [Resource] or any script object), a [Dictionary] or an [Array]. A bare name in a binding expression is a property of it ([code]bind:text="player.name"[/code]); methods can be called ([code]bind:text="player.describe()"[/code]). Elements inside a component read the component's script object instead, and an element's [member HtmlElement.model] takes over for its descendants. The bindings are read again when the model is set; after that, announce changes with [method notify_changed]. See "Data binding" in the HTML UI documentation for the attributes.
 		</member>
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).

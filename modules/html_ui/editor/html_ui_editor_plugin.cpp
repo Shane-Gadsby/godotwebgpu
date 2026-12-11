@@ -544,6 +544,9 @@ void HtmlUIEditor::_build_ui() {
 		// A click in the preview selects an element: the page's own on:<type> handlers must not run (and warn that the
 		// editor has no such method).
 		view->set("script_handlers_enabled", false);
+		// Data bindings have no model here: with an `html-sample-model` script block they show that, without one the page
+		// keeps its static content, and a binding that cannot be read is no warning (see "Data binding" in DESIGN.md).
+		view->set("bind_preview", true);
 		stage->add_child(view);
 		view->connect("html_event", callable_mp(this, &HtmlUIEditor::_on_html_event));
 	} else {
