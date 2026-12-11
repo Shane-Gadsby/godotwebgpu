@@ -124,10 +124,67 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			b(c).border_rect = Rect2(p_content_left, sy, 0, 0);
 			continue;
 		}
+		FloatContext *fc = eng.float_ctx;
+		const Vector2 fo = eng.float_origin;
+		if (fc && is_float(c)) {
+			// A float is out of the flow: it goes where the next line (or block) would start, beside the earlier floats.
+			float sy = y + ((at_start && p_top_adjoin) ? 0.0f : pending.value());
+			place_float(c, p_content_left, p_content_left + p_content_width, sy, p_content_width, p_cb_height);
+			continue;
+		}
 		AvailableSpace sp;
 		sp.width = p_content_width;
 		sp.height = p_cb_height;
 		BlockMargins m;
+		const bool avoids_floats = fc && b(c).establishes_bfc && !b(c).inline_level && b(c).type != BOX_REPLACED && b(c).style->float_side == 0;
+		float x_guess = p_content_left;
+		float y_guess = y;
+		size_t float_mark = 0;
+		float float_last_top = 0.0f;
+		if (fc) {
+			resolve_edges(c, p_content_width);
+			MarginStrut gs;
+			gs.add(b(c).margin.top);
+			BoxId cur = c;
+			for (int depth = 0; depth < 64; depth++) {
+				const Box &cb = b(cur);
+				if (cb.type != BOX_BLOCK_CONTAINER || cb.establishes_bfc || cb.has_inline_children || cb.border.top != 0.0f || cb.padding.top != 0.0f) {
+					break;
+				}
+				BoxId first = INVALID_BOX;
+				for (BoxId k = cb.first_child; k != INVALID_BOX; k = b(k).next_sibling) {
+					if (!is_out_of_flow(k) && !is_float(k)) {
+						first = k;
+						break;
+					}
+				}
+				if (first == INVALID_BOX || b(first).inline_level || (b(first).style->clear != 0 && !fc->floats.is_empty())) {
+					break; // (a cleared box's margin does not collapse into its parent's)
+				}
+				resolve_edges(first, p_content_width);
+				gs.add(b(first).margin.top);
+				cur = first;
+			}
+			if (at_start && p_top_adjoin) {
+				y_guess = y;
+			} else {
+				MarginStrut ps = pending;
+				ps.merge(gs);
+				y_guess = y + ps.value();
+			}
+			x_guess = p_content_left + (b(c).style->margin[3].kind == Length::AUTO ? 0.0f : b(c).margin.left);
+			if (b(c).style->clear != 0) {
+				float cbm = fc->clear_bottom(b(c).style->clear);
+				if (cbm > -1e29f) {
+					y_guess = MAX(y_guess, cbm - fo.y);
+				}
+			}
+			float_mark = fc->floats.size();
+			float_last_top = fc->last_top;
+			if (!avoids_floats) {
+				eng.float_origin = fo + Vector2(x_guess, y_guess);
+			}
+		}
 		if (b(c).type == BOX_BLOCK_CONTAINER) {
 			m = layout_block(c, sp, p_content_width, p_cb_height);
 			if (establishes_positioned_cb(c)) {
@@ -140,6 +197,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			m.top.add(b(c).margin.top);
 			m.bottom.add(b(c).margin.bottom);
 		}
+		eng.float_origin = fo;
 		float x = child_x_for(c, p_content_left, p_content_width);
 		if (m.through) {
 			// The empty box sits where its top margin (collapsed with what is pending) puts it; its bottom margin then
@@ -158,12 +216,85 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			continue;
 		}
 		float pos_y;
-		if (at_start && p_top_adjoin) {
+		bool cleared = false;
+		if (fc && b(c).style->clear != 0) {
+			// Clearance (CSS 2 section 9.5.2): when the box would otherwise start above the floats it clears, its border
+			// edge goes down to their bottom edge and its top margin does not collapse with anything.
+			const float cbm = fc->clear_bottom(b(c).style->clear);
+			if (cbm > -1e29f) {
+				MarginStrut hs = (at_start && p_top_adjoin) ? top_strut : pending;
+				hs.merge(m.top);
+				const float hyp = fo.y + y + hs.value();
+				if (cbm > hyp + 0.001f) {
+					cleared = true;
+					pos_y = cbm - fo.y;
+				}
+			}
+		}
+		if (cleared) {
+			// pos_y is set.
+		} else if (at_start && p_top_adjoin) {
 			top_strut.merge(m.top);
 			pos_y = y;
 		} else {
-			pending.merge(m.top);
-			pos_y = y + pending.value();
+			MarginStrut ps = pending;
+			ps.merge(m.top);
+			pos_y = y + ps.value();
+		}
+		if (fc) {
+			if (avoids_floats && !fc->floats.is_empty()) {
+				// A box that establishes a block formatting context does not overlap the floats beside it (section 9.5):
+				// it narrows to the space between them, or moves down until it fits.
+				const bool width_auto = b(c).style->width.kind == Length::AUTO;
+				const float ml = b(c).margin.left, mr = b(c).margin.right;
+				for (int guard = 0; guard < 64; guard++) {
+					float l = fo.x + p_content_left, r = fo.x + p_content_left + p_content_width;
+					const float cl = l, cr = r;
+					fc->bounds(fo.y + pos_y, fo.y + pos_y + b(c).border_rect.size.y, l, r);
+					if (l == cl && r == cr) {
+						break;
+					}
+					const float room = r - l - ml - mr;
+					const bool fits = width_auto ? eng.min_content_width(c) <= room : b(c).border_rect.size.x <= room;
+					if (!fits) {
+						float nb = fc->next_bottom(fo.y + pos_y, fo.y + pos_y + b(c).border_rect.size.y);
+						if (nb == INFINITY) {
+							break;
+						}
+						pos_y = nb - fo.y;
+						continue;
+					}
+					if (width_auto) {
+						AvailableSpace nsp;
+						nsp.width = room + ml + mr;
+						nsp.height = p_cb_height;
+						b(c).border_rect.position = Vector2();
+						eng.layout_box(c, nsp, room + ml + mr, p_cb_height);
+						resolve_edges(c, p_content_width);
+						if (establishes_positioned_cb(c)) {
+							layout_positioned(c);
+						}
+					}
+					x = l - fo.x + b(c).margin.left;
+					break;
+				}
+			}
+			if (!avoids_floats && (x != x_guess || pos_y != y_guess) && !fc->floats.is_empty()) {
+				// The frame the subtree was laid out in (and so where its floats went) was a guess that missed: redo it.
+				fc->floats.resize(float_mark);
+				fc->last_top = float_last_top;
+				eng.float_origin = fo + Vector2(x, pos_y);
+				if (b(c).type == BOX_BLOCK_CONTAINER) {
+					m = layout_block(c, sp, p_content_width, p_cb_height);
+					if (establishes_positioned_cb(c)) {
+						layout_positioned(c);
+					}
+				} else {
+					b(c).border_rect.position = Vector2();
+					eng.layout_box(c, sp, p_content_width, p_cb_height);
+				}
+				eng.float_origin = fo;
+			}
 		}
 		eng.move_box(c, Vector2(x, pos_y));
 		y = pos_y + b(c).border_rect.size.y;
@@ -221,6 +352,36 @@ void FlowCtx::place_outside_marker(BoxId p_marker, BoxId p_item) {
 	eng.move_box(p_marker, Vector2(x, target_baseline - marker_baseline));
 }
 
+Vector2 FlowCtx::layout_float(BoxId p_float, float p_cb_width, float p_cb_height) {
+	b(p_float).border_rect = Rect2();
+	AvailableSpace sp;
+	sp.width = p_cb_width;
+	sp.height = p_cb_height;
+	eng.layout_box(p_float, sp, p_cb_width, p_cb_height);
+	if (b(p_float).type != BOX_BLOCK_CONTAINER) {
+		resolve_edges(p_float, p_cb_width);
+	}
+	const Box &fb = b(p_float);
+	return Vector2(fb.border_rect.size.x + fb.margin.left + fb.margin.right, fb.border_rect.size.y + fb.margin.top + fb.margin.bottom);
+}
+
+void FlowCtx::place_laid_out_float(BoxId p_float, const Vector2 &p_outer, float p_cb_left, float p_cb_right, float p_y_min) {
+	FloatContext *fc = eng.float_ctx;
+	const Vector2 o = eng.float_origin;
+	Box &fb = b(p_float);
+	const bool left = fb.style->float_side == 1;
+	float y_min = p_y_min + o.y;
+	if (fb.style->clear != 0) {
+		const float cbm = fc->clear_bottom(fb.style->clear);
+		if (cbm > -1e29f) {
+			y_min = MAX(y_min, cbm);
+		}
+	}
+	const Vector2 pos = fc->place(left, p_outer, p_cb_left + o.x, p_cb_right + o.x, y_min);
+	fc->add(left, Rect2(pos, p_outer));
+	eng.move_box(p_float, pos - o + Vector2(fb.margin.left, fb.margin.top) - fb.border_rect.position);
+}
+
 BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
 	{
 		Box &bx = b(p_box);
@@ -237,7 +398,30 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	const float mar_w = bx.margin.left + bx.margin.right;
 	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
 
-	// ---- Width (CSS 2 section 10.3.3; shrink-to-fit per 10.3.5 for atomic inline-level boxes).
+	// A box that establishes a block formatting context has the floats of its own: the ones inside it, which it also
+	// contains (CSS 2 section 10.6.7).
+	struct FloatScope {
+		LayoutEngine &eng;
+		FloatContext ctx;
+		FloatContext *saved_ctx;
+		Vector2 saved_origin;
+		bool own;
+		FloatScope(LayoutEngine &p_eng, bool p_own) :
+				eng(p_eng), saved_ctx(p_eng.float_ctx), saved_origin(p_eng.float_origin), own(p_own) {
+			if (own) {
+				eng.float_ctx = &ctx;
+				eng.float_origin = Vector2();
+			}
+		}
+		~FloatScope() {
+			if (own) {
+				eng.float_ctx = saved_ctx;
+				eng.float_origin = saved_origin;
+			}
+		}
+	} float_scope(eng, bx.establishes_bfc);
+
+	// ---- Width (CSS 2 section 10.3.3; shrink-to-fit per 10.3.5 for atomic inline-level boxes and floats).
 	const float forced_w = p_space.forced_width >= 0.0f ? p_space.forced_width : bx.forced_width;
 	const float forced_h = p_space.forced_height >= 0.0f ? p_space.forced_height : bx.forced_height;
 	float border_w;
@@ -261,7 +445,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
 			} else if (p_space.width_kind == AvailableSpace::MAX_CONTENT || p_space.width < 0.0f) {
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
-			} else if (bx.inline_level) {
+			} else if (bx.inline_level || s.float_side != 0) {
 				float avail = MAX(0.0f, p_space.width - mar_w);
 				border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
 			} else {
@@ -340,6 +524,15 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		empty = content_h == 0.0f;
 	} else if (bx.first_child != INVALID_BOX) {
 		content_h = layout_block_children(p_box, content_left, content_top, content_w, child_cb_h, top_adjoin, bottom_adjoin, inner, empty);
+	}
+
+	if (float_scope.own && !float_scope.ctx.floats.is_empty()) {
+		// The floats of a box that establishes a formatting context stay inside it.
+		const float fb = float_scope.ctx.max_bottom() - content_top;
+		if (fb > content_h) {
+			content_h = fb;
+			empty = false;
+		}
 	}
 
 	// ---- Used height.

@@ -55,6 +55,7 @@ enum ItemKind : uint8_t {
 	ITEM_ATOMIC,
 	ITEM_BREAK,
 	ITEM_OOF,
+	ITEM_FLOAT, // a float: placed by the line loop, no piece of its own
 };
 
 struct Item {
@@ -336,6 +337,16 @@ struct InlineBuilder {
 		for (BoxId c = ctx.b(p_parent).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
 			Box &cb = ctx.b(c);
 			if (ctx.is_outside_marker(c)) {
+				continue;
+			}
+			if (ctx.is_float(c)) {
+				if (mode == BUILD_LAYOUT) {
+					Item it;
+					it.kind = ITEM_FLOAT;
+					it.box = c;
+					it.start = it.end = ifc.text.length();
+					ifc.items.push_back(it);
+				}
 				continue;
 			}
 			if (ctx.is_out_of_flow(c)) {
@@ -856,30 +867,6 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 	// text-indent (percentages of the content width), applies to the first line only.
 	float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_content_width) : 0.0f;
 
-	// ---- Break into lines.
-	struct LineSpan {
-		int s, e;
-	};
-	LocalVector<LineSpan> spans;
-	{
-		int s = 0;
-		bool first = true;
-		while (s < n) {
-			float avail = MAX(0.0f, p_content_width - (first ? indent : 0.0f));
-			int e = find_line_end(ifc, s, avail);
-			if (e <= s) {
-				e = n; // Safety: never loop.
-			}
-			spans.push_back({ s, e });
-			s = e;
-			first = false;
-		}
-		if (spans.is_empty()) {
-			// Possibly only items without characters (empty spans, out-of-flow boxes).
-			spans.push_back({ 0, 0 });
-		}
-	}
-
 	// ---- Inline box metrics (per box, shared by all lines).
 	auto get_metrics = [&](BoxId p_box, auto &&self) -> const InlineMetrics & {
 		const InlineMetrics *found = ifc.metrics.getptr(p_box);
@@ -952,10 +939,92 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 	HashMap<BoxId, Rect2> text_union;
 	LocalVector<BoxId> positioned_inline_cbs;
 
-	for (int li = 0; li < (int)spans.size(); li++) {
-		const int s = spans[li].s;
-		const int e = spans[li].e;
-		const bool is_last_line = li == (int)spans.size() - 1;
+	// Floats of this inline formatting context, in order: placed beside the lines as they reach them (CSS 2 section 9.5.1).
+	FloatContext *const fc = eng.float_ctx;
+	const Vector2 fo = eng.float_origin;
+	LocalVector<int> float_items;
+	for (int i = 0; i < item_count; i++) {
+		if (ifc.items[i].kind == ITEM_FLOAT) {
+			float_items.push_back(i);
+		}
+	}
+	const bool floats_active = fc != nullptr && !float_items.is_empty();
+	int float_cursor = 0;
+	const float est_line_h = MAX(1.0f, ifc.metrics[p_root].line_height);
+	const float band_left = fo.x + content_left; // the content box's edges in the float context's frame
+	const float band_right = band_left + p_content_width;
+
+	int next_s = 0;
+	bool lines_done = false;
+	for (int li = 0; !lines_done; li++) {
+		const int s = next_s;
+		const bool first_line = li == 0;
+		int e = n;
+		float float_shift = 0.0f; // how far floats on the left push the line's start
+		float line_avail_full = p_content_width;
+		float line_y = y_cursor;
+		for (int guard = 0; guard < 256; guard++) {
+			if (floats_active) {
+				// Floats that come before the line's first character sit at the top of this line.
+				while (float_cursor < (int)float_items.size() && ifc.items[float_items[float_cursor]].start <= s) {
+					BoxId fb = ifc.items[float_items[float_cursor]].box;
+					place_float(fb, content_left, content_left + p_content_width, line_y, p_content_width, -1.0f);
+					float_cursor++;
+				}
+			}
+			float l = band_left, r = band_right;
+			if (fc && !fc->floats.is_empty()) {
+				fc->bounds(fo.y + line_y, fo.y + line_y + est_line_h, l, r);
+			}
+			float_shift = l - band_left;
+			line_avail_full = MAX(0.0f, r - l);
+			const float line_avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
+			if (n == 0) {
+				e = 0;
+			} else {
+				e = find_line_end(ifc, s, line_avail);
+				if (e <= s) {
+					e = n; // Safety: never loop.
+				}
+			}
+			const bool last = e >= n;
+			bool landed = false;
+			if (floats_active) {
+				// A float in the middle of the line goes to the line's top when it fits beside what precedes it, else below.
+				while (float_cursor < (int)float_items.size()) {
+					const Item &fi = ifc.items[float_items[float_cursor]];
+					if (!(fi.start < e || (last && fi.start <= e))) {
+						break;
+					}
+					const Vector2 outer = layout_float(fi.box, p_content_width, -1.0f);
+					const float before = fi.start > s ? ifc.cum[fi.start] - ifc.cum[s] : 0.0f;
+					const bool fits = before + outer.x <= line_avail_full + 0.01f;
+					const float y_min = fits ? line_y : line_y + est_line_h;
+					place_laid_out_float(fi.box, outer, content_left, content_left + p_content_width, y_min);
+					float_cursor++;
+					if (fits) {
+						landed = true;
+						break;
+					}
+				}
+			}
+			if (landed) {
+				continue; // the band changed: break the line again
+			}
+			if (fc && n > 0 && (l > band_left || r < band_right) && line_width(ifc, s, e) > line_avail + 1.0f / 64.0f) {
+				// Not even the first word fits beside the floats: the line moves down past the nearest one.
+				const float nb = fc->next_bottom(fo.y + line_y, fo.y + line_y + est_line_h);
+				if (nb != INFINITY) {
+					line_y = nb - fo.y;
+					continue;
+				}
+			}
+			break;
+		}
+		y_cursor = line_y;
+		const bool is_last_line = e >= n;
+		next_s = e;
+		lines_done = is_last_line;
 		const bool forced_end = e > s && (ifc.flags[e - 1] & F_NL);
 
 		// Content end (trailing collapsible spaces removed).
@@ -977,7 +1046,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 			if (it.kind == ITEM_CLOSE) {
 				belongs = it.start <= e;
 			} else if (it.kind == ITEM_OPEN || it.kind == ITEM_OOF) {
-				belongs = it.start < e || (li == (int)spans.size() - 1);
+				belongs = it.start < e || is_last_line;
+			} else if (it.kind == ITEM_FLOAT) {
+				belongs = it.start <= e; // placed by the line loop above; no piece
 			} else {
 				belongs = it.start < e;
 			}
@@ -986,6 +1057,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 			}
 			if (it.kind == ITEM_CLOSE && it.start < s) {
 				// A close belonging to an earlier line cannot happen; treat as this line's.
+			}
+			if (it.kind == ITEM_FLOAT) {
+				item_cursor++;
+				continue;
 			}
 			Piece p;
 			p.item = item_cursor;
@@ -1031,6 +1106,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 					p.kind = PK_OOF;
 					pieces.push_back(p);
 					break;
+				case ITEM_FLOAT:
+					break;
 				case ITEM_BREAK:
 					p.kind = PK_BREAK;
 					pieces.push_back(p);
@@ -1051,8 +1128,6 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 		}
 
 		// ---- Widths and ellipsis.
-		const bool first_line = li == 0;
-		const float line_avail_full = p_content_width;
 		const float avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
 		float used = 0.0f;
 		for (const Piece &p : pieces) {
@@ -1144,7 +1219,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 		} else if (last_like && align == TEXT_ALIGN_JUSTIFY) {
 			align = TEXT_ALIGN_START;
 		}
-		float line_left = content_left + ((first_line && !rtl) ? indent : 0.0f);
+		float line_left = content_left + float_shift + ((first_line && !rtl) ? indent : 0.0f);
 		float line_width_avail = avail;
 		float offset = 0.0f;
 		bool justify = false;

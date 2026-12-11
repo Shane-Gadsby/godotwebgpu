@@ -433,7 +433,11 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	BlockMargins margins;
 	bool empty = false;
+	FloatContext icb_floats; // the initial block formatting context
+	eng.float_ctx = &icb_floats;
+	eng.float_origin = Vector2();
 	layout_block_children(0, 0.0f, 0.0f, p_viewport.x, p_viewport.y, false, false, margins, empty);
+	eng.float_ctx = nullptr;
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);

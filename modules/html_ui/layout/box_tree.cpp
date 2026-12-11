@@ -633,7 +633,7 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	append_child_box(p_ctx, p_parent, id);
@@ -742,7 +742,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 		bool has_inline = false;
 		for (BoxId k : kids) {
 			Box &kb = p_ctx.b(k);
-			if (p_ctx.is_out_of_flow(k)) {
+			if (p_ctx.is_out_of_flow(k) || p_ctx.is_float(k)) {
 				continue;
 			}
 			if (kb.inline_level) {
@@ -764,7 +764,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 				bool real = false;
 				for (BoxId r : run) {
 					Box &rb = p_ctx.b(r);
-					if (p_ctx.is_out_of_flow(r)) {
+					if (p_ctx.is_out_of_flow(r) || p_ctx.is_float(r)) {
 						continue;
 					}
 					if (rb.type == BOX_TEXT && rb.pseudo == PSEUDO_ELEMENT_NONE && rb.node != INVALID_NODE) {
@@ -778,7 +778,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 				}
 				if (!real) {
 					for (BoxId r : run) {
-						if (p_ctx.is_out_of_flow(r)) {
+						if (p_ctx.is_out_of_flow(r) || p_ctx.is_float(r)) {
 							result.push_back(r);
 						}
 					}
@@ -794,7 +794,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 			};
 			for (BoxId k : kids) {
 				Box &kb = p_ctx.b(k);
-				bool in_run = kb.inline_level || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k));
+				bool in_run = kb.inline_level || p_ctx.is_float(k) || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k));
 				if (in_run) {
 					run.push_back(k);
 				} else {
@@ -847,6 +847,15 @@ bool FlowCtx::is_out_of_flow(BoxId p_box) {
 		return true;
 	}
 	return is_outside_marker(p_box);
+}
+
+bool FlowCtx::is_float(BoxId p_box) {
+	const Box &bx = tree.boxes[p_box];
+	if (!bx.style || bx.type == BOX_TEXT || bx.style->float_side == 0 || bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED || is_outside_marker(p_box)) {
+		return false;
+	}
+	// Flex and grid items are blockified and never float.
+	return bx.parent == INVALID_BOX || (tree.boxes[bx.parent].type != BOX_FLEX && tree.boxes[bx.parent].type != BOX_GRID);
 }
 
 bool FlowCtx::establishes_positioned_cb(BoxId p_box) {

@@ -197,12 +197,19 @@ public:
 	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"
 };
 
+struct FloatContext; // layout_internal.h (flow): the floats of one block formatting context
+
 class LayoutEngine {
 	LayoutTree *tree = nullptr;
 	const Dom *dom = nullptr;
 	const StyleResult *styles = nullptr;
 
 public:
+	// The float context of the block formatting context being laid out and where the frame of the box being laid out (its
+	// border box's top-left) is in that context's frame; null outside any layout of a block box. Flow package only.
+	FloatContext *float_ctx = nullptr;
+	Vector2 float_origin;
+
 	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
 	String base_path;
 
