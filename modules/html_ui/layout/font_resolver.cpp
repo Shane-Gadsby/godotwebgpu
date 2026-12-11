@@ -213,13 +213,33 @@ int match_face(const Vector<FaceEntry> &p_faces, int p_weight, FontStyle p_style
 	return best < 0 ? candidates[0] : best;
 }
 
-Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic) {
+// font-variation-settings: the "tag" value pairs as a dictionary of tags (int) to values.
+Dictionary parse_variation_settings(const String &p_settings) {
+	Dictionary coords;
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (!ts || p_settings.is_empty()) {
+		return coords;
+	}
+	const Vector<String> parts = p_settings.split(",", false);
+	for (const String &part : parts) {
+		const String t = part.strip_edges();
+		const int q1 = t.find_char('"');
+		if (q1 < 0 || q1 + 5 > t.length()) {
+			continue;
+		}
+		coords[ts->name_to_tag(t.substr(q1 + 1, 4))] = t.substr(q1 + 6).strip_edges().to_float();
+	}
+	return coords;
+}
+
+Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic, float p_stretch = 100.0f) {
 	Ref<SystemFont> sf;
 	sf.instantiate();
 	PackedStringArray names;
 	names.push_back(p_name);
 	sf->set_font_names(names);
 	sf->set_font_weight(p_weight);
+	sf->set_font_stretch((int)Math::round(p_stretch));
 	sf->set_font_italic(p_italic);
 	sf->set_hinting(TextServer::HINTING_NONE);
 	sf->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
@@ -228,17 +248,36 @@ Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic) {
 }
 
 // A face that is a registered font, adjusted to the wanted weight and style.
-Ref<Font> adapt_face(const FaceEntry &p_face, int p_weight, FontStyle p_style) {
+Ref<Font> adapt_face(const FaceEntry &p_face, int p_weight, FontStyle p_style, float p_stretch, const Dictionary &p_variation) {
 	Ref<FontVariation> fv;
 	fv.instantiate();
 	fv->set_base_font(p_face.font);
 	Vector3 range;
+	Dictionary coords;
+	const Ref<FontFile> ff = p_face.font;
+	const Dictionary axes = ff.is_valid() ? ff->get_supported_variation_list() : Dictionary();
 	if (is_variable_with_weight(p_face.font, &range)) {
-		Dictionary coords;
-		coords["weight"] = CLAMP((float)p_weight, range.x, range.y);
-		fv->set_variation_opentype(coords);
+		coords[(int64_t)OT_TAG('w', 'g', 'h', 't')] = CLAMP((float)p_weight, range.x, range.y);
 	} else if (p_weight >= 600 && p_face.weight < 600) {
 		fv->set_variation_embolden(0.4f); // Synthetic bold.
+	}
+	// font-stretch on a variable font with a width axis.
+	const int64_t wdth = OT_TAG('w', 'd', 't', 'h');
+	if (p_stretch != 100.0f && axes.has(wdth)) {
+		const Vector3 r = axes[wdth];
+		coords[wdth] = CLAMP(p_stretch, r.x, r.y);
+	}
+	// font-variation-settings override both, each axis kept inside the range the font declares.
+	for (const Variant &k : p_variation.keys()) {
+		float v = p_variation[k];
+		if (axes.has(k)) {
+			const Vector3 r = axes[k];
+			v = CLAMP(v, r.x, r.y);
+		}
+		coords[k] = v;
+	}
+	if (!coords.is_empty()) {
+		fv->set_variation_opentype(coords);
 	}
 	if (p_style != FONT_STYLE_NORMAL && p_face.style == FONT_STYLE_NORMAL) {
 		fv->set_variation_transform(Transform2D(1.0f, 0.0f, 0.2f, 1.0f, 0.0f, 0.0f)); // Synthetic oblique.
@@ -501,9 +540,27 @@ void FontResolver::clear_fallback_fonts() {
 	clear_font_metrics_cache();
 }
 
+// A system font with the variation settings the CSS asks for (a SystemFont has no axes of its own to set).
+static Ref<Font> vary_system_font(const Ref<Font> &p_font, const Dictionary &p_variation) {
+	if (p_variation.is_empty()) {
+		return p_font;
+	}
+	Ref<FontVariation> fv;
+	fv.instantiate();
+	fv->set_base_font(p_font);
+	fv->set_variation_opentype(p_variation);
+	return fv;
+}
+
 static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	State &s = state();
 	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
+	if (p_style.font_stretch != 100.0f) {
+		fast_key = (fast_key ^ (uint64_t)(uint32_t)(p_style.font_stretch * 16.0f)) * 0x9E3779B97F4A7C15ull;
+	}
+	if (!p_style.font_variation_settings.is_empty()) {
+		fast_key = (fast_key ^ (uint64_t)p_style.font_variation_settings.hash()) * 0x9E3779B97F4A7C15ull;
+	}
 	if (p_msdf) {
 		fast_key ^= 0x6D5DF00DCAFEBABEull;
 	}
@@ -520,7 +577,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		key += p_style.font_family[i].to_lower() + ",";
 	}
-	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + normalise_language(p_style.lang);
+	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + rtos(p_style.font_stretch) + "|" + p_style.font_variation_settings + "|" + normalise_language(p_style.lang);
 	if (p_msdf) {
 		key += "|msdf";
 	}
@@ -531,6 +588,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	}
 
 	bool italic = p_style.font_style != FONT_STYLE_NORMAL;
+	const Dictionary variation = parse_variation_settings(p_style.font_variation_settings);
 	LocalVector<Ref<Font>> chain;
 	bool system_fonts = OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
 	for (int i = 0; i < p_style.font_family.size(); i++) {
@@ -547,7 +605,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 				if (p_msdf) {
 					face.font = msdf_twin(face.font);
 				}
-				chain.push_back(adapt_face(face, p_style.font_weight, p_style.font_style));
+				chain.push_back(adapt_face(face, p_style.font_weight, p_style.font_style, p_style.font_stretch, variation));
 				continue;
 			}
 		}
@@ -555,8 +613,8 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 			continue;
 		}
 		if (is_generic_family(lower)) {
-			Ref<Font> sys = make_system_font(generic_to_system_name(lower), p_style.font_weight, italic);
-			chain.push_back(p_msdf ? msdf_twin(sys) : sys);
+			Ref<Font> sys = make_system_font(generic_to_system_name(lower), p_style.font_weight, italic, p_style.font_stretch);
+			chain.push_back(vary_system_font(p_msdf ? msdf_twin(sys) : sys, variation));
 			continue;
 		}
 		const bool *exists = s.system_family_exists.getptr(lower);
@@ -568,8 +626,8 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 			s.system_family_exists[lower] = found;
 		}
 		if (found) {
-			Ref<Font> sys = make_system_font(fam, p_style.font_weight, italic);
-			chain.push_back(p_msdf ? msdf_twin(sys) : sys);
+			Ref<Font> sys = make_system_font(fam, p_style.font_weight, italic, p_style.font_stretch);
+			chain.push_back(vary_system_font(p_msdf ? msdf_twin(sys) : sys, variation));
 		}
 	}
 
@@ -580,8 +638,8 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	Ref<Font> result;
 	if (chain.is_empty()) {
 		if (system_fonts) {
-			Ref<Font> sys = make_system_font("sans-serif", p_style.font_weight, italic);
-			chain.push_back(p_msdf ? msdf_twin(sys) : sys);
+			Ref<Font> sys = make_system_font("sans-serif", p_style.font_weight, italic, p_style.font_stretch);
+			chain.push_back(vary_system_font(p_msdf ? msdf_twin(sys) : sys, variation));
 		} else if (theme_default.is_valid()) {
 			chain.push_back(theme_default);
 		}

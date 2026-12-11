@@ -95,4 +95,89 @@ const ComputedStyle *StyleResult::get_pseudo(NodeId p_element, PseudoElement p_w
 	return s >= 0 && s < styles.size() ? &styles[s] : nullptr;
 }
 
+void css_font_variant_features(const FontVariant &p_variant, Dictionary &r_features) {
+	// font-variant-caps
+	switch (p_variant.caps) {
+		case 1:
+			r_features["smcp"] = 1;
+			break;
+		case 2:
+			r_features["smcp"] = 1;
+			r_features["c2sc"] = 1;
+			break;
+		case 3:
+			r_features["pcap"] = 1;
+			break;
+		case 4:
+			r_features["pcap"] = 1;
+			r_features["c2pc"] = 1;
+			break;
+		case 5:
+			r_features["unic"] = 1;
+			break;
+		case 6:
+			r_features["titl"] = 1;
+			break;
+		default:
+			break;
+	}
+	// font-variant-position
+	if (p_variant.position == 1) {
+		r_features["subs"] = 1;
+	} else if (p_variant.position == 2) {
+		r_features["sups"] = 1;
+	}
+	// font-variant-ligatures: bits of css_keyword_tables.h's LIG_*.
+	const uint16_t lig = p_variant.ligatures;
+	if (lig & 1) { // none
+		r_features["liga"] = 0;
+		r_features["clig"] = 0;
+		r_features["dlig"] = 0;
+		r_features["hlig"] = 0;
+		r_features["calt"] = 0;
+	}
+	if (lig & 2) {
+		r_features["liga"] = 1;
+		r_features["clig"] = 1;
+	}
+	if (lig & 4) {
+		r_features["liga"] = 0;
+		r_features["clig"] = 0;
+	}
+	if (lig & 8) {
+		r_features["dlig"] = 1;
+	}
+	if (lig & 16) {
+		r_features["dlig"] = 0;
+	}
+	if (lig & 32) {
+		r_features["hlig"] = 1;
+	}
+	if (lig & 64) {
+		r_features["hlig"] = 0;
+	}
+	if (lig & 128) {
+		r_features["calt"] = 1;
+	}
+	if (lig & 256) {
+		r_features["calt"] = 0;
+	}
+	// font-variant-numeric
+	const uint16_t num = p_variant.numeric;
+	static const char *const num_tags[8] = { "lnum", "onum", "pnum", "tnum", "frac", "afrc", "ordn", "zero" };
+	for (int i = 0; i < 8; i++) {
+		if (num & (1 << i)) {
+			r_features[num_tags[i]] = 1;
+		}
+	}
+	// font-variant-east-asian
+	const uint16_t ea = p_variant.east_asian;
+	static const char *const ea_tags[9] = { "jp78", "jp83", "jp90", "jp04", "smpl", "trad", "fwid", "pwid", "ruby" };
+	for (int i = 0; i < 9; i++) {
+		if (ea & (1 << i)) {
+			r_features[ea_tags[i]] = 1;
+		}
+	}
+}
+
 } // namespace HtmlUI

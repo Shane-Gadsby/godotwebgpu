@@ -396,6 +396,109 @@ String border_side_text(const ComputedStyle &s, int i) {
 	return px(s.border_width[i]) + " " + css_keyword_name(s.border_style[i], kw_border_style) + " " + css_serialize_color(s.border_color[i]);
 }
 
+String flag_set_text(uint16_t p_bits, const CssFlagKeyword *p_table, int p_count) {
+	if (p_bits == 0) {
+		return "normal";
+	}
+	String r;
+	for (int i = 0; i < p_count; i++) {
+		if (p_bits & p_table[i].bit) {
+			r += String(r.is_empty() ? "" : " ") + p_table[i].name;
+		}
+	}
+	return r;
+}
+
+String four_text(const Vector<String> &p_sides) {
+	// The shortest form: 1 to 4 values.
+	if (p_sides[0] == p_sides[1] && p_sides[1] == p_sides[2] && p_sides[2] == p_sides[3]) {
+		return p_sides[0];
+	}
+	if (p_sides[0] == p_sides[2] && p_sides[1] == p_sides[3]) {
+		return p_sides[0] + " " + p_sides[1];
+	}
+	if (p_sides[1] == p_sides[3]) {
+		return p_sides[0] + " " + p_sides[1] + " " + p_sides[2];
+	}
+	return p_sides[0] + " " + p_sides[1] + " " + p_sides[2] + " " + p_sides[3];
+}
+
+String border_image_slice_text(const BorderImageSlice &p_slice) {
+	Vector<String> sides;
+	for (int i = 0; i < 4; i++) {
+		sides.push_back(p_slice.value[i].percent != 0.0f ? css_format_number(p_slice.value[i].percent) + "%" : css_format_number(p_slice.value[i].px));
+	}
+	return four_text(sides) + (p_slice.fill ? " fill" : "");
+}
+
+String border_image_edges_text(const BorderImageEdges &p_edges) {
+	Vector<String> sides;
+	for (int i = 0; i < 4; i++) {
+		const BorderImageEdge &e = p_edges.side[i];
+		sides.push_back(e.kind == BorderImageEdge::AUTO ? String("auto") : (e.kind == BorderImageEdge::NUMBER ? css_format_number(e.number) : css_serialize_length(e.length)));
+	}
+	return four_text(sides);
+}
+
+String border_image_repeat_text(const ComputedStyle &s) {
+	const String x = css_keyword_name(s.border_image_repeat_x, kw_border_image_repeat);
+	return s.border_image_repeat_x == s.border_image_repeat_y ? x : x + " " + css_keyword_name(s.border_image_repeat_y, kw_border_image_repeat);
+}
+
+String image_source_text(const BackgroundLayer &l) {
+	return l.image_kind == BackgroundLayer::IMAGE_URL ? "url(" + quote(l.url) + ")" : (l.image_kind == BackgroundLayer::IMAGE_GRADIENT ? gradient_text(l.gradient) : String("none"));
+}
+
+String shader_param_text(const Variant &p_value) {
+	switch (p_value.get_type()) {
+		case Variant::FLOAT:
+			return css_format_number((float)p_value);
+		case Variant::BOOL:
+			return (bool)p_value ? "true" : "false";
+		case Variant::COLOR:
+			return css_serialize_color((Color)p_value);
+		case Variant::VECTOR2: {
+			const Vector2 v = p_value;
+			return css_format_number(v.x) + " " + css_format_number(v.y);
+		}
+		case Variant::VECTOR3: {
+			const Vector3 v = p_value;
+			return css_format_number(v.x) + " " + css_format_number(v.y) + " " + css_format_number(v.z);
+		}
+		case Variant::VECTOR4: {
+			const Vector4 v = p_value;
+			return css_format_number(v.x) + " " + css_format_number(v.y) + " " + css_format_number(v.z) + " " + css_format_number(v.w);
+		}
+		case Variant::STRING:
+			return "url(" + quote((String)p_value) + ")";
+		default:
+			return String(p_value);
+	}
+}
+
+String font_variant_text(const FontVariant &v) {
+	String r;
+	auto add = [&](const String &p_text) {
+		r += String(r.is_empty() ? "" : " ") + p_text;
+	};
+	if (v.caps) {
+		add(css_keyword_name(v.caps, kw_font_variant_caps));
+	}
+	if (v.ligatures) {
+		add(flag_set_text(v.ligatures, kw_font_variant_ligatures, sizeof(kw_font_variant_ligatures) / sizeof(CssFlagKeyword)));
+	}
+	if (v.numeric) {
+		add(flag_set_text(v.numeric, kw_font_variant_numeric, sizeof(kw_font_variant_numeric) / sizeof(CssFlagKeyword)));
+	}
+	if (v.east_asian) {
+		add(flag_set_text(v.east_asian, kw_font_variant_east_asian, sizeof(kw_font_variant_east_asian) / sizeof(CssFlagKeyword)));
+	}
+	if (v.position) {
+		add(css_keyword_name(v.position, kw_font_variant_position));
+	}
+	return r.is_empty() ? String("normal") : r;
+}
+
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
@@ -412,6 +515,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
 		return px(s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]);
 	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		return px(s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]);
+	}
 	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
 		return css_keyword_name(s.border_style[p - CSS_PROP_BORDER_TOP_STYLE], kw_border_style);
 	}
@@ -425,6 +531,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 	}
 	switch (p) {
 		case CSS_PROP_DISPLAY:
+			if (s.display_webkit_box && (s.display == DISPLAY_BLOCK || s.display == DISPLAY_INLINE_BLOCK)) {
+				return s.display == DISPLAY_BLOCK ? "-webkit-box" : "-webkit-inline-box";
+			}
 			return css_keyword_name(s.display, kw_display);
 		case CSS_PROP_POSITION:
 			return css_keyword_name(s.position, kw_position);
@@ -543,6 +652,28 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.pointer_events ? "auto" : "none";
 		case CSS_PROP_USER_SELECT:
 			return css_keyword_name(s.user_select, kw_user_select);
+		case CSS_PROP_TOUCH_ACTION: {
+			if (s.touch_action == ComputedStyle::TOUCH_ACTION_AUTO) {
+				return "auto";
+			}
+			if (s.touch_action == 0) {
+				return "none";
+			}
+			if (s.touch_action == (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y | ComputedStyle::TOUCH_PINCH_ZOOM)) {
+				return "manipulation";
+			}
+			String out;
+			const struct {
+				uint8_t bit;
+				const char *name;
+			} words[] = { { ComputedStyle::TOUCH_PAN_X, "pan-x" }, { ComputedStyle::TOUCH_PAN_Y, "pan-y" }, { ComputedStyle::TOUCH_PINCH_ZOOM, "pinch-zoom" } };
+			for (const auto &w : words) {
+				if (s.touch_action & w.bit) {
+					out += (out.is_empty() ? "" : " ") + String(w.name);
+				}
+			}
+			return out;
+		}
 		case CSS_PROP__GODOT_TEXT_RENDERING:
 			return css_keyword_name(s.text_rendering, kw_text_rendering);
 		case CSS_PROP_TEXT_SHADOW:
@@ -875,6 +1006,33 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP__GODOT_FOCUS_WRAP:
+			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
+		case CSS_PROP__GODOT_HAPTIC:
+			return css_keyword_name(s.haptic, kw_haptic);
+		case CSS_PROP_SCROLL_BEHAVIOR:
+			return css_keyword_name(s.scroll_behavior, kw_scroll_behavior);
+		case CSS_PROP__GODOT_HOLD_DURATION:
+			return String::num(s.hold_duration, 3) + "s";
+		case CSS_PROP__GODOT_FOCUS_GROUP: {
+			if (!(s.focus_group & ComputedStyle::FOCUS_GROUP)) {
+				return "none";
+			}
+			String r = "group";
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_UP) {
+				r += " up";
+			}
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_DOWN) {
+				r += " down";
+			}
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_LEFT) {
+				r += " left";
+			}
+			if (s.focus_group & ComputedStyle::FOCUS_GROUP_EXIT_RIGHT) {
+				r += " right";
+			}
+			return r;
+		}
 		case CSS_PROP_CONTAINER_TYPE:
 			return css_keyword_name(s.container_type, kw_container_type);
 		case CSS_PROP_CONTAINER_NAME: {
@@ -911,6 +1069,13 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			String v[4];
 			for (int i = 0; i < 4; i++) {
 				v[i] = css_serialize_length(s.inset[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_SCROLL_MARGIN: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = px(s.scroll_margin[i]);
 			}
 			return box4_text(v);
 		}
@@ -1007,6 +1172,60 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return grid_line_text(s.grid_row_start) + " / " + grid_line_text(s.grid_row_end);
 		case CSS_PROP_GRID_COLUMN:
 			return grid_line_text(s.grid_column_start) + " / " + grid_line_text(s.grid_column_end);
+		case CSS_PROP_BORDER_IMAGE_SOURCE:
+			return image_source_text(s.border_image_source);
+		case CSS_PROP_BORDER_IMAGE_SLICE:
+			return border_image_slice_text(s.border_image_slice);
+		case CSS_PROP_BORDER_IMAGE_WIDTH:
+			return border_image_edges_text(s.border_image_width);
+		case CSS_PROP_BORDER_IMAGE_OUTSET:
+			return border_image_edges_text(s.border_image_outset);
+		case CSS_PROP_BORDER_IMAGE_REPEAT:
+			return border_image_repeat_text(s);
+		case CSS_PROP_BORDER_IMAGE:
+			return image_source_text(s.border_image_source) + " " + border_image_slice_text(s.border_image_slice) + " / " + border_image_edges_text(s.border_image_width) + " / " + border_image_edges_text(s.border_image_outset) + " " + border_image_repeat_text(s);
+		case CSS_PROP_IMAGE_RENDERING:
+			return css_keyword_name(s.image_rendering, kw_image_rendering);
+		case CSS_PROP__GODOT_STYLEBOX:
+			return s.godot_stylebox.is_empty() ? String("none") : "url(" + quote(s.godot_stylebox) + ")";
+		case CSS_PROP__GODOT_MATERIAL:
+			return s.godot_material.is_empty() ? String("none") : "url(" + quote(s.godot_material) + ")";
+		case CSS_PROP__GODOT_SHADER_PARAMS: {
+			if (s.godot_shader_params.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.godot_shader_params.size(); i++) {
+				r += String(i ? ", " : "") + String(s.godot_shader_params[i].name) + " " + shader_param_text(s.godot_shader_params[i].value);
+			}
+			return r;
+		}
+		case CSS_PROP__GODOT_MATERIAL_MARGIN:
+			return px(s.godot_material_margin);
+		case CSS_PROP_FONT_VARIATION_SETTINGS:
+			return s.font_variation_settings.is_empty() ? String("normal") : s.font_variation_settings;
+		case CSS_PROP_FONT_VARIANT_CAPS:
+			return css_keyword_name(s.font_variant.caps, kw_font_variant_caps);
+		case CSS_PROP_FONT_VARIANT_POSITION:
+			return css_keyword_name(s.font_variant.position, kw_font_variant_position);
+		case CSS_PROP_FONT_VARIANT_LIGATURES:
+			return flag_set_text(s.font_variant.ligatures, kw_font_variant_ligatures, sizeof(kw_font_variant_ligatures) / sizeof(CssFlagKeyword));
+		case CSS_PROP_FONT_VARIANT_NUMERIC:
+			return flag_set_text(s.font_variant.numeric, kw_font_variant_numeric, sizeof(kw_font_variant_numeric) / sizeof(CssFlagKeyword));
+		case CSS_PROP_FONT_VARIANT_EAST_ASIAN:
+			return flag_set_text(s.font_variant.east_asian, kw_font_variant_east_asian, sizeof(kw_font_variant_east_asian) / sizeof(CssFlagKeyword));
+		case CSS_PROP_FONT_VARIANT:
+			return font_variant_text(s.font_variant);
+		case CSS_PROP_TEXT_WRAP_STYLE:
+			return css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
+		case CSS_PROP_TEXT_WRAP:
+			return s.text_wrap_style == 0 ? String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) : String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) + " " + css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
+		case CSS_PROP_HYPHENS:
+			return css_keyword_name(s.hyphens, kw_hyphens);
+		case CSS_PROP__WEBKIT_LINE_CLAMP:
+			return s.line_clamp > 0 ? itos(s.line_clamp) : String("none");
+		case CSS_PROP__WEBKIT_BOX_ORIENT:
+			return s.box_orient ? "vertical" : "horizontal";
 		default:
 			return String();
 	}

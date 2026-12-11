@@ -240,3 +240,42 @@ nearest enclosing stacking context's lists, not to the box (`_collect_rec` recur
 item has draw index -1, so every hosted child Control draws above the page whatever its index. Slots are repositioned on
 `NOTIFICATION_CHILD_ORDER_CHANGED` and child renames without a layout. Toggling `transform` between none and a value is a
 layout change (it makes a containing block); a change between two transforms is paint-only.
+
+Game-art CSS (task 190): `PaintOp::nearest` (image-rendering crisp-edges/pixelated) cuts a painter RUN, so each run has one
+texture filter. `PAINT_STYLEBOX` draws `-godot-stylebox` between background and border/content (`DisplayList::styleboxes`).
+A `PAINT_PUSH_LAYER` with `resource_index >= 0` is a `-godot-material` layer (`DisplayList::materials`, `MaterialSpec`): the
+element and its descendants are drawn into a canvas group, and the material runs over `shape.rect` (border box plus
+`-godot-material-margin`). The painter keys the layer on material and shader, not on its params (`Spec::extra` carries their
+hash into the content), so a uniform change is a `material_set_param`, not a re-record. border-image is drawn as own quads
+(CSS centres repeated tiles; `canvas_item_add_nine_patch` cannot), scaled pieces from cached region textures so neighbours
+never bleed. `TextFragment::clamped` marks lines past a line clamp. `StyleEngine::has_active_animations()` keeps the view
+ticking while a transition runs. Pixel harness against Chrome: `tests/pixel/` (README there).
+
+## Screens and input (task 194)
+
+`HtmlScreenStack` (`view/html_screens.{h,cpp}`) is a Control whose screens are separate `HtmlView`s (an HtmlView, an
+HtmlDocument, a `.html` path or a component tag), so each keeps its own DOM, focus, scroll and transitions and overlays
+compose with Godot's draw order. The root element carries `data-state` and a matching class (`-godot-screen-entering`,
+`-active`, `-inactive`, `-leaving`); a popped screen stays until its transition ends. Screens below the top are inert
+(`HtmlView.inert`) and remember their focus; actions route top-down through the active screens, and back goes to
+`request_cancel()` (closes a modal dialog, else a cancelable `cancel`, else pop).
+Focus scopes: inert is the `inert` attribute plus `STATE_INERT` on the roots a modal `<dialog>` or a covered screen leaves out;
+hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-focus-group` live in `HtmlView::_spatial_impl`
+(`view/html_view_scopes.cpp`). Device state is process-wide in `HtmlInputDevice`, mirrored as `STATE_DEVICE_*` on the
+document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
+one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
+`dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
+
+## Drag and drop, pointers and gestures (task 196)
+
+`ElementState` and `Node::state` are `uint32_t` (194 uses bits 9-14, 196 bits 15-17: `STATE_DRAGGING`, `STATE_DROP_TARGET`,
+`STATE_DRAG_IMAGE`). `HtmlUI::DragDrop` (`view/html_view_drag.cpp`) and `HtmlUI::Pointers` (`view/html_view_pointer.cpp`,
+`view/html_view_gestures.cpp`), declared in `view/html_view_interaction.h`, are friends of `HtmlView` called from fixed hook
+points in `html_view_input.cpp`. A target accepts a drop only by cancelling `dragover`; `:-godot-drop-target` marks the
+element whose listener cancelled it. The ghost is the source's part of the display list (ops selected by geometry inside
+its border box, since box ops carry no box id), captured with `:-godot-drag-image` set and drawn by a second
+`CanvasPainter` in a top-level Control. A drag leaving the view is handed to the Viewport (`force_drag`) with the
+`HtmlDataTransfer` as its data; a Control's drag arrives through `can_drop_data`/`drop_data`. Mouse is pointer 1, a touch
+`2 + index`; mouse events emulated from touch fire no pointer events. `touch-action` is intersected up the ancestors and
+touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
+(`HtmlView::process_frame_for_test(dt)` switches to a test clock).

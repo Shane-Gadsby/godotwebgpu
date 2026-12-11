@@ -99,7 +99,7 @@ void Dom::clear() {
 
 // ---- Dirty marking ----
 
-void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits) {
+void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits) {
 	if (style_invalidations.size() >= 1024) {
 		invalidations_overflowed = true; // Nobody is consuming them (a Dom without a style engine): stop growing.
 		return;
@@ -259,6 +259,10 @@ NodeId Dom::get_body() const {
 NodeId Dom::create_element(const StringName &p_tag) {
 	const NodeId id = _alloc_node(NODE_ELEMENT);
 	nodes[id].tag = _lower_name(p_tag);
+	static const StringName prompt_tag("godot-input");
+	if (nodes[id].tag == prompt_tag) {
+		input_prompt_seen = true;
+	}
 	if (nodes[id].tag == StringName("bdi")) {
 		dir_auto_possible = true;
 	}
@@ -704,10 +708,10 @@ void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int
 	r_from_end = sibling_cache_total[p_node] - r_from_start + 1;
 }
 
-void Dom::set_state(NodeId p_node, uint16_t p_state_bits, bool p_on) {
+void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	Node &n = nodes[p_node];
-	const uint16_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
+	const uint32_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
 	if (next == n.state) {
 		return;
 	}

@@ -89,6 +89,9 @@ private:
 		int row_start = 0;
 		int row_count = 0;
 		int index = -1; // draw index among its siblings
+		RID material; // LAYER with a -godot-material: the material this node made for its item
+		uint64_t material_hash = 0; // the MaterialSpec::params_hash last applied to it
+		LocalVector<StringName> material_params; // the uniforms last set on it
 		LocalVector<Node *> children;
 	};
 
@@ -97,6 +100,8 @@ private:
 		Node::Kind kind = Node::RUN;
 		uint64_t key = 0;
 		uint64_t content = 0;
+		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
+		bool nearest = false; // RUN: its images sample with nearest filtering
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
 		int op_end = 0;
 		int first_child = -1;
@@ -160,6 +165,8 @@ private:
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_gradient(const PaintOp &p_op);
 	void _draw_image(const PaintOp &p_op);
+	void _draw_stylebox(const PaintOp &p_op);
+	void _apply_material(Node *p_node, const MaterialSpec &p_spec);
 	void _draw_text(const PaintOp &p_op);
 	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf);
 
