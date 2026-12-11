@@ -30,9 +30,8 @@
 
 #include "html_view.h"
 
-#include "html_locale_format.h"
-
 #include "../paint/display_list_builder.h"
+#include "html_locale_format.h"
 #include "html_parser_decl.h"
 
 #include "core/config/project_settings.h"

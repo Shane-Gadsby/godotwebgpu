@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "html_locale_format.h"
 
 #include "core/os/time.h"
@@ -192,7 +191,7 @@ String format_date(double p_unix_time, const String &p_style, const String &p_lo
 	const String lang = _language_of(p_locale);
 	const bool ymd = _in(lang, "ja zh ko hu lt sv");
 	const bool mdy = l == "en" || l == "en_us" || l == "en_ph" || lang == "fil";
-	const bool twelve = (lang == "en" && l != "en_gb" && l != "en_ie") || _in(lang, "hi ar ko") ;
+	const bool twelve = (lang == "en" && l != "en_gb" && l != "en_ie") || _in(lang, "hi ar ko");
 	const bool no_pad = _in(lang, "de es fi cs nb no da") || mdy;
 	String sep_short = "/";
 	if (_in(lang, "de ru pl cs sk fi nb no da tr uk bg ro hr sl et lv")) {

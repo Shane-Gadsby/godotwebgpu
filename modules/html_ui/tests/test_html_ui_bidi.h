@@ -28,14 +28,13 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
+#include "servers/text/text_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
-#include "servers/text/text_server.h"
 
 // unicode-bidi (normal, embed, isolate, bidi-override, isolate-override, plaintext), the isolation of a nested dir or <bdi> in
 // one paragraph, and the logical properties that resolve against direction.
@@ -99,9 +98,12 @@ TEST_CASE("[HtmlUI][Bidi] a nested dir isolates its text from the paragraph, uni
 	const String he = hebrew(3);
 	HtmlView *view = make_view(
 			"<style>p{width:400px;margin:0;font-family:sans-serif}</style>"
-			"<p><span id='r1' dir='rtl'>" + he + "</span><span id='n1'>1</span></p>"
-			"<p><span id='r2' dir='rtl' style='unicode-bidi:normal'>" + he + "</span><span id='n2'>1</span></p>"
-			"<p><bdi id='r3'>" + he + "</bdi><span id='n3'>1</span></p>");
+			"<p><span id='r1' dir='rtl'>" +
+			he + "</span><span id='n1'>1</span></p>"
+				 "<p><span id='r2' dir='rtl' style='unicode-bidi:normal'>" +
+			he + "</span><span id='n2'>1</span></p>"
+				 "<p><bdi id='r3'>" +
+			he + "</bdi><span id='n3'>1</span></p>");
 	CHECK(rect_of(view, "n1").position.x >= rect_of(view, "r1").get_end().x - 0.5);
 	CHECK(rect_of(view, "n2").position.x < rect_of(view, "r2").position.x + 0.5);
 	CHECK(rect_of(view, "n3").position.x >= rect_of(view, "r3").get_end().x - 0.5);
@@ -112,8 +114,10 @@ TEST_CASE("[HtmlUI][Bidi] nested dir and bdi in a right-to-left paragraph keep t
 	const String he = hebrew(3);
 	HtmlView *view = make_view(
 			"<style>p{width:400px;margin:0}</style>"
-			"<p dir='rtl'>" + he + " <span id='a' dir='ltr'>abc def</span> <span id='b'>" + he + "</span></p>"
-			"<p dir='rtl'>" + he + " <bdi id='c'>abc def</bdi> <span id='d'>" + he + "</span></p>");
+			"<p dir='rtl'>" +
+			he + " <span id='a' dir='ltr'>abc def</span> <span id='b'>" + he + "</span></p>"
+																			   "<p dir='rtl'>" +
+			he + " <bdi id='c'>abc def</bdi> <span id='d'>" + he + "</span></p>");
 	// Logical order is Hebrew, a, Hebrew: right to left across the line.
 	CHECK(rect_of(view, "a").position.x > rect_of(view, "b").get_end().x - 0.5);
 	CHECK(rect_of(view, "a").get_end().x < 400.0f);
@@ -154,9 +158,12 @@ TEST_CASE("[HtmlUI][Bidi] unicode-bidi: plaintext takes the paragraph's directio
 	const String he = hebrew(3);
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{width:400px;margin:0;font-family:sans-serif}</style>"
-			"<p id='a' style='unicode-bidi:plaintext'><span id='as'>" + he + " abc</span></p>"
-			"<p id='b' style='unicode-bidi:plaintext'><span id='bs'>abc " + he + "</span></p>"
-			"<p id='c'><span id='cs'>" + he + " abc</span></p>");
+			"<p id='a' style='unicode-bidi:plaintext'><span id='as'>" +
+			he + " abc</span></p>"
+				 "<p id='b' style='unicode-bidi:plaintext'><span id='bs'>abc " +
+			he + "</span></p>"
+				 "<p id='c'><span id='cs'>" +
+			he + " abc</span></p>");
 	CHECK(rect_of(view, "as").get_end().x > 399.0f); // first strong character is Hebrew: start is the right edge
 	CHECK(rect_of(view, "bs").position.x < 1.0f);
 	CHECK(rect_of(view, "cs").position.x < 1.0f); // without it the paragraph follows `direction`
@@ -167,7 +174,8 @@ TEST_CASE("[HtmlUI][Bidi] an inline box's padding follows its content: left padd
 	const String he = hebrew(3);
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{width:400px;margin:0}span{padding:0 10px 0 2px}</style>"
-			"<p><span id='s' dir='rtl'>" + he + "</span></p>");
+			"<p><span id='s' dir='rtl'>" +
+			he + "</span></p>");
 	const Rect2 r = rect_of(view, "s");
 	CHECK(r.position.x == doctest::Approx(0.0f).epsilon(0.5));
 	const NodeId text = view->get_dom().get(view->get_element_by_id("s")->get_node()).first_child;

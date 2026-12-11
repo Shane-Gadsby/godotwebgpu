@@ -28,16 +28,15 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
+#include "scene/resources/font.h"
+#include "servers/text/text_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
-#include "scene/resources/font.h"
-#include "servers/text/text_server.h"
 
 // Per-script font fallback, language-dependent glyph forms, and line breaking of text without spaces. The fonts are the engine's
 // own (the editor's fallback faces), so the faces a glyph comes from can be named.
@@ -90,8 +89,10 @@ static String chr(int p_code) {
 TEST_CASE("[HtmlUI][Scripts] every script falls back to a face that has its letters, and a different one each") {
 	Page p(
 			"<p id='lat'>" + chr(0x41) + "</p><p id='he'>" + chr(0x5D0) + "</p><p id='ar'>" + chr(0x627) + "</p><p id='th'>" + chr(0xE01) + "</p>"
-			"<p id='hi'>" + chr(0x915) + "</p><p id='bn'>" + chr(0x995) + "</p><p id='ka'>" + chr(0x10D0) + "</p><p id='ta'>" + chr(0xB95) + "</p>"
-			"<p id='han'>" + chr(0x6F22) + "</p><p id='kana'>" + chr(0x30AB) + "</p><p id='hangul'>" + chr(0xD55C) + "</p>");
+																																			"<p id='hi'>" +
+			chr(0x915) + "</p><p id='bn'>" + chr(0x995) + "</p><p id='ka'>" + chr(0x10D0) + "</p><p id='ta'>" + chr(0xB95) + "</p>"
+																															 "<p id='han'>" +
+			chr(0x6F22) + "</p><p id='kana'>" + chr(0x30AB) + "</p><p id='hangul'>" + chr(0xD55C) + "</p>");
 	struct Probe {
 		const char *id;
 		int code;
@@ -153,7 +154,8 @@ TEST_CASE("[HtmlUI][Scripts] text with no spaces breaks where the text server's 
 		cjk += chr(0x6F22 + i);
 	}
 	Page p("<p id='thai' lang='th' style='width:120px'>" + thai + "</p><p id='cjk' lang='zh' style='width:120px'>" + cjk + "</p>"
-			"<p id='keep' lang='zh' style='width:120px;word-break:keep-all'>" + cjk + "</p>");
+																														   "<p id='keep' lang='zh' style='width:120px;word-break:keep-all'>" +
+			cjk + "</p>");
 	auto lines = [&](const String &p_id) {
 		const Box &b = p.view->get_layout_tree().boxes[p.view->get_layout_tree().node_to_box[p.view->get_element_by_id(p_id)->get_node()]];
 		return (int)b.lines.size();

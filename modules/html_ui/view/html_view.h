@@ -41,14 +41,14 @@
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
-#include "html_localization.h" // localisation
 #include "html_input_glyphs.h"
+#include "html_localization.h" // localisation
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 
 #include "core/templates/hash_map.h"
 #include "core/variant/typed_array.h"
-#include "scene/resources/font.h"
 #include "scene/gui/control.h"
+#include "scene/resources/font.h"
 
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM

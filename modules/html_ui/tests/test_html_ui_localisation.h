@@ -28,18 +28,17 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
-
-#include "tests/test_macros.h"
 
 #include "core/string/translation.h"
 #include "core/string/translation_server.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "tests/test_macros.h"
+
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_locale_format.h"
 #include "modules/html_ui/view/html_view.h"
-#include "scene/main/scene_tree.h"
-#include "scene/main/window.h"
 
 // Automatic translation of page text and attributes (view/html_localization.cpp): messages, contexts, plurals, translate="no",
 // keys, the root's lang and dir, and a locale switch that translates the page again in one update.
@@ -316,7 +315,6 @@ TEST_CASE("[HtmlUI][Localisation] pseudolocalisation reaches the page's text") {
 	CHECK(shown(view, "b") == "Welcome");
 	memdelete(view);
 }
-
 
 TEST_CASE("[HtmlUI][Localisation] number, percent and date formats follow the locale") {
 	CHECK(HtmlView::format_number(1234567.891, 2, "en") == "1,234,567.89");
