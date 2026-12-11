@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_block_in_inline_wrapped</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#w{width:200px}
+#s{padding:0 4px;border:1px solid #000}
+.b{margin:6px 0}
+</style>
+</head>
+<body>
+<div id="w">Some long leading text that wraps <span id="s">span text that also wraps around the box<div class="b" id="b1">The block child text that wraps in the box too</div>and after the block more text that wraps</span> trailing text here</div>
+</body>
+</html>

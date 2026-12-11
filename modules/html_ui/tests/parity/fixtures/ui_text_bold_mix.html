@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_text_bold_mix</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#p{width:260px}
+#q{width:260px;margin-top:8px}
+b,strong{font-weight:700}
+</style>
+</head>
+<body>
+<div id="p">Normal text with <b id="b1">bold words in the middle</b> and then <strong id="s1">strong</strong> text, followed by more normal text that wraps.</div><div id="q" style="font-weight:700">Bold block with <span id="sp" style="font-weight:400">normal span</span> inside it that wraps too</div>
+</body>
+</html>

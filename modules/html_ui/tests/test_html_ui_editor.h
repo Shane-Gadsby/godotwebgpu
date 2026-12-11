@@ -149,7 +149,7 @@ static const int CSS_CORPUS_SIZE = sizeof(CSS_CORPUS) / sizeof(CSS_CORPUS[0]);
 
 // ---- Scanner ----
 
-TEST_CASE("[HtmlUI][Editor] The source scanner records spans of elements and attributes") {
+TEST_CASE("[HtmlUI][EditorTools] The source scanner records spans of elements and attributes") {
 	String src = "<div id=\"a\" class='b c' hidden>Hi <b>x</b><br></div>";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	int div = _el(tree, "div");
@@ -167,7 +167,7 @@ TEST_CASE("[HtmlUI][Editor] The source scanner records spans of elements and att
 	CHECK_EQ(br.span.end, br.start_tag_span.end);
 }
 
-TEST_CASE("[HtmlUI][Editor] The source scanner handles optional end tags, raw text and comments") {
+TEST_CASE("[HtmlUI][EditorTools] The source scanner handles optional end tags, raw text and comments") {
 	String src = "<ul>\n<li>a\n<li>b\n</ul><script>if (a < b) { x(\"</p>\"); }</script><!-- c -->";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	int li0 = _el(tree, "li", 0);
@@ -185,7 +185,7 @@ TEST_CASE("[HtmlUI][Editor] The source scanner handles optional end tags, raw te
 
 // ---- HTML patcher: attributes ----
 
-TEST_CASE("[HtmlUI][Editor] Setting an attribute keeps the quote style and touches only the value") {
+TEST_CASE("[HtmlUI][EditorTools] Setting an attribute keeps the quote style and touches only the value") {
 	String src = "<div id=\"a\" class='b' title=c data-d>x</div>";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	int div = _el(tree, "div");
@@ -200,7 +200,7 @@ TEST_CASE("[HtmlUI][Editor] Setting an attribute keeps the quote style and touch
 	CHECK_EQ(_patch_html(src, HtmlSourcePatcher::set_attribute(src, tree, div, "class", "say \"hi\"")), String("<div id=\"a\" class='say \"hi\"' title=c data-d>x</div>"));
 }
 
-TEST_CASE("[HtmlUI][Editor] Setting an attribute to its current value is a no-op") {
+TEST_CASE("[HtmlUI][EditorTools] Setting an attribute to its current value is a no-op") {
 	for (int i = 0; i < HTML_CORPUS_SIZE; i++) {
 		String src = HTML_CORPUS[i];
 		HtmlSourceTree tree = HtmlSourceTree::scan(src);
@@ -220,7 +220,7 @@ TEST_CASE("[HtmlUI][Editor] Setting an attribute to its current value is a no-op
 	}
 }
 
-TEST_CASE("[HtmlUI][Editor] Adding an attribute appends it after the last one") {
+TEST_CASE("[HtmlUI][EditorTools] Adding an attribute appends it after the last one") {
 	{
 		String src = "<img src=\"a.png\" alt='A'>";
 		HtmlSourceTree tree = HtmlSourceTree::scan(src);
@@ -252,7 +252,7 @@ TEST_CASE("[HtmlUI][Editor] Adding an attribute appends it after the last one") 
 	}
 }
 
-TEST_CASE("[HtmlUI][Editor] Removing an attribute removes the space before it") {
+TEST_CASE("[HtmlUI][EditorTools] Removing an attribute removes the space before it") {
 	String src = "<div id=\"a\" class='b' hidden>x</div>";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	int div = _el(tree, "div");
@@ -269,7 +269,7 @@ TEST_CASE("[HtmlUI][Editor] Removing an attribute removes the space before it") 
 
 // ---- HTML patcher: text, insert, remove, move ----
 
-TEST_CASE("[HtmlUI][Editor] Setting element text escapes it and keeps the whitespace around") {
+TEST_CASE("[HtmlUI][EditorTools] Setting element text escapes it and keeps the whitespace around") {
 	String src = "<div>\n\t<p>Hello</p>\n\t<p>\n\t\told\n\t</p>\n\t<p></p>\n</div>\n";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	CHECK_EQ(_patch_html(src, HtmlSourcePatcher::set_element_text(src, tree, _el(tree, "p", 0), "a < b & c")), String("<div>\n\t<p>a &lt; b &amp; c</p>\n\t<p>\n\t\told\n\t</p>\n\t<p></p>\n</div>\n"));
@@ -283,7 +283,7 @@ TEST_CASE("[HtmlUI][Editor] Setting element text escapes it and keeps the whites
 	CHECK_FALSE(err.is_empty());
 }
 
-TEST_CASE("[HtmlUI][Editor] Inserting an element follows the siblings' layout") {
+TEST_CASE("[HtmlUI][EditorTools] Inserting an element follows the siblings' layout") {
 	String src = "<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>\n";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	int ul = _el(tree, "ul");
@@ -296,7 +296,7 @@ TEST_CASE("[HtmlUI][Editor] Inserting an element follows the siblings' layout") 
 	CHECK_EQ(_patch_html(crlf, HtmlSourcePatcher::insert_element(crlf, ct, _el(ct, "ul"), -1, "<li>c</li>")), _crlf("<ul>\n  <li>a</li>\n  <li>b</li>\n  <li>c</li>\n</ul>\n"));
 }
 
-TEST_CASE("[HtmlUI][Editor] Inserting inline, into empty parents and at the document level") {
+TEST_CASE("[HtmlUI][EditorTools] Inserting inline, into empty parents and at the document level") {
 	{
 		String src = "<p>Some <b>bold</b> text</p>";
 		HtmlSourceTree tree = HtmlSourceTree::scan(src);
@@ -333,7 +333,7 @@ TEST_CASE("[HtmlUI][Editor] Inserting inline, into empty parents and at the docu
 	}
 }
 
-TEST_CASE("[HtmlUI][Editor] Removing an element removes its line when it was alone on it") {
+TEST_CASE("[HtmlUI][EditorTools] Removing an element removes its line when it was alone on it") {
 	String src = "<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>\n";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	CHECK_EQ(_patch_html(src, HtmlSourcePatcher::remove_element(src, tree, _el(tree, "li", 0))), String("<ul>\n  <li>b</li>\n</ul>\n"));
@@ -346,7 +346,7 @@ TEST_CASE("[HtmlUI][Editor] Removing an element removes its line when it was alo
 	CHECK_EQ(_patch_html(multi, HtmlSourcePatcher::remove_element(multi, mt, _el(mt, "section"))), String("<div>\n\t<p>y</p>\n</div>\n"));
 }
 
-TEST_CASE("[HtmlUI][Editor] Moving an element re-indents it and a move to the same place is a no-op") {
+TEST_CASE("[HtmlUI][EditorTools] Moving an element re-indents it and a move to the same place is a no-op") {
 	String src = "<div>\n\t<section>\n\t\t<p>x</p>\n\t</section>\n\t<aside>\n\t\t<b>y</b>\n\t</aside>\n</div>\n";
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	int section = _el(tree, "section");
@@ -362,7 +362,7 @@ TEST_CASE("[HtmlUI][Editor] Moving an element re-indents it and a move to the sa
 	CHECK_FALSE(err.is_empty());
 }
 
-TEST_CASE("[HtmlUI][Editor] HTML edits keep CRLF line endings, comments and blank lines") {
+TEST_CASE("[HtmlUI][EditorTools] HTML edits keep CRLF line endings, comments and blank lines") {
 	String src = _crlf("<!-- top -->\n<div\n\tid=\"a\"\n\tclass=\"b\">\n\n\t<p>one</p>\n\n\t<!-- mid -->\n\t<p>two</p>\n</div>\n");
 	HtmlSourceTree tree = HtmlSourceTree::scan(src);
 	int div = _el(tree, "div");
@@ -390,7 +390,7 @@ static int _rule(const CssStyleSheetData &p_sheet, const String &p_source, const
 	return -1;
 }
 
-TEST_CASE("[HtmlUI][Editor] The CSS scanner records rule and declaration spans") {
+TEST_CASE("[HtmlUI][EditorTools] The CSS scanner records rule and declaration spans") {
 	String src = "/* c */\n.a, .b { color: red; width : 1px !important }\n@media (min-width: 5px) { .c { x: \"a;b\" } }\n";
 	CssStyleSheetData sheet;
 	CssSourceScanner::scan(src, sheet);
@@ -410,7 +410,7 @@ TEST_CASE("[HtmlUI][Editor] The CSS scanner records rule and declaration spans")
 	CHECK_EQ(src.substr(c.declarations[0].span.begin, c.declarations[0].span.end - c.declarations[0].span.begin), String("x: \"a;b\""));
 }
 
-TEST_CASE("[HtmlUI][Editor] Setting a CSS declaration changes only its value") {
+TEST_CASE("[HtmlUI][EditorTools] Setting a CSS declaration changes only its value") {
 	String src = ".btn {\n\tcolor: #fff;\n\tpadding : 4px 8px !important;\n\tmargin:0\n}\n";
 	CssStyleSheetData sheet;
 	CssSourceScanner::scan(src, sheet);
@@ -424,7 +424,7 @@ TEST_CASE("[HtmlUI][Editor] Setting a CSS declaration changes only its value") {
 	CHECK(CssSourcePatcher::set_declaration(src, sheet, r, "COLOR", "#fff").is_empty());
 }
 
-TEST_CASE("[HtmlUI][Editor] Adding a CSS declaration matches the rule's layout") {
+TEST_CASE("[HtmlUI][EditorTools] Adding a CSS declaration matches the rule's layout") {
 	{
 		String src = ".a {\n\tcolor: red;\n\twidth: 1px;\n}\n";
 		CssStyleSheetData sheet;
@@ -469,7 +469,7 @@ TEST_CASE("[HtmlUI][Editor] Adding a CSS declaration matches the rule's layout")
 	}
 }
 
-TEST_CASE("[HtmlUI][Editor] Removing a CSS declaration, a rule, and renaming a selector") {
+TEST_CASE("[HtmlUI][EditorTools] Removing a CSS declaration, a rule, and renaming a selector") {
 	String src = ".a {\n\tcolor: red;\n\twidth: 1px;\n}\n.b { color: blue; width: 2px }\n";
 	CssStyleSheetData sheet;
 	CssSourceScanner::scan(src, sheet);
@@ -481,7 +481,7 @@ TEST_CASE("[HtmlUI][Editor] Removing a CSS declaration, a rule, and renaming a s
 	CHECK(CssSourcePatcher::rename_selector(src, sheet, 1, ".b").is_empty());
 }
 
-TEST_CASE("[HtmlUI][Editor] Adding a CSS rule appends it after a blank line") {
+TEST_CASE("[HtmlUI][EditorTools] Adding a CSS rule appends it after a blank line") {
 	Vector<String> names, values;
 	names.push_back("color");
 	values.push_back("red");
@@ -494,7 +494,7 @@ TEST_CASE("[HtmlUI][Editor] Adding a CSS rule appends it after a blank line") {
 	CHECK_EQ(_patch_css(crlf, CssSourcePatcher::add_rule(crlf, ".n", names, values)), _crlf(".a {\n    x: y;\n}\n\n.n {\n    color: red;\n    width: 1px;\n}\n"));
 }
 
-TEST_CASE("[HtmlUI][Editor] Style attribute declaration lists") {
+TEST_CASE("[HtmlUI][EditorTools] Style attribute declaration lists") {
 	CHECK_EQ(CssSourcePatcher::set_declaration_in_list("color: red; width: 1px", "color", "blue"), String("color: blue; width: 1px"));
 	CHECK_EQ(CssSourcePatcher::set_declaration_in_list("color:red", "width", "1px"), String("color:red; width:1px"));
 	CHECK_EQ(CssSourcePatcher::set_declaration_in_list("color: red;", "width", "1px"), String("color: red; width: 1px;"));
@@ -503,7 +503,7 @@ TEST_CASE("[HtmlUI][Editor] Style attribute declaration lists") {
 	CHECK_EQ(CssSourcePatcher::remove_declaration_from_list("color: red; width: 1px", "width"), String("color: red;"));
 }
 
-TEST_CASE("[HtmlUI][Editor] CSS edits keep CRLF, comments and odd indentation") {
+TEST_CASE("[HtmlUI][EditorTools] CSS edits keep CRLF, comments and odd indentation") {
 	String src = _crlf("/* head */\n\n   .odd {\n\t color : red ;  /* c */\n  background:blue;\n  }\n\n/* tail */\n");
 	CssStyleSheetData sheet;
 	CssSourceScanner::scan(src, sheet);
@@ -517,7 +517,7 @@ TEST_CASE("[HtmlUI][Editor] CSS edits keep CRLF, comments and odd indentation") 
 
 // ---- Round-trip properties ----
 
-TEST_CASE("[HtmlUI][Editor] A no-op edit leaves every corpus text byte-identical") {
+TEST_CASE("[HtmlUI][EditorTools] A no-op edit leaves every corpus text byte-identical") {
 	for (int i = 0; i < HTML_CORPUS_SIZE; i++) {
 		String src = HTML_CORPUS[i];
 		CHECK_EQ(_patch_html(src, Vector<SourceEdit>()), src);
@@ -545,7 +545,7 @@ TEST_CASE("[HtmlUI][Editor] A no-op edit leaves every corpus text byte-identical
 
 static const char *ATTR_VALUES[] = { "x", "", "two words", "a&b", "say \"hi\"", "it's", "<tag>", "line\nbreak", "--", "0", nullptr };
 
-TEST_CASE("[HtmlUI][Editor] Random attribute edits change one line and invert exactly") {
+TEST_CASE("[HtmlUI][EditorTools] Random attribute edits change one line and invert exactly") {
 	RandomPCG rng(1234);
 	int checked = 0;
 	for (int iter = 0; iter < 1500; iter++) {
@@ -623,7 +623,7 @@ TEST_CASE("[HtmlUI][Editor] Random attribute edits change one line and invert ex
 	CHECK_GT(checked, 500);
 }
 
-TEST_CASE("[HtmlUI][Editor] Random element edits keep the rest of the text and invert exactly") {
+TEST_CASE("[HtmlUI][EditorTools] Random element edits keep the rest of the text and invert exactly") {
 	RandomPCG rng(99);
 	int checked = 0;
 	for (int iter = 0; iter < 1500; iter++) {
@@ -678,7 +678,7 @@ TEST_CASE("[HtmlUI][Editor] Random element edits keep the rest of the text and i
 
 static const char *CSS_VALUES[] = { "red", "1px 2px", "calc(1px + 2px)", "url(\"a;b.png\")", "var(--x)", "#abc", "0", nullptr };
 
-TEST_CASE("[HtmlUI][Editor] Random CSS edits change one line and invert exactly") {
+TEST_CASE("[HtmlUI][EditorTools] Random CSS edits change one line and invert exactly") {
 	RandomPCG rng(4321);
 	int checked = 0;
 	for (int iter = 0; iter < 2000; iter++) {
@@ -753,7 +753,7 @@ TEST_CASE("[HtmlUI][Editor] Random CSS edits change one line and invert exactly"
 	CHECK_GT(checked, 800);
 }
 
-TEST_CASE("[HtmlUI][Editor] Overlapping edits are rejected") {
+TEST_CASE("[HtmlUI][EditorTools] Overlapping edits are rejected") {
 	Vector<SourceEdit> edits;
 	edits.push_back(SourceEdit(0, 5, "a"));
 	edits.push_back(SourceEdit(3, 6, "b"));
@@ -764,7 +764,7 @@ TEST_CASE("[HtmlUI][Editor] Overlapping edits are rejected") {
 
 // ---- The editor dock, without a preview (no HtmlView in this build or in the test) ----
 
-TEST_CASE("[SceneTree][HtmlUI][Editor] The editor dock opens a document and follows a text change") {
+TEST_CASE("[SceneTree][HtmlUI][EditorTools] The editor dock opens a document and follows a text change") {
 	const String file = "user://html_ui_editor_test.html";
 	{
 		Ref<FileAccess> f = FileAccess::open(file, FileAccess::WRITE);

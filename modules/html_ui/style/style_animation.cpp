@@ -329,28 +329,21 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 
 namespace {
 
-// The transition entry that applies to a longhand: the last entry naming it, a shorthand containing it, or `all`.
-const TransitionDef *match_transition(const ComputedStyle &s, CssProp p) {
-	const TransitionDef *found = nullptr;
-	for (const TransitionDef &d : s.transitions) {
-		String name = d.property;
-		if (name == "all") {
-			found = &d;
-			continue;
-		}
-		CssProp dp = css_property_from_name(d.property);
-		if (dp == p) {
-			found = &d;
-		} else if (dp != CSS_PROP_INVALID && css_is_shorthand(dp)) {
-			const CssPropertyInfo &info = css_property_table[dp];
-			for (int i = 0; i < info.longhand_count; i++) {
-				if (css_shorthand_longhands[info.longhand_start + i] == p) {
-					found = &d;
-				}
-			}
-		}
+// Whether a longhand has the same value in both styles: a typed comparison where the field is easy to reach (colours,
+// lengths, numbers), the serialised values otherwise.
+bool property_values_equal(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
+	ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+	ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+	if (const Color *ca = css_color_field(p, ma)) {
+		return *ca == *css_color_field(p, mb);
 	}
-	return found;
+	if (const Length *la = css_length_field(p, ma)) {
+		return *la == *css_length_field(p, mb);
+	}
+	if (const float *fa = css_float_field(p, ma)) {
+		return *fa == *css_float_field(p, mb);
+	}
+	return css_styles_equal_property(p, a, b);
 }
 
 } // namespace
@@ -530,16 +523,42 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 	}
 	ea->base = ns;
 
-	// Transitions: compare before-change and after-change styles.
-	if (have_old) {
+	// Transitions: compare before-change and after-change styles. Nothing can start when nothing changed.
+	const bool unchanged = have_old && ea->transitions.is_empty() && css_diff_styles(old_base, ns) == 0;
+	if (have_old && !unchanged) {
+		// The transition entry of every longhand, the way match_transition() finds it, in one pass over the entries.
+		const TransitionDef *defs[CSS_PROP_LONGHAND_COUNT] = {};
+		for (const TransitionDef &d : ns.transitions) {
+			if (String(d.property) == "all") {
+				for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
+					defs[pi] = &d;
+				}
+				continue;
+			}
+			const CssProp dp = css_property_from_name(d.property);
+			if (dp == CSS_PROP_INVALID) {
+				continue;
+			}
+			if (css_is_shorthand(dp)) {
+				const CssPropertyInfo &info = css_property_table[dp];
+				for (int i = 0; i < info.longhand_count; i++) {
+					defs[css_shorthand_longhands[info.longhand_start + i]] = &d;
+				}
+			} else if (dp < CSS_PROP_LONGHAND_COUNT) {
+				defs[dp] = &d;
+			}
+		}
 		for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
 			CssProp p = (CssProp)pi;
-			const TransitionDef *def = match_transition(ns, p);
 			int running = -1;
 			for (int i = 0; i < ea->transitions.size(); i++) {
 				if (ea->transitions[i].prop == p && !ea->transitions[i].finished) {
 					running = i;
 				}
+			}
+			const TransitionDef *def = defs[p];
+			if (running < 0 && (!def || property_values_equal(p, old_base, ns))) {
+				continue; // Not transitioning, or not changing.
 			}
 			if (!def) {
 				if (running >= 0) {
@@ -551,10 +570,10 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				continue;
 			}
 			if (running >= 0) {
-				if (css_styles_equal_property(p, ea->transitions[running].to, ns)) {
+				if (property_values_equal(p, ea->transitions[running].to, ns)) {
 					continue; // Still heading for the same value.
 				}
-			} else if (css_styles_equal_property(p, old_base, ns)) {
+			} else if (property_values_equal(p, old_base, ns)) {
 				continue;
 			}
 			float combined = MAX(def->duration, 0.0f) + def->delay;
@@ -574,7 +593,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			nt.easing = def->easing;
 			if (running >= 0) {
 				const RunningTransition &rt = ea->transitions[running];
-				if (css_styles_equal_property(p, rt.from, ns) && rt.duration > 0.0f) {
+				if (property_values_equal(p, rt.from, ns) && rt.duration > 0.0f) {
 					// Reversing: shorten by how far the old transition got (CSS Transitions 1 section 3).
 					double active = MAX(0.0, now - rt.start_time - rt.delay);
 					double progress = CLAMP(active / rt.duration, 0.0, 1.0);
@@ -704,6 +723,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
 	if (diff) {
 		r_result.styles.write[slot] = displayed;
+		if (slot < style_class.size()) {
+			style_class.write[slot] = next_style_class++; // No longer what its cascade alone gives.
+		}
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 		} else if (diff & STYLE_DIFF_PAINT) {

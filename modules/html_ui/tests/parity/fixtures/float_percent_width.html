@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>float_percent_width</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#c{width:400px}
+.h{float:left;width:50%;box-sizing:border-box;border:1px solid #000;height:30px}
+.t{float:left;width:33.3333%;height:20px}
+</style>
+</head>
+<body>
+<div id="c"><div class="h" id="a"></div><div class="h" id="b"></div><div class="t" id="t1"></div><div class="t" id="t2"></div><div class="t" id="t3"></div><div id="after" style="clear:both">after</div></div>
+</body>
+</html>

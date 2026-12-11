@@ -110,11 +110,12 @@ struct Doc {
 	Rect2 rect(NodeId p_node) const { return box(p_node).border_rect; }
 };
 
-static bool near(float p_a, float p_b, float p_eps = 0.51f) {
+static bool near_px(float p_a, float p_b, float p_eps = 0.51f) {
 	return Math::abs(p_a - p_b) <= p_eps;
 }
 
-#define CHECK_NEAR(m_a, m_b) CHECK_MESSAGE(near((m_a), (m_b)), vformat("%s != %s", rtos((m_a)), rtos((m_b))))
+#undef CHECK_NEAR
+#define CHECK_NEAR(m_a, m_b) CHECK_MESSAGE(near_px((m_a), (m_b)), vformat("%s != %s", rtos((m_a)), rtos((m_b))))
 
 TEST_CASE("[HtmlUI][Flow] block widths and heights") {
 	Doc d;

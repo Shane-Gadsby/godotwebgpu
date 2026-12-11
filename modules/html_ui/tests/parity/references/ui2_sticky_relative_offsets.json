@@ -1,0 +1,101 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 110,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 110,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 20,
+   "y": 10,
+   "w": 100,
+   "h": 30,
+   "text": [
+    [
+     20,
+     10,
+     18.969,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 35,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     35,
+     28.719,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 70,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     70,
+     35.484,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 80,
+   "y": 90,
+   "w": 400,
+   "h": 20,
+   "text": [
+    [
+     80,
+     90,
+     72.141,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui2_sticky_relative_offsets",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

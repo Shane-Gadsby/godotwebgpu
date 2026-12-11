@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_main_menu</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+html,body{height:100%}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+h1{margin:0;font-size:40px;line-height:48px}
+.btn{width:240px;padding:10px 0;text-align:center;border:2px solid #000;border-radius:6px}
+#ver{position:absolute;right:8px;bottom:8px;font-size:12px}
+</style>
+</head>
+<body>
+<h1 id="t">Dragon Quest</h1><div class="btn" id="b1">New game</div><div class="btn" id="b2">Continue</div><div class="btn" id="b3">Options</div><div class="btn" id="b4">Quit</div><div id="ver">v1.0.3</div>
+</body>
+</html>

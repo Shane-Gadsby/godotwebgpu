@@ -904,8 +904,8 @@ void HtmlView::focus_node(NodeId p_node, bool p_focus_visible) {
 		// focus() on an element that cannot take focus does nothing, like the DOM method.
 		return;
 	}
-	const bool visible = p_focus_visible || keyboard_modality || _is_text_input(p_node);
-	_set_focus(p_node, visible);
+	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node);
+	_set_focus(p_node, focus_visible);
 	if (!has_focus() && is_inside_tree() && focus_on_click) {
 		grab_focus();
 	}

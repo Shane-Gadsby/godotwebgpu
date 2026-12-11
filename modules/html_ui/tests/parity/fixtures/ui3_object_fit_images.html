@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_object_fit_images</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.i{width:100px;height:100px;display:inline-block;vertical-align:top;margin:0 4px 4px 0}
+#a{object-fit:cover}
+#b{object-fit:contain}
+#c{object-fit:fill}
+#d{width:60px;height:auto}
+#e{height:60px;width:auto}
+</style>
+</head>
+<body>
+<img class="i" id="a" src="img_40x30.png"><img class="i" id="b" src="img_40x30.png"><img class="i" id="c" src="img_40x30.png"><img id="d" src="img_40x30.png"><img id="e" src="img_40x30.png">
+</body>
+</html>

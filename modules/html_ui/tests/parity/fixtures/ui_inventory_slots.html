@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_inventory_slots</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#inv{display:grid;grid-template-columns:repeat(5,64px);gap:4px;padding:8px;width:fit-content;border:1px solid #000}
+.s{position:relative;aspect-ratio:1;border:1px solid #666;background:#ddd}
+.c{position:absolute;right:2px;bottom:2px;font-size:12px;line-height:14px}
+</style>
+</head>
+<body>
+<div id="inv"><div class="s" id="s1"><span class="c" id="c1">12</span></div><div class="s" id="s2"></div><div class="s" id="s3"><span class="c" id="c3">3</span></div><div class="s" id="s4"></div><div class="s" id="s5"></div><div class="s" id="s6"></div><div class="s" id="s7"><span class="c" id="c7">99</span></div></div>
+</body>
+</html>

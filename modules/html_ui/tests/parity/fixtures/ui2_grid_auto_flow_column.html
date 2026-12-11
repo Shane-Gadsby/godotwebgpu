@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_grid_auto_flow_column</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,30px);grid-auto-columns:80px;gap:5px;width:400px}
+#g>div{background:#ccc}
+#h{display:grid;grid-template-columns:100px auto 1fr;width:400px;margin-top:10px}
+#h>div{border:1px solid #000}
+</style>
+</head>
+<body>
+<div id="g"><div id="a">1</div><div id="b">2</div><div id="c">3</div><div id="d">4</div><div id="e">5</div></div><div id="h"><div id="x">Fixed</div><div id="y">Auto sized column</div><div id="z">Remaining space for this one</div></div>
+</body>
+</html>

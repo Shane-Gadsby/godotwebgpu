@@ -731,11 +731,11 @@ bool parse_bg_position_axis(TokenReader &r, const StyleContext &ctx, bool p_x, L
 		return false;
 	}
 	if (k->type == CSS_TOKEN_IDENT) {
-		const char *near = p_x ? "left" : "top";
+		const char *near_side = p_x ? "left" : "top";
 		const char *far_ = p_x ? "right" : "bottom";
 		float base;
 		bool is_far = false;
-		if (css_ascii_eq(k->value, near)) {
+		if (css_ascii_eq(k->value, near_side)) {
 			base = 0;
 		} else if (css_ascii_eq(k->value, far_)) {
 			base = 100;
@@ -1097,7 +1097,7 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return r.at_end();
 			}
 			Length l;
-			if (!css_parse_length_percentage(r, ctx, l, p == CSS_PROP_LETTER_SPACING ? LP_NO_PERCENT : 0) || !r.at_end()) {
+			if (!css_parse_length_percentage(r, ctx, l, p == CSS_PROP_LETTER_SPACING ? (int)LP_NO_PERCENT : 0) || !r.at_end()) {
 				return false;
 			}
 			dst = l.resolve(s.font_size);

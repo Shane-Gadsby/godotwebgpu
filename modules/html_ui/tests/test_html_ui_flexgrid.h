@@ -42,6 +42,7 @@ namespace TestHtmlUIFlexGrid {
 
 using namespace HtmlUI;
 
+#undef CHECK_NEAR
 #define CHECK_NEAR(m_got, m_want) CHECK_MESSAGE(Math::abs((float)(m_got) - (float)(m_want)) < 0.02f, "got ", (float)(m_got), ", expected ", (float)(m_want))
 
 struct Scene {

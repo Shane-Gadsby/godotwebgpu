@@ -177,7 +177,29 @@ struct StyleEngine::Impl {
 	LocalVector<int> universal;
 	bool has_pseudo_rules[8] = {};
 	bool has_ancestor_deps = false;
-	bool has_structural = false;
+	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
+	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
+	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
+
+	// Selector invalidation (rebuild_index builds it): for each class/id/attribute/state that appears in a selector other
+	// than in the subject's own compound, whether a change of it can alter the match of a descendant and/or of a following
+	// sibling. A change nobody lists restyles only the element itself.
+	enum : uint8_t {
+		INV_DESCENDANTS = 1,
+		INV_SIBLINGS = 2,
+	};
+	HashMap<StringName, uint8_t> inv_class;
+	HashMap<StringName, uint8_t> inv_id;
+	HashMap<StringName, uint8_t> inv_attr;
+	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
+	uint16_t inv_state_descendants = 0, inv_state_siblings = 0;
+	void register_invalidation(const Selector &p_selector);
+	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags);
+	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags);
+	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;
+	void apply_invalidations(Dom &p_dom);
+	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom = nullptr);
+	ComputedStyle probe_a, probe_b;
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	Vector<const CssRule *> font_faces;
@@ -193,6 +215,30 @@ struct StyleEngine::Impl {
 
 	// Per computed style slot: font-size keyword (0..7, 8 none), for the monospace rule.
 	Vector<uint8_t> font_keyword;
+
+	// Style sharing (perf): elements whose cascade picked the same declarations and whose parents have the same computed
+	// style get the same computed style, so it is computed once. A style's class id names what it was computed from (the
+	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (inline
+	// style, animation, the root) get an id of their own. Per computed style slot, parallel to the slot array.
+	struct SharedStyle {
+		ComputedStyle style;
+		uint8_t keyword = 3;
+		uint32_t class_id = 0;
+		bool uses_customs = false;
+	};
+	HashMap<uint64_t, SharedStyle> shared_styles;
+	Vector<uint32_t> style_class;
+	Vector<uint8_t> style_uses_customs; // The cascade had var() or custom property declarations: custom property changes above recompute it.
+	uint32_t next_style_class = 1;
+	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
+	bool has_any_pseudo_rules() const {
+		for (int i = 0; i < 8; i++) {
+			if (has_pseudo_rules[i]) {
+				return true;
+			}
+		}
+		return false;
+	}
 	float root_font_size = 16.0f;
 
 	// Animation.
