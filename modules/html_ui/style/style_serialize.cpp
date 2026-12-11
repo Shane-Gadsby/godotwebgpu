@@ -399,6 +399,7 @@ String border_side_text(const ComputedStyle &s, int i) {
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
+	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_serialize_length(s.inset[p - CSS_PROP_TOP]);
 	}
@@ -510,6 +511,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.white_space_collapse, kw_ws_collapse);
 		case CSS_PROP_TEXT_WRAP_MODE:
 			return css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode);
+		case CSS_PROP_UNICODE_BIDI:
+			return css_keyword_name(s.unicode_bidi, kw_unicode_bidi);
 		case CSS_PROP_WORD_BREAK:
 			return css_keyword_name(s.word_break, kw_word_break);
 		case CSS_PROP_OVERFLOW_WRAP:

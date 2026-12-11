@@ -181,6 +181,14 @@ enum TextWrapMode : uint8_t {
 	TEXT_WRAP,
 	TEXT_NOWRAP
 };
+enum UnicodeBidi : uint8_t {
+	UNICODE_BIDI_NORMAL,
+	UNICODE_BIDI_EMBED,
+	UNICODE_BIDI_ISOLATE,
+	UNICODE_BIDI_BIDI_OVERRIDE,
+	UNICODE_BIDI_ISOLATE_OVERRIDE,
+	UNICODE_BIDI_PLAINTEXT
+};
 enum WordBreak : uint8_t {
 	WORD_BREAK_NORMAL,
 	WORD_BREAK_BREAK_ALL,
@@ -518,6 +526,7 @@ struct ComputedStyle {
 	WordBreak word_break = WORD_BREAK_NORMAL;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
+	UnicodeBidi unicode_bidi = UNICODE_BIDI_NORMAL;
 	uint8_t tab_size = 8;
 	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
 	bool font_kerning = true;

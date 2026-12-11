@@ -57,6 +57,7 @@ enum ItemKind : uint8_t {
 	ITEM_BREAK,
 	ITEM_OOF,
 	ITEM_FLOAT, // a float: placed by the line loop, no piece of its own
+	ITEM_BIDI, // a Unicode bidi control character (an embedding, isolate or override of an inline box): no piece, no width
 };
 
 struct Item {
@@ -100,6 +101,8 @@ struct InlineMetrics {
 struct Ifc {
 	BoxId root = INVALID_BOX;
 	bool rtl = false;
+	bool plaintext = false; // unicode-bidi: plaintext on the root: the paragraph direction is the first strong character's
+	bool has_bidi = false; // bidi controls or right-to-left characters: lines are reordered visually (reorder_pieces)
 	float cb_width = 0.0f;
 	LocalVector<Item> items;
 	String text;
@@ -127,6 +130,12 @@ enum BuildMode : uint8_t {
 
 bool is_css_space(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\r' || p_c == '\f';
+}
+
+// A character of a right-to-left script (Hebrew, Arabic, Syriac, Thaana, N'Ko ..., their presentation forms and the
+// supplementary-plane ones): a paragraph that has one is ordered by the bidi algorithm.
+bool is_rtl_character(char32_t p_c) {
+	return (p_c >= 0x0590 && p_c <= 0x08FF) || (p_c >= 0xFB1D && p_c <= 0xFDFF) || (p_c >= 0xFE70 && p_c <= 0xFEFF) || (p_c >= 0x10800 && p_c <= 0x10FFF) || (p_c >= 0x1E800 && p_c <= 0x1EFFF) || p_c == 0x200F || p_c == 0x202B || p_c == 0x202E || p_c == 0x2067;
 }
 
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
@@ -224,7 +233,7 @@ struct InlineBuilder {
 		const ComputedStyle &s = *bx.style;
 		String raw;
 		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && ctx.dom.is_alive(bx.node) && ctx.dom.get(bx.node).type == NODE_TEXT) {
-			raw = ctx.dom.get(bx.node).text;
+			raw = ctx.dom.get_display_text(bx.node); // localised
 		} else {
 			raw = bx.text;
 		}
@@ -309,6 +318,62 @@ struct InlineBuilder {
 		return out;
 	}
 
+	// The characters that give an inline box its unicode-bidi (CSS Writing Modes 3 section 2.4, the HTML Rendering section): an
+	// embedding (LRE/RLE ... PDF), an isolate (LRI/RLI ... PDI), an override (LRO/RLO ... PDF) or both, or plaintext (FSI ... PDI).
+	// The paragraph carries them, so the TextServer's bidi algorithm does the isolating; they have no width and no piece.
+	static void bidi_controls(const ComputedStyle &p_s, bool p_root, String &r_open, String &r_close) {
+		const bool rtl = p_s.direction == DIRECTION_RTL;
+		switch (p_s.unicode_bidi) {
+			case UNICODE_BIDI_NORMAL:
+				break;
+			case UNICODE_BIDI_EMBED:
+				if (!p_root) {
+					r_open = String::chr(rtl ? 0x202B : 0x202A);
+					r_close = String::chr(0x202C);
+				}
+				break;
+			case UNICODE_BIDI_ISOLATE:
+				if (!p_root) {
+					r_open = String::chr(rtl ? 0x2067 : 0x2066);
+					r_close = String::chr(0x2069);
+				}
+				break;
+			case UNICODE_BIDI_BIDI_OVERRIDE:
+				r_open = String::chr(rtl ? 0x202E : 0x202D);
+				r_close = String::chr(0x202C);
+				break;
+			case UNICODE_BIDI_ISOLATE_OVERRIDE:
+				if (p_root) {
+					r_open = String::chr(rtl ? 0x202E : 0x202D);
+					r_close = String::chr(0x202C);
+				} else {
+					r_open = String::chr(rtl ? 0x2067 : 0x2066) + String::chr(rtl ? 0x202E : 0x202D);
+					r_close = String::chr(0x202C) + String::chr(0x2069);
+				}
+				break;
+			case UNICODE_BIDI_PLAINTEXT:
+				if (!p_root) {
+					r_open = String::chr(0x2068);
+					r_close = String::chr(0x2069);
+				}
+				break;
+		}
+	}
+
+	void add_bidi_items(BoxId p_box, const String &p_controls) {
+		for (int i = 0; i < p_controls.length(); i++) {
+			Item it;
+			it.kind = ITEM_BIDI;
+			it.box = p_box;
+			it.start = ifc.text.length();
+			ifc.text += String::chr(p_controls[i]);
+			it.end = ifc.text.length();
+			ifc.flags.push_back(F_NOWRAP);
+			ifc.items.push_back(it);
+			ifc.has_bidi = true;
+		}
+	}
+
 	void add_edge_items(BoxId p_box, bool p_open) {
 		Box &bx = ctx.b(p_box);
 		float ml = bx.margin.left, mr = bx.margin.right;
@@ -316,8 +381,8 @@ struct InlineBuilder {
 		float pl = bx.padding.left, pr = bx.padding.right;
 		float start = ml + bl + pl;
 		float end = mr + br + pr;
-		if (ifc.rtl) {
-			SWAP(start, end);
+		if (ctx.st(p_box).direction == DIRECTION_RTL) {
+			SWAP(start, end); // the inline-start side of a right-to-left box is its right
 		}
 		// The pieces of a split inline (block-level children): only the first has the start edge, only the last the end edge.
 		if (bx.no_start_edge) {
@@ -372,9 +437,13 @@ struct InlineBuilder {
 				} break;
 				case BOX_INLINE: {
 					ctx.resolve_edges(c, ifc.cb_width);
+					String open_controls, close_controls;
+					bidi_controls(*cb.style, false, open_controls, close_controls);
+					add_bidi_items(c, open_controls);
 					add_edge_items(c, true);
 					collect(c);
 					add_edge_items(c, false);
+					add_bidi_items(c, close_controls);
 				} break;
 				case BOX_LINE_BREAK: {
 					Item it;
@@ -449,7 +518,7 @@ struct InlineBuilder {
 	// ---- Shaping and the per-character tables.
 	void shape() {
 		// A paragraph shaped from the same runs before is reused (paragraph_cache.h); the signature lists what shaping reads.
-		uint64_t signature = ifc.rtl ? 1 : 2;
+		uint64_t signature = ifc.plaintext ? 3 : (ifc.rtl ? 1 : 2);
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT) {
 				if (it.end == it.start) {
@@ -476,6 +545,16 @@ struct InlineBuilder {
 				signature = mix64(signature, (uint64_t)it.box);
 				signature = mix64(signature, (uint64_t)hash_murmur3_one_float(it.w));
 				signature = mix64(signature, (uint64_t)hash_murmur3_one_float(MAX(it.h, 1.0f)));
+			} else if (it.kind == ITEM_BIDI) {
+				const ComputedStyle &s = ctx.st(it.box);
+				FontMetricsPx fm = ctx.font_metrics(s);
+				if (fm.font.is_valid()) {
+					ctx.tree.keep_font(fm.font);
+					signature = mix64(signature, 0x49);
+					signature = mix64(signature, (uint64_t)ifc.text[it.start]);
+					signature = mix64(signature, fm.font->get_instance_id());
+					signature = mix64(signature, (uint64_t)fm.size);
+				}
 			} else if (it.kind == ITEM_BREAK) {
 				const ComputedStyle &s = ctx.st(it.box);
 				FontMetricsPx fm = ctx.font_metrics(s);
@@ -490,7 +569,7 @@ struct InlineBuilder {
 		ifc.para = paragraph_cache_acquire(signature);
 		const bool fresh = !ifc.para.is_valid();
 		if (fresh) {
-			ifc.para = ts->create_shaped_text(ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+			ifc.para = ts->create_shaped_text(ifc.plaintext ? TextServer::DIRECTION_AUTO : (ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR));
 			for (const Item &it : ifc.items) {
 				if (it.kind == ITEM_TEXT) {
 					if (it.end == it.start) {
@@ -510,9 +589,20 @@ struct InlineBuilder {
 					if (fm.font.is_valid()) {
 						ts->shaped_text_add_string(ifc.para, "\n", fm.font->get_rids(), fm.size, Dictionary(), String());
 					}
+				} else if (it.kind == ITEM_BIDI) {
+					const ComputedStyle &s = ctx.st(it.box);
+					FontMetricsPx fm = ctx.font_metrics(s);
+					if (fm.font.is_valid()) {
+						ts->shaped_text_add_string(ifc.para, String::chr(ifc.text[it.start]), fm.font->get_rids(), fm.size, Dictionary(), String());
+					}
 				}
 			}
 			paragraph_cache_register(ifc.para, signature);
+		}
+		if (ifc.plaintext && ifc.para.is_valid()) {
+			// unicode-bidi: plaintext: the paragraph's direction is its first strong character's, or the direction property's.
+			ts->shaped_text_get_glyph_count(ifc.para); // shapes it: the direction is settled by then
+			ifc.rtl = ts->shaped_text_get_inferred_direction(ifc.para) == TextServer::DIRECTION_RTL;
 		}
 		const int n = ifc.text.length();
 		ifc.adv.resize(n + 1);
@@ -594,7 +684,7 @@ struct InlineBuilder {
 				// A line may break before and after an atomic inline (ICU gives none between two object characters).
 				ifc.brk[it.start] = 1;
 				ifc.brk[it.end] = 1;
-			} else if (it.kind == ITEM_BREAK) {
+			} else if (it.kind == ITEM_BREAK || it.kind == ITEM_BIDI) {
 				ifc.adv[it.start] = 0.0f;
 			}
 		}
@@ -633,7 +723,23 @@ struct InlineBuilder {
 		const ComputedStyle &rs = ctx.st(ifc.root);
 		ifc.at_line_start = true;
 		(void)rs;
+		String root_open, root_close;
+		bidi_controls(rs, true, root_open, root_close);
+		ifc.plaintext = rs.unicode_bidi == UNICODE_BIDI_PLAINTEXT;
+		add_bidi_items(ifc.root, root_open);
 		collect(ifc.root);
+		add_bidi_items(ifc.root, root_close);
+		if (ifc.plaintext || ifc.rtl) {
+			ifc.has_bidi = true;
+		}
+		if (!ifc.has_bidi) {
+			for (int i = 0; i < ifc.text.length(); i++) {
+				if (is_rtl_character(ifc.text[i])) {
+					ifc.has_bidi = true;
+					break;
+				}
+			}
+		}
 		shape();
 		compute_cumulative();
 		return true;
@@ -884,10 +990,12 @@ struct Piece {
 
 struct LineFragmentRec {
 	BoxId box;
-	float x0; // logical
+	float x0; // logical (physical when the line was reordered visually)
 	float x1;
 	bool first;
 	bool last;
+	bool left_edge = false; // visually reordered lines: the box's own margin box edge is at the fragment's left / right
+	bool right_edge = false;
 };
 
 } // namespace
@@ -967,6 +1075,301 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		return *ifc.metrics.getptr(p_box);
 	};
 	get_metrics(p_root, get_metrics);
+
+	// ---- Visual order of a line (UAX 9 L2, at the level of the line's pieces).
+	//
+	// The pieces of a line are in logical order. For a paragraph with right-to-left text, or bidi controls, they are put in visual
+	// order: the TextServer shapes the line as a whole (its bidi runs follow the controls the inline boxes carry, so a nested
+	// dir, <bdi> or unicode-bidi isolates its text), and its glyphs, in visual order, say where each run of each text piece goes.
+	// A text piece is cut into one piece per run. An inline box's edges go to the visual ends of its content (a box that has
+	// right-to-left content is contiguous, its left edge on the left whichever way it reads). Returns false (the pieces are left
+	// as they are, and mirrored as a whole for an RTL paragraph) when the TextServer's answer does not cover the pieces.
+	auto reorder_pieces = [&](int s, int ce, LocalVector<Piece> &pieces, LocalVector<BoxId> &open_stack_ref, bool &r_visual) -> void {
+		r_visual = false;
+		const int span = ce - s;
+		// What the logical walk does to the stack of open boxes, whatever the order.
+		LocalVector<BoxId> stack_after;
+		for (BoxId ob : open_stack_ref) {
+			stack_after.push_back(ob);
+		}
+		for (const Piece &p : pieces) {
+			if (p.kind == PK_OPEN) {
+				stack_after.push_back(p.box);
+			} else if (p.kind == PK_CLOSE) {
+				for (int k = (int)stack_after.size() - 1; k >= 0; k--) {
+					if (stack_after[k] == p.box) {
+						stack_after.remove_at(k);
+						break;
+					}
+				}
+			}
+		}
+		if (span <= 0 || pieces.is_empty()) {
+			return;
+		}
+		LocalVector<int32_t> owner;
+		owner.resize(span);
+		for (int i = 0; i < span; i++) {
+			owner[i] = -1;
+		}
+		bool any_text = false;
+		for (int pi = 0; pi < (int)pieces.size(); pi++) {
+			const Piece &p = pieces[pi];
+			int lo = -1, hi = -1;
+			if (p.kind == PK_TEXT) {
+				lo = p.lo;
+				hi = p.hi;
+			} else if (p.kind == PK_ATOMIC) {
+				lo = ifc.items[p.item].start;
+				hi = ifc.items[p.item].end;
+			}
+			for (int o = MAX(lo, s); o < MIN(hi, ce); o++) {
+				owner[o - s] = pi;
+				any_text = true;
+			}
+		}
+		if (!any_text) {
+			return;
+		}
+		LocalVector<uint8_t> ctrl; // the characters that are bidi controls: invisible to the order
+		ctrl.resize(span);
+		for (int i = 0; i < span; i++) {
+			ctrl[i] = 0;
+		}
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_BIDI && it.start >= s && it.start < ce) {
+				ctrl[it.start - s] = 1;
+			}
+		}
+		auto skippable = [&](int p_from, int p_to) { // [from, to) holds nothing but controls and characters no piece owns
+			for (int o = MAX(p_from, s); o < MIN(p_to, ce); o++) {
+				if (owner[o - s] >= 0 && !ctrl[o - s]) {
+					return false;
+				}
+			}
+			return true;
+		};
+		RID line = ts->shaped_text_substr(ifc.para, s, span);
+		if (!line.is_valid()) {
+			return;
+		}
+		struct Seg {
+			int piece;
+			int lo;
+			int hi;
+			bool rtl;
+		};
+		LocalVector<Seg> segs;
+		const Glyph *glyphs = ts->shaped_text_get_glyphs(line);
+		const int gcount = ts->shaped_text_get_glyph_count(line);
+		for (int gi = 0; gi < gcount; gi++) {
+			const Glyph &g = glyphs[gi];
+			if (g.start < s || g.start >= ce) {
+				continue;
+			}
+			const int own = owner[g.start - s];
+			if (own < 0 || ctrl[g.start - s]) {
+				continue;
+			}
+			const bool rtl_g = (g.flags & TextServer::GRAPHEME_IS_RTL) != 0;
+			const int glo = g.start, ghi = MIN(MAX(g.end, g.start + 1), ce);
+			if (!segs.is_empty()) {
+				Seg &last = segs[segs.size() - 1];
+				if (last.piece == own && last.rtl == rtl_g) {
+					if (!rtl_g && skippable(last.hi, glo)) {
+						last.hi = MAX(last.hi, ghi);
+						continue;
+					}
+					if (rtl_g && skippable(ghi, last.lo)) {
+						last.lo = MIN(last.lo, glo);
+						continue;
+					}
+				}
+			}
+			segs.push_back({ own, glo, ghi, rtl_g });
+		}
+		ts->free_rid(line);
+		if (segs.is_empty()) {
+			return;
+		}
+		// The pieces' text must be covered exactly once.
+		LocalVector<Piece> seg_pieces;
+		LocalVector<float> covered;
+		covered.resize(pieces.size());
+		for (int i = 0; i < (int)pieces.size(); i++) {
+			covered[i] = 0.0f;
+		}
+		for (const Seg &sg : segs) {
+			const Piece &op = pieces[sg.piece];
+			Piece np = op;
+			if (op.kind == PK_TEXT) {
+				np.lo = MAX(sg.lo, op.lo);
+				np.hi = MIN(sg.hi, op.hi);
+				np.w = 0.0f;
+				for (int i = np.lo; i < np.hi; i++) {
+					np.w += ifc.adv[i];
+				}
+				const bool at_start = np.lo == op.lo;
+				const bool at_end = np.hi == op.hi;
+				np.line_start = op.line_start && at_start;
+				np.ellipsis = op.ellipsis && at_end;
+				np.full_w = at_end ? op.full_w : 0.0f;
+				np.tail_hi = at_end ? op.tail_hi : np.hi;
+				covered[sg.piece] += np.w;
+			} else {
+				covered[sg.piece] += np.w;
+			}
+			seg_pieces.push_back(np);
+		}
+		for (int i = 0; i < (int)pieces.size(); i++) {
+			const Piece &op = pieces[i];
+			if ((op.kind == PK_TEXT || op.kind == PK_ATOMIC) && Math::abs(covered[i] - op.w) > 0.01f) {
+				return;
+			}
+		}
+		// The inline boxes with edges on this line: where their content is, visually.
+		struct BoxEdges {
+			BoxId box;
+			int open = -1;
+			int close = -1;
+			int first_vis = INT32_MAX;
+			int last_vis = -1;
+			int depth = 0;
+		};
+		LocalVector<BoxEdges> boxes;
+		auto box_slot = [&](BoxId p_box) -> int {
+			for (int i = 0; i < (int)boxes.size(); i++) {
+				if (boxes[i].box == p_box) {
+					return i;
+				}
+			}
+			BoxEdges be;
+			be.box = p_box;
+			for (BoxId a = p_box; a != INVALID_BOX && a != p_root; a = b(a).parent) {
+				be.depth++;
+			}
+			boxes.push_back(be);
+			return (int)boxes.size() - 1;
+		};
+		for (int pi = 0; pi < (int)pieces.size(); pi++) {
+			if (pieces[pi].kind == PK_OPEN) {
+				boxes[box_slot(pieces[pi].box)].open = pi;
+			} else if (pieces[pi].kind == PK_CLOSE) {
+				boxes[box_slot(pieces[pi].box)].close = pi;
+			}
+		}
+		for (int v = 0; v < (int)segs.size(); v++) {
+			const Piece &sp = seg_pieces[v];
+			for (BoxId a = b(sp.box).parent; a != INVALID_BOX && a != p_root; a = b(a).parent) {
+				for (BoxEdges &be : boxes) {
+					if (be.box == a) {
+						be.first_vis = MIN(be.first_vis, v);
+						be.last_vis = MAX(be.last_vis, v);
+					}
+				}
+			}
+		}
+		// Pieces that have no place of their own (a break, an out-of-flow box, the edges of a box with no content on the line) follow
+		// the text that comes before them in the paragraph, on the side of its direction.
+		struct Anchored {
+			int piece;
+			int seg; // the visual index of the segment they follow; -1: the start of the line
+		};
+		LocalVector<Anchored> anchored;
+		auto follow_seg = [&](int p_piece_index) -> int {
+			int best = -1, best_hi = -1;
+			for (int v = 0; v < (int)segs.size(); v++) {
+				if (segs[v].piece < p_piece_index && segs[v].hi >= best_hi) {
+					best = v;
+					best_hi = segs[v].hi;
+				}
+			}
+			return best;
+		};
+		LocalVector<LocalVector<int>> left_at, right_at;
+		left_at.resize(segs.size());
+		right_at.resize(segs.size());
+		for (int pi = 0; pi < (int)pieces.size(); pi++) {
+			const Piece &p = pieces[pi];
+			if (p.kind == PK_BREAK || p.kind == PK_OOF) {
+				anchored.push_back({ pi, follow_seg(pi) });
+			}
+		}
+		for (const BoxEdges &be : boxes) {
+			const bool ltr = st(be.box).direction != DIRECTION_RTL;
+			const int left_idx = ltr ? be.open : be.close;
+			const int right_idx = ltr ? be.close : be.open;
+			if (be.last_vis < 0) {
+				if (be.open >= 0) {
+					anchored.push_back({ be.open, follow_seg(be.open) });
+				}
+				if (be.close >= 0) {
+					anchored.push_back({ be.close, follow_seg(be.close) });
+				}
+				continue;
+			}
+			if (left_idx >= 0) {
+				left_at[be.first_vis].push_back(left_idx);
+			}
+			if (right_idx >= 0) {
+				right_at[be.last_vis].push_back(right_idx);
+			}
+		}
+		auto depth_of = [&](int p_piece) {
+			for (const BoxEdges &be : boxes) {
+				if (be.open == p_piece || be.close == p_piece) {
+					return be.depth;
+				}
+			}
+			return 0;
+		};
+		LocalVector<Piece> out;
+		for (const Anchored &an : anchored) {
+			if (an.seg < 0) {
+				out.push_back(pieces[an.piece]);
+			}
+		}
+		for (int v = 0; v < (int)segs.size(); v++) {
+			LocalVector<int> &lefts = left_at[v];
+			for (uint32_t i = 1; i < lefts.size(); i++) { // outer boxes first
+				for (uint32_t j = i; j > 0 && depth_of(lefts[j]) < depth_of(lefts[j - 1]); j--) {
+					SWAP(lefts[j], lefts[j - 1]);
+				}
+			}
+			LocalVector<int> &rights = right_at[v];
+			for (uint32_t i = 1; i < rights.size(); i++) { // inner boxes first
+				for (uint32_t j = i; j > 0 && depth_of(rights[j]) > depth_of(rights[j - 1]); j--) {
+					SWAP(rights[j], rights[j - 1]);
+				}
+			}
+			for (int idx : lefts) {
+				out.push_back(pieces[idx]);
+			}
+			for (const Anchored &an : anchored) {
+				if (an.seg == v && segs[v].rtl) {
+					out.push_back(pieces[an.piece]);
+				}
+			}
+			out.push_back(seg_pieces[v]);
+			for (const Anchored &an : anchored) {
+				if (an.seg == v && !segs[v].rtl) {
+					out.push_back(pieces[an.piece]);
+				}
+			}
+			for (int idx : rights) {
+				out.push_back(pieces[idx]);
+			}
+		}
+		pieces.clear();
+		for (const Piece &op : out) {
+			pieces.push_back(op);
+		}
+		open_stack_ref.clear();
+		for (BoxId ob : stack_after) {
+			open_stack_ref.push_back(ob);
+		}
+		r_visual = true;
+	};
 
 	// ---- Walk the lines.
 	int item_cursor = 0;
@@ -1157,6 +1560,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					p.kind = PK_BREAK;
 					pieces.push_back(p);
 					break;
+				case ITEM_BIDI:
+					break;
 			}
 			item_cursor++;
 		}
@@ -1256,6 +1661,12 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 		}
 
+		// ---- Visual order, for a paragraph with right-to-left text or bidi controls.
+		bool visual = false;
+		if (ifc.has_bidi) {
+			reorder_pieces(s, ce, pieces, open_stack, visual);
+		}
+
 		// ---- Alignment (CSS Text 3 section 7).
 		TextAlign align = rs.text_align;
 		bool last_like = is_last_line || forced_end;
@@ -1332,7 +1743,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		(void)total;
 		const float x_start = line_left + offset;
 		auto phys_x = [&](float p_logical, float p_w) -> float {
-			if (!rtl) {
+			if (!rtl || visual) {
 				return x_start + p_logical;
 			}
 			return x_start + (used - p_logical - p_w);
@@ -1481,6 +1892,50 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		const float mid_x = 0.0f;
 		(void)mid_x;
 		bool ellipsis_placed = false;
+		if (visual) {
+			// The pieces are in visual order, so a box's fragment is the hull of its content and its edges.
+			struct Ext {
+				float x0 = INFINITY;
+				float x1 = -INFINITY;
+				bool has_open = false;
+				bool has_close = false;
+			};
+			LocalVector<BoxId> order;
+			HashMap<BoxId, Ext> ext;
+			auto extend = [&](BoxId p_from, float p_x0, float p_x1, int p_edge) {
+				for (BoxId a = p_from; a != INVALID_BOX && a != p_root; a = b(a).parent) {
+					Ext *e = ext.getptr(a);
+					if (!e) {
+						order.push_back(a);
+						e = &ext.insert(a, Ext())->value;
+					}
+					e->x0 = MIN(e->x0, p_x0);
+					e->x1 = MAX(e->x1, p_x1);
+					if (a == p_from && p_edge == 1) {
+						e->has_open = true;
+					} else if (a == p_from && p_edge == 2) {
+						e->has_close = true;
+					}
+				}
+			};
+			for (const Piece &p : pieces) {
+				if (p.kind == PK_TEXT || p.kind == PK_ATOMIC) {
+					extend(b(p.box).parent, p.x, p.x + p.w, 0);
+				} else if (p.kind == PK_OPEN) {
+					extend(p.box, p.x, p.x + p.w, 1);
+				} else if (p.kind == PK_CLOSE) {
+					extend(p.box, p.x, p.x + p.w, 2);
+				}
+			}
+			for (BoxId a : order) {
+				const Ext &e = ext[a];
+				LineFragmentRec fr = { a, e.x0, e.x1, e.has_open, e.has_close };
+				const bool ltr = st(a).direction != DIRECTION_RTL;
+				fr.left_edge = ltr ? (e.has_open && !b(a).no_start_edge) : (e.has_close && !b(a).no_end_edge);
+				fr.right_edge = ltr ? (e.has_close && !b(a).no_end_edge) : (e.has_open && !b(a).no_start_edge);
+				frag_recs.push_back(fr);
+			}
+		}
 
 		auto box_baseline = [&](BoxId p_box) -> float {
 			const InlineMetrics &m = get_metrics(p_box, get_metrics);
@@ -1497,10 +1952,16 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			Piece &p = pieces[pi];
 			switch (p.kind) {
 				case PK_OPEN: {
+					if (visual) {
+						break; // the stack and the fragments were settled with the order
+					}
 					open_stack.push_back(p.box);
 					open_recs.push_back({ p.box, p.x, true });
 				} break;
 				case PK_CLOSE: {
+					if (visual) {
+						break;
+					}
 					// Pop the box from the stack (it is the innermost open one in well-formed content).
 					for (int k = (int)open_recs.size() - 1; k >= 0; k--) {
 						if (open_recs[k].box == p.box) {
@@ -1645,13 +2106,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 		// Boxes still open at the end of the line continue on the next one.
 		for (const OpenRec &orc : open_recs) {
-			frag_recs.push_back({ orc.box, orc.x0, used - 0.0f, orc.first, false });
+			if (!visual) {
+				frag_recs.push_back({ orc.box, orc.x0, used - 0.0f, orc.first, false });
+			}
 		}
 		if (ellipsized && !ellipsis_placed) {
 			// Nothing to attach the ellipsis to; ignore.
 		}
 		// Boxes that were open when the line started and had no OPEN piece on it start at the line start.
 		for (LineFragmentRec &fr : frag_recs) {
+			if (visual) {
+				break;
+			}
 			bool opened_here = false;
 			for (const Piece &p : pieces) {
 				if (p.kind == PK_OPEN && p.box == fr.box) {
@@ -1675,13 +2141,17 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			float r_edge = rtl ? ib.margin.left : ib.margin.right;
 			float x0 = fr.x0 + (fr.first && !ib.no_start_edge ? l_edge : 0.0f);
 			float x1 = fr.x1 - (fr.last && !ib.no_end_edge ? r_edge : 0.0f);
+			if (visual) {
+				x0 = fr.x0 + (fr.left_edge ? ib.margin.left : 0.0f);
+				x1 = fr.x1 - (fr.right_edge ? ib.margin.right : 0.0f);
+			}
 			if (x1 < x0) {
 				x1 = x0;
 			}
 			float pt = ib.padding.top + ib.border.top;
 			float pb = ib.padding.bottom + ib.border.bottom;
 			float px0, px1;
-			if (!rtl) {
+			if (!rtl || visual) {
 				px0 = x_start + x0;
 				px1 = x_start + x1;
 			} else {

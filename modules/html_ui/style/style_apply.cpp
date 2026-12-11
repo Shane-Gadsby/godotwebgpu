@@ -93,12 +93,56 @@ const ComputedStyle &css_initial_style() {
 	return initial;
 }
 
+CssProp css_logical_to_physical(CssProp p, bool p_rtl) {
+	if (!css_is_logical(p)) {
+		return p;
+	}
+	// Inline start is left in ltr and right in rtl; the block axis is always top to bottom.
+	const bool start_is_right = p_rtl;
+	switch (p) {
+		case CSS_PROP_MARGIN_INLINE_START:
+			return start_is_right ? CSS_PROP_MARGIN_RIGHT : CSS_PROP_MARGIN_LEFT;
+		case CSS_PROP_MARGIN_INLINE_END:
+			return start_is_right ? CSS_PROP_MARGIN_LEFT : CSS_PROP_MARGIN_RIGHT;
+		case CSS_PROP_PADDING_INLINE_START:
+			return start_is_right ? CSS_PROP_PADDING_RIGHT : CSS_PROP_PADDING_LEFT;
+		case CSS_PROP_PADDING_INLINE_END:
+			return start_is_right ? CSS_PROP_PADDING_LEFT : CSS_PROP_PADDING_RIGHT;
+		case CSS_PROP_INSET_INLINE_START:
+			return start_is_right ? CSS_PROP_RIGHT : CSS_PROP_LEFT;
+		case CSS_PROP_INSET_INLINE_END:
+			return start_is_right ? CSS_PROP_LEFT : CSS_PROP_RIGHT;
+		case CSS_PROP_BORDER_INLINE_START_WIDTH:
+			return start_is_right ? CSS_PROP_BORDER_RIGHT_WIDTH : CSS_PROP_BORDER_LEFT_WIDTH;
+		case CSS_PROP_BORDER_INLINE_END_WIDTH:
+			return start_is_right ? CSS_PROP_BORDER_LEFT_WIDTH : CSS_PROP_BORDER_RIGHT_WIDTH;
+		case CSS_PROP_BORDER_INLINE_START_STYLE:
+			return start_is_right ? CSS_PROP_BORDER_RIGHT_STYLE : CSS_PROP_BORDER_LEFT_STYLE;
+		case CSS_PROP_BORDER_INLINE_END_STYLE:
+			return start_is_right ? CSS_PROP_BORDER_LEFT_STYLE : CSS_PROP_BORDER_RIGHT_STYLE;
+		case CSS_PROP_BORDER_INLINE_START_COLOR:
+			return start_is_right ? CSS_PROP_BORDER_RIGHT_COLOR : CSS_PROP_BORDER_LEFT_COLOR;
+		case CSS_PROP_BORDER_INLINE_END_COLOR:
+			return start_is_right ? CSS_PROP_BORDER_LEFT_COLOR : CSS_PROP_BORDER_RIGHT_COLOR;
+		case CSS_PROP_BORDER_START_START_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_TOP_RIGHT_RADIUS : CSS_PROP_BORDER_TOP_LEFT_RADIUS;
+		case CSS_PROP_BORDER_START_END_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_TOP_LEFT_RADIUS : CSS_PROP_BORDER_TOP_RIGHT_RADIUS;
+		case CSS_PROP_BORDER_END_START_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS : CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS;
+		case CSS_PROP_BORDER_END_END_RADIUS:
+			return start_is_right ? CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS : CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS;
+		default:
+			return p;
+	}
+}
+
 const uint16_t *css_property_apply_order(int &r_count) {
 	static uint16_t order[CSS_PROP_LONGHAND_COUNT];
 	static int count = 0;
 	if (count == 0) {
 		static const uint16_t first[] = {
-			CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR,
+			CSS_PROP_DIRECTION, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
@@ -325,6 +369,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_WORD_BREAK, word_break)
 			CP(CSS_PROP_OVERFLOW_WRAP, overflow_wrap)
 			CP(CSS_PROP_DIRECTION, direction)
+			CP(CSS_PROP_UNICODE_BIDI, unicode_bidi)
 			CP(CSS_PROP_TAB_SIZE, tab_size)
 			CP(CSS_PROP_FONT_FEATURE_SETTINGS, font_feature_settings)
 			CP(CSS_PROP_FONT_KERNING, font_kerning)
@@ -907,6 +952,7 @@ const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
 } // namespace
 
 bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
+	p = css_logical_to_physical(p, ctx.rtl);
 	ComputedStyle &s = *ctx.style;
 	TokenReader r(p_tokens, p_count);
 	int v = 0;
@@ -1053,17 +1099,25 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return true;
 		}
 		case CSS_PROP_FLOAT:
-			if (!kw_only(r, kw_float, v)) {
+		case CSS_PROP_CLEAR: {
+			if (p == CSS_PROP_FLOAT ? !kw_only(r, kw_float, v) : !kw_only(r, kw_clear, v)) {
 				return false;
 			}
-			s.float_side = (uint8_t)v;
-			return true;
-		case CSS_PROP_CLEAR:
-			if (!kw_only(r, kw_clear, v)) {
-				return false;
+			// inline-start and inline-end are the sides of the containing block's direction (its parent's, in the flow).
+			if (p_count == 1 && p_tokens[0].type == CSS_TOKEN_IDENT) {
+				const bool start = css_ascii_eq(p_tokens[0].value, "inline-start");
+				if (start || css_ascii_eq(p_tokens[0].value, "inline-end")) {
+					const bool parent_rtl = ctx.parent && ctx.parent->direction == DIRECTION_RTL;
+					v = (start != parent_rtl) ? 1 : 2;
+				}
 			}
-			s.clear = (uint8_t)v;
+			if (p == CSS_PROP_FLOAT) {
+				s.float_side = (uint8_t)v;
+			} else {
+				s.clear = (uint8_t)v;
+			}
 			return true;
+		}
 
 		// ---- Text and fonts ----
 		case CSS_PROP_COLOR:
@@ -1224,6 +1278,14 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return false;
 			}
 			s.text_align = (TextAlign)v;
+			if (p_count == 1 && p_tokens[0].type == CSS_TOKEN_IDENT && css_ascii_eq(p_tokens[0].value, "match-parent")) {
+				// Like inherit, but start and end are the parent's own, as the left or right they are for its direction.
+				s.text_align = ctx.parent ? ctx.parent->text_align : TEXT_ALIGN_START;
+				if (ctx.parent && (s.text_align == TEXT_ALIGN_START || s.text_align == TEXT_ALIGN_END)) {
+					const bool parent_rtl = ctx.parent->direction == DIRECTION_RTL;
+					s.text_align = ((s.text_align == TEXT_ALIGN_START) != parent_rtl) ? TEXT_ALIGN_LEFT : TEXT_ALIGN_RIGHT;
+				}
+			}
 			return true;
 		case CSS_PROP_TEXT_ALIGN_LAST:
 			if (r.accept_ident("auto")) {
@@ -1252,6 +1314,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return false;
 			}
 			s.text_wrap_mode = (TextWrapMode)v;
+			return true;
+		case CSS_PROP_UNICODE_BIDI:
+			if (!kw_only(r, kw_unicode_bidi, v)) {
+				return false;
+			}
+			s.unicode_bidi = (UnicodeBidi)v;
 			return true;
 		case CSS_PROP_WORD_BREAK:
 			if (r.accept_ident("break-word")) {
@@ -2257,6 +2325,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(word_break)
 	LAYOUT(overflow_wrap)
 	LAYOUT(direction)
+	LAYOUT(unicode_bidi)
 	LAYOUT(tab_size)
 	LAYOUT(font_feature_settings)
 	LAYOUT(font_kerning)

@@ -125,7 +125,10 @@ TEST_CASE("[HtmlUI][Style] property table is consistent") {
 	CHECK(css_is_supported_property("margin"));
 	CHECK(css_is_supported_property("word-wrap"));
 	CHECK_FALSE(css_is_supported_property("bogus"));
-	CHECK(css_property_from_name("margin-inline-start") == CSS_PROP_MARGIN_LEFT);
+	CHECK(css_property_from_name("margin-inline-start") == CSS_PROP_MARGIN_INLINE_START); // logical: applied as left or right by direction
+	CHECK(css_logical_to_physical(CSS_PROP_MARGIN_INLINE_START, false) == CSS_PROP_MARGIN_LEFT);
+	CHECK(css_logical_to_physical(CSS_PROP_MARGIN_INLINE_START, true) == CSS_PROP_MARGIN_RIGHT);
+	CHECK(css_property_from_name("margin-block-start") == CSS_PROP_MARGIN_TOP);
 	CHECK(css_is_inherited(CSS_PROP_COLOR));
 	CHECK_FALSE(css_is_inherited(CSS_PROP_WIDTH));
 	CHECK(css_is_shorthand(CSS_PROP_BORDER));

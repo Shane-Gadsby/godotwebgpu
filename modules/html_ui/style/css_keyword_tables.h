@@ -62,6 +62,10 @@ static const CssKeyword kw_text_align[] = {
 static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE } };
 static const CssKeyword kw_ws_collapse[] = { { "collapse", WS_COLLAPSE }, { "preserve", WS_PRESERVE }, { "preserve-breaks", WS_PRESERVE_BREAKS }, { "break-spaces", WS_BREAK_SPACES } };
 static const CssKeyword kw_text_wrap_mode[] = { { "wrap", TEXT_WRAP }, { "nowrap", TEXT_NOWRAP } };
+static const CssKeyword kw_unicode_bidi[] = {
+	{ "normal", UNICODE_BIDI_NORMAL }, { "embed", UNICODE_BIDI_EMBED }, { "isolate", UNICODE_BIDI_ISOLATE }, { "bidi-override", UNICODE_BIDI_BIDI_OVERRIDE },
+	{ "isolate-override", UNICODE_BIDI_ISOLATE_OVERRIDE }, { "plaintext", UNICODE_BIDI_PLAINTEXT }
+};
 static const CssKeyword kw_word_break[] = { { "normal", WORD_BREAK_NORMAL }, { "break-all", WORD_BREAK_BREAK_ALL }, { "keep-all", WORD_BREAK_KEEP_ALL } };
 static const CssKeyword kw_overflow_wrap[] = { { "normal", OVERFLOW_WRAP_NORMAL }, { "break-word", OVERFLOW_WRAP_BREAK_WORD }, { "anywhere", OVERFLOW_WRAP_ANYWHERE } };
 static const CssKeyword kw_direction[] = { { "ltr", DIRECTION_LTR }, { "rtl", DIRECTION_RTL } };
