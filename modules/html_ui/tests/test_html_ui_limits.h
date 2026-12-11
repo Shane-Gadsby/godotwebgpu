@@ -576,7 +576,7 @@ TEST_CASE("[HtmlUI][Limits] the limits start from the project settings and a vie
 	CHECK(a->get_max_dom_nodes() == defaults.max_dom_nodes);
 	CHECK(a->get_max_dom_depth() == defaults.max_dom_depth);
 	CHECK(a->get_update_budget_ms() == defaults.update_budget_ms);
-	CHECK(a->get_allowed_roots() == PackedStringArray({ "res://" }));
+	CHECK(a->get_allowed_roots() == PackedStringArray({ "res://", "user://" }));
 	CHECK_FALSE(a->get_sandbox());
 	a->set_max_dom_nodes(77);
 	CHECK(a->get_max_dom_nodes() == 77);
