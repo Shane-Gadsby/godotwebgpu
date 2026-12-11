@@ -34,6 +34,7 @@
 
 #include "html_view.h"
 
+#include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
@@ -1607,6 +1608,9 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 	for (NodeId node : changed) {
 		p_view._fire("change", node, true, false); // after the loop: a listener may touch the states
 	}
+	if (p_view._alive(p_view.focused) && _is_editable(dom, p_view.focused.id)) {
+		_show_virtual_keyboard(p_view, p_view.focused.id, _state(dom, p_view.focused.id));
+	}
 }
 
 bool FormControls::wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta) {
@@ -1674,6 +1678,7 @@ void FormControls::_update_ime_position(HtmlView &p_view, NodeId p_node, State &
 	p_state.ime_sent = true;
 	p_state.ime_sent_pos = pos;
 	p_state.ime_sent_rect = rect;
+	print_verbose(vformat("HtmlView: IME candidate window at %s, field rectangle %s", pos, rect));
 	ds->window_set_ime_active(true, wid);
 	ds->window_set_ime_position(pos, wid);
 	ds->window_set_ime_rect(rect, wid);
@@ -1772,7 +1777,12 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 		}
 		if (_is_editable(dom, p_new)) {
 			_update_ime_position(p_view, p_new, st);
-			_show_virtual_keyboard(p_view, p_new, st);
+			// A press that focused the field shows the keyboard on its release (mouse_release), like LineEdit: on the web the
+			// keyboard is an element of the page that takes focus, and the release would hand the focus back to the canvas.
+			Input *input = Input::get_singleton();
+			if (!input || !input->is_mouse_button_pressed(MouseButton::LEFT)) {
+				_show_virtual_keyboard(p_view, p_new, st);
+			}
 		}
 		_touch(p_view, p_new);
 	}

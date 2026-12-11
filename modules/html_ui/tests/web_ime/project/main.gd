@@ -16,11 +16,11 @@ func _ready() -> void:
 		input, textarea { box-sizing: border-box; display: block; margin: 20px; width: 400px; font: 24px sans-serif }
 		input { height: 44px }
 		textarea { height: 120px }
-		#pad { height: 700px }
+		#g { margin-top: 60px }
 	</style>
-	<body><input id="f" value="ab"><textarea id="t"></textarea><div id="pad"></div>""")
+	<body><input id="f" value="ab"><textarea id="t"></textarea><input id="g" value="low">""")
 	view.update_now()
-	for id in ["f", "t"]:
+	for id in ["f", "t", "g"]:
 		var el := view.get_element_by_id(id)
 		for type in ["input", "change", "focus", "blur"]:
 			el.add_event_listener(type, func(_e): _log(id + ":" + type))
@@ -47,8 +47,8 @@ func _publish() -> void:
 		"ime_selection": [DisplayServer.ime_get_selection().x, DisplayServer.ime_get_selection().y],
 		"events": events,
 		"focused": focused.get_id() if focused else "",
-		"rect_f": _rect("f"), "rect_t": _rect("t"),
-		"scroll": view.scroll_offset.y,
+		"rect_f": _rect("f"), "rect_t": _rect("t"), "rect_g": _rect("g"),
+		"scroll": view.get_scroll_offset().y,
 		"vk_height": DisplayServer.virtual_keyboard_get_height(),
 		"selection_f": [f.get_selection_range().x, f.get_selection_range().y],
 	}

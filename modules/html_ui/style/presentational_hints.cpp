@@ -66,11 +66,32 @@ HintTag hint_tag(const StringName &p_tag) {
 			const char *name;
 			HintTag tag;
 		} list[] = {
-			{ "body", HT_BODY }, { "table", HT_TABLE }, { "thead", HT_SECTION }, { "tbody", HT_SECTION }, { "tfoot", HT_SECTION },
-			{ "tr", HT_ROW }, { "td", HT_CELL }, { "th", HT_CELL }, { "col", HT_COL }, { "colgroup", HT_COL },
-			{ "caption", HT_CAPTION }, { "div", HT_BLOCK_ALIGN }, { "p", HT_BLOCK_ALIGN },
-			{ "h1", HT_HEADING }, { "h2", HT_HEADING }, { "h3", HT_HEADING }, { "h4", HT_HEADING }, { "h5", HT_HEADING }, { "h6", HT_HEADING },
-			{ "img", HT_IMG }, { "hr", HT_HR }, { "font", HT_FONT }, { "a", HT_A }, { "ol", HT_OL }, { "ul", HT_UL }, { "li", HT_LI },
+			{ "body", HT_BODY },
+			{ "table", HT_TABLE },
+			{ "thead", HT_SECTION },
+			{ "tbody", HT_SECTION },
+			{ "tfoot", HT_SECTION },
+			{ "tr", HT_ROW },
+			{ "td", HT_CELL },
+			{ "th", HT_CELL },
+			{ "col", HT_COL },
+			{ "colgroup", HT_COL },
+			{ "caption", HT_CAPTION },
+			{ "div", HT_BLOCK_ALIGN },
+			{ "p", HT_BLOCK_ALIGN },
+			{ "h1", HT_HEADING },
+			{ "h2", HT_HEADING },
+			{ "h3", HT_HEADING },
+			{ "h4", HT_HEADING },
+			{ "h5", HT_HEADING },
+			{ "h6", HT_HEADING },
+			{ "img", HT_IMG },
+			{ "hr", HT_HR },
+			{ "font", HT_FONT },
+			{ "a", HT_A },
+			{ "ol", HT_OL },
+			{ "ul", HT_UL },
+			{ "li", HT_LI },
 		};
 		for (const auto &e : list) {
 			tags[StringName(e.name)] = e.tag;
@@ -480,6 +501,15 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 					o.add_color("color", *link);
 				}
 			}
+		}
+	}
+	if (tag == HT_TABLE) {
+		// Any of the five `rules` values gives the table the collapsing border model and a hidden border of its own (Blink's
+		// html.css); the `border` attribute below is declared later, so it still wins the style.
+		const String *rules = attr_value(node, "rules");
+		if (rules && (ieq(*rules, "none") || ieq(*rules, "groups") || ieq(*rules, "rows") || ieq(*rules, "cols") || ieq(*rules, "all"))) {
+			o.add("border-collapse", "collapse");
+			o.add("border-style", "hidden");
 		}
 	}
 	for (const Attribute &a : node.attributes) {

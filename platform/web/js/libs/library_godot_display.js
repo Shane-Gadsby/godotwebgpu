@@ -144,9 +144,7 @@ const GodotDisplayVK = {
 		// shrinks it too, which is not a keyboard, so a scaled viewport counts as none.
 		height: function () {
 			const vv = window.visualViewport;
-			const shown = GodotDisplayVK.textinput && GodotDisplayVK.textarea
-				&& (GodotDisplayVK.textinput.style.display !== 'none' || GodotDisplayVK.textarea.style.display !== 'none');
-			if (!vv || !shown || Math.abs(vv.scale - 1) > 0.01) {
+			if (!vv || Math.abs(vv.scale - 1) > 0.01) {
 				return 0;
 			}
 			const covered = window.innerHeight - vv.height - vv.offsetTop;

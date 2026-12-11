@@ -1110,6 +1110,11 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return r.at_end();
 		}
 		case CSS_PROP_TEXT_ALIGN:
+			if (r.accept_ident("-internal-center")) {
+				// What Chrome gives <th>: centred, unless the parent says how to align (a row with `align`), which is kept.
+				s.text_align = ctx.parent && ctx.parent->text_align != TEXT_ALIGN_START ? ctx.parent->text_align : TEXT_ALIGN_CENTER;
+				return r.at_end();
+			}
 			if (!kw_only(r, kw_text_align, v)) {
 				return false;
 			}
