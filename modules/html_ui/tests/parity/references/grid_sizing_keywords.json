@@ -1,0 +1,321 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 360,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 350,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 500,
+   "h": 180,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a1",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 47.406,
+   "h": 180,
+   "text": [
+    [
+     0,
+     0,
+     29.125,
+     20
+    ],
+    [
+     0,
+     20,
+     41.063,
+     20
+    ],
+    [
+     0,
+     40,
+     47.406,
+     20
+    ],
+    [
+     0,
+     60,
+     23.422,
+     20
+    ],
+    [
+     0,
+     80,
+     45.594,
+     20
+    ],
+    [
+     0,
+     100,
+     33.313,
+     20
+    ],
+    [
+     0,
+     120,
+     24.031,
+     20
+    ],
+    [
+     0,
+     140,
+     30.688,
+     20
+    ],
+    [
+     0,
+     160,
+     29.203,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "a2",
+   "tag": "div",
+   "x": 47.406,
+   "y": 0,
+   "w": 339.828,
+   "h": 180,
+   "text": [
+    [
+     47.406,
+     0,
+     339.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "a3",
+   "tag": "div",
+   "x": 387.234,
+   "y": 0,
+   "w": 112.766,
+   "h": 180,
+   "text": [
+    [
+     387.234,
+     0,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 190,
+   "w": 500,
+   "h": 100,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "b1",
+   "tag": "div",
+   "x": 0,
+   "y": 190,
+   "w": 80,
+   "h": 100,
+   "text": [
+    [
+     0,
+     190,
+     74.672,
+     20
+    ],
+    [
+     0,
+     210,
+     75.328,
+     20
+    ],
+    [
+     0,
+     230,
+     45.594,
+     20
+    ],
+    [
+     0,
+     250,
+     61.844,
+     20
+    ],
+    [
+     0,
+     270,
+     64.391,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "b2",
+   "tag": "div",
+   "x": 80,
+   "y": 190,
+   "w": 200,
+   "h": 100,
+   "text": [
+    [
+     80,
+     190,
+     154.5,
+     20
+    ],
+    [
+     80,
+     210,
+     180.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "b3",
+   "tag": "div",
+   "x": 280,
+   "y": 190,
+   "w": 220,
+   "h": 100,
+   "text": [
+    [
+     280,
+     190,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 300,
+   "w": 500,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "c1",
+   "tag": "div",
+   "x": 0,
+   "y": 300,
+   "w": 339.828,
+   "h": 20,
+   "text": [
+    [
+     0,
+     300,
+     339.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(2)",
+   "id": "c2",
+   "tag": "div",
+   "x": 339.828,
+   "y": 300,
+   "w": 55.766,
+   "h": 20,
+   "text": [
+    [
+     339.828,
+     300,
+     55.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 330,
+   "w": 500,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(1)",
+   "id": "d1",
+   "tag": "div",
+   "x": 0,
+   "y": 330,
+   "w": 339.828,
+   "h": 20,
+   "text": [
+    [
+     0,
+     330,
+     339.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(2)",
+   "id": "d2",
+   "tag": "div",
+   "x": 349.828,
+   "y": 330,
+   "w": 55.766,
+   "h": 20,
+   "text": [
+    [
+     349.828,
+     330,
+     55.766,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "grid_sizing_keywords",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

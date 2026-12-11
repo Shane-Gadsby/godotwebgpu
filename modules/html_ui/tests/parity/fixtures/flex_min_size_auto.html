@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_min_size_auto</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;width:200px;margin-bottom:10px}
+#a1{width:100px;flex-shrink:1}
+#b>div{flex:1 1 0}
+#c>div{flex:1 1 0;min-width:0}
+#d{flex-direction:column;height:30px}
+#d>div{height:60px;flex-shrink:1}
+#e{flex-direction:column;height:30px}
+#e>div{height:60px;flex-shrink:1;min-height:0}
+#f>div{overflow:hidden;flex:1 1 0}
+#g>div{width:150px}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">The quick brown fox jumps over the lazy dog</div><div id="a2">Supercalifragilisticexpialidocious</div></div><div class="f" id="b"><div id="b1">Supercalifragilistic</div><div id="b2">x</div></div><div class="f" id="c"><div id="c1">Supercalifragilistic</div><div id="c2">x</div></div><div class="f" id="d"><div id="d1">a</div><div id="d2">b</div></div><div class="f" id="e"><div id="e1">a</div><div id="e2">b</div></div><div class="f" id="f"><div id="f1">Supercalifragilistic</div><div id="f2">x</div></div><div class="f" id="g"><div id="g1">The quick brown fox jumps over the lazy dog</div><div id="g2">The quick brown fox jumps over the lazy dog</div></div>
+</body>
+</html>

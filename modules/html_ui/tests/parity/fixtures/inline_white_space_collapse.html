@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_white_space_collapse</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{width:200px;margin-bottom:6px}
+#b{white-space:nowrap}
+#c{white-space:pre}
+#d{white-space:pre-wrap}
+#e{white-space:pre-line}
+#f{white-space:break-spaces}
+</style>
+</head>
+<body>
+<div id="a">  lots   of    spaces
+and newline  The quick brown fox jumps over the lazy dog  </div><div id="b">  lots   of    spaces
+and newline  The quick brown fox jumps over the lazy dog  </div><div id="c">  lots   of    spaces
+and newline  The quick brown fox jumps over the lazy dog  </div><div id="d">  lots   of    spaces
+and newline  The quick brown fox jumps over the lazy dog  </div><div id="e">  lots   of    spaces
+and newline  The quick brown fox jumps over the lazy dog  </div><div id="f">  lots   of    spaces
+and newline  The quick brown fox jumps over the lazy dog</div>
+</body>
+</html>

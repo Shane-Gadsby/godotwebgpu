@@ -1,0 +1,172 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 196,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 188,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 90,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a1",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 60,
+   "h": 20,
+   "text": [
+    [
+     0,
+     0,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "a2",
+   "tag": "div",
+   "x": 60,
+   "y": 70,
+   "w": 60,
+   "h": 20,
+   "text": [
+    [
+     60,
+     70,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "a3",
+   "tag": "div",
+   "x": 120,
+   "y": 35,
+   "w": 60,
+   "h": 20,
+   "text": [
+    [
+     120,
+     35,
+     9.891,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "a4",
+   "tag": "div",
+   "x": 180,
+   "y": 0,
+   "w": 60,
+   "h": 90,
+   "text": [
+    [
+     180,
+     0,
+     10.344,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 98,
+   "w": 400,
+   "h": 90,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "b1",
+   "tag": "div",
+   "x": 0,
+   "y": 98,
+   "w": 60,
+   "h": 20,
+   "text": [
+    [
+     0,
+     98,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "b2",
+   "tag": "div",
+   "x": 60,
+   "y": 98,
+   "w": 60,
+   "h": 90,
+   "text": [
+    [
+     60,
+     98,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "b3",
+   "tag": "div",
+   "x": 120,
+   "y": 98,
+   "w": 60,
+   "h": 20,
+   "text": [
+    [
+     120,
+     98,
+     9.891,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "flex_align_self",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

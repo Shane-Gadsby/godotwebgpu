@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_fixed</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{position:fixed;top:10px;left:10px;width:100px;height:50px}
+#b{position:fixed;bottom:0;right:0;width:200px;height:20px}
+#c{position:fixed;top:100px;left:0;right:0;height:10px}
+#d{position:fixed;width:50px;height:50px;top:200px;margin-left:30px}
+#wrap{position:relative;margin:100px;height:50px}
+#wrap>div{position:fixed;top:300px;left:300px;width:20px;height:20px}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="wrap"><div id="e">e</div></div>
+</body>
+</html>

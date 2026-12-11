@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_minmax</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;width:400px;margin-bottom:10px}
+.g>div{height:20px}
+#a{grid-template-columns:minmax(100px,1fr) minmax(50px,100px)}
+#b{grid-template-columns:minmax(200px,1fr) 1fr 1fr}
+#c{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#d{grid-template-columns:minmax(auto,100px) 1fr}
+#e{grid-template-columns:repeat(2,minmax(120px,1fr))}
+#f{grid-template-columns:minmax(10px,2fr) minmax(10px,1fr)}
+</style>
+</head>
+<body>
+<div class="g" id="a"><div id="a1">1</div><div id="a2">2</div></div><div class="g" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></div><div class="g" id="c"><div id="c1">The quick brown fox jumps over the lazy dog</div><div id="c2">x</div></div><div class="g" id="d"><div id="d1">The quick brown fox jumps over the lazy dog</div><div id="d2">x</div></div><div class="g" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div><div id="e4">4</div></div><div class="g" id="f"><div id="f1">1</div><div id="f2">2</div></div>
+</body>
+</html>
