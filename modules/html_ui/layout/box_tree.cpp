@@ -30,6 +30,8 @@
 
 #include "layout_internal.h"
 
+#include "../paint/display_list_builder.h"
+
 #include "core/io/resource_loader.h"
 #include "scene/resources/texture.h"
 
@@ -44,8 +46,9 @@
 //   input, textarea, select, progress, meter. Their intrinsic size is computed here (images from their texture when the
 //   src is a loadable resource path, else from the width/height attributes; form controls from the font). `button` is
 //   an ordinary inline-block box with its children; the UA stylesheet gives it its padding and border.
-// - An inline element that has in-flow block-level children is generated as a block container (a simplification of
-//   the spec's block-in-inline splitting; the block-level child gets the same position either way).
+// - An inline element that has in-flow block-level children is split around them (CSS 2 section 9.2.1.1, `hoist_block`):
+//   the pieces and the blocks become siblings in the enclosing block container, and the pieces' runs get anonymous
+//   blocks in fix_up_container() as any inline run next to a block.
 // - display: table is a block container (tables are a later phase).
 // - ::marker: `outside` markers are a separate out-of-flow-like child box the list item positions after its first line is
 //   known; `inside` markers are the first inline child.
@@ -259,8 +262,8 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
 		String src = attr_or_empty(dom, p_node, "src");
-		if (src.begins_with("res://") || src.begins_with("uid://") || src.begins_with("user://")) {
-			Ref<Texture2D> tex = ResourceLoader::load(src, "Texture2D");
+		if (!src.is_empty()) {
+			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path);
 			if (tex.is_valid()) {
 				natural = Vector2(tex->get_width(), tex->get_height());
 			}
@@ -371,7 +374,12 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	Box &bx = p_ctx.b(p_box);
 	bx.intrinsic_size = size;
 	bx.intrinsic_ratio = ratio;
-	if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
+	// Form controls have an intrinsic size but no intrinsic ratio in Chrome: an <input> with a width and no height keeps its
+	// own height.
+	const bool form_control = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
+	if (form_control) {
+		bx.intrinsic_ratio = 0.0f;
+	} else if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
 		bx.intrinsic_ratio = size.x / size.y;
 	}
 }
@@ -535,30 +543,52 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	}
 }
 
-bool has_block_level_child(FlowCtx &p_ctx, NodeId p_element) {
-	const Dom &dom = p_ctx.dom;
-	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		if (dom.get(c).type != NODE_ELEMENT) {
-			continue;
-		}
-		const ComputedStyle *cs = p_ctx.styles.get(dom, c);
-		if (!cs) {
-			continue;
-		}
-		if (cs->display == DISPLAY_CONTENTS) {
-			if (has_block_level_child(p_ctx, c)) {
-				return true;
-			}
-			continue;
-		}
-		if (cs->position == POSITION_ABSOLUTE || cs->position == POSITION_FIXED || cs->float_side != 0) {
-			continue;
-		}
-		if (is_block_level_display(cs->display)) {
-			return true;
-		}
+// The piece of a split inline that currently receives content (the box itself when it was never split).
+BoxId split_tail_of(FlowCtx &p_ctx, BoxId p_box) {
+	const Box &bx = p_ctx.b(p_box);
+	BoxId primary = bx.split_primary != INVALID_BOX ? bx.split_primary : p_box;
+	BoxId tail = p_ctx.b(primary).split_tail;
+	return tail != INVALID_BOX ? tail : p_box;
+}
+
+// A block-level child of an inline box (CSS 2 section 9.2.1.1): the inline boxes from the child up to the enclosing block
+// container are broken, the block becomes a sibling of the topmost piece in that container, and a new piece of every
+// broken inline (no start edge; the broken one loses its end edge) follows it and receives the rest of the content.
+// Returns the innermost new piece, where the caller continues.
+BoxId hoist_block(FlowCtx &p_ctx, BoxId p_inline, NodeId p_node, const ComputedStyle *p_style, Display p_display) {
+	LocalVector<BoxId> chain; // innermost first
+	BoxId a = p_inline;
+	while (a != INVALID_BOX && p_ctx.b(a).type == BOX_INLINE && p_ctx.b(a).pseudo == PSEUDO_ELEMENT_NONE && !p_ctx.b(a).anonymous) {
+		chain.push_back(a);
+		a = p_ctx.b(a).parent;
 	}
-	return false;
+	BoxId container = a;
+	if (container == INVALID_BOX) {
+		return INVALID_BOX;
+	}
+	BoxId blk = build_element_box(p_ctx, container, p_node, p_style, p_display, false, false);
+	BoxId above = container;
+	BoxId innermost = p_inline;
+	for (int i = (int)chain.size() - 1; i >= 0; i--) {
+		Box &old = p_ctx.b(chain[i]);
+		old.no_end_edge = true;
+		BoxId primary = old.split_primary != INVALID_BOX ? old.split_primary : chain[i];
+		BoxId piece = add_box(p_ctx, BOX_INLINE, old.node, old.style, PSEUDO_ELEMENT_NONE, false);
+		Box &pb = p_ctx.b(piece);
+		pb.inline_level = true;
+		pb.split_primary = primary;
+		pb.no_start_edge = true;
+		p_ctx.b(primary).split_tail = piece;
+		append_child_box(p_ctx, above, piece);
+		LocalVector<BoxId> &group = p_ctx.tree.split_groups[primary];
+		group.push_back(piece);
+		if (blk != INVALID_BOX) {
+			group.push_back(blk);
+		}
+		above = piece;
+		innermost = piece;
+	}
+	return innermost;
 }
 
 BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
@@ -569,9 +599,6 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 		return INVALID_BOX;
 	}
 	Display d = p_display;
-	if (d == DISPLAY_INLINE && !replaced && has_block_level_child(p_ctx, p_node)) {
-		d = DISPLAY_BLOCK; // Block-in-inline simplification (see the file comment).
-	}
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool inline_level = false;
 	switch (d) {
@@ -606,10 +633,19 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	append_child_box(p_ctx, p_parent, id);
+	if (!p_parent_flex_or_grid && p_style->float_side != 0 && p_style->position != POSITION_ABSOLUTE && p_style->position != POSITION_FIXED) {
+		// Block layout looks ahead for floats in a subtree only where there are some.
+		for (BoxId a = p_parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+			p_ctx.b(a).contains_float = true;
+			if (p_ctx.b(a).establishes_bfc) {
+				break;
+			}
+		}
+	}
 
 	if (replaced) {
 		compute_replaced_intrinsics(p_ctx, id, p_node);
@@ -633,14 +669,16 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	}
 	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);
 	build_children(p_ctx, id, p_node, flex_or_grid);
-	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
+	build_pseudo(p_ctx, split_tail_of(p_ctx, id), p_node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
 	return id;
 }
 
-void build_children(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, bool p_parent_flex_or_grid) {
+void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
 	const Dom &dom = p_ctx.dom;
+	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
 	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		const Node &cn = dom.get(c);
 		if (cn.type == NODE_TEXT) {
 			if (cn.text.is_empty()) {
@@ -690,6 +728,14 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, bool p_par
 			continue;
 		}
 		open_run = INVALID_BOX;
+		if (!p_parent_flex_or_grid && is_block_level_display(d) && cs->position != POSITION_ABSOLUTE && cs->position != POSITION_FIXED && cs->float_side == 0) {
+			const Box &pb = p_ctx.b(p_parent);
+			if (pb.type == BOX_INLINE && pb.pseudo == PSEUDO_ELEMENT_NONE && !pb.anonymous) {
+				if (hoist_block(p_ctx, p_parent, c, cs, d) != INVALID_BOX) {
+					continue;
+				}
+			}
+		}
 		build_element_box(p_ctx, p_parent, c, cs, d, p_parent_flex_or_grid, false);
 	}
 }
@@ -705,7 +751,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 		bool has_inline = false;
 		for (BoxId k : kids) {
 			Box &kb = p_ctx.b(k);
-			if (p_ctx.is_out_of_flow(k)) {
+			if (p_ctx.is_out_of_flow(k) || p_ctx.is_float(k)) {
 				continue;
 			}
 			if (kb.inline_level) {
@@ -727,7 +773,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 				bool real = false;
 				for (BoxId r : run) {
 					Box &rb = p_ctx.b(r);
-					if (p_ctx.is_out_of_flow(r)) {
+					if (p_ctx.is_out_of_flow(r) || p_ctx.is_float(r)) {
 						continue;
 					}
 					if (rb.type == BOX_TEXT && rb.pseudo == PSEUDO_ELEMENT_NONE && rb.node != INVALID_NODE) {
@@ -741,7 +787,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 				}
 				if (!real) {
 					for (BoxId r : run) {
-						if (p_ctx.is_out_of_flow(r)) {
+						if (p_ctx.is_out_of_flow(r) || p_ctx.is_float(r)) {
 							result.push_back(r);
 						}
 					}
@@ -751,13 +797,18 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 				ComputedStyle *as = p_ctx.make_anonymous_style(p_ctx.b(p_box).style, DISPLAY_BLOCK);
 				BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 				p_ctx.b(anon).has_inline_children = true;
+				for (BoxId r : run) {
+					if (p_ctx.is_float(r) || p_ctx.b(r).contains_float) {
+						p_ctx.b(anon).contains_float = true;
+					}
+				}
 				relink_children(p_ctx, anon, run);
 				result.push_back(anon);
 				run.clear();
 			};
 			for (BoxId k : kids) {
 				Box &kb = p_ctx.b(k);
-				bool in_run = kb.inline_level || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k));
+				bool in_run = kb.inline_level || p_ctx.is_float(k) || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k));
 				if (in_run) {
 					run.push_back(k);
 				} else {
@@ -810,6 +861,15 @@ bool FlowCtx::is_out_of_flow(BoxId p_box) {
 		return true;
 	}
 	return is_outside_marker(p_box);
+}
+
+bool FlowCtx::is_float(BoxId p_box) {
+	const Box &bx = tree.boxes[p_box];
+	if (!bx.style || bx.type == BOX_TEXT || bx.style->float_side == 0 || bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED || is_outside_marker(p_box)) {
+		return false;
+	}
+	// Flex and grid items are blockified and never float.
+	return bx.parent == INVALID_BOX || (tree.boxes[bx.parent].type != BOX_FLEX && tree.boxes[bx.parent].type != BOX_GRID);
 }
 
 bool FlowCtx::establishes_positioned_cb(BoxId p_box) {

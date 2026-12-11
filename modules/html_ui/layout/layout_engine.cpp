@@ -462,11 +462,26 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	BlockMargins margins;
 	bool empty = false;
+	FloatContext icb_floats; // the initial block formatting context
+	eng.float_ctx = &icb_floats;
+	eng.float_origin = Vector2();
 	layout_block_children(0, 0.0f, 0.0f, p_viewport.x, p_viewport.y, false, false, margins, empty);
+	eng.float_ctx = nullptr;
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);
 	apply_relative_offsets();
+	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : tree.split_groups) {
+		Rect2 u = b(kv.key).border_rect;
+		for (BoxId m : kv.value) {
+			// getBoundingClientRect() leaves out the empty rectangles after the first (CSSOM View).
+			const Rect2 &r = b(m).border_rect;
+			if (r.size.x > 0.0f && r.size.y > 0.0f) {
+				u = u.merge(r);
+			}
+		}
+		b(kv.key).border_rect = u;
+	}
 	Rect2 ink = compute_overflow(*this, 0);
 	tree.document_scroll_size = Vector2(MAX(p_viewport.x, ink.position.x + ink.size.x), MAX(p_viewport.y, ink.position.y + ink.size.y));
 }

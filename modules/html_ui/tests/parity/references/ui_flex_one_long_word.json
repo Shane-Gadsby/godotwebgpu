@@ -1,0 +1,185 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 160,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 160,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "row",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 360,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 45.016,
+   "h": 66,
+   "text": [
+    [
+     3,
+     3,
+     39.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 45.016,
+   "y": 0,
+   "w": 373.703,
+   "h": 66,
+   "text": [
+    [
+     48.016,
+     3,
+     367.703,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 418.719,
+   "y": 0,
+   "w": 52.406,
+   "h": 66,
+   "text": [
+    [
+     421.719,
+     3,
+     27.688,
+     20
+    ],
+    [
+     421.719,
+     23,
+     28.328,
+     20
+    ],
+    [
+     421.719,
+     43,
+     46.406,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "row2",
+   "tag": "div",
+   "x": 0,
+   "y": 74,
+   "w": 360,
+   "h": 86,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 74,
+   "w": 120,
+   "h": 86,
+   "text": [
+    [
+     3,
+     77,
+     39.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "e",
+   "tag": "div",
+   "x": 120,
+   "y": 74,
+   "w": 120,
+   "h": 86,
+   "text": [
+    [
+     123,
+     77,
+     105.953,
+     20
+    ],
+    [
+     123,
+     97,
+     113.688,
+     20
+    ],
+    [
+     123,
+     117,
+     113.844,
+     20
+    ],
+    [
+     123,
+     137,
+     34.234,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "f",
+   "tag": "div",
+   "x": 240,
+   "y": 74,
+   "w": 120,
+   "h": 86,
+   "text": [
+    [
+     243,
+     77,
+     111.422,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_flex_one_long_word",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

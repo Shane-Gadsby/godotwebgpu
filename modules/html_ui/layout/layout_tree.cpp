@@ -60,6 +60,7 @@ void LayoutTree::clear() {
 	anonymous_styles.clear();
 	node_to_box.clear();
 	positioned_children.clear();
+	split_groups.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
 	document_scroll_size = Vector2();
@@ -263,7 +264,11 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		}
 		Array &arr = text_rects[parent];
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
-			arr.push_back(rect_array(bx.text_fragments[f].rect));
+			const TextFragment &tf = bx.text_fragments[f];
+			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
+				arr.push_back(rect_array(Rect2(tf.rect.position, Size2(tf.unclipped_width, tf.rect.size.y))));
+			}
+			arr.push_back(rect_array(tf.rect));
 		}
 	}
 
@@ -275,7 +280,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = boxes[id];
-		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
+		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
 			Dictionary e;
 			e["path"] = element_path(p_dom, bx.node);
 			e["id"] = String(p_dom.get(bx.node).id);

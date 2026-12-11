@@ -1,0 +1,93 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 196,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 190,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(1)",
+   "id": "i1",
+   "tag": "input",
+   "x": 0,
+   "y": 0,
+   "w": 158,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(2)",
+   "id": "i2",
+   "tag": "input",
+   "x": 0,
+   "y": 32,
+   "w": 208,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 64,
+   "w": 300,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>input:nth-child(1)",
+   "id": "i3",
+   "tag": "input",
+   "x": 0,
+   "y": 64,
+   "w": 300,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>textarea:nth-child(4)",
+   "id": "t",
+   "tag": "textarea",
+   "x": 0,
+   "y": 96,
+   "w": 156,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(5)",
+   "id": "i4",
+   "tag": "input",
+   "x": 0,
+   "y": 158,
+   "w": 102,
+   "h": 32,
+   "text": []
+  }
+ ],
+ "fixture": "ui2_input_sizes",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

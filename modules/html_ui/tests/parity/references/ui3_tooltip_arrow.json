@@ -1,0 +1,67 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 158,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 60,
+   "w": 800,
+   "h": 38,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "h",
+   "tag": "div",
+   "x": 60,
+   "y": 60,
+   "w": 98,
+   "h": 38,
+   "text": [
+    [
+     69,
+     69,
+     45.203,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "tip",
+   "tag": "div",
+   "x": 109,
+   "y": 23,
+   "w": 140.484,
+   "h": 30,
+   "text": [
+    [
+     118,
+     28,
+     122.484,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui3_tooltip_arrow",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

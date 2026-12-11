@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_flex_nested_wrap_text</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#row{display:flex;width:500px;border:1px solid #000}
+#side{width:120px;padding:8px}
+#main{flex:1;display:flex;flex-direction:column;padding:8px}
+#main p{margin:0 0 6px}
+#sub{display:flex;gap:8px}
+#sub>div{flex:1;border:1px solid #888;padding:4px}
+</style>
+</head>
+<body>
+<div id="row"><div id="side">Sidebar text that wraps onto lines</div><div id="main"><p id="t1">The quick brown fox jumps over the lazy dog and keeps running</p><p id="t2">Second paragraph shorter.</p><div id="sub"><div id="s1">Alpha beta gamma delta epsilon</div><div id="s2">Zeta eta theta</div></div></div></div>
+</body>
+</html>

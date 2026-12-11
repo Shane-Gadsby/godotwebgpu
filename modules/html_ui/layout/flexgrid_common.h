@@ -188,8 +188,9 @@ inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, cons
 		r.pbv = pb_vertical(b);
 	}
 	const ComputedStyle &s = *e.box(p_box).style;
-	const float forced_w = e.box(p_box).forced_width;
-	const float forced_h = e.box(p_box).forced_height;
+	// A size imposed through the available space (positioned boxes with both insets) as well as one set on the box.
+	const float forced_w = p_space.forced_width >= 0.0f ? p_space.forced_width : e.box(p_box).forced_width;
+	const float forced_h = p_space.forced_height >= 0.0f ? p_space.forced_height : e.box(p_box).forced_height;
 	float w;
 	if (forced_w >= 0.0f) {
 		w = forced_w;

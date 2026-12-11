@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_nested_percent_widths</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#a{width:80%;margin:0 auto;border:1px solid #000}
+#b{width:50%;margin-left:auto;padding:10px}
+#c{width:50%;float:none;border:2px solid #444}
+#d{display:inline-block;width:40%}
+#e{display:inline-block;width:40%}
+</style>
+</head>
+<body>
+<div id="a"><div id="b"><div id="c">Quarter width</div></div><div id="p"><span id="d">Left col</span><span id="e">Right col</span></div></div>
+</body>
+</html>

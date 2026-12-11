@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_height_chain_flex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+#bar{height:40px;flex:none;padding:10px}
+#content{flex:1;display:flex}
+#left{width:150px}
+#center{flex:1;padding:8px}
+#foot{flex:none;height:30px}
+</style>
+</head>
+<body>
+<div id="bar">Top bar</div><div id="content"><div id="left">Left</div><div id="center">Centre content fills the rest of the page both ways</div></div><div id="foot">Footer</div>
+</body>
+</html>

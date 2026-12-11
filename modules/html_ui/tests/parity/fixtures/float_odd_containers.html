@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>float_odd_containers</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#c{width:300px}
+.f{float:left;width:50px;height:30px}
+#ib{display:inline-block;width:150px;border:1px solid #000}
+#li{width:300px}
+#fx{float:left;display:flex;gap:4px;margin-right:6px}
+#fx>div{width:20px;height:20px}
+#ab{position:absolute;left:200px;top:100px;width:100px}
+</style>
+</head>
+<body>
+<div id="c"><span id="ib"><span class="f" id="f1"></span>text in inline block with a float</span> after<ul id="li"><li id="l1"><span class="f" id="f2"></span>list item text beside a float inside</li></ul><div id="fx"><div id="x1"></div><div id="x2"></div></div>text next to flex float<div id="ab"><div class="f" id="f3"></div>abs with float</div></div>
+</body>
+</html>
