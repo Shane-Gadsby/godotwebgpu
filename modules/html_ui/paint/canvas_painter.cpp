@@ -969,7 +969,6 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 }
 
-
 // Everything a draw op puts on the canvas, and nothing else (no box ids, no list positions), so that the key of a run of ops
 // stays the same when the ops around it come and go.
 uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {

@@ -180,7 +180,10 @@ public:
 	// was recorded). Returns false and fills r_error on the first problem.
 	bool check_integrity(String &r_error) const;
 
-	~CanvasPainter() { clear(); free_resources(); }
+	~CanvasPainter() {
+		clear();
+		free_resources();
+	}
 
 	static void free_shared_shader();
 
