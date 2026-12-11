@@ -87,6 +87,7 @@ private:
 	Vector<Ref<CssStyleSheet>> stylesheets;
 	bool user_agent_stylesheet = true;
 	bool focus_on_click = true;
+	bool script_handlers_enabled = true;
 	String base_path;
 
 	// ---- The pipeline ----
@@ -252,6 +253,8 @@ public:
 	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
+	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
+	bool get_script_handlers_enabled() const { return script_handlers_enabled; }
 
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);

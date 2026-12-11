@@ -174,6 +174,18 @@ public:
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
+	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
+	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
+	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).
+	LocalVector<Ref<RefCounted>> fonts_in_use; // Fonts (RefCounted so this header needs no font.h)
+	void keep_font(const Ref<RefCounted> &p_font) {
+		for (uint32_t i = 0; i < fonts_in_use.size(); i++) {
+			if (fonts_in_use[i] == p_font) {
+				return;
+			}
+		}
+		fonts_in_use.push_back(p_font);
+	}
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	void clear(); // frees shaped text RIDs and anonymous styles

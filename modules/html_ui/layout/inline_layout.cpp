@@ -441,6 +441,7 @@ struct InlineBuilder {
 				if (fm.font.is_null()) {
 					continue;
 				}
+				ctx.tree.keep_font(fm.font);
 				ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text, fm.font->get_rids(), fm.size, parse_features(s), String());
 			} else if (it.kind == ITEM_ATOMIC) {
 				ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
@@ -448,6 +449,7 @@ struct InlineBuilder {
 				const ComputedStyle &s = ctx.st(it.box);
 				FontMetricsPx fm = ctx.font_metrics(s);
 				if (fm.font.is_valid()) {
+					ctx.tree.keep_font(fm.font);
 					ts->shaped_text_add_string(ifc.para, "\n", fm.font->get_rids(), fm.size, Dictionary(), String());
 				}
 			}

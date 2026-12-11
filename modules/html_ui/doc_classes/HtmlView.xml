@@ -142,6 +142,9 @@
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view.
 		</member>
+		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
+			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
+		</member>
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
 		</member>

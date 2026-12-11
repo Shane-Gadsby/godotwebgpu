@@ -541,6 +541,9 @@ void HtmlUIEditor::_build_ui() {
 		// Top-left anchors, sized by _update_stage_size(): with full-rect anchors the scaled stage makes Godot resolve the size
 		// as stage size / scale, so the page was laid out far wider than the device size and cut off at the right.
 		view->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
+		// A click in the preview selects an element: the page's own on:<type> handlers must not run (and warn that the
+		// editor has no such method).
+		view->set("script_handlers_enabled", false);
 		stage->add_child(view);
 		view->connect("html_event", callable_mp(this, &HtmlUIEditor::_on_html_event));
 	} else {

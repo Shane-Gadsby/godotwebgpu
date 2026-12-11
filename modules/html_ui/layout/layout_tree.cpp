@@ -55,6 +55,7 @@ void LayoutTree::clear() {
 		}
 	}
 	boxes.clear();
+	fonts_in_use.clear(); // after the shaped text is freed
 	for (ComputedStyle *s : anonymous_styles) {
 		memdelete(s);
 	}
