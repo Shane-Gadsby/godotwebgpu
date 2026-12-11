@@ -72,6 +72,15 @@ private:
 		Vector2 last_press_pos;
 		int32_t word_anchor_start = 0; // Double-click drag keeps whole words.
 		int32_t word_anchor_end = 0;
+		struct Snapshot {
+			String value;
+			int32_t caret = 0;
+		};
+		Vector<Snapshot> undo;
+		Vector<Snapshot> redo;
+		bool last_edit_typing = false;
+		uint64_t last_edit_ms = 0;
+		int32_t last_edit_caret = -1;
 		String ime_text;
 		Vector2i ime_selection;
 		bool initialised = false;
@@ -122,6 +131,7 @@ private:
 	int _index_at(const State &p_state, const Vector2 &p_view_pos) const;
 	int _move_horizontal(const Dom &p_dom, NodeId p_node, const String &p_value, int p_from, bool p_forward, bool p_word) const;
 	bool _text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	bool _undo_redo(HtmlView &p_view, NodeId p_node, State &p_state, bool p_redo);
 	void _touch(HtmlView &p_view, NodeId p_node);
 	void _commit_change(HtmlView &p_view, NodeId p_node);
 	void _submit_implicitly(HtmlView &p_view, NodeId p_node);

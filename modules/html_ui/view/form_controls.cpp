@@ -545,6 +545,8 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 			State &st = _state(dom, p_node);
 			st.caret = st.anchor = v.length();
 			st.want_scroll = true;
+			st.undo.clear();
+			st.redo.clear();
 			_touch(p_view, p_node);
 		} break;
 		case KIND_RANGE: {
@@ -825,6 +827,22 @@ bool FormControls::_replace_range(HtmlView &p_view, NodeId p_node, State &p_stat
 		return false;
 	}
 	const String nv = value.substr(0, p_from) + ins + value.substr(p_to);
+	// Undo history: a run of single characters typed one after the other is one step.
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	const bool typing = ins.length() == 1 && p_from == p_to;
+	if (!(typing && p_state.last_edit_typing && now - p_state.last_edit_ms < 1000 && p_state.last_edit_caret == p_from)) {
+		State::Snapshot snap;
+		snap.value = value;
+		snap.caret = p_state.caret;
+		p_state.undo.push_back(snap);
+		if (p_state.undo.size() > 100) {
+			p_state.undo.remove_at(0);
+		}
+	}
+	p_state.redo.clear();
+	p_state.last_edit_typing = typing;
+	p_state.last_edit_ms = now;
+	p_state.last_edit_caret = p_from + ins.length();
 	_write_text_value(p_view, p_node, nv);
 	p_state.caret = p_state.anchor = p_from + ins.length();
 	p_state.want_scroll = true;
@@ -1066,6 +1084,12 @@ bool FormControls::_text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEve
 				return true;
 			}
 			break;
+		case Key::Z:
+		case Key::Y:
+			if (ctrl && !readonly) {
+				return _undo_redo(p_view, p_node, st, kc == Key::Y || shift);
+			}
+			break;
 		case Key::V:
 			if (ctrl) {
 				if (!readonly) {
@@ -1088,6 +1112,27 @@ bool FormControls::_text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEve
 		return true;
 	}
 	return false;
+}
+
+bool FormControls::_undo_redo(HtmlView &p_view, NodeId p_node, State &p_state, bool p_redo) {
+	Vector<State::Snapshot> &from = p_redo ? p_state.redo : p_state.undo;
+	Vector<State::Snapshot> &to = p_redo ? p_state.undo : p_state.redo;
+	if (from.is_empty() || is_disabled(p_view.dom, p_node)) {
+		return true;
+	}
+	State::Snapshot target = from[from.size() - 1];
+	from.remove_at(from.size() - 1);
+	State::Snapshot now;
+	now.value = _get_text_value(p_view.dom, p_node);
+	now.caret = p_state.caret;
+	to.push_back(now);
+	_write_text_value(p_view, p_node, target.value);
+	p_state.caret = p_state.anchor = CLAMP(target.caret, 0, target.value.length());
+	p_state.last_edit_typing = false;
+	p_state.want_scroll = true;
+	_touch(p_view, p_node);
+	p_view._fire("input", p_node, true, false);
+	return true;
 }
 
 bool FormControls::_number_step_key(HtmlView &p_view, NodeId p_node, State &p_state, int p_direction) {
@@ -1455,34 +1500,39 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, const Ref<InputE
 
 void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
 	Dom &dom = p_view.dom;
-	for (KeyValue<NodeId, State> &kv : states) {
-		State &st = kv.value;
-		if (!st.dragging && !st.range_dragging) {
+	// Events fired below run script, which may add states: walk a copy of the keys.
+	LocalVector<NodeId> active;
+	for (const KeyValue<NodeId, State> &kv : states) {
+		if (kv.value.dragging || kv.value.range_dragging) {
+			active.push_back(kv.key);
+		}
+	}
+	for (NodeId node : active) {
+		State *sp = states.getptr(node);
+		if (!sp || !dom.is_alive(node, sp->generation)) {
 			continue;
 		}
-		if (!dom.is_alive(kv.key, st.generation)) {
-			continue;
-		}
+		State &st = *sp;
 		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
 			st.dragging = false;
 			st.range_dragging = false;
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(kv.key);
+		HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
 		if (!it) {
 			continue;
 		}
 		const Vector2 pos = p_event->get_position() + p_view._scroll_of_ancestors(it->value);
 		if (st.range_dragging) {
-			if (_set_range_from_x(p_view, kv.key, pos.x, true)) {
+			if (_set_range_from_x(p_view, node, pos.x, true)) {
 				st.range_changed = true;
 			}
 			continue;
 		}
-		const int idx = MIN(_get_text_value(dom, kv.key).length(), _index_at(st, pos));
+		const int idx = MIN(_get_text_value(dom, node).length(), _index_at(st, pos));
 		if (st.click_count >= 2) {
 			// Dragging after a double or triple click selects whole words (or lines).
-			const String value = _get_text_value(dom, kv.key);
+			const String value = _get_text_value(dom, node);
 			int s = idx, e = idx;
 			if (st.click_count == 2) {
 				const int len = value.length();
@@ -1496,13 +1546,13 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 			}
 			if (idx < st.word_anchor_start) {
 				st.anchor = st.word_anchor_end;
-				_set_caret(p_view, kv.key, st, st.click_count == 2 ? s : idx, true);
+				_set_caret(p_view, node, st, st.click_count == 2 ? s : idx, true);
 			} else {
 				st.anchor = st.word_anchor_start;
-				_set_caret(p_view, kv.key, st, st.click_count == 2 ? e : MAX(idx, st.word_anchor_end), true);
+				_set_caret(p_view, node, st, st.click_count == 2 ? e : MAX(idx, st.word_anchor_end), true);
 			}
 		} else if (idx != st.caret) {
-			_set_caret(p_view, kv.key, st, idx, true);
+			_set_caret(p_view, node, st, idx, true);
 		}
 	}
 }
@@ -1512,16 +1562,20 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		return;
 	}
 	Dom &dom = p_view.dom;
+	LocalVector<NodeId> changed;
 	for (KeyValue<NodeId, State> &kv : states) {
 		State &st = kv.value;
 		st.dragging = false;
 		if (st.range_dragging) {
 			st.range_dragging = false;
 			if (st.range_changed && dom.is_alive(kv.key, st.generation)) {
-				p_view._fire("change", kv.key, true, false);
+				changed.push_back(kv.key);
 			}
 			st.range_changed = false;
 		}
+	}
+	for (NodeId node : changed) {
+		p_view._fire("change", node, true, false); // after the loop: a listener may touch the states
 	}
 }
 

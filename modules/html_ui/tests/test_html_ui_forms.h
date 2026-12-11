@@ -239,6 +239,27 @@ TEST_CASE("[HtmlUI][Forms] maxlength, readonly and disabled") {
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Forms] undo and redo") {
+	HtmlView *view = make_view("<input id='a' value='base'>");
+	Ref<HtmlElement> a = el(view, "a");
+	a->focus();
+	press(view, Key::END);
+	type_text(view, "abc"); // one run of typing is one step
+	CHECK(a->get_value() == "baseabc");
+	press(view, Key::Z, false, true);
+	CHECK(a->get_value() == "base");
+	press(view, Key::Z, false, true); // nothing older
+	CHECK(a->get_value() == "base");
+	press(view, Key::Y, false, true);
+	CHECK(a->get_value() == "baseabc");
+	press(view, Key::BACKSPACE);
+	press(view, Key::Z, false, true);
+	CHECK(a->get_value() == "baseabc");
+	press(view, Key::Z, true, true); // ctrl+shift+Z redoes too
+	CHECK(a->get_value() == "baseab");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Forms] textarea: newlines, caret lines and the value") {
 	HtmlView *view = make_view("<textarea id='t' rows='4' cols='20'></textarea>");
 	Ref<HtmlElement> t = el(view, "t");
