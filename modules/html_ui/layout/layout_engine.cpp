@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "paragraph_cache.h"
 
 // LayoutEngine: the entry point, the layout_box dispatch, intrinsic sizes and the box-model helpers shared by every
 // formatting context.
@@ -549,9 +550,7 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 				p_ts->free_rid(bx.text_fragments[f].shaped);
 			}
 		}
-		if (bx.paragraph.is_valid()) {
-			p_ts->free_rid(bx.paragraph);
-		}
+		paragraph_cache_release(bx.paragraph);
 	}
 	if (bx.node != INVALID_NODE) {
 		HashMap<NodeId, BoxId>::Iterator it = p_tree.node_to_box.find(bx.node);

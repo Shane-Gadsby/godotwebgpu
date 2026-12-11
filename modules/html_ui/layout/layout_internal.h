@@ -46,6 +46,12 @@
 
 namespace HtmlUI {
 
+// 64-bit hash combining (cache keys: a collision would show the wrong text, so 32 bits are not enough).
+_FORCE_INLINE_ uint64_t mix64(uint64_t p_hash, uint64_t p_value) {
+	uint64_t h = (p_hash ^ p_value) * 0x9E3779B97F4A7C15ull;
+	return h ^ (h >> 29);
+}
+
 _FORCE_INLINE_ float snap_lu(float p_v) { return Math::round(p_v * 64.0f) / 64.0f; }
 _FORCE_INLINE_ float floor_lu(float p_v) { return Math::floor(p_v * 64.0f) / 64.0f; }
 _FORCE_INLINE_ float ceil_lu(float p_v) { return Math::ceil(p_v * 64.0f - 0.01f) / 64.0f; }

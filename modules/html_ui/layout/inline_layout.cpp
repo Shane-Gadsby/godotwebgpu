@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "paragraph_cache.h"
 
 #include "servers/text/text_server.h"
 
@@ -430,7 +431,8 @@ struct InlineBuilder {
 	// ---- Shaping and the per-character tables.
 	void shape() {
 		const ComputedStyle &rs = ctx.st(ifc.root);
-		ifc.para = ts->create_shaped_text(ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+		// A paragraph shaped from the same runs before is reused (paragraph_cache.h); the signature lists what shaping reads.
+		uint64_t signature = ifc.rtl ? 1 : 2;
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT) {
 				if (it.end == it.start) {
@@ -441,16 +443,57 @@ struct InlineBuilder {
 				if (fm.font.is_null()) {
 					continue;
 				}
-				ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text, fm.font->get_rids(), fm.size, parse_features(s), String());
+				signature = mix64(signature, 0x54);
+				signature = mix64(signature, fm.font->get_instance_id());
+				signature = mix64(signature, (uint64_t)fm.size);
+				signature = mix64(signature, s.font_kerning ? 1 : 0);
+				if (!s.font_feature_settings.is_empty()) {
+					signature = mix64(signature, s.font_feature_settings.hash64());
+				}
+				const String &text = ctx.b(it.box).text;
+				signature = mix64(signature, text.hash64());
+				signature = mix64(signature, (uint64_t)text.length());
 			} else if (it.kind == ITEM_ATOMIC) {
-				ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
+				signature = mix64(signature, 0x41);
+				signature = mix64(signature, (uint64_t)it.box);
+				signature = mix64(signature, (uint64_t)hash_murmur3_one_float(it.w));
+				signature = mix64(signature, (uint64_t)hash_murmur3_one_float(MAX(it.h, 1.0f)));
 			} else if (it.kind == ITEM_BREAK) {
 				const ComputedStyle &s = ctx.st(it.box);
 				FontMetricsPx fm = ctx.font_metrics(s);
 				if (fm.font.is_valid()) {
-					ts->shaped_text_add_string(ifc.para, "\n", fm.font->get_rids(), fm.size, Dictionary(), String());
+					signature = mix64(signature, 0x42);
+					signature = mix64(signature, fm.font->get_instance_id());
+					signature = mix64(signature, (uint64_t)fm.size);
 				}
 			}
+		}
+		ifc.para = paragraph_cache_acquire(signature);
+		const bool fresh = !ifc.para.is_valid();
+		if (fresh) {
+			ifc.para = ts->create_shaped_text(ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+			for (const Item &it : ifc.items) {
+				if (it.kind == ITEM_TEXT) {
+					if (it.end == it.start) {
+						continue;
+					}
+					const ComputedStyle &s = ctx.st(it.box);
+					FontMetricsPx fm = ctx.font_metrics(s);
+					if (fm.font.is_null()) {
+						continue;
+					}
+					ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text, fm.font->get_rids(), fm.size, parse_features(s), String());
+				} else if (it.kind == ITEM_ATOMIC) {
+					ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
+				} else if (it.kind == ITEM_BREAK) {
+					const ComputedStyle &s = ctx.st(it.box);
+					FontMetricsPx fm = ctx.font_metrics(s);
+					if (fm.font.is_valid()) {
+						ts->shaped_text_add_string(ifc.para, "\n", fm.font->get_rids(), fm.size, Dictionary(), String());
+					}
+				}
+			}
+			paragraph_cache_register(ifc.para, signature);
 		}
 		const int n = ifc.text.length();
 		ifc.adv.resize(n + 1);
@@ -464,7 +507,9 @@ struct InlineBuilder {
 		if (n == 0) {
 			return;
 		}
-		ts->shaped_text_update_breaks(ifc.para);
+		if (fresh) {
+			ts->shaped_text_update_breaks(ifc.para);
+		}
 		LocalVector<float> lsp, wsp;
 		lsp.resize(n + 1);
 		wsp.resize(n + 1);
@@ -679,9 +724,7 @@ void FlowCtx::free_ifc_results(BoxId p_root) {
 		bx.inline_fragments.clear();
 		if (id == p_root) {
 			bx.lines.clear();
-			if (bx.paragraph.is_valid() && ts.is_valid()) {
-				ts->free_rid(bx.paragraph);
-			}
+			paragraph_cache_release(bx.paragraph);
 			bx.paragraph = RID();
 		}
 		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
@@ -751,9 +794,7 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 			}
 		}
 		r_max = widest + indent;
-		if (ifc_max.para.is_valid()) {
-			ts->free_rid(ifc_max.para);
-		}
+		paragraph_cache_release(ifc_max.para);
 	} else {
 		float widest = 0.0f;
 		int s = 0;
@@ -765,9 +806,7 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 		}
 		r_max = widest + indent;
 	}
-	if (ifc.para.is_valid()) {
-		ts->free_rid(ifc.para);
-	}
+	paragraph_cache_release(ifc.para);
 	// Collapsed whitespace left the min/max sizes of text-less boxes at their edges only.
 	r_min = MAX(0.0f, r_min);
 	r_max = MAX(r_min, r_max);

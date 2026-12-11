@@ -31,6 +31,7 @@
 #include "layout_tree.h"
 
 #include "../dom/html_dom.h"
+#include "paragraph_cache.h"
 
 #include "core/variant/array.h"
 #include "servers/text/text_server.h"
@@ -49,9 +50,7 @@ void LayoutTree::clear() {
 					ts->free_rid(bx.text_fragments[f].shaped);
 				}
 			}
-			if (bx.paragraph.is_valid()) {
-				ts->free_rid(bx.paragraph);
-			}
+			paragraph_cache_release(bx.paragraph);
 		}
 	}
 	boxes.clear();

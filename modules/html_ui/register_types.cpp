@@ -30,6 +30,7 @@
 
 #include "register_types.h"
 
+#include "layout/paragraph_cache.h"
 #include "paint/canvas_painter.h"
 #include "paint/display_list_builder.h"
 #include "view/css_style_sheet.h"
@@ -89,6 +90,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		resource_saver_html_ui.unref();
 	}
 	HtmlUI::FontResolver::clear_font_faces();
+	HtmlUI::paragraph_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlUI::html_ui_clear_image_cache();
 }

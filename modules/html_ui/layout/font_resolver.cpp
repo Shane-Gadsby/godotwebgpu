@@ -58,6 +58,7 @@ struct FaceEntry {
 struct State {
 	HashMap<String, Vector<FaceEntry>> faces; // lower-case family -> faces
 	HashMap<String, Ref<Font>> cache;
+	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
 	HashMap<String, bool> system_family_exists;
 };
 
@@ -246,6 +247,7 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 	}
 	s.faces[p_family.strip_edges().to_lower()].push_back(e);
 	s.cache.clear();
+	s.fast_cache.clear();
 	clear_font_metrics_cache();
 }
 
@@ -253,12 +255,20 @@ void FontResolver::clear_font_faces() {
 	State &s = state();
 	s.faces.clear();
 	s.cache.clear();
+	s.fast_cache.clear();
 	s.system_family_exists.clear();
 	clear_font_metrics_cache();
 }
 
 Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	State &s = state();
+	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
+	for (int i = 0; i < p_style.font_family.size(); i++) {
+		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
+	}
+	if (const Ref<Font> *fast = s.fast_cache.getptr(fast_key)) {
+		return *fast;
+	}
 	String key;
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		key += p_style.font_family[i].to_lower() + ",";
@@ -266,6 +276,7 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style);
 	const Ref<Font> *cached = s.cache.getptr(key);
 	if (cached) {
+		s.fast_cache[fast_key] = *cached;
 		return *cached;
 	}
 
@@ -331,6 +342,7 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	wrapper->set_fallbacks(fallbacks);
 	result = wrapper;
 	s.cache[key] = result;
+	s.fast_cache[fast_key] = result;
 	return result;
 }
 

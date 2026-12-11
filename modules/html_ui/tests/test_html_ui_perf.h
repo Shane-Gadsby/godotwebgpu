@@ -2,6 +2,7 @@
 
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/layout/paragraph_cache.h"
 #include "modules/html_ui/style/style_engine.h"
 
 #include "core/io/file_access.h"
@@ -149,6 +150,7 @@ struct Page {
 
 	~Page() {
 		tree.clear();
+		paragraph_cache_clear();
 		FontResolver::clear_font_faces();
 	}
 
@@ -224,6 +226,7 @@ struct Op {
 
 static const Op OPS[] = {
 	{ "a", "a  full style + layout from scratch", 0.6 },
+	{ "a0", "a0 the same with a cold text shaping cache", 0.6 },
 	{ "a2", "a2 update with nothing dirty", 0.05 },
 	{ "b1", "b1 :hover on one slot (shows its absolute tooltip)", 0.6 },
 	{ "b2", "b2 class toggled on one slot (paint only)", 0.6 },
@@ -239,6 +242,9 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 	Page &p = p_page;
 	const String key = OPS[p_op].key;
 	if (key == "a") {
+		p.update(true);
+	} else if (key == "a0") {
+		paragraph_cache_clear();
 		p.update(true);
 	} else if (key == "a2") {
 		p.update();
