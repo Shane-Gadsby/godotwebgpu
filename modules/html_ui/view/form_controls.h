@@ -57,6 +57,21 @@ namespace HtmlUI {
 // Text is drawn through the layout tree: prepare() shapes the value into the control's own Box (Box::text_fragments, one
 // per visual line, and Box::paragraph), both owned and freed by the LayoutTree, and paint_control() emits the ops that
 // draw them, the selection, the caret and the control chrome. See view/form_controls.cpp.
+// The ValidityState of a control (HTML 4.10.15.2).
+struct Validity {
+	bool value_missing = false;
+	bool type_mismatch = false;
+	bool pattern_mismatch = false;
+	bool too_long = false;
+	bool too_short = false;
+	bool range_underflow = false;
+	bool range_overflow = false;
+	bool step_mismatch = false;
+	bool bad_input = false;
+	bool custom_error = false;
+	bool is_valid() const { return !(value_missing || type_mismatch || pattern_mismatch || too_long || too_short || range_underflow || range_overflow || step_mismatch || bad_input || custom_error); }
+};
+
 class FormControls {
 public:
 	enum Kind : uint8_t {
@@ -112,6 +127,9 @@ private:
 		String ime_text; // The pre-edit string of the IME; shown at the caret, not in the value, until the IME commits it.
 		Vector2i ime_selection; // (start, length) of the clause being converted, in ime_text.
 		bool initialised = false;
+		String custom_validity; // setCustomValidity()
+		bool edited_since_focus = false; // `input` fired while it had the focus
+		bool interacted = false; // The user changed it (or tried to submit): :user-invalid and :user-valid apply.
 		// The IME position last given to the display server, so a frame that moved nothing sends nothing.
 		bool ime_sent = false;
 		Point2 ime_sent_pos;
@@ -143,6 +161,19 @@ private:
 	};
 
 	HashMap<NodeId, State> states;
+	// What `reset` puts back: the value, checkedness and selection a control had when it first showed up.
+	struct Defaults {
+		uint32_t generation = 0;
+		String value;
+		bool checked = false;
+		LocalVector<NodeId> selected;
+	};
+	HashMap<NodeId, Defaults> defaults;
+	// The validation message that is showing, on one control.
+	NodeId bubble_node = INVALID_NODE;
+	uint32_t bubble_generation = 0;
+	String bubble_message;
+	uint64_t bubble_started_ms = 0;
 	// The open <select> picker (at most one: it is a popup, and light dismiss closes the one that was open).
 	NodeId popup_node = INVALID_NODE;
 	uint32_t popup_generation = 0;
@@ -216,6 +247,11 @@ private:
 	void _sync_meter(HtmlView &p_view, NodeId p_node);
 	static NodeId _find_part(const Dom &p_dom, NodeId p_host, const char *p_name);
 
+	// Constraint validation (view/form_validation.cpp).
+	void _controls_of(const Dom &p_dom, NodeId p_node, LocalVector<NodeId> &r_controls) const;
+	void _remember_defaults(const Dom &p_dom, NodeId p_node);
+	void _sync_bubble(HtmlView &p_view, NodeId p_node);
+
 	// Painting helpers.
 	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const;
 
@@ -241,6 +277,33 @@ public:
 	static String option_label(const Dom &p_dom, NodeId p_option);
 	// Selects the option and fires `input` and `change` when it changed and p_fire is set.
 	bool select_option(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_fire);
+
+	// ---- Constraint validation ----
+	static bool will_validate(const Dom &p_dom, NodeId p_node);
+	Validity get_validity(HtmlView &p_view, NodeId p_node);
+	String validation_message(HtmlView &p_view, NodeId p_node);
+	void set_custom_validity(HtmlView &p_view, NodeId p_node, const String &p_message);
+	// A control or a form. checkValidity() fires `invalid` on the invalid controls; reportValidity() also focuses the first and
+	// shows its message.
+	bool check_validity(HtmlView &p_view, NodeId p_node);
+	bool report_validity(HtmlView &p_view, NodeId p_node);
+	// Submits p_form unless a control is invalid (then the first invalid control is shown), firing `submit`. True when it did.
+	bool request_submit(HtmlView &p_view, NodeId p_form, NodeId p_submitter);
+	void reset_form(HtmlView &p_view, NodeId p_form);
+	void reset_control(HtmlView &p_view, NodeId p_node);
+	// Sets :valid, :invalid, :out-of-range, :user-invalid of one control; the states of all of them (and of their forms) are set
+	// by sync_parts() whenever the DOM changed.
+	void update_validity(HtmlView &p_view, NodeId p_node);
+	// update_validity() and the :valid / :invalid state of the form the control belongs to.
+	void refresh_validity(HtmlView &p_view, NodeId p_node);
+	void sync_validity(HtmlView &p_view, const LocalVector<NodeId> &p_controls, const LocalVector<NodeId> &p_forms);
+	// `change` and `input` events: the control was interacted with, and its message goes.
+	void note_event(HtmlView &p_view, const String &p_type, NodeId p_node);
+	void show_bubble(HtmlView &p_view, NodeId p_node);
+	void hide_bubble(HtmlView &p_view);
+	bool place_bubble(HtmlView &p_view);
+	static NodeId bubble_part(const Dom &p_dom, NodeId p_host);
+	bool bubble_showing() const { return bubble_node != INVALID_NODE; }
 
 	// ---- Parts and the select picker ----
 	// Makes the internal elements every control needs (and removes the ones it no longer does), and refreshes what they show.

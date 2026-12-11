@@ -458,7 +458,7 @@ void HtmlView::_update(bool p_force) {
 		}
 		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
 		for (int pass = 0; pass < 3; pass++) {
-			const bool placed = forms.place_popup(*this);
+			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this);
 			if (!forms.fit_parts(*this) && !placed) {
 				break;
 			}

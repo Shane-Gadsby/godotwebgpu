@@ -823,6 +823,17 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 
 	if (replaced) {
 		compute_replaced_intrinsics(p_ctx, id, p_node);
+		// A replaced box has no children of its own: the parts of the control that show beside it (its validation message, which
+		// is a fixed box) are laid out as its siblings.
+		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (!dom.get(c).internal || dom.get(c).type != NODE_ELEMENT) {
+				continue;
+			}
+			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+			if (cs && cs->display != DISPLAY_NONE) {
+				build_element_box(p_ctx, p_parent, c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+			}
+		}
 		return id;
 	}
 	if (tag == StringName("br")) {

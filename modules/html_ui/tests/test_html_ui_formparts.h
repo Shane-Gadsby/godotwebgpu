@@ -677,4 +677,213 @@ TEST_CASE("[HtmlUI][FormParts] a positioned box inside a positioned box that is 
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][FormParts] constraint validation: required, length, pattern, type, range and step") {
+	HtmlView *view = make_view(
+			"<input id='req' required><input id='ok' required value='x'><input id='min' minlength='4' value='abc'><input id='pat' pattern='[a-z]{2}[0-9]+' value='ab12'><input id='bad' pattern='[a-z]{2}[0-9]+' value='ab'>"
+			"<input id='em' type='email' value='nope'><input id='em2' type='email' value='me@example.com'><input id='url' type='url' value='example.com'><input id='url2' type='url' value='https://x.y/z'>"
+			"<input id='n1' type='number' min='5' max='10' value='3'><input id='n2' type='number' min='5' max='10' value='11'><input id='n3' type='number' step='2' min='1' value='4'><input id='n4' type='number' value='5'>"
+			"<input id='cb' type='checkbox' required><input id='sel0' type='checkbox' required checked>"
+			"<select id='s' required><option value=''>Pick</option><option value='1'>One</option></select><select id='s2' required><option value=''>Pick</option><option value='1' selected>One</option></select>"
+			"<textarea id='ta' required></textarea><input id='dis' required disabled><input id='ro' required readonly>"
+			"<input id='d1' type='date' value='2024-02-30'><input id='d2' type='date' value='2024-02-10' min='2024-03-01'>");
+	auto valid = [&](const char *p_id) { return el(view, p_id)->check_validity(); };
+	CHECK_FALSE(valid("req"));
+	CHECK(el(view, "req")->get_validity()["value_missing"]);
+	CHECK(valid("ok"));
+	CHECK_FALSE(valid("min"));
+	CHECK(el(view, "min")->get_validity()["too_short"]);
+	CHECK(valid("pat"));
+	CHECK_FALSE(valid("bad"));
+	CHECK(el(view, "bad")->get_validity()["pattern_mismatch"]);
+	CHECK_FALSE(valid("em"));
+	CHECK(el(view, "em")->get_validity()["type_mismatch"]);
+	CHECK(valid("em2"));
+	CHECK_FALSE(valid("url"));
+	CHECK(valid("url2"));
+	CHECK(el(view, "n1")->get_validity()["range_underflow"]);
+	CHECK(el(view, "n2")->get_validity()["range_overflow"]);
+	CHECK(el(view, "n3")->get_validity()["step_mismatch"]);
+	CHECK(valid("n4"));
+	CHECK(el(view, "cb")->get_validity()["value_missing"]);
+	CHECK(valid("sel0"));
+	CHECK_FALSE(valid("s")); // the placeholder option does not count
+	CHECK(valid("s2"));
+	CHECK_FALSE(valid("ta"));
+	// Disabled and read-only controls are barred from validation.
+	CHECK(valid("dis"));
+	CHECK(valid("ro"));
+	CHECK_FALSE(el(view, "dis")->will_validate());
+	CHECK(el(view, "d1")->get_validity()["bad_input"]); // there is no 30th of February
+	CHECK(el(view, "d2")->get_validity()["range_underflow"]);
+	CHECK(el(view, "req")->get_validation_message() == "Please fill out this field.");
+	CHECK(el(view, "n2")->get_validation_message() == "Value must be less than or equal to 10.");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the pattern engine: classes, groups, alternation, quantifiers, anchors") {
+	struct Case {
+		const char *pattern;
+		const char *value;
+		bool ok;
+	};
+	const Case cases[] = {
+		{ "\\d{3}-\\d{4}", "555-1234", true },
+		{ "\\d{3}-\\d{4}", "555-123", false },
+		{ "(foo|bar)+", "foobarfoo", true },
+		{ "(foo|bar)+", "foobaz", false },
+		{ "[A-Za-z_][\\w]*", "_name9", true },
+		{ "[^0-9]+", "ab1", false },
+		{ "a.c", "abc", true },
+		{ "a.?c", "ac", true },
+		{ "colou?r", "color", true },
+		{ "(?:ab){2,3}", "ababab", true },
+		{ "(?:ab){2,3}", "ab", false },
+		{ "x*y", "y", true },
+		{ "^abc$", "abc", true },
+		{ "abc", "abcd", false }, // the pattern is for the whole value
+		{ "[a-", "anything", true }, // an unreadable pattern is no constraint
+	};
+	for (const Case &c : cases) {
+		HtmlView *view = make_view(vformat("<input id='i' pattern='%s' value='%s'>", String(c.pattern).replace("'", "&#39;"), c.value));
+		INFO(c.pattern, " against ", c.value);
+		CHECK(el(view, "i")->check_validity() == c.ok);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][FormParts] :valid :invalid :required :optional :in-range :out-of-range :read-only :read-write follow the control") {
+	HtmlView *view = make_view("<input id='a' required><input id='b' type='number' min='1' max='5' value='3'><input id='c' readonly value='x'><form id='f'><input id='d' required></form>");
+	Ref<HtmlElement> a = el(view, "a"), b = el(view, "b");
+	CHECK(a->matches(":invalid"));
+	CHECK_FALSE(a->matches(":valid"));
+	CHECK(a->matches(":required"));
+	CHECK_FALSE(a->matches(":optional"));
+	CHECK(b->matches(":valid"));
+	CHECK(b->matches(":in-range"));
+	CHECK(b->matches(":optional"));
+	CHECK_FALSE(a->matches(":in-range")); // no limits: neither
+	CHECK_FALSE(a->matches(":out-of-range"));
+	CHECK(el(view, "c")->matches(":read-only"));
+	CHECK(a->matches(":read-write"));
+	CHECK(el(view, "f")->matches(":invalid")); // a form is invalid with a control
+	a->set_value("filled");
+	view->update_now();
+	view->update_now();
+	CHECK(a->matches(":valid"));
+	b->set_value("9");
+	view->update_now();
+	CHECK(b->matches(":out-of-range"));
+	CHECK(b->matches(":invalid"));
+	CHECK_FALSE(b->matches(":in-range"));
+	el(view, "d")->set_value("v");
+	view->update_now();
+	CHECK(el(view, "f")->matches(":valid"));
+	// A custom message makes a control invalid until it is cleared.
+	b->set_value("3");
+	b->set_custom_validity("Nope");
+	view->update_now();
+	CHECK(b->matches(":invalid"));
+	CHECK(b->get_validation_message() == "Nope");
+	b->set_custom_validity("");
+	view->update_now();
+	CHECK(b->matches(":valid"));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] :user-invalid waits for the user: typing and leaving the field") {
+	HtmlView *view = make_view("<input id='a' required minlength='3'><input id='b'>");
+	Ref<HtmlElement> a = el(view, "a");
+	CHECK(a->matches(":invalid"));
+	CHECK_FALSE(a->matches(":user-invalid")); // untouched
+	a->focus();
+	press(view, Key::X, 'x');
+	view->update_now();
+	CHECK_FALSE(a->matches(":user-invalid")); // still being typed in
+	el(view, "b")->focus();
+	view->update_now();
+	CHECK(a->matches(":user-invalid"));
+	a->focus();
+	press(view, Key::P, 'p'); // the focus selected what was there: this is a new value
+	press(view, Key::Q, 'q');
+	press(view, Key::R, 'r');
+	el(view, "b")->focus();
+	view->update_now();
+	CHECK(a->get_value() == "pqr");
+	CHECK(a->matches(":user-valid"));
+	CHECK_FALSE(a->matches(":user-invalid"));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a form with an invalid control is not submitted: the control is focused and says why") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><form id='f'><input id='a' name='a' required><input id='b' name='b'><button id='go'>Go</button></form><form id='g' novalidate><input id='c' required><button id='go2'>Go</button></form>");
+	Counter_ log;
+	Ref<HtmlElement> f = el(view, "f"), g = el(view, "g");
+	f->add_event_listener("submit", callable_mp(&log, &Counter_::on).bind("submit"));
+	g->add_event_listener("submit", callable_mp(&log, &Counter_::on).bind("submit2"));
+	el(view, "a")->add_event_listener("invalid", callable_mp(&log, &Counter_::on).bind("invalid"));
+	el(view, "go")->click();
+	view->update_now();
+	view->update_now();
+	CHECK(log.count("submit") == 0);
+	CHECK(log.count("invalid") == 1);
+	CHECK(view->get_focused_element() == el(view, "a"));
+	// The bubble is a box of the page under the field, with the message.
+	const NodeId bubble = HtmlUI::FormControls::bubble_part(view->get_dom(), el(view, "a")->get_node());
+	REQUIRE(bubble != INVALID_NODE);
+	REQUIRE(has_box(view, bubble));
+	const Rect2 br = rect_of(view, bubble);
+	const Rect2 ar = el(view, "a")->get_bounding_rect();
+	CHECK(br.position.y >= ar.position.y + ar.size.y);
+	CHECK(view->get_forms().bubble_showing());
+	CHECK(view->get_dom().get_text_content(bubble).is_empty()); // not the script's text
+	// It goes when the user types.
+	press(view, Key::Q, 'q');
+	view->update_now();
+	view->update_now();
+	CHECK_FALSE(view->get_forms().bubble_showing());
+	CHECK(HtmlUI::FormControls::bubble_part(view->get_dom(), el(view, "a")->get_node()) == INVALID_NODE);
+	// Now it submits; Enter in a field submits too, and `novalidate` does not look.
+	el(view, "go")->click();
+	CHECK(log.count("submit") == 1);
+	el(view, "go2")->click();
+	CHECK(log.count("submit2") == 1);
+	// An invalid control that stops `invalid` is not the one shown.
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] reportValidity shows the message, checkValidity does not, and Enter in an invalid form does not submit") {
+	HtmlView *view = make_view("<form id='f'><input id='a' required><input id='b' required><button>Go</button></form>");
+	Counter_ log;
+	el(view, "f")->add_event_listener("submit", callable_mp(&log, &Counter_::on).bind("submit"));
+	CHECK_FALSE(el(view, "f")->check_validity());
+	CHECK_FALSE(view->get_forms().bubble_showing());
+	CHECK_FALSE(el(view, "a")->report_validity());
+	CHECK(view->get_forms().bubble_showing());
+	CHECK(view->get_focused_element() == el(view, "a"));
+	press(view, Key::ENTER);
+	CHECK(log.count("submit") == 0);
+	el(view, "a")->set_value("x");
+	el(view, "b")->set_value("y");
+	press(view, Key::ENTER);
+	CHECK(log.count("submit") == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts] a reset button puts the controls back") {
+	HtmlView *view = make_view("<form id='f'><input id='a' value='first'><input id='c' type='checkbox' checked><select id='s'><option value='1'>One</option><option value='2' selected>Two</option></select><textarea id='t'>was</textarea><input id='r' type='reset'></form>");
+	Counter_ log;
+	el(view, "f")->add_event_listener("reset", callable_mp(&log, &Counter_::on).bind("reset"));
+	el(view, "a")->set_value("changed");
+	el(view, "c")->set_checked(false);
+	el(view, "s")->set_value("1");
+	el(view, "t")->set_value("now");
+	el(view, "r")->click();
+	CHECK(log.count("reset") == 1);
+	CHECK(el(view, "a")->get_value() == "first");
+	CHECK(el(view, "c")->is_checked());
+	CHECK(el(view, "s")->get_value() == "2");
+	CHECK(el(view, "t")->get_value() == "was");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFormParts

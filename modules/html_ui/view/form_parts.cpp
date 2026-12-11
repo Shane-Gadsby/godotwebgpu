@@ -160,7 +160,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	auto push_children = [&](NodeId p_parent) {
 		LocalVector<NodeId> kids;
 		for (NodeId c = dom.get(p_parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT) {
+			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag != StringName("-godot-pe-validation-bubble")) {
 				kids.push_back(c);
 			}
 		}
@@ -188,7 +188,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// Remove every part of the host and make them again.
 	LocalVector<NodeId> doomed;
 	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		if (dom.get(c).internal) {
+		if (dom.get(c).internal && dom.get(c).tag != StringName("-godot-pe-validation-bubble")) {
 			doomed.push_back(c);
 		}
 	}
@@ -220,6 +220,8 @@ void FormControls::sync_parts(HtmlView &p_view) {
 		return;
 	}
 	LocalVector<NodeId> hosts;
+	LocalVector<NodeId> controls;
+	LocalVector<NodeId> forms_seen;
 	for (NodeId i = 1; i < dom.size(); i++) {
 		if (!dom.is_alive(i)) {
 			continue;
@@ -228,7 +230,13 @@ void FormControls::sync_parts(HtmlView &p_view) {
 		if (n.type != NODE_ELEMENT || n.internal) {
 			continue;
 		}
-		static const StringName t_progress("progress"), t_meter("meter"), t_input("input");
+		static const StringName t_progress("progress"), t_meter("meter"), t_input("input"), t_textarea("textarea"), t_form("form");
+		if (n.tag == t_form) {
+			forms_seen.push_back(i);
+		} else if (n.tag == t_input || n.tag == t_textarea || n.tag == tag_select()) {
+			controls.push_back(i);
+			_remember_defaults(dom, i);
+		}
 		if (n.tag == tag_select() || n.tag == t_progress || n.tag == t_meter || n.tag == t_input) {
 			hosts.push_back(i);
 		}
@@ -249,6 +257,10 @@ void FormControls::sync_parts(HtmlView &p_view) {
 		} else {
 			_sync_meter(p_view, h);
 		}
+	}
+	sync_validity(p_view, controls, forms_seen);
+	if (bubble_node != INVALID_NODE && dom.is_alive(bubble_node, bubble_generation)) {
+		_sync_bubble(p_view, bubble_node);
 	}
 	if (popup_node != INVALID_NODE && (!dom.is_alive(popup_node, popup_generation) || is_list_box(dom, popup_node))) {
 		popup_node = INVALID_NODE;
@@ -273,7 +285,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 		default: {
 			bool has_parts = false;
 			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
-				has_parts = dom.get(c).internal;
+				has_parts = dom.get(c).internal && dom.get(c).tag != StringName("-godot-pe-validation-bubble");
 			}
 			if (has_parts) {
 				LocalVector<NodeId> none;

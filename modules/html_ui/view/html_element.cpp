@@ -248,6 +248,59 @@ String HtmlElement::get_value() const {
 	return view->forms.get_value(*view, node);
 }
 
+bool HtmlElement::check_validity() const {
+	ELEMENT_VIEW(true);
+	return view->forms.check_validity(*view, node);
+}
+
+bool HtmlElement::report_validity() const {
+	ELEMENT_VIEW(true);
+	return view->forms.report_validity(*view, node);
+}
+
+bool HtmlElement::will_validate() const {
+	ELEMENT_VIEW(false);
+	return HtmlUI::FormControls::will_validate(view->dom, node);
+}
+
+String HtmlElement::get_validation_message() const {
+	ELEMENT_VIEW(String());
+	return view->forms.validation_message(*view, node);
+}
+
+void HtmlElement::set_custom_validity(const String &p_message) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_custom_validity(*view, node, p_message);
+}
+
+Dictionary HtmlElement::get_validity() const {
+	Dictionary d;
+	ELEMENT_VIEW(d);
+	const HtmlUI::Validity v = view->forms.get_validity(*view, node);
+	d["value_missing"] = v.value_missing;
+	d["type_mismatch"] = v.type_mismatch;
+	d["pattern_mismatch"] = v.pattern_mismatch;
+	d["too_long"] = v.too_long;
+	d["too_short"] = v.too_short;
+	d["range_underflow"] = v.range_underflow;
+	d["range_overflow"] = v.range_overflow;
+	d["step_mismatch"] = v.step_mismatch;
+	d["bad_input"] = v.bad_input;
+	d["custom_error"] = v.custom_error;
+	d["valid"] = v.is_valid();
+	return d;
+}
+
+void HtmlElement::request_submit() const {
+	ELEMENT_VIEW_QUIET();
+	view->forms.request_submit(*view, node, HtmlUI::INVALID_NODE);
+}
+
+void HtmlElement::reset_form() const {
+	ELEMENT_VIEW_QUIET();
+	view->forms.reset_form(*view, node);
+}
+
 void HtmlElement::set_checked(bool p_checked) {
 	ELEMENT_VIEW_QUIET();
 	view->forms.set_checked(*view, node, p_checked);
@@ -512,6 +565,14 @@ void HtmlElement::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "inner_html"), "set_inner_html", "get_inner_html");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "outer_html", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_outer_html");
 
+	ClassDB::bind_method(D_METHOD("check_validity"), &HtmlElement::check_validity);
+	ClassDB::bind_method(D_METHOD("report_validity"), &HtmlElement::report_validity);
+	ClassDB::bind_method(D_METHOD("will_validate"), &HtmlElement::will_validate);
+	ClassDB::bind_method(D_METHOD("get_validation_message"), &HtmlElement::get_validation_message);
+	ClassDB::bind_method(D_METHOD("set_custom_validity", "message"), &HtmlElement::set_custom_validity);
+	ClassDB::bind_method(D_METHOD("get_validity"), &HtmlElement::get_validity);
+	ClassDB::bind_method(D_METHOD("request_submit"), &HtmlElement::request_submit);
+	ClassDB::bind_method(D_METHOD("reset_form"), &HtmlElement::reset_form);
 	ClassDB::bind_method(D_METHOD("set_value", "value"), &HtmlElement::set_value);
 	ClassDB::bind_method(D_METHOD("get_value"), &HtmlElement::get_value);
 	ClassDB::bind_method(D_METHOD("set_checked", "checked"), &HtmlElement::set_checked);

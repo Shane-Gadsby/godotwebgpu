@@ -344,6 +344,9 @@ bool HtmlView::_fire(const String &p_type, NodeId p_target, bool p_bubbles, bool
 	if (p_target == INVALID_NODE || !dom.is_alive(p_target)) {
 		return true;
 	}
+	if (p_type == "change" || p_type == "input") {
+		forms.note_event(*this, p_type, p_target); // forms: validity follows the value
+	}
 	Ref<HtmlEvent> ev = _new_event(p_type, p_target, p_bubbles, p_cancelable);
 	if (p_related != INVALID_NODE && dom.is_alive(p_related)) {
 		ev->related_target = p_related;
@@ -1207,7 +1210,16 @@ void HtmlView::_default_click_action(NodeId p_node) {
 						break;
 					}
 				}
-				_fire("submit", form != INVALID_NODE ? form : n, true, true);
+				if (form != INVALID_NODE) {
+					forms.request_submit(*this, form, n); // forms: not while a control is invalid
+				} else {
+					_fire("submit", n, true, true);
+				}
+			} else if (type == "reset") {
+				const NodeId form = FormControls::find_form(dom, n);
+				if (form != INVALID_NODE) {
+					forms.reset_form(*this, form);
+				}
 			}
 			return;
 		}
@@ -1222,7 +1234,12 @@ void HtmlView::_default_click_action(NodeId p_node) {
 					}
 				}
 				if (form != INVALID_NODE) {
-					_fire("submit", form, true, true);
+					forms.request_submit(*this, form, n); // forms
+				}
+			} else if (type_attr && type_attr->to_lower() == "reset") {
+				const NodeId form = FormControls::find_form(dom, n);
+				if (form != INVALID_NODE) {
+					forms.reset_form(*this, form);
 				}
 			}
 			return;

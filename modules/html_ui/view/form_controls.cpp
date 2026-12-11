@@ -391,6 +391,8 @@ void FormControls::clear() {
 	parts_version = UINT64_MAX;
 	popup_node = INVALID_NODE;
 	popup_highlight = INVALID_NODE;
+	bubble_node = INVALID_NODE;
+	defaults.clear();
 }
 
 FormControls::State &FormControls::_state(const Dom &p_dom, NodeId p_node) {
@@ -464,6 +466,9 @@ String FormControls::_display_string(const Dom &p_dom, NodeId p_node, const Stri
 void FormControls::_touch(HtmlView &p_view, NodeId p_node) {
 	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
 	p_view.queue_update();
+	if (will_validate(p_view.dom, p_node)) {
+		refresh_validity(p_view, p_node);
+	}
 }
 
 String FormControls::get_value(HtmlView &p_view, NodeId p_node) {
@@ -867,7 +872,7 @@ void FormControls::_submit_implicitly(HtmlView &p_view, NodeId p_node) {
 			p_view.click_node(submit);
 		}
 	} else if (blockers <= 1) {
-		p_view._fire("submit", form, true, true);
+		request_submit(p_view, form, INVALID_NODE);
 	}
 }
 
@@ -1657,6 +1662,18 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 	if (popup_node != INVALID_NODE && p_new != popup_node) {
 		close_popup(p_view);
 	}
+	if (bubble_node != INVALID_NODE && p_new != bubble_node) {
+		hide_bubble(p_view); // the message goes when the focus does
+	}
+	if (p_old != INVALID_NODE && dom.is_alive(p_old) && will_validate(dom, p_old)) {
+		// Leaving a control whose value the user changed: :user-invalid and :user-valid apply from here on.
+		State &os = _state(dom, p_old);
+		if (os.edited_since_focus) {
+			os.interacted = true;
+			os.edited_since_focus = false;
+		}
+		update_validity(p_view, p_old);
+	}
 	if (p_new != INVALID_NODE && dom.is_alive(p_new) && is_text_field(dom, p_new)) {
 		State &st = _state(dom, p_new);
 		st.blink = 0.0;
@@ -1775,6 +1792,9 @@ void FormControls::keyboard_text(HtmlView &p_view, const String &p_text, bool p_
 }
 
 void FormControls::tick(HtmlView &p_view, double p_delta) {
+	if (bubble_node != INVALID_NODE && OS::get_singleton()->get_ticks_msec() - bubble_started_ms > 6000) {
+		hide_bubble(p_view);
+	}
 	if (!p_view._alive(p_view.focused)) {
 		return;
 	}
