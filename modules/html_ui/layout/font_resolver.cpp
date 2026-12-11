@@ -393,8 +393,18 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	}
 	const int S = 1000; // Unhinted metrics are linear in the size: measure big, scale to the fractional size.
 	const float k = fs / (float)S;
-	float a = m.font->get_ascent(S) * k;
-	float d = (m.font->get_height(S) - m.font->get_ascent(S)) * k;
+	// The primary face only: Font::get_ascent() takes the maximum over the fallback faces too, which Chrome does not
+	// (a fallback only lengthens a line when one of its glyphs is used).
+	float a = 0.0f, d = 0.0f;
+	TypedArray<RID> rids = m.font->get_rids();
+	if (!rids.is_empty()) {
+		TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+		a = ts->font_get_ascent(rids[0], S) * k;
+		d = ts->font_get_descent(rids[0], S) * k;
+	} else {
+		a = m.font->get_ascent(S) * k;
+		d = (m.font->get_height(S) - m.font->get_ascent(S)) * k;
+	}
 	float ra = Math::round(a);
 	float rd = Math::round(d);
 	// SimpleFontData::PlatformInit: on Linux with sub-pixel positioning the descent borrows a pixel from the ascent when
