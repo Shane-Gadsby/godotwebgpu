@@ -1,0 +1,96 @@
+"""Pixel harness comparator: results/godot/<fixture>.png against results/chrome/<fixture>.png.
+
+    python3 compare.py [--chrome DIR] [--godot DIR] [--diff DIR] [--json] [fixture ...]
+
+A pixel is "off" when any channel differs by more than the fixture's `channel` tolerance. A fixture passes when the share of off
+pixels is at most its `off` tolerance (a fraction of all pixels) and the mean absolute difference is at most its `mean`
+(of 255). tolerances.json holds the numbers; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
+and Godot (a bilinear sampler) differ by a few levels along edges, so the smooth fixtures carry the looser numbers and the
+nearest ones (pixelated, sprites) the strict ones. A difference image (off pixels in red over a faint copy of Chrome's) is
+written to --diff for every fixture. Exit status 1 when any fixture fails, or has no picture on either side."""
+
+import json
+import os
+import sys
+
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load(path):
+    img = Image.open(path).convert("RGBA")
+    # Flatten onto white, as a browser screenshot is: the fixtures have an opaque background anyway.
+    bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
+    return np.asarray(Image.alpha_composite(bg, img).convert("RGB"), dtype=np.int16)
+
+
+def main(argv):
+    chrome_dir = os.path.join(HERE, "results", "chrome")
+    godot_dir = os.path.join(HERE, "results", "godot")
+    diff_dir = os.path.join(HERE, "results", "diff")
+    as_json = False
+    names = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--chrome":
+            i += 1
+            chrome_dir = argv[i]
+        elif a == "--godot":
+            i += 1
+            godot_dir = argv[i]
+        elif a == "--diff":
+            i += 1
+            diff_dir = argv[i]
+        elif a == "--json":
+            as_json = True
+        else:
+            names.append(a.removesuffix(".html").removesuffix(".png"))
+        i += 1
+    with open(os.path.join(HERE, "tolerances.json")) as f:
+        tol = json.load(f)
+    if not names:
+        names = sorted(n[:-5] for n in os.listdir(os.path.join(HERE, "fixtures")) if n.endswith(".html"))
+    os.makedirs(diff_dir, exist_ok=True)
+    results = []
+    failed = 0
+    for n in names:
+        t = dict(tol["default"])
+        t.update(tol.get(n, {}))
+        cp = os.path.join(chrome_dir, n + ".png")
+        gp = os.path.join(godot_dir, n + ".png")
+        if not (os.path.exists(cp) and os.path.exists(gp)):
+            results.append({"fixture": n, "pass": False, "error": "missing picture (%s)" % ("chrome" if not os.path.exists(cp) else "godot")})
+            failed += 1
+            continue
+        c, g = load(cp), load(gp)
+        if c.shape != g.shape:
+            results.append({"fixture": n, "pass": False, "error": "size %s vs %s" % (c.shape[:2], g.shape[:2])})
+            failed += 1
+            continue
+        d = np.abs(c - g).max(axis=2)
+        off = d > t["channel"]
+        off_share = float(off.mean())
+        mean = float(np.abs(c - g).mean())
+        ok = off_share <= t["off"] and mean <= t["mean"]
+        failed += 0 if ok else 1
+        results.append({"fixture": n, "pass": ok, "off": round(off_share, 5), "mean": round(mean, 4), "max": int(d.max()), "tolerance": t})
+        vis = (c * 0.35 + 255 * 0.65).astype(np.uint8)
+        vis[off] = (255, 0, 0)
+        Image.fromarray(vis).save(os.path.join(diff_dir, n + ".png"))
+    if as_json:
+        print(json.dumps(results, indent=1))
+    else:
+        for r in results:
+            if "error" in r:
+                print("FAIL %s  %s" % (r["fixture"], r["error"]))
+            else:
+                print("%s %s  off %.3f%% (max %.3f%%)  mean %.3f (max %.3f)  worst channel diff %d" % ("PASS" if r["pass"] else "FAIL", r["fixture"], r["off"] * 100, r["tolerance"]["off"] * 100, r["mean"], r["tolerance"]["mean"], r["max"]))
+        print("%d/%d fixtures within tolerance" % (len(results) - failed, len(results)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,49 @@
+# html_ui pixel harness
+
+Compares what `HtmlView` draws with what Chrome draws, pixel by pixel, for 2D CSS. The parity harness next door
+(`../parity/`) compares geometry only; this one is for paint: border images, image filtering, sprite sheets, gradients,
+and anything later that has a Chrome equivalent and a picture.
+
+Fixtures are 400x300 pages with no text (so no font can differ), `body{margin:0}`, art from `art/` (made by `make_art.py`,
+committed). Chrome is headless (a raster of 2D CSS; no GPU is involved, `pb proc browser-headless`), Godot is a real window
+under Xvfb on Vulkan Forward+ on the card (`pb proc godot-native-window`; run `pb proc gpu-preflight` first, and
+`pb proc black-frame-check` when a Godot shot is blank).
+
+## Run
+
+```bash
+modules/html_ui/tests/pixel/run.sh                              # all fixtures, against bin/godot.linuxbsd.editor.x86_64 of this worktree
+modules/html_ui/tests/pixel/run.sh bi_stretch image_rendering_nearest
+modules/html_ui/tests/pixel/run.sh --no-chrome                  # reuse results/chrome (Chrome only changes with a fixture or a Chrome update)
+modules/html_ui/tests/pixel/run.sh --binary /path/to/godot
+python3 modules/html_ui/tests/pixel/compare.py --json          # compare what is in results/ again
+```
+
+Pictures land in `results/chrome`, `results/godot` and `results/diff` (off pixels in red over a faint copy of Chrome's shot);
+the folder is git-ignored. Exit status 1 when a fixture is outside its tolerance.
+
+The pieces:
+
+- `chrome_shot.mjs`: Playwright with the system Chrome (else its chromium), 400x300, device scale factor 1, serves this folder over
+  http. Finds an existing Playwright install like `../parity/chrome_dump.mjs` does (`PLAYWRIGHT_DIR=<node_modules>`).
+- `shot.gd` and `project.godot`: a `SceneTree` script and its own project. One `HtmlView` per fixture (`load_html_string(text, path)`,
+  so `url(../art/x.png)` resolves against `res://fixtures`), saves the window's picture.
+- `compare.py`: a pixel is off when a channel differs by more than `channel`; a fixture passes when the share of off pixels is at
+  most `off` and the mean absolute difference at most `mean` (`tolerances.json`; `default` for a fixture without an entry).
+- `run.sh`: ties them together, with silent audio and a hidden display.
+
+## What the numbers mean (2026-12-12, Chrome 159, RTX 4080 SUPER)
+
+| fixture | off pixels | why not exactly 0 |
+|---|---|---|
+| `bi_repeat_exact`, `image_rendering_nearest`, `sprite_sheet` | 0.000% | exact: whole-pixel tiles and nearest filtering are the same pixels in both |
+| `bi_stretch` | 0.000% (max channel 14) | scaled pieces are bilinear in both, with a texture of their own per piece so the next piece cannot leak in |
+| `bi_gradient` | 0.000% | the gradient pieces are the engine's gradient shader laid so each piece lands on its slice |
+| `bi_fill_width_outset` | about 0.5% | the middle, `fill` with `round`: tile edges at fractions of a pixel |
+| `bi_repeat` | about 2.3% | `round` and `space` with fractional tiles: Skia anti-aliases a tile's edge, canvas quads land on whole pixels, one column of difference per tile |
+| `image_rendering_smooth` | 0.002% (max channel 33) | upscaling with the sampler's bilinear against Skia's, a few levels along edges |
+
+Add a fixture: copy a small one in `fixtures/`, keep it text-free, `run.sh <name>`, look at `results/diff/<name>.png`, give it an
+entry in `tolerances.json` when it is a smooth one, and commit the fixture. Prove it can fail once (change what the Godot side draws,
+see FAIL, change it back): the exact fixtures failed at 14% and 9.6% off when the slice was 15 instead of 16 and when
+`pixelated` was removed.

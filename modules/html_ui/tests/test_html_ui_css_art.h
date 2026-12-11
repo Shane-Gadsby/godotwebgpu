@@ -245,7 +245,10 @@ TEST_CASE("[HtmlUI][CssArt] border-image: nine slices, stretch") {
 		}
 		if (op.shape.rect == Rect2(16, 0, 68, 16)) {
 			found_top = true;
-			CHECK(op.src_rect == Rect2(16, 0, 16, 16)); // the middle 16px of the top row, stretched over the 68px between the corners
+			// The middle 16px of the top row, stretched over the 68px between the corners. A scaled piece is drawn from a texture of
+			// its own (so the next piece's pixels cannot leak into its edge): the whole of it.
+			CHECK(op.src_rect == Rect2(0, 0, 16, 16));
+			CHECK(op.texture != ops[0].texture);
 		}
 	}
 	CHECK(found_corner);
@@ -528,7 +531,7 @@ TEST_CASE("[HtmlUI][CssArt] -godot-material wraps the element in a material laye
 	REQUIRE(spec.params.size() == 2);
 	CHECK(spec.params[0].name == StringName("strength"));
 	CHECK(float(spec.params[0].value) == doctest::Approx(0.75f));
-	CHECK(((Color)spec.params[1].value).is_equal_approx(Color(1, 0.5333f, 0)));
+	CHECK(((Color)spec.params[1].value).is_equal_approx(Color(1, 136.0f / 255.0f, 0)));
 	// Only the element with the property is wrapped.
 	int layers = 0;
 	for (const PaintOp &op : list.ops) {

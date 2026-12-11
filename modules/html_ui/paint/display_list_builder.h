@@ -70,8 +70,11 @@ struct ResolvedImage {
 	Vector2 size;
 	Rect2 region; // the pixels' rectangle in the texture rid names
 	Vector2 offset; // where `region` sits inside the `size` rectangle (an AtlasTexture's margin)
+	Ref<Texture2D> texture; // the texture the image was loaded as
 	bool is_valid() const { return rid.is_valid() && size.x > 0.0f && size.y > 0.0f; }
 };
 ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture);
+// A cached texture holding only p_region of p_texture, for drawing a scaled piece without the pixels beside it leaking in.
+Ref<Texture2D> html_ui_region_texture(const Ref<Texture2D> &p_texture, const Rect2 &p_region);
 
 } // namespace HtmlUI

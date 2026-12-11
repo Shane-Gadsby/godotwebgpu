@@ -57,6 +57,7 @@ static HashMap<String, Ref<Texture2D>> &image_cache() {
 	return cache;
 }
 
+static HashMap<String, Ref<Texture2D>> &region_cache();
 static HashMap<String, Ref<StyleBox>> &stylebox_cache();
 static HashMap<String, Ref<ShaderMaterial>> &material_cache();
 
@@ -64,6 +65,7 @@ void html_ui_clear_image_cache() {
 	image_cache().clear();
 	stylebox_cache().clear();
 	material_cache().clear();
+	region_cache().clear();
 }
 
 static String resolve_url(const String &p_url, const String &p_base_path) {
@@ -138,11 +140,51 @@ Ref<ShaderMaterial> html_ui_load_material(const String &p_url, const String &p_b
 	return load_resource_cached(material_cache(), resolve_url(p_url, p_base_path), "ShaderMaterial");
 }
 
+// A texture holding just p_region (in the pixels of p_texture's own size), for drawing a scaled piece of an image without the
+// neighbouring pixels leaking in: a sampler reads a bilinear footprint, and at the edge of a sub-rectangle of a bigger texture that
+// footprint holds pixels of the next piece. A texture of its own clamps to its edge instead, which is what Chrome does (Skia's strict
+// source rectangle). Made once per piece and kept (the display list holds a reference as long as it draws it).
+static HashMap<String, Ref<Texture2D>> &region_cache() {
+	static HashMap<String, Ref<Texture2D>> cache;
+	return cache;
+}
+
+Ref<Texture2D> html_ui_region_texture(const Ref<Texture2D> &p_texture, const Rect2 &p_region) {
+	if (p_texture.is_null()) {
+		return Ref<Texture2D>();
+	}
+	const Rect2i r(Vector2i(Math::round(p_region.position.x), Math::round(p_region.position.y)), Vector2i(Math::round(p_region.size.x), Math::round(p_region.size.y)));
+	if (r.size.x <= 0 || r.size.y <= 0) {
+		return Ref<Texture2D>();
+	}
+	const String key = vformat("%d:%d,%d,%d,%d", (int64_t)p_texture->get_instance_id(), r.position.x, r.position.y, r.size.x, r.size.y);
+	HashMap<String, Ref<Texture2D>>::Iterator it = region_cache().find(key);
+	if (it) {
+		return it->value;
+	}
+	Ref<Texture2D> out;
+	Ref<Image> img = p_texture->get_image();
+	if (img.is_valid() && !img->is_empty()) {
+		if (img->is_compressed()) {
+			img = img->duplicate();
+			img->decompress();
+		}
+		const Rect2i bounds(Vector2i(), img->get_size());
+		const Rect2i clipped = r.intersection(bounds);
+		if (clipped.size.x > 0 && clipped.size.y > 0) {
+			out = ImageTexture::create_from_image(img->get_region(clipped));
+		}
+	}
+	region_cache()[key] = out;
+	return out;
+}
+
 ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture) {
 	ResolvedImage r;
 	if (p_texture.is_null()) {
 		return r;
 	}
+	r.texture = p_texture;
 	r.size = Vector2(p_texture->get_width(), p_texture->get_height());
 	r.region = Rect2(Vector2(), r.size);
 	// An AtlasTexture draws its region of the atlas; the margin is the empty border around it in the texture's own size. An
@@ -621,6 +663,21 @@ class Builder {
 	// A piece of the border image source: the part p_src of it (px of the image CSS sees) stretched over p_dest, inside p_clip.
 	void emit_border_image_piece(const BackgroundLayer &p_source, const ResolvedImage &p_img, const Vector2 &p_image_size, const Rect2 &p_dest, const Rect2 &p_src, const Rect2 &p_clip, bool p_nearest) {
 		if (p_source.image_kind == BackgroundLayer::IMAGE_URL) {
+			// A piece drawn at its own size on whole pixels samples exactly what is there. A scaled one gets a texture of its own, so
+			// its edge pixels do not blend with the next piece of the image.
+			const Vector2 k = p_dest.size / p_src.size;
+			const bool unit = Math::abs(k.x - 1.0f) < 0.0001f && Math::abs(k.y - 1.0f) < 0.0001f;
+			if (!unit && !p_nearest && p_img.texture.is_valid() && p_img.region.size == p_img.size) {
+				Ref<Texture2D> piece = html_ui_region_texture(p_img.texture, p_src);
+				if (piece.is_valid()) {
+					ResolvedImage whole = html_ui_resolve_image(piece);
+					if (whole.is_valid()) {
+						// Holding a reference: the display list's lifetime is the cache's, which is cleared with the images.
+						emit_image(whole, p_dest, Rect2(Vector2(), whole.size), false, &p_clip);
+						return;
+					}
+				}
+			}
 			emit_image(p_img, p_dest, p_src, p_nearest, &p_clip);
 			return;
 		}
