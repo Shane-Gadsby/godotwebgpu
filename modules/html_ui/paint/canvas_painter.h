@@ -57,7 +57,7 @@ public:
 private:
 	RID ops_texture;
 	RID material;
-	RID clip_material; // the CLIP_MASK variant, created with the first rounded clip
+	RID mask_material; // rounded clips only: see mask_shader_code()
 	int tex_pages = 0;
 	int tex_rows = 0; // rows per page
 	Vector<uint8_t> ops_bytes; // RGBA8 image data of the whole data texture.

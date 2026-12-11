@@ -374,7 +374,13 @@ public:
 void GridLayout::resolve_alignment(GridItem &p_it) {
 	const Box &b = e.box(p_it.id);
 	const ComputedStyle &s = *b.style;
-	const bool replaced_like = b.type == BOX_REPLACED || effective_ratio(b) > 0.0f;
+	// Form controls are not replaced elements to Chrome's grid: an <input> or <button> with an auto size stretches.
+	bool form_control = false;
+	if (b.node != INVALID_NODE && e.get_dom().is_alive(b.node) && e.get_dom().get(b.node).type == NODE_ELEMENT) {
+		const StringName &tag = e.get_dom().get(b.node).tag;
+		form_control = tag == StringName("input") || tag == StringName("button") || tag == StringName("select") || tag == StringName("textarea");
+	}
+	const bool replaced_like = !form_control && (b.type == BOX_REPLACED || effective_ratio(b) > 0.0f);
 	for (int ax = 0; ax < 2; ax++) {
 		const AlignValue &v = ax == 0 ? (s.justify_self.value == ALIGN_AUTO ? style.justify_items : s.justify_self) : (s.align_self.value == ALIGN_AUTO ? style.align_items : s.align_self);
 		Alignment a = v.value;
@@ -1839,6 +1845,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	content_size[0] = cs.content_w;
 	content_size[1] = cs.content_h;
 	gap[0] = snap(resolve_px(style.column_gap, cs.content_w));
+	// A percentage row gap against an indefinite height is 0 while sizing; Chrome then resolves it against the
+	// resulting content height for placement (without growing the container).
+	const bool pct_row_gap = cs.content_h < 0.0f && style.row_gap.kind == Length::FIXED && style.row_gap.percent != 0.0f;
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
 	prepare();
 
@@ -1900,6 +1909,10 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		inner_h = snap(clamp_content(1, total));
 	}
 	content_size[1] = inner_h;
+	if (pct_row_gap) {
+		gap[1] = snap(resolve_px(style.row_gap, inner_h));
+		compute_gutters(1);
+	}
 	stretch_auto_tracks(1, inner_h);
 	position_tracks(1, inner_h);
 

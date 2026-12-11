@@ -499,7 +499,21 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	}
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
-		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, ms, PSEUDO_ELEMENT_MARKER, false);
+		const ComputedStyle *inl_style = ms;
+		if (p_li_style->list_style_type >= 0 && p_li_style->list_style_type <= 2) {
+			// A symbol marker is as wide as Blink makes it: the bullet (ascent * 2/3 + 1) / 2 + 2 wide, a -1 start margin and
+			// a font-size end margin (measured against Chrome at 10, 16 and 24 px). Draw the bullet alone and let the
+			// margin make up the width.
+			text = text.substr(0, 1);
+			FontMetricsPx fm = p_ctx.font_metrics(*ms);
+			int asc = (int)fm.ascent;
+			float symbol_w = (float)(((asc * 2 / 3) + 1) / 2 + 2);
+			float bullet_w = fm.font.is_valid() ? fm.font->get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x * ms->font_size / (float)fm.size : symbol_w;
+			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
+			is->margin[1] = Length::make_px(MAX(0.0f, symbol_w - 1.0f + ms->font_size - bullet_w));
+			inl_style = is;
+		}
+		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(inl).inline_level = true;
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ms, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;

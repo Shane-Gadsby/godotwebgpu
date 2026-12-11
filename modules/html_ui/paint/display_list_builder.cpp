@@ -225,8 +225,10 @@ class Builder {
 	const Box &box(BoxId p_id) const { return tree.boxes[p_id]; }
 	const ComputedStyle *style(BoxId p_id) const { return tree.boxes[p_id].style; }
 
+	// A text run shares its parent's ComputedStyle, so the parent's position, opacity, transform and overflow must never
+	// make the run itself positioned, a stacking context or a clip: it would then be painted as its own (empty) atomic and
+	// the text would vanish (a button with an animated opacity or transform showed no label).
 	bool is_positioned(BoxId p_id) const {
-		// A text box shares its element's computed style but is not the element: it never positions or stacks.
 		const ComputedStyle *st = style(p_id);
 		return st && box(p_id).type != BOX_TEXT && st->position != POSITION_STATIC;
 	}
@@ -330,7 +332,7 @@ class Builder {
 		PaintOp op;
 		op.type = PAINT_BOX;
 		op.shape = p_shape;
-		// Color's default is opaque black: a border-only box must not paint it over the padding box.
+		// Color() is opaque black: a border-only box (a list row with a border-bottom) must start fully transparent.
 		op.color = p_background ? p_style.background_color : Color(0, 0, 0, 0);
 		if (p_borders) {
 			const float widths[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
