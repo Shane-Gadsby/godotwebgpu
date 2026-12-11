@@ -388,6 +388,8 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.content_none = from.content_none;
 			to.content_text = from.content_text;
 			return;
+			CP(CSS_PROP_CONTAINER_TYPE, container_type)
+			CP(CSS_PROP_CONTAINER_NAME, container_names)
 #undef CP
 		default:
 			break;
@@ -660,6 +662,10 @@ bool parse_font_family(TokenReader &r, Vector<String> &r_out) {
 		r_out.push_back(name);
 	}
 	return !r_out.is_empty();
+}
+
+bool is_css_wide_keyword(const String &p_lower) {
+	return p_lower == "inherit" || p_lower == "initial" || p_lower == "unset" || p_lower == "revert" || p_lower == "revert-layer";
 }
 
 bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
@@ -1791,6 +1797,33 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 		}
 		case CSS_PROP_CONTENT:
 			return parse_content(r, ctx, s);
+		case CSS_PROP_CONTAINER_TYPE:
+			if (!kw_only(r, kw_container_type, v)) {
+				return false;
+			}
+			s.container_type = (ContainerType)v;
+			return true;
+		case CSS_PROP_CONTAINER_NAME: {
+			// none | <custom-ident>+
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				s.container_names = names;
+				return r.at_end();
+			}
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				const String lower = k->type == CSS_TOKEN_IDENT ? k->value.to_lower() : String();
+				if (k->type != CSS_TOKEN_IDENT || lower == "none" || lower == "and" || lower == "or" || lower == "not" || lower == "default" || is_css_wide_keyword(lower)) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.container_names = names;
+			return true;
+		}
 		default:
 			return false;
 	}
@@ -2159,6 +2192,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(animations)
 	LAYOUT(content_none)
 	LAYOUT(content_text)
+	LAYOUT(container_type)
+	LAYOUT(container_names)
 	OTHER(custom_properties)
 #undef LAYOUT
 #undef PAINT

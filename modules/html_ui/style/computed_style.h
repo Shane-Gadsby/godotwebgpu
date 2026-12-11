@@ -190,6 +190,17 @@ enum TextOverflow : uint8_t {
 	TEXT_OVERFLOW_CLIP,
 	TEXT_OVERFLOW_ELLIPSIS
 };
+// container-type (CSS Containment 3). SIZE contains both axes, INLINE_SIZE the inline one.
+enum ContainerType : uint8_t {
+	CONTAINER_NORMAL,
+	CONTAINER_SIZE,
+	CONTAINER_INLINE_SIZE
+};
+// The axes a query container (and its containment) covers. Horizontal writing modes only: inline is x, block is y.
+enum ContainerAxis : uint8_t {
+	CONTAINER_AXIS_INLINE = 1,
+	CONTAINER_AXIS_BLOCK = 2
+};
 enum Direction : uint8_t {
 	DIRECTION_LTR,
 	DIRECTION_RTL
@@ -548,6 +559,10 @@ struct ComputedStyle {
 	bool content_none = true; // `none`/`normal`: no box.
 	String content_text;
 
+	// Container queries (CSS Containment 3): container-type and container-name.
+	ContainerType container_type = CONTAINER_NORMAL;
+	Vector<StringName> container_names;
+
 	Ref<CustomPropertyMap> custom_properties;
 
 	// Helpers used by layout.
@@ -557,6 +572,17 @@ struct ComputedStyle {
 	bool establishes_flex() const { return display == DISPLAY_FLEX || display == DISPLAY_INLINE_FLEX; }
 	bool establishes_grid() const { return display == DISPLAY_GRID || display == DISPLAY_INLINE_GRID; }
 	bool is_scroll_container() const { return overflow_x != OVERFLOW_VISIBLE && overflow_x != OVERFLOW_CLIP; }
+	// Containment that container-type implies: size containment on the contained axes (the content does not count towards the
+	// box's size) and, with it, an independent formatting context. Chrome gives container-type no more than that: no layout
+	// containment, so absolutely positioned descendants still look for a positioned ancestor beyond the container, and no
+	// stacking context. It does not apply to a box that is not a principal block-level or atomic inline-level box: a
+	// non-atomic inline, display: contents and none, and the internal table boxes.
+	uint8_t contained_axes() const {
+		if (container_type == CONTAINER_NORMAL || display == DISPLAY_INLINE || display == DISPLAY_NONE || display == DISPLAY_CONTENTS || is_table_part()) {
+			return 0;
+		}
+		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
+	}
 	float computed_line_height() const; // NORMAL uses the primary font's ascent + descent + line gap.
 };
 

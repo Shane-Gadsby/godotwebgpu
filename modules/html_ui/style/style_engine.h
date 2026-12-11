@@ -113,6 +113,21 @@ public:
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
 	Vector<StyleEvent> take_events();
 
+	// Container queries (CSS Containment 3): style depends on layout. The engine evaluates @container rules and cq units
+	// against the content box sizes the layout reported last (set_container_size()); until a container has one, nothing
+	// inside it matches. After layout, the owner asks which elements are query containers, reports their content boxes, and
+	// when set_container_size() returns true runs update() and layout again (the loop ends: a container's size does not
+	// depend on what it contains on the axes that can be queried).
+	bool has_container_queries() const; // An @container rule or a cq unit exists, so sizes matter.
+	Vector<NodeId> get_query_containers() const; // Live elements whose container-type applies, in no particular order.
+	// Reports one container's content box. Returns true when descendants were marked for restyle: only if the size changed
+	// and some @container condition for this container changed its answer, or a cq unit is in use.
+	bool set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p_content_size);
+	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
+	// check an invalidation restyled only what it should.
+	uint64_t get_restyled_element_count() const;
+	bool get_container_size(NodeId p_node, Vector2 &r_size) const; // False: not a container, or no size reported yet.
+
 	// Keyframes by name, for the animation code and the editor.
 	const CssRule *find_keyframes(const StringName &p_name) const;
 	// @font-face rules in effect, in order.

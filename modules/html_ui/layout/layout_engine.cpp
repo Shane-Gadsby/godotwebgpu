@@ -123,6 +123,9 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	float bp = horizontal_bp(s, -1.0f);
 	float result = 0.0f;
 	BoxType type = b(p_box).type;
+	if (type != BOX_REPLACED && (s.contained_axes() & CONTAINER_AXIS_INLINE)) {
+		type = BOX_TEXT; // Inline-size containment: the content contributes nothing, only the padding and border do.
+	}
 	switch (type) {
 		case BOX_FLEX:
 			result = eng.flex_intrinsic_width(p_box, p_mode == INTRINSIC_MAX);

@@ -207,6 +207,10 @@ struct StyleContext {
 	float root_font_size = 16.0f;
 	float viewport_w = 1280.0f;
 	float viewport_h = 720.0f;
+	// Container query length units (cqw, cqh, cqi, cqb, cqmin, cqmax): the content box of the nearest ancestor query container
+	// that contains that axis, in px. Negative: there is none, and the unit is the small viewport unit instead.
+	float cq_width = -1.0f;
+	float cq_height = -1.0f;
 	const String *base_path = nullptr; // For url() resolution.
 	const Dom *dom = nullptr; // For attr().
 	NodeId node = INVALID_NODE;
@@ -350,6 +354,19 @@ bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_va
 
 bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironment &p_env);
 bool css_supports_condition_matches(const CssTokenList &p_prelude);
+
+// ---- Container queries (style_media.cpp) ----
+
+// The size query container a container query is evaluated against: the container's content box.
+struct ContainerQueryInput {
+	float width = 0.0f;
+	float height = 0.0f;
+	float font_size = 16.0f; // The container's, for em units in the condition.
+};
+// The axes (ContainerAxis bits) the size features in an @container prelude read: the query container must contain them all.
+// p_has_name: the first token is a container name, not part of the condition.
+uint8_t css_container_query_axes(const CssTokenList &p_prelude, bool p_has_name);
+bool css_container_query_matches(const CssTokenList &p_prelude, bool p_has_name, const ContainerQueryInput &p_container, const MediaEnvironment &p_env, float p_root_font_size);
 
 // ---- Animation hooks used by the engine (style_animation.cpp) ----
 

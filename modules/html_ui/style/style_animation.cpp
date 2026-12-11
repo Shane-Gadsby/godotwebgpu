@@ -518,6 +518,9 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 		old_base = *p_old_displayed;
 		have_old = true;
 	}
+	if (suppress_transitions) {
+		have_old = false;
+	}
 	if (!existed) {
 		ea = &anims[p_node];
 	}

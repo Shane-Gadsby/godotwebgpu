@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_size_containment</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.s{container-type:size;background:#eee;margin-bottom:8px}
+.big{width:200px;height:90px;background:#99a}
+#a{padding:5px;border:2px solid #000}
+#b{display:inline-block;padding:3px}
+#c{float:left;padding:4px}
+.clr{clear:both;height:1px}
+#d{display:flex;padding:2px}
+#e{display:grid;padding:2px}
+#f{min-height:40px}
+#g{width:300px}
+#h{height:70px;width:150px}
+#i{position:absolute;left:400px;top:0;padding:3px}
+#j{container-type:inline-size;width:250px;background:#eee}
+#j .big{height:60px}
+#k{container-type:inline-size;display:inline-block;padding:4px;background:#eee}
+#k .big{height:30px}
+#l{container-type:inline-size;float:left;background:#eee}
+#l .big{height:30px}
+</style>
+</head>
+<body>
+<div class="s" id="a"><div class="big"></div></div>
+<div><span class="s" id="bi">abc</span><span class="s" id="b">abc</span><span class="s" id="b2" style="display:inline-block"><div class="big"></div></span></div>
+<div class="s" id="c"><div class="big"></div></div><div class="clr"></div>
+<div class="s" id="d"><div class="big"></div><div class="big"></div></div>
+<div class="s" id="e"><div class="big"></div></div>
+<div class="s" id="f"><div class="big"></div></div>
+<div class="s" id="g"><div class="big"></div></div>
+<div class="s" id="h"><div class="big"></div></div>
+<div class="s" id="i"><div class="big"></div></div>
+<div id="j"><div class="big" id="jb"></div></div>
+<div id="k"><div class="big" id="kb"></div></div>
+<div id="l"><div class="big" id="lb"></div></div>
+</body>
+</html>

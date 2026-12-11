@@ -41,6 +41,7 @@ struct ExpandedDecl {
 	uint16_t prop = CSS_PROP_INVALID; // A longhand, a shorthand (only when has_var: expanded at computed-value time), or CSS_PROP_CUSTOM.
 	bool important = false;
 	bool has_var = false;
+	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
 	int decl_index = -1; // Index in the source rule's (or style attribute's) declaration list.
@@ -53,6 +54,26 @@ struct DeclSet {
 	int rule_index = -1;
 	CascadeOrigin origin = ORIGIN_AUTHOR;
 	LocalVector<ExpandedDecl> decls;
+	// The @container conditions the rule sits in, outermost first (indices into Impl::container_conditions). Every one must
+	// match the element's own nearest matching query container.
+	LocalVector<int> container_conds;
+};
+
+// An @container rule: its prelude, the container name it asks for and the axes its size features read.
+struct ContainerCondition {
+	const CssRule *rule = nullptr;
+	StringName name; // Empty: any query container.
+	uint8_t axes = 0; // ContainerAxis bits.
+};
+
+// What the style engine knows of an element that is a query container: its type, names and, once layout has run, its size.
+struct ContainerInfo {
+	uint8_t axes = 0; // ContainerAxis bits the container contains.
+	Vector<StringName> names;
+	bool has_size = false;
+	float width = 0.0f; // Content box, px.
+	float height = 0.0f;
+	float font_size = 16.0f;
 };
 
 struct IndexedSelector {
@@ -180,6 +201,28 @@ struct StyleEngine::Impl {
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
 	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
+
+	// Container queries. Rules inside @container carry their conditions (DeclSet::container_conds); a condition is evaluated
+	// against the size layout reported for the element's nearest ancestor query container (set_container_size()), so style
+	// depends on layout, and a size change restyles the container's subtree only when it could change the result.
+	LocalVector<ContainerCondition> container_conditions;
+	LocalVector<int> container_stack; // While rebuild_index() walks nested @container rules.
+	bool has_container_rules = false;
+	bool has_container_pseudo_rules = false; // A pseudo-element rule inside @container: it queries its own originating element.
+	bool has_cq_units = false; // Some declaration uses cqw, cqh, cqi, cqb, cqmin or cqmax.
+	bool custom_cq = false; // ... in a custom property, which var() may carry anywhere.
+	HashMap<NodeId, ContainerInfo> containers;
+	// The first size of a container restyles what the first pass styled without it: that is a correction before anything was
+	// shown, not a style change, so the next update() starts no transitions.
+	bool initial_container_restyle = false;
+	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	bool suppress_transitions = false;
+	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
+	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
+	bool container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const;
+	bool note_container(NodeId p_node, const ComputedStyle &p_style); // True when the element's container-ness changed.
+	void resolve_cq_context(StyleContext &r_ctx, const Dom *p_dom, NodeId p_node, bool p_inclusive) const;
+	bool cascade_uses_cq(const CascadeResult &p_cascade) const;
 
 	// Selector invalidation (rebuild_index builds it): for each class/id/attribute/state that appears in a selector other
 	// than in the subject's own compound, whether a change of it can alter the match of a descendant and/or of a following

@@ -65,6 +65,7 @@ static const CssKeyword kw_text_wrap_mode[] = { { "wrap", TEXT_WRAP }, { "nowrap
 static const CssKeyword kw_word_break[] = { { "normal", WORD_BREAK_NORMAL }, { "break-all", WORD_BREAK_BREAK_ALL }, { "keep-all", WORD_BREAK_KEEP_ALL } };
 static const CssKeyword kw_overflow_wrap[] = { { "normal", OVERFLOW_WRAP_NORMAL }, { "break-word", OVERFLOW_WRAP_BREAK_WORD }, { "anywhere", OVERFLOW_WRAP_ANYWHERE } };
 static const CssKeyword kw_direction[] = { { "ltr", DIRECTION_LTR }, { "rtl", DIRECTION_RTL } };
+static const CssKeyword kw_container_type[] = { { "normal", CONTAINER_NORMAL }, { "size", CONTAINER_SIZE }, { "inline-size", CONTAINER_INLINE_SIZE } };
 static const CssKeyword kw_text_overflow[] = { { "clip", TEXT_OVERFLOW_CLIP }, { "ellipsis", TEXT_OVERFLOW_ELLIPSIS } };
 static const CssKeyword kw_float[] = { { "none", 0 }, { "left", 1 }, { "right", 2 }, { "inline-start", 1 }, { "inline-end", 2 } };
 static const CssKeyword kw_clear[] = { { "none", 0 }, { "left", 1 }, { "right", 2 }, { "both", 3 }, { "inline-start", 1 }, { "inline-end", 2 } };

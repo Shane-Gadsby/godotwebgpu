@@ -181,6 +181,8 @@ private:
 	void _apply_scroll_offsets();
 	void _position_slots();
 	void _update_min_size();
+	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
+	bool _sync_container_sizes();
 	void _scan_and_clear_dirty(uint8_t &r_flags, bool p_clear);
 
 	bool _alive(const NodeRef &p_ref) const { return p_ref.id != HtmlUI::INVALID_NODE && dom.is_alive(p_ref.id, p_ref.generation); }
