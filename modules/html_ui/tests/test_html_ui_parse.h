@@ -419,11 +419,20 @@ TEST_CASE("[HtmlUI][Parse] Dom: mutation marks dirty bits and bumps the version"
 	dom.set_attribute(div, "class", "x");
 	CHECK(dom.get_version() > version);
 	CHECK((dom.get(div).dirty & DIRTY_STYLE));
-	CHECK((dom.get(div).dirty & DIRTY_LAYOUT));
+	// A class only changes selector matches: the style engine marks layout and paint dirty if a computed value changed.
+	CHECK_FALSE((dom.get(div).dirty & DIRTY_LAYOUT));
 	CHECK((dom.get(body).dirty & DIRTY_CHILD_STYLE));
 	CHECK((dom.get(html).dirty & DIRTY_CHILD_STYLE));
-	CHECK((dom.get(html).dirty & DIRTY_LAYOUT));
+	CHECK_FALSE((dom.get(html).dirty & DIRTY_LAYOUT));
 	CHECK_FALSE((dom.get(body).dirty & DIRTY_STYLE));
+	CHECK(dom.get_style_invalidations().size() == 1);
+
+	// An attribute the box can read (an <img>'s width, a cell's colspan) marks layout dirty itself.
+	dom.set_attribute(div, "colspan", "2");
+	CHECK((dom.get(div).dirty & DIRTY_LAYOUT));
+	CHECK((dom.get(div).dirty & DIRTY_LAYOUT_SELF));
+	CHECK((dom.get(html).dirty & DIRTY_LAYOUT));
+	CHECK_FALSE((dom.get(html).dirty & DIRTY_LAYOUT_SELF));
 
 	for (uint32_t i = 0; i < dom.size(); i++) {
 		dom.get_mut(i).dirty = 0;

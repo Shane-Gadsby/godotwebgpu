@@ -67,6 +67,10 @@ enum DirtyFlags : uint8_t {
 	DIRTY_CHILD_STYLE = 1 << 1, // Some descendant has DIRTY_STYLE.
 	DIRTY_LAYOUT = 1 << 2, // Box tree or geometry under this node must be rebuilt.
 	DIRTY_PAINT = 1 << 3,
+	// Perf additions. The four above say "somewhere at or under this node"; these say what is wrong at the node itself.
+	DIRTY_LAYOUT_SELF = 1 << 4, // The node's own box or content changed (set together with DIRTY_LAYOUT, by Dom::mark_dirty); only LayoutEngine clears it.
+	DIRTY_SUBTREE_STYLE = 1 << 5, // Every descendant must recompute its style (a class or state a selector reads from an ancestor changed).
+	DIRTY_CHILDREN_CHANGED = 1 << 6, // The child list changed (insert, remove, :empty): siblings that structural selectors read restyle.
 };
 
 // Element state the selector engine reads (:hover, :focus, ...). Kept as bits so invalidation can diff them.
@@ -80,6 +84,21 @@ enum ElementState : uint16_t {
 	STATE_DISABLED = 1 << 6,
 	STATE_TARGET = 1 << 7,
 	STATE_GAMEPAD = 1 << 8, // :-godot-gamepad, focus moved by gamepad navigation.
+};
+
+// What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
+enum InvalidationKind : uint8_t {
+	INVALIDATE_CLASS, // name = the class that was added or removed
+	INVALIDATE_ID, // name = the old or the new id
+	INVALIDATE_ATTRIBUTE, // name = the attribute (not class/id)
+	INVALIDATE_STATE, // state_bits = the ElementState bits that flipped
+};
+
+struct StyleInvalidation {
+	NodeId node = INVALID_NODE;
+	InvalidationKind kind = INVALIDATE_CLASS;
+	uint16_t state_bits = 0;
+	StringName name;
 };
 
 struct Attribute {
@@ -123,6 +142,10 @@ class Dom {
 	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
+	LocalVector<StyleInvalidation> style_invalidations;
+	bool invalidations_overflowed = false;
+	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
+	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits = 0);
 
 	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
@@ -184,6 +207,15 @@ public:
 	bool is_inclusive_ancestor(NodeId p_ancestor, NodeId p_node) const;
 
 	void mark_dirty(NodeId p_node, uint8_t p_flags) { _mark_dirty_up(p_node, p_flags); }
+	// Class, id, attribute and state changes since the style engine last consumed them (StyleEngine::update() clears
+	// them). The engine reads them to restyle only the descendants and siblings that a selector can see the change from.
+	// When the log overflowed, entries were dropped: the consumer must treat every dirty node as changed in unknown ways.
+	const LocalVector<StyleInvalidation> &get_style_invalidations() const { return style_invalidations; }
+	bool style_invalidations_overflowed() const { return invalidations_overflowed; }
+	void clear_style_invalidations() {
+		style_invalidations.clear();
+		invalidations_overflowed = false;
+	}
 	void mark_all_dirty(uint8_t p_flags);
 
 	// Serialisation (innerHTML/outerHTML): HTML syntax, escaping per the HTML spec's serialisation algorithm.

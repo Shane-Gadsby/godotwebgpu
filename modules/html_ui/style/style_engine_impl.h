@@ -177,7 +177,29 @@ struct StyleEngine::Impl {
 	LocalVector<int> universal;
 	bool has_pseudo_rules[8] = {};
 	bool has_ancestor_deps = false;
-	bool has_structural = false;
+	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
+	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
+	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
+
+	// Selector invalidation (rebuild_index builds it): for each class/id/attribute/state that appears in a selector other
+	// than in the subject's own compound, whether a change of it can alter the match of a descendant and/or of a following
+	// sibling. A change nobody lists restyles only the element itself.
+	enum : uint8_t {
+		INV_DESCENDANTS = 1,
+		INV_SIBLINGS = 2,
+	};
+	HashMap<StringName, uint8_t> inv_class;
+	HashMap<StringName, uint8_t> inv_id;
+	HashMap<StringName, uint8_t> inv_attr;
+	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
+	uint16_t inv_state_descendants = 0, inv_state_siblings = 0;
+	void register_invalidation(const Selector &p_selector);
+	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags);
+	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags);
+	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;
+	void apply_invalidations(Dom &p_dom);
+	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new);
+	ComputedStyle probe_a, probe_b;
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	Vector<const CssRule *> font_faces;
