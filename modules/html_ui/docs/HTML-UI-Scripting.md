@@ -239,7 +239,13 @@ Call `stop_propagation()` to keep an event from reaching the parents, `prevent_d
 ## Keyboard and gamepad
 
 Keyboard events go to the focused element, or to `<body>` when nothing is focused. Enter and Space on a focused button
-dispatch a `click`, so `on:click` handles the mouse, the keyboard and a gamepad's accept button with one attribute.
+dispatch a `click`, so `on:click` handles the mouse, the keyboard and a gamepad's accept button with one attribute. The
+arrow keys and the D-pad move the focus between focusable elements (an arrow key scrolls instead where the page can
+scroll), and the gamepad's bottom face button (A, Cross) activates the focused element.
+
+Godot's own `ui_accept` and `ui_cancel` actions have no gamepad button in this engine, so a gamepad "Back" is yours to
+add: test for `InputEventJoypadButton` with `JOY_BUTTON_B` in `_unhandled_input()`, as `screens/screen_base.gd` in the
+`jam_ui` example does.
 
 Handle Escape or a hotkey in the usual Godot way with `_unhandled_input()` on the script; the view does not consume keys
 it has no use for.

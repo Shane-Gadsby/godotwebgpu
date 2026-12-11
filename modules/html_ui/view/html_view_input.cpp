@@ -1360,6 +1360,12 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	}
 }
 
+// The engine's default ui_accept has no gamepad button, so the bottom face button (A, Cross) activates here directly.
+static bool _is_joy_accept(const Ref<InputEvent> &p_event) {
+	Ref<InputEventJoypadButton> jb = p_event;
+	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
+}
+
 bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key) {
 	if ((!p_allow_key && p_event->is_class("InputEventKey")) || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
@@ -1376,7 +1382,7 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 		d = DIR_LEFT;
 	} else if (p_event->is_action_pressed("ui_right", true)) {
 		d = DIR_RIGHT;
-	} else if (p_event->is_action_pressed("ui_accept")) {
+	} else if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
 		if (_alive(focused)) {
 			_activate(focused.id, true);
 			accept_event();
