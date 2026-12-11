@@ -78,7 +78,9 @@ public:
 		ERR_FAIL_NULL(as);
 		const bool is_root = n.aria_role == StringName("document");
 		as->update_set_role(p_rid, n.role);
-		if (!is_root || !n.name.is_empty()) {
+		if (n.role == AS::ROLE_STATIC_TEXT) {
+			as->update_set_value(p_rid, n.name); // static text is its value, as a Label control's is
+		} else if (!is_root || !n.name.is_empty()) {
 			if (!is_root || view->get_accessibility_name().is_empty()) {
 				as->update_set_name(p_rid, n.name);
 			}
