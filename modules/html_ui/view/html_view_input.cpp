@@ -481,6 +481,10 @@ void HtmlView::_set_active_chain(NodeId p_node, bool p_on) {
 void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	update_now();
 	last_mouse_pos = p_event->get_position();
+	if (scroller.bar_motion(*this, p_event)) { // a scrollbar thumb is being dragged
+		accept_event();
+		return;
+	}
 	if (drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
 		accept_event();
 		return;
@@ -511,6 +515,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		return;
 	}
 	update_now();
+	if (scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one
+		accept_event();
+		return;
+	}
 	const int button = dom_button(mb);
 	NodeId node = _node_at(p_event->get_position());
 	if (node != INVALID_NODE && _is_inert(node)) {

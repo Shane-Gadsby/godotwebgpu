@@ -572,4 +572,239 @@ TEST_CASE("[HtmlUI][Scroll] overscroll-behavior stops the scroll from chaining t
 	}
 }
 
+static Ref<InputEventMouseButton> mouse_button(const Vector2 &p_pos, bool p_pressed) {
+	Ref<InputEventMouseButton> b;
+	b.instantiate();
+	b->set_position(p_pos);
+	b->set_button_index(MouseButton::LEFT);
+	b->set_pressed(p_pressed);
+	return b;
+}
+
+static Ref<InputEventMouseMotion> mouse_motion(const Vector2 &p_pos) {
+	Ref<InputEventMouseMotion> m;
+	m.instantiate();
+	m->set_position(p_pos);
+	return m;
+}
+
+static BoxId box_of(HtmlView *p_view, const Ref<HtmlElement> &p_element) {
+	return p_view->get_layout_tree().node_to_box[p_element->get_node()];
+}
+
+static const char *SCROLL_PAGE = "<style>body{margin:0}</style><div id='s' style='overflow-y:auto;height:100px;width:200px;%s'><div style='height:400px'></div></div>";
+
+TEST_CASE("[HtmlUI][Scroll] classic scrollbars take room, thin and none take less, the gutter stays, custom ones take their own width") {
+	HtmlView *view = make_view(vformat(SCROLL_PAGE, "overflow-y:scroll"));
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	CHECK(s->get_client_size() == Vector2(200, 100)); // overlay: the bar floats over the content
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	CHECK(s->get_client_size() == Vector2(185, 100));
+	CHECK(s->get_scroll_size().y == doctest::Approx(400.0f));
+	s->set_style("scrollbar-width", "thin");
+	CHECK(s->get_client_size() == Vector2(190, 100));
+	s->set_style("scrollbar-width", "none");
+	CHECK(s->get_client_size() == Vector2(200, 100));
+	s->set_style("scrollbar-width", "auto");
+	s->set_style("overflow-x", "scroll");
+	CHECK(s->get_client_size() == Vector2(185, 85)); // both bars, and the corner between them
+	memdelete(view);
+
+	view = make_view(vformat(SCROLL_PAGE, "overflow-y:auto"));
+	s = view->get_element_by_id("s");
+	CHECK(s->get_client_size() == Vector2(200, 100)); // overlay
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	CHECK(s->get_client_size() == Vector2(185, 100)); // the content overflows: it gets a bar
+	s->get_first_child()->set_style("height", "50px");
+	CHECK(s->get_client_size() == Vector2(200, 100)); // and gives it back
+	s->set_style("scrollbar-gutter", "stable");
+	CHECK(s->get_client_size() == Vector2(185, 100));
+	s->set_style("scrollbar-gutter", "stable both-edges");
+	CHECK(s->get_client_size() == Vector2(170, 100));
+	memdelete(view);
+
+	// A styled bar takes room even where bars are overlays.
+	view = make_view("<style>body{margin:0} #s::-webkit-scrollbar{width:12px;height:9px}</style><div id='s' style='overflow:auto;height:100px;width:200px'><div style='height:400px;width:500px'></div></div>");
+	s = view->get_element_by_id("s");
+	CHECK(s->get_client_size() == Vector2(188, 91));
+	// ...unless scrollbar-width or scrollbar-color ask for the standard one.
+	s->set_style("scrollbar-width", "thin");
+	CHECK(s->get_client_size() == Vector2(200, 100)); // overlay and thin: no room
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] the document's classic scrollbar narrows the page") {
+	HtmlView *view = make_view("<style>html{overflow-y:scroll} body{margin:0}</style><div id='w' style='height:20px'></div><div style='height:1000px'></div>", Size2(300, 200));
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	CHECK(view->get_element_by_id("w")->get_bounding_rect().size.x == doctest::Approx(285.0f));
+	view->scroll_to(Vector2(0, 5000), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	CHECK(view->get_scroll_offset().y == doctest::Approx(1020.0f - 200.0f));
+	CHECK(view->get_scroll_offset().x == 0.0f); // the bar is not horizontal overflow
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] scrollbar parts take their style by state") {
+	HtmlView *view = make_view("<style>#s::-webkit-scrollbar{width:12px} #s::-webkit-scrollbar-thumb{background:#ff0000;border-radius:6px}"
+							   "#s::-webkit-scrollbar-thumb:hover{background:#00ff00} #s::-webkit-scrollbar-thumb:active{background:#0000ff}"
+							   "#s::-webkit-scrollbar-track:horizontal{background:#111111} #s::-webkit-scrollbar-track:vertical{background:#222222}</style>"
+							   "<div id='s' style='overflow:auto;height:100px;width:200px'><div style='height:400px'></div></div><div id='n' style='overflow:auto'></div>");
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar", "width") == "12px");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-thumb", "background-color") == "rgb(255, 0, 0)");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-thumb", "border-top-left-radius") == "6px");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-thumb:hover", "background-color") == "rgb(0, 255, 0)");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-thumb:active", "background-color") == "rgb(0, 0, 255)");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-track:vertical", "background-color") == "rgb(34, 34, 34)");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-track:horizontal", "background-color") == "rgb(17, 17, 17)");
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-track", "background-color") == ""); // neither state
+	CHECK(view->get_part_computed_style(view->get_element_by_id("n"), "::-webkit-scrollbar", "width") == ""); // no rule for it
+	CHECK(view->get_part_computed_style(s, "::-webkit-scrollbar-corner", "background-color") == "");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a classic scrollbar's thumb: size, position, dragging, track clicks, hover") {
+	HtmlView *view = make_view(vformat(SCROLL_PAGE, "overflow-y:scroll"));
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	const BoxId box = box_of(view, s);
+	ViewScrollbars::Geometry g;
+	REQUIRE(view->get_scrollbars().geometry(box, g));
+	REQUIRE(g.bars[0].present);
+	CHECK_FALSE(g.bars[1].present);
+	CHECK(g.bars[0].bar == Rect2(185, 0, 15, 100));
+	CHECK(g.bars[0].thumb.position.x == doctest::Approx(185.0f));
+	CHECK(g.bars[0].thumb.size.y == doctest::Approx(25.0f)); // 100 of 400 along a track of 100
+	CHECK(g.bars[0].thumb.position.y == doctest::Approx(0.0f));
+
+	// Drag the thumb by a quarter of its travel (75): a quarter of the range (300).
+	const Vector2 grab = g.bars[0].thumb.get_center();
+	view->gui_input(mouse_button(grab, true));
+	CHECK(view->get_scroller().bar_dragging());
+	view->gui_input(mouse_motion(grab + Vector2(0, 18.75f)));
+	CHECK(s->get_scroll_position().y == doctest::Approx(75.0f));
+	view->gui_input(mouse_motion(grab + Vector2(40, 75)));
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f)); // sideways does not matter
+	view->gui_input(mouse_motion(grab + Vector2(0, 500)));
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f)); // the end
+	view->gui_input(mouse_button(grab + Vector2(0, 500), false));
+	CHECK_FALSE(view->get_scroller().bar_dragging());
+	view->gui_input(mouse_motion(Vector2(30, 30)));
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f)); // let go: motion no longer drags
+
+	// A click on the track above the thumb pages up by 7/8 of the port.
+	REQUIRE(view->get_scrollbars().geometry(box, g));
+	view->gui_input(mouse_button(Vector2(192, 10), true));
+	view->gui_input(mouse_button(Vector2(192, 10), false));
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f - 87.5f));
+	// ...and below it pages down.
+	view->gui_input(mouse_button(Vector2(192, 98), true));
+	view->gui_input(mouse_button(Vector2(192, 98), false));
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f));
+
+	// The pointer over the thumb: :hover.
+	REQUIRE(view->get_scrollbars().geometry(box, g));
+	view->gui_input(mouse_motion(g.bars[0].thumb.get_center()));
+	CHECK(view->get_scroller().bar_hover().part == ScrollController::PART_THUMB);
+	view->gui_input(mouse_motion(Vector2(50, 50)));
+	CHECK(view->get_scroller().bar_hover().part == ScrollController::PART_NONE);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a held track click repeats until the thumb reaches the pointer") {
+	HtmlView *view = make_view(vformat(SCROLL_PAGE, "overflow-y:scroll"));
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	view->gui_input(mouse_button(Vector2(192, 90), true));
+	CHECK(s->get_scroll_position().y == doctest::Approx(87.5f)); // at once
+	run(view, 0.3);
+	CHECK(s->get_scroll_position().y == doctest::Approx(87.5f)); // the delay before repeating
+	run(view, 3.0);
+	// The thumb (25 long, 75 of travel for 300) is under the click at y = 90 when the scroll is about 300.
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f).epsilon(0.2));
+	CHECK(s->get_scroll_position().y <= 300.0f);
+	view->gui_input(mouse_button(Vector2(192, 90), false));
+	const float stopped = s->get_scroll_position().y;
+	run(view, 1.0);
+	CHECK(s->get_scroll_position().y == stopped);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a styled scrollbar paints its parts in their state, buttons included") {
+	HtmlView *view = make_view("<style>body{margin:0} #s::-webkit-scrollbar{width:12px} #s::-webkit-scrollbar-track{background:#222222}"
+							   "#s::-webkit-scrollbar-thumb{background:#ff0000;min-height:30px} #s::-webkit-scrollbar-thumb:hover{background:#00ff00}"
+							   "#s::-webkit-scrollbar-button{display:block;height:10px;background:#333333}</style>"
+							   "<div id='s' style='overflow-y:scroll;height:100px;width:200px'><div style='height:2000px'></div></div>");
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	const BoxId box = box_of(view, s);
+	ScrollbarVisual vis;
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	const ScrollbarBarVisual &bar = vis.bars[0];
+	REQUIRE(bar.present);
+	CHECK_FALSE(bar.overlay);
+	CHECK(bar.bar == Rect2(188, 0, 12, 100));
+	CHECK(bar.button_start == Rect2(188, 0, 12, 10));
+	CHECK(bar.button_end == Rect2(188, 90, 12, 10));
+	CHECK(bar.track == Rect2(188, 10, 12, 80));
+	CHECK(bar.thumb.size.y == doctest::Approx(30.0f)); // 80 * 100 / 2000 is 4: the minimum wins
+	CHECK(bar.thumb.position.y == doctest::Approx(10.0f));
+	REQUIRE(bar.thumb_style);
+	CHECK(bar.thumb_style->background_color == Color(1, 0, 0, 1));
+	REQUIRE(bar.track_style);
+	CHECK(bar.button_start_style != nullptr);
+	view->gui_input(mouse_motion(bar.thumb.get_center()));
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	REQUIRE(vis.bars[0].thumb_style);
+	CHECK(vis.bars[0].thumb_style->background_color == Color(0, 1, 0, 1)); // hovered
+	// A click on the lower button steps by 40.
+	view->gui_input(mouse_button(Vector2(194, 95), true));
+	view->gui_input(mouse_button(Vector2(194, 95), false));
+	CHECK(s->get_scroll_position().y == doctest::Approx(40.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] overlay scrollbars: a thin thumb that can be dragged, scrollbar-color and scrollbar-width") {
+	HtmlView *view = make_view(vformat(SCROLL_PAGE, "overflow-y:auto;scrollbar-color:#ff0000 #00ff00"));
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	ScrollbarVisual vis;
+	REQUIRE(view->get_scrollbars().describe(box_of(view, s), vis));
+	CHECK(vis.bars[0].overlay);
+	CHECK(vis.bars[0].thumb.size.x == doctest::Approx(6.0f));
+	CHECK(vis.bars[0].thumb_color == Color(1, 0, 0, 1));
+	CHECK(vis.bars[0].track_color == Color(0, 1, 0, 1));
+	s->set_style("scrollbar-width", "thin");
+	view->update_now();
+	REQUIRE(view->get_scrollbars().describe(box_of(view, s), vis));
+	CHECK(vis.bars[0].thumb.size.x == doctest::Approx(4.0f));
+	s->set_style("scrollbar-width", "none");
+	view->update_now();
+	CHECK_FALSE(view->get_scrollbars().describe(box_of(view, s), vis));
+	s->set_style("scrollbar-width", "auto");
+	view->update_now();
+	REQUIRE(view->get_scrollbars().describe(box_of(view, s), vis));
+	// Dragging the overlay thumb scrolls too.
+	const Vector2 grab = vis.bars[0].thumb.get_center();
+	view->gui_input(mouse_button(grab, true));
+	view->gui_input(mouse_motion(grab + Vector2(0, 20)));
+	CHECK(s->get_scroll_position().y > 0.0f);
+	view->gui_input(mouse_button(grab + Vector2(0, 20), false));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a right-to-left container puts its bar on the left") {
+	HtmlView *view = make_view(vformat(SCROLL_PAGE, "overflow-y:scroll;direction:rtl"));
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	ScrollbarVisual vis;
+	REQUIRE(view->get_scrollbars().describe(box_of(view, s), vis));
+	CHECK(vis.bars[0].bar == Rect2(0, 0, 15, 100));
+	CHECK(s->get_client_size() == Vector2(185, 100));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIScroll

@@ -32,7 +32,9 @@
 
 #include "../dom/html_dom.h"
 #include "../layout/layout_tree.h"
+#include "../paint/display_list_builder.h"
 
+#include "core/input/input_event.h"
 #include "core/math/vector2.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
@@ -76,8 +78,25 @@ public:
 		bool snapped[2] = { false, false };
 	};
 
+	// Which part of which scrollbar the pointer is on, and what a press on one started (view/html_view_scroll.cpp).
+	enum BarPart {
+		PART_NONE,
+		PART_THUMB,
+		PART_TRACK_BEFORE, // the track between the start and the thumb
+		PART_TRACK_AFTER,
+		PART_BUTTON_START,
+		PART_BUTTON_END,
+		PART_BAR, // the rest of a styled bar
+	};
+	struct BarHit {
+		BoxId box = INVALID_BOX;
+		bool vertical = true;
+		BarPart part = PART_NONE;
+	};
+
 private:
 	friend class ::HtmlView;
+	friend class ViewScrollbars;
 
 	struct Anim {
 		NodeId node = INVALID_NODE; // the scroll container's element; INVALID_NODE is the document
@@ -106,14 +125,24 @@ private:
 	bool in_anim_tick = false;
 	bool in_after_layout = false;
 
-	// The drag of a scrollbar thumb (or the repeat of a track click or button), view/html_view_scroll.cpp.
 	struct BarDrag {
-		bool active = false;
+		bool active = false; // the thumb is being dragged
 		BoxId box = INVALID_BOX;
 		bool vertical = true;
-		float grab = 0.0f; // where in the thumb it was taken
-		Vector2 start_scroll;
+		float press = 0.0f; // the pointer's coordinate along the bar when it went down
+		float start_scroll = 0.0f;
+		float ratio = 0.0f; // scroll px per px of thumb travel
+		// A held track click or button repeats.
+		bool repeating = false;
+		BarPart part = PART_NONE;
+		double press_time = 0.0;
+		double last_repeat = 0.0;
+		Vector2 press_point;
 	} drag;
+	BarHit hover;
+	bool _bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit);
+	void _set_hover(HtmlView &p_view, const BarHit &p_hit);
+	void _repeat_step(HtmlView &p_view);
 
 	Activity *_activity(NodeId p_node);
 	Anim *_anim(NodeId p_node);
@@ -155,11 +184,19 @@ public:
 	void node_removed(NodeId p_node);
 	void clear();
 	double now() const { return clock; }
+
+	// Scrollbar interaction: a press on a thumb drags it, on a track pages towards it, on a button steps; the pointer over a part puts it
+	// in its :hover state. Each returns true when it took the event.
+	bool bar_button(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
+	bool bar_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
+	bool bar_dragging() const { return drag.active; }
+	const BarHit &bar_hover() const { return hover; }
+	const BarDrag &bar_drag() const { return drag; }
 };
 
 // The scrollbars' look and room: whether they are overlays or take room (the view's style, the project setting), the styles of the
 // ::-webkit-scrollbar parts in the state a bar is in, and the thickness the layout reserves. One per view.
-class ViewScrollbars : public ScrollbarProvider {
+class ViewScrollbars : public ScrollbarProvider, public ScrollbarSource {
 public:
 	// Chrome's classic scrollbar thicknesses on Linux and Windows, in px.
 	static constexpr float THICKNESS_AUTO = 15.0f;
@@ -185,6 +222,26 @@ public:
 	// Whether p_style (of a scroll container) gets the bars its ::-webkit-scrollbar rules style, not standard ones.
 	static bool uses_custom(const ComputedStyle &p_style) { return p_style.scrollbar_width == 0 && p_style.scrollbar_color_auto; }
 	void thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) override;
+	bool describe(BoxId p_box, ScrollbarVisual &r_visual) override;
+	// The geometry of the bars of a scroll container without the looks: what is drawn and what the pointer can hit.
+	struct BarGeometry {
+		bool present = false;
+		bool vertical = true;
+		bool overlay = false;
+		Rect2 bar, track, thumb, button_start, button_end;
+		float track_length = 0.0f; // along the bar
+		float thumb_length = 0.0f;
+		float range = 0.0f; // scrollable distance
+	};
+	struct Geometry {
+		BarGeometry bars[2];
+		Rect2 corner;
+		const ComputedStyle *style = nullptr; // the container's, the document's being the root's
+		NodeId styled = INVALID_NODE; // whose ::-webkit-scrollbar rules apply
+		bool custom = false;
+	};
+	bool geometry(BoxId p_box, Geometry &r_geometry);
+	uint32_t part_state(BoxId p_box, bool p_vertical, int p_part) const;
 	void clear_cache() { cache.clear(); }
 };
 

@@ -527,6 +527,12 @@ public:
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
 	Ref<HtmlElement> create_element(const String &p_tag);
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
+	// The computed value of a property of a scrollbar part of a scroll container: p_part is "::-webkit-scrollbar", "::-webkit-scrollbar-thumb",
+	// "-track", "-button" or "-corner", optionally followed by the states ":hover", ":active", ":vertical", ":horizontal", ":start", ":end".
+	// Empty when no rule styles that part.
+	String get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property);
+	HtmlUI::ViewScrollbars &get_scrollbars() { return scrollbar_support; }
+	HtmlUI::ScrollController &get_scroller() { return scroller; }
 	Dictionary dump_layout();
 	void update_now();
 	Dictionary get_update_timings() const;

@@ -31,6 +31,7 @@
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
+#include "../style/css_values.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
 
@@ -568,6 +569,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.base_path = _document_path();
 		ctx.viewport_size = size;
 		ctx.forms = &forms; // forms
+		ctx.scrollbars = &scrollbar_support;
 		ctx.text_rendering.mode = (HtmlUI::TextRenderingMode)text_rendering;
 		ctx.text_rendering.msdf_min_size = msdf_min_size;
 		TextServer *text_server = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
@@ -1178,6 +1180,43 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 	return style_engine.get_computed_value_text(dom, style_result, p_element->node, StringName(p_property.to_lower()));
 }
 
+String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
+	update_now();
+	const Vector<String> pieces = p_part.to_lower().split(":", false);
+	ERR_FAIL_COND_V_MSG(pieces.is_empty(), String(), "The part is empty.");
+	PseudoElement part = PSEUDO_ELEMENT_NONE;
+	const String name = pieces[0];
+	if (name == "-webkit-scrollbar") {
+		part = PSEUDO_ELEMENT_SCROLLBAR;
+	} else if (name == "-webkit-scrollbar-thumb") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_THUMB;
+	} else if (name == "-webkit-scrollbar-track" || name == "-webkit-scrollbar-track-piece") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_TRACK;
+	} else if (name == "-webkit-scrollbar-button") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_BUTTON;
+	} else if (name == "-webkit-scrollbar-corner") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_CORNER;
+	}
+	ERR_FAIL_COND_V_MSG(part == PSEUDO_ELEMENT_NONE, String(), "Unknown scrollbar part '" + p_part + "'.");
+	uint32_t state = 0;
+	for (int i = 1; i < pieces.size(); i++) {
+		const String &s = pieces[i];
+		state |= s == "hover" ? SB_STATE_HOVER : s == "active" ? SB_STATE_ACTIVE
+				: s == "vertical"                              ? SB_STATE_VERTICAL
+				: s == "horizontal"                            ? SB_STATE_HORIZONTAL
+				: s == "start" || s == "decrement"             ? SB_STATE_START
+				: s == "end" || s == "increment"               ? SB_STATE_END
+															   : 0;
+	}
+	ComputedStyle st;
+	if (!style_engine.compute_part_style(dom, style_result, p_element->node, part, state, st)) {
+		return String();
+	}
+	const CssProp prop = css_property_from_name(StringName(p_property.to_lower()));
+	return prop == CSS_PROP_INVALID ? String() : css_serialize_property(prop, st);
+}
+
 Dictionary HtmlView::dump_layout() {
 	update_now();
 	return layout_tree.dump(dom);
@@ -1717,6 +1756,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_scrollbar_style", "style"), &HtmlView::set_scrollbar_style);
 	ClassDB::bind_method(D_METHOD("get_scrollbar_style"), &HtmlView::get_scrollbar_style);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "scrollbar_style", PROPERTY_HINT_ENUM, "Auto,Overlay,Classic"), "set_scrollbar_style", "get_scrollbar_style");
+	ClassDB::bind_method(D_METHOD("get_part_computed_style", "element", "part", "property"), &HtmlView::get_part_computed_style);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
