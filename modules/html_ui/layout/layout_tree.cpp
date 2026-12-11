@@ -61,6 +61,8 @@ void LayoutTree::clear() {
 	anonymous_styles.clear();
 	node_to_box.clear();
 	positioned_children.clear();
+	top_layer.clear();
+	has_anchored = false;
 	split_groups.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
@@ -155,7 +157,9 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	// Children in reverse paint order.
 	LocalVector<BoxId> kids;
 	for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.tree.boxes[c].next_sibling) {
-		kids.push_back(c);
+		if (!p_ctx.tree.boxes[c].top_layer) { // the top layer is tested first, on its own (LayoutTree::hit_test())
+			kids.push_back(c);
+		}
 	}
 	for (int cls = 3; cls >= 0; cls--) {
 		if (cls == 0 || cls == 3) {
@@ -213,6 +217,21 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
 		return INVALID_BOX;
 	}
 	HitCtx ctx{ *this, p_point };
+	// The top layer, front to back: an element and what is inside it, then its backdrop, then the one below.
+	for (int i = (int)top_layer.size() - 1; i >= 0; i--) {
+		const TopLayerEntry &e = top_layer[i];
+		BoxId h = INVALID_BOX;
+		if (e.box != INVALID_BOX) {
+			const bool fixed = boxes[e.box].style && boxes[e.box].style->position == POSITION_FIXED;
+			h = hit_box(ctx, e.box, false, Rect2(), fixed ? Vector2() : boxes[0].scroll_offset);
+		}
+		if (h == INVALID_BOX && e.backdrop != INVALID_BOX) {
+			h = hit_box(ctx, e.backdrop, false, Rect2(), Vector2());
+		}
+		if (h != INVALID_BOX) {
+			return h;
+		}
+	}
 	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_offset);
 	if (h == INVALID_BOX && Rect2(0, 0, viewport_width, viewport_height).has_point(p_point)) {
 		return 1; // The canvas belongs to the root element.

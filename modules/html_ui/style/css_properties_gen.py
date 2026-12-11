@@ -34,6 +34,7 @@ SHORTHAND_KINDS = [
     "borderimage",
     "textwrap",
     "fontvariant",
+    "positiontry",
 ]
 ANIM_KINDS = [
     "none",

@@ -1055,6 +1055,47 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_ANCHOR_NAME: {
+			if (s.anchor_names.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.anchor_names.size(); i++) {
+				r += (i ? ", " : "") + String(s.anchor_names[i]);
+			}
+			return r;
+		}
+		case CSS_PROP_POSITION_ANCHOR:
+			return s.position_anchor_none ? String("none") : (s.position_anchor.is_empty() ? String("auto") : String(s.position_anchor));
+		case CSS_PROP_POSITION_AREA:
+			return css_serialize_position_area(s.position_area);
+		case CSS_PROP_POSITION_TRY_FALLBACKS:
+			return css_serialize_position_try_fallbacks(s.position_try_fallbacks);
+		case CSS_PROP_POSITION_TRY_ORDER: {
+			static const char *const names[] = { "normal", "most-width", "most-height", "most-block-size", "most-inline-size" };
+			return names[MIN((int)s.position_try_order, 4)];
+		}
+		case CSS_PROP_POSITION_VISIBILITY: {
+			if (s.position_visibility == ComputedStyle::POSITION_VISIBILITY_ALWAYS) {
+				return "always";
+			}
+			String r;
+			if (s.position_visibility & ComputedStyle::POSITION_VISIBILITY_ANCHORS_VALID) {
+				r += "anchors-valid";
+			}
+			if (s.position_visibility & ComputedStyle::POSITION_VISIBILITY_ANCHORS_VISIBLE) {
+				r += (r.is_empty() ? "" : " ") + String("anchors-visible");
+			}
+			if (s.position_visibility & ComputedStyle::POSITION_VISIBILITY_NO_OVERFLOW) {
+				r += (r.is_empty() ? "" : " ") + String("no-overflow");
+			}
+			return r;
+		}
+		case CSS_PROP_POSITION_TRY: {
+			const String order = css_serialize_property(CSS_PROP_POSITION_TRY_ORDER, s);
+			const String fb = css_serialize_property(CSS_PROP_POSITION_TRY_FALLBACKS, s);
+			return s.position_try_order == 0 ? fb : order + " " + fb;
+		}
 		case CSS_PROP_CONTAINER: {
 			const String name = css_serialize_property(CSS_PROP_CONTAINER_NAME, s);
 			return s.container_type == CONTAINER_NORMAL ? name : name + " / " + css_serialize_property(CSS_PROP_CONTAINER_TYPE, s);

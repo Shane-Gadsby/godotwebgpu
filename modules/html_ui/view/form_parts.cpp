@@ -434,7 +434,21 @@ void FormControls::_sync_select(HtmlView &p_view, NodeId p_node) {
 	set_part_text(dom, ids[2], labels);
 	const bool open = popup_node == p_node;
 	if (((dom.get(ids[4]).state & STATE_OPEN) != 0) != open) {
-		dom.set_state(ids[4], STATE_OPEN, open);
+		set_picker_open(dom, ids[4], open);
+	}
+}
+
+// A picker is a part of its control that shows in the top layer, above the page whatever clips or transforms its ancestors.
+void FormControls::set_picker_open(Dom &p_dom, NodeId p_part, bool p_open) {
+	if (((p_dom.get(p_part).state & STATE_OPEN) != 0) != p_open) {
+		p_dom.set_state(p_part, STATE_OPEN, p_open);
+	}
+	if (p_open) {
+		if (!p_dom.is_in_top_layer(p_part)) {
+			p_dom.top_layer_add(p_part);
+		}
+	} else {
+		p_dom.top_layer_remove(p_part);
 	}
 }
 
@@ -458,7 +472,7 @@ void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node) {
 	dom.set_state(p_node, STATE_OPEN, true);
 	const NodeId picker = _find_part(dom, p_node, "picker");
 	if (picker != INVALID_NODE) {
-		dom.set_state(picker, STATE_OPEN, true);
+		set_picker_open(dom, picker, true);
 	}
 	// A customizable select shows a check mark by the chosen option: a part of each, made when the picker opens.
 	const ComputedStyle *sel_style = p_view.style_result.get(dom, p_node);
@@ -500,7 +514,7 @@ void FormControls::close_popup(HtmlView &p_view) {
 		dom.set_state(node, STATE_OPEN, false);
 		const NodeId picker = _find_part(dom, node, "picker");
 		if (picker != INVALID_NODE) {
-			dom.set_state(picker, STATE_OPEN, false);
+			set_picker_open(dom, picker, false);
 		}
 	}
 	p_view.queue_update();

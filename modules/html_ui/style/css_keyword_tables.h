@@ -176,7 +176,7 @@ static const CssKeyword kw_align[] = {
 	{ "auto", ALIGN_AUTO }, { "normal", ALIGN_NORMAL }, { "stretch", ALIGN_STRETCH }, { "start", ALIGN_START }, { "end", ALIGN_END },
 	{ "flex-start", ALIGN_FLEX_START }, { "flex-end", ALIGN_FLEX_END }, { "center", ALIGN_CENTER }, { "baseline", ALIGN_BASELINE },
 	{ "last baseline", ALIGN_LAST_BASELINE }, { "space-between", ALIGN_SPACE_BETWEEN }, { "space-around", ALIGN_SPACE_AROUND },
-	{ "space-evenly", ALIGN_SPACE_EVENLY }, { "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END }
+	{ "space-evenly", ALIGN_SPACE_EVENLY }, { "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END }, { "anchor-center", ALIGN_ANCHOR_CENTER }
 };
 
 } // namespace HtmlUI

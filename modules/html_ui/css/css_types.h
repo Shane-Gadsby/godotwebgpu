@@ -152,7 +152,9 @@ enum PseudoClass : uint8_t {
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
 	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
 	PSEUDO_NATIVE_BASE, // :-godot-native-base: the look of appearance: base-select only
-	PSEUDO_OPEN, // :open, :popover-open (a select's picker is showing)
+	PSEUDO_OPEN, // :open (a select's picker is showing)
+	PSEUDO_POPOVER_OPEN, // :popover-open (a popover that is showing)
+	PSEUDO_TOP_LAYER, // :-godot-top-layer: the element is in the top layer
 	PSEUDO_REQUIRED,
 	PSEUDO_OPTIONAL,
 	PSEUDO_READ_ONLY,
@@ -177,6 +179,7 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_PLACEHOLDER,
 	PSEUDO_ELEMENT_SELECTION,
 	PSEUDO_ELEMENT_MARKER,
+	PSEUDO_ELEMENT_BACKDROP, // ::backdrop of an element in the top layer
 	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
 };
 

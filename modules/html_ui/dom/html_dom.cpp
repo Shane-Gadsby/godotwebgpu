@@ -94,7 +94,60 @@ void Dom::clear() {
 	nodes[0].dirty = DIRTY_ALL_OWN;
 	id_index.clear();
 	id_index_dirty = true;
+	if (!top_layer.is_empty()) {
+		top_layer.clear();
+		top_layer_version++;
+	}
 	version++;
+}
+
+// ---- Top layer ----
+
+void Dom::top_layer_add(NodeId p_element) {
+	ERR_FAIL_COND(!is_alive(p_element) || nodes[p_element].type != NODE_ELEMENT);
+	const int at = top_layer.find(p_element);
+	if (at >= 0) {
+		if (at == (int)top_layer.size() - 1) {
+			return;
+		}
+		top_layer.remove_at(at);
+	}
+	top_layer.push_back(p_element);
+	top_layer_version++;
+	set_state(p_element, STATE_TOP_LAYER, true);
+	_mark_dirty_up(p_element, DIRTY_LAYOUT | DIRTY_PAINT);
+	version++;
+}
+
+void Dom::top_layer_remove(NodeId p_element) {
+	const int at = top_layer.find(p_element);
+	if (at < 0) {
+		return;
+	}
+	top_layer.remove_at(at);
+	top_layer_version++;
+	if (is_alive(p_element)) {
+		set_state(p_element, STATE_TOP_LAYER, false);
+		_mark_dirty_up(p_element, DIRTY_LAYOUT | DIRTY_PAINT);
+	}
+	version++;
+}
+
+// An element that leaves the document (or is moved) leaves the top layer, and so does everything below it.
+void Dom::_top_layer_prune(NodeId p_removed_root) {
+	for (int i = (int)top_layer.size() - 1; i >= 0; i--) {
+		const NodeId n = top_layer[i];
+		bool inside = false;
+		for (NodeId a = n; a != INVALID_NODE; a = nodes[a].parent) {
+			if (a == p_removed_root) {
+				inside = true;
+				break;
+			}
+		}
+		if (inside) {
+			top_layer_remove(n);
+		}
+	}
 }
 
 // ---- Dirty marking ----
@@ -354,6 +407,9 @@ void Dom::_unlink(NodeId p_child) {
 	child.parent = INVALID_NODE;
 	child.prev_sibling = INVALID_NODE;
 	child.next_sibling = INVALID_NODE;
+	if (!top_layer.is_empty()) {
+		_top_layer_prune(p_child);
+	}
 }
 
 void Dom::append_child(NodeId p_parent, NodeId p_child) {

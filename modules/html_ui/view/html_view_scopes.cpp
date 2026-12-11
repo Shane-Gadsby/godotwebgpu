@@ -164,6 +164,7 @@ void HtmlView::_sync_scopes() {
 		if (!_alive(d) || !dom.has_attribute(d.id, sn().open)) {
 			if (_alive(d)) {
 				dom.set_state(d.id, STATE_MODAL, false);
+				dom.top_layer_remove(d.id);
 			}
 			modals.remove_at(i);
 		}
@@ -266,6 +267,7 @@ void HtmlView::dialog_show(NodeId p_dialog, bool p_modal) {
 		entry.previous_focus = previous;
 		modals.push_back(entry);
 		dom.set_state(p_dialog, STATE_MODAL, true);
+		dom.top_layer_add(p_dialog);
 	} else {
 		dialog_previous_focus[p_dialog] = previous;
 	}
@@ -327,6 +329,7 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 		}
 	}
 	dom.set_state(p_dialog, STATE_MODAL, false);
+	dom.top_layer_remove(p_dialog);
 	dom.remove_attribute(p_dialog, sn().open);
 	const bool focus_inside = _alive(focused) && dom.is_inclusive_ancestor(p_dialog, focused.id);
 	if (focus_inside) {
@@ -1175,6 +1178,10 @@ void HtmlView::_sync_cursor_element() {
 		dom.append_child(root, existing);
 	}
 	cursor_node = existing;
+	// Above the dialogs and popovers too: the top layer, kept at the front.
+	if (!dom.is_in_top_layer(existing) || dom.get_top_layer()[dom.get_top_layer().size() - 1] != existing) {
+		dom.top_layer_add(existing);
+	}
 	const bool show = HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD;
 	if (show != !dom.has_attribute(existing, sn().hidden)) {
 		if (show) {

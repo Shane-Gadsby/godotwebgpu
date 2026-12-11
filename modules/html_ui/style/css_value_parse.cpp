@@ -214,8 +214,36 @@ float CalcNode::eval(float p_basis) const {
 			float hi = args[2]->eval(p_basis);
 			return MAX(lo, MIN(v, hi));
 		}
+		case OP_ANCHOR:
+		case OP_ANCHOR_SIZE: {
+			float value = 0.0f;
+			if (anchor_resolver) {
+				if (op == OP_ANCHOR ? anchor_resolver->anchor(anchor_name, anchor_has_name, anchor_side, anchor_percent, value) : anchor_resolver->anchor_size(anchor_name, anchor_has_name, anchor_side, value)) {
+					return value;
+				}
+				if (!args.is_empty()) {
+					return args[0]->eval(p_basis);
+				}
+				anchor_resolver->failed = true;
+			}
+			return 0.0f;
+		}
 	}
 	return 0.0f;
+}
+
+CalcNode::AnchorResolver *CalcNode::anchor_resolver = nullptr;
+
+bool CalcNode::uses_anchor() const {
+	if (op == OP_ANCHOR || op == OP_ANCHOR_SIZE) {
+		return true;
+	}
+	for (const Ref<CalcNode> &a : args) {
+		if (a.is_valid() && a->uses_anchor()) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static String _calc_term_text(float p_px, float p_pct) {
@@ -250,6 +278,19 @@ String CalcNode::to_text() const {
 			}
 			return s + ")";
 		}
+		case OP_ANCHOR:
+		case OP_ANCHOR_SIZE: {
+			static const char *const names[] = { "top", "right", "bottom", "left", "start", "end", "self-start", "self-end", "center", "inside", "outside", "", "width", "height", "block", "inline", "self-block", "self-inline" };
+			String s = op == OP_ANCHOR ? "anchor(" : "anchor-size(";
+			if (anchor_has_name) {
+				s += String(anchor_name) + " ";
+			}
+			s += anchor_side == ANCHOR_PERCENT ? css_format_number(anchor_percent) + "%" : String(names[anchor_side]);
+			if (!args.is_empty()) {
+				s += ", " + args[0]->to_text();
+			}
+			return s + ")";
+		}
 	}
 	return "";
 }
@@ -258,7 +299,7 @@ bool CalcNode::equal(const CalcNode *p_a, const CalcNode *p_b) {
 	if (p_a == p_b) {
 		return true;
 	}
-	if (!p_a || !p_b || p_a->op != p_b->op || p_a->px != p_b->px || p_a->pct != p_b->pct || p_a->scale != p_b->scale || p_a->args.size() != p_b->args.size()) {
+	if (!p_a || !p_b || p_a->op != p_b->op || p_a->px != p_b->px || p_a->pct != p_b->pct || p_a->scale != p_b->scale || p_a->args.size() != p_b->args.size() || p_a->anchor_name != p_b->anchor_name || p_a->anchor_has_name != p_b->anchor_has_name || p_a->anchor_side != p_b->anchor_side || p_a->anchor_percent != p_b->anchor_percent) {
 		return false;
 	}
 	for (int i = 0; i < p_a->args.size(); i++) {
@@ -340,8 +381,85 @@ static bool _calc_scale(const CalcValue &p_v, double p_factor, CalcValue &r_out)
 
 static bool _calc_sum(TokenReader &r, const StyleContext &p_ctx, CalcValue &r_out, int p_depth);
 
+// anchor(<anchor-name>? <anchor-side>, <length-percentage>?) and anchor-size(<anchor-name>? <anchor-size>, <length-percentage>?):
+// a node that layout resolves against the anchor box once it knows it (CSS Anchor Positioning 1, sections 3 and 4).
+static bool _anchor_function(bool p_size, TokenReader &r_args, const StyleContext &p_ctx, CalcValue &r_out, int p_depth) {
+	static const struct {
+		const char *name;
+		uint8_t side;
+	} sides[] = { { "top", CalcNode::ANCHOR_TOP }, { "right", CalcNode::ANCHOR_RIGHT }, { "bottom", CalcNode::ANCHOR_BOTTOM }, { "left", CalcNode::ANCHOR_LEFT }, { "start", CalcNode::ANCHOR_START }, { "end", CalcNode::ANCHOR_END }, { "self-start", CalcNode::ANCHOR_SELF_START }, { "self-end", CalcNode::ANCHOR_SELF_END }, { "center", CalcNode::ANCHOR_CENTER }, { "inside", CalcNode::ANCHOR_INSIDE }, { "outside", CalcNode::ANCHOR_OUTSIDE } };
+	static const struct {
+		const char *name;
+		uint8_t size;
+	} sizes[] = { { "width", CalcNode::ANCHOR_SIZE_WIDTH }, { "height", CalcNode::ANCHOR_SIZE_HEIGHT }, { "block", CalcNode::ANCHOR_SIZE_BLOCK }, { "inline", CalcNode::ANCHOR_SIZE_INLINE }, { "self-block", CalcNode::ANCHOR_SIZE_SELF_BLOCK }, { "self-inline", CalcNode::ANCHOR_SIZE_SELF_INLINE } };
+	TokenReader first;
+	if (!r_args.split_comma(first)) {
+		return false;
+	}
+	Ref<CalcNode> node;
+	node.instantiate();
+	node->op = p_size ? CalcNode::OP_ANCHOR_SIZE : CalcNode::OP_ANCHOR;
+	bool have_side = false;
+	while (!first.at_end()) {
+		const CssToken *k = first.next();
+		if (k->type == CSS_TOKEN_PERCENTAGE && !p_size && !have_side) {
+			node->anchor_side = CalcNode::ANCHOR_PERCENT;
+			node->anchor_percent = (float)k->number;
+			have_side = true;
+		} else if (k->type == CSS_TOKEN_IDENT && k->value.begins_with("--") && !node->anchor_has_name && !have_side) {
+			node->anchor_name = StringName(k->value);
+			node->anchor_has_name = true;
+		} else if (k->type == CSS_TOKEN_IDENT && !have_side) {
+			bool found = false;
+			if (p_size) {
+				for (const auto &e : sizes) {
+					if (css_ascii_eq(k->value, e.name)) {
+						node->anchor_side = e.size;
+						found = true;
+					}
+				}
+			} else {
+				for (const auto &e : sides) {
+					if (css_ascii_eq(k->value, e.name)) {
+						node->anchor_side = e.side;
+						found = true;
+					}
+				}
+			}
+			if (!found) {
+				return false;
+			}
+			have_side = true;
+		} else if (k->type == CSS_TOKEN_IDENT && k->value.begins_with("--") && have_side && !node->anchor_has_name) {
+			node->anchor_name = StringName(k->value);
+			node->anchor_has_name = true;
+		} else {
+			return false;
+		}
+	}
+	if (!have_side) {
+		return false;
+	}
+	TokenReader fallback;
+	if (r_args.split_comma(fallback)) {
+		CalcValue fv;
+		if (!_calc_sum(fallback, p_ctx, fv, p_depth + 1) || !fallback.at_end() || fv.type != CalcValue::LENGTH_PERCENT || !r_args.at_end()) {
+			return false;
+		}
+		node->args.push_back(_calc_to_node(fv));
+	}
+	r_out = CalcValue();
+	r_out.type = CalcValue::LENGTH_PERCENT;
+	r_out.node = node;
+	r_out.has_length = true;
+	return true;
+}
+
 static bool _calc_function(const String &p_name, TokenReader &r_args, const StyleContext &p_ctx, CalcValue &r_out, int p_depth) {
 	String name = p_name.to_lower();
+	if (name == "anchor" || name == "anchor-size") {
+		return _anchor_function(name == "anchor-size", r_args, p_ctx, r_out, p_depth);
+	}
 	if (name == "calc" || name.is_empty()) {
 		if (!_calc_sum(r_args, p_ctx, r_out, p_depth + 1)) {
 			return false;

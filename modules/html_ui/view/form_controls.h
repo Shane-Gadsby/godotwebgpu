@@ -356,6 +356,7 @@ public:
 	// After layout: puts the picker beside its select inside the view (flipped and clamped) and scrolls the highlighted option
 	// into view. True when that changed a style, so the caller must restyle and lay out again.
 	bool place_popup(HtmlView &p_view);
+	static void set_picker_open(Dom &p_dom, NodeId p_part, bool p_open); // :open and the top layer
 	// After layout: the width Blink gives a select is its widest option rounded up to a whole pixel; sets that on the sizer
 	// part of each select. True when a style changed.
 	bool fit_parts(HtmlView &p_view);

@@ -376,7 +376,8 @@ TEST_CASE("[HtmlUI][FormParts] the select's picker opens as boxes in the page, a
 	REQUIRE(has_box(view, picker));
 	const ComputedStyle *ps = style_of(view, picker);
 	CHECK(ps->position == POSITION_FIXED);
-	CHECK(ps->z_index > 1000000);
+	CHECK(view->get_dom().is_in_top_layer(picker)); // above everything, not by a z-index
+	CHECK(ps->z_index == 0);
 	// It is a box of the page: under the select, as wide as it, holding the options as boxes of their own.
 	const Rect2 pr = rect_of(view, picker);
 	CHECK(pr.position.y == doctest::Approx(sr.position.y + sr.size.y).epsilon(0.01));
@@ -390,6 +391,7 @@ TEST_CASE("[HtmlUI][FormParts] the select's picker opens as boxes in the page, a
 	view->update_now();
 	CHECK_FALSE(s->matches(":open"));
 	CHECK_FALSE(has_box(view, picker));
+	CHECK_FALSE(view->get_dom().is_in_top_layer(picker));
 	memdelete(view);
 }
 

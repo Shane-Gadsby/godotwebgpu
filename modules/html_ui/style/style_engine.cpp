@@ -731,6 +731,10 @@ static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_GAMEPAD;
 		case PSEUDO_OPEN:
 			return STATE_OPEN;
+		case PSEUDO_POPOVER_OPEN:
+			return STATE_POPOVER_OPEN;
+		case PSEUDO_TOP_LAYER:
+			return STATE_TOP_LAYER;
 		case PSEUDO_VALID:
 		case PSEUDO_INVALID:
 			return STATE_INVALID;
@@ -1925,6 +1929,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			ctx.root_font_size = root_font_size = s.font_size;
 		}
 	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
+		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
 	css_style_finalize(s, p_parent, is_root);
 	if (env.forced_colors) {
 		css_apply_forced_colors(s, p_parent, p_dom, p_node, is_root, env.prefers_dark);
@@ -2153,7 +2160,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		if (!I.has_any_pseudo_rules()) {
 			return false;
 		}
-		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_MARKER; pe++) {
+		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
 			if (r_result.pseudo_index.has((uint64_t(p_element) << 8) | uint64_t(pe))) {
 				return true;
 			}
@@ -2232,7 +2239,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			ComputedStyle ns;
 			int kw = 3;
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_attr_function;
+			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
 			// `inherit` on a property that does not inherit reads the parent's computed value, which the share key holds as the
 			// parent's style class (a class names exactly one computed style), so it does not stop sharing. (The first version
 			// of sharing refused on it, and the UA stylesheet's `vertical-align: inherit` made that every page.)
@@ -2342,11 +2349,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				cn.style_index = slot;
 			}
 			// Pseudo-elements.
-			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_MARKER; pe++) {
+			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
 				uint64_t key = (uint64_t(child) << 8) | uint64_t(pe);
 				const int32_t *existing = r_result.pseudo_index.getptr(key);
 				bool present = false;
-				if (I.has_pseudo_rules[pe]) {
+				// ::backdrop only exists on an element in the top layer.
+				if (I.has_pseudo_rules[pe] && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
 					I.cascade.clear();
 					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
 					if (!I.cascade.touched.is_empty()) {

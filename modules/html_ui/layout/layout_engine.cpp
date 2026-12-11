@@ -779,7 +779,7 @@ bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssig
 		const Box &bx = p_ctx.b(f.box);
 		if (bx.style && bx.type != BOX_TEXT) {
 			if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) {
-				const BoxId cb = bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb;
+				const BoxId cb = bx.top_layer ? BOX_OUTSIDE : (bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb);
 				if (cb == BOX_OUTSIDE) {
 					return false;
 				}
@@ -822,12 +822,10 @@ void assign_containing_blocks(FlowCtx &p_ctx, LayoutTree &r_tree) {
 		BoxId fixed_cb = f.fixed_cb;
 		Box &bx = p_ctx.b(f.box);
 		if (f.box != 0 && bx.style && bx.type != BOX_TEXT) {
-			if (bx.style->position == POSITION_ABSOLUTE) {
-				bx.containing_block = f.abs_cb;
-				r_tree.positioned_children[f.abs_cb].push_back(f.box);
-			} else if (bx.style->position == POSITION_FIXED) {
-				bx.containing_block = f.fixed_cb;
-				r_tree.positioned_children[f.fixed_cb].push_back(f.box);
+			if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) {
+				const BoxId cb = bx.top_layer ? 0 : (bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb);
+				bx.containing_block = cb;
+				r_tree.positioned_children[cb].push_back(f.box);
 			}
 			if (p_ctx.establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
@@ -897,6 +895,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 	if (r_tree.counters_author || r_tree.counters_exotic) {
 		return false; // A counter's value depends on the whole document before it.
+	}
+	if (!p_dom.get_top_layer().is_empty() || !r_tree.top_layer.is_empty() || r_tree.has_anchored) {
+		return false; // The top layer and anchored boxes are placed against the whole view: lay out in full.
 	}
 	// Floats and inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
 	if (!r_tree.split_groups.is_empty()) {
@@ -1074,6 +1075,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 		if (nb.style->position == POSITION_ABSOLUTE || nb.style->position == POSITION_FIXED) {
 			positioned_changed = true;
+		}
+		if (nb.style->uses_anchor_positioning()) {
+			return false;
 		}
 		if (nb.style->float_side != 0 || nb.style->position == POSITION_STICKY || (nb.style->display >= DISPLAY_TABLE && nb.style->display <= DISPLAY_TABLE_CAPTION)) {
 			return false;

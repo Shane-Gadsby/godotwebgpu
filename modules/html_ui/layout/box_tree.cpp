@@ -808,6 +808,7 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0;
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
+	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;
 	if (tag == StringName("input") && !replaced) {
 		const String type = attr_or_empty(dom, p_node, "type").to_lower();
 		p_ctx.b(id).border_edge_baseline = type == "checkbox" || type == "radio" || type == "range";
@@ -1255,6 +1256,33 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 	return bx.style->position != POSITION_STATIC || !bx.style->transform.is_empty();
 }
 
+// The top layer (Dom::get_top_layer()) as boxes: the element's own box stays where the document put it (its descendants and
+// the inheritance of its style are the DOM's), its ::backdrop box is a child of the initial containing block, and both lay out
+// against the initial containing block and are painted last, in the top layer's order.
+static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
+	LayoutTree &tree = p_ctx.tree;
+	tree.top_layer.clear();
+	for (NodeId n : p_ctx.dom.get_top_layer()) {
+		const HashMap<NodeId, BoxId>::Iterator it = tree.node_to_box.find(n);
+		if (!it) {
+			continue;
+		}
+		LayoutTree::TopLayerEntry entry;
+		entry.node = n;
+		entry.box = it->value;
+		const ComputedStyle *bs = p_ctx.styles.get_pseudo(n, PSEUDO_ELEMENT_BACKDROP);
+		if (bs && bs->display != DISPLAY_NONE) {
+			BoxId id = add_box(p_ctx, BOX_BLOCK_CONTAINER, n, bs, PSEUDO_ELEMENT_BACKDROP, false);
+			Box &bx = p_ctx.b(id);
+			bx.establishes_bfc = true;
+			bx.top_layer = true;
+			append_child_box(p_ctx, p_icb, id);
+			entry.backdrop = id;
+		}
+		tree.top_layer.push_back(entry);
+	}
+}
+
 void FlowCtx::build() {
 	// Reset.
 	tree.boxes.clear();
@@ -1289,6 +1317,8 @@ void FlowCtx::build() {
 		fix_up_container(*this, i);
 	}
 
+	build_top_layer(*this, icb);
+
 	tree.has_sticky = false;
 	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
 		if (b(i).style && b(i).type != BOX_TEXT && b(i).style->position == POSITION_STICKY) {
@@ -1317,12 +1347,11 @@ void FlowCtx::build() {
 		BoxId fixed_cb = f.fixed_cb;
 		Box &bx = b(f.box);
 		if (f.box != icb && bx.style && bx.type != BOX_TEXT) {
-			if (bx.style->position == POSITION_ABSOLUTE) {
-				bx.containing_block = f.abs_cb;
-				tree.positioned_children[f.abs_cb].push_back(f.box);
-			} else if (bx.style->position == POSITION_FIXED) {
-				bx.containing_block = f.fixed_cb;
-				tree.positioned_children[f.fixed_cb].push_back(f.box);
+			if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) {
+				// A box in the top layer is contained by the initial containing block whatever its ancestors are.
+				const BoxId cb = bx.top_layer ? icb : (bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb);
+				bx.containing_block = cb;
+				tree.positioned_children[cb].push_back(f.box);
 			}
 			if (establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;

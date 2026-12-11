@@ -143,6 +143,7 @@ struct Box {
 	BoxId last_child = INVALID_BOX;
 	BoxId next_sibling = INVALID_BOX;
 	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
+	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
 
 	// Results. Position of the border box in view space; size of the border box.
 	Rect2 border_rect;
@@ -245,6 +246,16 @@ public:
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
+	// The top layer, back to front (Dom::get_top_layer()): each element that generated a box, with its ::backdrop box (a child
+	// of the initial containing block) when it has one. Their containing block is the initial containing block, whatever
+	// their ancestors are, and the paint and hit test visit them last, in this order.
+	struct TopLayerEntry {
+		NodeId node = INVALID_NODE;
+		BoxId box = INVALID_BOX;
+		BoxId backdrop = INVALID_BOX;
+	};
+	LocalVector<TopLayerEntry> top_layer;
+	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then (anchor_layout.cpp)
 	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
 	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
 	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).

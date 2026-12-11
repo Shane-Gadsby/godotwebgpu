@@ -100,6 +100,8 @@ enum ElementState : uint32_t {
 	STATE_INDETERMINATE = 1 << 22,
 	STATE_SELECTED = 1 << 23, // :-godot-selected
 	STATE_USER_VALID = 1 << 24,
+	STATE_TOP_LAYER = 1 << 25, // In the top layer (Dom::top_layer_add()): drawn above the page, its containing block is the viewport.
+	STATE_POPOVER_OPEN = 1 << 26, // :popover-open, a popover that is showing.
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -188,6 +190,9 @@ class Dom {
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
+	LocalVector<NodeId> top_layer; // Back to front: the last element is drawn on top (Top Layer, CSS Position 4).
+	uint64_t top_layer_version = 0;
+	void _top_layer_prune(NodeId p_removed_root);
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
@@ -242,6 +247,15 @@ public:
 	}
 	// The first internal part of p_node, or INVALID_NODE.
 	NodeId first_internal_child(NodeId p_node) const;
+
+	// The top layer: an ordered list of elements drawn above the rest of the view whatever the z-index, clipping, transforms
+	// and stacking contexts of their ancestors, each with a ::backdrop box behind it. Adding an element that is already in it
+	// moves it to the front. Removing an element from the document (or moving it) takes it, and what is below it, out.
+	void top_layer_add(NodeId p_element);
+	void top_layer_remove(NodeId p_element);
+	_FORCE_INLINE_ bool is_in_top_layer(NodeId p_element) const { return p_element < nodes.size() && (nodes[p_element].state & STATE_TOP_LAYER) != 0; }
+	_FORCE_INLINE_ const LocalVector<NodeId> &get_top_layer() const { return top_layer; }
+	_FORCE_INLINE_ uint64_t get_top_layer_version() const { return top_layer_version; }
 
 	// Tree mutation. Each marks the affected nodes dirty and bumps the version.
 	void append_child(NodeId p_parent, NodeId p_child);

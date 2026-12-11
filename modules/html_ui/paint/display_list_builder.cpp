@@ -375,7 +375,7 @@ class Builder {
 		if (!st || b.anonymous || b.type == BOX_TEXT) {
 			return false;
 		}
-		if (p_id == root_box) {
+		if (p_id == root_box || b.top_layer) {
 			return true;
 		}
 		if (st->position == POSITION_FIXED || st->position == POSITION_STICKY) {
@@ -1164,6 +1164,9 @@ class Builder {
 
 	void _collect_rec(BoxId p_parent, BoxId p_owner, bool p_owner_is_sc, LocalVector<BoxId> &p_clip_stack, Lists &r_lists) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			if (box(c).top_layer) {
+				continue; // painted last, from LayoutTree::top_layer, whatever it is inside
+			}
 			if (is_positioned(c) || is_stacking_context(c)) {
 				const ComputedStyle *st = style(c);
 				if (st && st->position == POSITION_FIXED) {
@@ -1451,6 +1454,25 @@ public:
 		// position: fixed boxes do not move with the document.
 		for (uint32_t i = 0; i < fixed_list.size(); i++) {
 			paint_atomic(fixed_list[i]);
+		}
+		// The top layer, back to front, above everything: an element and its ::backdrop box behind it. Each is its own
+		// stacking context, outside its ancestors' clips, transforms and opacity.
+		for (const LayoutTree::TopLayerEntry &e : tree.top_layer) {
+			const BoxId ids[2] = { e.backdrop, e.box };
+			for (BoxId id : ids) {
+				if (id == INVALID_BOX) {
+					continue;
+				}
+				const ComputedStyle *ts = style(id);
+				const bool scrolls = scrolled && ts && ts->position != POSITION_FIXED;
+				if (scrolls) {
+					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
+				}
+				paint_atomic(id);
+				if (scrolls) {
+					emit_simple(PAINT_POP_LAYER, 0);
+				}
+			}
 		}
 		const ComputedStyle *root_style = style(root_box);
 		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP) {

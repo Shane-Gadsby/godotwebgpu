@@ -494,9 +494,7 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 	}
 	const bool open = popup_node == p_node;
 	const NodeId pk = ids[ids.size() - 1];
-	if (((dom.get(pk).state & STATE_OPEN) != 0) != open) {
-		dom.set_state(pk, STATE_OPEN, open);
-	}
+	set_picker_open(dom, pk, open);
 }
 
 void FormControls::_sync_color(HtmlView &p_view, NodeId p_node) {
@@ -523,9 +521,7 @@ void FormControls::_sync_color(HtmlView &p_view, NodeId p_node) {
 		st.col_v = v;
 	}
 	const bool open = popup_node == p_node;
-	if (((dom.get(ids[2]).state & STATE_OPEN) != 0) != open) {
-		dom.set_state(ids[2], STATE_OPEN, open);
-	}
+	set_picker_open(dom, ids[2], open);
 }
 
 void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
@@ -804,7 +800,7 @@ void FormControls::_open_picker(HtmlView &p_view, NodeId p_node) {
 	dom.set_state(p_node, STATE_OPEN, true);
 	const NodeId picker = _find_part(dom, p_node, "picker");
 	if (picker != INVALID_NODE) {
-		dom.set_state(picker, STATE_OPEN, true);
+		set_picker_open(dom, picker, true);
 	}
 	_rebuild_picker(p_view, p_node);
 	popup_scroll_pending = true;
