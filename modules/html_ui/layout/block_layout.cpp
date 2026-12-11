@@ -507,11 +507,20 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 			String t = type ? type->to_lower() : String();
 			field = !(t == "checkbox" || t == "radio" || t == "range" || t == "color" || t == "image");
 		}
+		if (tag == StringName("input") && !field) {
+			// Checkbox and radio: the baseline is the bottom border edge (LayoutTheme::BaselinePosition).
+			const String *type = dom.get_attribute(bx.node, StringName("type"));
+			String t = type ? type->to_lower() : String();
+			if (t == "checkbox" || t == "radio") {
+				bx.first_baseline = bx.border_rect.size.y;
+				bx.last_baseline = bx.first_baseline;
+			}
+		}
 		if (field) {
 			FontMetricsPx fm = font_metrics(s);
 			float content_h = bx.border_rect.size.y - bp_h;
 			float top = bx.border.top + bx.padding.top;
-			bx.first_baseline = top + (content_h - (fm.ascent + fm.descent)) / 2.0f + fm.ascent; // may be negative: the text overflows, still centred
+			bx.first_baseline = top + (content_h - (fm.ascent + fm.descent)) / 2.0f + (tag == StringName("select") ? fm.ascent_exact : fm.ascent); // a select uses the unrounded ascent; may be negative: the text overflows, still centred
 			bx.last_baseline = bx.first_baseline;
 		}
 	}
