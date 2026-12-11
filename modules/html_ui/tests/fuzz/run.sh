@@ -23,9 +23,9 @@ pids=()
 for t in "${targets[@]}"; do
 	mkdir -p "$scratch/$t/corpus"
 	(
-		cd "$scratch/$t"
+		cd "$repo" # the test runner looks for its data from the repository root
 		HTML_UI_FUZZ="$t" HTML_UI_FUZZ_CORPUS="$repo/modules/html_ui/tests/fuzz/corpus" \
-		HTML_UI_FUZZ_ARGS="-max_total_time=$seconds -timeout=20 -rss_limit_mb=4096 -max_len=16384 -print_final_stats=1 -dict=$here/html_css.dict $scratch/$t/corpus $scratch/seed $repo/modules/html_ui/tests/fuzz/corpus/regression" \
+		HTML_UI_FUZZ_ARGS="-artifact_prefix=$scratch/$t/ -max_total_time=$seconds -timeout=20 -rss_limit_mb=4096 -max_len=16384 -print_final_stats=1 -dict=$here/html_css.dict $scratch/$t/corpus $scratch/seed $repo/modules/html_ui/tests/fuzz/corpus/regression" \
 		"$binary" --headless --test --test-case="*[Fuzz] run*" > "$scratch/$t/log.txt" 2>&1 || echo "$t: exit $?" >> "$scratch/$t/log.txt"
 	) &
 	pids+=($!)
