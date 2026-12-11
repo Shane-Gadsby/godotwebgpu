@@ -680,12 +680,14 @@ public:
 
 	// Limits and sandbox: what user and mod content may cost and read. The defaults are the html_ui/limits/* and
 	// html_ui/security/* project settings.
-#define HTML_VIEW_LIMIT_ACCESSORS(m_name)                  \
-	void set_##m_name(int p_value) {                         \
-		limits.m_name = p_value;                               \
-		_limits_changed();                                     \
-	}                                                        \
-	int get_##m_name() const { return limits.m_name; }
+#define HTML_VIEW_LIMIT_ACCESSORS(m_name) \
+	void set_##m_name(int p_value) { \
+		limits.m_name = p_value; \
+		_limits_changed(); \
+	} \
+	int get_##m_name() const { \
+		return limits.m_name; \
+	}
 	HTML_VIEW_LIMIT_ACCESSORS(max_dom_nodes)
 	HTML_VIEW_LIMIT_ACCESSORS(max_dom_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(max_stylesheet_bytes)

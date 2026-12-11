@@ -181,9 +181,9 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 // ---- Script API ----
 
 void HtmlView::_bind_limits_methods() {
-#define BIND_LIMIT(m_name)                                                                    \
-	ClassDB::bind_method(D_METHOD("set_" #m_name, "value"), &HtmlView::set_##m_name);        \
-	ClassDB::bind_method(D_METHOD("get_" #m_name), &HtmlView::get_##m_name);                 \
+#define BIND_LIMIT(m_name) \
+	ClassDB::bind_method(D_METHOD("set_" #m_name, "value"), &HtmlView::set_##m_name); \
+	ClassDB::bind_method(D_METHOD("get_" #m_name), &HtmlView::get_##m_name); \
 	ADD_PROPERTY(PropertyInfo(Variant::INT, #m_name, PROPERTY_HINT_RANGE, "0,2147483647,1"), "set_" #m_name, "get_" #m_name);
 	ADD_GROUP("Limits", "");
 	BIND_LIMIT(max_dom_nodes)

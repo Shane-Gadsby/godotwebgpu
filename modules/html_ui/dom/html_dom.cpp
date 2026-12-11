@@ -30,9 +30,8 @@
 
 #include "html_dom.h"
 
-#include "core/variant/variant.h"
-
 #include "core/error/error_macros.h"
+#include "core/variant/variant.h"
 
 namespace HtmlUI {
 

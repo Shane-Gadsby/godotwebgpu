@@ -28,10 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_limits.h"
 #include "css_types.h"
 #include "selector_parser.h"
-
-#include "../dom/html_limits.h"
 
 #include "core/error/error_macros.h"
 #include "core/templates/local_vector.h"
