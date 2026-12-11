@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "core/config/project_settings.h"
@@ -449,7 +448,7 @@ TEST_CASE("[HtmlUI][DragDrop] cancel_drag ends a drag with no drop") {
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][DragDrop] keyboard and gamepad: pick up, move between accepting targets, put down or cancel") {
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] keyboard and gamepad: pick up, move between accepting targets, put down or cancel") {
 	REQUIRE(InputMap::get_singleton());
 	if (!InputMap::get_singleton()->has_action("ui_accept")) {
 		return; // no default actions in this run
@@ -506,7 +505,7 @@ TEST_CASE("[HtmlUI][DragDrop] keyboard and gamepad: pick up, move between accept
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][DragDrop] a project action ui_html_pick_up takes over from ui_accept") {
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] a project action ui_html_pick_up takes over from ui_accept") {
 	if (!InputMap::get_singleton() || !InputMap::get_singleton()->has_action("ui_accept")) {
 		return;
 	}

@@ -260,11 +260,12 @@ protected:
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
-	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override;
-	virtual void drop_data(const Point2 &p_point, const Variant &p_data) override;
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
+	// Drag and drop onto the page, from a Control or from the page itself once Godot's drag and drop has it.
+	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override;
+	virtual void drop_data(const Point2 &p_point, const Variant &p_data) override;
 
 protected:
 public:

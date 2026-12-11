@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+<style>
+	body { margin: 0; background: #0e1220; color: #e8ecf5; font-size: 16px; user-select: none; }
+	.page { display: flex; gap: 28px; padding: 28px; }
+	h2 { margin: 0 0 12px 0; font-size: 18px; color: #9fb3dd; }
+	.hint { color: #6f7fa6; font-size: 13px; margin-top: 10px; }
+
+	/* The inventory: slots are drop targets and focusable; items are what is dragged. */
+	.grid { display: grid; grid-template-columns: repeat(4, 84px); grid-auto-rows: 84px; gap: 8px; }
+	.slot { display: flex; align-items: center; justify-content: center; background: #1b2238; border: 2px solid #2c3556; border-radius: 8px; }
+	.slot:focus { border-color: #7aa7ff; }
+	/* The slot whose dragover was cancelled: lit while the drag is over it. */
+	.slot:-godot-drop-target { border-color: #7dff9a; background: #223a2c; }
+	.item { width: 64px; height: 64px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #10141f; cursor: grab; }
+	.item:-godot-dragging { opacity: 0.25; }
+	/* The ghost under the pointer is captured with this state set: tilt it and lift it off the page. */
+	.item:-godot-drag-image { transform: rotate(-6deg); box-shadow: 0 10px 18px rgba(0, 0, 0, 0.55); }
+	.sword { background: #ffcf5a; } .shield { background: #7ec8ff; } .potion { background: #ff7f9a; } .gem { background: #b58cff; } .herb { background: #7dff9a; }
+
+	/* A list you reorder by dragging. */
+	#quests { list-style: none; margin: 0; padding: 0; width: 240px; }
+	#quests li { padding: 10px 12px; margin-bottom: 6px; background: #1b2238; border: 2px solid #2c3556; border-radius: 8px; cursor: grab; }
+	#quests li:focus { border-color: #7aa7ff; }
+	#quests li:-godot-dragging { opacity: 0.3; }
+	#quests li:-godot-drop-target { border-color: #7dff9a; }
+
+	/* A map: pinch to zoom, drag to pan. touch-action: none keeps the view from scrolling under the fingers. */
+	#map-frame { position: relative; width: 260px; height: 260px; overflow: hidden; border: 2px solid #2c3556; border-radius: 8px; touch-action: none; }
+	#map { position: absolute; left: 0; top: 0; width: 520px; height: 520px; transform-origin: 0 0; background: linear-gradient(135deg, #1f4b3a, #2d6a5a 40%, #3b4f8a); }
+	.pin { position: absolute; width: 14px; height: 14px; border-radius: 7px; background: #ffcf5a; }
+	#zoom-label { color: #9fb3dd; font-size: 13px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="page">
+	<div>
+		<h2>Inventory</h2>
+		<div class="grid" id="grid">
+			<div class="slot" tabindex="0"><div class="item sword" draggable="true" data-name="Sword" data-equippable="true">Sw</div></div>
+			<div class="slot" tabindex="0"><div class="item shield" draggable="true" data-name="Shield" data-equippable="true">Sh</div></div>
+			<div class="slot" tabindex="0"></div>
+			<div class="slot" tabindex="0"><div class="item gem" draggable="true" data-name="Gem">Ge</div></div>
+			<div class="slot" tabindex="0"></div>
+			<div class="slot" tabindex="0"><div class="item potion" draggable="true" data-name="Potion">Po</div></div>
+			<div class="slot" tabindex="0"></div>
+			<div class="slot" tabindex="0"><div class="item herb" draggable="true" data-name="Herb">He</div></div>
+		</div>
+		<div class="hint">Drag an item to another slot, or onto the Equip panel (the Sword and Shield). With a gamepad: A picks up, the D-pad moves, A puts down, B cancels.</div>
+	</div>
+	<div>
+		<h2>Quests</h2>
+		<ol id="quests">
+			<li draggable="true" tabindex="0">Find the lost key</li>
+			<li draggable="true" tabindex="0">Feed the dragon</li>
+			<li draggable="true" tabindex="0">Repair the bridge</li>
+			<li draggable="true" tabindex="0">Win the race</li>
+		</ol>
+	</div>
+	<div>
+		<h2>Map</h2>
+		<div id="map-frame">
+			<div id="map">
+				<div class="pin" style="left: 100px; top: 120px;"></div>
+				<div class="pin" style="left: 300px; top: 200px;"></div>
+				<div class="pin" style="left: 220px; top: 380px;"></div>
+			</div>
+		</div>
+		<div id="zoom-label">zoom 1.00x</div>
+		<div class="hint">Pinch to zoom, drag to pan.</div>
+	</div>
+</div>
+</body>
+</html>

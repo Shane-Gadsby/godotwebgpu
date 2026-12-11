@@ -499,9 +499,12 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		_set_hover(node, p_event);
 		last_press_double = p_event->is_double_click();
 		const bool emulated = Pointers::is_emulated(p_event); // a touch fires its own pointer events
+		if (!emulated) {
+			pointers.mouse_pressed();
+		}
 		const bool pointer_ok = emulated || _fire_mouse("pointerdown", node, true, true, p_event, button);
 		if (!emulated) {
-			pointers.mouse_down(*this, true); // pointer capture asked for in a pointerdown listener
+			pointers.mouse_down(*this); // pointer capture asked for in a pointerdown listener
 		}
 		const bool ok = _fire_mouse("mousedown", node, true, true, p_event, button) && pointer_ok;
 		if (button < 3) {

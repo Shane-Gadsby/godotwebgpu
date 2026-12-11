@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "core/config/project_settings.h"
@@ -44,6 +43,8 @@
 // test's: HtmlView::process_frame_for_test() advances the clock the gesture code reads.
 
 namespace TestHtmlUIGestures {
+
+using namespace HtmlUI;
 
 struct Seen : public Object {
 	Vector<String> log;
@@ -212,9 +213,8 @@ TEST_CASE("[HtmlUI][Gestures] swipe: direction and velocity, and what is too sho
 	HtmlView *view = make_view(PAGE, seen);
 	auto swipe = [&](const Vector2 &p_from, const Vector2 &p_to, double p_seconds) {
 		view->gui_input(touch(0, p_from, true));
-		view->process_frame_for_test(p_seconds * 0.5);
 		view->gui_input(touch_drag(0, (p_from + p_to) * 0.5f, (p_to - p_from) * 0.5f));
-		view->process_frame_for_test(p_seconds * 0.5);
+		view->process_frame_for_test(p_seconds);
 		view->gui_input(touch_drag(0, p_to, (p_to - p_from) * 0.5f));
 		view->gui_input(touch(0, p_to, false));
 	};

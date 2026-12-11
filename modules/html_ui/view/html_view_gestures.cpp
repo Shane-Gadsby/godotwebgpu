@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 // HtmlView, part five: gestures. Long press, double tap, swipe, pinch and rotate from touches, pinch and pan from trackpad
 // gestures. The touch tracking is in html_view_pointer.cpp.
 

@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "../dom/html_dom.h"
@@ -252,7 +251,8 @@ public:
 	bool has_capture(HtmlView &p_view, NodeId p_node, int p_pointer_id) const;
 	// The element pointer events of this pointer go to: the capture element when there is one, else p_hit.
 	NodeId retarget(HtmlView &p_view, int p_pointer_id, NodeId p_hit);
-	void mouse_down(HtmlView &p_view, bool p_first_button);
+	void mouse_pressed(); // the mouse is a pointer with a button down: it may capture
+	void mouse_down(HtmlView &p_view); // after the pointerdown listeners ran: announce a capture they asked for
 	void mouse_up(HtmlView &p_view, bool p_last_button);
 
 	// Touch: fires pointer events and gestures. Returns the touch-action bits that apply to this touch for scrolling (0 when the

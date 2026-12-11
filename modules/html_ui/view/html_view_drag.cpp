@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 // HtmlView, part six: drag and drop. HTML Standard section 6.11 (the processing model: dragstart, drag, dragenter, dragover,
 // dragleave, drop, dragend), for a mouse, a touch, the keyboard and a gamepad, with Godot's own drag and drop where the
 // pointer leaves the page.
@@ -538,6 +537,8 @@ void DragDrop::node_removed(HtmlView &p_view, NodeId p_node) {
 	if (source.id == p_node) {
 		if (phase == PHASE_PENDING) {
 			phase = PHASE_IDLE;
+		} else if (native) {
+			source = DomRef(); // Godot's drag and drop still has the drag; its DRAG_END ends it, with no dragend for a gone element
 		} else {
 			cancel(p_view);
 		}
@@ -841,6 +842,11 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 							inc = true;
 							break;
 						}
+					}
+					// Backgrounds, borders, shadows and images are not tied to a box in the display list: they belong to
+					// the snapshot when they lie inside the element's border box.
+					if (op.box == INVALID_BOX && op.type != PAINT_PUSH_CLIP && op.type != PAINT_PUSH_LAYER && op.type != PAINT_FOCUS_RING) {
+						inc = rect.grow(1.0f).encloses(op.shape.rect);
 					}
 					if (op.type == PAINT_SLOT) {
 						inc = false;

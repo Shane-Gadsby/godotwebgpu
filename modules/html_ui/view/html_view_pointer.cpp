@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 // HtmlView, part four: pointer events for touches, pointer capture and touch-action. The gestures are in
 // html_view_gestures.cpp, drag and drop in html_view_drag.cpp.
 
@@ -215,10 +214,11 @@ NodeId Pointers::retarget(HtmlView &p_view, int p_pointer_id, NodeId p_hit) {
 	return p_hit;
 }
 
-void Pointers::mouse_down(HtmlView &p_view, bool p_first_button) {
-	if (p_first_button) {
-		active.insert(1);
-	}
+void Pointers::mouse_pressed() {
+	active.insert(1);
+}
+
+void Pointers::mouse_down(HtmlView &p_view) {
 	_announce_capture(p_view, 1);
 }
 
