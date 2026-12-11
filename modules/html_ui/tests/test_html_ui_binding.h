@@ -809,15 +809,39 @@ TEST_CASE("[HtmlUI][Binding] a moved row keeps its running transition") {
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Binding] duplicate keys warn once and still render every row") {
+	Array items;
+	items.push_back(item(1, "a"));
+	items.push_back(item(1, "b"));
+	items.push_back(item(2, "c"));
+	Dictionary model = dict({ { "items", items } });
+	MessageCounter counter;
+	HtmlView *view = make_view("<body><template bind:for='it in items' bind:key='it.id'><i class='row' bind:text='it.name'></i></template></body>", model);
+	CHECK(row_texts(view) == Vector<String>({ "a", "b", "c" }));
+	view->notify_changed("items");
+	view->update_now();
+	view->notify_changed("items");
+	view->update_now();
+	CHECK(row_texts(view) == Vector<String>({ "a", "b", "c" }));
+	CHECK(counter.warnings == 1);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] benchmark: 1,000 bound rows") {
 	Array items;
 	for (int i = 0; i < 1000; i++) {
 		items.push_back(dict({ { "id", i }, { "name", "item " + itos(i) }, { "qty", i % 7 } }));
 	}
 	Dictionary model = dict({ { "items", items } });
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_model(model);
 	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
-	HtmlView *view = make_view("<body><template bind:for='it in items' bind:key='it.id'><div class='row' bind:class.low='it.qty < 2'><span bind:text='it.name'></span><b bind:text='it.qty'></b></div></template></body>", model);
+	view->load_html_string("<body><template bind:for='it in items' bind:key='it.id'><div class='row' bind:class.low='it.qty < 2'><span bind:text='it.name'></span><b bind:text='it.qty'></b></div></template></body>");
+	view->get_bindings().flush(*view);
 	const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+	view->update_now();
+	const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
 	REQUIRE(view->query_selector_all(".row").size() == 1000);
 
 	// One value changed, announced narrowly: the frame is the binding flush plus style and layout.
@@ -855,8 +879,8 @@ TEST_CASE("[HtmlUI][Binding] benchmark: 1,000 bound rows") {
 		poll += OS::get_singleton()->get_ticks_usec() - a;
 	}
 	view->set_bind_poll(false);
-	print_line(vformat("[HtmlUI][Binding] 1000 rows, 3001 bindings: first load %.1f ms; one value changed: binding update %.3f ms, with style and layout %.3f ms; full notify_changed() %.3f ms; poll frame %.3f ms",
-			(t1 - t0) / 1000.0, bind_only / (1000.0 * N), with_layout / (1000.0 * N), full / (1000.0 * N), poll / (1000.0 * N)));
+	print_line(vformat("[HtmlUI][Binding] 1000 rows, 3001 bindings: build %.1f ms (+ %.1f ms first style and layout); one value changed: binding update %.3f ms, with style and layout %.3f ms; full notify_changed() %.3f ms; poll frame %.3f ms",
+			(t1 - t0) / 1000.0, (t2 - t1) / 1000.0, bind_only / (1000.0 * N), with_layout / (1000.0 * N), full / (1000.0 * N), poll / (1000.0 * N)));
 	CHECK(bind_only / N < 2000); // under 2 ms per frame, a loose guard
 	memdelete(view);
 }
