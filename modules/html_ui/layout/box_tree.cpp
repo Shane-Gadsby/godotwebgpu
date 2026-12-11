@@ -894,6 +894,33 @@ void FlowCtx::build() {
 	}
 }
 
+// Perf package (incremental layout): throws away the boxes below an element's box and builds them again from the DOM, the
+// way build_element_box() does for a container (list marker, ::before, children, ::after), then applies the same fix-ups.
+// The box's own type and style do not change. The caller has freed the old children.
+void FlowCtx::rebuild_children(BoxId p_box) {
+	Box &bx = b(p_box);
+	const NodeId node = bx.node;
+	const bool flex_or_grid = bx.type == BOX_FLEX || bx.type == BOX_GRID;
+	const ComputedStyle *style = bx.style;
+	bx.first_child = INVALID_BOX;
+	bx.last_child = INVALID_BOX;
+	bx.has_inline_children = false;
+	const bool parent_flex_or_grid = bx.parent != INVALID_BOX && (b(bx.parent).type == BOX_FLEX || b(bx.parent).type == BOX_GRID);
+	const Display d = effective_display(*style, parent_flex_or_grid, bx.parent == 0);
+	const uint32_t first_new = tree.boxes.size();
+	if (d == DISPLAY_LIST_ITEM) {
+		build_list_marker(*this, p_box, node, style);
+	}
+	build_pseudo(*this, p_box, node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);
+	build_children(*this, p_box, node, flex_or_grid);
+	build_pseudo(*this, p_box, node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
+	fix_up_container(*this, p_box);
+	const uint32_t count = tree.boxes.size();
+	for (uint32_t i = first_new; i < count; i++) {
+		fix_up_container(*this, i);
+	}
+}
+
 void LayoutEngine::build_box_tree() {
 	FlowCtx ctx(*this);
 	ctx.build();

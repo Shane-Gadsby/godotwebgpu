@@ -117,6 +117,7 @@ public:
 
 	// ---- box_tree.cpp ----
 	void build();
+	void rebuild_children(BoxId p_box); // Perf package: rebuilds the boxes below one element's box (incremental layout).
 	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
 
 	// ---- layout_engine.cpp ----
@@ -150,7 +151,7 @@ public:
 	// ---- positioned_layout.cpp ----
 	void layout_positioned(BoxId p_cb);
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
-	void apply_relative_offsets();
+	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
 
 } // namespace HtmlUI

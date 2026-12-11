@@ -64,6 +64,10 @@ void LayoutTree::clear() {
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
 	document_scroll_size = Vector2();
+	retained = false;
+	retained_styles = nullptr;
+	retained_viewport = Vector2();
+	dead_boxes = 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

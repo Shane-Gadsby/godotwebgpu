@@ -85,6 +85,23 @@ struct LineBox {
 	float baseline = 0.0f;
 };
 
+// Space offered to a box by its formatting context (CSS Sizing's available space).
+struct AvailableSpace {
+	enum Kind : uint8_t {
+		DEFINITE,
+		MIN_CONTENT,
+		MAX_CONTENT
+	};
+	Kind width_kind = DEFINITE;
+	float width = 0.0f;
+	Kind height_kind = DEFINITE; // height is indefinite in block layout unless set
+	float height = -1.0f; // -1 = indefinite
+	// Used border-box sizes imposed by the caller (flex/grid items after flexing or stretching, absolutely positioned
+	// boxes after solving their insets); -1 = none. min/max clamping is the caller's business when these are set.
+	float forced_width = -1.0f;
+	float forced_height = -1.0f;
+};
+
 struct Box {
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool anonymous = false;
@@ -142,26 +159,18 @@ struct Box {
 	bool has_abspos_cb = false;
 	Rect2 abspos_cb;
 
+	// The inputs of the last layout_box() call on this box, so the incremental layout can lay it out again in isolation
+	// (perf package, layout_engine.cpp).
+	AvailableSpace last_space;
+	float last_cb_width = 0.0f;
+	float last_cb_height = 0.0f;
+	float last_forced_width = -1.0f; // Box::forced_width / forced_height at that call.
+	float last_forced_height = -1.0f;
+	bool has_last_input = false;
+
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
 	Rect2 margin_rect() const;
-};
-
-// Space offered to a box by its formatting context (CSS Sizing's available space).
-struct AvailableSpace {
-	enum Kind : uint8_t {
-		DEFINITE,
-		MIN_CONTENT,
-		MAX_CONTENT
-	};
-	Kind width_kind = DEFINITE;
-	float width = 0.0f;
-	Kind height_kind = DEFINITE; // height is indefinite in block layout unless set
-	float height = -1.0f; // -1 = indefinite
-	// Used border-box sizes imposed by the caller (flex/grid items after flexing or stretching, absolutely positioned
-	// boxes after solving their insets); -1 = none. min/max clamping is the caller's business when these are set.
-	float forced_width = -1.0f;
-	float forced_height = -1.0f;
 };
 
 class LayoutTree {
@@ -174,6 +183,16 @@ public:
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
+
+	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
+	// only the dirty regions when none of it changed; clear() resets it.
+	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
+	bool retained = false;
+	const ComputedStyle *retained_styles = nullptr; // StyleResult::styles.ptr() at the time
+	Vector2 retained_viewport;
+	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
+	uint32_t full_layouts = 0;
+	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	void clear(); // frees shaped text RIDs and anonymous styles
@@ -191,6 +210,10 @@ class LayoutEngine {
 public:
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
+
+	// The incremental part of layout() (layout_engine.cpp): lays out only the regions the DOM's DIRTY_LAYOUT_SELF bits point
+	// at. Returns false, leaving the tree to be rebuilt, when it cannot be sure the result equals a full layout.
+	bool layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that
 	// build their own boxes). layout() does this itself.

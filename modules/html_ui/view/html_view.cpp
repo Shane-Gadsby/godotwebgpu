@@ -349,7 +349,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		HtmlUI::Node &n = dom.get_mut(i);
 		flags |= n.dirty;
 		if (p_clear) {
-			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_PAINT);
+			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
 		}
 	}
 	r_flags = flags;
@@ -409,6 +409,10 @@ void HtmlView::_update(bool p_force) {
 	bool laid_out = false;
 	const NodeId root = _root_element();
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
+		if (layout_forced) {
+			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.
+		}
+		layout_tree.incremental_enabled = true;
 		layout_engine.layout(dom, style_result, size, layout_tree);
 		laid_out_size = size;
 		layout_forced = false;
