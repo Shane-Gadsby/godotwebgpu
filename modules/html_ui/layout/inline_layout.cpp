@@ -80,7 +80,7 @@ enum CharFlag : uint8_t {
 };
 
 static bool ctx_pre_wrap(const ComputedStyle *p_s) {
-	return p_s && p_s->white_space_collapse == WS_PRESERVE && p_s->text_wrap_mode == TEXT_WRAP;
+	return p_s && (p_s->white_space_collapse == WS_PRESERVE || p_s->white_space_collapse == WS_BREAK_SPACES) && p_s->text_wrap_mode == TEXT_WRAP;
 }
 
 struct InlineMetrics {
@@ -814,6 +814,7 @@ struct Piece {
 	bool ellipsis = false;
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
 	bool line_start = false; // TEXT starting a line
+	bool last_line = false; // TEXT on the last line of the paragraph
 };
 
 struct LineFragmentRec {
@@ -990,6 +991,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 						p.lo = lo;
 						p.hi = hi;
 						p.line_start = lo == s;
+						p.last_line = is_last_line;
 						p.tail_hi = hi == ce ? MIN(it.end, e) : hi;
 						for (int i = lo; i < hi; i++) {
 							p.w += ifc.adv[i];
@@ -1422,7 +1424,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 					float main_w = p.w;
 					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style)) {
 						int a = p.lo;
-						while (a < p.hi && (ifc.flags[a] & F_HANG)) {
+						while (a < p.hi && ifc.text[a] == 0x20) {
 							a++;
 						}
 						if (a > p.lo && a < p.hi) {
@@ -1433,12 +1435,27 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width) {
 							main_w = p.w - lw;
 						}
 					}
-					emit(main_lo, p.hi, main_x, main_w, p.ellipsis);
-					if (!p.ellipsis && p.tail_hi > p.hi) {
-						int a = p.hi;
-						float x = p.x + p.w;
-						int h = a;
+					int main_hi = p.hi;
+					int tail_from = p.hi;
+					float tail_x = p.x + p.w;
+					if (!p.ellipsis && p.tail_hi > p.hi && p.last_line) {
+						// The last line's trailing preserved spaces do not hang: they belong to the text fragment.
+						int h = p.hi;
 						while (h < p.tail_hi && (ifc.flags[h] & F_HANG) && !(ifc.flags[h] & F_NL)) {
+							h++;
+						}
+						if (h > p.hi) {
+							main_w += sum_adv(p.hi, h);
+							main_hi = tail_from = h;
+							tail_x += sum_adv(p.hi, h);
+						}
+					}
+					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					if (!p.ellipsis && p.tail_hi > tail_from) {
+						int a = tail_from;
+						float x = tail_x;
+						int h = a;
+						while (h < p.tail_hi && (ifc.flags[h] & F_HANG) && !p.last_line && !(ifc.flags[h] & F_NL)) {
 							h++;
 						}
 						if (h > a) {
