@@ -649,7 +649,7 @@ void Dom::set_text_content(NodeId p_node, const String &p_text) {
 	while (nodes[p_node].first_child != INVALID_NODE) {
 		destroy_subtree(nodes[p_node].first_child);
 	}
-	if (!p_text.is_empty()) {
+	if (!p_text.is_empty() && !is_full()) { // max_dom_nodes: text that would not fit is left out
 		append_child(p_node, create_text(p_text));
 	}
 }

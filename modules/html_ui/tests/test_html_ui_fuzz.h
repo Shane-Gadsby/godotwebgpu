@@ -94,7 +94,7 @@ static Input split_input(const uint8_t *p_data, size_t p_size) {
 	if (a < p_size) {
 		in.css = String::utf8(reinterpret_cast<const char *>(p_data + a + 1), (b > a ? b - a - 1 : 0));
 	}
-	if (b < p_size) {
+	if (b + 1 < p_size) {
 		in.ops.resize(p_size - b - 1);
 		memcpy(in.ops.ptrw(), p_data + b + 1, p_size - b - 1);
 	}

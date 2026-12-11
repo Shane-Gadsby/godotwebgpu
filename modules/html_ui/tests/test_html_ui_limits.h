@@ -1,0 +1,566 @@
+/**************************************************************************/
+/*  test_html_ui_limits.h                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/error/error_macros.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/image.h"
+#include "core/os/os.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/css/css_types.h"
+#include "modules/html_ui/dom/html_limits.h"
+#include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/paint/display_list_builder.h"
+#include "modules/html_ui/view/css_style_sheet.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+// Limits and sandbox for user and mod content (dom/html_limits.h): every cap does what the DESIGN.md table says and warns once, the
+// time budget keeps the last frame, and the resource gate keeps paths inside their roots.
+
+namespace TestHtmlUILimits {
+
+using namespace HtmlUI;
+
+struct MessageCounter {
+	int warnings = 0;
+	int errors = 0;
+	String last;
+	ErrorHandlerList handler;
+	MessageCounter() {
+		handler.errfunc = _handle;
+		handler.userdata = this;
+		add_error_handler(&handler);
+	}
+	~MessageCounter() { remove_error_handler(&handler); }
+	static void _handle(void *p_self, const char *p_func, const char *p_file, int p_line, const char *p_error, const char *p_errorexp, bool p_editor_notify, ErrorHandlerType p_type) {
+		MessageCounter *self = (MessageCounter *)p_self;
+		if (p_type == ERR_HANDLER_WARNING) {
+			self->warnings++;
+		} else {
+			self->errors++;
+		}
+		self->last = String::utf8(p_errorexp && p_errorexp[0] ? p_errorexp : p_error);
+	}
+};
+
+static HtmlView *make_view(const String &p_html, Size2 p_size = Size2(400, 400)) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(p_size);
+	view->set_content_minimum_size(false);
+	view->set_manual_clock(true);
+	view->load_html_string(p_html);
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	return view;
+}
+
+static String repeat_html(const String &p_piece, int p_times) {
+	String s;
+	for (int i = 0; i < p_times; i++) {
+		s += p_piece;
+	}
+	return s;
+}
+
+static const String TEST_DIR = "user://html_ui_limits_test";
+
+static void write_text(const String &p_name, const String &p_text) {
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(TEST_DIR));
+	Ref<FileAccess> f = FileAccess::open(TEST_DIR.path_join(p_name), FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_text);
+}
+
+static void write_png(const String &p_name, int p_w, int p_h) {
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(TEST_DIR));
+	Ref<Image> img = Image::create_empty(p_w, p_h, false, Image::FORMAT_RGBA8);
+	img->fill(Color(1, 0, 0));
+	REQUIRE(img->save_png(ProjectSettings::get_singleton()->globalize_path(TEST_DIR.path_join(p_name))) == OK);
+}
+
+// ---- Document ----
+
+TEST_CASE("[HtmlUI][Limits] max_dom_nodes: the parser stops at the cap, warns once, and script cannot go past it") {
+	MessageCounter messages;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_max_dom_nodes(80);
+	view->load_html_string("<body>" + repeat_html("<div class='n'>x</div>", 300) + "</body>");
+	view->update_now();
+	CHECK(view->get_dom().get_live_node_count() <= 80);
+	CHECK(view->get_dom().get_live_node_count() >= 70); // it filled up to the cap, it did not stop early
+	CHECK(messages.warnings == 1); // one warning, not one per node left out
+	CHECK(messages.last.contains("max_dom_nodes"));
+	// Script: create_element is refused at the cap.
+	messages.errors = 0;
+	while (!view->get_dom().is_full()) {
+		view->create_element("div");
+	}
+	CHECK(view->create_element("div").is_null());
+	CHECK(messages.errors >= 1);
+	// Raising the cap lets the next load through.
+	view->set_max_dom_nodes(2000);
+	view->load_html_string("<body>" + repeat_html("<div class='n'>x</div>", 300) + "</body>");
+	view->update_now();
+	CHECK(view->query_selector_all(".n").size() == 300);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] max_dom_nodes: a bound list does not grow the page past it") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_max_dom_nodes(120);
+	Array items;
+	for (int i = 0; i < 1000; i++) {
+		items.push_back(i);
+	}
+	Dictionary model;
+	model["items"] = items;
+	view->set_model(model);
+	{
+		MessageCounter messages;
+		view->load_html_string("<body><template bind:for='n in items'><p class='row' bind:text='str(n)'></p></template></body>");
+		view->update_now();
+		CHECK(messages.warnings >= 1);
+	}
+	CHECK(view->get_dom().get_live_node_count() <= 125);
+	CHECK(view->query_selector_all(".row").size() < 120);
+	CHECK(view->query_selector_all(".row").size() > 90);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] max_dom_depth: deep nesting is cut at the cap, and layout of what is left is fine") {
+	MessageCounter messages;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_max_dom_depth(50);
+	// Five thousand levels: past it a recursive layout would run out of stack.
+	view->load_html_string("<body>" + repeat_html("<div>", 5000) + "deep" + repeat_html("</div>", 5000) + "</body>");
+	view->update_now();
+	int deepest = 0;
+	for (NodeId n = view->get_dom().next_in_tree_order(0, 0); n != INVALID_NODE; n = view->get_dom().next_in_tree_order(n, 0)) {
+		deepest = MAX(deepest, view->get_dom().get_depth(n));
+	}
+	CHECK(deepest <= 50);
+	CHECK(messages.warnings == 1);
+	CHECK(messages.last.contains("max_dom_depth"));
+	// Script: appending a subtree that would pass the cap is refused.
+	messages.errors = 0;
+	Ref<HtmlElement> body = view->get_body();
+	Ref<HtmlElement> top = view->create_element("div");
+	Ref<HtmlElement> chain = top;
+	for (int i = 0; i < 60; i++) {
+		Ref<HtmlElement> child = view->create_element("div");
+		chain->append_child(child);
+		if (messages.errors > 0) {
+			break; // the chain itself reached the cap
+		}
+		chain = child;
+	}
+	CHECK(messages.errors >= 1);
+	memdelete(view);
+}
+
+// ---- Style sheets ----
+
+TEST_CASE("[HtmlUI][Limits] css: stylesheet bytes, rule count and selector complexity") {
+	Limits limits;
+	limits.max_stylesheet_bytes = 400;
+	limits.max_style_rules = 5;
+	limits.max_selector_complexity = 6;
+	{
+		CssStyleSheetData big;
+		css_parse_stylesheet(repeat_html("a{color:red}", 100), big, &limits); // 1200 bytes
+		CHECK(big.rules.is_empty());
+		REQUIRE(big.errors.size() == 1);
+		CHECK(big.errors[0].contains("max_stylesheet_bytes"));
+	}
+	{
+		CssStyleSheetData many;
+		css_parse_stylesheet(repeat_html("a{color:red}", 30), many, &limits);
+		CHECK(many.rules.size() == 5);
+		CHECK(many.errors.size() == 1);
+		CHECK(many.errors[0].contains("max_style_rules"));
+		// Nested rules and at-rule bodies count too.
+		CssStyleSheetData nested;
+		css_parse_stylesheet("@media screen{a{color:red} b{color:red} c{color:red}} d{e{color:red} f{color:red} g{color:red}}", nested, &limits);
+		CHECK(nested.rules.size() == 5);
+	}
+	{
+		CssStyleSheetData sel;
+		css_parse_stylesheet("a b c d e f g h i j{color:red} a b{color:blue} :is(a,b,c,:not(d)) e f g h{color:green}", sel, &limits);
+		// The first has ten simple selectors (limit 6) and the third eight with the arguments: both dropped, the short one kept.
+		CHECK(sel.rules.size() == 1);
+		CHECK(sel.rules[0].selectors.selectors[0].compounds.size() == 2);
+		CHECK(sel.errors.size() == 2);
+	}
+	{
+		// :is() inside :is() forty deep: no stack, no hang, just a rule that does not parse.
+		String deep = "a";
+		for (int i = 0; i < 40; i++) {
+			deep = ":is(" + deep + ")";
+		}
+		CssStyleSheetData d;
+		Limits none;
+		none.max_selector_complexity = 0;
+		css_parse_stylesheet(deep + "{color:red} b{color:blue}", d, &none);
+		REQUIRE(d.rules.size() >= 1);
+		CHECK(d.rules[d.rules.size() - 1].selectors.selectors[0].compounds[0].simple[0].name == StringName("b")); // the stylesheet went on after it
+		// Blocks nested a hundred deep: skipped past 32, not recursed into.
+		String blocks;
+		for (int i = 0; i < 100; i++) {
+			blocks += "a{";
+		}
+		blocks += "color:red;" + repeat_html("}", 100) + " z{color:blue}";
+		CssStyleSheetData b;
+		css_parse_stylesheet(blocks, b, &none);
+		CHECK(b.rules.size() <= 34);
+		bool found_z = false;
+		for (const CssRule &r : b.rules) {
+			if (r.type == CSS_RULE_STYLE && r.selectors.selectors.size() == 1 && r.selectors.selectors[0].compounds.size() == 1 && r.selectors.selectors[0].compounds[0].simple.size() == 1 && r.selectors.selectors[0].compounds[0].simple[0].name == StringName("z")) {
+				found_z = true;
+			}
+		}
+		CHECK(found_z); // the parser carried on after the deep block
+	}
+}
+
+TEST_CASE("[HtmlUI][Limits] css: the view's caps rule the sheets it makes and the sheets it is given") {
+	MessageCounter messages;
+	HtmlView *view = make_view("<style>" + repeat_html("a{color:red}", 100) + "</style><p id='p'>x</p>");
+	view->set_max_stylesheet_bytes(300);
+	view->set_max_style_rules(1000);
+	view->add_stylesheet_string("#p{width:77px}");
+	view->update_now();
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") == "77px"); // small enough
+	view->add_stylesheet_string(repeat_html("#p{width:5px}", 100)); // 1300 bytes: not parsed
+	view->update_now();
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") == "77px");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] selector matching is bounded: a long descendant chain against a deep tree answers in time") {
+	// `div div div div div div div div b` against 200 nested divs and no <b> backtracks through every ordering of the ancestors
+	// (200^8 of them) unless matching stops.
+	CssStyleSheetData sheet;
+	css_parse_stylesheet("div div div div div div div div div div b{color:red}", sheet);
+	REQUIRE(sheet.rules.size() == 1);
+	Dom dom;
+	html_parse_document("<body>" + repeat_html("<div>", 200) + "<i>leaf</i>" + repeat_html("</div>", 200) + "</body>", dom);
+	NodeId leaf = INVALID_NODE;
+	for (NodeId n = dom.next_in_tree_order(0, 0); n != INVALID_NODE; n = dom.next_in_tree_order(n, 0)) {
+		if (dom.get(n).tag == StringName("i")) {
+			leaf = n;
+		}
+	}
+	REQUIRE(leaf != INVALID_NODE);
+	const uint64_t start = OS::get_singleton()->get_ticks_msec();
+	CHECK_FALSE(css_selector_matches(sheet.rules[0].selectors.selectors[0], dom, leaf));
+	CHECK(OS::get_singleton()->get_ticks_msec() - start < 2000);
+}
+
+// ---- @import and files ----
+
+TEST_CASE("[HtmlUI][Limits] @import: loaded in order, depth-limited, cycle-safe, and held to the allowed roots") {
+	write_text("a.css", "@import url('b.css'); #p{width:10px;height:10px}");
+	write_text("b.css", "@import 'c.css'; #p{width:20px;color:rgb(1,2,3)}");
+	write_text("c.css", "@import 'd.css'; #p{width:30px;margin-left:5px}");
+	write_text("d.css", "#p{width:40px;padding-top:7px}");
+	write_text("loop1.css", "@import 'loop2.css'; #p{width:11px}");
+	write_text("loop2.css", "@import 'loop1.css'; #p{height:22px}");
+	const String doc = TEST_DIR.path_join("page.html");
+	PackedStringArray roots;
+	roots.push_back("user://");
+	MessageCounter messages;
+	{
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 400));
+		view->set_allowed_roots(roots);
+		view->load_html_string("<link rel='stylesheet' href='a.css'><p id='p'>x</p>", doc);
+		view->update_now();
+		Ref<HtmlElement> p = view->get_element_by_id("p");
+		// The importing sheet is last in the cascade, so a.css wins ties; d, c and b come first.
+		CHECK(view->get_computed_style(p, "width") == "10px");
+		CHECK(view->get_computed_style(p, "color") == "rgb(1, 2, 3)"); // from b.css
+		CHECK(view->get_computed_style(p, "margin-left") == "5px"); // from c.css
+		CHECK(view->get_computed_style(p, "padding-top") == "7px"); // from d.css, three imports deep
+		memdelete(view);
+	}
+	{
+		// A depth of 2 reaches c.css and not d.css.
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 400));
+		view->set_allowed_roots(roots);
+		view->set_max_import_depth(2);
+		view->load_html_string("<link rel='stylesheet' href='a.css'><p id='p'>x</p>", doc);
+		view->update_now();
+		Ref<HtmlElement> p = view->get_element_by_id("p");
+		CHECK(view->get_computed_style(p, "margin-left") == "5px");
+		CHECK(view->get_computed_style(p, "padding-top") == "0px");
+		CHECK(messages.last.contains("max_import_depth"));
+		view->set_max_import_depth(0); // none at all
+		view->update_now();
+		CHECK(view->get_computed_style(p, "margin-left") == "0px");
+		memdelete(view);
+	}
+	{
+		// Two sheets that import each other load once each and stop.
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 400));
+		view->set_allowed_roots(roots);
+		view->load_html_string("<link rel='stylesheet' href='loop1.css'><p id='p'>x</p>", doc);
+		view->update_now();
+		Ref<HtmlElement> p = view->get_element_by_id("p");
+		CHECK(view->get_computed_style(p, "width") == "11px");
+		CHECK(view->get_computed_style(p, "height") == "22px");
+		memdelete(view);
+	}
+	{
+		// The default roots are res://: user:// is not read, by <link> or by the @import in a sheet that did load.
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 400));
+		view->load_html_string("<link rel='stylesheet' href='a.css'><p id='p'>x</p>", doc);
+		view->update_now();
+		CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") != "10px");
+		memdelete(view);
+	}
+}
+
+// ---- Images ----
+
+TEST_CASE("[HtmlUI][Limits] images: size and count") {
+	write_png("wide.png", 100, 20);
+	write_png("small.png", 20, 20);
+	write_png("small2.png", 21, 21);
+	write_png("small3.png", 22, 22);
+	html_ui_clear_image_cache();
+	PackedStringArray roots;
+	roots.push_back("user://");
+	const String doc = TEST_DIR.path_join("img.html");
+	MessageCounter messages;
+	{
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 400));
+		view->set_allowed_roots(roots);
+		view->load_html_string("<body style='margin:0'><img id='w' src='wide.png'><img id='s' src='small.png'></body>", doc);
+		view->update_now();
+		CHECK(view->get_element_by_id("w")->get_bounding_rect().size.x == 100.0f);
+		view->set_max_image_dimension(50); // wide.png is over it
+		view->update_now();
+		CHECK(view->get_element_by_id("w")->get_bounding_rect().size.x != 100.0f);
+		CHECK(view->get_element_by_id("s")->get_bounding_rect().size.x == 20.0f);
+		CHECK(messages.last.contains("max_image_dimension"));
+		memdelete(view);
+	}
+	{
+		html_ui_clear_image_cache();
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 400));
+		view->set_allowed_roots(roots);
+		view->set_max_images(2);
+		view->load_html_string("<body style='margin:0'><img id='a' src='small.png'><img id='b' src='small2.png'><img id='c' src='small3.png'><img id='a2' src='small.png'></body>", doc);
+		view->update_now();
+		CHECK(view->get_element_by_id("a")->get_bounding_rect().size.x == 20.0f);
+		CHECK(view->get_element_by_id("b")->get_bounding_rect().size.x == 21.0f);
+		CHECK(view->get_element_by_id("c")->get_bounding_rect().size.x != 22.0f); // the third different image
+		CHECK(view->get_element_by_id("a2")->get_bounding_rect().size.x == 20.0f); // the same image again costs nothing
+		CHECK((messages.last.contains("max_images") || messages.warnings >= 2));
+		memdelete(view);
+	}
+	html_ui_clear_image_cache();
+}
+
+// ---- Animations ----
+
+TEST_CASE("[HtmlUI][Limits] max_animations: elements past the cap jump to the end state") {
+	MessageCounter messages;
+	HtmlView *view = make_view("<style>body{margin:0} .a{width:10px;height:10px;opacity:0;transition:opacity 1s linear} .a.on{opacity:1}</style>" + repeat_html("<div class='a'></div>", 10), Size2(200, 200));
+	view->set_max_animations(3);
+	view->update_now();
+	TypedArray<HtmlElement> all = view->query_selector_all(".a");
+	for (int i = 0; i < all.size(); i++) {
+		Ref<HtmlElement>(all[i])->add_class("on");
+	}
+	view->update_now();
+	view->process_frame_for_test(0.5);
+	int mid = 0, done = 0;
+	for (int i = 0; i < all.size(); i++) {
+		const float o = view->get_computed_style(all[i], "opacity").to_float();
+		if (o > 0.05f && o < 0.95f) {
+			mid++;
+		} else if (o >= 0.95f) {
+			done++;
+		}
+	}
+	CHECK(mid == 3);
+	CHECK(done == 7);
+	CHECK(messages.warnings == 1);
+	memdelete(view);
+}
+
+// ---- The time budget ----
+
+TEST_CASE("[HtmlUI][Limits] update_budget_ms: a spent budget stops the update, keeps the last frame, warns once and waits for a change") {
+	MessageCounter messages;
+	HtmlView *view = make_view("<p id='p'>first</p>");
+	const int ops_before = view->get_display_list().ops.size();
+	CHECK(ops_before > 0);
+	view->get_element_by_id("p")->set_text_content("changed");
+	view->get_element_by_id("p")->set_inner_html(repeat_html("<div>row</div>", 400));
+	UpdateBudget::set_test_call_limit(40);
+	view->update_now();
+	CHECK(view->is_update_suspended());
+	CHECK(messages.warnings == 1);
+	CHECK(messages.last.contains("update_budget_ms"));
+	CHECK(view->get_display_list().ops.size() == ops_before); // the list of the last good frame is still the one drawn from
+	CHECK(view->get_layout_tree().boxes.size() < 2); // nothing half laid out to hit-test against
+	// Nothing changed: nothing runs again, and no second warning.
+	view->update_now();
+	view->process_frame_for_test(0.1);
+	CHECK(messages.warnings == 1);
+	CHECK(view->get_display_list().ops.size() == ops_before);
+	// A change to the page, with time to spare, brings it back.
+	UpdateBudget::set_test_call_limit(-1);
+	view->get_element_by_id("p")->set_attribute("class", "again");
+	view->update_now();
+	CHECK_FALSE(view->is_update_suspended());
+	CHECK(view->get_display_list().ops.size() > ops_before);
+	CHECK(view->get_layout_tree().boxes.size() > 400);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] update_budget_ms: the clock, on a page too big to lay out in a millisecond") {
+	MessageCounter messages;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_update_budget_ms(1);
+	view->load_html_string("<body>" + repeat_html("<div style='display:flex'><span>a</span><b>b</b><i>c</i></div>", 6000) + "</body>");
+	view->update_now();
+	CHECK(view->is_update_suspended());
+	CHECK(messages.warnings >= 1);
+	view->set_update_budget_ms(0); // unlimited
+	view->update_now();
+	CHECK_FALSE(view->is_update_suspended());
+	CHECK(view->get_layout_tree().boxes.size() > 6000);
+	memdelete(view);
+}
+
+// ---- The sandbox ----
+
+TEST_CASE("[HtmlUI][Limits] ResourceGate: which paths a page may read") {
+	Limits limits;
+	limits.allowed_roots.push_back("res://");
+	ResourceGate gate;
+	gate.set_limits(&limits);
+	CHECK(gate.allows_path("res://art/x.png"));
+	CHECK(gate.allows_path("res://"));
+	CHECK_FALSE(gate.allows_path("user://save.png"));
+	CHECK_FALSE(gate.allows_path("/etc/passwd"));
+	CHECK_FALSE(gate.allows_path("C:/Windows/x.png"));
+	CHECK_FALSE(gate.allows_path("res://../secret.png"));
+	CHECK_FALSE(gate.allows_path("res://a/../../secret.png"));
+	CHECK(gate.allows_path("res://a/../b.png")); // stays inside
+	CHECK(gate.allows_path("art/x.png")); // a relative path with no base: the process's own folder, allowed unless sandboxed
+	CHECK_FALSE(gate.allows_path("../x.png"));
+	CHECK_FALSE(gate.allows_path(""));
+
+	// A mod's folder, and the folders next to it that merely start with the same letters.
+	limits.sandbox = true;
+	limits.allowed_roots.clear();
+	limits.allowed_roots.push_back("res://mods/frogs");
+	CHECK(gate.allows_path("res://mods/frogs/ui/a.png"));
+	CHECK_FALSE(gate.allows_path("res://mods/frogs2/a.png"));
+	CHECK_FALSE(gate.allows_path("res://mods/toads/a.png"));
+	CHECK_FALSE(gate.allows_path("res://mods/frogs/../toads/a.png"));
+	CHECK_FALSE(gate.allows_path("res://other.png"));
+	CHECK_FALSE(gate.allows_path("a.png")); // sandboxed: no relative path without a base
+	CHECK_FALSE(gate.allows_godot_resources());
+	limits.allowed_roots.push_back("user://mods/");
+	CHECK(gate.allows_path("user://mods/frogs/a.png"));
+	CHECK_FALSE(gate.allows_path("user://saves/a.png"));
+	// Sandboxed with no roots at all: nothing.
+	limits.allowed_roots.clear();
+	CHECK_FALSE(gate.allows_path("res://anything.png"));
+}
+
+TEST_CASE("[HtmlUI][Limits] sandbox: a view reads only inside its roots, whatever the page names") {
+	write_png("ok.png", 30, 30);
+	write_png("no.png", 40, 40);
+	write_text("ok.css", "#p{width:66px}");
+	write_text("no.css", "#p{width:77px}");
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(TEST_DIR.path_join("mod")));
+	write_png("mod/ok.png", 30, 30);
+	write_text("mod/ok.css", "#p{width:66px}");
+	html_ui_clear_image_cache();
+	MessageCounter messages;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_sandbox(true);
+	PackedStringArray roots;
+	roots.push_back(TEST_DIR.path_join("mod"));
+	view->set_allowed_roots(roots);
+	const String doc = TEST_DIR.path_join("mod/page.html");
+	view->load_html_string("<link rel='stylesheet' href='ok.css'><link rel='stylesheet' href='../no.css'><body style='margin:0'><p id='p'>x</p>"
+						   "<img id='ok' src='ok.png'><img id='no' src='../no.png'><img id='abs' src='/etc/hostname'></body>",
+			doc);
+	view->update_now();
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") == "66px"); // ok.css, not no.css
+	CHECK(view->get_element_by_id("ok")->get_bounding_rect().size.x == 30.0f);
+	CHECK(view->get_element_by_id("no")->get_bounding_rect().size.x != 40.0f);
+	CHECK(messages.warnings >= 1);
+	// -godot-material and -godot-stylebox load arbitrary resources (shader code): off in a sandbox.
+	view->get_element_by_id("p")->set_style("-godot-stylebox", "url(../no.tres)");
+	view->update_now();
+	memdelete(view);
+	html_ui_clear_image_cache();
+}
+
+TEST_CASE("[HtmlUI][Limits] the limits start from the project settings and a view can differ") {
+	const Limits defaults = Limits::from_project_settings();
+	HtmlView *a = memnew(HtmlView);
+	HtmlView *b = memnew(HtmlView);
+	CHECK(a->get_max_dom_nodes() == defaults.max_dom_nodes);
+	CHECK(a->get_max_dom_depth() == defaults.max_dom_depth);
+	CHECK(a->get_update_budget_ms() == defaults.update_budget_ms);
+	CHECK(a->get_allowed_roots() == PackedStringArray({ "res://" }));
+	CHECK_FALSE(a->get_sandbox());
+	a->set_max_dom_nodes(77);
+	CHECK(a->get_max_dom_nodes() == 77);
+	CHECK(b->get_max_dom_nodes() == defaults.max_dom_nodes); // another view is not touched
+	CHECK(a->get("max_dom_nodes") == Variant(77)); // and the same names are properties
+	memdelete(a);
+	memdelete(b);
+}
+
+} // namespace TestHtmlUILimits
