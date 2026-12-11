@@ -1,0 +1,108 @@
+/**************************************************************************/
+/*  css_keyword_tables.h                                                  */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "css_values.h"
+
+// Keyword tables shared by value parsing (style_apply.cpp) and serialisation (style_serialize.cpp).
+
+namespace HtmlUI {
+
+static const CssKeyword kw_display[] = {
+	{ "none", DISPLAY_NONE }, { "contents", DISPLAY_CONTENTS }, { "block", DISPLAY_BLOCK }, { "inline", DISPLAY_INLINE },
+	{ "inline-block", DISPLAY_INLINE_BLOCK }, { "flex", DISPLAY_FLEX }, { "inline-flex", DISPLAY_INLINE_FLEX },
+	{ "grid", DISPLAY_GRID }, { "inline-grid", DISPLAY_INLINE_GRID }, { "flow-root", DISPLAY_FLOW_ROOT },
+	{ "list-item", DISPLAY_LIST_ITEM }, { "table", DISPLAY_TABLE },
+	{ "inline-table", DISPLAY_INLINE_TABLE }, { "table-row-group", DISPLAY_TABLE_ROW_GROUP }, { "table-header-group", DISPLAY_TABLE_HEADER_GROUP },
+	{ "table-footer-group", DISPLAY_TABLE_FOOTER_GROUP }, { "table-row", DISPLAY_TABLE_ROW }, { "table-cell", DISPLAY_TABLE_CELL },
+	{ "table-column-group", DISPLAY_TABLE_COLUMN_GROUP }, { "table-column", DISPLAY_TABLE_COLUMN }, { "table-caption", DISPLAY_TABLE_CAPTION }
+};
+static const CssKeyword kw_position[] = { { "static", POSITION_STATIC }, { "relative", POSITION_RELATIVE }, { "absolute", POSITION_ABSOLUTE }, { "fixed", POSITION_FIXED }, { "sticky", POSITION_STICKY } };
+static const CssKeyword kw_box_sizing[] = { { "content-box", BOX_SIZING_CONTENT_BOX }, { "border-box", BOX_SIZING_BORDER_BOX } };
+static const CssKeyword kw_overflow[] = { { "visible", OVERFLOW_VISIBLE }, { "hidden", OVERFLOW_HIDDEN }, { "clip", OVERFLOW_CLIP }, { "scroll", OVERFLOW_SCROLL }, { "auto", OVERFLOW_AUTO }, { "overlay", OVERFLOW_AUTO } };
+static const CssKeyword kw_visibility[] = { { "visible", VISIBILITY_VISIBLE }, { "hidden", VISIBILITY_HIDDEN }, { "collapse", VISIBILITY_COLLAPSE } };
+static const CssKeyword kw_border_style[] = {
+	{ "none", BORDER_NONE }, { "hidden", BORDER_HIDDEN }, { "solid", BORDER_SOLID }, { "dashed", BORDER_DASHED }, { "dotted", BORDER_DOTTED },
+	{ "double", BORDER_DOUBLE }, { "groove", BORDER_GROOVE }, { "ridge", BORDER_RIDGE }, { "inset", BORDER_INSET }, { "outset", BORDER_OUTSET }
+};
+static const CssKeyword kw_font_style[] = { { "normal", FONT_STYLE_NORMAL }, { "italic", FONT_STYLE_ITALIC }, { "oblique", FONT_STYLE_OBLIQUE } };
+static const CssKeyword kw_text_align[] = {
+	{ "start", TEXT_ALIGN_START }, { "end", TEXT_ALIGN_END }, { "left", TEXT_ALIGN_LEFT }, { "right", TEXT_ALIGN_RIGHT }, { "center", TEXT_ALIGN_CENTER },
+	{ "justify", TEXT_ALIGN_JUSTIFY }, { "-webkit-center", TEXT_ALIGN_CENTER }, { "-webkit-left", TEXT_ALIGN_LEFT }, { "-webkit-right", TEXT_ALIGN_RIGHT },
+	{ "match-parent", TEXT_ALIGN_START }
+};
+static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE } };
+static const CssKeyword kw_ws_collapse[] = { { "collapse", WS_COLLAPSE }, { "preserve", WS_PRESERVE }, { "preserve-breaks", WS_PRESERVE_BREAKS }, { "break-spaces", WS_BREAK_SPACES } };
+static const CssKeyword kw_text_wrap_mode[] = { { "wrap", TEXT_WRAP }, { "nowrap", TEXT_NOWRAP } };
+static const CssKeyword kw_word_break[] = { { "normal", WORD_BREAK_NORMAL }, { "break-all", WORD_BREAK_BREAK_ALL }, { "keep-all", WORD_BREAK_KEEP_ALL } };
+static const CssKeyword kw_overflow_wrap[] = { { "normal", OVERFLOW_WRAP_NORMAL }, { "break-word", OVERFLOW_WRAP_BREAK_WORD }, { "anywhere", OVERFLOW_WRAP_ANYWHERE } };
+static const CssKeyword kw_direction[] = { { "ltr", DIRECTION_LTR }, { "rtl", DIRECTION_RTL } };
+static const CssKeyword kw_text_overflow[] = { { "clip", TEXT_OVERFLOW_CLIP }, { "ellipsis", TEXT_OVERFLOW_ELLIPSIS } };
+static const CssKeyword kw_float[] = { { "none", 0 }, { "left", 1 }, { "right", 2 }, { "inline-start", 1 }, { "inline-end", 2 } };
+static const CssKeyword kw_clear[] = { { "none", 0 }, { "left", 1 }, { "right", 2 }, { "both", 3 }, { "inline-start", 1 }, { "inline-end", 2 } };
+static const CssKeyword kw_vertical_align[] = {
+	{ "baseline", VerticalAlign::BASELINE }, { "sub", VerticalAlign::SUB }, { "super", VerticalAlign::SUPER }, { "text-top", VerticalAlign::TEXT_TOP },
+	{ "text-bottom", VerticalAlign::TEXT_BOTTOM }, { "middle", VerticalAlign::MIDDLE }, { "top", VerticalAlign::TOP }, { "bottom", VerticalAlign::BOTTOM }
+};
+static const CssKeyword kw_list_style_type[] = {
+	{ "disc", 0 }, { "circle", 1 }, { "square", 2 }, { "decimal", 3 }, { "none", 4 }, { "lower-alpha", 5 }, { "upper-alpha", 6 },
+	{ "lower-roman", 7 }, { "upper-roman", 8 }, { "lower-latin", 9 }, { "upper-latin", 10 }, { "decimal-leading-zero", 11 }, { "lower-greek", 12 }, { "disclosure-closed", 13 }, { "disclosure-open", 14 }
+};
+static const CssKeyword kw_list_style_position[] = { { "outside", 0 }, { "inside", 1 } };
+static const CssKeyword kw_cursor[] = {
+	{ "auto", 0 }, { "default", 1 }, { "none", 2 }, { "context-menu", 3 }, { "help", 4 }, { "pointer", 5 }, { "progress", 6 }, { "wait", 7 },
+	{ "cell", 8 }, { "crosshair", 9 }, { "text", 10 }, { "vertical-text", 11 }, { "alias", 12 }, { "copy", 13 }, { "move", 14 }, { "no-drop", 15 },
+	{ "not-allowed", 16 }, { "grab", 17 }, { "grabbing", 18 }, { "e-resize", 19 }, { "n-resize", 20 }, { "ne-resize", 21 }, { "nw-resize", 22 },
+	{ "s-resize", 23 }, { "se-resize", 24 }, { "sw-resize", 25 }, { "w-resize", 26 }, { "ew-resize", 27 }, { "ns-resize", 28 }, { "nesw-resize", 29 },
+	{ "nwse-resize", 30 }, { "col-resize", 31 }, { "row-resize", 32 }, { "all-scroll", 33 }, { "zoom-in", 34 }, { "zoom-out", 35 }
+};
+static const CssKeyword kw_user_select[] = { { "auto", 0 }, { "none", 1 }, { "text", 2 }, { "all", 3 }, { "contain", 2 } };
+static const CssKeyword kw_object_fit[] = { { "fill", 0 }, { "contain", 1 }, { "cover", 2 }, { "none", 3 }, { "scale-down", 4 } };
+static const CssKeyword kw_flex_direction[] = { { "row", FLEX_ROW }, { "row-reverse", FLEX_ROW_REVERSE }, { "column", FLEX_COLUMN }, { "column-reverse", FLEX_COLUMN_REVERSE } };
+static const CssKeyword kw_flex_wrap[] = { { "nowrap", FLEX_NOWRAP }, { "wrap", FLEX_WRAP }, { "wrap-reverse", FLEX_WRAP_REVERSE } };
+static const CssKeyword kw_bg_box[] = { { "border-box", 0 }, { "padding-box", 1 }, { "content-box", 2 }, { "text", 3 } };
+static const CssKeyword kw_bg_attachment[] = { { "scroll", 0 }, { "fixed", 1 }, { "local", 2 } };
+static const CssKeyword kw_bg_repeat1[] = { { "repeat", 0 }, { "no-repeat", 1 }, { "space", 2 }, { "round", 3 } };
+static const CssKeyword kw_td_style[] = { { "solid", BORDER_SOLID }, { "double", BORDER_DOUBLE }, { "dotted", BORDER_DOTTED }, { "dashed", BORDER_DASHED }, { "wavy", BORDER_GROOVE } }; // wavy is stored as BORDER_GROOVE.
+static const CssKeyword kw_anim_direction[] = { { "normal", 0 }, { "reverse", 1 }, { "alternate", 2 }, { "alternate-reverse", 3 } };
+static const CssKeyword kw_anim_fill[] = { { "none", 0 }, { "forwards", 1 }, { "backwards", 2 }, { "both", 3 } };
+static const CssKeyword kw_generic_families[] = {
+	{ "serif", 0 }, { "sans-serif", 0 }, { "monospace", 0 }, { "cursive", 0 }, { "fantasy", 0 }, { "system-ui", 0 }, { "ui-serif", 0 },
+	{ "ui-sans-serif", 0 }, { "ui-monospace", 0 }, { "ui-rounded", 0 }, { "math", 0 }, { "emoji", 0 }, { "fangsong", 0 }
+};
+static const CssKeyword kw_align[] = {
+	{ "auto", ALIGN_AUTO }, { "normal", ALIGN_NORMAL }, { "stretch", ALIGN_STRETCH }, { "start", ALIGN_START }, { "end", ALIGN_END },
+	{ "flex-start", ALIGN_FLEX_START }, { "flex-end", ALIGN_FLEX_END }, { "center", ALIGN_CENTER }, { "baseline", ALIGN_BASELINE },
+	{ "last baseline", ALIGN_LAST_BASELINE }, { "space-between", ALIGN_SPACE_BETWEEN }, { "space-around", ALIGN_SPACE_AROUND },
+	{ "space-evenly", ALIGN_SPACE_EVENLY }, { "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END }
+};
+
+} // namespace HtmlUI

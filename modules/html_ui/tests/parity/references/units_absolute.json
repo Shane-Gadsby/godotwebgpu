@@ -1,0 +1,186 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 117.094,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 113.094,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 96,
+   "h": 10,
+   "text": [
+    [
+     0,
+     0,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 14,
+   "w": 96,
+   "h": 10,
+   "text": [
+    [
+     0,
+     14,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 28,
+   "w": 96,
+   "h": 10,
+   "text": [
+    [
+     0,
+     28,
+     9.141,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 42,
+   "w": 96,
+   "h": 10,
+   "text": [
+    [
+     0,
+     42,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 56,
+   "w": 96,
+   "h": 10,
+   "text": [
+    [
+     0,
+     56,
+     9.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "f",
+   "tag": "div",
+   "x": 0,
+   "y": 70,
+   "w": 96,
+   "h": 10,
+   "text": [
+    [
+     0,
+     70,
+     5.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(7)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 84,
+   "w": 100,
+   "h": 0.5,
+   "text": [
+    [
+     0,
+     84,
+     9.813,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(8)",
+   "id": "h",
+   "tag": "div",
+   "x": 0,
+   "y": 88.5,
+   "w": 10.391,
+   "h": 10.594,
+   "text": [
+    [
+     0,
+     88.5,
+     9.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(9)",
+   "id": "i",
+   "tag": "div",
+   "x": 0,
+   "y": 103.094,
+   "w": 800,
+   "h": 10,
+   "text": [
+    [
+     0,
+     103.094,
+     3.875,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "units_absolute",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

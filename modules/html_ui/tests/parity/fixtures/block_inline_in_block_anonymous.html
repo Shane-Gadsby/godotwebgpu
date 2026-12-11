@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_inline_in_block_anonymous</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{width:300px}
+#a>div{height:10px}
+</style>
+</head>
+<body>
+<div id="a">text before<div id="a1">block</div>text after<div id="a2">block2</div></div>
+</body>
+</html>

@@ -1,0 +1,579 @@
+/**************************************************************************/
+/*  computed_style.h                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../css/css_types.h"
+
+#include "core/math/color.h"
+#include "core/math/transform_2d.h"
+#include "core/object/ref_counted.h"
+#include "core/templates/hash_map.h"
+
+// Computed values (CSS Cascade 5 "computed value"): relative units (em, rem, vw, ...) are already absolute px;
+// percentages and auto stay unresolved because they depend on layout. Layout and paint read only this struct.
+// Contract file: changing a declaration here needs the lead's agreement (modules/html_ui/DESIGN.md). Adding a field is fine
+// when the style work package also computes it.
+
+namespace HtmlUI {
+
+// <length-percentage> with keywords. calc() of px and % reduces to px + percent; anything calc() cannot reduce
+// that way (min()/max()/clamp() mixing % and px) keeps an expression in `calc`, evaluated by resolve().
+class CalcNode;
+
+struct Length {
+	enum Kind : uint8_t {
+		FIXED, // px + percent% (either may be zero)
+		AUTO,
+		NONE, // max-width/max-height: none
+		MIN_CONTENT,
+		MAX_CONTENT,
+		FIT_CONTENT, // fit-content (and fit-content(<lp>) with px/percent as the argument)
+		NORMAL, // gap: normal, etc.
+	};
+	Kind kind = FIXED;
+	float px = 0.0f;
+	float percent = 0.0f; // 50% => 50.0
+	Ref<RefCounted> calc; // Holds a CalcNode tree when not reducible; null otherwise.
+
+	static Length make_px(float p_px) {
+		Length l;
+		l.px = p_px;
+		return l;
+	}
+	static Length make_percent(float p_percent) {
+		Length l;
+		l.percent = p_percent;
+		return l;
+	}
+	static Length make(Kind p_kind) {
+		Length l;
+		l.kind = p_kind;
+		return l;
+	}
+	bool is_auto() const { return kind == AUTO; }
+	bool is_fixed() const { return kind == FIXED; }
+	bool has_percent() const { return kind == FIXED && (percent != 0.0f || calc.is_valid()); }
+	// Resolves a FIXED length against a percentage basis. p_basis < 0 means indefinite: percentages then count as 0
+	// (callers that must treat an indefinite percentage as auto check has_percent() first).
+	float resolve(float p_basis) const;
+	bool operator==(const Length &p_other) const;
+};
+
+enum Display : uint8_t {
+	DISPLAY_NONE,
+	DISPLAY_CONTENTS,
+	DISPLAY_BLOCK,
+	DISPLAY_INLINE,
+	DISPLAY_INLINE_BLOCK,
+	DISPLAY_FLEX,
+	DISPLAY_INLINE_FLEX,
+	DISPLAY_GRID,
+	DISPLAY_INLINE_GRID,
+	DISPLAY_FLOW_ROOT,
+	DISPLAY_LIST_ITEM,
+	DISPLAY_TABLE,
+	DISPLAY_INLINE_TABLE,
+	DISPLAY_TABLE_ROW_GROUP,
+	DISPLAY_TABLE_HEADER_GROUP,
+	DISPLAY_TABLE_FOOTER_GROUP,
+	DISPLAY_TABLE_ROW,
+	DISPLAY_TABLE_CELL,
+	DISPLAY_TABLE_COLUMN_GROUP,
+	DISPLAY_TABLE_COLUMN,
+	DISPLAY_TABLE_CAPTION,
+};
+
+enum Position : uint8_t {
+	POSITION_STATIC,
+	POSITION_RELATIVE,
+	POSITION_ABSOLUTE,
+	POSITION_FIXED,
+	POSITION_STICKY, // Laid out as relative; the view applies the scroll-dependent offset.
+};
+
+enum BoxSizing : uint8_t {
+	BOX_SIZING_CONTENT_BOX,
+	BOX_SIZING_BORDER_BOX
+};
+enum Overflow : uint8_t {
+	OVERFLOW_VISIBLE,
+	OVERFLOW_HIDDEN,
+	OVERFLOW_CLIP,
+	OVERFLOW_SCROLL,
+	OVERFLOW_AUTO
+};
+enum Visibility : uint8_t {
+	VISIBILITY_VISIBLE,
+	VISIBILITY_HIDDEN,
+	VISIBILITY_COLLAPSE
+};
+enum BorderStyle : uint8_t {
+	BORDER_NONE,
+	BORDER_HIDDEN,
+	BORDER_SOLID,
+	BORDER_DASHED,
+	BORDER_DOTTED,
+	BORDER_DOUBLE,
+	BORDER_GROOVE,
+	BORDER_RIDGE,
+	BORDER_INSET,
+	BORDER_OUTSET,
+};
+enum FontStyle : uint8_t {
+	FONT_STYLE_NORMAL,
+	FONT_STYLE_ITALIC,
+	FONT_STYLE_OBLIQUE
+};
+enum TextAlign : uint8_t {
+	TEXT_ALIGN_START,
+	TEXT_ALIGN_END,
+	TEXT_ALIGN_LEFT,
+	TEXT_ALIGN_RIGHT,
+	TEXT_ALIGN_CENTER,
+	TEXT_ALIGN_JUSTIFY,
+};
+enum TextTransform : uint8_t {
+	TEXT_TRANSFORM_NONE,
+	TEXT_TRANSFORM_UPPERCASE,
+	TEXT_TRANSFORM_LOWERCASE,
+	TEXT_TRANSFORM_CAPITALIZE
+};
+enum WhiteSpaceCollapse : uint8_t {
+	WS_COLLAPSE,
+	WS_PRESERVE,
+	WS_PRESERVE_BREAKS,
+	WS_BREAK_SPACES
+};
+enum TextWrapMode : uint8_t {
+	TEXT_WRAP,
+	TEXT_NOWRAP
+};
+enum WordBreak : uint8_t {
+	WORD_BREAK_NORMAL,
+	WORD_BREAK_BREAK_ALL,
+	WORD_BREAK_KEEP_ALL
+};
+enum OverflowWrap : uint8_t {
+	OVERFLOW_WRAP_NORMAL,
+	OVERFLOW_WRAP_BREAK_WORD,
+	OVERFLOW_WRAP_ANYWHERE
+};
+enum TextOverflow : uint8_t {
+	TEXT_OVERFLOW_CLIP,
+	TEXT_OVERFLOW_ELLIPSIS
+};
+enum Direction : uint8_t {
+	DIRECTION_LTR,
+	DIRECTION_RTL
+};
+enum TextDecorationLine : uint8_t {
+	TEXT_DECORATION_UNDERLINE = 1,
+	TEXT_DECORATION_OVERLINE = 2,
+	TEXT_DECORATION_LINE_THROUGH = 4,
+};
+
+struct VerticalAlign {
+	enum Kind : uint8_t {
+		BASELINE,
+		SUB,
+		SUPER,
+		TEXT_TOP,
+		TEXT_BOTTOM,
+		MIDDLE,
+		TOP,
+		BOTTOM,
+		LENGTH, // `length` (percent is of line-height)
+	};
+	Kind kind = BASELINE;
+	Length length;
+};
+
+struct LineHeight {
+	enum Kind : uint8_t {
+		NORMAL,
+		NUMBER,
+		LENGTH
+	};
+	Kind kind = NORMAL;
+	float value = 0.0f; // NUMBER: multiplier; LENGTH: px (percentages compute to px).
+};
+
+// Flexbox and Box Alignment.
+enum FlexDirection : uint8_t {
+	FLEX_ROW,
+	FLEX_ROW_REVERSE,
+	FLEX_COLUMN,
+	FLEX_COLUMN_REVERSE
+};
+enum FlexWrap : uint8_t {
+	FLEX_NOWRAP,
+	FLEX_WRAP,
+	FLEX_WRAP_REVERSE
+};
+enum Alignment : uint8_t {
+	ALIGN_AUTO, // align-self / justify-self only
+	ALIGN_NORMAL,
+	ALIGN_STRETCH,
+	ALIGN_START,
+	ALIGN_END,
+	ALIGN_FLEX_START,
+	ALIGN_FLEX_END,
+	ALIGN_CENTER,
+	ALIGN_BASELINE,
+	ALIGN_LAST_BASELINE,
+	ALIGN_SPACE_BETWEEN,
+	ALIGN_SPACE_AROUND,
+	ALIGN_SPACE_EVENLY,
+	ALIGN_LEFT,
+	ALIGN_RIGHT,
+	ALIGN_SELF_START,
+	ALIGN_SELF_END,
+};
+struct AlignValue {
+	Alignment value = ALIGN_NORMAL;
+	bool safe = false;
+	bool unsafe = false;
+	bool legacy = false; // justify-items: legacy
+};
+
+// Grid.
+struct GridTrackSize {
+	enum Kind : uint8_t {
+		LENGTH, // Length incl. auto/min-content/max-content
+		FLEX, // <flex> fr
+		MINMAX,
+		FIT_CONTENT, // fit-content(<lp>)
+	};
+	Kind kind = LENGTH;
+	Length min; // LENGTH: the size. MINMAX: min. FIT_CONTENT: the limit.
+	Length max; // MINMAX: max (or flex via max_fr).
+	float fr = 0.0f; // FLEX, or MINMAX with an fr max.
+	bool max_is_fr = false;
+};
+struct GridTrackEntry {
+	Vector<StringName> line_names_before;
+	GridTrackSize size;
+};
+struct GridRepeat {
+	enum Kind : uint8_t {
+		COUNT,
+		AUTO_FILL,
+		AUTO_FIT
+	};
+	Kind kind = COUNT;
+	int count = 1;
+	int insert_index = 0; // Index in GridTrackList::tracks before which the repeated tracks go.
+	Vector<GridTrackEntry> tracks;
+	Vector<StringName> trailing_line_names;
+};
+struct GridTrackList {
+	bool none = true;
+	bool subgrid = false; // Later.
+	Vector<GridTrackEntry> tracks;
+	Vector<GridRepeat> repeats; // Expanded by the grid layout (auto-fill/fit need the container size).
+	Vector<StringName> trailing_line_names;
+};
+struct GridLine {
+	enum Kind : uint8_t {
+		AUTO,
+		LINE, // integer (negative counts from the end), optionally with a name
+		SPAN,
+		NAMED, // a name with no integer: area or line name
+	};
+	Kind kind = AUTO;
+	int value = 0;
+	StringName name;
+};
+enum GridAutoFlow : uint8_t {
+	GRID_AUTO_FLOW_ROW = 0,
+	GRID_AUTO_FLOW_COLUMN = 1,
+	GRID_AUTO_FLOW_DENSE = 2, // flag
+};
+struct GridTemplateAreas {
+	int columns = 0;
+	int rows = 0;
+	Vector<StringName> cells; // rows * columns, row-major; empty StringName for '.'
+};
+
+// Backgrounds, borders, shadows.
+struct ColorStop {
+	Color color;
+	Length position; // kind AUTO when omitted.
+	bool is_hint = false;
+};
+struct Gradient {
+	enum Kind : uint8_t {
+		LINEAR,
+		RADIAL,
+		CONIC
+	};
+	Kind kind = LINEAR;
+	bool repeating = false;
+	float angle_deg = 180.0f; // linear (to bottom), conic `from`.
+	uint8_t to_corner = 0; // linear `to top right` etc.: bit0 top, bit1 right, bit2 bottom, bit3 left; 0 = use angle.
+	bool radial_circle = false;
+	uint8_t radial_extent = 3; // 0 closest-side, 1 closest-corner, 2 farthest-side, 3 farthest-corner
+	Length radial_size[2]; // Explicit size; kind AUTO when an extent keyword is used.
+	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
+	Vector<ColorStop> stops;
+};
+struct BackgroundLayer {
+	enum ImageKind : uint8_t {
+		IMAGE_NONE,
+		IMAGE_URL,
+		IMAGE_GRADIENT
+	};
+	ImageKind image_kind = IMAGE_NONE;
+	String url; // Resolved res:// or uid:// path.
+	Gradient gradient;
+	Length position[2]; // background-position x, y (percent default 0).
+	Length size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	uint8_t size_keyword = 0; // 0 explicit, 1 cover, 2 contain
+	uint8_t repeat_x = 0; // 0 repeat, 1 no-repeat, 2 space, 3 round
+	uint8_t repeat_y = 0;
+	uint8_t origin = 1; // 0 border-box, 1 padding-box, 2 content-box
+	uint8_t clip = 0; // 0 border-box, 1 padding-box, 2 content-box, 3 text
+	uint8_t attachment = 0; // 0 scroll, 1 fixed, 2 local
+};
+struct Shadow {
+	Color color;
+	float offset_x = 0.0f;
+	float offset_y = 0.0f;
+	float blur = 0.0f;
+	float spread = 0.0f;
+	bool inset = false;
+};
+struct BorderRadius {
+	Length horizontal;
+	Length vertical;
+};
+
+// Transforms: kept as functions; layout/paint build the matrix once the border box is known.
+struct TransformFunction {
+	enum Kind : uint8_t {
+		TRANSLATE,
+		SCALE,
+		ROTATE,
+		SKEW,
+		MATRIX
+	};
+	Kind kind = TRANSLATE;
+	Length args[2]; // TRANSLATE: x, y (percent of border box). SCALE/SKEW/ROTATE: px holds the number/degrees.
+	float matrix[6] = { 1, 0, 0, 1, 0, 0 };
+};
+
+// Transitions and animations.
+struct EasingFunction {
+	enum Kind : uint8_t {
+		LINEAR,
+		CUBIC_BEZIER,
+		STEPS
+	};
+	Kind kind = CUBIC_BEZIER;
+	float p[4] = { 0.25f, 0.1f, 0.25f, 1.0f }; // ease
+	int steps = 1;
+	uint8_t step_position = 1; // 0 jump-start, 1 jump-end, 2 jump-none, 3 jump-both
+	Vector<Vector2> linear_points; // linear(...) stops
+};
+struct TransitionDef {
+	StringName property; // "all" or a property name
+	float duration = 0.0f; // seconds
+	float delay = 0.0f;
+	EasingFunction easing;
+	bool allow_discrete = false;
+};
+struct AnimationDef {
+	StringName name;
+	float duration = 0.0f;
+	float delay = 0.0f;
+	float iteration_count = 1.0f; // INFINITY for infinite
+	uint8_t direction = 0; // normal, reverse, alternate, alternate-reverse
+	uint8_t fill_mode = 0; // none, forwards, backwards, both
+	bool paused = false;
+	EasingFunction easing;
+};
+
+// Custom properties: the token lists after var() substitution of their own values. Shared between elements that inherit
+// them unchanged (copy-on-write through Ref).
+class CustomPropertyMap : public RefCounted {
+	GDCLASS(CustomPropertyMap, RefCounted);
+
+public:
+	HashMap<StringName, CssTokenList> values;
+};
+
+struct ComputedStyle {
+	// Box.
+	Display display = DISPLAY_INLINE;
+	Position position = POSITION_STATIC;
+	BoxSizing box_sizing = BOX_SIZING_CONTENT_BOX;
+	Length inset[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) }; // top right bottom left
+	Length width = Length::make(Length::AUTO);
+	Length height = Length::make(Length::AUTO);
+	Length min_width = Length::make(Length::AUTO);
+	Length min_height = Length::make(Length::AUTO);
+	Length max_width = Length::make(Length::NONE);
+	Length max_height = Length::make(Length::NONE);
+	float aspect_ratio = 0.0f; // 0 = auto
+	bool aspect_ratio_auto = true; // `auto` (also set with a ratio for `auto 16/9`)
+	Length margin[4]; // top right bottom left
+	Length padding[4];
+	float border_width[4] = {}; // Computed: 0 when the style is none/hidden.
+	BorderStyle border_style[4] = { BORDER_NONE, BORDER_NONE, BORDER_NONE, BORDER_NONE };
+	Color border_color[4];
+	BorderRadius border_radius[4]; // top-left, top-right, bottom-right, bottom-left
+	float outline_width = 0.0f;
+	BorderStyle outline_style = BORDER_NONE;
+	Color outline_color;
+	float outline_offset = 0.0f;
+	Overflow overflow_x = OVERFLOW_VISIBLE;
+	Overflow overflow_y = OVERFLOW_VISIBLE;
+	int z_index = 0;
+	bool z_index_auto = true;
+	Visibility visibility = VISIBILITY_VISIBLE;
+	float opacity = 1.0f;
+	uint8_t float_side = 0; // Later: 0 none, 1 left, 2 right.
+	uint8_t clear = 0;
+
+	// Text and fonts (inherited).
+	Color color = Color(0, 0, 0);
+	Vector<String> font_family; // Family names in order; generic families as "serif", "sans-serif", "monospace", "system-ui".
+	float font_size = 16.0f; // px
+	int font_weight = 400;
+	FontStyle font_style = FONT_STYLE_NORMAL;
+	float font_stretch = 100.0f; // percent
+	LineHeight line_height;
+	float letter_spacing = 0.0f; // px (normal = 0)
+	float word_spacing = 0.0f;
+	Length text_indent;
+	TextAlign text_align = TEXT_ALIGN_START;
+	TextAlign text_align_last = TEXT_ALIGN_START;
+	TextTransform text_transform = TEXT_TRANSFORM_NONE;
+	WhiteSpaceCollapse white_space_collapse = WS_COLLAPSE;
+	TextWrapMode text_wrap_mode = TEXT_WRAP;
+	WordBreak word_break = WORD_BREAK_NORMAL;
+	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
+	Direction direction = DIRECTION_LTR;
+	uint8_t tab_size = 8;
+	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
+	bool font_kerning = true;
+	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...
+	uint8_t list_style_position = 0; // 0 outside, 1 inside
+	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
+	bool border_collapse = false;
+	float border_spacing_h = 0.0f;
+	float border_spacing_v = 0.0f;
+	bool caption_bottom = false;
+	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
+	bool pointer_events = true;
+	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
+	Vector<Shadow> text_shadow;
+
+	// Not inherited text bits.
+	uint8_t text_decoration_line = 0; // TextDecorationLine bits
+	Color text_decoration_color; // currentColor resolved
+	BorderStyle text_decoration_style = BORDER_SOLID;
+	Length text_decoration_thickness = Length::make(Length::AUTO);
+	TextOverflow text_overflow = TEXT_OVERFLOW_CLIP;
+	VerticalAlign vertical_align;
+	bool table_layout_fixed = false; // table-layout: fixed (not inherited)
+
+	// Background and effects.
+	Color background_color = Color(0, 0, 0, 0);
+	Vector<BackgroundLayer> background_layers;
+	Vector<Shadow> box_shadow;
+	Vector<TransformFunction> transform;
+	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
+	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
+	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
+
+	// Flex.
+	FlexDirection flex_direction = FLEX_ROW;
+	FlexWrap flex_wrap = FLEX_NOWRAP;
+	float flex_grow = 0.0f;
+	float flex_shrink = 1.0f;
+	Length flex_basis = Length::make(Length::AUTO); // `content` is MAX_CONTENT here
+	int order = 0;
+	AlignValue justify_content;
+	AlignValue align_content;
+	AlignValue align_items;
+	AlignValue align_self = { ALIGN_AUTO };
+	AlignValue justify_items = { ALIGN_NORMAL, false, false, true };
+	AlignValue justify_self = { ALIGN_AUTO };
+	Length row_gap = Length::make(Length::NORMAL);
+	Length column_gap = Length::make(Length::NORMAL);
+
+	// Grid.
+	GridTrackList grid_template_columns;
+	GridTrackList grid_template_rows;
+	GridTemplateAreas grid_template_areas;
+	Vector<GridTrackSize> grid_auto_columns; // default: one `auto`
+	Vector<GridTrackSize> grid_auto_rows;
+	uint8_t grid_auto_flow = GRID_AUTO_FLOW_ROW;
+	GridLine grid_row_start, grid_row_end, grid_column_start, grid_column_end;
+
+	// Animation.
+	Vector<TransitionDef> transitions;
+	Vector<AnimationDef> animations;
+
+	// Generated content (::before/::after): `content` as a list of strings/attr()/counters, flattened to text here.
+	bool content_none = true; // `none`/`normal`: no box.
+	String content_text;
+
+	Ref<CustomPropertyMap> custom_properties;
+
+	// Helpers used by layout.
+	bool is_table_part() const { return display >= DISPLAY_TABLE_ROW_GROUP && display <= DISPLAY_TABLE_CAPTION; } // not table / inline-table themselves
+	bool is_out_of_flow() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED || float_side != 0; }
+	bool is_inline_level() const { return display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
+	bool establishes_flex() const { return display == DISPLAY_FLEX || display == DISPLAY_INLINE_FLEX; }
+	bool establishes_grid() const { return display == DISPLAY_GRID || display == DISPLAY_INLINE_GRID; }
+	bool is_scroll_container() const { return overflow_x != OVERFLOW_VISIBLE && overflow_x != OVERFLOW_CLIP; }
+	float computed_line_height() const; // NORMAL uses the primary font's ascent + descent + line gap.
+};
+
+// The style engine's result for one document: one ComputedStyle per element (Node::style_index), plus pseudo-element
+// styles. Text nodes use their parent's style.
+struct StyleResult {
+	Vector<ComputedStyle> styles;
+	struct PseudoStyle {
+		NodeId element = INVALID_NODE;
+		PseudoElement which = PSEUDO_ELEMENT_NONE;
+		int32_t style_index = -1;
+	};
+	Vector<PseudoStyle> pseudo_styles;
+	// (element << 8 | PseudoElement) -> index in pseudo_styles. Maintained by the style engine. (Contract addition.)
+	HashMap<uint64_t, int32_t> pseudo_index;
+	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
+	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
+};
+
+} // namespace HtmlUI

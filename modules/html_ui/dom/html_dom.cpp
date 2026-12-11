@@ -1,0 +1,792 @@
+/**************************************************************************/
+/*  html_dom.cpp                                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_dom.h"
+
+#include "core/error/error_macros.h"
+
+namespace HtmlUI {
+
+static constexpr uint8_t DIRTY_ALL_OWN = DIRTY_STYLE | DIRTY_LAYOUT | DIRTY_PAINT;
+
+// Attributes that only selectors read: a change restyles the element, and the style engine marks layout and paint dirty
+// when a computed value that matters to them changed. Any other attribute (src, width, colspan, value, type, ...) can
+// change the box without changing a computed style, so it keeps marking layout dirty itself.
+static bool _attribute_affects_only_style(const StringName &p_name) {
+	static const StringName class_name("class"), id_name("id"), style_name("style"), title_name("title"), tabindex_name("tabindex"), role_name("role");
+	if (p_name == class_name || p_name == id_name || p_name == style_name || p_name == title_name || p_name == tabindex_name || p_name == role_name) {
+		return true;
+	}
+	const String s = p_name;
+	return s.begins_with("data-") || s.begins_with("aria-");
+}
+
+static _FORCE_INLINE_ bool _is_ascii_ws(char32_t p_c) {
+	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\f' || p_c == '\r';
+}
+
+// Attribute and tag names are lower-case for HTML elements; script input is normalised here, the parser's is already.
+static StringName _lower_name(const StringName &p_name) {
+	const char32_t *s = p_name.get_data();
+	for (; *s; s++) {
+		if (*s >= 'A' && *s <= 'Z') {
+			return StringName(String(p_name).to_lower());
+		}
+	}
+	return p_name;
+}
+
+Dom::Dom() {
+	clear();
+}
+
+void Dom::clear() {
+	// Every slot goes to the free list with a bumped generation, so a stale (index, generation) handle from before the
+	// clear can never match a node made after it.
+	free_list.clear();
+	const uint32_t count = nodes.size();
+	if (count == 0) {
+		nodes.push_back(Node());
+	}
+	for (uint32_t i = 0; i < nodes.size(); i++) {
+		const uint32_t generation = nodes[i].generation + (nodes[i].type == NODE_FREE ? 0 : 1);
+		nodes[i] = Node();
+		nodes[i].generation = generation;
+	}
+	// Lowest indices are allocated first.
+	for (uint32_t i = nodes.size() - 1; i >= 1; i--) {
+		free_list.push_back(i);
+	}
+	nodes[0].type = NODE_DOCUMENT;
+	nodes[0].dirty = DIRTY_ALL_OWN;
+	id_index.clear();
+	id_index_dirty = true;
+	version++;
+}
+
+// ---- Dirty marking ----
+
+void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits) {
+	if (style_invalidations.size() >= 1024) {
+		invalidations_overflowed = true; // Nobody is consuming them (a Dom without a style engine): stop growing.
+		return;
+	}
+	StyleInvalidation inv;
+	inv.node = p_node;
+	inv.kind = p_kind;
+	inv.name = p_name;
+	inv.state_bits = p_state_bits;
+	style_invalidations.push_back(inv);
+}
+
+void Dom::_log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after) {
+	for (const StringName &c : p_before) {
+		if (!p_after.has(c)) {
+			_log_invalidation(p_node, INVALIDATE_CLASS, c);
+		}
+	}
+	for (const StringName &c : p_after) {
+		if (!p_before.has(c)) {
+			_log_invalidation(p_node, INVALIDATE_CLASS, c);
+		}
+	}
+}
+
+void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
+	if (!is_alive(p_node)) {
+		return;
+	}
+	// Whoever marks a node layout dirty means the node itself (its ancestors only learn that something below changed).
+	nodes[p_node].dirty |= p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
+
+	// What an ancestor learns: a descendant needs style (DIRTY_CHILD_STYLE), and the geometry or pixels under it changed.
+	uint8_t up = p_flags & (DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	if (p_flags & DIRTY_STYLE) {
+		up |= DIRTY_CHILD_STYLE;
+	}
+	if (!up) {
+		return;
+	}
+	for (NodeId p = nodes[p_node].parent; p != INVALID_NODE; p = nodes[p].parent) {
+		nodes[p].dirty |= up;
+	}
+}
+
+void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
+	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
+		nodes[n].dirty |= p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
+	}
+}
+
+// A structural change can alter :first-child, :nth-child(), + and ~ for every sibling, so they all restyle.
+void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
+	for (NodeId c = nodes[p_parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+		if (c != p_except) {
+			nodes[c].dirty |= DIRTY_STYLE;
+		}
+	}
+	nodes[p_parent].dirty |= DIRTY_CHILD_STYLE;
+}
+
+void Dom::mark_all_dirty(uint8_t p_flags) {
+	const uint8_t extra = ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
+	for (uint32_t i = 0; i < nodes.size(); i++) {
+		if (nodes[i].type != NODE_FREE) {
+			nodes[i].dirty |= p_flags | extra;
+		}
+	}
+}
+
+// ---- Nodes ----
+
+NodeId Dom::_alloc_node(NodeType p_type) {
+	NodeId id;
+	if (!free_list.is_empty()) {
+		id = free_list[free_list.size() - 1];
+		free_list.resize(free_list.size() - 1);
+	} else {
+		id = nodes.size();
+		nodes.push_back(Node());
+	}
+	const uint32_t generation = nodes[id].generation;
+	nodes[id] = Node();
+	nodes[id].generation = generation;
+	nodes[id].type = p_type;
+	nodes[id].dirty = DIRTY_ALL_OWN;
+	version++;
+	return id;
+}
+
+NodeId Dom::get_document_element() const {
+	for (NodeId c = nodes[0].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+		if (nodes[c].type == NODE_ELEMENT) {
+			return c;
+		}
+	}
+	return INVALID_NODE;
+}
+
+NodeId Dom::get_head() const {
+	const NodeId html = get_document_element();
+	if (html == INVALID_NODE) {
+		return INVALID_NODE;
+	}
+	for (NodeId c = nodes[html].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == StringName("head")) {
+			return c;
+		}
+	}
+	return INVALID_NODE;
+}
+
+NodeId Dom::get_body() const {
+	const NodeId html = get_document_element();
+	if (html == INVALID_NODE) {
+		return INVALID_NODE;
+	}
+	for (NodeId c = nodes[html].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == StringName("body")) {
+			return c;
+		}
+	}
+	return INVALID_NODE;
+}
+
+NodeId Dom::create_element(const StringName &p_tag) {
+	const NodeId id = _alloc_node(NODE_ELEMENT);
+	nodes[id].tag = _lower_name(p_tag);
+	return id;
+}
+
+NodeId Dom::create_text(const String &p_text) {
+	const NodeId id = _alloc_node(NODE_TEXT);
+	nodes[id].text = p_text;
+	return id;
+}
+
+NodeId Dom::create_comment(const String &p_text) {
+	const NodeId id = _alloc_node(NODE_COMMENT);
+	nodes[id].text = p_text;
+	return id;
+}
+
+// ---- Tree mutation ----
+
+bool Dom::_can_insert(NodeId p_parent, NodeId p_child) const {
+	ERR_FAIL_COND_V_MSG(!is_alive(p_parent), false, "Dom: the parent node is not alive.");
+	ERR_FAIL_COND_V_MSG(!is_alive(p_child), false, "Dom: the child node is not alive.");
+	ERR_FAIL_COND_V_MSG(nodes[p_parent].type != NODE_ELEMENT && nodes[p_parent].type != NODE_DOCUMENT, false, "Dom: only elements and the document take children.");
+	ERR_FAIL_COND_V_MSG(nodes[p_child].type == NODE_DOCUMENT, false, "Dom: the document cannot be a child.");
+	ERR_FAIL_COND_V_MSG(is_inclusive_ancestor(p_child, p_parent), false, "Dom: a node cannot be inserted into itself or its descendants.");
+	return true;
+}
+
+// Links an already detached child before p_reference (INVALID_NODE = at the end), without marking anything.
+void Dom::_link(NodeId p_parent, NodeId p_child, NodeId p_reference) {
+	Node &parent = nodes[p_parent];
+	Node &child = nodes[p_child];
+	child.parent = p_parent;
+	if (p_reference == INVALID_NODE) {
+		child.prev_sibling = parent.last_child;
+		child.next_sibling = INVALID_NODE;
+		if (parent.last_child != INVALID_NODE) {
+			nodes[parent.last_child].next_sibling = p_child;
+		} else {
+			parent.first_child = p_child;
+		}
+		parent.last_child = p_child;
+	} else {
+		Node &ref = nodes[p_reference];
+		child.next_sibling = p_reference;
+		child.prev_sibling = ref.prev_sibling;
+		if (ref.prev_sibling != INVALID_NODE) {
+			nodes[ref.prev_sibling].next_sibling = p_child;
+		} else {
+			parent.first_child = p_child;
+		}
+		ref.prev_sibling = p_child;
+	}
+}
+
+void Dom::_unlink(NodeId p_child) {
+	Node &child = nodes[p_child];
+	if (child.parent == INVALID_NODE) {
+		return;
+	}
+	Node &parent = nodes[child.parent];
+	if (child.prev_sibling != INVALID_NODE) {
+		nodes[child.prev_sibling].next_sibling = child.next_sibling;
+	} else {
+		parent.first_child = child.next_sibling;
+	}
+	if (child.next_sibling != INVALID_NODE) {
+		nodes[child.next_sibling].prev_sibling = child.prev_sibling;
+	} else {
+		parent.last_child = child.prev_sibling;
+	}
+	child.parent = INVALID_NODE;
+	child.prev_sibling = INVALID_NODE;
+	child.next_sibling = INVALID_NODE;
+}
+
+void Dom::append_child(NodeId p_parent, NodeId p_child) {
+	insert_before(p_parent, p_child, INVALID_NODE);
+}
+
+void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
+	if (!_can_insert(p_parent, p_child)) {
+		return;
+	}
+	if (p_reference != INVALID_NODE) {
+		ERR_FAIL_COND_MSG(!is_alive(p_reference) || nodes[p_reference].parent != p_parent, "Dom: the reference node is not a child of the parent.");
+		if (p_reference == p_child) {
+			p_reference = nodes[p_child].next_sibling;
+		}
+	}
+	if (nodes[p_child].parent != INVALID_NODE) {
+		remove_child(p_child);
+	}
+
+	const bool appended = p_reference == INVALID_NODE;
+	const NodeId prev = nodes[p_parent].last_child;
+	_link(p_parent, p_child, p_reference);
+
+	// The inserted subtree has no valid style (and may carry the old one from another position): all of it restyles.
+	_mark_subtree_dirty(p_child, DIRTY_ALL_OWN);
+	if (appended) {
+		// Only the neighbour changes (:last-child, +).
+		if (prev != INVALID_NODE) {
+			nodes[prev].dirty |= DIRTY_STYLE;
+		}
+		nodes[p_parent].dirty |= DIRTY_CHILD_STYLE;
+	} else {
+		_mark_siblings_style_dirty(p_parent, p_child);
+	}
+	nodes[p_parent].dirty |= DIRTY_CHILDREN_CHANGED;
+	_mark_dirty_up(p_parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	id_index_dirty = true;
+	version++;
+}
+
+void Dom::remove_child(NodeId p_child) {
+	ERR_FAIL_COND_MSG(!is_alive(p_child), "Dom: the node is not alive.");
+	const NodeId parent = nodes[p_child].parent;
+	if (parent == INVALID_NODE) {
+		return;
+	}
+	const bool was_last = nodes[p_child].next_sibling == INVALID_NODE;
+	const NodeId prev = nodes[p_child].prev_sibling;
+	_unlink(p_child);
+
+	if (was_last) {
+		if (prev != INVALID_NODE) {
+			nodes[prev].dirty |= DIRTY_STYLE;
+		}
+		nodes[parent].dirty |= DIRTY_CHILD_STYLE;
+	} else {
+		_mark_siblings_style_dirty(parent, INVALID_NODE);
+	}
+	nodes[parent].dirty |= DIRTY_CHILDREN_CHANGED;
+	_mark_dirty_up(parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	id_index_dirty = true;
+	version++;
+}
+
+void Dom::destroy_subtree(NodeId p_node) {
+	ERR_FAIL_COND_MSG(!is_alive(p_node), "Dom: the node is not alive.");
+	ERR_FAIL_COND_MSG(p_node == 0, "Dom: the document node cannot be destroyed.");
+	remove_child(p_node);
+
+	LocalVector<NodeId> doomed;
+	for (NodeId n = p_node; n != INVALID_NODE; n = next_in_tree_order(n, p_node)) {
+		doomed.push_back(n);
+	}
+	// Reverse, so the free list hands out the subtree's first node last (cheap locality, no semantic meaning).
+	for (uint32_t i = doomed.size(); i > 0; i--) {
+		const NodeId n = doomed[i - 1];
+		const uint32_t generation = nodes[n].generation + 1;
+		nodes[n] = Node();
+		nodes[n].generation = generation;
+		free_list.push_back(n);
+	}
+	id_index_dirty = true;
+	version++;
+}
+
+// ---- Attributes ----
+
+static void _split_classes(const String &p_value, LocalVector<StringName> &r_classes) {
+	r_classes.clear();
+	const char32_t *s = p_value.get_data();
+	const int length = p_value.length();
+	int i = 0;
+	while (i < length) {
+		while (i < length && _is_ascii_ws(s[i])) {
+			i++;
+		}
+		const int begin = i;
+		while (i < length && !_is_ascii_ws(s[i])) {
+			i++;
+		}
+		if (i > begin) {
+			r_classes.push_back(StringName(String::utf32(Span(s + begin, i - begin))));
+		}
+	}
+}
+
+void Dom::refresh_attribute_caches(NodeId p_node) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	Node &n = nodes[p_node];
+	static const StringName id_name("id");
+	static const StringName class_name("class");
+	n.id = StringName();
+	n.classes.clear();
+	for (const Attribute &a : n.attributes) {
+		if (a.name == id_name) {
+			n.id = a.value.is_empty() ? StringName() : StringName(a.value);
+		} else if (a.name == class_name) {
+			_split_classes(a.value, n.classes);
+		}
+	}
+	id_index_dirty = true;
+}
+
+const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
+	const StringName name = _lower_name(p_name);
+	for (const Attribute &a : nodes[p_node].attributes) {
+		if (a.name == name) {
+			return &a.value;
+		}
+	}
+	return nullptr;
+}
+
+bool Dom::has_attribute(NodeId p_node, const StringName &p_name) const {
+	return get_attribute(p_node, p_name) != nullptr;
+}
+
+void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p_value) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	ERR_FAIL_COND_MSG(nodes[p_node].type != NODE_ELEMENT, "Dom: attributes belong to elements.");
+	const StringName name = _lower_name(p_name);
+	static const StringName id_name("id");
+	static const StringName class_name("class");
+
+	Node &n = nodes[p_node];
+	bool found = false;
+	StringName old_id = n.id;
+	LocalVector<StringName> old_classes;
+	if (name == class_name) {
+		old_classes = n.classes;
+	}
+	for (Attribute &a : n.attributes) {
+		if (a.name == name) {
+			found = true;
+			if (a.value == p_value) {
+				return;
+			}
+			a.value = p_value;
+			// The text it was parsed from no longer says this.
+			a.span = SourceSpan();
+			a.value_span = SourceSpan();
+			break;
+		}
+	}
+	if (!found) {
+		Attribute a;
+		a.name = name;
+		a.value = p_value;
+		n.attributes.push_back(a);
+	}
+	if (name == id_name) {
+		n.id = p_value.is_empty() ? StringName() : StringName(p_value);
+		id_index_dirty = true;
+		_log_invalidation(p_node, INVALIDATE_ID, old_id);
+		_log_invalidation(p_node, INVALIDATE_ID, n.id);
+	} else if (name == class_name) {
+		_split_classes(p_value, n.classes);
+		_log_class_difference(p_node, old_classes, n.classes);
+	} else {
+		_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
+	}
+	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+	version++;
+}
+
+void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	const StringName name = _lower_name(p_name);
+	static const StringName id_name("id");
+	static const StringName class_name("class");
+
+	Node &n = nodes[p_node];
+	for (uint32_t i = 0; i < n.attributes.size(); i++) {
+		if (n.attributes[i].name == name) {
+			n.attributes.remove_at(i);
+			if (name == id_name) {
+				_log_invalidation(p_node, INVALIDATE_ID, n.id);
+				n.id = StringName();
+				id_index_dirty = true;
+			} else if (name == class_name) {
+				LocalVector<StringName> none;
+				_log_class_difference(p_node, n.classes, none);
+				n.classes.clear();
+			} else {
+				_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
+			}
+			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+			version++;
+			return;
+		}
+	}
+}
+
+bool Dom::has_class(NodeId p_node, const StringName &p_class) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), false);
+	for (const StringName &c : nodes[p_node].classes) {
+		if (c == p_class) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// ---- Text ----
+
+void Dom::set_text(NodeId p_node, const String &p_text) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	ERR_FAIL_COND_MSG(nodes[p_node].type != NODE_TEXT && nodes[p_node].type != NODE_COMMENT, "Dom: set_text() is for text and comment nodes.");
+	if (nodes[p_node].text == p_text) {
+		return;
+	}
+	const bool was_empty = nodes[p_node].text.is_empty();
+	nodes[p_node].text = p_text;
+	nodes[p_node].span = SourceSpan();
+	_mark_dirty_up(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE && was_empty != p_text.is_empty()) {
+		// :empty
+		_mark_dirty_up(nodes[p_node].parent, DIRTY_STYLE);
+	}
+	version++;
+}
+
+String Dom::get_text_content(NodeId p_node) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), String());
+	const Node &root = nodes[p_node];
+	if (root.type == NODE_TEXT || root.type == NODE_COMMENT) {
+		return root.text;
+	}
+	String out;
+	for (NodeId n = next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = next_in_tree_order(n, p_node)) {
+		if (nodes[n].type == NODE_TEXT) {
+			out += nodes[n].text;
+		}
+	}
+	return out;
+}
+
+void Dom::set_text_content(NodeId p_node, const String &p_text) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	const NodeType type = nodes[p_node].type;
+	if (type == NODE_TEXT || type == NODE_COMMENT) {
+		set_text(p_node, p_text);
+		return;
+	}
+	ERR_FAIL_COND_MSG(type != NODE_ELEMENT && type != NODE_DOCUMENT, "Dom: textContent needs an element, text or comment.");
+	while (nodes[p_node].first_child != INVALID_NODE) {
+		destroy_subtree(nodes[p_node].first_child);
+	}
+	if (!p_text.is_empty()) {
+		append_child(p_node, create_text(p_text));
+	}
+}
+
+void Dom::set_state(NodeId p_node, uint16_t p_state_bits, bool p_on) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	Node &n = nodes[p_node];
+	const uint16_t next = p_on ? (n.state | p_state_bits) : (n.state & ~p_state_bits);
+	if (next == n.state) {
+		return;
+	}
+	_log_invalidation(p_node, INVALIDATE_STATE, StringName(), n.state ^ next);
+	n.state = next;
+	// Selectors read state; whether it changes a box or only paint is for the style engine to say after it recomputes.
+	_mark_dirty_up(p_node, DIRTY_STYLE);
+	version++;
+}
+
+// ---- Queries and traversal ----
+
+NodeId Dom::get_element_by_id(const StringName &p_id) {
+	if (p_id.is_empty()) {
+		return INVALID_NODE;
+	}
+	if (id_index_dirty) {
+		id_index.clear();
+		for (NodeId n = 0; n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
+			const Node &node = nodes[n];
+			if (node.type == NODE_ELEMENT && !node.id.is_empty() && !id_index.has(node.id)) {
+				id_index.insert(node.id, n);
+			}
+		}
+		id_index_dirty = false;
+	}
+	const HashMap<StringName, NodeId>::ConstIterator it = id_index.find(p_id);
+	return it ? it->value : INVALID_NODE;
+}
+
+NodeId Dom::next_in_tree_order(NodeId p_node, NodeId p_root) const {
+	if (nodes[p_node].first_child != INVALID_NODE) {
+		return nodes[p_node].first_child;
+	}
+	return next_skipping_children(p_node, p_root);
+}
+
+NodeId Dom::next_skipping_children(NodeId p_node, NodeId p_root) const {
+	NodeId n = p_node;
+	while (n != p_root && n != INVALID_NODE) {
+		if (nodes[n].next_sibling != INVALID_NODE) {
+			return nodes[n].next_sibling;
+		}
+		n = nodes[n].parent;
+	}
+	return INVALID_NODE;
+}
+
+bool Dom::is_inclusive_ancestor(NodeId p_ancestor, NodeId p_node) const {
+	for (NodeId n = p_node; n != INVALID_NODE; n = nodes[n].parent) {
+		if (n == p_ancestor) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// ---- Serialisation: WHATWG HTML "serializing HTML fragments" (13.3), scripting disabled ----
+
+static bool _is_void_element(const StringName &p_tag) {
+	static const char *const void_tags[] = { "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr" };
+	for (const char *t : void_tags) {
+		if (p_tag == t) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Text children of these are written as they are.
+static bool _is_raw_text_parent(const StringName &p_tag) {
+	static const char *const raw_tags[] = { "style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext" };
+	for (const char *t : raw_tags) {
+		if (p_tag == t) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void _escape_into(String &r_out, const String &p_text, bool p_attribute) {
+	const char32_t *s = p_text.get_data();
+	const int length = p_text.length();
+	int run = 0; // Start of the pending run of characters that need no escape.
+	for (int i = 0; i < length; i++) {
+		const char *replacement = nullptr;
+		switch (s[i]) {
+			case '&':
+				replacement = "&amp;";
+				break;
+			case 0xA0:
+				replacement = "&nbsp;";
+				break;
+			case '<':
+				replacement = "&lt;";
+				break;
+			case '>':
+				replacement = "&gt;";
+				break;
+			case '"':
+				if (p_attribute) {
+					replacement = "&quot;";
+				}
+				break;
+			default:
+				break;
+		}
+		if (replacement) {
+			if (i > run) {
+				r_out += String::utf32(Span(s + run, i - run));
+			}
+			r_out += replacement;
+			run = i + 1;
+		}
+	}
+	if (length > run) {
+		r_out += String::utf32(Span(s + run, length - run));
+	}
+}
+
+static void _serialize_open(const Dom &p_dom, NodeId p_id, String &r_out, bool &r_descend) {
+	const Node &n = p_dom.get(p_id);
+	r_descend = false;
+	switch (n.type) {
+		case NODE_ELEMENT: {
+			r_out += "<";
+			r_out += n.tag;
+			for (const Attribute &a : n.attributes) {
+				r_out += " ";
+				r_out += a.name;
+				r_out += "=\"";
+				_escape_into(r_out, a.value, true);
+				r_out += "\"";
+			}
+			r_out += ">";
+			r_descend = !_is_void_element(n.tag);
+		} break;
+		case NODE_TEXT: {
+			const bool raw = n.parent != INVALID_NODE && p_dom.get(n.parent).type == NODE_ELEMENT && _is_raw_text_parent(p_dom.get(n.parent).tag);
+			if (raw) {
+				r_out += n.text;
+			} else {
+				_escape_into(r_out, n.text, false);
+			}
+		} break;
+		case NODE_COMMENT: {
+			r_out += "<!--";
+			r_out += n.text;
+			r_out += "-->";
+		} break;
+		case NODE_DOCUMENT: {
+			r_descend = true;
+		} break;
+		default:
+			break;
+	}
+}
+
+static void _serialize_close(const Dom &p_dom, NodeId p_id, String &r_out) {
+	const Node &n = p_dom.get(p_id);
+	if (n.type == NODE_ELEMENT) {
+		r_out += "</";
+		r_out += n.tag;
+		r_out += ">";
+	}
+}
+
+// Iterative so a deeply nested document cannot overflow the stack.
+static String _serialize(const Dom &p_dom, NodeId p_root, bool p_include_root) {
+	String out;
+	NodeId cur = p_include_root ? p_root : p_dom.get(p_root).first_child;
+	if (cur == INVALID_NODE) {
+		return out;
+	}
+	while (true) {
+		bool descend;
+		_serialize_open(p_dom, cur, out, descend);
+		if (descend && p_dom.get(cur).first_child != INVALID_NODE) {
+			cur = p_dom.get(cur).first_child;
+			continue;
+		}
+		if (descend && !(p_include_root && cur == p_root && p_dom.get(cur).type == NODE_DOCUMENT)) {
+			_serialize_close(p_dom, cur, out);
+		}
+		// Next sibling, or up and close.
+		while (true) {
+			if (p_include_root && cur == p_root) {
+				return out;
+			}
+			const NodeId next = p_dom.get(cur).next_sibling;
+			if (next != INVALID_NODE) {
+				cur = next;
+				break;
+			}
+			cur = p_dom.get(cur).parent;
+			if (!p_include_root && cur == p_root) {
+				return out;
+			}
+			_serialize_close(p_dom, cur, out);
+		}
+	}
+}
+
+String Dom::serialize_children(NodeId p_node) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), String());
+	return _serialize(*this, p_node, false);
+}
+
+String Dom::serialize(NodeId p_node) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), String());
+	if (nodes[p_node].type == NODE_DOCUMENT) {
+		return _serialize(*this, p_node, false);
+	}
+	return _serialize(*this, p_node, true);
+}
+
+} // namespace HtmlUI

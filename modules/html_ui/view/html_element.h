@@ -1,0 +1,128 @@
+/**************************************************************************/
+/*  html_element.h                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../dom/html_dom.h"
+
+#include "core/object/ref_counted.h"
+#include "core/variant/typed_array.h"
+
+class HtmlView;
+class HtmlEvent;
+
+// A script handle to one element of an HtmlView's DOM: (view, node index, generation). The DOM has no Object per element, so
+// handles are created lazily and cached per node (the same element gives the same handle while a script holds it), and
+// every method checks that the element is still alive.
+class HtmlElement : public RefCounted {
+	GDCLASS(HtmlElement, RefCounted);
+
+	friend class HtmlView;
+
+	ObjectID view_id;
+	HtmlUI::NodeId node = HtmlUI::INVALID_NODE;
+	uint32_t generation = 0;
+	uint32_t epoch = 0;
+
+	HtmlView *_view() const; // nullptr when the view or the element is gone
+	Ref<HtmlElement> _wrap(HtmlUI::NodeId p_node) const;
+	String _class_string() const;
+	void _set_classes(const Vector<String> &p_classes);
+
+protected:
+	static void _bind_methods();
+
+public:
+	HtmlUI::NodeId get_node() const { return node; }
+	uint32_t get_generation() const { return generation; }
+
+	bool is_valid() const;
+	bool is_same(const Ref<HtmlElement> &p_other) const;
+	String get_tag_name() const;
+	String get_id() const;
+
+	String get_attribute(const String &p_name) const;
+	void set_attribute(const String &p_name, const String &p_value);
+	void remove_attribute(const String &p_name);
+	bool has_attribute(const String &p_name) const;
+
+	void add_class(const String &p_class);
+	void remove_class(const String &p_class);
+	bool toggle_class(const String &p_class, const Variant &p_force = Variant());
+	bool has_class(const String &p_class) const;
+
+	void set_text_content(const String &p_text);
+	String get_text_content() const;
+	void set_inner_html(const String &p_html);
+	String get_inner_html() const;
+	String get_outer_html() const;
+
+	// Form controls (view/form_controls.cpp): the live value, `checked`, and the selection of text fields.
+	void set_value(const String &p_value);
+	String get_value() const;
+	void set_checked(bool p_checked);
+	bool is_checked() const;
+	void set_selection_range(int p_start, int p_end);
+	Vector2i get_selection_range() const;
+	String get_selected_text() const;
+
+	void set_style(const String &p_property, const String &p_value);
+	String get_style(const String &p_property) const;
+	String get_computed_style(const String &p_property) const;
+
+	Ref<HtmlElement> get_parent() const;
+	TypedArray<HtmlElement> get_children() const;
+	int get_child_count() const;
+	Ref<HtmlElement> get_first_child() const;
+	Ref<HtmlElement> get_last_child() const;
+	Ref<HtmlElement> get_next_sibling() const;
+	Ref<HtmlElement> get_previous_sibling() const;
+	void append_child(const Ref<HtmlElement> &p_child);
+	void insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlElement> &p_reference);
+	void remove();
+
+	Ref<HtmlElement> query_selector(const String &p_selectors) const;
+	TypedArray<HtmlElement> query_selector_all(const String &p_selectors) const;
+	bool matches(const String &p_selector) const;
+	Ref<HtmlElement> closest(const String &p_selector) const;
+	Ref<RefCounted> get_component() const; // components: the script instance of an expanded host, or null
+
+	void add_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);
+	void remove_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);
+	bool dispatch_event(const Ref<HtmlEvent> &p_event);
+
+	Rect2 get_bounding_rect() const;
+	void focus();
+	void blur();
+	void click();
+	void scroll_into_view();
+
+	~HtmlElement();
+};

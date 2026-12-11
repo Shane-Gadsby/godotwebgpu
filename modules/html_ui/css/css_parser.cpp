@@ -1,0 +1,1073 @@
+/**************************************************************************/
+/*  css_parser.cpp                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "css_types.h"
+#include "selector_parser.h"
+
+#include "core/error/error_macros.h"
+#include "core/templates/local_vector.h"
+#include "core/variant/variant.h"
+
+// CSS Syntax Module Level 3: the tokenizer (section 4) and the parser (section 5), producing the AST in css_types.h with
+// exact source spans, plus CSS Nesting 1 (nested style rules and nested conditional group rules).
+//
+// All offsets are code point indices into the String being parsed. The preprocessing step of the spec (newline
+// normalisation, NUL to U+FFFD) is not done on a copy, so that the offsets stay valid; the places that care handle
+// "\r\n" as one newline and NUL themselves.
+
+namespace HtmlUI {
+
+namespace {
+
+static constexpr int32_t EOF_CP = 0x110000;
+static constexpr char32_t REPLACEMENT = 0xFFFD;
+
+static _FORCE_INLINE_ bool _is_newline(int32_t c) {
+	return c == '\n' || c == '\r' || c == '\f';
+}
+static _FORCE_INLINE_ bool _is_ws(int32_t c) {
+	return c == ' ' || c == '\t' || _is_newline(c);
+}
+static _FORCE_INLINE_ bool _is_digit(int32_t c) {
+	return c >= '0' && c <= '9';
+}
+static _FORCE_INLINE_ bool _is_hex(int32_t c) {
+	return _is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+static _FORCE_INLINE_ bool _is_name_start(int32_t c) {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (c >= 0x80 && c != EOF_CP);
+}
+static _FORCE_INLINE_ bool _is_name(int32_t c) {
+	return _is_name_start(c) || _is_digit(c) || c == '-';
+}
+static _FORCE_INLINE_ bool _is_non_printable(int32_t c) {
+	return (c >= 0 && c <= 8) || c == 0xB || (c >= 0xE && c <= 0x1F) || c == 0x7F;
+}
+
+static String _lower_ascii(const String &p_s) {
+	const char32_t *s = p_s.get_data();
+	for (int i = 0; i < p_s.length(); i++) {
+		if (s[i] >= 'A' && s[i] <= 'Z') {
+			return p_s.to_lower();
+		}
+	}
+	return p_s;
+}
+
+// Collects "line:col: message" for the stylesheet's error list.
+struct ErrorSink {
+	const char32_t *source = nullptr;
+	int length = 0;
+	Vector<String> *out = nullptr;
+	LocalVector<int> line_starts;
+	static constexpr int MAX_ERRORS = 1000;
+
+	void add(int p_position, const String &p_message) {
+		if (!out || out->size() >= MAX_ERRORS) {
+			return;
+		}
+		if (line_starts.is_empty()) {
+			line_starts.push_back(0);
+			for (int i = 0; i < length; i++) {
+				const char32_t c = source[i];
+				if (c == '\n' || c == '\f' || (c == '\r' && (i + 1 >= length || source[i + 1] != '\n'))) {
+					line_starts.push_back(i + 1);
+				}
+			}
+		}
+		p_position = CLAMP(p_position, 0, length);
+		uint32_t lo = 0, hi = line_starts.size() - 1;
+		while (lo < hi) {
+			const uint32_t mid = (lo + hi + 1) / 2;
+			if ((int)line_starts[mid] <= p_position) {
+				lo = mid;
+			} else {
+				hi = mid - 1;
+			}
+		}
+		out->push_back(vformat("%d:%d: %s", (int)lo + 1, p_position - line_starts[lo] + 1, p_message));
+	}
+};
+
+// ---- Tokenizer ----
+
+class Tokenizer {
+	const char32_t *s;
+	int n;
+	int pos = 0;
+	CssTokenList &tokens;
+	ErrorSink *errors;
+
+	_FORCE_INLINE_ int32_t peek(int p_offset = 0) const {
+		const int i = pos + p_offset;
+		return i < n ? (int32_t)s[i] : EOF_CP;
+	}
+	_FORCE_INLINE_ int32_t at(int p_index) const { return p_index >= 0 && p_index < n ? (int32_t)s[p_index] : EOF_CP; }
+
+	void error(int p_at, const char *p_message) {
+		if (errors) {
+			errors->add(p_at, p_message);
+		}
+	}
+
+	// 4.3.8: two code points are a valid escape.
+	bool valid_escape(int p_index) const {
+		return at(p_index) == '\\' && !_is_newline(at(p_index + 1));
+	}
+
+	// 4.3.9: three code points would start an ident sequence.
+	bool would_start_ident(int p_index) const {
+		const int32_t c = at(p_index);
+		if (c == '-') {
+			const int32_t c1 = at(p_index + 1);
+			return _is_name_start(c1) || c1 == '-' || valid_escape(p_index + 1);
+		}
+		if (_is_name_start(c)) {
+			return true;
+		}
+		return c == '\\' && valid_escape(p_index);
+	}
+
+	// 4.3.10: three code points would start a number.
+	bool would_start_number(int p_index) const {
+		const int32_t c = at(p_index);
+		if (c == '+' || c == '-') {
+			const int32_t c1 = at(p_index + 1);
+			return _is_digit(c1) || (c1 == '.' && _is_digit(at(p_index + 2)));
+		}
+		if (c == '.') {
+			return _is_digit(at(p_index + 1));
+		}
+		return _is_digit(c);
+	}
+
+	// 4.3.7: after the backslash.
+	char32_t consume_escape() {
+		const int32_t c = peek();
+		if (c == EOF_CP) {
+			return REPLACEMENT;
+		}
+		if (_is_hex(c)) {
+			uint32_t value = 0;
+			int digits = 0;
+			while (digits < 6 && _is_hex(peek())) {
+				const int32_t h = peek();
+				value = value * 16 + (_is_digit(h) ? h - '0' : (h | 0x20) - 'a' + 10);
+				pos++;
+				digits++;
+			}
+			if (_is_ws(peek())) {
+				if (peek() == '\r' && peek(1) == '\n') {
+					pos++;
+				}
+				pos++;
+			}
+			if (value == 0 || (value >= 0xD800 && value <= 0xDFFF) || value > 0x10FFFF) {
+				return REPLACEMENT;
+			}
+			return (char32_t)value;
+		}
+		pos++;
+		return c == 0 ? REPLACEMENT : (char32_t)c;
+	}
+
+	// 4.3.11
+	String consume_name() {
+		String result;
+		while (true) {
+			const int32_t c = peek();
+			if (_is_name(c)) {
+				result += c == 0 ? REPLACEMENT : (char32_t)c;
+				pos++;
+			} else if (valid_escape(pos)) {
+				pos++;
+				result += consume_escape();
+			} else {
+				break;
+			}
+		}
+		return result;
+	}
+
+	// 4.3.12; returns the number and whether it is an integer, r_repr the text.
+	double consume_number(bool &r_integer, String &r_repr) {
+		const int start = pos;
+		r_integer = true;
+		if (peek() == '+' || peek() == '-') {
+			pos++;
+		}
+		while (_is_digit(peek())) {
+			pos++;
+		}
+		if (peek() == '.' && _is_digit(peek(1))) {
+			pos += 2;
+			r_integer = false;
+			while (_is_digit(peek())) {
+				pos++;
+			}
+		}
+		if (peek() == 'e' || peek() == 'E') {
+			const int32_t c1 = peek(1);
+			if (_is_digit(c1) || ((c1 == '+' || c1 == '-') && _is_digit(peek(2)))) {
+				pos += (c1 == '+' || c1 == '-') ? 3 : 2;
+				r_integer = false;
+				while (_is_digit(peek())) {
+					pos++;
+				}
+			}
+		}
+		r_repr = String::utf32(Span(s + start, pos - start));
+		return r_repr.to_float();
+	}
+
+	// 4.3.5, after the opening quote has been consumed. Returns false for a bad string.
+	bool consume_string(char32_t p_ending, String &r_value) {
+		while (true) {
+			const int32_t c = peek();
+			if (c == EOF_CP) {
+				error(pos, "unterminated string");
+				return true;
+			}
+			if (c == (int32_t)p_ending) {
+				pos++;
+				return true;
+			}
+			if (_is_newline(c)) {
+				error(pos, "newline in string");
+				return false;
+			}
+			if (c == '\\') {
+				if (peek(1) == EOF_CP) {
+					pos++;
+				} else if (_is_newline(peek(1))) {
+					pos++;
+					if (peek() == '\r' && peek(1) == '\n') {
+						pos++;
+					}
+					pos++;
+				} else {
+					pos++;
+					r_value += consume_escape();
+				}
+				continue;
+			}
+			r_value += c == 0 ? REPLACEMENT : (char32_t)c;
+			pos++;
+		}
+	}
+
+	void consume_bad_url_remnants() {
+		while (true) {
+			const int32_t c = peek();
+			if (c == EOF_CP) {
+				return;
+			}
+			pos++;
+			if (c == ')') {
+				return;
+			}
+			if (c == '\\' && peek() != EOF_CP && !_is_newline(peek())) {
+				consume_escape();
+			}
+		}
+	}
+
+	// 4.3.6, after "url(" and the whitespace after it.
+	void consume_url(CssToken &r_token) {
+		r_token.type = CSS_TOKEN_URL;
+		while (_is_ws(peek())) {
+			pos++;
+		}
+		while (true) {
+			const int32_t c = peek();
+			if (c == ')') {
+				pos++;
+				return;
+			}
+			if (c == EOF_CP) {
+				error(pos, "unterminated url");
+				return;
+			}
+			if (_is_ws(c)) {
+				while (_is_ws(peek())) {
+					pos++;
+				}
+				if (peek() == ')') {
+					pos++;
+					return;
+				}
+				if (peek() == EOF_CP) {
+					error(pos, "unterminated url");
+					return;
+				}
+				consume_bad_url_remnants();
+				r_token.type = CSS_TOKEN_BAD_URL;
+				return;
+			}
+			if (c == '"' || c == '\'' || c == '(' || _is_non_printable(c)) {
+				error(pos, "invalid character in url");
+				consume_bad_url_remnants();
+				r_token.type = CSS_TOKEN_BAD_URL;
+				return;
+			}
+			if (c == '\\') {
+				if (valid_escape(pos)) {
+					pos++;
+					r_token.value += consume_escape();
+					continue;
+				}
+				error(pos, "invalid escape in url");
+				consume_bad_url_remnants();
+				r_token.type = CSS_TOKEN_BAD_URL;
+				return;
+			}
+			r_token.value += (char32_t)c;
+			pos++;
+		}
+	}
+
+	// 4.3.4
+	void consume_ident_like(CssToken &r_token) {
+		r_token.value = consume_name();
+		if (peek() == '(') {
+			pos++;
+			if (r_token.value.length() == 3 && r_token.value.to_lower() == "url") {
+				int look = pos;
+				while (_is_ws(at(look)) && _is_ws(at(look + 1))) {
+					look++;
+				}
+				const int32_t first = at(look);
+				const int32_t second = at(look + 1);
+				if (first == '"' || first == '\'' || (_is_ws(first) && (second == '"' || second == '\''))) {
+					r_token.type = CSS_TOKEN_FUNCTION;
+					return;
+				}
+				r_token.value = String();
+				consume_url(r_token);
+				return;
+			}
+			r_token.type = CSS_TOKEN_FUNCTION;
+			return;
+		}
+		r_token.type = CSS_TOKEN_IDENT;
+	}
+
+	// 4.3.3
+	void consume_numeric(CssToken &r_token) {
+		String repr;
+		r_token.number = consume_number(r_token.number_is_integer, repr);
+		if (would_start_ident(pos)) {
+			r_token.type = CSS_TOKEN_DIMENSION;
+			r_token.value = _lower_ascii(consume_name());
+		} else if (peek() == '%') {
+			pos++;
+			r_token.type = CSS_TOKEN_PERCENTAGE;
+			r_token.value = repr;
+		} else {
+			r_token.type = CSS_TOKEN_NUMBER;
+			r_token.value = repr;
+		}
+	}
+
+	// 4.3.2; returns false at the end of input.
+	bool consume_token() {
+		// Comments.
+		while (peek() == '/' && peek(1) == '*') {
+			const int start = pos;
+			pos += 2;
+			while (pos < n && !(s[pos] == '*' && pos + 1 < n && s[pos + 1] == '/')) {
+				pos++;
+			}
+			if (pos >= n) {
+				error(start, "unterminated comment");
+			} else {
+				pos += 2;
+			}
+		}
+
+		CssToken token;
+		token.span.begin = pos;
+		const int32_t c = peek();
+		if (c == EOF_CP) {
+			token.type = CSS_TOKEN_EOF;
+			token.span.end = pos;
+			tokens.push_back(token);
+			return false;
+		}
+
+		if (_is_ws(c)) {
+			while (_is_ws(peek())) {
+				pos++;
+			}
+			token.type = CSS_TOKEN_WHITESPACE;
+		} else if (c == '"' || c == '\'') {
+			pos++;
+			token.type = consume_string((char32_t)c, token.value) ? CSS_TOKEN_STRING : CSS_TOKEN_BAD_STRING;
+		} else if (c == '#') {
+			pos++;
+			if (_is_name(peek()) || valid_escape(pos)) {
+				token.type = CSS_TOKEN_HASH;
+				token.hash_is_id = would_start_ident(pos);
+				token.value = consume_name();
+			} else {
+				token.type = CSS_TOKEN_DELIM;
+				token.value = String::chr('#');
+			}
+		} else if (c == '(') {
+			pos++;
+			token.type = CSS_TOKEN_OPEN_PAREN;
+		} else if (c == ')') {
+			pos++;
+			token.type = CSS_TOKEN_CLOSE_PAREN;
+		} else if (c == ',') {
+			pos++;
+			token.type = CSS_TOKEN_COMMA;
+		} else if (c == ':') {
+			pos++;
+			token.type = CSS_TOKEN_COLON;
+		} else if (c == ';') {
+			pos++;
+			token.type = CSS_TOKEN_SEMICOLON;
+		} else if (c == '[') {
+			pos++;
+			token.type = CSS_TOKEN_OPEN_SQUARE;
+		} else if (c == ']') {
+			pos++;
+			token.type = CSS_TOKEN_CLOSE_SQUARE;
+		} else if (c == '{') {
+			pos++;
+			token.type = CSS_TOKEN_OPEN_CURLY;
+		} else if (c == '}') {
+			pos++;
+			token.type = CSS_TOKEN_CLOSE_CURLY;
+		} else if (c == '+' || c == '.') {
+			if (would_start_number(pos)) {
+				consume_numeric(token);
+			} else {
+				pos++;
+				token.type = CSS_TOKEN_DELIM;
+				token.value = String::chr((char32_t)c);
+			}
+		} else if (c == '-') {
+			if (would_start_number(pos)) {
+				consume_numeric(token);
+			} else if (peek(1) == '-' && peek(2) == '>') {
+				pos += 3;
+				token.type = CSS_TOKEN_CDC;
+			} else if (would_start_ident(pos)) {
+				consume_ident_like(token);
+			} else {
+				pos++;
+				token.type = CSS_TOKEN_DELIM;
+				token.value = String::chr('-');
+			}
+		} else if (c == '<') {
+			if (peek(1) == '!' && peek(2) == '-' && peek(3) == '-') {
+				pos += 4;
+				token.type = CSS_TOKEN_CDO;
+			} else {
+				pos++;
+				token.type = CSS_TOKEN_DELIM;
+				token.value = String::chr('<');
+			}
+		} else if (c == '@') {
+			if (would_start_ident(pos + 1)) {
+				pos++;
+				token.type = CSS_TOKEN_AT_KEYWORD;
+				token.value = consume_name();
+			} else {
+				pos++;
+				token.type = CSS_TOKEN_DELIM;
+				token.value = String::chr('@');
+			}
+		} else if (c == '\\') {
+			if (valid_escape(pos)) {
+				consume_ident_like(token);
+			} else {
+				error(pos, "invalid escape");
+				pos++;
+				token.type = CSS_TOKEN_DELIM;
+				token.value = String::chr('\\');
+			}
+		} else if (_is_digit(c)) {
+			consume_numeric(token);
+		} else if (_is_name_start(c)) {
+			consume_ident_like(token);
+		} else {
+			pos++;
+			token.type = CSS_TOKEN_DELIM;
+			token.value = String::chr((char32_t)c);
+		}
+		token.span.end = pos;
+		tokens.push_back(token);
+		return true;
+	}
+
+public:
+	Tokenizer(const String &p_source, CssTokenList &r_tokens, ErrorSink *p_errors) :
+			s(p_source.get_data()), n(p_source.length()), tokens(r_tokens), errors(p_errors) {}
+
+	void run() {
+		while (consume_token()) {
+		}
+	}
+};
+
+// ---- Parser ----
+
+static _FORCE_INLINE_ CssTokenType _closer_of(CssTokenType p_open) {
+	switch (p_open) {
+		case CSS_TOKEN_OPEN_CURLY:
+			return CSS_TOKEN_CLOSE_CURLY;
+		case CSS_TOKEN_OPEN_SQUARE:
+			return CSS_TOKEN_CLOSE_SQUARE;
+		default:
+			return CSS_TOKEN_CLOSE_PAREN; // '(' and functions.
+	}
+}
+
+static _FORCE_INLINE_ bool _is_opener(CssTokenType p_type) {
+	return p_type == CSS_TOKEN_OPEN_CURLY || p_type == CSS_TOKEN_OPEN_SQUARE || p_type == CSS_TOKEN_OPEN_PAREN || p_type == CSS_TOKEN_FUNCTION;
+}
+
+static _FORCE_INLINE_ bool _is_closer(CssTokenType p_type) {
+	return p_type == CSS_TOKEN_CLOSE_CURLY || p_type == CSS_TOKEN_CLOSE_SQUARE || p_type == CSS_TOKEN_CLOSE_PAREN;
+}
+
+class StyleSheetParser {
+	CssStyleSheetData &sheet;
+	const CssTokenList &tokens;
+	const CssToken *T;
+	int count; // Excluding the final EOF token.
+	ErrorSink &errors;
+	int source_length;
+
+	_FORCE_INLINE_ int begin_of(int p_token) const { return T[p_token].span.begin; }
+	_FORCE_INLINE_ int end_of(int p_token) const { return T[p_token].span.end; }
+
+	int skip_ws(int i, int p_end) const {
+		while (i < p_end && T[i].type == CSS_TOKEN_WHITESPACE) {
+			i++;
+		}
+		return i;
+	}
+
+	// The tokens [i, p_end) without leading and trailing whitespace.
+	void trim(int &r_begin, int &r_end) const {
+		while (r_begin < r_end && T[r_begin].type == CSS_TOKEN_WHITESPACE) {
+			r_begin++;
+		}
+		while (r_end > r_begin && T[r_end - 1].type == CSS_TOKEN_WHITESPACE) {
+			r_end--;
+		}
+	}
+
+	// Index of the token that ends the block opened at p_open, or p_end when the input ends first.
+	int find_block_end(int p_open, int p_end) const {
+		LocalVector<CssTokenType> expected;
+		expected.push_back(_closer_of(T[p_open].type));
+		for (int j = p_open + 1; j < p_end; j++) {
+			const CssTokenType type = T[j].type;
+			if (_is_opener(type)) {
+				expected.push_back(_closer_of(type));
+			} else if (_is_closer(type) && type == expected[expected.size() - 1]) {
+				expected.resize(expected.size() - 1);
+				if (expected.is_empty()) {
+					return j;
+				}
+			}
+		}
+		return p_end;
+	}
+
+	// The first '{' (or, when p_stop_at_semicolon, ';') outside any nested block from i on; p_end if there is none.
+	int scan_prelude(int i, int p_end, bool p_stop_at_semicolon) const {
+		LocalVector<CssTokenType> expected;
+		for (int j = i; j < p_end; j++) {
+			const CssTokenType type = T[j].type;
+			if (expected.is_empty()) {
+				if (type == CSS_TOKEN_OPEN_CURLY || (p_stop_at_semicolon && type == CSS_TOKEN_SEMICOLON)) {
+					return j;
+				}
+			}
+			if (_is_opener(type)) {
+				expected.push_back(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
+				expected.resize(expected.size() - 1);
+			}
+		}
+		return p_end;
+	}
+
+	// The ';' ending a declaration that starts at i, or p_end.
+	int declaration_end(int i, int p_end) const {
+		LocalVector<CssTokenType> expected;
+		for (int j = i; j < p_end; j++) {
+			const CssTokenType type = T[j].type;
+			if (expected.is_empty() && type == CSS_TOKEN_SEMICOLON) {
+				return j;
+			}
+			if (_is_opener(type)) {
+				expected.push_back(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
+				expected.resize(expected.size() - 1);
+			}
+		}
+		return p_end;
+	}
+
+	// 5.4.5/CSS Nesting: does the item starting at i read as `ident : value`, rather than as a nested rule `a:hover { }`?
+	bool looks_like_declaration(int i, int p_end) const {
+		if (T[i].type != CSS_TOKEN_IDENT) {
+			return false;
+		}
+		const int colon = skip_ws(i + 1, p_end);
+		if (colon >= p_end || T[colon].type != CSS_TOKEN_COLON) {
+			return false;
+		}
+		if (T[i].value.begins_with("--")) {
+			return true;
+		}
+		// A '{' before the ';' makes it a rule.
+		const int stop = scan_prelude(colon + 1, p_end, true);
+		return stop >= p_end || T[stop].type != CSS_TOKEN_OPEN_CURLY;
+	}
+
+	static bool is_important(const CssToken &p_ident, const CssToken &p_bang) {
+		return p_bang.type == CSS_TOKEN_DELIM && p_bang.value == "!" && p_ident.type == CSS_TOKEN_IDENT && p_ident.value.to_lower() == "important";
+	}
+
+	// Parses the declaration in tokens [i, p_end) (p_semicolon: the index of the ';' that ended it, or -1).
+	bool parse_declaration(int i, int p_end, int p_semicolon, Vector<CssDeclaration> &r_out) {
+		const int name_token = i;
+		int j = skip_ws(i + 1, p_end);
+		if (T[name_token].type != CSS_TOKEN_IDENT || j >= p_end || T[j].type != CSS_TOKEN_COLON) {
+			errors.add(begin_of(name_token), "expected a property declaration");
+			return false;
+		}
+		int value_begin = j + 1;
+		int value_end = p_end;
+		trim(value_begin, value_end);
+
+		bool important = false;
+		if (value_end - value_begin >= 2) {
+			int k = value_end - 1;
+			if (T[k].type == CSS_TOKEN_IDENT) {
+				int bang = k - 1;
+				while (bang >= value_begin && T[bang].type == CSS_TOKEN_WHITESPACE) {
+					bang--;
+				}
+				if (bang >= value_begin && is_important(T[k], T[bang])) {
+					important = true;
+					value_end = bang;
+					trim(value_begin, value_end);
+				}
+			}
+		}
+
+		CssDeclaration decl;
+		const bool custom = T[name_token].value.begins_with("--");
+		decl.name = StringName(custom ? T[name_token].value : T[name_token].value.to_lower());
+		if (value_begin >= value_end && !custom) {
+			errors.add(begin_of(name_token), "expected a value for '" + String(decl.name) + "'");
+			return false;
+		}
+		decl.important = important;
+		for (int k = value_begin; k < value_end; k++) {
+			decl.value.push_back(T[k]);
+		}
+		decl.span.begin = begin_of(name_token);
+		if (p_semicolon >= 0) {
+			decl.span.end = end_of(p_semicolon);
+		} else {
+			int last = p_end;
+			while (last > name_token && T[last - 1].type == CSS_TOKEN_WHITESPACE) {
+				last--;
+			}
+			decl.span.end = end_of(last - 1);
+		}
+		if (value_begin < value_end) {
+			decl.value_span.begin = begin_of(value_begin);
+			decl.value_span.end = end_of(value_end - 1);
+		} else {
+			decl.value_span.begin = decl.value_span.end = end_of(j);
+		}
+		r_out.push_back(decl);
+		return true;
+	}
+
+	// The declarations (and, with p_nested != nullptr, the nested rules) in a block's tokens [i, p_end).
+	// p_self is the style rule's own resolved selector list when the block belongs to one.
+	void parse_block_contents(int i, int p_end, Vector<CssDeclaration> &r_declarations, Vector<int> *r_nested, const SelectorList *p_self) {
+		while (i < p_end) {
+			const CssTokenType type = T[i].type;
+			if (type == CSS_TOKEN_WHITESPACE || type == CSS_TOKEN_SEMICOLON) {
+				i++;
+				continue;
+			}
+			if (type == CSS_TOKEN_AT_KEYWORD) {
+				if (r_nested) {
+					i = parse_at_rule(i, p_end, p_self, *r_nested);
+				} else {
+					errors.add(begin_of(i), "at-rules are not allowed here");
+					const int stop = scan_prelude(i + 1, p_end, true);
+					i = stop < p_end && T[stop].type == CSS_TOKEN_OPEN_CURLY ? find_block_end(stop, p_end) + 1 : stop + 1;
+				}
+				continue;
+			}
+			if (looks_like_declaration(i, p_end)) {
+				const int de = declaration_end(i, p_end);
+				parse_declaration(i, de, de < p_end ? de : -1, r_declarations);
+				i = de + 1;
+				continue;
+			}
+			if (r_nested) {
+				const int stop = scan_prelude(i, p_end, true);
+				if (stop < p_end && T[stop].type == CSS_TOKEN_OPEN_CURLY) {
+					i = parse_qualified_rule(i, p_end, p_self, *r_nested);
+					continue;
+				}
+			}
+			// Neither: skip to the next ';'.
+			errors.add(begin_of(i), "expected a property declaration");
+			i = declaration_end(i, p_end) + 1;
+		}
+	}
+
+	int new_rule() {
+		sheet.rules.push_back(CssRule());
+		return sheet.rules.size() - 1;
+	}
+
+	// Block span for the block opened at p_open and closed at p_close (p_close == p_end for an unterminated block).
+	SourceSpan block_span(int p_open, int p_close, int p_end) const {
+		SourceSpan s;
+		s.begin = begin_of(p_open);
+		s.end = p_close < p_end ? end_of(p_close) : (p_end > p_open ? end_of(p_end - 1) : end_of(p_open));
+		return s;
+	}
+
+	// A qualified rule, here always a style rule: prelude { block }. Returns the index after it.
+	int parse_qualified_rule(int i, int p_end, const SelectorList *p_parent, Vector<int> &r_out) {
+		const int stop = scan_prelude(i, p_end, false);
+		int prelude_begin = i;
+		int prelude_end = stop;
+		trim(prelude_begin, prelude_end);
+		if (stop >= p_end) {
+			errors.add(begin_of(i), "unexpected end of input in a rule, expected '{'");
+			return p_end;
+		}
+		const int close = find_block_end(stop, p_end);
+		if (close >= p_end) {
+			errors.add(end_of(p_end - 1), "unclosed block, expected '}'");
+		}
+		const int after = close < p_end ? close + 1 : p_end;
+
+		CssRule rule;
+		rule.type = CSS_RULE_STYLE;
+		if (prelude_begin >= prelude_end) {
+			errors.add(begin_of(stop), "a rule needs a selector");
+			return after;
+		}
+		if (!css_parse_selector_list_range(tokens, prelude_begin, prelude_end, rule.selectors, p_parent)) {
+			errors.add(begin_of(prelude_begin), "invalid selector, rule ignored");
+			return after;
+		}
+		rule.span.begin = begin_of(prelude_begin);
+		rule.span.end = block_span(stop, close, p_end).end;
+		rule.prelude_span.begin = begin_of(prelude_begin);
+		rule.prelude_span.end = end_of(prelude_end - 1);
+		rule.block_span = block_span(stop, close, p_end);
+
+		const int index = new_rule();
+		parse_block_contents(stop + 1, close, rule.declarations, &rule.nested_rules, &rule.selectors);
+		sheet.rules.write[index] = rule;
+		r_out.push_back(index);
+		return after;
+	}
+
+	// The rules of a rule list in tokens [i, p_end), appended to r_out.
+	void parse_rule_list(int i, int p_end, bool p_top_level, Vector<int> &r_out) {
+		while (i < p_end) {
+			const CssTokenType type = T[i].type;
+			if (type == CSS_TOKEN_WHITESPACE || ((type == CSS_TOKEN_CDO || type == CSS_TOKEN_CDC) && p_top_level)) {
+				i++;
+				continue;
+			}
+			if (type == CSS_TOKEN_AT_KEYWORD) {
+				i = parse_at_rule(i, p_end, nullptr, r_out);
+			} else if (type == CSS_TOKEN_SEMICOLON) {
+				i++; // Stray ';'.
+			} else {
+				i = parse_qualified_rule(i, p_end, nullptr, r_out);
+			}
+		}
+	}
+
+	// @keyframes block: `<selector> { declarations }` items.
+	void parse_keyframes(int i, int p_end, Vector<CssKeyframe> &r_keyframes) {
+		while (i < p_end) {
+			if (T[i].type == CSS_TOKEN_WHITESPACE || T[i].type == CSS_TOKEN_SEMICOLON) {
+				i++;
+				continue;
+			}
+			const int stop = scan_prelude(i, p_end, false);
+			if (stop >= p_end) {
+				errors.add(begin_of(i), "unexpected end of input in @keyframes");
+				return;
+			}
+			const int close = find_block_end(stop, p_end);
+			const int after = close < p_end ? close + 1 : p_end;
+
+			CssKeyframe keyframe;
+			bool valid = true;
+			int part_begin = i;
+			for (int j = i; j <= stop && valid; j++) {
+				if (j == stop || T[j].type == CSS_TOKEN_COMMA) {
+					int b = part_begin, e = j;
+					trim(b, e);
+					if (e - b == 1 && T[b].type == CSS_TOKEN_IDENT && T[b].value.to_lower() == "from") {
+						keyframe.offsets.push_back(0.0f);
+					} else if (e - b == 1 && T[b].type == CSS_TOKEN_IDENT && T[b].value.to_lower() == "to") {
+						keyframe.offsets.push_back(1.0f);
+					} else if (e - b == 1 && T[b].type == CSS_TOKEN_PERCENTAGE && T[b].number >= 0.0 && T[b].number <= 100.0) {
+						keyframe.offsets.push_back((float)(T[b].number / 100.0));
+					} else {
+						valid = false;
+					}
+					part_begin = j + 1;
+				}
+			}
+			if (!valid) {
+				errors.add(begin_of(i), "invalid keyframe selector, keyframe ignored");
+			} else {
+				int b = i, e = stop;
+				trim(b, e);
+				keyframe.span.begin = begin_of(b);
+				keyframe.span.end = block_span(stop, close, p_end).end;
+				parse_block_contents(stop + 1, close, keyframe.declarations, nullptr, nullptr);
+				r_keyframes.push_back(keyframe);
+			}
+			i = after;
+		}
+	}
+
+	static bool is_conditional_group(const String &p_name) {
+		return p_name == "media" || p_name == "container" || p_name == "supports";
+	}
+
+	// An at-rule. p_parent: the enclosing style rule's selectors for an at-rule nested in one. Returns the index after it.
+	int parse_at_rule(int i, int p_end, const SelectorList *p_parent, Vector<int> &r_out) {
+		const String name = T[i].value.to_lower();
+		const int stop = scan_prelude(i + 1, p_end, true);
+		int prelude_begin = i + 1;
+		int prelude_end = stop;
+		trim(prelude_begin, prelude_end);
+
+		const bool has_block = stop < p_end && T[stop].type == CSS_TOKEN_OPEN_CURLY;
+		int close = stop;
+		if (has_block) {
+			close = find_block_end(stop, p_end);
+			if (close >= p_end) {
+				errors.add(end_of(p_end - 1), "unclosed block, expected '}'");
+			}
+		}
+		int after = has_block ? (close < p_end ? close + 1 : p_end) : (stop < p_end ? stop + 1 : p_end);
+
+		CssRule rule;
+		rule.at_name = StringName(name);
+		rule.span.begin = begin_of(i);
+		if (has_block) {
+			rule.block_span = block_span(stop, close, p_end);
+			rule.span.end = rule.block_span.end;
+		} else {
+			rule.span.end = stop < p_end ? end_of(stop) : (p_end > i ? end_of(p_end - 1) : end_of(i));
+		}
+		if (prelude_begin < prelude_end) {
+			rule.prelude_span.begin = begin_of(prelude_begin);
+			rule.prelude_span.end = end_of(prelude_end - 1);
+			for (int k = prelude_begin; k < prelude_end; k++) {
+				rule.prelude.push_back(T[k]);
+			}
+		} else {
+			rule.prelude_span.begin = rule.prelude_span.end = end_of(i);
+		}
+
+		const int body_end = has_block ? close : stop;
+		bool keep = true;
+		const int index = new_rule();
+
+		if (is_conditional_group(name)) {
+			rule.type = name == "media" ? CSS_RULE_MEDIA : (name == "container" ? CSS_RULE_CONTAINER : CSS_RULE_SUPPORTS);
+			if (!has_block) {
+				errors.add(begin_of(i), "@" + name + " needs a block");
+				keep = false;
+			} else {
+				if (rule.type == CSS_RULE_CONTAINER && !rule.prelude.is_empty()) {
+					// <container-name>? <container-condition>
+					const CssToken &first = rule.prelude[0];
+					if (first.type == CSS_TOKEN_IDENT && first.value.to_lower() != "not") {
+						int next = 1;
+						while (next < rule.prelude.size() && rule.prelude[next].type == CSS_TOKEN_WHITESPACE) {
+							next++;
+						}
+						if (next < rule.prelude.size() && next > 1 && (rule.prelude[next].type == CSS_TOKEN_OPEN_PAREN || rule.prelude[next].type == CSS_TOKEN_FUNCTION)) {
+							rule.name = first.value;
+						}
+					}
+				}
+				if (p_parent) {
+					// Declarations directly in the block apply to the parent rule's element: a synthetic `&` rule holds them.
+					CssRule inner;
+					inner.type = CSS_RULE_STYLE;
+					inner.span = rule.block_span;
+					inner.block_span = rule.block_span;
+					css_make_nesting_selector(*p_parent, inner.selectors);
+					const int inner_index = new_rule();
+					parse_block_contents(stop + 1, body_end, inner.declarations, &inner.nested_rules, &inner.selectors);
+					sheet.rules.write[inner_index] = inner;
+					rule.child_rules.push_back(inner_index);
+				} else {
+					parse_rule_list(stop + 1, body_end, false, rule.child_rules);
+				}
+			}
+		} else if (name == "keyframes" || name == "-webkit-keyframes") {
+			rule.type = CSS_RULE_KEYFRAMES;
+			if (!has_block || rule.prelude.size() != 1 || (rule.prelude[0].type != CSS_TOKEN_IDENT && rule.prelude[0].type != CSS_TOKEN_STRING)) {
+				errors.add(begin_of(i), "@keyframes needs a name and a block");
+				keep = false;
+			} else {
+				rule.name = rule.prelude[0].value;
+				parse_keyframes(stop + 1, body_end, rule.keyframes);
+			}
+		} else if (name == "font-face") {
+			rule.type = CSS_RULE_FONT_FACE;
+			if (!has_block) {
+				errors.add(begin_of(i), "@font-face needs a block");
+				keep = false;
+			} else {
+				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
+			}
+		} else if (name == "property") {
+			rule.type = CSS_RULE_PROPERTY;
+			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT || !rule.prelude[0].value.begins_with("--")) {
+				errors.add(begin_of(i), "@property needs a custom property name and a block");
+				keep = false;
+			} else {
+				rule.name = rule.prelude[0].value;
+				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
+			}
+		} else if (name == "import") {
+			rule.type = CSS_RULE_IMPORT;
+			if (has_block || rule.prelude.is_empty() || (rule.prelude[0].type != CSS_TOKEN_URL && rule.prelude[0].type != CSS_TOKEN_STRING && !(rule.prelude[0].type == CSS_TOKEN_FUNCTION && rule.prelude[0].value.to_lower() == "url"))) {
+				errors.add(begin_of(i), "@import needs a url or a string");
+				keep = false;
+			} else if (rule.prelude[0].type == CSS_TOKEN_FUNCTION) {
+				// url("...") with a quoted string: the argument is the next token.
+				for (int k = 1; k < rule.prelude.size(); k++) {
+					if (rule.prelude[k].type == CSS_TOKEN_STRING) {
+						rule.name = rule.prelude[k].value;
+						break;
+					}
+				}
+			} else {
+				rule.name = rule.prelude[0].value;
+			}
+		} else {
+			rule.type = CSS_RULE_UNKNOWN_AT;
+			if (name == "layer" && has_block) {
+				parse_rule_list(stop + 1, body_end, false, rule.child_rules);
+			}
+		}
+
+		if (keep) {
+			sheet.rules.write[index] = rule;
+			r_out.push_back(index);
+		} else {
+			// Every rejection happens before any child rule is parsed, so the reserved slot is the last one.
+			sheet.rules.resize(index);
+		}
+		return after;
+	}
+
+public:
+	StyleSheetParser(CssStyleSheetData &r_sheet, const CssTokenList &p_tokens, ErrorSink &p_errors) :
+			sheet(r_sheet), tokens(p_tokens), T(p_tokens.ptr()), count(p_tokens.size() - 1), errors(p_errors), source_length(r_sheet.source.length()) {}
+
+	void parse() {
+		parse_rule_list(0, count, true, sheet.top_level);
+	}
+
+	void parse_declarations(Vector<CssDeclaration> &r_out) {
+		parse_block_contents(0, count, r_out, nullptr, nullptr);
+	}
+};
+
+} // namespace
+
+void css_tokenize(const String &p_source, CssTokenList &r_tokens) {
+	r_tokens.clear();
+	Tokenizer tokenizer(p_source, r_tokens, nullptr);
+	tokenizer.run();
+}
+
+void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet) {
+	r_sheet.source = p_source;
+	r_sheet.rules.clear();
+	r_sheet.top_level.clear();
+	r_sheet.errors.clear();
+
+	ErrorSink errors;
+	errors.source = p_source.get_data();
+	errors.length = p_source.length();
+	errors.out = &r_sheet.errors;
+
+	CssTokenList tokens;
+	Tokenizer tokenizer(p_source, tokens, &errors);
+	tokenizer.run();
+
+	StyleSheetParser parser(r_sheet, tokens, errors);
+	parser.parse();
+}
+
+void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations) {
+	r_declarations.clear();
+	CssTokenList tokens;
+	Tokenizer tokenizer(p_source, tokens, nullptr);
+	tokenizer.run();
+
+	CssStyleSheetData scratch;
+	scratch.source = p_source;
+	ErrorSink errors; // No sink: errors in a style attribute are dropped.
+	StyleSheetParser parser(scratch, tokens, errors);
+	parser.parse_declarations(r_declarations);
+}
+
+} // namespace HtmlUI

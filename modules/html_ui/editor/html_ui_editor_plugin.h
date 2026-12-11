@@ -1,0 +1,272 @@
+/**************************************************************************/
+/*  html_ui_editor_plugin.h                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "html_source_tree.h"
+#include "source_edit.h"
+
+#include "core/templates/hash_map.h"
+#include "editor/docks/editor_dock.h"
+#include "editor/plugins/editor_plugin.h"
+
+// The "UI" main screen: a live preview of an .html document, its DOM tree, a styles panel, attributes and events,
+// an element palette and the source text. Every edit is a text patch (html_source_patcher / css_source_patcher)
+// applied to the file, so the source stays the truth; the file is saved and the preview reloaded after each one.
+//
+// The preview is an HtmlView created through ClassDB and driven only through the script API in DESIGN.md (calls by
+// name), so this file needs none of the view package's headers. See the report of the editor package for the exact
+// methods used.
+
+class Button;
+class CheckButton;
+class CodeEdit;
+class ItemList;
+class LineEdit;
+class OptionButton;
+class ScrollContainer;
+class SpinBox;
+class TabContainer;
+class Timer;
+class Tree;
+class TreeItem;
+class Label;
+
+// Draws the devtools-style highlight of the selected element in the preview's coordinate space.
+class HtmlUIOverlay : public Control {
+	GDCLASS(HtmlUIOverlay, Control);
+
+public:
+	struct Box {
+		Rect2 border_box; // View space.
+		float margin[4] = {}; // top, right, bottom, left.
+		float border[4] = {};
+		float padding[4] = {};
+	};
+
+private:
+	bool has_selection = false;
+	Box selection;
+	bool has_hover = false;
+	Rect2 hover;
+	String label;
+	Rect2 container_content; // Flex and grid overlays.
+	Vector<Rect2> flex_items;
+	bool is_flex = false;
+	Vector<float> grid_column_lines; // Absolute x.
+	Vector<float> grid_row_lines; // Absolute y.
+	float zoom = 1.0;
+
+protected:
+	void _notification(int p_what);
+
+public:
+	void set_selection(const Box &p_box, const String &p_label);
+	void clear_selection();
+	void set_hover(const Rect2 &p_rect);
+	void clear_hover();
+	void set_flex(const Rect2 &p_content, const Vector<Rect2> &p_items);
+	void set_grid(const Rect2 &p_content, const Vector<float> &p_columns, const Vector<float> &p_rows);
+	void clear_layout_overlays();
+	void set_zoom(float p_zoom);
+
+	HtmlUIOverlay();
+};
+
+// The margin / border / padding / content numbers of the selected element.
+class HtmlUIBoxModel : public Control {
+	GDCLASS(HtmlUIBoxModel, Control);
+
+	HtmlUIOverlay::Box box;
+	bool valid = false;
+
+protected:
+	void _notification(int p_what);
+
+public:
+	void set_box(const HtmlUIOverlay::Box &p_box);
+	void clear();
+	virtual Size2 get_minimum_size() const override;
+	HtmlUIBoxModel();
+};
+
+class HtmlUIEditor : public EditorDock {
+	GDCLASS(HtmlUIEditor, EditorDock);
+
+	enum PanelTab {
+		TAB_STYLES,
+		TAB_ATTRIBUTES,
+		TAB_EVENTS,
+	};
+
+	String path;
+	String source;
+	HtmlUI::HtmlSourceTree tree;
+	Ref<Resource> document;
+	int selected_node = -1;
+	bool updating_ui = false;
+	int pending_select_offset = -1; // After the next rescan, select the element whose start tag begins here.
+
+	// Preview.
+	Control *view = nullptr;
+	Control *stage = nullptr;
+	Control *holder = nullptr;
+	HtmlUIOverlay *overlay = nullptr;
+	ScrollContainer *preview_scroll = nullptr;
+	Label *preview_message = nullptr;
+	OptionButton *device_option = nullptr;
+	SpinBox *width_spin = nullptr;
+	SpinBox *height_spin = nullptr;
+	OptionButton *zoom_option = nullptr;
+	float zoom = 1.0;
+	bool zoom_fit = true;
+
+	// Left.
+	Tree *dom_tree = nullptr;
+	HashMap<int, TreeItem *> dom_items;
+	ItemList *palette = nullptr;
+
+	// Right.
+	TabContainer *tabs = nullptr;
+	Tree *styles_tree = nullptr;
+	LineEdit *new_property_name = nullptr;
+	LineEdit *new_property_value = nullptr;
+	HtmlUIBoxModel *box_model = nullptr;
+	Tree *attributes_tree = nullptr;
+	LineEdit *new_attribute_name = nullptr;
+	LineEdit *new_attribute_value = nullptr;
+	LineEdit *element_text = nullptr;
+	Tree *events_tree = nullptr;
+
+	// Source.
+	CheckButton *source_toggle = nullptr;
+	CodeEdit *code_edit = nullptr;
+	Timer *source_timer = nullptr;
+	Label *file_label = nullptr;
+	Label *status_label = nullptr;
+
+	Vector<Dictionary> matched; // The entries listed in the styles tree, by index.
+
+	void _build_ui();
+	void _reload_from_disk();
+	void _rescan();
+	void _reload_preview();
+	void _refresh_all();
+	void _refresh_dom_tree();
+	void _refresh_selection_panels();
+	void _refresh_styles();
+	void _refresh_attributes();
+	void _refresh_events();
+	void _refresh_overlay();
+	void _update_stage_size();
+	void _apply_zoom();
+	void _show_status(const String &p_message, bool p_error = false);
+
+	void _file_changed_on_disk(const PackedStringArray &p_resources);
+	void _device_selected(int p_index);
+	void _size_changed(double p_value);
+	void _zoom_selected(int p_index);
+	void _preview_resized();
+	void _source_toggled(bool p_on);
+	void _source_text_changed();
+	void _source_edited();
+
+	void _dom_item_selected();
+	Variant _dom_get_drag_data(const Point2 &p_point, Control *p_from);
+	bool _dom_can_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from) const;
+	void _dom_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from);
+	void _delete_selected();
+	void _duplicate_selected();
+	void _move_selected(int p_direction);
+	void _palette_insert(bool p_inside);
+	void _palette_activated(int p_index);
+
+	void _on_html_event(const Variant &p_event);
+	int _node_for_element(const Variant &p_element) const;
+	Variant _element_for_node(int p_node) const;
+	void _select_node(int p_node, bool p_update_tree = true);
+
+	void _styles_item_edited();
+	void _styles_add_inline();
+	void _write_style(const Dictionary &p_entry, const String &p_property, const String &p_value);
+	void _attributes_item_edited();
+	void _attributes_button(Object *p_item, int p_column, int p_id, int p_mouse_button);
+	void _attribute_add();
+	void _element_text_submitted(const String &p_text);
+	void _events_button(Object *p_item, int p_column, int p_id, int p_mouse_button);
+	void _events_item_edited();
+	void _connect_event(const String &p_type);
+	void _disconnect_event(const String &p_type);
+	void _request_script_stub(const String &p_method);
+
+	// Commits `p_new_source` as one undoable step on the document.
+	void _commit_source(const String &p_action, const String &p_new_source);
+	void _apply_html_edits(const String &p_action, const Vector<HtmlUI::SourceEdit> &p_edits, const String &p_error);
+	void _commit_file_text(const String &p_action, const String &p_file, const String &p_old_text, const String &p_new_text);
+	void _write_file(const String &p_file, const String &p_text);
+
+	String _computed(const Variant &p_element, const String &p_property) const;
+	bool _read_box(const Variant &p_element, HtmlUIOverlay::Box &r_box) const;
+	String _node_label(int p_node) const;
+	int _find_style_element(int p_nth) const;
+
+protected:
+	static void _bind_methods();
+	void _notification(int p_what);
+
+public:
+	// Bound for undo/redo: set the text of a file (this document, or a linked stylesheet).
+	void set_file_text(const String &p_path, const String &p_text);
+
+	void edit_document(const Ref<Resource> &p_document);
+	void clear_document();
+	bool is_editing(const Object *p_object) const;
+
+	HtmlUIEditor();
+};
+
+class HtmlUIEditorPlugin : public EditorPlugin {
+	GDCLASS(HtmlUIEditorPlugin, EditorPlugin);
+
+	HtmlUIEditor *editor = nullptr;
+
+public:
+	virtual String get_plugin_name() const override { return "UI"; }
+	virtual bool handles(Object *p_object) const override;
+	virtual void edit(Object *p_object) override;
+	virtual void make_visible(bool p_visible) override;
+	virtual void set_current() override;
+	virtual void clear() override;
+
+	HtmlUIEditorPlugin();
+};
+
+// register_types.cpp adds the plugin with EditorPlugins::add_by_type<HtmlUIEditorPlugin>() at
+// MODULE_INITIALIZATION_LEVEL_EDITOR.

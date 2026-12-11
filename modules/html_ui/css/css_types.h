@@ -1,0 +1,267 @@
+/**************************************************************************/
+/*  css_types.h                                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../dom/html_dom.h"
+
+#include "core/object/ref_counted.h"
+#include "core/templates/vector.h"
+
+// CSS syntax (CSS Syntax Level 3) tokens, the stylesheet AST and parsed selectors.
+// Contract file: changing a declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
+
+namespace HtmlUI {
+
+enum CssTokenType : uint8_t {
+	CSS_TOKEN_IDENT,
+	CSS_TOKEN_FUNCTION, // value = name, without "(". The function's arguments follow as tokens up to the matching CSS_TOKEN_CLOSE_PAREN.
+	CSS_TOKEN_AT_KEYWORD,
+	CSS_TOKEN_HASH, // value without '#'; hash_is_id per spec.
+	CSS_TOKEN_STRING,
+	CSS_TOKEN_BAD_STRING,
+	CSS_TOKEN_URL,
+	CSS_TOKEN_BAD_URL,
+	CSS_TOKEN_DELIM, // value = the one code point.
+	CSS_TOKEN_NUMBER,
+	CSS_TOKEN_PERCENTAGE,
+	CSS_TOKEN_DIMENSION, // number + unit (lower-cased).
+	CSS_TOKEN_WHITESPACE,
+	CSS_TOKEN_CDO,
+	CSS_TOKEN_CDC,
+	CSS_TOKEN_COLON,
+	CSS_TOKEN_SEMICOLON,
+	CSS_TOKEN_COMMA,
+	CSS_TOKEN_OPEN_SQUARE,
+	CSS_TOKEN_CLOSE_SQUARE,
+	CSS_TOKEN_OPEN_PAREN,
+	CSS_TOKEN_CLOSE_PAREN,
+	CSS_TOKEN_OPEN_CURLY,
+	CSS_TOKEN_CLOSE_CURLY,
+	CSS_TOKEN_EOF,
+};
+
+struct CssToken {
+	CssTokenType type = CSS_TOKEN_EOF;
+	bool number_is_integer = false;
+	bool hash_is_id = false;
+	double number = 0.0;
+	String value; // Ident/function/at-keyword name, string contents, url, unit, delim code point; for NUMBER and PERCENTAGE the number as written ("+5", "1.50").
+	SourceSpan span;
+};
+
+typedef Vector<CssToken> CssTokenList;
+
+struct CssDeclaration {
+	StringName name; // Lower-cased, except custom properties ("--foo"), which keep their case.
+	CssTokenList value; // Trimmed of whitespace and of "!important".
+	bool important = false;
+	SourceSpan span; // Whole declaration, through its ';' if present.
+	SourceSpan value_span;
+};
+
+// ---- Selectors (Selectors Level 4 subset; :has() later) ----
+
+enum SimpleSelectorType : uint8_t {
+	SEL_UNIVERSAL,
+	SEL_TYPE, // name = tag
+	SEL_ID,
+	SEL_CLASS,
+	SEL_ATTRIBUTE, // name, attr_op, value, case_insensitive
+	SEL_PSEUDO_CLASS, // pseudo, plus argument for nth-*, :not(), :is(), :where(), :lang(), :dir()
+	SEL_PSEUDO_ELEMENT, // ::before, ::after, ::placeholder, ::selection, ::marker (on the compound's subject)
+};
+
+enum AttributeOp : uint8_t {
+	ATTR_EXISTS,
+	ATTR_EQUALS, // =
+	ATTR_INCLUDES, // ~=
+	ATTR_DASH_MATCH, // |=
+	ATTR_PREFIX, // ^=
+	ATTR_SUFFIX, // $=
+	ATTR_SUBSTRING, // *=
+};
+
+enum PseudoClass : uint8_t {
+	PSEUDO_NONE,
+	PSEUDO_ROOT,
+	PSEUDO_EMPTY,
+	PSEUDO_FIRST_CHILD,
+	PSEUDO_LAST_CHILD,
+	PSEUDO_ONLY_CHILD,
+	PSEUDO_FIRST_OF_TYPE,
+	PSEUDO_LAST_OF_TYPE,
+	PSEUDO_ONLY_OF_TYPE,
+	PSEUDO_NTH_CHILD,
+	PSEUDO_NTH_LAST_CHILD,
+	PSEUDO_NTH_OF_TYPE,
+	PSEUDO_NTH_LAST_OF_TYPE,
+	PSEUDO_HOVER,
+	PSEUDO_ACTIVE,
+	PSEUDO_FOCUS,
+	PSEUDO_FOCUS_VISIBLE,
+	PSEUDO_FOCUS_WITHIN,
+	PSEUDO_CHECKED,
+	PSEUDO_DISABLED,
+	PSEUDO_ENABLED,
+	PSEUDO_TARGET,
+	PSEUDO_NOT,
+	PSEUDO_IS,
+	PSEUDO_WHERE,
+	PSEUDO_LINK,
+	PSEUDO_VISITED,
+	PSEUDO_PLACEHOLDER_SHOWN,
+	PSEUDO_LANG,
+	PSEUDO_DIR,
+	PSEUDO_GAMEPAD, // -godot-gamepad: focus moved by gamepad navigation (extension, prefixed in CSS as :-godot-gamepad).
+	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
+};
+
+enum PseudoElement : uint8_t {
+	PSEUDO_ELEMENT_NONE,
+	PSEUDO_ELEMENT_BEFORE,
+	PSEUDO_ELEMENT_AFTER,
+	PSEUDO_ELEMENT_PLACEHOLDER,
+	PSEUDO_ELEMENT_SELECTION,
+	PSEUDO_ELEMENT_MARKER,
+};
+
+struct SelectorList;
+
+struct SimpleSelector {
+	SimpleSelectorType type = SEL_UNIVERSAL;
+	AttributeOp attr_op = ATTR_EXISTS;
+	bool case_insensitive = false;
+	PseudoClass pseudo = PSEUDO_NONE;
+	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
+	StringName name;
+	String value;
+	int32_t nth_a = 0; // An+B for nth-*.
+	int32_t nth_b = 0;
+	Ref<RefCounted> argument_holder; // Owns `argument` (a SelectorList) for :not()/:is()/:where()/nth-child(of S).
+	const SelectorList *argument = nullptr;
+};
+
+enum Combinator : uint8_t {
+	COMBINATOR_NONE, // First compound (leftmost).
+	COMBINATOR_DESCENDANT,
+	COMBINATOR_CHILD, // >
+	COMBINATOR_NEXT_SIBLING, // +
+	COMBINATOR_SUBSEQUENT_SIBLING, // ~
+};
+
+struct CompoundSelector {
+	Combinator combinator = COMBINATOR_NONE; // How this compound relates to the one before it (to its left).
+	Vector<SimpleSelector> simple;
+};
+
+struct Selector {
+	Vector<CompoundSelector> compounds; // Left to right; the last is the subject.
+	uint32_t specificity = 0; // (a << 20) | (b << 10) | c, each clamped to 1023.
+	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
+	uint32_t ancestor_hashes[4] = {}; // Bloom filter hints (ids/classes/tags of required ancestors), 0 = unused.
+};
+
+struct SelectorList {
+	Vector<Selector> selectors;
+};
+
+// ---- Stylesheet AST ----
+
+enum CssRuleType : uint8_t {
+	CSS_RULE_STYLE,
+	CSS_RULE_MEDIA,
+	CSS_RULE_CONTAINER,
+	CSS_RULE_SUPPORTS,
+	CSS_RULE_KEYFRAMES,
+	CSS_RULE_FONT_FACE,
+	CSS_RULE_IMPORT,
+	CSS_RULE_PROPERTY, // @property
+	CSS_RULE_UNKNOWN_AT, // Kept for round-tripping; ignored by the cascade.
+};
+
+struct CssKeyframe {
+	Vector<float> offsets; // 0..1, "from"=0, "to"=1.
+	Vector<CssDeclaration> declarations;
+	SourceSpan span;
+};
+
+struct CssRule {
+	CssRuleType type = CSS_RULE_STYLE;
+	SourceSpan span; // Whole rule.
+	SourceSpan prelude_span; // Selector text or at-rule prelude.
+	SourceSpan block_span; // Between and including the braces.
+
+	// CSS_RULE_STYLE.
+	SelectorList selectors;
+	Vector<CssDeclaration> declarations;
+	Vector<int> nested_rules; // Indices into CssStyleSheetData::rules (CSS nesting, '&').
+
+	// At-rules.
+	StringName at_name; // "media", "keyframes", ...
+	CssTokenList prelude; // Raw prelude tokens (media query list, keyframes name, container query, import url...).
+	Vector<int> child_rules; // @media/@container/@supports bodies: indices into CssStyleSheetData::rules.
+	Vector<CssKeyframe> keyframes; // @keyframes.
+	String name; // @keyframes / @container name, @property name.
+};
+
+// A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.
+struct CssStyleSheetData {
+	String source;
+	String source_path; // res:// path, or "" for inline <style>.
+	Vector<CssRule> rules;
+	Vector<int> top_level;
+	Vector<String> errors; // "line:col: message", for the editor.
+};
+
+enum CascadeOrigin : uint8_t {
+	ORIGIN_USER_AGENT,
+	ORIGIN_AUTHOR,
+	ORIGIN_INLINE, // style="" attribute; also script-set element.style values.
+	ORIGIN_ANIMATION,
+	ORIGIN_TRANSITION,
+};
+
+// ---- Parsing entry points (css/css_parser.cpp) ----
+
+void css_tokenize(const String &p_source, CssTokenList &r_tokens); // Never fails; follows CSS Syntax 3 error recovery.
+void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet);
+void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations); // style="" attribute.
+bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list); // css/selectors.cpp
+bool css_parse_selector_list(const String &p_text, SelectorList &r_list);
+// The hash a Selector::ancestor_hashes entry holds for an id ('#'), class ('.') or type (any other char, use 't') name, and so
+// the one to put in a Bloom filter for each ancestor of the element being matched (css/selectors.cpp: FNV-1a over the name's
+// code points, seeded per kind, never 0).
+uint32_t css_ancestor_hash(char p_kind, const StringName &p_name);
+// Selector matching (css/selectors.cpp). p_scope is the :scope element or INVALID_NODE.
+bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
+bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
+
+} // namespace HtmlUI

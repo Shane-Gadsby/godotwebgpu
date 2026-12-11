@@ -1,0 +1,276 @@
+/**************************************************************************/
+/*  layout_internal.h                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "layout_tree.h"
+
+#include "core/math/math_funcs.h"
+#include "scene/resources/font.h"
+
+// Internal declarations shared by the flow work package's layout files (box_tree.cpp, layout_engine.cpp, block_layout.cpp,
+// inline_layout.cpp, positioned_layout.cpp). Not a contract header: nothing outside layout/ includes it.
+//
+// Conventions (see also layout_tree.h):
+// - layout_box() lays a box out with its border box's top-left at (0, 0); descendants are in the same frame, and the
+//   caller then moves the box into place with move_box(). Every layout function therefore starts by resetting
+//   border_rect.position to the origin.
+// - Sizes are snapped to 1/64 px like Chrome's LayoutUnit where it matters.
+
+namespace HtmlUI {
+
+// 64-bit hash combining (cache keys: a collision would show the wrong text, so 32 bits are not enough).
+_FORCE_INLINE_ uint64_t mix64(uint64_t p_hash, uint64_t p_value) {
+	uint64_t h = (p_hash ^ p_value) * 0x9E3779B97F4A7C15ull;
+	return h ^ (h >> 29);
+}
+
+_FORCE_INLINE_ float snap_lu(float p_v) {
+	return Math::round(p_v * 64.0f) / 64.0f;
+}
+_FORCE_INLINE_ float floor_lu(float p_v) {
+	return Math::floor(p_v * 64.0f) / 64.0f;
+}
+_FORCE_INLINE_ float ceil_lu(float p_v) {
+	return Math::ceil(p_v * 64.0f - 0.01f) / 64.0f;
+}
+
+// Resolves a <length-percentage> (FIXED kind only; keywords give 0) against a basis; basis < 0 counts percentages as 0.
+_FORCE_INLINE_ float resolve_len(const Length &p_len, float p_basis) {
+	return p_len.kind == Length::FIXED ? p_len.resolve(p_basis) : 0.0f;
+}
+
+// CSS 2 section 8.3.1: a collapsing margin is the largest positive plus the most negative of the adjoining margins.
+struct MarginStrut {
+	float pos = 0.0f;
+	float neg = 0.0f;
+	void add(float p_margin) {
+		if (p_margin >= 0.0f) {
+			pos = MAX(pos, p_margin);
+		} else {
+			neg = MIN(neg, p_margin);
+		}
+	}
+	void merge(const MarginStrut &p_other) {
+		pos = MAX(pos, p_other.pos);
+		neg = MIN(neg, p_other.neg);
+	}
+	float value() const { return pos + neg; }
+};
+
+// What a block box tells its parent about its margins.
+struct BlockMargins {
+	MarginStrut top; // the box's own top margin collapsed with its first in-flow child's, when they are adjoining
+	MarginStrut bottom; // likewise at the bottom
+	bool through = false; // top and bottom margins are adjoining (an empty box): they collapse together
+};
+
+// Font metrics the way Chrome rounds them: ascent and descent are whole pixels.
+struct FontMetricsPx {
+	float ascent = 0.0f;
+	float descent = 0.0f;
+	float ascent_exact = 0.0f; // before rounding
+	float x_height = 0.0f;
+	float cap_height = 0.0f;
+	float zero_advance = 0.0f;
+	int size = 16; // The integer size handed to the TextServer.
+	Ref<Font> font;
+};
+
+// Measures the font a style resolves to (cached per family/weight/style/size). Shared by layout and the style engine's
+// font metrics provider (ex, ch, cap, lh and line-height: normal).
+FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
+void clear_font_metrics_cache();
+
+enum IntrinsicMode : uint8_t {
+	INTRINSIC_MIN,
+	INTRINSIC_MAX,
+};
+
+// CSS 2 section 9.5: the floats of one block formatting context, as margin boxes in the frame of the context's root box
+// (its border box's top-left is the origin; layout_box() lays boxes out in such a frame, see the conventions above).
+struct FloatContext {
+	struct Rec {
+		Rect2 rect; // margin box
+		bool left = true;
+	};
+	LocalVector<Rec> floats;
+	float last_top = -1e30f; // rule 5: a float's top is not above an earlier float's top
+
+	// Narrows [r_left, r_right] by the floats that overlap the band [p_y0, p_y1).
+	void bounds(float p_y0, float p_y1, float &r_left, float &r_right) const {
+		if (p_y1 <= p_y0) {
+			p_y1 = p_y0 + 0.001f;
+		}
+		for (const Rec &f : floats) {
+			if (f.rect.size.x <= 0.0f || f.rect.size.y <= 0.0f || f.rect.position.y >= p_y1 || f.rect.position.y + f.rect.size.y <= p_y0) {
+				continue;
+			}
+			if (f.left) {
+				r_left = MAX(r_left, f.rect.position.x + f.rect.size.x);
+			} else {
+				r_right = MIN(r_right, f.rect.position.x);
+			}
+		}
+	}
+	// The smallest bottom edge, below p_y0, of a float that overlaps the band; INFINITY when none does.
+	float next_bottom(float p_y0, float p_y1) const {
+		if (p_y1 <= p_y0) {
+			p_y1 = p_y0 + 0.001f;
+		}
+		float best = INFINITY;
+		for (const Rec &f : floats) {
+			if (f.rect.size.x <= 0.0f || f.rect.size.y <= 0.0f || f.rect.position.y >= p_y1 || f.rect.position.y + f.rect.size.y <= p_y0) {
+				continue;
+			}
+			best = MIN(best, f.rect.position.y + f.rect.size.y);
+		}
+		return best;
+	}
+	// The top-left of a new float's margin box of size p_size between p_cb_left and p_cb_right, not above p_y_min
+	// (CSS 2 section 9.5.1 rules 1-9, with the float moved down until it fits beside the earlier ones).
+	Vector2 place(bool p_left, const Vector2 &p_size, float p_cb_left, float p_cb_right, float p_y_min) {
+		float y = MAX(p_y_min, last_top);
+		for (int guard = 0; guard < 1000; guard++) {
+			float l = p_cb_left, r = p_cb_right;
+			bounds(y, y + p_size.y, l, r);
+			const bool intruded = l > p_cb_left || r < p_cb_right;
+			if (!intruded || r - l >= p_size.x) {
+				float x = p_left ? l : r - p_size.x;
+				if (!intruded && p_size.x > p_cb_right - p_cb_left) {
+					x = p_left ? p_cb_left : p_cb_right - p_size.x; // wider than the containing block: overflow to the end
+				}
+				return Vector2(x, y);
+			}
+			float nb = next_bottom(y, y + p_size.y);
+			if (nb == INFINITY) {
+				return Vector2(p_left ? l : r - p_size.x, y);
+			}
+			y = nb;
+		}
+		return Vector2(p_cb_left, y);
+	}
+	void add(bool p_left, const Rect2 &p_rect) {
+		Rec r;
+		r.rect = p_rect;
+		r.left = p_left;
+		floats.push_back(r);
+		last_top = MAX(last_top, p_rect.position.y);
+	}
+	// The bottom edge of the lowest float on the sides p_clear (1 left, 2 right, 3 both) names; -INFINITY when none.
+	float clear_bottom(uint8_t p_clear) const {
+		float best = -INFINITY;
+		for (const Rec &f : floats) {
+			if ((f.left && (p_clear & 1)) || (!f.left && (p_clear & 2))) {
+				best = MAX(best, f.rect.position.y + f.rect.size.y);
+			}
+		}
+		return best;
+	}
+	float max_bottom() const {
+		float best = -INFINITY;
+		for (const Rec &f : floats) {
+			best = MAX(best, f.rect.position.y + f.rect.size.y);
+		}
+		return best;
+	}
+};
+
+class FlowCtx {
+public:
+	LayoutEngine &eng;
+	LayoutTree &tree;
+	const Dom &dom;
+	const StyleResult &styles;
+
+	explicit FlowCtx(LayoutEngine &p_engine) :
+			eng(p_engine), tree(p_engine.get_tree()), dom(p_engine.get_dom()), styles(p_engine.get_styles()) {}
+
+	_FORCE_INLINE_ Box &b(BoxId p_id) { return tree.boxes[p_id]; }
+	_FORCE_INLINE_ const ComputedStyle &st(BoxId p_id) { return *tree.boxes[p_id].style; }
+
+	// ---- box_tree.cpp ----
+	void build();
+	void rebuild_children(BoxId p_box); // Perf package: rebuilds the boxes below one element's box (incremental layout).
+	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
+
+	// ---- layout_engine.cpp ----
+	void layout_everything(const Vector2 &p_viewport);
+	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	void shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_foreign_positioned);
+	float intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode);
+	float intrinsic_contribution(BoxId p_box, IntrinsicMode p_mode, float p_cb_width); // outer (with margins), for parents
+	void resolve_edges(BoxId p_box, float p_cb_width);
+	bool is_out_of_flow(BoxId p_box); // abs/fixed or an outside list marker
+	bool is_outside_marker(BoxId p_box);
+	bool is_float(BoxId p_box); // float: left/right and not positioned absolutely
+	bool establishes_positioned_cb(BoxId p_box); // position != static or has a transform
+	float used_aspect_ratio(BoxId p_box); // 0 = none; width / height of the box-sizing box
+	FontMetricsPx font_metrics(const ComputedStyle &p_style);
+
+	// ---- block_layout.cpp ----
+	BlockMargins layout_block(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	// Lays out the block-level children of p_box (content box at p_content_left/top in the box's own frame). Returns the
+	// content height. p_top_adjoin / p_bottom_adjoin: whether the first/last child's margins may collapse through p_box.
+	float layout_block_children(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, bool p_top_adjoin, bool p_bottom_adjoin, BlockMargins &r_margins, bool &r_empty);
+	void layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	void place_outside_marker(BoxId p_marker, BoxId p_item);
+	// Block-level child placement helper shared with the ICB: resolves auto margins and returns the child's x.
+	float child_x_for(BoxId p_child, float p_content_left, float p_content_width);
+
+	// ---- inline_layout.cpp ----
+	void layout_inline(BoxId p_ifc_root, float p_content_width, float p_content_height = -1.0f); // the height: -1 = auto, for floats' percentages
+	// Floats (block_layout.cpp). The frame of the box being laid out sits at eng.float_origin in the float context's frame;
+	// p_cb_left/right and p_y_min are in the former. layout_float() lays a float out at its shrink-to-fit size and returns
+	// its margin box size; place_laid_out_float() puts it beside the earlier floats, no higher than p_y_min.
+	Vector2 layout_float(BoxId p_float, float p_cb_width, float p_cb_height);
+	void place_laid_out_float(BoxId p_float, const Vector2 &p_outer, float p_cb_left, float p_cb_right, float p_y_min);
+	void place_float(BoxId p_float, float p_cb_left, float p_cb_right, float p_y_min, float p_cb_width, float p_cb_height) {
+		place_laid_out_float(p_float, layout_float(p_float, p_cb_width, p_cb_height), p_cb_left, p_cb_right, p_y_min);
+	}
+	void inline_intrinsic(BoxId p_ifc_root, float &r_min, float &r_max);
+	void free_ifc_results(BoxId p_ifc_root);
+
+	// ---- table_layout.cpp ----
+	bool is_table_box(BoxId p_box); // display: table / inline-table
+	// Lays out the table's grid, captions, rows and cells inside its already sized border box (border_rect.size.x is set, the
+	// box's frame has its border box at the origin). Returns the content height (captions included). p_min_height: the
+	// content height the table's own `height` asks for, or -1.
+	float layout_table(BoxId p_table, float p_min_height);
+	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode); // border box
+	void resolve_collapsed_borders(BoxId p_table); // sets border_override on a border-collapse: collapse table and its cells
+
+	// ---- positioned_layout.cpp ----
+	void layout_positioned(BoxId p_cb);
+	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
+	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
+};
+
+} // namespace HtmlUI

@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlEvent" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A DOM event delivered to listeners and [code]on:[/code] handlers of an [HtmlView].
+	</brief_description>
+	<description>
+		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, transitionend and animationend.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="create" qualifiers="static">
+			<return type="HtmlEvent" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="bubbles" type="bool" default="false" />
+			<param index="2" name="cancelable" type="bool" default="false" />
+			<description>
+				Creates an event to pass to [method HtmlElement.dispatch_event].
+			</description>
+		</method>
+		<method name="stop_propagation">
+			<return type="void" />
+			<description>
+				Stops the event from reaching further elements.
+			</description>
+		</method>
+		<method name="stop_immediate_propagation">
+			<return type="void" />
+			<description>
+				Stops the event from reaching further elements and from running the remaining listeners of the current one.
+			</description>
+		</method>
+		<method name="prevent_default">
+			<return type="void" />
+			<description>
+				Cancels the default action (for example a checkbox toggling). Ignored when [member cancelable] is [code]false[/code].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="type" type="String" setter="" getter="get_type">
+			The event type, for example [code]"click"[/code].
+		</member>
+		<member name="target" type="HtmlElement" setter="" getter="get_target">
+			The element the event was dispatched to.
+		</member>
+		<member name="current_target" type="HtmlElement" setter="" getter="get_current_target">
+			The element whose listener is running.
+		</member>
+		<member name="related_target" type="HtmlElement" setter="" getter="get_related_target">
+			The other element of a mouseover, mouseout, mouseenter, mouseleave, focus or blur.
+		</member>
+		<member name="event_phase" type="int" setter="" getter="get_event_phase">
+			1 capture, 2 at target, 3 bubble.
+		</member>
+		<member name="bubbles" type="bool" setter="" getter="get_bubbles">
+
+		</member>
+		<member name="cancelable" type="bool" setter="" getter="get_cancelable">
+
+		</member>
+		<member name="default_prevented" type="bool" setter="" getter="get_default_prevented">
+
+		</member>
+		<member name="position" type="Vector2" setter="" getter="get_position">
+			Mouse position in the view.
+		</member>
+		<member name="button" type="int" setter="" getter="get_button">
+			0 left, 1 middle, 2 right.
+		</member>
+		<member name="buttons" type="int" setter="" getter="get_buttons">
+			Bit mask of held buttons: 1 left, 2 right, 4 middle.
+		</member>
+		<member name="detail" type="int" setter="" getter="get_detail">
+			Click count.
+		</member>
+		<member name="key" type="String" setter="" getter="get_key">
+			The DOM [code skip-lint]key[/code] value.
+		</member>
+		<member name="code" type="String" setter="" getter="get_code">
+			The DOM [code skip-lint]code[/code] value.
+		</member>
+		<member name="keycode" type="int" setter="" getter="get_keycode">
+			The Godot [enum Key].
+		</member>
+		<member name="repeat" type="bool" setter="" getter="get_repeat">
+
+		</member>
+		<member name="shift_key" type="bool" setter="" getter="get_shift_key">
+
+		</member>
+		<member name="ctrl_key" type="bool" setter="" getter="get_ctrl_key">
+
+		</member>
+		<member name="alt_key" type="bool" setter="" getter="get_alt_key">
+
+		</member>
+		<member name="meta_key" type="bool" setter="" getter="get_meta_key">
+
+		</member>
+		<member name="delta" type="Vector2" setter="" getter="get_delta">
+			Wheel scroll in pixels.
+		</member>
+		<member name="input_event" type="InputEvent" setter="" getter="get_input_event">
+			The Godot input event this came from, or [code]null[/code].
+		</member>
+	</members>
+	<constants>
+		<constant name="PHASE_NONE" value="0" enum="Phase">
+
+		</constant>
+		<constant name="PHASE_CAPTURING" value="1" enum="Phase">
+
+		</constant>
+		<constant name="PHASE_AT_TARGET" value="2" enum="Phase">
+
+		</constant>
+		<constant name="PHASE_BUBBLING" value="3" enum="Phase">
+
+		</constant>
+	</constants>
+</class>

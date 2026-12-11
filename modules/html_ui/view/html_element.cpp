@@ -1,0 +1,555 @@
+/**************************************************************************/
+/*  html_element.cpp                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_element.h"
+
+#include "../css/css_types.h"
+#include "html_event.h"
+#include "html_parser_decl.h"
+#include "html_view.h"
+
+#include "core/object/class_db.h"
+
+using namespace HtmlUI;
+
+#define ELEMENT_VIEW(m_ret) \
+	HtmlView *view = _view(); \
+	ERR_FAIL_NULL_V_MSG(view, m_ret, "HtmlElement is no longer valid (its element was removed or its view freed).");
+#define ELEMENT_VIEW_QUIET() \
+	HtmlView *view = _view(); \
+	if (!view) { \
+		return; /* a timer firing after its element was removed is normal in games */ \
+	}
+#define ELEMENT_VIEW_VOID() \
+	HtmlView *view = _view(); \
+	ERR_FAIL_NULL_MSG(view, "HtmlElement is no longer valid (its element was removed or its view freed).");
+
+HtmlView *HtmlElement::_view() const {
+	HtmlView *view = ObjectDB::get_instance<HtmlView>(view_id);
+	if (!view || !view->is_handle_valid(node, generation, epoch)) {
+		return nullptr;
+	}
+	return view;
+}
+
+bool HtmlElement::is_same(const Ref<HtmlElement> &p_other) const {
+	return p_other.is_valid() && view_id == p_other->view_id && node == p_other->node && generation == p_other->generation && epoch == p_other->epoch;
+}
+
+bool HtmlElement::is_valid() const {
+	return _view() != nullptr;
+}
+
+Ref<HtmlElement> HtmlElement::_wrap(NodeId p_node) const {
+	if (p_node == INVALID_NODE) {
+		return Ref<HtmlElement>();
+	}
+	HtmlView *view = ObjectDB::get_instance<HtmlView>(view_id);
+	return view ? view->get_element_handle(p_node) : Ref<HtmlElement>();
+}
+
+HtmlElement::~HtmlElement() {
+	HtmlView *view = ObjectDB::get_instance<HtmlView>(view_id);
+	if (view) {
+		HashMap<NodeId, HtmlElement *>::Iterator it = view->handles.find(node);
+		if (it && it->value == this) {
+			view->handles.remove(it);
+		}
+	}
+}
+
+String HtmlElement::get_tag_name() const {
+	ELEMENT_VIEW(String());
+	return String(view->dom.get(node).tag);
+}
+
+String HtmlElement::get_id() const {
+	ELEMENT_VIEW(String());
+	return String(view->dom.get(node).id);
+}
+
+String HtmlElement::get_attribute(const String &p_name) const {
+	ELEMENT_VIEW(String());
+	const String *v = view->dom.get_attribute(node, StringName(p_name.to_lower()));
+	return v ? *v : String();
+}
+
+void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
+	ELEMENT_VIEW_QUIET();
+	const StringName name(p_name.to_lower());
+	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
+	const String old = old_ptr ? *old_ptr : String();
+	view->dom.set_attribute(node, name, p_value);
+	view->note_node_changed(node);
+	view->components.attribute_changed(*view, node, String(name), old, p_value);
+}
+
+void HtmlElement::remove_attribute(const String &p_name) {
+	ELEMENT_VIEW_QUIET();
+	const StringName name(p_name.to_lower());
+	const String *old_ptr = view->dom.get_attribute(node, name);
+	const String old = old_ptr ? *old_ptr : String();
+	view->dom.remove_attribute(node, name);
+	view->note_node_changed(node);
+	if (old_ptr) {
+		view->components.attribute_changed(*view, node, String(name), old, String());
+	}
+}
+
+bool HtmlElement::has_attribute(const String &p_name) const {
+	ELEMENT_VIEW(false);
+	return view->dom.has_attribute(node, StringName(p_name.to_lower()));
+}
+
+String HtmlElement::_class_string() const {
+	HtmlView *view = _view();
+	if (!view) {
+		return String();
+	}
+	const String *v = view->dom.get_attribute(node, StringName("class"));
+	return v ? *v : String();
+}
+
+void HtmlElement::_set_classes(const Vector<String> &p_classes) {
+	HtmlView *view = _view();
+	ERR_FAIL_NULL(view);
+	if (p_classes.is_empty()) {
+		view->dom.remove_attribute(node, StringName("class"));
+	} else {
+		view->dom.set_attribute(node, StringName("class"), String(" ").join(p_classes));
+	}
+}
+
+void HtmlElement::add_class(const String &p_class) {
+	ELEMENT_VIEW_QUIET();
+	ERR_FAIL_COND_MSG(p_class.is_empty() || p_class.contains_char(' '), "A class name must be one non-empty token.");
+	if (view->dom.has_class(node, StringName(p_class))) {
+		return;
+	}
+	Vector<String> classes = _class_string().split_spaces();
+	classes.push_back(p_class);
+	_set_classes(classes);
+}
+
+void HtmlElement::remove_class(const String &p_class) {
+	ELEMENT_VIEW_QUIET();
+	Vector<String> classes = _class_string().split_spaces();
+	Vector<String> kept;
+	bool found = false;
+	for (const String &c : classes) {
+		if (c == p_class) {
+			found = true;
+		} else {
+			kept.push_back(c);
+		}
+	}
+	if (found) {
+		_set_classes(kept);
+	}
+}
+
+bool HtmlElement::toggle_class(const String &p_class, const Variant &p_force) {
+	HtmlView *view = _view();
+	if (!view) {
+		return false;
+	}
+	const bool has = view->dom.has_class(node, StringName(p_class));
+	const bool want = p_force.get_type() == Variant::NIL ? !has : bool(p_force);
+	if (want && !has) {
+		add_class(p_class);
+	} else if (!want && has) {
+		remove_class(p_class);
+	}
+	return want;
+}
+
+bool HtmlElement::has_class(const String &p_class) const {
+	ELEMENT_VIEW(false);
+	return view->dom.has_class(node, StringName(p_class));
+}
+
+void HtmlElement::set_text_content(const String &p_text) {
+	ELEMENT_VIEW_QUIET();
+	for (NodeId c = view->dom.get(node).first_child; c != INVALID_NODE; c = view->dom.get(c).next_sibling) {
+		view->notify_subtree_removed(c);
+	}
+	view->dom.set_text_content(node, p_text);
+	view->note_node_changed(node);
+}
+
+String HtmlElement::get_text_content() const {
+	ELEMENT_VIEW(String());
+	return view->dom.get_text_content(node);
+}
+
+void HtmlElement::set_inner_html(const String &p_html) {
+	ELEMENT_VIEW_QUIET();
+	Vector<NodeId> fresh;
+	const Error err = html_parse_fragment(p_html, view->dom, node, fresh);
+	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
+	NodeId c = view->dom.get(node).first_child;
+	while (c != INVALID_NODE) {
+		const NodeId next = view->dom.get(c).next_sibling;
+		view->notify_subtree_removed(c);
+		view->dom.destroy_subtree(c);
+		c = next;
+	}
+	for (const NodeId n : fresh) {
+		view->dom.append_child(node, n);
+	}
+	view->note_node_changed(node);
+	view->components.expand_subtree(*view, node); // components
+}
+
+String HtmlElement::get_inner_html() const {
+	ELEMENT_VIEW(String());
+	return view->dom.serialize_children(node);
+}
+
+String HtmlElement::get_outer_html() const {
+	ELEMENT_VIEW(String());
+	return view->dom.serialize(node);
+}
+
+void HtmlElement::set_value(const String &p_value) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_value(*view, node, p_value);
+}
+
+String HtmlElement::get_value() const {
+	ELEMENT_VIEW(String());
+	return view->forms.get_value(*view, node);
+}
+
+void HtmlElement::set_checked(bool p_checked) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_checked(*view, node, p_checked);
+}
+
+bool HtmlElement::is_checked() const {
+	ELEMENT_VIEW(false);
+	return view->forms.get_checked(*view, node);
+}
+
+void HtmlElement::set_selection_range(int p_start, int p_end) {
+	ELEMENT_VIEW_QUIET();
+	view->forms.set_selection(*view, node, p_start, p_end);
+}
+
+Vector2i HtmlElement::get_selection_range() const {
+	ELEMENT_VIEW(Vector2i());
+	return view->forms.get_selection(*view, node);
+}
+
+String HtmlElement::get_selected_text() const {
+	ELEMENT_VIEW(String());
+	return view->forms.get_selected_text(*view, node);
+}
+
+void HtmlElement::set_style(const String &p_property, const String &p_value) {
+	ELEMENT_VIEW_QUIET();
+	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.to_lower()), p_value);
+	view->queue_update();
+}
+
+String HtmlElement::get_style(const String &p_property) const {
+	ELEMENT_VIEW(String());
+	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.to_lower()));
+}
+
+String HtmlElement::get_computed_style(const String &p_property) const {
+	ELEMENT_VIEW(String());
+	return view->get_computed_style(Ref<HtmlElement>(const_cast<HtmlElement *>(this)), p_property);
+}
+
+Ref<HtmlElement> HtmlElement::get_parent() const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	const NodeId p = view->dom.get(node).parent;
+	if (p == INVALID_NODE || view->dom.get(p).type != NODE_ELEMENT) {
+		return Ref<HtmlElement>();
+	}
+	return _wrap(p);
+}
+
+static NodeId next_element(const Dom &p_dom, NodeId p_node) {
+	while (p_node != INVALID_NODE && p_dom.get(p_node).type != NODE_ELEMENT) {
+		p_node = p_dom.get(p_node).next_sibling;
+	}
+	return p_node;
+}
+
+static NodeId prev_element(const Dom &p_dom, NodeId p_node) {
+	while (p_node != INVALID_NODE && p_dom.get(p_node).type != NODE_ELEMENT) {
+		p_node = p_dom.get(p_node).prev_sibling;
+	}
+	return p_node;
+}
+
+TypedArray<HtmlElement> HtmlElement::get_children() const {
+	TypedArray<HtmlElement> result;
+	ELEMENT_VIEW(result);
+	for (NodeId c = next_element(view->dom, view->dom.get(node).first_child); c != INVALID_NODE; c = next_element(view->dom, view->dom.get(c).next_sibling)) {
+		result.push_back(_wrap(c));
+	}
+	return result;
+}
+
+int HtmlElement::get_child_count() const {
+	ELEMENT_VIEW(0);
+	int n = 0;
+	for (NodeId c = next_element(view->dom, view->dom.get(node).first_child); c != INVALID_NODE; c = next_element(view->dom, view->dom.get(c).next_sibling)) {
+		n++;
+	}
+	return n;
+}
+
+Ref<HtmlElement> HtmlElement::get_first_child() const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	return _wrap(next_element(view->dom, view->dom.get(node).first_child));
+}
+
+Ref<HtmlElement> HtmlElement::get_last_child() const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	return _wrap(prev_element(view->dom, view->dom.get(node).last_child));
+}
+
+Ref<HtmlElement> HtmlElement::get_next_sibling() const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	return _wrap(next_element(view->dom, view->dom.get(node).next_sibling));
+}
+
+Ref<HtmlElement> HtmlElement::get_previous_sibling() const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	return _wrap(prev_element(view->dom, view->dom.get(node).prev_sibling));
+}
+
+void HtmlElement::append_child(const Ref<HtmlElement> &p_child) {
+	insert_before(p_child, Ref<HtmlElement>());
+}
+
+void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlElement> &p_reference) {
+	ELEMENT_VIEW_VOID();
+	ERR_FAIL_COND_MSG(p_child.is_null() || !p_child->is_valid(), "The child is not a valid HtmlElement.");
+	ERR_FAIL_COND_MSG(p_child->view_id != view_id, "The child belongs to another HtmlView.");
+	NodeId ref_node = INVALID_NODE;
+	if (p_reference.is_valid()) {
+		ERR_FAIL_COND_MSG(!p_reference->is_valid() || p_reference->view_id != view_id, "The reference is not a valid HtmlElement of this view.");
+		ref_node = p_reference->node;
+		ERR_FAIL_COND_MSG(view->dom.get(ref_node).parent != node, "The reference is not a child of this element.");
+	}
+	ERR_FAIL_COND_MSG(view->dom.is_inclusive_ancestor(p_child->node, node), "An element cannot be inserted into itself or its descendants.");
+	if (ref_node == p_child->node) {
+		return;
+	}
+	if (view->dom.get(p_child->node).parent != INVALID_NODE) {
+		view->dom.remove_child(p_child->node);
+	}
+	if (ref_node == INVALID_NODE) {
+		view->dom.append_child(node, p_child->node);
+	} else {
+		view->dom.insert_before(node, p_child->node, ref_node);
+	}
+	view->note_node_changed(p_child->node);
+	view->components.expand_subtree(*view, p_child->node); // components
+}
+
+void HtmlElement::remove() {
+	ELEMENT_VIEW_QUIET();
+	ERR_FAIL_COND_MSG(node == view->dom.get_document(), "The document cannot be removed.");
+	view->notify_subtree_removed(node);
+	view->dom.destroy_subtree(node);
+	view->queue_update();
+}
+
+// ---- Selectors ----
+
+static NodeId subtree_first(const Dom &p_dom, NodeId p_root) {
+	return p_dom.next_in_tree_order(p_root, p_root);
+}
+
+Ref<HtmlElement> HtmlElement::query_selector(const String &p_selectors) const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	SelectorList list;
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
+		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
+			return _wrap(n);
+		}
+	}
+	return Ref<HtmlElement>();
+}
+
+TypedArray<HtmlElement> HtmlElement::query_selector_all(const String &p_selectors) const {
+	TypedArray<HtmlElement> result;
+	ELEMENT_VIEW(result);
+	SelectorList list;
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
+		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
+			result.push_back(_wrap(n));
+		}
+	}
+	return result;
+}
+
+bool HtmlElement::matches(const String &p_selector) const {
+	ELEMENT_VIEW(false);
+	SelectorList list;
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selector, list), false, vformat("'%s' is not a valid selector.", p_selector));
+	return css_selector_list_matches(list, view->dom, node, node);
+}
+
+Ref<RefCounted> HtmlElement::get_component() const {
+	ELEMENT_VIEW(Ref<RefCounted>());
+	return view->components.get_component(node);
+}
+
+Ref<HtmlElement> HtmlElement::closest(const String &p_selector) const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	SelectorList list;
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selector, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selector));
+	for (NodeId n = node; n != INVALID_NODE && view->dom.get(n).type == NODE_ELEMENT; n = view->dom.get(n).parent) {
+		if (css_selector_list_matches(list, view->dom, n, node)) {
+			return _wrap(n);
+		}
+	}
+	return Ref<HtmlElement>();
+}
+
+// ---- Events, geometry, focus ----
+
+void HtmlElement::add_event_listener(const String &p_type, const Callable &p_callback, bool p_capture) {
+	ELEMENT_VIEW_VOID();
+	ERR_FAIL_COND_MSG(!p_callback.is_valid(), "The listener callable is not valid.");
+	view->add_listener(node, StringName(p_type), p_callback, p_capture);
+}
+
+void HtmlElement::remove_event_listener(const String &p_type, const Callable &p_callback, bool p_capture) {
+	ELEMENT_VIEW_VOID();
+	view->remove_listener(node, StringName(p_type), p_callback, p_capture);
+}
+
+bool HtmlElement::dispatch_event(const Ref<HtmlEvent> &p_event) {
+	ELEMENT_VIEW(false);
+	ERR_FAIL_COND_V(p_event.is_null(), false);
+	return view->dispatch_event(p_event, node);
+}
+
+Rect2 HtmlElement::get_bounding_rect() const {
+	ELEMENT_VIEW(Rect2());
+	return view->get_node_rect(node, true);
+}
+
+void HtmlElement::focus() {
+	ELEMENT_VIEW_QUIET();
+	view->focus_node(node, false);
+}
+
+void HtmlElement::blur() {
+	ELEMENT_VIEW_QUIET();
+	view->blur_node(node);
+}
+
+void HtmlElement::click() {
+	ELEMENT_VIEW_QUIET();
+	view->click_node(node);
+}
+
+void HtmlElement::scroll_into_view() {
+	ELEMENT_VIEW_QUIET();
+	view->scroll_node_into_view(node);
+}
+
+void HtmlElement::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);
+	ClassDB::bind_method(D_METHOD("is_same", "other"), &HtmlElement::is_same);
+	ClassDB::bind_method(D_METHOD("get_tag_name"), &HtmlElement::get_tag_name);
+	ClassDB::bind_method(D_METHOD("get_id"), &HtmlElement::get_id);
+
+	ClassDB::bind_method(D_METHOD("get_attribute", "name"), &HtmlElement::get_attribute);
+	ClassDB::bind_method(D_METHOD("set_attribute", "name", "value"), &HtmlElement::set_attribute);
+	ClassDB::bind_method(D_METHOD("remove_attribute", "name"), &HtmlElement::remove_attribute);
+	ClassDB::bind_method(D_METHOD("has_attribute", "name"), &HtmlElement::has_attribute);
+
+	ClassDB::bind_method(D_METHOD("add_class", "class_name"), &HtmlElement::add_class);
+	ClassDB::bind_method(D_METHOD("remove_class", "class_name"), &HtmlElement::remove_class);
+	ClassDB::bind_method(D_METHOD("toggle_class", "class_name", "force"), &HtmlElement::toggle_class, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("has_class", "class_name"), &HtmlElement::has_class);
+
+	ClassDB::bind_method(D_METHOD("set_text_content", "text"), &HtmlElement::set_text_content);
+	ClassDB::bind_method(D_METHOD("get_text_content"), &HtmlElement::get_text_content);
+	ClassDB::bind_method(D_METHOD("set_inner_html", "html"), &HtmlElement::set_inner_html);
+	ClassDB::bind_method(D_METHOD("get_inner_html"), &HtmlElement::get_inner_html);
+	ClassDB::bind_method(D_METHOD("get_outer_html"), &HtmlElement::get_outer_html);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "text_content"), "set_text_content", "get_text_content");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "inner_html"), "set_inner_html", "get_inner_html");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "outer_html", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_outer_html");
+
+	ClassDB::bind_method(D_METHOD("set_value", "value"), &HtmlElement::set_value);
+	ClassDB::bind_method(D_METHOD("get_value"), &HtmlElement::get_value);
+	ClassDB::bind_method(D_METHOD("set_checked", "checked"), &HtmlElement::set_checked);
+	ClassDB::bind_method(D_METHOD("is_checked"), &HtmlElement::is_checked);
+	ClassDB::bind_method(D_METHOD("set_selection_range", "start", "end"), &HtmlElement::set_selection_range);
+	ClassDB::bind_method(D_METHOD("get_selection_range"), &HtmlElement::get_selection_range);
+	ClassDB::bind_method(D_METHOD("get_selected_text"), &HtmlElement::get_selected_text);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "value"), "set_value", "get_value");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "checked"), "set_checked", "is_checked");
+
+	ClassDB::bind_method(D_METHOD("set_style", "property", "value"), &HtmlElement::set_style);
+	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);
+	ClassDB::bind_method(D_METHOD("get_computed_style", "property"), &HtmlElement::get_computed_style);
+
+	ClassDB::bind_method(D_METHOD("get_parent"), &HtmlElement::get_parent);
+	ClassDB::bind_method(D_METHOD("get_children"), &HtmlElement::get_children);
+	ClassDB::bind_method(D_METHOD("get_child_count"), &HtmlElement::get_child_count);
+	ClassDB::bind_method(D_METHOD("get_first_child"), &HtmlElement::get_first_child);
+	ClassDB::bind_method(D_METHOD("get_last_child"), &HtmlElement::get_last_child);
+	ClassDB::bind_method(D_METHOD("get_next_sibling"), &HtmlElement::get_next_sibling);
+	ClassDB::bind_method(D_METHOD("get_previous_sibling"), &HtmlElement::get_previous_sibling);
+	ClassDB::bind_method(D_METHOD("append_child", "child"), &HtmlElement::append_child);
+	ClassDB::bind_method(D_METHOD("insert_before", "child", "reference"), &HtmlElement::insert_before);
+	ClassDB::bind_method(D_METHOD("remove"), &HtmlElement::remove);
+
+	ClassDB::bind_method(D_METHOD("query_selector", "selectors"), &HtmlElement::query_selector);
+	ClassDB::bind_method(D_METHOD("query_selector_all", "selectors"), &HtmlElement::query_selector_all);
+	ClassDB::bind_method(D_METHOD("matches", "selector"), &HtmlElement::matches);
+	ClassDB::bind_method(D_METHOD("closest", "selector"), &HtmlElement::closest);
+	ClassDB::bind_method(D_METHOD("get_component"), &HtmlElement::get_component);
+
+	ClassDB::bind_method(D_METHOD("add_event_listener", "type", "callback", "capture"), &HtmlElement::add_event_listener, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("remove_event_listener", "type", "callback", "capture"), &HtmlElement::remove_event_listener, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("dispatch_event", "event"), &HtmlElement::dispatch_event);
+
+	ClassDB::bind_method(D_METHOD("get_bounding_rect"), &HtmlElement::get_bounding_rect);
+	ClassDB::bind_method(D_METHOD("focus"), &HtmlElement::focus);
+	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
+	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
+	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
+}

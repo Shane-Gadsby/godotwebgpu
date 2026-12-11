@@ -1,0 +1,100 @@
+/**************************************************************************/
+/*  register_types.cpp                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "register_types.h"
+
+#include "layout/paragraph_cache.h"
+#include "paint/canvas_painter.h"
+#include "paint/display_list_builder.h"
+#include "view/css_style_sheet.h"
+#include "view/html_component.h"
+#include "view/html_document.h"
+#include "view/html_element.h"
+#include "view/html_event.h"
+#include "view/html_ui_resource_format.h"
+#include "view/html_view.h"
+
+#include "core/config/project_settings.h"
+#include "core/object/class_db.h"
+
+#ifdef TOOLS_ENABLED
+#include "editor/html_ui_editor_plugin.h"
+#endif
+
+// Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
+// and savers that make `.html` and `.css` text resources. See modules/html_ui/DESIGN.md.
+//
+// Editor note: the FileSystem dock lists the files with their class (HtmlDocument, CssStyleSheet) because a loader claims
+// the extension. Opening them as text in the script editor needs ScriptEditorPlugin::handles() and the script container's
+// handled resource types to know the two classes, as they do for JSON: that is the editor package's change.
+
+static Ref<ResourceFormatLoaderHtmlUI> resource_loader_html_ui;
+static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
+
+void initialize_html_ui_module(ModuleInitializationLevel p_level) {
+#ifdef TOOLS_ENABLED
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
+	}
+#endif
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+	GDREGISTER_CLASS(HtmlDocument);
+	GDREGISTER_CLASS(CssStyleSheet);
+	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
+	GDREGISTER_CLASS(HtmlEvent);
+	GDREGISTER_CLASS(HtmlView);
+	GDREGISTER_CLASS(HtmlComponent);
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
+
+	resource_loader_html_ui.instantiate();
+	ResourceLoader::add_resource_format_loader(resource_loader_html_ui);
+	resource_saver_html_ui.instantiate();
+	ResourceSaver::add_resource_format_saver(resource_saver_html_ui);
+}
+
+void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+	if (resource_loader_html_ui.is_valid()) {
+		ResourceLoader::remove_resource_format_loader(resource_loader_html_ui);
+		resource_loader_html_ui.unref();
+	}
+	if (resource_saver_html_ui.is_valid()) {
+		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
+		resource_saver_html_ui.unref();
+	}
+	HtmlUI::FontResolver::clear_font_faces();
+	HtmlUI::paragraph_cache_clear();
+	HtmlUI::CanvasPainter::free_shared_shader();
+	HtmlUI::html_ui_clear_image_cache();
+}

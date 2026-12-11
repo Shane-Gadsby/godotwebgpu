@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_sticky_container</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#sc{width:300px;height:150px;overflow:auto;margin:10px;border:2px solid #444}#sc .h{position:sticky;top:12px;background:#ccc;height:24px}#sc .f{position:sticky;bottom:6px;height:20px;background:#aaa;margin-top:400px}#sc .p{height:100px}
+</style>
+</head>
+<body>
+<div id="sc"><div id="h1" class="h">Header</div><div id="p1" class="p">content</div><div id="f1" class="f">Footer</div><div id="p2" class="p">more</div></div>
+</body>
+</html>

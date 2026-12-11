@@ -1,0 +1,954 @@
+/**************************************************************************/
+/*  style_serialize.cpp                                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "css_keyword_tables.h"
+#include "css_values.h"
+
+// Serialisation of computed values as getComputedStyle() prints them in Chrome.
+
+namespace HtmlUI {
+
+String css_serialize_length(const Length &p_length) {
+	switch (p_length.kind) {
+		case Length::AUTO:
+			return "auto";
+		case Length::NONE:
+			return "none";
+		case Length::MIN_CONTENT:
+			return "min-content";
+		case Length::MAX_CONTENT:
+			return "max-content";
+		case Length::NORMAL:
+			return "normal";
+		case Length::FIT_CONTENT:
+			if (p_length.px != 0.0f || p_length.percent != 0.0f) {
+				Length inner = p_length;
+				inner.kind = Length::FIXED;
+				return "fit-content(" + css_serialize_length(inner) + ")";
+			}
+			return "fit-content";
+		case Length::FIXED:
+			break;
+	}
+	if (p_length.calc.is_valid()) {
+		return "calc(" + Object::cast_to<CalcNode>(p_length.calc.ptr())->to_text() + ")";
+	}
+	if (p_length.px != 0.0f && p_length.percent != 0.0f) {
+		return "calc(" + css_format_number(p_length.percent) + "% " + (p_length.px < 0 ? "- " + css_format_number(-p_length.px) : "+ " + css_format_number(p_length.px)) + "px)";
+	}
+	if (p_length.percent != 0.0f) {
+		return css_format_number(p_length.percent) + "%";
+	}
+	return css_format_number(p_length.px) + "px";
+}
+
+const char *css_cursor_name(uint8_t p_cursor) {
+	return css_keyword_name(p_cursor, kw_cursor);
+}
+
+const char *css_list_style_type_name(uint8_t p_type) {
+	return css_keyword_name(p_type, kw_list_style_type);
+}
+
+namespace {
+
+String px(float v) {
+	return css_format_number(v) + "px";
+}
+
+String time_text(float s) {
+	return css_format_number(s) + "s";
+}
+
+String quote(const String &p_s) {
+	String r = "\"";
+	for (int i = 0; i < p_s.length(); i++) {
+		char32_t c = p_s[i];
+		if (c == '"' || c == '\\') {
+			r += '\\';
+			r += c;
+		} else if (c == '\n') {
+			r += "\\a ";
+		} else {
+			r += c;
+		}
+	}
+	return r + "\"";
+}
+
+bool is_plain_ident(const String &s) {
+	if (s.is_empty()) {
+		return false;
+	}
+	for (int i = 0; i < s.length(); i++) {
+		char32_t c = s[i];
+		bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c >= 0x80 || (i > 0 && c >= '0' && c <= '9');
+		if (!ok) {
+			return false;
+		}
+	}
+	return !(s[0] == '-' && s.length() > 1 && s[1] >= '0' && s[1] <= '9');
+}
+
+String align_text(const AlignValue &a) {
+	String name = css_keyword_name(a.value, kw_align);
+	if (a.legacy) {
+		return a.value == ALIGN_NORMAL ? String("legacy") : "legacy " + name;
+	}
+	return (a.safe ? "safe " : (a.unsafe ? "unsafe " : "")) + name;
+}
+
+String shadow_text(const Vector<Shadow> &p_list, bool p_box) {
+	if (p_list.is_empty()) {
+		return "none";
+	}
+	String s;
+	for (int i = 0; i < p_list.size(); i++) {
+		const Shadow &sh = p_list[i];
+		if (i > 0) {
+			s += ", ";
+		}
+		s += css_serialize_color(sh.color) + " " + px(sh.offset_x) + " " + px(sh.offset_y) + " " + px(sh.blur);
+		if (p_box) {
+			s += " " + px(sh.spread);
+			if (sh.inset) {
+				s += " inset";
+			}
+		}
+	}
+	return s;
+}
+
+String stop_list_text(const Gradient &g) {
+	String s;
+	for (int i = 0; i < g.stops.size(); i++) {
+		const ColorStop &st = g.stops[i];
+		s += ", ";
+		if (st.is_hint) {
+			s += css_serialize_length(st.position);
+			continue;
+		}
+		s += css_serialize_color(st.color);
+		if (st.position.kind != Length::AUTO) {
+			s += " " + css_serialize_length(st.position);
+		}
+	}
+	return s;
+}
+
+String gradient_text(const Gradient &g) {
+	String name = String(g.repeating ? "repeating-" : "") + (g.kind == Gradient::LINEAR ? "linear-gradient" : (g.kind == Gradient::RADIAL ? "radial-gradient" : "conic-gradient"));
+	String cfg;
+	if (g.kind == Gradient::LINEAR) {
+		if (g.to_corner != 0) {
+			cfg = "to";
+			if (g.to_corner & 1) {
+				cfg += " top";
+			}
+			if (g.to_corner & 4) {
+				cfg += " bottom";
+			}
+			if (g.to_corner & 2) {
+				cfg += " right";
+			}
+			if (g.to_corner & 8) {
+				cfg += " left";
+			}
+		} else if (g.angle_deg != 180.0f) {
+			cfg = css_format_number(g.angle_deg) + "deg";
+		}
+	} else if (g.kind == Gradient::RADIAL) {
+		static const char *extents[] = { "closest-side", "closest-corner", "farthest-side", "farthest-corner" };
+		cfg = g.radial_circle ? "circle" : "ellipse";
+		if (g.radial_size[0].kind == Length::AUTO) {
+			cfg += String(" ") + extents[g.radial_extent];
+		} else {
+			cfg += " " + css_serialize_length(g.radial_size[0]);
+			if (!g.radial_circle) {
+				cfg += " " + css_serialize_length(g.radial_size[1]);
+			}
+		}
+		if (!(g.center[0] == Length::make_percent(50) && g.center[1] == Length::make_percent(50))) {
+			cfg += " at " + css_serialize_length(g.center[0]) + " " + css_serialize_length(g.center[1]);
+		}
+	} else {
+		cfg = "from " + css_format_number(g.angle_deg) + "deg";
+		if (!(g.center[0] == Length::make_percent(50) && g.center[1] == Length::make_percent(50))) {
+			cfg += " at " + css_serialize_length(g.center[0]) + " " + css_serialize_length(g.center[1]);
+		}
+	}
+	String stops = stop_list_text(g);
+	if (cfg.is_empty()) {
+		stops = stops.substr(2);
+	}
+	return name + "(" + cfg + stops + ")";
+}
+
+String track_size_text(const GridTrackSize &t) {
+	switch (t.kind) {
+		case GridTrackSize::LENGTH:
+			return css_serialize_length(t.min);
+		case GridTrackSize::FLEX:
+			return css_format_number(t.fr) + "fr";
+		case GridTrackSize::MINMAX:
+			return "minmax(" + css_serialize_length(t.min) + ", " + (t.max_is_fr ? css_format_number(t.fr) + "fr" : css_serialize_length(t.max)) + ")";
+		case GridTrackSize::FIT_CONTENT:
+			return "fit-content(" + css_serialize_length(t.min) + ")";
+	}
+	return "";
+}
+
+String names_text(const Vector<StringName> &n) {
+	String s = "[";
+	for (int i = 0; i < n.size(); i++) {
+		s += (i ? " " : "") + String(n[i]);
+	}
+	return s + "]";
+}
+
+String track_list_text(const GridTrackList &l) {
+	if (l.none) {
+		return "none";
+	}
+	String s;
+	auto add = [&](const String &x) { s += (s.is_empty() ? "" : " ") + x; };
+	int ri = 0;
+	for (int i = 0; i <= l.tracks.size(); i++) {
+		while (ri < l.repeats.size() && l.repeats[ri].insert_index == i) {
+			const GridRepeat &r = l.repeats[ri++];
+			String inner;
+			for (const GridTrackEntry &e : r.tracks) {
+				if (!e.line_names_before.is_empty()) {
+					inner += (inner.is_empty() ? "" : " ") + names_text(e.line_names_before);
+				}
+				inner += (inner.is_empty() ? "" : " ") + track_size_text(e.size);
+			}
+			if (!r.trailing_line_names.is_empty()) {
+				inner += " " + names_text(r.trailing_line_names);
+			}
+			add(String("repeat(") + (r.kind == GridRepeat::AUTO_FILL ? "auto-fill" : "auto-fit") + ", " + inner + ")");
+		}
+		if (i < l.tracks.size()) {
+			if (!l.tracks[i].line_names_before.is_empty()) {
+				add(names_text(l.tracks[i].line_names_before));
+			}
+			add(track_size_text(l.tracks[i].size));
+		}
+	}
+	if (!l.trailing_line_names.is_empty()) {
+		add(names_text(l.trailing_line_names));
+	}
+	return s;
+}
+
+String grid_line_text(const GridLine &g) {
+	switch (g.kind) {
+		case GridLine::AUTO:
+			return "auto";
+		case GridLine::LINE:
+			return itos(g.value) + (g.name == StringName() ? "" : " " + String(g.name));
+		case GridLine::SPAN:
+			return "span " + itos(g.value) + (g.name == StringName() ? "" : " " + String(g.name));
+		case GridLine::NAMED:
+			return String(g.name);
+	}
+	return "auto";
+}
+
+// 2D matrix of the transform list when every argument is absolute; false otherwise.
+bool transform_matrix(const Vector<TransformFunction> &p_list, double m[6]) {
+	double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+	for (const TransformFunction &t : p_list) {
+		double ta = 1, tb = 0, tc = 0, td = 1, te = 0, tf = 0;
+		switch (t.kind) {
+			case TransformFunction::TRANSLATE:
+				if (t.args[0].percent != 0.0f || t.args[1].percent != 0.0f || t.args[0].calc.is_valid() || t.args[1].calc.is_valid()) {
+					return false;
+				}
+				te = t.args[0].px;
+				tf = t.args[1].px;
+				break;
+			case TransformFunction::SCALE:
+				ta = t.args[0].px;
+				td = t.args[1].px;
+				break;
+			case TransformFunction::ROTATE: {
+				double r = Math::deg_to_rad((double)t.args[0].px);
+				ta = Math::cos(r);
+				tb = Math::sin(r);
+				tc = -Math::sin(r);
+				td = Math::cos(r);
+				break;
+			}
+			case TransformFunction::SKEW:
+				tc = Math::tan(Math::deg_to_rad((double)t.args[0].px));
+				tb = Math::tan(Math::deg_to_rad((double)t.args[1].px));
+				break;
+			case TransformFunction::MATRIX:
+				ta = t.matrix[0];
+				tb = t.matrix[1];
+				tc = t.matrix[2];
+				td = t.matrix[3];
+				te = t.matrix[4];
+				tf = t.matrix[5];
+				break;
+		}
+		// [a c e; b d f] * [ta tc te; tb td tf]
+		double na = a * ta + c * tb, nb = b * ta + d * tb;
+		double nc = a * tc + c * td, nd = b * tc + d * td;
+		double ne = a * te + c * tf + e, nf = b * te + d * tf + f;
+		a = na;
+		b = nb;
+		c = nc;
+		d = nd;
+		e = ne;
+		f = nf;
+	}
+	m[0] = a;
+	m[1] = b;
+	m[2] = c;
+	m[3] = d;
+	m[4] = e;
+	m[5] = f;
+	return true;
+}
+
+String transform_text(const Vector<TransformFunction> &p_list) {
+	if (p_list.is_empty()) {
+		return "none";
+	}
+	double m[6];
+	if (transform_matrix(p_list, m)) {
+		for (int i = 0; i < 6; i++) {
+			if (Math::abs(m[i]) < 1e-9) {
+				m[i] = 0;
+			}
+		}
+		return "matrix(" + css_format_number(m[0]) + ", " + css_format_number(m[1]) + ", " + css_format_number(m[2]) + ", " + css_format_number(m[3]) + ", " + css_format_number(m[4]) + ", " + css_format_number(m[5]) + ")";
+	}
+	String s;
+	for (const TransformFunction &t : p_list) {
+		if (!s.is_empty()) {
+			s += " ";
+		}
+		switch (t.kind) {
+			case TransformFunction::TRANSLATE:
+				s += "translate(" + css_serialize_length(t.args[0]) + ", " + css_serialize_length(t.args[1]) + ")";
+				break;
+			case TransformFunction::SCALE:
+				s += "scale(" + css_format_number(t.args[0].px) + ", " + css_format_number(t.args[1].px) + ")";
+				break;
+			case TransformFunction::ROTATE:
+				s += "rotate(" + css_format_number(t.args[0].px) + "deg)";
+				break;
+			case TransformFunction::SKEW:
+				s += "skew(" + css_format_number(t.args[0].px) + "deg, " + css_format_number(t.args[1].px) + "deg)";
+				break;
+			case TransformFunction::MATRIX:
+				s += "matrix(" + css_format_number(t.matrix[0]) + ", " + css_format_number(t.matrix[1]) + ", " + css_format_number(t.matrix[2]) + ", " + css_format_number(t.matrix[3]) + ", " + css_format_number(t.matrix[4]) + ", " + css_format_number(t.matrix[5]) + ")";
+				break;
+		}
+	}
+	return s;
+}
+
+String box4_text(const String v[4]) {
+	if (v[0] == v[1] && v[1] == v[2] && v[2] == v[3]) {
+		return v[0];
+	}
+	if (v[0] == v[2] && v[1] == v[3]) {
+		return v[0] + " " + v[1];
+	}
+	if (v[1] == v[3]) {
+		return v[0] + " " + v[1] + " " + v[2];
+	}
+	return v[0] + " " + v[1] + " " + v[2] + " " + v[3];
+}
+
+String border_side_text(const ComputedStyle &s, int i) {
+	return px(s.border_width[i]) + " " + css_keyword_name(s.border_style[i], kw_border_style) + " " + css_serialize_color(s.border_color[i]);
+}
+
+} // namespace
+
+String css_serialize_property(CssProp p, const ComputedStyle &s) {
+	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
+		return css_serialize_length(s.inset[p - CSS_PROP_TOP]);
+	}
+	if (p >= CSS_PROP_MARGIN_TOP && p <= CSS_PROP_MARGIN_LEFT) {
+		return css_serialize_length(s.margin[p - CSS_PROP_MARGIN_TOP]);
+	}
+	if (p >= CSS_PROP_PADDING_TOP && p <= CSS_PROP_PADDING_LEFT) {
+		return css_serialize_length(s.padding[p - CSS_PROP_PADDING_TOP]);
+	}
+	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
+		return px(s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]);
+	}
+	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
+		return css_keyword_name(s.border_style[p - CSS_PROP_BORDER_TOP_STYLE], kw_border_style);
+	}
+	if (p >= CSS_PROP_BORDER_TOP_COLOR && p <= CSS_PROP_BORDER_LEFT_COLOR) {
+		return css_serialize_color(s.border_color[p - CSS_PROP_BORDER_TOP_COLOR]);
+	}
+	if (p >= CSS_PROP_BORDER_TOP_LEFT_RADIUS && p <= CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS) {
+		const BorderRadius &r = s.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS];
+		String h = css_serialize_length(r.horizontal);
+		return r.horizontal == r.vertical ? h : h + " " + css_serialize_length(r.vertical);
+	}
+	switch (p) {
+		case CSS_PROP_DISPLAY:
+			return css_keyword_name(s.display, kw_display);
+		case CSS_PROP_POSITION:
+			return css_keyword_name(s.position, kw_position);
+		case CSS_PROP_BOX_SIZING:
+			return css_keyword_name(s.box_sizing, kw_box_sizing);
+		case CSS_PROP_WIDTH:
+			return css_serialize_length(s.width);
+		case CSS_PROP_HEIGHT:
+			return css_serialize_length(s.height);
+		case CSS_PROP_MIN_WIDTH:
+			return css_serialize_length(s.min_width);
+		case CSS_PROP_MIN_HEIGHT:
+			return css_serialize_length(s.min_height);
+		case CSS_PROP_MAX_WIDTH:
+			return css_serialize_length(s.max_width);
+		case CSS_PROP_MAX_HEIGHT:
+			return css_serialize_length(s.max_height);
+		case CSS_PROP_ASPECT_RATIO: {
+			if (s.aspect_ratio == 0.0f) {
+				return "auto";
+			}
+			String r = css_format_number(s.aspect_ratio);
+			return s.aspect_ratio_auto ? "auto " + r : r;
+		}
+		case CSS_PROP_OUTLINE_WIDTH:
+			return px(s.outline_width);
+		case CSS_PROP_OUTLINE_STYLE:
+			return css_keyword_name(s.outline_style, kw_border_style);
+		case CSS_PROP_OUTLINE_COLOR:
+			return css_serialize_color(s.outline_color);
+		case CSS_PROP_OUTLINE_OFFSET:
+			return px(s.outline_offset);
+		case CSS_PROP_OVERFLOW_X:
+			return css_keyword_name(s.overflow_x, kw_overflow);
+		case CSS_PROP_OVERFLOW_Y:
+			return css_keyword_name(s.overflow_y, kw_overflow);
+		case CSS_PROP_Z_INDEX:
+			return s.z_index_auto ? String("auto") : itos(s.z_index);
+		case CSS_PROP_VISIBILITY:
+			return css_keyword_name(s.visibility, kw_visibility);
+		case CSS_PROP_OPACITY:
+			return css_format_number(s.opacity);
+		case CSS_PROP_FLOAT:
+			return s.float_side == 0 ? "none" : (s.float_side == 1 ? "left" : "right");
+		case CSS_PROP_CLEAR:
+			return css_keyword_name(s.clear, kw_clear);
+		case CSS_PROP_COLOR:
+			return css_serialize_color(s.color);
+		case CSS_PROP_FONT_FAMILY: {
+			String r;
+			for (int i = 0; i < s.font_family.size(); i++) {
+				const String &f = s.font_family[i];
+				bool generic = css_find_keyword(f, kw_generic_families, sizeof(kw_generic_families) / sizeof(kw_generic_families[0])) >= 0;
+				r += (i ? ", " : "") + (generic || is_plain_ident(f) ? f : quote(f));
+			}
+			return r;
+		}
+		case CSS_PROP_FONT_SIZE:
+			return px(s.font_size);
+		case CSS_PROP_FONT_WEIGHT:
+			return itos(s.font_weight);
+		case CSS_PROP_FONT_STYLE:
+			return css_keyword_name(s.font_style, kw_font_style);
+		case CSS_PROP_FONT_STRETCH:
+			return css_format_number(s.font_stretch) + "%";
+		case CSS_PROP_LINE_HEIGHT:
+			if (s.line_height.kind == LineHeight::NORMAL) {
+				return "normal";
+			}
+			return px(s.line_height.kind == LineHeight::NUMBER ? s.line_height.value * s.font_size : s.line_height.value);
+		case CSS_PROP_LETTER_SPACING:
+			return s.letter_spacing == 0.0f ? String("normal") : px(s.letter_spacing);
+		case CSS_PROP_WORD_SPACING:
+			return s.word_spacing == 0.0f ? String("normal") : px(s.word_spacing);
+		case CSS_PROP_TEXT_INDENT:
+			return css_serialize_length(s.text_indent);
+		case CSS_PROP_TEXT_ALIGN:
+			return css_keyword_name(s.text_align, kw_text_align);
+		case CSS_PROP_TEXT_ALIGN_LAST:
+			return s.text_align_last == TEXT_ALIGN_START ? String("auto") : String(css_keyword_name(s.text_align_last, kw_text_align));
+		case CSS_PROP_TEXT_TRANSFORM:
+			return css_keyword_name(s.text_transform, kw_text_transform);
+		case CSS_PROP_WHITE_SPACE_COLLAPSE:
+			return css_keyword_name(s.white_space_collapse, kw_ws_collapse);
+		case CSS_PROP_TEXT_WRAP_MODE:
+			return css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode);
+		case CSS_PROP_WORD_BREAK:
+			return css_keyword_name(s.word_break, kw_word_break);
+		case CSS_PROP_OVERFLOW_WRAP:
+			return css_keyword_name(s.overflow_wrap, kw_overflow_wrap);
+		case CSS_PROP_DIRECTION:
+			return css_keyword_name(s.direction, kw_direction);
+		case CSS_PROP_TAB_SIZE:
+			return itos(s.tab_size);
+		case CSS_PROP_FONT_FEATURE_SETTINGS:
+			return s.font_feature_settings.is_empty() ? String("normal") : s.font_feature_settings;
+		case CSS_PROP_FONT_KERNING:
+			return s.font_kerning ? "auto" : "none";
+		case CSS_PROP_LIST_STYLE_TYPE:
+			return css_list_style_type_name(s.list_style_type);
+		case CSS_PROP_LIST_STYLE_POSITION:
+			return css_keyword_name(s.list_style_position, kw_list_style_position);
+		case CSS_PROP_BORDER_COLLAPSE:
+			return s.border_collapse ? "collapse" : "separate";
+		case CSS_PROP_CAPTION_SIDE:
+			return s.caption_bottom ? "bottom" : "top";
+		case CSS_PROP_TABLE_LAYOUT:
+			return s.table_layout_fixed ? "fixed" : "auto";
+		case CSS_PROP_BORDER_SPACING:
+			return px(s.border_spacing_h) + " " + px(s.border_spacing_v);
+		case CSS_PROP_CURSOR:
+			return css_cursor_name(s.cursor);
+		case CSS_PROP_POINTER_EVENTS:
+			return s.pointer_events ? "auto" : "none";
+		case CSS_PROP_USER_SELECT:
+			return css_keyword_name(s.user_select, kw_user_select);
+		case CSS_PROP_TEXT_SHADOW:
+			return shadow_text(s.text_shadow, false);
+		case CSS_PROP_TEXT_DECORATION_LINE: {
+			if (s.text_decoration_line == 0) {
+				return "none";
+			}
+			String r;
+			if (s.text_decoration_line & TEXT_DECORATION_UNDERLINE) {
+				r += "underline";
+			}
+			if (s.text_decoration_line & TEXT_DECORATION_OVERLINE) {
+				r += String(r.is_empty() ? "" : " ") + "overline";
+			}
+			if (s.text_decoration_line & TEXT_DECORATION_LINE_THROUGH) {
+				r += String(r.is_empty() ? "" : " ") + "line-through";
+			}
+			return r;
+		}
+		case CSS_PROP_TEXT_DECORATION_COLOR:
+			return css_serialize_color(s.text_decoration_color);
+		case CSS_PROP_TEXT_DECORATION_STYLE:
+			return css_keyword_name(s.text_decoration_style, kw_td_style);
+		case CSS_PROP_TEXT_DECORATION_THICKNESS:
+			return css_serialize_length(s.text_decoration_thickness);
+		case CSS_PROP_TEXT_OVERFLOW:
+			return css_keyword_name(s.text_overflow, kw_text_overflow);
+		case CSS_PROP_VERTICAL_ALIGN:
+			return s.vertical_align.kind == VerticalAlign::LENGTH ? css_serialize_length(s.vertical_align.length) : String(css_keyword_name(s.vertical_align.kind, kw_vertical_align));
+		case CSS_PROP_BACKGROUND_COLOR:
+			return css_serialize_color(s.background_color);
+		case CSS_PROP_BACKGROUND_IMAGE: {
+			if (s.background_layers.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				const BackgroundLayer &l = s.background_layers[i];
+				r += i ? ", " : "";
+				r += l.image_kind == BackgroundLayer::IMAGE_URL ? "url(" + quote(l.url) + ")" : (l.image_kind == BackgroundLayer::IMAGE_GRADIENT ? gradient_text(l.gradient) : String("none"));
+			}
+			return r;
+		}
+		case CSS_PROP_BACKGROUND_POSITION_X:
+		case CSS_PROP_BACKGROUND_POSITION_Y: {
+			int axis = p == CSS_PROP_BACKGROUND_POSITION_X ? 0 : 1;
+			if (s.background_layers.is_empty()) {
+				return "0%";
+			}
+			String r;
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				r += (i ? ", " : "") + css_serialize_length(s.background_layers[i].position[axis]);
+			}
+			return r;
+		}
+		case CSS_PROP_BACKGROUND_SIZE: {
+			if (s.background_layers.is_empty()) {
+				return "auto";
+			}
+			String r;
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				const BackgroundLayer &l = s.background_layers[i];
+				r += i ? ", " : "";
+				if (l.size_keyword == 1) {
+					r += "cover";
+				} else if (l.size_keyword == 2) {
+					r += "contain";
+				} else {
+					r += css_serialize_length(l.size[0]);
+					if (l.size[1].kind != Length::AUTO) {
+						r += " " + css_serialize_length(l.size[1]);
+					}
+				}
+			}
+			return r;
+		}
+		case CSS_PROP_BACKGROUND_REPEAT: {
+			if (s.background_layers.is_empty()) {
+				return "repeat";
+			}
+			String r;
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				const BackgroundLayer &l = s.background_layers[i];
+				r += i ? ", " : "";
+				if (l.repeat_x == 0 && l.repeat_y == 1) {
+					r += "repeat-x";
+				} else if (l.repeat_x == 1 && l.repeat_y == 0) {
+					r += "repeat-y";
+				} else if (l.repeat_x == l.repeat_y) {
+					r += css_keyword_name(l.repeat_x, kw_bg_repeat1);
+				} else {
+					r += String(css_keyword_name(l.repeat_x, kw_bg_repeat1)) + " " + css_keyword_name(l.repeat_y, kw_bg_repeat1);
+				}
+			}
+			return r;
+		}
+		case CSS_PROP_BACKGROUND_ORIGIN:
+		case CSS_PROP_BACKGROUND_CLIP:
+		case CSS_PROP_BACKGROUND_ATTACHMENT: {
+			if (s.background_layers.is_empty()) {
+				return p == CSS_PROP_BACKGROUND_ORIGIN ? "padding-box" : (p == CSS_PROP_BACKGROUND_CLIP ? "border-box" : "scroll");
+			}
+			String r;
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				const BackgroundLayer &l = s.background_layers[i];
+				r += i ? ", " : "";
+				if (p == CSS_PROP_BACKGROUND_ATTACHMENT) {
+					r += css_keyword_name(l.attachment, kw_bg_attachment);
+				} else {
+					r += css_keyword_name(p == CSS_PROP_BACKGROUND_ORIGIN ? l.origin : l.clip, kw_bg_box);
+				}
+			}
+			return r;
+		}
+		case CSS_PROP_BOX_SHADOW:
+			return shadow_text(s.box_shadow, true);
+		case CSS_PROP_TRANSFORM:
+			return transform_text(s.transform);
+		case CSS_PROP_TRANSFORM_ORIGIN:
+			return css_serialize_length(s.transform_origin[0]) + " " + css_serialize_length(s.transform_origin[1]);
+		case CSS_PROP_OBJECT_FIT:
+			return css_keyword_name(s.object_fit, kw_object_fit);
+		case CSS_PROP_OBJECT_POSITION:
+			return css_serialize_length(s.object_position[0]) + " " + css_serialize_length(s.object_position[1]);
+		case CSS_PROP_FLEX_DIRECTION:
+			return css_keyword_name(s.flex_direction, kw_flex_direction);
+		case CSS_PROP_FLEX_WRAP:
+			return css_keyword_name(s.flex_wrap, kw_flex_wrap);
+		case CSS_PROP_FLEX_GROW:
+			return css_format_number(s.flex_grow);
+		case CSS_PROP_FLEX_SHRINK:
+			return css_format_number(s.flex_shrink);
+		case CSS_PROP_FLEX_BASIS:
+			return css_serialize_length(s.flex_basis);
+		case CSS_PROP_ORDER:
+			return itos(s.order);
+		case CSS_PROP_JUSTIFY_CONTENT:
+			return align_text(s.justify_content);
+		case CSS_PROP_ALIGN_CONTENT:
+			return align_text(s.align_content);
+		case CSS_PROP_ALIGN_ITEMS:
+			return align_text(s.align_items);
+		case CSS_PROP_ALIGN_SELF:
+			return align_text(s.align_self);
+		case CSS_PROP_JUSTIFY_ITEMS:
+			return align_text(s.justify_items);
+		case CSS_PROP_JUSTIFY_SELF:
+			return align_text(s.justify_self);
+		case CSS_PROP_ROW_GAP:
+			return css_serialize_length(s.row_gap);
+		case CSS_PROP_COLUMN_GAP:
+			return css_serialize_length(s.column_gap);
+		case CSS_PROP_GRID_TEMPLATE_COLUMNS:
+			return track_list_text(s.grid_template_columns);
+		case CSS_PROP_GRID_TEMPLATE_ROWS:
+			return track_list_text(s.grid_template_rows);
+		case CSS_PROP_GRID_TEMPLATE_AREAS: {
+			if (s.grid_template_areas.rows == 0) {
+				return "none";
+			}
+			String r;
+			for (int y = 0; y < s.grid_template_areas.rows; y++) {
+				String row;
+				for (int x = 0; x < s.grid_template_areas.columns; x++) {
+					const StringName &n = s.grid_template_areas.cells[y * s.grid_template_areas.columns + x];
+					row += (x ? " " : "") + (n == StringName() ? String(".") : String(n));
+				}
+				r += (y ? " " : "") + quote(row);
+			}
+			return r;
+		}
+		case CSS_PROP_GRID_AUTO_COLUMNS:
+		case CSS_PROP_GRID_AUTO_ROWS: {
+			const Vector<GridTrackSize> &l = p == CSS_PROP_GRID_AUTO_COLUMNS ? s.grid_auto_columns : s.grid_auto_rows;
+			if (l.is_empty()) {
+				return "auto";
+			}
+			String r;
+			for (int i = 0; i < l.size(); i++) {
+				r += (i ? " " : "") + track_size_text(l[i]);
+			}
+			return r;
+		}
+		case CSS_PROP_GRID_AUTO_FLOW: {
+			String r = (s.grid_auto_flow & GRID_AUTO_FLOW_COLUMN) ? "column" : "row";
+			return (s.grid_auto_flow & GRID_AUTO_FLOW_DENSE) ? r + " dense" : r;
+		}
+		case CSS_PROP_GRID_ROW_START:
+			return grid_line_text(s.grid_row_start);
+		case CSS_PROP_GRID_ROW_END:
+			return grid_line_text(s.grid_row_end);
+		case CSS_PROP_GRID_COLUMN_START:
+			return grid_line_text(s.grid_column_start);
+		case CSS_PROP_GRID_COLUMN_END:
+			return grid_line_text(s.grid_column_end);
+		case CSS_PROP_TRANSITION_PROPERTY:
+		case CSS_PROP_TRANSITION_DURATION:
+		case CSS_PROP_TRANSITION_DELAY:
+		case CSS_PROP_TRANSITION_TIMING_FUNCTION:
+		case CSS_PROP_TRANSITION_BEHAVIOR: {
+			if (s.transitions.is_empty()) {
+				TransitionDef d;
+				d.property = StringName("all");
+				return p == CSS_PROP_TRANSITION_PROPERTY ? String("all") : (p == CSS_PROP_TRANSITION_TIMING_FUNCTION ? css_serialize_easing(d.easing) : (p == CSS_PROP_TRANSITION_BEHAVIOR ? String("normal") : String("0s")));
+			}
+			String r;
+			for (int i = 0; i < s.transitions.size(); i++) {
+				const TransitionDef &d = s.transitions[i];
+				r += i ? ", " : "";
+				switch (p) {
+					case CSS_PROP_TRANSITION_PROPERTY:
+						r += String(d.property);
+						break;
+					case CSS_PROP_TRANSITION_DURATION:
+						r += time_text(d.duration);
+						break;
+					case CSS_PROP_TRANSITION_DELAY:
+						r += time_text(d.delay);
+						break;
+					case CSS_PROP_TRANSITION_TIMING_FUNCTION:
+						r += css_serialize_easing(d.easing);
+						break;
+					default:
+						r += d.allow_discrete ? "allow-discrete" : "normal";
+						break;
+				}
+			}
+			return r;
+		}
+		case CSS_PROP_ANIMATION_NAME:
+		case CSS_PROP_ANIMATION_DURATION:
+		case CSS_PROP_ANIMATION_DELAY:
+		case CSS_PROP_ANIMATION_ITERATION_COUNT:
+		case CSS_PROP_ANIMATION_DIRECTION:
+		case CSS_PROP_ANIMATION_FILL_MODE:
+		case CSS_PROP_ANIMATION_PLAY_STATE:
+		case CSS_PROP_ANIMATION_TIMING_FUNCTION: {
+			if (s.animations.is_empty()) {
+				AnimationDef d;
+				switch (p) {
+					case CSS_PROP_ANIMATION_NAME:
+						return "none";
+					case CSS_PROP_ANIMATION_ITERATION_COUNT:
+						return "1";
+					case CSS_PROP_ANIMATION_DIRECTION:
+						return "normal";
+					case CSS_PROP_ANIMATION_FILL_MODE:
+						return "none";
+					case CSS_PROP_ANIMATION_PLAY_STATE:
+						return "running";
+					case CSS_PROP_ANIMATION_TIMING_FUNCTION:
+						return css_serialize_easing(d.easing);
+					default:
+						return "0s";
+				}
+			}
+			String r;
+			for (int i = 0; i < s.animations.size(); i++) {
+				const AnimationDef &d = s.animations[i];
+				r += i ? ", " : "";
+				switch (p) {
+					case CSS_PROP_ANIMATION_NAME:
+						r += d.name == StringName() ? String("none") : String(d.name);
+						break;
+					case CSS_PROP_ANIMATION_DURATION:
+						r += time_text(d.duration);
+						break;
+					case CSS_PROP_ANIMATION_DELAY:
+						r += time_text(d.delay);
+						break;
+					case CSS_PROP_ANIMATION_ITERATION_COUNT:
+						r += Math::is_inf(d.iteration_count) ? String("infinite") : css_format_number(d.iteration_count);
+						break;
+					case CSS_PROP_ANIMATION_DIRECTION:
+						r += css_keyword_name(d.direction, kw_anim_direction);
+						break;
+					case CSS_PROP_ANIMATION_FILL_MODE:
+						r += css_keyword_name(d.fill_mode, kw_anim_fill);
+						break;
+					case CSS_PROP_ANIMATION_PLAY_STATE:
+						r += d.paused ? "paused" : "running";
+						break;
+					default:
+						r += css_serialize_easing(d.easing);
+						break;
+				}
+			}
+			return r;
+		}
+		case CSS_PROP_CONTENT:
+			return s.content_none ? String("normal") : quote(s.content_text);
+
+		// ---- Shorthands ----
+		case CSS_PROP_MARGIN: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = css_serialize_length(s.margin[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_PADDING: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = css_serialize_length(s.padding[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_INSET: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = css_serialize_length(s.inset[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_BORDER_WIDTH: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = px(s.border_width[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_BORDER_STYLE: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = css_keyword_name(s.border_style[i], kw_border_style);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_BORDER_COLOR: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = css_serialize_color(s.border_color[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_BORDER_TOP:
+			return border_side_text(s, 0);
+		case CSS_PROP_BORDER_RIGHT:
+			return border_side_text(s, 1);
+		case CSS_PROP_BORDER_BOTTOM:
+			return border_side_text(s, 2);
+		case CSS_PROP_BORDER_LEFT:
+			return border_side_text(s, 3);
+		case CSS_PROP_BORDER: {
+			String t = border_side_text(s, 0);
+			for (int i = 1; i < 4; i++) {
+				if (border_side_text(s, i) != t) {
+					return String();
+				}
+			}
+			return t;
+		}
+		case CSS_PROP_BORDER_RADIUS: {
+			String h[4], v[4];
+			bool same = true;
+			for (int i = 0; i < 4; i++) {
+				h[i] = css_serialize_length(s.border_radius[i].horizontal);
+				v[i] = css_serialize_length(s.border_radius[i].vertical);
+				same = same && h[i] == v[i];
+			}
+			return same ? box4_text(h) : box4_text(h) + " / " + box4_text(v);
+		}
+		case CSS_PROP_OUTLINE:
+			return px(s.outline_width) + " " + css_keyword_name(s.outline_style, kw_border_style) + " " + css_serialize_color(s.outline_color);
+		case CSS_PROP_GAP:
+		case CSS_PROP_GRID_GAP: {
+			String r = css_serialize_length(s.row_gap), c = css_serialize_length(s.column_gap);
+			return r == c ? r : r + " " + c;
+		}
+		case CSS_PROP_OVERFLOW: {
+			String x = css_keyword_name(s.overflow_x, kw_overflow), y = css_keyword_name(s.overflow_y, kw_overflow);
+			return x == y ? x : x + " " + y;
+		}
+		case CSS_PROP_FLEX:
+			return css_format_number(s.flex_grow) + " " + css_format_number(s.flex_shrink) + " " + css_serialize_length(s.flex_basis);
+		case CSS_PROP_FLEX_FLOW:
+			return String(css_keyword_name(s.flex_direction, kw_flex_direction)) + " " + css_keyword_name(s.flex_wrap, kw_flex_wrap);
+		case CSS_PROP_PLACE_CONTENT:
+			return align_text(s.align_content) + " " + align_text(s.justify_content);
+		case CSS_PROP_PLACE_ITEMS:
+			return align_text(s.align_items) + " " + align_text(s.justify_items);
+		case CSS_PROP_PLACE_SELF:
+			return align_text(s.align_self) + " " + align_text(s.justify_self);
+		case CSS_PROP_LIST_STYLE:
+			return String(css_list_style_type_name(s.list_style_type)) + " " + css_keyword_name(s.list_style_position, kw_list_style_position);
+		case CSS_PROP_WHITE_SPACE: {
+			bool nowrap = s.text_wrap_mode == TEXT_NOWRAP;
+			switch (s.white_space_collapse) {
+				case WS_COLLAPSE:
+					return nowrap ? "nowrap" : "normal";
+				case WS_PRESERVE:
+					return nowrap ? "pre" : "pre-wrap";
+				case WS_PRESERVE_BREAKS:
+					return nowrap ? "preserve-breaks nowrap" : "pre-line";
+				case WS_BREAK_SPACES:
+					return nowrap ? "break-spaces nowrap" : "break-spaces";
+			}
+			return "normal";
+		}
+		case CSS_PROP_TEXT_DECORATION:
+			return css_serialize_property(CSS_PROP_TEXT_DECORATION_LINE, s) + " " + css_serialize_property(CSS_PROP_TEXT_DECORATION_STYLE, s) + " " + css_serialize_color(s.text_decoration_color);
+		case CSS_PROP_BACKGROUND_POSITION:
+			return css_serialize_property(CSS_PROP_BACKGROUND_POSITION_X, s) + " " + css_serialize_property(CSS_PROP_BACKGROUND_POSITION_Y, s);
+		case CSS_PROP_GRID_ROW:
+			return grid_line_text(s.grid_row_start) + " / " + grid_line_text(s.grid_row_end);
+		case CSS_PROP_GRID_COLUMN:
+			return grid_line_text(s.grid_column_start) + " / " + grid_line_text(s.grid_column_end);
+		default:
+			return String();
+	}
+}
+
+} // namespace HtmlUI

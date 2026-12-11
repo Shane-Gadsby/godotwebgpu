@@ -1,0 +1,1183 @@
+/**************************************************************************/
+/*  html_view.cpp                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_view.h"
+
+#include "../paint/display_list_builder.h"
+#include "html_parser_decl.h"
+
+#include "core/input/input.h"
+#include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
+#include "core/os/main_loop.h"
+#include "scene/main/window.h"
+#include "scene/resources/font.h"
+#include "servers/display/display_server.h"
+
+using namespace HtmlUI;
+
+static const StringName &tag_slot() {
+	static const StringName s("godot-slot");
+	return s;
+}
+
+HtmlView::HtmlView() {
+	set_focus_mode(FOCUS_ALL);
+	set_clip_contents(true);
+	style_engine.set_user_agent_sheet_enabled(true);
+}
+
+HtmlView::~HtmlView() {
+	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
+	painter.clear();
+	for (const Ref<CssStyleSheet> &s : stylesheets) {
+		_disconnect_sheet(s);
+	}
+	for (const Ref<CssStyleSheet> &s : document_sheets) {
+		_disconnect_sheet(s);
+	}
+	if (document.is_valid()) {
+		document->disconnect_changed(callable_mp(this, &HtmlView::_on_document_changed));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Properties, documents and sheets
+
+void HtmlView::set_document(const Ref<HtmlDocument> &p_document) {
+	if (document == p_document) {
+		return;
+	}
+	if (document.is_valid()) {
+		document->disconnect_changed(callable_mp(this, &HtmlView::_on_document_changed));
+	}
+	document = p_document;
+	if (document.is_valid()) {
+		document->connect_changed(callable_mp(this, &HtmlView::_on_document_changed));
+		load_html_string(document->get_source(), document->get_path());
+	} else {
+		load_html_string(String(), String());
+	}
+}
+
+String HtmlView::_document_path() const {
+	// load_html_string() records the document's own path (or the caller's base_path): <link href> and url() resolve against it.
+	return base_path;
+}
+
+void HtmlView::_on_document_changed() {
+	// Hot reload: the file changed on disk (or the source was edited in the inspector).
+	if (document.is_valid()) {
+		load_html_string(document->get_source(), document->get_path());
+	}
+}
+
+void HtmlView::_connect_sheet(const Ref<CssStyleSheet> &p_sheet) {
+	if (p_sheet.is_valid() && !p_sheet->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_sheet_changed))) {
+		p_sheet->connect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_sheet_changed));
+	}
+}
+
+void HtmlView::_disconnect_sheet(const Ref<CssStyleSheet> &p_sheet) {
+	if (p_sheet.is_valid() && p_sheet->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_sheet_changed))) {
+		p_sheet->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_sheet_changed));
+	}
+}
+
+void HtmlView::_on_sheet_changed() {
+	sheets_dirty = true;
+	queue_update();
+}
+
+void HtmlView::set_stylesheets(const TypedArray<CssStyleSheet> &p_sheets) {
+	for (const Ref<CssStyleSheet> &s : stylesheets) {
+		_disconnect_sheet(s);
+	}
+	stylesheets.clear();
+	for (int i = 0; i < p_sheets.size(); i++) {
+		Ref<CssStyleSheet> s = p_sheets[i];
+		if (s.is_valid()) {
+			_connect_sheet(s);
+			stylesheets.push_back(s);
+		}
+	}
+	sheets_dirty = true;
+	queue_update();
+}
+
+TypedArray<CssStyleSheet> HtmlView::get_stylesheets() const {
+	TypedArray<CssStyleSheet> result;
+	for (const Ref<CssStyleSheet> &s : stylesheets) {
+		result.push_back(s);
+	}
+	return result;
+}
+
+void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
+	user_agent_stylesheet = p_enabled;
+	style_engine.set_user_agent_sheet_enabled(p_enabled);
+	style_full = true;
+	queue_update();
+}
+
+void HtmlView::add_stylesheet_string(const String &p_css) {
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_source(p_css);
+	string_sheets.push_back(sheet);
+	sheets_dirty = true;
+	queue_update();
+}
+
+void HtmlView::clear_stylesheet_strings() {
+	string_sheets.clear();
+	sheets_dirty = true;
+	queue_update();
+}
+
+static bool is_remote_or_special(const String &p_href) {
+	return p_href.begins_with("http:") || p_href.begins_with("https:") || p_href.begins_with("data:") || p_href.begins_with("//");
+}
+
+void HtmlView::_collect_document_sheets() {
+	for (const Ref<CssStyleSheet> &s : document_sheets) {
+		_disconnect_sheet(s);
+	}
+	document_sheets.clear();
+	static const StringName link_tag("link"), style_tag("style"), rel_attr("rel"), href_attr("href");
+	const String doc_path = _document_path();
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		const HtmlUI::Node &node = dom.get(n);
+		if (node.type != NODE_ELEMENT) {
+			continue;
+		}
+		if (node.tag == link_tag) {
+			const String *rel = dom.get_attribute(n, rel_attr);
+			const String *href = dom.get_attribute(n, href_attr);
+			if (!rel || !href || !(" " + rel->to_lower() + " ").contains(" stylesheet ") || is_remote_or_special(*href)) {
+				continue;
+			}
+			String path = *href;
+			if (!path.contains("://") && !path.begins_with("/") && !doc_path.is_empty()) {
+				path = doc_path.get_base_dir().path_join(path).simplify_path();
+			}
+			Ref<CssStyleSheet> sheet = ResourceLoader::load(path, "CssStyleSheet");
+			if (sheet.is_null()) {
+				print_verbose(vformat("HtmlView: stylesheet '%s' could not be loaded.", path));
+				continue;
+			}
+			_connect_sheet(sheet);
+			document_sheets.push_back(sheet);
+		} else if (node.tag == style_tag) {
+			Ref<CssStyleSheet> sheet;
+			sheet.instantiate();
+			sheet->set_source(dom.get_text_content(n));
+			document_sheets.push_back(sheet);
+		}
+	}
+}
+
+void HtmlView::_rebuild_sheet_entries() {
+	sheet_entries.clear();
+	int order = 0;
+	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
+		StyleSheetEntry e;
+		e.sheet = &s->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
+	for (const Ref<CssStyleSheet> &s : stylesheets) {
+		StyleSheetEntry e;
+		e.sheet = &s->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
+	for (const Ref<CssStyleSheet> &s : document_sheets) {
+		StyleSheetEntry e;
+		e.sheet = &s->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
+	for (const Ref<CssStyleSheet> &s : string_sheets) {
+		StyleSheetEntry e;
+		e.sheet = &s->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
+}
+
+void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	components.clear(*this, true); // components
+	_clear_interaction_state();
+	epoch++;
+	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
+	painter.clear();
+	layout_tree.clear();
+	measure_tree.clear();
+	display_list.clear();
+	style_result.styles.clear();
+	style_result.pseudo_styles.clear();
+	dom.clear();
+	listeners.clear();
+	on_handlers.clear();
+	handles.clear();
+	scroll_positions.clear();
+	document_scroll = Vector2();
+	touch = TouchScroll();
+	if (!p_base_path.is_empty()) {
+		base_path = p_base_path;
+	} else if (document.is_valid()) {
+		base_path = document->get_path();
+	} else {
+		base_path = String();
+	}
+	if (!p_html.is_empty()) {
+		Vector<String> errors;
+		const Error err = html_parse_document(p_html, dom, &errors);
+		if (err != OK) {
+			ERR_PRINT(vformat("HtmlView: could not parse the document (error %d).", (int)err));
+		}
+		for (const String &e : errors) {
+			print_verbose("HtmlView: HTML parse error: " + e);
+		}
+	}
+	style_engine.set_document_base_path(base_path);
+	_collect_document_sheets();
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		_sync_form_state(n);
+	}
+	components.expand_all(*this); // components
+	sheets_dirty = true;
+	style_full = true;
+	layout_forced = true;
+	paint_forced = true;
+	seen_version = UINT64_MAX;
+	autofocus_pending = true;
+	min_size_cache = Size2();
+	queue_update();
+	if (min_size_requested) {
+		update_minimum_size();
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The pipeline
+
+HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
+	MediaEnvironment env;
+	env.viewport_size = get_size();
+	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
+	env.input_gamepad = gamepad_connected;
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (ds) {
+		int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
+		if (is_inside_tree() && get_window()) {
+			screen = ds->window_get_current_screen(get_window()->get_window_id());
+		}
+		env.device_pixel_ratio = ds->screen_get_scale(screen);
+		env.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
+		env.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
+		if (ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE)) {
+			env.hover = false;
+			env.pointer_fine = false;
+		}
+	}
+	if (env.device_pixel_ratio <= 0.0f) {
+		env.device_pixel_ratio = 1.0f;
+	}
+	return env;
+}
+
+static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
+}
+
+void HtmlView::queue_update() {
+	update_queued = true;
+}
+
+void HtmlView::note_node_changed(NodeId p_node) {
+	_sync_form_state(p_node);
+	if (dom.is_alive(p_node)) {
+		static const StringName style_tag("style"), link_tag("link");
+		NodeId n = p_node;
+		// A <style> element's text lives in a child node.
+		const HtmlUI::Node &node = dom.get(n);
+		if (node.tag == style_tag || node.tag == link_tag || (node.type == NODE_TEXT && node.parent != INVALID_NODE && dom.get(node.parent).tag == style_tag)) {
+			sheets_dirty = true;
+		}
+		for (NodeId c = node.first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).tag == style_tag || dom.get(c).tag == link_tag) {
+				sheets_dirty = true;
+			}
+		}
+	}
+	queue_update();
+}
+
+void HtmlView::update_now() {
+	_update(true);
+}
+
+void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
+	uint8_t flags = 0;
+	for (uint32_t i = 0; i < dom.size(); i++) {
+		if (!dom.is_alive(i)) {
+			continue;
+		}
+		HtmlUI::Node &n = dom.get_mut(i);
+		flags |= n.dirty;
+		if (p_clear) {
+			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+		}
+	}
+	r_flags = flags;
+}
+
+void HtmlView::_update(bool p_force) {
+	if (updating) {
+		return;
+	}
+	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !style_full) {
+		return;
+	}
+	updating = true;
+	update_queued = false;
+
+	// 1. Environment: media and container queries read it.
+	const MediaEnvironment env = _make_environment();
+	if (!env_valid || !env_equal(env, last_env)) {
+		const bool size_changed = !env_valid || env.viewport_size != last_env.viewport_size;
+		last_env = env;
+		env_valid = true;
+		style_engine.set_environment(env);
+		style_full = true;
+		if (size_changed) {
+			layout_forced = true;
+		}
+	}
+
+	// 2. Sheets.
+	if (sheets_dirty) {
+		_collect_document_sheets();
+		_rebuild_sheet_entries();
+		style_engine.set_sheets(sheet_entries);
+		sheets_dirty = false;
+		fonts_dirty = true;
+		style_full = true;
+	}
+
+	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
+	const bool repaint_all = style_full || layout_forced;
+
+	// 3. Style.
+	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
+		const bool changed = style_engine.update(dom, style_result, style_full);
+		style_full = false;
+		if (changed) {
+			animating = true; // transitions may have started
+		}
+		if (fonts_dirty) {
+			fonts_dirty = false;
+			_register_font_faces();
+			layout_forced = true;
+		}
+	}
+
+	// 4. Layout, if style or the tree marked it dirty.
+	uint8_t flags = 0;
+	_scan_and_clear_dirty(flags, false);
+	const Size2 size = get_size();
+	bool laid_out = false;
+	const NodeId root = _root_element();
+	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
+		if (layout_forced) {
+			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.
+			measure_tree.retained = false;
+		}
+		layout_tree.incremental_enabled = true;
+		layout_engine.base_path = _document_path();
+		layout_engine.layout(dom, style_result, size, layout_tree);
+		laid_out_size = size;
+		layout_forced = false;
+		laid_out = true;
+		_apply_scroll_offsets();
+		_position_slots();
+	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
+		layout_tree.clear();
+		display_list.clear();
+		painter.clear();
+	}
+
+	// 5. Display list and canvas items.
+	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
+		DisplayListContext ctx;
+		ctx.dom = &dom;
+		ctx.base_path = _document_path();
+		ctx.viewport_size = size;
+		ctx.forms = &forms; // forms
+		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
+		build_display_list(layout_tree, ctx, display_list);
+		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
+		paint_forced = false;
+	}
+	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
+	// it runs before they are cleared.
+	if (laid_out && min_size_requested) {
+		_update_min_size();
+	}
+	_scan_and_clear_dirty(flags, true);
+	seen_version = dom.get_version();
+	updating = false;
+	if (autofocus_pending && root != INVALID_NODE) {
+		_apply_autofocus();
+	}
+}
+
+void HtmlView::_frame(double p_delta) {
+	if (touch.inertia && !touch.active) {
+		// Inertial scrolling: the release velocity decays exponentially.
+		const Vector2 step = touch.velocity * (float)p_delta;
+		const bool moved = _scroll_box_by(touch.box, -step);
+		touch.velocity *= Math::exp(-4.0f * (float)p_delta);
+		if (!moved || touch.velocity.length() < 12.0f) {
+			touch.inertia = false;
+			touch.velocity = Vector2();
+		}
+	}
+	if (animating) {
+		anim_time += p_delta;
+		animating = style_engine.animate(dom, style_result, anim_time);
+		queue_update();
+	}
+	forms.tick(*this, p_delta); // forms: caret blink
+	_update(false);
+	for (const StyleEvent &ev : style_engine.take_events()) {
+		if (dom.is_alive(ev.node)) {
+			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
+			e->delta = Vector2((float)ev.elapsed_time, 0);
+			e->key = String(ev.name);
+			dispatch_event(e, ev.node);
+		}
+	}
+}
+
+void HtmlView::_apply_scroll_offsets() {
+	if (layout_tree.boxes.is_empty()) {
+		return;
+	}
+	const Vector2 viewport = get_size();
+	const Vector2 max_doc(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
+	document_scroll = document_scroll.clamp(Vector2(), max_doc);
+	layout_tree.boxes[0].scroll_offset = document_scroll;
+	for (uint32_t i = 1; i < layout_tree.boxes.size(); i++) {
+		Box &b = layout_tree.boxes[i];
+		if (b.node == INVALID_NODE || !b.style || !b.style->is_scroll_container()) {
+			continue;
+		}
+		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
+		if (it) {
+			b.scroll_offset = it->value.clamp(Vector2(), _max_scroll(i));
+			it->value = b.scroll_offset;
+		}
+	}
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
+}
+
+Vector2 HtmlView::_max_scroll(BoxId p_box) const {
+	if (p_box >= layout_tree.boxes.size()) {
+		return Vector2();
+	}
+	if (p_box == 0) {
+		const Vector2 viewport = get_size();
+		return Vector2(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
+	}
+	const Box &b = layout_tree.boxes[p_box];
+	const Vector2 client = b.padding_rect().size;
+	return Vector2(MAX(0.0f, b.scroll_size.x - client.x), MAX(0.0f, b.scroll_size.y - client.y));
+}
+
+Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
+	Vector2 total;
+	if (p_box >= layout_tree.boxes.size()) {
+		return total;
+	}
+	const bool fixed = layout_tree.boxes[p_box].style && layout_tree.boxes[p_box].style->position == POSITION_FIXED;
+	for (BoxId p = layout_tree.boxes[p_box].parent; p != INVALID_BOX; p = layout_tree.boxes[p].parent) {
+		if (p == 0 && fixed) {
+			break;
+		}
+		total += layout_tree.boxes[p].scroll_offset;
+	}
+	return total;
+}
+
+void HtmlView::_position_slots() {
+	HashSet<Control *> matched;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		const HtmlUI::Node &node = dom.get(n);
+		if (node.type != NODE_ELEMENT || node.tag != tag_slot()) {
+			continue;
+		}
+		const String *name = dom.get_attribute(n, StringName("name"));
+		if (!name || name->is_empty()) {
+			continue;
+		}
+		Control *c = nullptr;
+		for (int i = 0; i < get_child_count(); i++) {
+			Control *candidate = Object::cast_to<Control>(get_child(i));
+			if (candidate && String(candidate->get_name()) == *name) {
+				c = candidate;
+				break;
+			}
+		}
+		if (!c) {
+			continue;
+		}
+		matched.insert(c);
+		HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(n);
+		if (!it) {
+			// display: none (or no box): the slot is not on screen.
+			if (c->is_visible() && !hidden_children.has(c->get_instance_id())) {
+				c->hide();
+				hidden_children.insert(c->get_instance_id());
+			}
+			continue;
+		}
+		const Box &b = layout_tree.boxes[it->value];
+		const Rect2 content = b.content_rect();
+		c->set_position(content.position - _scroll_of_ancestors(it->value));
+		c->set_size(content.size);
+		if (hidden_children.has(c->get_instance_id())) {
+			c->show();
+			hidden_children.erase(c->get_instance_id());
+		}
+	}
+	// A child Control that no slot names is not part of the layout: hide it, and bring it back when a slot appears.
+	for (int i = 0; i < get_child_count(); i++) {
+		Control *c = Object::cast_to<Control>(get_child(i));
+		if (!c || c->is_set_as_top_level() || matched.has(c)) {
+			continue;
+		}
+		if (c->is_visible()) {
+			c->hide();
+			hidden_children.insert(c->get_instance_id());
+		}
+		if (!warned_children.has(c->get_instance_id())) {
+			warned_children.insert(c->get_instance_id());
+			WARN_PRINT(vformat("HtmlView: child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
+		}
+	}
+}
+
+void HtmlView::_update_min_size() {
+	if (layout_tree.root() == INVALID_BOX) {
+		return;
+	}
+	const float min_w = layout_engine.min_content_width(layout_tree.root());
+	// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
+	measure_engine.base_path = _document_path();
+	measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
+	measure_engine.layout(dom, style_result, Vector2(min_w, get_size().y), measure_tree);
+	float min_h = 0.0f;
+	if (measure_tree.root() != INVALID_BOX) {
+		min_h = measure_tree.boxes[measure_tree.root()].border_rect.size.y;
+	}
+	const Size2 s(Math::ceil(min_w), Math::ceil(min_h));
+	if (s != min_size_cache) {
+		min_size_cache = s;
+		update_minimum_size();
+	}
+}
+
+void HtmlView::set_content_minimum_size(bool p_enabled) {
+	if (content_minimum_size == p_enabled) {
+		return;
+	}
+	content_minimum_size = p_enabled;
+	min_size_cache = Size2();
+	min_size_requested = false;
+	update_minimum_size();
+}
+
+Size2 HtmlView::get_minimum_size() const {
+	if (!content_minimum_size) {
+		return Control::get_minimum_size();
+	}
+	HtmlView *self = const_cast<HtmlView *>(this);
+	if (!min_size_requested) {
+		self->min_size_requested = true;
+		if (layout_tree.root() == INVALID_BOX && dom.get_document_element() != INVALID_NODE) {
+			self->_update(true);
+		}
+		if (layout_tree.root() != INVALID_BOX) {
+			self->_update_min_size();
+		}
+	}
+	return min_size_cache.max(Control::get_minimum_size());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Notifications and cursor
+
+void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
+	gamepad_connected = Input::get_singleton() && !Input::get_singleton()->get_connected_joypads().is_empty();
+	style_full = true;
+	queue_update();
+}
+
+void HtmlView::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_ENTER_TREE: {
+			set_process_internal(true);
+			if (Input::get_singleton()) {
+				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
+				Input::get_singleton()->connect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
+			}
+			style_full = true;
+			paint_forced = true;
+			queue_update();
+		} break;
+		case NOTIFICATION_EXIT_TREE: {
+			if (Input::get_singleton() && Input::get_singleton()->is_connected("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed))) {
+				Input::get_singleton()->disconnect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
+			}
+		} break;
+		case NOTIFICATION_RESIZED: {
+			layout_forced = true;
+			queue_update();
+		} break;
+		case NOTIFICATION_VISIBILITY_CHANGED: {
+			if (is_visible_in_tree()) {
+				paint_forced = true;
+				queue_update();
+			}
+		} break;
+		case NOTIFICATION_INTERNAL_PROCESS: {
+			_frame(get_process_delta_time());
+		} break;
+		case NOTIFICATION_FOCUS_ENTER: {
+			if (_alive(remembered_focus) && !_alive(focused)) {
+				_set_focus(remembered_focus.id, keyboard_modality);
+			}
+		} break;
+		case NOTIFICATION_FOCUS_EXIT: {
+			if (_alive(focused)) {
+				remembered_focus = focused;
+				_set_focus(INVALID_NODE, false);
+			}
+		} break;
+		case MainLoop::NOTIFICATION_OS_IME_UPDATE: {
+			forms.ime_update(*this); // forms
+		} break;
+		case NOTIFICATION_MOUSE_EXIT: {
+			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
+		} break;
+	}
+}
+
+// The order of style/css_keyword_tables.h's kw_cursor, which is what ComputedStyle::cursor indexes.
+static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
+	switch (p_index) {
+		case 0: // auto
+			return p_over_link ? Control::CURSOR_POINTING_HAND : Control::CURSOR_ARROW;
+		case 4: // help
+			return Control::CURSOR_HELP;
+		case 5: // pointer
+			return Control::CURSOR_POINTING_HAND;
+		case 6: // progress
+			return Control::CURSOR_BUSY;
+		case 7: // wait
+			return Control::CURSOR_WAIT;
+		case 8: // cell
+		case 9: // crosshair
+		case 34: // zoom-in
+		case 35: // zoom-out
+			return Control::CURSOR_CROSS;
+		case 10: // text
+		case 11: // vertical-text
+			return Control::CURSOR_IBEAM;
+		case 12: // alias
+		case 13: // copy
+			return Control::CURSOR_CAN_DROP;
+		case 14: // move
+		case 33: // all-scroll
+			return Control::CURSOR_MOVE;
+		case 15: // no-drop
+		case 16: // not-allowed
+			return Control::CURSOR_FORBIDDEN;
+		case 17: // grab
+		case 18: // grabbing
+			return Control::CURSOR_DRAG;
+		case 31: // col-resize
+			return Control::CURSOR_HSPLIT;
+		case 32: // row-resize
+			return Control::CURSOR_VSPLIT;
+		case 20: // n-resize
+		case 23: // s-resize
+		case 28: // ns-resize
+			return Control::CURSOR_VSIZE;
+		case 19: // e-resize
+		case 26: // w-resize
+		case 27: // ew-resize
+			return Control::CURSOR_HSIZE;
+		case 21: // ne-resize
+		case 25: // sw-resize
+		case 29: // nesw-resize
+			return Control::CURSOR_BDIAGSIZE;
+		case 22: // nw-resize
+		case 24: // se-resize
+		case 30: // nwse-resize
+			return Control::CURSOR_FDIAGSIZE;
+		default:
+			return Control::CURSOR_ARROW;
+	}
+}
+
+Control::CursorShape HtmlView::get_cursor_shape(const Point2 &p_pos) const {
+	const NodeId node = _node_at(p_pos);
+	if (node == INVALID_NODE) {
+		return Control::get_cursor_shape(p_pos);
+	}
+	const ComputedStyle *st = style_result.get(dom, node);
+	bool link = false;
+	static const StringName a_tag("a"), href("href");
+	for (NodeId n = node; n != INVALID_NODE && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		if (dom.get(n).tag == a_tag && dom.has_attribute(n, href)) {
+			link = true;
+			break;
+		}
+	}
+	return cursor_for_keyword(st ? st->cursor : 0, link);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Script API: document access
+
+Ref<HtmlElement> HtmlView::get_element_handle(NodeId p_node, uint32_t p_generation) {
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
+		return Ref<HtmlElement>();
+	}
+	const HtmlUI::Node &node = dom.get(p_node);
+	if (node.type != NODE_ELEMENT && node.type != NODE_DOCUMENT) {
+		return Ref<HtmlElement>();
+	}
+	if (p_generation != UINT32_MAX && node.generation != p_generation) {
+		return Ref<HtmlElement>();
+	}
+	HashMap<NodeId, HtmlElement *>::Iterator it = handles.find(p_node);
+	if (it && it->value->generation == node.generation && it->value->epoch == epoch) {
+		return Ref<HtmlElement>(it->value);
+	}
+	Ref<HtmlElement> handle;
+	handle.instantiate();
+	handle->view_id = get_instance_id();
+	handle->node = p_node;
+	handle->generation = node.generation;
+	handle->epoch = epoch;
+	handles[p_node] = handle.ptr();
+	return handle;
+}
+
+bool HtmlView::is_handle_valid(NodeId p_node, uint32_t p_generation, uint32_t p_epoch) const {
+	return p_epoch == epoch && p_node != INVALID_NODE && dom.is_alive(p_node, p_generation);
+}
+
+Ref<HtmlElement> HtmlView::get_document_element() {
+	return get_element_handle(dom.get_document_element());
+}
+
+Ref<HtmlElement> HtmlView::get_body() {
+	return get_element_handle(dom.get_body());
+}
+
+Ref<HtmlElement> HtmlView::get_element_by_id(const String &p_id) {
+	return get_element_handle(dom.get_element_by_id(StringName(p_id)));
+}
+
+Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+	SelectorList list;
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+			return get_element_handle(n);
+		}
+	}
+	return Ref<HtmlElement>();
+}
+
+TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+	TypedArray<HtmlElement> result;
+	SelectorList list;
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+			result.push_back(get_element_handle(n));
+		}
+	}
+	return result;
+}
+
+Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
+	ERR_FAIL_COND_V_MSG(p_tag.is_empty(), Ref<HtmlElement>(), "An element needs a tag name.");
+	return get_element_handle(dom.create_element(StringName(p_tag.to_lower())));
+}
+
+String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
+	update_now();
+	return style_engine.get_computed_value_text(dom, style_result, p_element->node, StringName(p_property.to_lower()));
+}
+
+Dictionary HtmlView::dump_layout() {
+	update_now();
+	return layout_tree.dump(dom);
+}
+
+Ref<HtmlElement> HtmlView::get_focused_element() {
+	return get_element_handle(get_focused_node());
+}
+
+void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
+	update_now();
+	document_scroll = p_offset.clamp(Vector2(), _max_scroll(0));
+	if (!layout_tree.boxes.is_empty()) {
+		layout_tree.boxes[0].scroll_offset = document_scroll;
+	}
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
+	_position_slots();
+	paint_forced = true;
+	queue_update();
+}
+
+NodeId HtmlView::_node_at(const Vector2 &p_pos) const {
+	if (layout_tree.boxes.size() < 2) {
+		return INVALID_NODE;
+	}
+	BoxId b = layout_tree.hit_test(p_pos);
+	while (b != INVALID_BOX && b < layout_tree.boxes.size()) {
+		const NodeId n = layout_tree.boxes[b].node;
+		if (n != INVALID_NODE && dom.is_alive(n)) {
+			return _element_of(n);
+		}
+		b = layout_tree.boxes[b].parent;
+	}
+	return INVALID_NODE;
+}
+
+NodeId HtmlView::_element_of(NodeId p_node) const {
+	while (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).type != NODE_ELEMENT) {
+		p_node = dom.get(p_node).parent;
+	}
+	return (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).type == NODE_ELEMENT) ? p_node : INVALID_NODE;
+}
+
+HtmlView::NodeRef HtmlView::_ref(NodeId p_node) const {
+	NodeRef r;
+	if (p_node != INVALID_NODE && dom.is_alive(p_node)) {
+		r.id = p_node;
+		r.generation = dom.get(p_node).generation;
+	}
+	return r;
+}
+
+Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
+	update_now();
+	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	if (!it) {
+		return Rect2();
+	}
+	Rect2 r = layout_tree.boxes[it->value].border_rect;
+	if (p_apply_scroll) {
+		r.position -= _scroll_of_ancestors(it->value);
+	}
+	return r;
+}
+
+bool HtmlView::has_point(const Point2 &p_point) const {
+	if (!mouse_passthrough_empty || layout_tree.boxes.size() < 2) {
+		return Control::has_point(p_point);
+	}
+	if (!Rect2(Vector2(), get_size()).has_point(p_point)) {
+		return false;
+	}
+	// A HUD: only real content takes the mouse. The canvas, <html> and <body> with no background of their own let it through.
+	const NodeId node = _node_at(p_point);
+	if (node == INVALID_NODE) {
+		return false;
+	}
+	if (node == dom.get_document_element() || node == dom.get_body()) {
+		const ComputedStyle *st = style_result.get(dom, node);
+		return st && (st->background_color.a > 0.0f || !st->background_layers.is_empty()) && st->pointer_events;
+	}
+	const ComputedStyle *st = style_result.get(dom, node);
+	return !st || st->pointer_events;
+}
+
+Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
+	Array result;
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), result, "The element is not valid.");
+	update_now();
+	// The engine lists one entry per longhand a declaration expands to (`gap: 8px` is row-gap and column-gap): one row per
+	// declaration as written, overridden only when every longhand of it is.
+	HashMap<String, int> by_declaration;
+	for (const MatchedDeclaration &m : style_engine.get_matched_declarations(dom, p_element->node)) {
+		if (m.declaration_index >= 0) {
+			const String key = vformat("%s:%d:%d:%d", itos((int64_t)(intptr_t)m.sheet), m.rule_index, m.declaration_index, (int)m.origin);
+			HashMap<String, int>::Iterator it = by_declaration.find(key);
+			if (it) {
+				Dictionary first = result[it->value];
+				first["overridden"] = bool(first["overridden"]) && m.overridden;
+				continue;
+			}
+			by_declaration[key] = result.size();
+		}
+		Dictionary d;
+		String kind = "ua";
+		String selector, sheet_path, property, value;
+		int style_index = -1;
+		bool important = false;
+		if (m.origin == ORIGIN_INLINE || !m.sheet) {
+			kind = "inline";
+		} else if (m.origin == ORIGIN_USER_AGENT) {
+			kind = "ua";
+		} else {
+			sheet_path = m.sheet->source_path;
+			kind = sheet_path.is_empty() ? "style" : "link";
+			if (kind == "style") {
+				int n = 0;
+				for (const Ref<CssStyleSheet> &sh : document_sheets) {
+					if (&sh->get_data() == m.sheet) {
+						style_index = n;
+						break;
+					}
+					if (sh->get_path().is_empty()) {
+						n++;
+					}
+				}
+			}
+		}
+		if (!m.sheet && m.origin == ORIGIN_INLINE && m.declaration_index >= 0) {
+			// The style attribute: the engine keeps no sheet for it, so read the declaration from the attribute's text.
+			const String *style_text = dom.get_attribute(p_element->node, StringName("style"));
+			if (style_text) {
+				Vector<CssDeclaration> decls;
+				css_parse_declaration_list(*style_text, decls);
+				if (m.declaration_index < decls.size()) {
+					const CssDeclaration &decl = decls[m.declaration_index];
+					property = String(decl.name);
+					important = decl.important;
+					if (decl.value_span.is_valid()) {
+						value = style_text->substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
+					}
+					selector = "element.style";
+				}
+			}
+		}
+		if (m.sheet && m.rule_index >= 0 && m.rule_index < m.sheet->rules.size()) {
+			const CssRule &rule = m.sheet->rules[m.rule_index];
+			if (rule.prelude_span.is_valid()) {
+				selector = m.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
+			}
+			if (m.declaration_index >= 0 && m.declaration_index < rule.declarations.size()) {
+				const CssDeclaration &decl = rule.declarations[m.declaration_index];
+				property = String(decl.name);
+				important = decl.important;
+				if (decl.value_span.is_valid()) {
+					value = m.sheet->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
+				}
+			}
+		}
+		d["kind"] = kind;
+		d["selector"] = selector;
+		d["sheet_path"] = sheet_path;
+		d["style_index"] = style_index;
+		d["rule_index"] = m.rule_index;
+		d["property"] = property;
+		d["value"] = value;
+		d["important"] = important;
+		d["overridden"] = m.overridden;
+		result.push_back(d);
+	}
+	return result;
+}
+
+// @font-face rules in effect: load each face's file (relative to the sheet that declared it) and hand it to the resolver
+// layout and paint both use.
+void HtmlView::_register_font_faces() {
+	FontResolver::clear_font_faces();
+	for (const CssRule *rule : style_engine.get_font_face_rules()) {
+		String family, url;
+		int weight = 400;
+		FontStyle fstyle = FONT_STYLE_NORMAL;
+		for (const CssDeclaration &decl : rule->declarations) {
+			if (decl.name == StringName("font-family")) {
+				for (const CssToken &t : decl.value) {
+					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
+						family = t.value;
+						break;
+					}
+				}
+			} else if (decl.name == StringName("src")) {
+				for (int i = 0; i < decl.value.size() && url.is_empty(); i++) {
+					const CssToken &t = decl.value[i];
+					if (t.type == CSS_TOKEN_URL) {
+						url = t.value;
+					} else if (t.type == CSS_TOKEN_FUNCTION && t.value.to_lower() == "url") {
+						for (int j = i + 1; j < decl.value.size() && decl.value[j].type != CSS_TOKEN_CLOSE_PAREN; j++) {
+							if (decl.value[j].type == CSS_TOKEN_STRING) {
+								url = decl.value[j].value;
+								break;
+							}
+						}
+					}
+				}
+			} else if (decl.name == StringName("font-weight")) {
+				for (const CssToken &t : decl.value) {
+					if (t.type == CSS_TOKEN_NUMBER) {
+						weight = (int)t.number;
+					} else if (t.type == CSS_TOKEN_IDENT && t.value == "bold") {
+						weight = 700;
+					}
+				}
+			} else if (decl.name == StringName("font-style")) {
+				for (const CssToken &t : decl.value) {
+					if (t.type == CSS_TOKEN_IDENT && (t.value == "italic" || t.value == "oblique")) {
+						fstyle = t.value == "italic" ? FONT_STYLE_ITALIC : FONT_STYLE_OBLIQUE;
+					}
+				}
+			}
+		}
+		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http")) {
+			continue;
+		}
+		// Relative to the stylesheet that holds the rule (or the document for a <style> block).
+		String base = _document_path();
+		for (const StyleSheetEntry &e : sheet_entries) {
+			if (e.sheet && !e.sheet->rules.is_empty() && rule >= &e.sheet->rules[0] && rule < &e.sheet->rules[0] + e.sheet->rules.size() && !e.sheet->source_path.is_empty()) {
+				base = e.sheet->source_path;
+			}
+		}
+		String path = url;
+		if (!path.contains("://") && !path.begins_with("/") && !base.is_empty()) {
+			path = base.get_base_dir().path_join(path).simplify_path();
+		}
+		// An exported project holds the imported .fontdata, not the source .woff2/.ttf (the import remap), so go through
+		// the resource loader first; reading the raw file only works from a project folder.
+		Ref<FontFile> font = ResourceLoader::exists(path) ? ResourceLoader::load(path, "FontFile") : Ref<Resource>();
+		if (font.is_null()) {
+			font.instantiate();
+			if (font->load_dynamic_font(path) != OK) {
+				WARN_PRINT(vformat("HtmlView: @font-face '%s': could not load '%s'.", family, path));
+				continue;
+			}
+		}
+		FontResolver::register_font_face(family, weight, fstyle, font);
+	}
+}
+
+void HtmlView::_apply_autofocus() {
+	autofocus_pending = false;
+	static const StringName autofocus("autofocus");
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type == NODE_ELEMENT && dom.has_attribute(n, autofocus) && _is_focusable(n)) {
+			_set_focus(n, keyboard_modality);
+			if (is_inside_tree() && focus_on_click && !has_focus()) {
+				grab_focus();
+			}
+			return;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Binding
+
+void HtmlView::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_document", "document"), &HtmlView::set_document);
+	ClassDB::bind_method(D_METHOD("get_document"), &HtmlView::get_document);
+	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);
+	ClassDB::bind_method(D_METHOD("get_stylesheets"), &HtmlView::get_stylesheets);
+	ClassDB::bind_method(D_METHOD("set_user_agent_stylesheet", "enabled"), &HtmlView::set_user_agent_stylesheet);
+	ClassDB::bind_method(D_METHOD("get_user_agent_stylesheet"), &HtmlView::get_user_agent_stylesheet);
+	ClassDB::bind_method(D_METHOD("set_script_handlers_enabled", "enabled"), &HtmlView::set_script_handlers_enabled);
+	ClassDB::bind_method(D_METHOD("get_script_handlers_enabled"), &HtmlView::get_script_handlers_enabled);
+	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView::set_focus_on_click);
+	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView::get_focus_on_click);
+	ClassDB::bind_method(D_METHOD("set_mouse_passthrough_empty", "enabled"), &HtmlView::set_mouse_passthrough_empty);
+	ClassDB::bind_method(D_METHOD("get_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
+	ClassDB::bind_method(D_METHOD("set_content_minimum_size", "enabled"), &HtmlView::set_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("get_content_minimum_size"), &HtmlView::get_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
+
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "user_agent_stylesheet"), "set_user_agent_stylesheet", "get_user_agent_stylesheet");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "get_focus_on_click");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+
+	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component_source", "tag", "html", "script"), &HtmlView::register_component_source, DEFVAL(Ref<Script>()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("unregister_component", "tag"), &HtmlView::unregister_component);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
+	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
+	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
+
+	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);
+	ClassDB::bind_method(D_METHOD("get_body"), &HtmlView::get_body);
+	ClassDB::bind_method(D_METHOD("get_element_by_id", "id"), &HtmlView::get_element_by_id);
+	ClassDB::bind_method(D_METHOD("query_selector", "selectors"), &HtmlView::query_selector);
+	ClassDB::bind_method(D_METHOD("query_selector_all", "selectors"), &HtmlView::query_selector_all);
+	ClassDB::bind_method(D_METHOD("create_element", "tag"), &HtmlView::create_element);
+	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::get_computed_style);
+	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
+	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
+	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
+	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
+	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
+	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
+
+	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
+
+	BIND_ENUM_CONSTANT(DIR_UP);
+	BIND_ENUM_CONSTANT(DIR_DOWN);
+	BIND_ENUM_CONSTANT(DIR_LEFT);
+	BIND_ENUM_CONSTANT(DIR_RIGHT);
+}

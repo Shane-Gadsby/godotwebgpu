@@ -1,0 +1,41 @@
+#!/usr/bin/env python
+# ruff: noqa: F403, F405
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_html_ui")
+Import("thirdparty_obj")
+
+# lexbor (https://github.com/lexbor/lexbor) parses HTML only: the core, dom, ns, tag and html modules. The encoding module
+# is not compiled (the parser takes UTF-8 and never calls it), only its headers are needed.
+#
+# Port layer: lexbor's own ports (posix, windows_nt) provide memory, perf and fs. Only memory is used by the code built
+# here, and it is plain malloc/realloc/calloc/free, so one portable file (ports/godot/memory.c) serves Linux, macOS,
+# Windows and Emscripten alike; perf (a clock) and fs (directory walks, files) are never called.
+
+thirdparty_dir = "#thirdparty/lexbor/"
+thirdparty_sources = [
+    "lexbor/core/*.c",
+    "lexbor/dom/*.c",
+    "lexbor/dom/interfaces/*.c",
+    "lexbor/html/*.c",
+    "lexbor/html/interfaces/*.c",
+    "lexbor/html/tokenizer/*.c",
+    "lexbor/html/tree/*.c",
+    "lexbor/html/tree/insertion_mode/*.c",
+    "lexbor/ns/*.c",
+    "lexbor/tag/*.c",
+    "ports/godot/memory.c",
+]
+thirdparty_sources = [thirdparty_dir + file for file in thirdparty_sources]
+
+# Static library: no dllexport/dllimport decoration, for the C files and for the C++ that includes the headers.
+env_html_ui.Prepend(CPPPATH=[thirdparty_dir])
+env_html_ui.Append(CPPDEFINES=["LEXBOR_STATIC"])
+
+env_thirdparty = env_html_ui.Clone()
+env_thirdparty.disable_warnings()
+
+for pattern in thirdparty_sources:
+    env_thirdparty.add_source_files(thirdparty_obj, pattern)
+env.modules_sources += thirdparty_obj

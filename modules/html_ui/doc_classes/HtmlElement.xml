@@ -1,0 +1,307 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlElement" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A script handle to one element of an [HtmlView].
+	</brief_description>
+	<description>
+		The same element always gives the same handle object while it is alive. Methods on a removed element print an error; the mutating ones ([method set_attribute], [method add_class], [method set_style] and similar) do nothing silently, so a timer that fires after its element was removed is harmless. [method get_children] and the sibling methods list elements only.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="is_valid">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the element is still in its view's document.
+			</description>
+		</method>
+		<method name="is_same">
+			<return type="bool" />
+			<param index="0" name="other" type="HtmlElement" />
+			<description>
+				Returns [code]true[/code] if [param other] is the same element.
+			</description>
+		</method>
+		<method name="get_tag_name">
+			<return type="String" />
+			<description>
+				The lower-case tag name.
+			</description>
+		</method>
+		<method name="get_id">
+			<return type="String" />
+			<description>
+				The [code]id[/code] attribute.
+			</description>
+		</method>
+		<method name="get_attribute">
+			<return type="String" />
+			<param index="0" name="name" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="set_attribute">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="remove_attribute">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="has_attribute">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="add_class">
+			<return type="void" />
+			<param index="0" name="class_name" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="remove_class">
+			<return type="void" />
+			<param index="0" name="class_name" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="toggle_class">
+			<return type="bool" />
+			<param index="0" name="class_name" type="String" />
+			<param index="1" name="force" type="Variant" default="null" />
+			<description>
+				Toggles a class, or forces it on or off. Returns whether the class is now present.
+			</description>
+		</method>
+		<method name="has_class">
+			<return type="bool" />
+			<param index="0" name="class_name" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="set_style">
+			<return type="void" />
+			<param index="0" name="property" type="String" />
+			<param index="1" name="value" type="String" />
+			<description>
+				Sets an inline style property; an empty value removes it.
+			</description>
+		</method>
+		<method name="get_style">
+			<return type="String" />
+			<param index="0" name="property" type="String" />
+			<description>
+				Returns an inline style property.
+			</description>
+		</method>
+		<method name="get_computed_style">
+			<return type="String" />
+			<param index="0" name="property" type="String" />
+			<description>
+				Returns the computed value serialised like [code]getComputedStyle()[/code]. Runs a pending update first.
+			</description>
+		</method>
+		<method name="get_parent">
+			<return type="HtmlElement" />
+			<description>
+
+			</description>
+		</method>
+		<method name="get_children">
+			<return type="Array" />
+			<description>
+				Child elements, as an [code]Array[HtmlElement][/code].
+			</description>
+		</method>
+		<method name="get_child_count">
+			<return type="int" />
+			<description>
+
+			</description>
+		</method>
+		<method name="get_first_child">
+			<return type="HtmlElement" />
+			<description>
+
+			</description>
+		</method>
+		<method name="get_last_child">
+			<return type="HtmlElement" />
+			<description>
+
+			</description>
+		</method>
+		<method name="get_next_sibling">
+			<return type="HtmlElement" />
+			<description>
+
+			</description>
+		</method>
+		<method name="get_previous_sibling">
+			<return type="HtmlElement" />
+			<description>
+
+			</description>
+		</method>
+		<method name="append_child">
+			<return type="void" />
+			<param index="0" name="child" type="HtmlElement" />
+			<description>
+				Moves [param child] to the end of this element.
+			</description>
+		</method>
+		<method name="insert_before">
+			<return type="void" />
+			<param index="0" name="child" type="HtmlElement" />
+			<param index="1" name="reference" type="HtmlElement" />
+			<description>
+
+			</description>
+		</method>
+		<method name="remove">
+			<return type="void" />
+			<description>
+				Removes the element and its descendants from the document. Handles to them become invalid.
+			</description>
+		</method>
+		<method name="query_selector">
+			<return type="HtmlElement" />
+			<param index="0" name="selectors" type="String" />
+			<description>
+				The first descendant matching the selector, or [code]null[/code].
+			</description>
+		</method>
+		<method name="query_selector_all">
+			<return type="Array" />
+			<param index="0" name="selectors" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="matches">
+			<return type="bool" />
+			<param index="0" name="selector" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="get_component">
+			<return type="RefCounted" />
+			<description>
+				The script instance of a component element, or [code]null[/code] when the element is not a component or its component has no script.
+			</description>
+		</method>
+		<method name="closest">
+			<return type="HtmlElement" />
+			<param index="0" name="selector" type="String" />
+			<description>
+
+			</description>
+		</method>
+		<method name="add_event_listener">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="callback" type="Callable" />
+			<param index="2" name="capture" type="bool" default="false" />
+			<description>
+				Adds a listener; the callable receives an [HtmlEvent] unless it takes no arguments.
+			</description>
+		</method>
+		<method name="remove_event_listener">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="callback" type="Callable" />
+			<param index="2" name="capture" type="bool" default="false" />
+			<description>
+
+			</description>
+		</method>
+		<method name="dispatch_event">
+			<return type="bool" />
+			<param index="0" name="event" type="HtmlEvent" />
+			<description>
+				Dispatches an event; returns [code]false[/code] if a listener called [method HtmlEvent.prevent_default].
+			</description>
+		</method>
+		<method name="get_bounding_rect">
+			<return type="Rect2" />
+			<description>
+				The border box in the view, with scrolling applied. Runs a pending update first.
+			</description>
+		</method>
+		<method name="focus">
+			<return type="void" />
+			<description>
+				Focuses the element if it can take focus.
+			</description>
+		</method>
+		<method name="blur">
+			<return type="void" />
+			<description>
+
+			</description>
+		</method>
+		<method name="click">
+			<return type="void" />
+			<description>
+				Dispatches a click as the mouse would, including the default action.
+			</description>
+		</method>
+		<method name="scroll_into_view">
+			<return type="void" />
+			<description>
+				Scrolls the containers around the element until it is visible.
+			</description>
+		</method>
+		<method name="get_selected_text">
+			<return type="String" />
+			<description>
+				The text selected in a text field ([code]input[/code] or [code]textarea[/code]), or an empty string.
+			</description>
+		</method>
+		<method name="get_selection_range">
+			<return type="Vector2i" />
+			<description>
+				The selection of a text field as (start, end) character indices, like [code]selectionStart[/code] and [code]selectionEnd[/code]. Both are the caret position when nothing is selected.
+			</description>
+		</method>
+		<method name="set_selection_range">
+			<return type="void" />
+			<param index="0" name="start" type="int" />
+			<param index="1" name="end" type="int" />
+			<description>
+				Selects the characters from [param start] to [param end] of a text field and puts the caret at [param end].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="value" type="String" setter="set_value" getter="get_value">
+			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
+		</member>
+		<member name="checked" type="bool" setter="set_checked" getter="is_checked">
+			Whether a checkbox or radio button is checked. Checking a radio button unchecks the others of its group (same [code]name[/code], same form). Setting it does not fire events.
+		</member>
+		<member name="text_content" type="String" setter="set_text_content" getter="get_text_content">
+
+		</member>
+		<member name="inner_html" type="String" setter="set_inner_html" getter="get_inner_html">
+
+		</member>
+		<member name="outer_html" type="String" setter="" getter="get_outer_html">
+
+		</member>
+	</members>
+</class>

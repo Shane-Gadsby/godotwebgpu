@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_img_in_inline_block_box</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#b{display:inline-block;padding:4px;border:1px solid #000}
+#b img{display:block;width:60px}
+#c{display:flex;gap:6px;margin-top:8px}
+#c img{width:50px;height:50px}
+#d{display:grid;grid-template-columns:repeat(3,1fr);width:240px;margin-top:8px}
+#d img{width:100%}
+</style>
+</head>
+<body>
+<span id="b"><img id="i1" src="img_40x30.png"></span><div id="c"><img id="i2" src="img_40x30.png"><img id="i3" src="img_40x30.png" style="height:auto"></div><div id="d"><img id="i4" src="img_40x30.png"><img id="i5" src="img_40x30.png"></div>
+</body>
+</html>

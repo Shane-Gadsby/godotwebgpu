@@ -605,6 +605,37 @@ Patches:
 - `0001-backport-upstream-commit-63f2f57.patch` ([GH-121974](https://github.com/godotengine/godot/pull/121974))
 
 
+## lexbor
+
+- Upstream: https://github.com/lexbor/lexbor
+- Version: 3.0.1 (7e278c0188489bfce6b71ced0cc900cbb31e6244, 2026)
+- License: Apache 2.0
+
+Used by `modules/html_ui` to parse HTML (the WHATWG tree builder). Only what the HTML parser needs is extracted.
+
+Files extracted from upstream source:
+
+- `source/lexbor/core/`, `dom/`, `html/`, `ns/` and `tag/` folders as `lexbor/core/` and so on, without the `config.cmake` files
+- The headers of `source/lexbor/encoding/` as `lexbor/encoding/` (the parser takes UTF-8 and never calls the module, whose
+  tables are 11 MB of source, so no `.c` file of it is built)
+- `LICENSE` and `NOTICE`
+
+Added files (not upstream):
+
+- `ports/godot/memory.c`: the portable part of upstream's `source/lexbor/ports/posix/lexbor/core/memory.c` (plain
+  malloc/realloc/calloc/free), built on every platform instead of one of upstream's port layers (`perf` and `fs`, which
+  need POSIX or Win32 and which the HTML parser never calls, are not built)
+- `lexbor/html/source_spans.h`, see the patch below
+
+Patches:
+
+- `patches/0001-source-spans.patch`: records the input positions a node was made from. `lxb_dom_node_t` gets
+  `src_begin`, `src_end`, `src_aux_begin` and `src_aux_end` (pointers into the parsed buffer; the tree builder sets them
+  for elements, attributes, text and comments made from a token, and `lxb_dom_document_t::user` points at a
+  `lxb_html_source_spans_t` that says which token text is being inserted), which `modules/html_ui` turns into source
+  spans for its editor. Nothing changes when `user` is NULL, except that positions stay NULL
+
+
 ## libbacktrace
 
 - Upstream: https://github.com/ianlancetaylor/libbacktrace

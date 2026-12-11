@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_margin_collapse_siblings</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{height:20px}
+#a{margin-bottom:20px}
+#b{margin-top:30px;margin-bottom:10px}
+#c{margin-top:25px;margin-bottom:-5px}
+#d{margin-top:15px}
+#e{margin-top:-30px;margin-bottom:-10px}
+#f{margin-top:-5px}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div>
+</body>
+</html>

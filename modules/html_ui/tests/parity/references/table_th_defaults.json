@@ -1,0 +1,141 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t",
+   "tag": "table",
+   "x": 0,
+   "y": 0,
+   "w": 149.609,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 2,
+   "y": 2,
+   "w": 145.609,
+   "h": 46,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 2,
+   "y": 2,
+   "w": 145.609,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>th:nth-child(1)",
+   "id": "a",
+   "tag": "th",
+   "x": 2,
+   "y": 2,
+   "w": 43.016,
+   "h": 22,
+   "text": [
+    [
+     3,
+     3,
+     41.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>th:nth-child(2)",
+   "id": "b",
+   "tag": "th",
+   "x": 47.016,
+   "y": 2,
+   "w": 100.594,
+   "h": 22,
+   "text": [
+    [
+     48.016,
+     3,
+     98.594,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 2,
+   "y": 26,
+   "w": 145.609,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "c",
+   "tag": "td",
+   "x": 2,
+   "y": 26,
+   "w": 43.016,
+   "h": 22,
+   "text": [
+    [
+     3,
+     27,
+     26.219,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(2)",
+   "id": "d",
+   "tag": "td",
+   "x": 47.016,
+   "y": 26,
+   "w": 100.594,
+   "h": 22,
+   "text": [
+    [
+     112.047,
+     27,
+     34.563,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "table_th_defaults",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

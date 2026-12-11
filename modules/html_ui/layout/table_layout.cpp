@@ -1,0 +1,983 @@
+/**************************************************************************/
+/*  table_layout.cpp                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "layout_internal.h"
+
+// Table layout (CSS 2 section 17). The box tree (box_tree.cpp) already holds the anonymous rows and cells of section 17.2.1:
+// a table box has captions, column groups, columns, row groups and rows as children, a row group has rows, a row has cells.
+//
+// The grid is rebuilt from the box tree on every call (cheap next to laying out the cells' content). Column widths follow
+// Blink's guess-based distribution (minimum, percentage, specified and maximum guesses, in that order) for the automatic
+// algorithm and CSS 2 section 17.5.2.1 for `table-layout: fixed`. Rows take the tallest cell, with baseline alignment. The
+// collapsing border model resolves every grid line to the widest border of the cells on it (hidden wins, sharing half to
+// each side), which is the part of CSS 2 section 17.6.2.1 that decides geometry; colours and styles stay each cell's own.
+//
+// Known gaps: a caption sits inside the table's border box, so the table's own border and background are painted around the
+// caption as well; row and column borders and backgrounds take no part in border collapsing; `visibility: collapse` rows and
+// columns are laid out as normal.
+
+namespace HtmlUI {
+
+namespace {
+
+struct TCell {
+	BoxId box = INVALID_BOX;
+	int row = 0;
+	int col = 0;
+	int colspan = 1;
+	int rowspan = 1;
+	float min_w = 0.0f; // border box
+	float max_w = 0.0f;
+	float fixed_w = -1.0f; // border box of a specified `width`, -1 = auto
+	float pct = -1.0f;
+	float natural_h = 0.0f; // the border box height laid out at the column width
+	float baseline = NAN; // from the border box top
+};
+
+struct TRow {
+	BoxId box = INVALID_BOX;
+	BoxId group = INVALID_BOX; // INVALID_BOX for loose rows
+	float height = 0.0f;
+	float y = 0.0f;
+	float baseline = 0.0f; // of the baseline-aligned cells, from the row top
+	bool has_baseline_cells = false;
+};
+
+struct TCol {
+	float min_w = 0.0f;
+	float max_w = 0.0f;
+	float fixed_w = -1.0f;
+	float pct = -1.0f;
+	float x = 0.0f;
+	float w = 0.0f;
+};
+
+struct TGroupInfo {
+	BoxId box = INVALID_BOX;
+	int first_row = 0;
+	int last_row = -1;
+};
+
+struct TColBox {
+	BoxId box = INVALID_BOX;
+	BoxId group = INVALID_BOX; // the colgroup box when the column belongs to one
+	int col = 0;
+	int span = 1;
+};
+
+struct Grid {
+	LocalVector<TRow> rows;
+	LocalVector<TCell> cells;
+	LocalVector<TCol> cols;
+	LocalVector<TGroupInfo> groups;
+	LocalVector<TColBox> col_boxes;
+	LocalVector<BoxId> colgroup_boxes;
+	LocalVector<BoxId> cap_top;
+	LocalVector<BoxId> cap_bottom;
+	int ncols = 0;
+};
+
+const int MAX_SPAN = 1000;
+
+int attr_int(const Dom &p_dom, NodeId p_node, const char *p_name, int p_default, int p_min, int p_max) {
+	if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {
+		return p_default;
+	}
+	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+	if (!v || !v->strip_edges().is_valid_int()) {
+		return p_default;
+	}
+	return CLAMP(v->strip_edges().to_int(), p_min, p_max);
+}
+
+bool is_cell_element(const Dom &p_dom, const Box &p_box) {
+	if (p_box.anonymous || p_box.node == INVALID_NODE || p_box.pseudo != PSEUDO_ELEMENT_NONE || !p_dom.is_alive(p_box.node)) {
+		return false;
+	}
+	const StringName &t = p_dom.get(p_box.node).tag;
+	return t == StringName("td") || t == StringName("th");
+}
+
+float border_px(float p_w) {
+	return p_w > 0.0f ? MAX(1.0f, Math::floor(p_w)) : 0.0f;
+}
+
+// The border box width of the style's border and padding on both sides, as intrinsic_border_width() counts it.
+float style_bp_h(const ComputedStyle &p_s) {
+	return border_px(p_s.border_width[1]) + border_px(p_s.border_width[3]) + MAX(0.0f, resolve_len(p_s.padding[1], -1.0f)) + MAX(0.0f, resolve_len(p_s.padding[3], -1.0f));
+}
+
+float style_border_h(const ComputedStyle &p_s) {
+	return border_px(p_s.border_width[1]) + border_px(p_s.border_width[3]);
+}
+
+void build_grid(FlowCtx &p_ctx, BoxId p_table, Grid &r_grid) {
+	const Dom &dom = p_ctx.dom;
+	// Row sources in document order; thead rows first and tfoot rows last (CSS 2 section 17.2).
+	struct RowSrc {
+		BoxId row;
+		int group; // index in the group list or -1
+	};
+	LocalVector<RowSrc> header_rows, body_rows, footer_rows;
+	LocalVector<TGroupInfo> header_groups, body_groups, footer_groups;
+	int loose_group = -1; // the open implicit group of loose rows, as an index in body_groups
+	for (BoxId c = p_ctx.b(p_table).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		const Box &cb = p_ctx.b(c);
+		if (!cb.style || cb.type == BOX_TEXT) {
+			continue;
+		}
+		const Display d = cb.style->display;
+		switch (d) {
+			case DISPLAY_TABLE_CAPTION:
+				(cb.style->caption_bottom ? r_grid.cap_bottom : r_grid.cap_top).push_back(c);
+				break;
+			case DISPLAY_TABLE_COLUMN_GROUP: {
+				r_grid.colgroup_boxes.push_back(c);
+				bool any = false;
+				for (BoxId k = cb.first_child; k != INVALID_BOX; k = p_ctx.b(k).next_sibling) {
+					const Box &kb = p_ctx.b(k);
+					if (kb.style && kb.style->display == DISPLAY_TABLE_COLUMN) {
+						TColBox cbx;
+						cbx.box = k;
+						cbx.group = c;
+						cbx.span = attr_int(dom, kb.node, "span", 1, 1, MAX_SPAN);
+						r_grid.col_boxes.push_back(cbx);
+						any = true;
+					}
+				}
+				if (!any) {
+					TColBox cbx;
+					cbx.box = INVALID_BOX;
+					cbx.group = c;
+					cbx.span = attr_int(dom, cb.node, "span", 1, 1, MAX_SPAN);
+					r_grid.col_boxes.push_back(cbx);
+				}
+				loose_group = -1;
+			} break;
+			case DISPLAY_TABLE_COLUMN: {
+				TColBox cbx;
+				cbx.box = c;
+				cbx.span = attr_int(dom, cb.node, "span", 1, 1, MAX_SPAN);
+				r_grid.col_boxes.push_back(cbx);
+			} break;
+			case DISPLAY_TABLE_ROW_GROUP:
+			case DISPLAY_TABLE_HEADER_GROUP:
+			case DISPLAY_TABLE_FOOTER_GROUP: {
+				LocalVector<RowSrc> &rows_dst = d == DISPLAY_TABLE_HEADER_GROUP ? header_rows : (d == DISPLAY_TABLE_FOOTER_GROUP ? footer_rows : body_rows);
+				LocalVector<TGroupInfo> &groups_dst = d == DISPLAY_TABLE_HEADER_GROUP ? header_groups : (d == DISPLAY_TABLE_FOOTER_GROUP ? footer_groups : body_groups);
+				TGroupInfo gi;
+				gi.box = c;
+				gi.first_row = rows_dst.size();
+				groups_dst.push_back(gi);
+				const int gidx = groups_dst.size() - 1;
+				for (BoxId r = cb.first_child; r != INVALID_BOX; r = p_ctx.b(r).next_sibling) {
+					if (p_ctx.b(r).style && p_ctx.b(r).style->display == DISPLAY_TABLE_ROW) {
+						rows_dst.push_back({ r, gidx });
+					}
+				}
+				groups_dst[gidx].last_row = (int)rows_dst.size() - 1;
+				loose_group = -1;
+			} break;
+			case DISPLAY_TABLE_ROW: {
+				if (loose_group < 0) {
+					TGroupInfo gi;
+					gi.box = INVALID_BOX;
+					gi.first_row = body_rows.size();
+					body_groups.push_back(gi);
+					loose_group = body_groups.size() - 1;
+				}
+				body_rows.push_back({ c, loose_group });
+				body_groups[loose_group].last_row = (int)body_rows.size() - 1;
+			} break;
+			default:
+				break;
+		}
+	}
+	// Merge: header, body, footer; group row ranges become global.
+	LocalVector<RowSrc> all_rows;
+	auto append = [&](LocalVector<RowSrc> &p_rows, LocalVector<TGroupInfo> &p_groups) {
+		const int row_base = all_rows.size();
+		const int group_base = r_grid.groups.size();
+		for (const TGroupInfo &g : p_groups) {
+			TGroupInfo ng = g;
+			ng.first_row += row_base;
+			ng.last_row += row_base;
+			r_grid.groups.push_back(ng);
+		}
+		for (const RowSrc &rs : p_rows) {
+			all_rows.push_back({ rs.row, rs.group + group_base });
+		}
+	};
+	append(header_rows, header_groups);
+	append(body_rows, body_groups);
+	append(footer_rows, footer_groups);
+
+	// Slot assignment (HTML section 4.9.12.1, simplified): a cell takes the first free columns of its row.
+	LocalVector<LocalVector<uint8_t>> occupied;
+	occupied.resize(all_rows.size());
+	int ncols = 0;
+	for (int ri = 0; ri < (int)all_rows.size(); ri++) {
+		TRow row;
+		row.box = all_rows[ri].row;
+		const TGroupInfo &grp = r_grid.groups[all_rows[ri].group];
+		row.group = grp.box;
+		r_grid.rows.push_back(row);
+		int col = 0;
+		for (BoxId c = p_ctx.b(row.box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			const Box &cb = p_ctx.b(c);
+			if (!cb.style || cb.type == BOX_TEXT || cb.style->display != DISPLAY_TABLE_CELL) {
+				continue;
+			}
+			while (col < MAX_SPAN && (int)occupied[ri].size() > col && occupied[ri][col]) {
+				col++;
+			}
+			TCell cell;
+			cell.box = c;
+			cell.row = ri;
+			cell.col = col;
+			if (is_cell_element(dom, cb)) {
+				cell.colspan = attr_int(dom, cb.node, "colspan", 1, 1, MAX_SPAN);
+				const int rs = attr_int(dom, cb.node, "rowspan", 1, 0, 65534);
+				const int to_group_end = grp.last_row - ri + 1;
+				cell.rowspan = rs == 0 ? to_group_end : MIN(rs, to_group_end);
+			}
+			for (int rr = ri; rr < ri + cell.rowspan; rr++) {
+				LocalVector<uint8_t> &occ = occupied[rr];
+				while ((int)occ.size() < col + cell.colspan) {
+					occ.push_back(0);
+				}
+				for (int cc = col; cc < col + cell.colspan; cc++) {
+					occ[cc] = 1;
+				}
+			}
+			ncols = MAX(ncols, col + cell.colspan);
+			col += cell.colspan;
+			r_grid.cells.push_back(cell);
+		}
+	}
+	int declared = 0;
+	for (TColBox &cbx : r_grid.col_boxes) {
+		cbx.col = declared;
+		declared += cbx.span;
+	}
+	ncols = MAX(ncols, MIN(declared, MAX_SPAN));
+	r_grid.ncols = ncols;
+	r_grid.cols.resize(ncols);
+	for (int i = 0; i < ncols; i++) {
+		r_grid.cols[i] = TCol();
+	}
+	// Column widths from <col> elements (a fixed or percentage `width` on the column).
+	for (const TColBox &cbx : r_grid.col_boxes) {
+		const ComputedStyle *cs = cbx.box != INVALID_BOX ? p_ctx.b(cbx.box).style : p_ctx.b(cbx.group).style;
+		for (int k = 0; k < cbx.span && cbx.col + k < ncols; k++) {
+			TCol &col = r_grid.cols[cbx.col + k];
+			if (cs->width.kind == Length::FIXED && !cs->width.has_percent()) {
+				col.fixed_w = MAX(col.fixed_w, cs->width.px);
+			} else if (cs->width.kind == Length::FIXED && cs->width.has_percent() && !cs->width.calc.is_valid()) {
+				col.pct = MAX(col.pct, cs->width.percent);
+			}
+		}
+	}
+}
+
+// ---- Collapsed borders ----
+
+// A border segment: width, or -1 for `hidden` (which wins over everything).
+float edge_width(const ComputedStyle &p_s, int p_side) {
+	if (p_s.border_style[p_side] == BORDER_HIDDEN) {
+		return -1.0f;
+	}
+	if (p_s.border_style[p_side] == BORDER_NONE) {
+		return 0.0f;
+	}
+	return border_px(p_s.border_width[p_side]);
+}
+
+void combine_edge(float &r_edge, float p_w) {
+	if (r_edge < 0.0f || p_w < 0.0f) {
+		r_edge = -1.0f;
+	} else {
+		r_edge = MAX(r_edge, p_w);
+	}
+}
+
+float edge_value(float p_edge) {
+	return p_edge < 0.0f ? 0.0f : p_edge;
+}
+
+// ---- Column sizing ----
+
+float cell_style_adjust(const Box &p_cell) {
+	// The collapsed border replaces the style's: the difference to the width the intrinsic sizes were measured with.
+	if (!p_cell.has_border_override) {
+		return 0.0f;
+	}
+	return p_cell.border_override.left + p_cell.border_override.right - style_border_h(*p_cell.style);
+}
+
+void measure_cells(FlowCtx &p_ctx, Grid &p_grid) {
+	for (TCell &c : p_grid.cells) {
+		const Box &cb = p_ctx.b(c.box);
+		const ComputedStyle &s = *cb.style;
+		const float adj = cell_style_adjust(cb);
+		c.min_w = MAX(0.0f, p_ctx.intrinsic_border_width(c.box, INTRINSIC_MIN) + adj);
+		c.max_w = MAX(c.min_w, p_ctx.intrinsic_border_width(c.box, INTRINSIC_MAX) + adj);
+		c.fixed_w = -1.0f;
+		c.pct = -1.0f;
+		if (s.width.kind == Length::FIXED && !s.width.has_percent()) {
+			const float bp = style_bp_h(s) + adj;
+			const float w = s.box_sizing == BOX_SIZING_BORDER_BOX ? MAX(s.width.px, bp) : s.width.px + bp;
+			c.fixed_w = w;
+			c.max_w = MAX(c.min_w, w);
+		} else if (s.width.kind == Length::FIXED && s.width.has_percent() && !s.width.calc.is_valid() && s.width.px == 0.0f) {
+			c.pct = s.width.percent;
+		}
+	}
+}
+
+// Column minimum/maximum from the cells: single-column cells first, then each wider cell raises the columns it spans by what
+// it still needs (shared in proportion to their maximums).
+void compute_column_constraints(Grid &p_grid, float p_spacing_h) {
+	for (TCol &col : p_grid.cols) {
+		col.min_w = 0.0f;
+		col.max_w = 0.0f;
+	}
+	for (const TCell &c : p_grid.cells) {
+		if (c.colspan != 1) {
+			continue;
+		}
+		TCol &col = p_grid.cols[c.col];
+		col.min_w = MAX(col.min_w, c.min_w);
+		col.max_w = MAX(col.max_w, c.max_w);
+		if (c.fixed_w >= 0.0f) {
+			col.fixed_w = MAX(col.fixed_w, c.fixed_w);
+		}
+		if (c.pct >= 0.0f) {
+			col.pct = MAX(col.pct, c.pct);
+		}
+	}
+	for (TCol &col : p_grid.cols) {
+		if (col.fixed_w >= 0.0f) {
+			col.max_w = MAX(col.max_w, col.fixed_w);
+		}
+		col.max_w = MAX(col.max_w, col.min_w);
+	}
+	// Spanning cells, narrowest first.
+	LocalVector<int> order;
+	for (int i = 0; i < (int)p_grid.cells.size(); i++) {
+		if (p_grid.cells[i].colspan > 1) {
+			order.push_back(i);
+		}
+	}
+	for (int i = 1; i < (int)order.size(); i++) { // insertion sort by colspan, stable
+		int k = order[i];
+		int j = i - 1;
+		while (j >= 0 && p_grid.cells[order[j]].colspan > p_grid.cells[k].colspan) {
+			order[j + 1] = order[j];
+			j--;
+		}
+		order[j + 1] = k;
+	}
+	for (int idx : order) {
+		const TCell &c = p_grid.cells[idx];
+		const float inner = (c.colspan - 1) * p_spacing_h;
+		for (int mode = 0; mode < 2; mode++) {
+			const float need = (mode == 0 ? c.min_w : c.max_w) - inner;
+			float have = 0.0f;
+			float weight_sum = 0.0f;
+			for (int k = c.col; k < c.col + c.colspan; k++) {
+				have += mode == 0 ? p_grid.cols[k].min_w : p_grid.cols[k].max_w;
+				weight_sum += p_grid.cols[k].max_w;
+			}
+			if (need <= have) {
+				continue;
+			}
+			const float extra = need - have;
+			for (int k = c.col; k < c.col + c.colspan; k++) {
+				TCol &col = p_grid.cols[k];
+				const float share = weight_sum > 0.0f ? col.max_w / weight_sum : 1.0f / c.colspan;
+				if (mode == 0) {
+					col.min_w += extra * share;
+				} else {
+					col.max_w += extra * share;
+				}
+			}
+		}
+		if (c.pct >= 0.0f) {
+			// A spanning percentage is shared equally.
+			for (int k = c.col; k < c.col + c.colspan; k++) {
+				p_grid.cols[k].pct = MAX(p_grid.cols[k].pct, c.pct / c.colspan);
+			}
+		}
+		for (int k = c.col; k < c.col + c.colspan; k++) {
+			p_grid.cols[k].max_w = MAX(p_grid.cols[k].max_w, p_grid.cols[k].min_w);
+		}
+	}
+}
+
+// The automatic table layout algorithm: distributes p_target between the columns' minimum and maximum guesses.
+void distribute_auto(Grid &p_grid, float p_target) {
+	const int n = p_grid.ncols;
+	LocalVector<float> g[4];
+	for (int k = 0; k < 4; k++) {
+		g[k].resize(n);
+	}
+	float sums[4] = { 0, 0, 0, 0 };
+	for (int i = 0; i < n; i++) {
+		const TCol &c = p_grid.cols[i];
+		const float pct_w = c.pct >= 0.0f ? MAX(c.min_w, p_target * c.pct / 100.0f) : c.min_w;
+		g[0][i] = c.min_w;
+		g[1][i] = pct_w;
+		g[2][i] = c.pct >= 0.0f ? pct_w : (c.fixed_w >= 0.0f ? MAX(c.min_w, c.fixed_w) : c.min_w);
+		g[3][i] = c.pct >= 0.0f ? pct_w : MAX(c.max_w, g[2][i]);
+		for (int k = 0; k < 4; k++) {
+			sums[k] += g[k][i];
+		}
+	}
+	if (p_target <= sums[0]) {
+		for (int i = 0; i < n; i++) {
+			p_grid.cols[i].w = g[0][i];
+		}
+		return;
+	}
+	if (p_target >= sums[3]) {
+		float extra = p_target - sums[3];
+		float weight = 0.0f;
+		int auto_count = 0;
+		for (int i = 0; i < n; i++) {
+			const TCol &c = p_grid.cols[i];
+			if (c.pct < 0.0f && c.fixed_w < 0.0f) {
+				weight += g[3][i];
+				auto_count++;
+			}
+		}
+		const bool to_auto = auto_count > 0;
+		if (!to_auto) {
+			weight = 0.0f;
+			auto_count = 0;
+			for (int i = 0; i < n; i++) {
+				if (p_grid.cols[i].pct < 0.0f) {
+					weight += g[3][i];
+					auto_count++;
+				}
+			}
+		}
+		const bool to_non_pct = !to_auto && auto_count > 0;
+		if (!to_auto && !to_non_pct) {
+			weight = sums[3];
+			auto_count = n;
+		}
+		for (int i = 0; i < n; i++) {
+			const TCol &c = p_grid.cols[i];
+			bool gets = to_auto ? (c.pct < 0.0f && c.fixed_w < 0.0f) : (to_non_pct ? c.pct < 0.0f : true);
+			float add = 0.0f;
+			if (gets) {
+				add = weight > 0.0f ? extra * g[3][i] / weight : extra / auto_count;
+			}
+			p_grid.cols[i].w = g[3][i] + add;
+		}
+		return;
+	}
+	int lo = 0;
+	while (lo < 2 && p_target >= sums[lo + 1]) {
+		lo++;
+	}
+	const float span = sums[lo + 1] - sums[lo];
+	const float t = span > 0.0f ? (p_target - sums[lo]) / span : 0.0f;
+	for (int i = 0; i < n; i++) {
+		p_grid.cols[i].w = g[lo][i] + (g[lo + 1][i] - g[lo][i]) * t;
+	}
+}
+
+// table-layout: fixed (CSS 2 section 17.5.2.1): widths from the columns and the first row; the rest is shared equally.
+void distribute_fixed(FlowCtx &p_ctx, Grid &p_grid, float p_target, float p_spacing_h) {
+	const int n = p_grid.ncols;
+	LocalVector<float> spec;
+	spec.resize(n);
+	for (int i = 0; i < n; i++) {
+		spec[i] = p_grid.cols[i].fixed_w;
+		if (p_grid.cols[i].pct >= 0.0f && spec[i] < 0.0f) {
+			spec[i] = p_target * p_grid.cols[i].pct / 100.0f;
+		}
+	}
+	for (const TCell &c : p_grid.cells) {
+		if (c.row != 0) {
+			continue;
+		}
+		const ComputedStyle &s = *p_ctx.b(c.box).style;
+		float w = -1.0f;
+		if (s.width.kind == Length::FIXED && !s.width.has_percent()) {
+			w = c.fixed_w;
+		} else if (c.pct >= 0.0f) {
+			w = p_target * c.pct / 100.0f;
+		}
+		if (w < 0.0f) {
+			continue;
+		}
+		w = MAX(0.0f, w - (c.colspan - 1) * p_spacing_h) / c.colspan;
+		for (int k = c.col; k < c.col + c.colspan; k++) {
+			if (spec[k] < 0.0f) {
+				spec[k] = w;
+			}
+		}
+	}
+	float used = 0.0f;
+	int autos = 0;
+	for (int i = 0; i < n; i++) {
+		if (spec[i] >= 0.0f) {
+			used += spec[i];
+		} else {
+			autos++;
+		}
+	}
+	const float rest = MAX(0.0f, p_target - used);
+	for (int i = 0; i < n; i++) {
+		if (spec[i] >= 0.0f) {
+			p_grid.cols[i].w = spec[i];
+		} else {
+			p_grid.cols[i].w = rest / autos;
+		}
+	}
+	if (autos == 0 && used < p_target && used > 0.0f) {
+		const float scale = p_target / used;
+		for (int i = 0; i < n; i++) {
+			p_grid.cols[i].w *= scale;
+		}
+	}
+}
+
+} // namespace
+
+bool FlowCtx::is_table_box(BoxId p_box) {
+	const Box &bx = tree.boxes[p_box];
+	return bx.type == BOX_BLOCK_CONTAINER && bx.style && (bx.style->display == DISPLAY_TABLE || bx.style->display == DISPLAY_INLINE_TABLE);
+}
+
+void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
+	Box &tb = b(p_table);
+	if (!tb.style->border_collapse) {
+		return;
+	}
+	Grid g;
+	build_grid(*this, p_table, g);
+	const int nrows = g.rows.size();
+	const int ncols = g.ncols;
+	if (nrows == 0 || ncols == 0) {
+		return;
+	}
+	// Vertical edges: nrows x (ncols + 1); horizontal edges: (nrows + 1) x ncols.
+	LocalVector<float> vedge, hedge;
+	vedge.resize(nrows * (ncols + 1));
+	hedge.resize((nrows + 1) * ncols);
+	for (int i = 0; i < (int)vedge.size(); i++) {
+		vedge[i] = 0.0f;
+	}
+	for (int i = 0; i < (int)hedge.size(); i++) {
+		hedge[i] = 0.0f;
+	}
+	const ComputedStyle &ts = *tb.style;
+	for (int r = 0; r < nrows; r++) {
+		combine_edge(vedge[r * (ncols + 1)], edge_width(ts, 3));
+		combine_edge(vedge[r * (ncols + 1) + ncols], edge_width(ts, 1));
+	}
+	for (int c = 0; c < ncols; c++) {
+		combine_edge(hedge[c], edge_width(ts, 0));
+		combine_edge(hedge[nrows * ncols + c], edge_width(ts, 2));
+	}
+	for (const TCell &cell : g.cells) {
+		const ComputedStyle &cs = *b(cell.box).style;
+		for (int r = cell.row; r < cell.row + cell.rowspan; r++) {
+			combine_edge(vedge[r * (ncols + 1) + cell.col], edge_width(cs, 3));
+			combine_edge(vedge[r * (ncols + 1) + cell.col + cell.colspan], edge_width(cs, 1));
+		}
+		for (int c = cell.col; c < cell.col + cell.colspan; c++) {
+			combine_edge(hedge[cell.row * ncols + c], edge_width(cs, 0));
+			combine_edge(hedge[(cell.row + cell.rowspan) * ncols + c], edge_width(cs, 2));
+		}
+	}
+	for (const TCell &cell : g.cells) {
+		float l = 0, r = 0, t = 0, bt = 0;
+		for (int rr = cell.row; rr < cell.row + cell.rowspan; rr++) {
+			l = MAX(l, edge_value(vedge[rr * (ncols + 1) + cell.col]));
+			r = MAX(r, edge_value(vedge[rr * (ncols + 1) + cell.col + cell.colspan]));
+		}
+		for (int c = cell.col; c < cell.col + cell.colspan; c++) {
+			t = MAX(t, edge_value(hedge[cell.row * ncols + c]));
+			bt = MAX(bt, edge_value(hedge[(cell.row + cell.rowspan) * ncols + c]));
+		}
+		Box &cb = b(cell.box);
+		cb.border_override.left = l / 2.0f;
+		cb.border_override.right = r / 2.0f;
+		cb.border_override.top = t / 2.0f;
+		cb.border_override.bottom = bt / 2.0f;
+		cb.has_border_override = true;
+	}
+	float tl = 0, tr = 0, tt = 0, tbm = 0;
+	for (int r = 0; r < nrows; r++) {
+		tl = MAX(tl, edge_value(vedge[r * (ncols + 1)]));
+		tr = MAX(tr, edge_value(vedge[r * (ncols + 1) + ncols]));
+	}
+	for (int c = 0; c < ncols; c++) {
+		tt = MAX(tt, edge_value(hedge[c]));
+		tbm = MAX(tbm, edge_value(hedge[nrows * ncols + c]));
+	}
+	Box &tb2 = b(p_table);
+	tb2.border_override.left = tl / 2.0f;
+	tb2.border_override.right = tr / 2.0f;
+	tb2.border_override.top = tt / 2.0f;
+	tb2.border_override.bottom = tbm / 2.0f;
+	tb2.has_border_override = true;
+}
+
+float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
+	const ComputedStyle &s = st(p_table);
+	const Box &tb = b(p_table);
+	Grid g;
+	build_grid(*this, p_table, g);
+	const float sp = s.border_collapse ? 0.0f : s.border_spacing_h;
+	const int n = g.ncols;
+	float bp = MAX(0.0f, resolve_len(s.padding[1], -1.0f)) + MAX(0.0f, resolve_len(s.padding[3], -1.0f));
+	bp += tb.has_border_override ? tb.border_override.left + tb.border_override.right : style_border_h(s);
+	measure_cells(*this, g);
+	compute_column_constraints(g, sp);
+	float min_sum = 0.0f, max_sum = 0.0f;
+	for (const TCol &c : g.cols) {
+		min_sum += c.min_w;
+		max_sum += c.max_w;
+	}
+	float result;
+	const float spacing_total = n > 0 ? (n + 1) * sp : 0.0f;
+	if (s.table_layout_fixed && s.width.kind == Length::FIXED) {
+		// Fixed layout sizes from the specified columns only.
+		float fixed_sum = 0.0f;
+		for (const TCol &c : g.cols) {
+			fixed_sum += MAX(0.0f, c.fixed_w);
+		}
+		for (const TCell &c : g.cells) {
+			if (c.row == 0 && c.fixed_w >= 0.0f && g.cols[c.col].fixed_w < 0.0f) {
+				fixed_sum += c.fixed_w;
+			}
+		}
+		min_sum = fixed_sum;
+		max_sum = fixed_sum;
+	}
+	if (p_mode == INTRINSIC_MIN) {
+		result = min_sum + spacing_total + bp;
+	} else {
+		// Percentage columns need the table wide enough that their share of it covers their content.
+		float pct_total = 0.0f;
+		float non_pct_max = 0.0f;
+		float need = 0.0f;
+		for (const TCol &c : g.cols) {
+			if (c.pct > 0.0f) {
+				pct_total += c.pct;
+				need = MAX(need, c.max_w * 100.0f / c.pct);
+			} else {
+				non_pct_max += c.max_w;
+			}
+		}
+		float grid_max = max_sum;
+		if (pct_total > 0.0f) {
+			grid_max = pct_total >= 100.0f ? MAX(need, max_sum) : MAX(need, non_pct_max * 100.0f / (100.0f - pct_total));
+		}
+		result = MAX(grid_max, min_sum) + spacing_total + bp;
+	}
+	// Captions only add to the minimum: they wrap to the table's width.
+	for (int pass = 0; pass < 2; pass++) {
+		const LocalVector<BoxId> &caps = pass == 0 ? g.cap_top : g.cap_bottom;
+		for (BoxId cap : caps) {
+			const float cw = intrinsic_contribution(cap, INTRINSIC_MIN, -1.0f);
+			result = MAX(result, cw);
+		}
+	}
+	return result;
+}
+
+float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
+	const ComputedStyle &s = st(p_table);
+	Grid g;
+	build_grid(*this, p_table, g);
+	Box &tb = b(p_table);
+	const bool collapsed = s.border_collapse;
+	const float sp_h = collapsed ? 0.0f : s.border_spacing_h;
+	const float sp_v = collapsed ? 0.0f : s.border_spacing_v;
+	const float border_w = tb.border_rect.size.x;
+	const int n = g.ncols;
+	const int nrows = g.rows.size();
+	const float inner_l = tb.border.left + tb.padding.left;
+	const float inner_w = MAX(0.0f, border_w - tb.border.left - tb.border.right - tb.padding.left - tb.padding.right);
+
+	// ---- Columns.
+	measure_cells(*this, g);
+	compute_column_constraints(g, sp_h);
+	const float target = MAX(0.0f, inner_w - (n > 0 ? (n + 1) * sp_h : 0.0f));
+	const bool fixed_layout = s.table_layout_fixed && s.width.kind == Length::FIXED;
+	if (n > 0) {
+		if (fixed_layout) {
+			distribute_fixed(*this, g, target, sp_h);
+		} else {
+			distribute_auto(g, target);
+		}
+	}
+	float x = inner_l + sp_h;
+	for (TCol &c : g.cols) {
+		c.w = snap_lu(c.w);
+		c.x = x;
+		x += c.w + sp_h;
+	}
+	const float grid_w = n > 0 ? x - sp_h - (inner_l + sp_h) : 0.0f; // the columns and the spacing between them
+
+	// ---- Captions above the grid.
+	float cap_top_h = 0.0f;
+	auto layout_caption = [&](BoxId cap, float y) {
+		Box &cb = b(cap);
+		cb.border_rect = Rect2();
+		AvailableSpace sp;
+		sp.width = border_w;
+		eng.layout_box(cap, sp, border_w, -1.0f);
+		Box &cb2 = b(cap);
+		eng.move_box(cap, Vector2(cb2.margin.left, y + cb2.margin.top));
+		return cb2.border_rect.size.y + cb2.margin.top + cb2.margin.bottom;
+	};
+	for (BoxId cap : g.cap_top) {
+		cap_top_h += layout_caption(cap, cap_top_h);
+	}
+
+	// ---- Cells at their column widths.
+	for (TCell &c : g.cells) {
+		float w = (c.colspan - 1) * sp_h;
+		for (int k = c.col; k < c.col + c.colspan; k++) {
+			w += g.cols[k].w;
+		}
+		Box &cb = b(c.box);
+		cb.border_rect = Rect2();
+		cb.forced_width = -1.0f;
+		AvailableSpace sp;
+		sp.width = w;
+		sp.forced_width = snap_lu(w);
+		eng.layout_box(c.box, sp, inner_w, -1.0f);
+		Box &cb2 = b(c.box);
+		c.natural_h = cb2.border_rect.size.y;
+		c.baseline = cb2.first_baseline;
+	}
+
+	// ---- Row heights.
+	for (int ri = 0; ri < nrows; ri++) {
+		TRow &row = g.rows[ri];
+		const ComputedStyle &rs = st(row.box);
+		float h = 0.0f;
+		if (rs.height.kind == Length::FIXED && !rs.height.has_percent()) {
+			h = rs.height.px;
+		}
+		float asc = 0.0f, desc = 0.0f;
+		bool any_baseline = false;
+		for (const TCell &c : g.cells) {
+			if (c.row != ri || c.rowspan != 1) {
+				continue;
+			}
+			const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
+			const bool by_baseline = va != VerticalAlign::TOP && va != VerticalAlign::MIDDLE && va != VerticalAlign::BOTTOM;
+			if (by_baseline) {
+				const float bl = Math::is_nan(c.baseline) ? 0.0f : c.baseline - b(c.box).border_rect.position.y;
+				asc = MAX(asc, bl);
+				desc = MAX(desc, c.natural_h - bl);
+				any_baseline = true;
+			} else {
+				h = MAX(h, c.natural_h);
+			}
+		}
+		if (any_baseline) {
+			h = MAX(h, asc + desc);
+		}
+		row.baseline = asc;
+		row.has_baseline_cells = any_baseline;
+		row.height = h;
+	}
+	// Cells that span rows add what the rows below them lack, evenly.
+	for (const TCell &c : g.cells) {
+		if (c.rowspan <= 1) {
+			continue;
+		}
+		float have = (c.rowspan - 1) * sp_v;
+		for (int r = c.row; r < c.row + c.rowspan; r++) {
+			have += g.rows[r].height;
+		}
+		if (c.natural_h > have) {
+			const float add = (c.natural_h - have) / c.rowspan;
+			for (int r = c.row; r < c.row + c.rowspan; r++) {
+				g.rows[r].height += add;
+			}
+		}
+	}
+	float rows_h = 0.0f;
+	for (TRow &row : g.rows) {
+		row.height = snap_lu(row.height);
+		rows_h += row.height;
+	}
+	// Captions below the grid are measured now and moved into place once the grid's height is known.
+	float cap_bottom_h = 0.0f;
+	LocalVector<float> cap_bottom_heights;
+	for (BoxId cap : g.cap_bottom) {
+		const float ch = layout_caption(cap, 0.0f);
+		cap_bottom_heights.push_back(ch);
+		cap_bottom_h += ch;
+	}
+	float grid_h = nrows > 0 ? rows_h + (nrows + 1) * sp_v : 2.0f * sp_v;
+	if (nrows == 0 && n == 0) {
+		grid_h = 0.0f;
+	}
+	// Height asked for by the table itself: the extra goes to the rows in proportion to their heights.
+	if (p_min_height >= 0.0f && nrows > 0) {
+		const float total = cap_top_h + cap_bottom_h + grid_h;
+		if (p_min_height > total) {
+			const float extra = p_min_height - total;
+			for (TRow &row : g.rows) {
+				row.height += rows_h > 0.0f ? extra * row.height / rows_h : extra / nrows;
+				row.height = snap_lu(row.height);
+			}
+			rows_h = 0.0f;
+			for (const TRow &row : g.rows) {
+				rows_h += row.height;
+			}
+			grid_h = rows_h + (nrows + 1) * sp_v;
+		}
+	}
+
+	// ---- Row positions.
+	const float grid_top = cap_top_h + tb.border.top + tb.padding.top;
+	float y = grid_top + sp_v;
+	for (TRow &row : g.rows) {
+		row.y = y;
+		y += row.height + sp_v;
+	}
+
+	// ---- Place the cells, aligning their content vertically.
+	for (const TCell &c : g.cells) {
+		float h = (c.rowspan - 1) * sp_v;
+		for (int r = c.row; r < c.row + c.rowspan; r++) {
+			h += g.rows[r].height;
+		}
+		const TRow &row = g.rows[c.row];
+		const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
+		float dy = 0.0f;
+		if (va == VerticalAlign::MIDDLE) {
+			dy = snap_lu(MAX(0.0f, h - c.natural_h) / 2.0f);
+		} else if (va == VerticalAlign::BOTTOM) {
+			dy = MAX(0.0f, h - c.natural_h);
+		} else if (va != VerticalAlign::TOP && c.rowspan == 1 && row.has_baseline_cells) {
+			const float bl = Math::is_nan(c.baseline) ? 0.0f : c.baseline - b(c.box).border_rect.position.y;
+			dy = MAX(0.0f, row.baseline - bl);
+		}
+		Box &cb = b(c.box);
+		if (dy != 0.0f) {
+			for (BoxId k = cb.first_child; k != INVALID_BOX; k = b(k).next_sibling) {
+				shift_subtree(k, Vector2(0.0f, dy), false);
+			}
+			Box &cb3 = b(c.box);
+			for (int i = 0; i < cb3.lines.size(); i++) {
+				cb3.lines.write[i].rect.position.y += dy;
+				cb3.lines.write[i].baseline += dy;
+			}
+			if (!Math::is_nan(cb3.first_baseline)) {
+				cb3.first_baseline += dy;
+			}
+			if (!Math::is_nan(cb3.last_baseline)) {
+				cb3.last_baseline += dy;
+			}
+		}
+		Box &cb4 = b(c.box);
+		cb4.border_rect.size.y = MAX(h, c.natural_h);
+		eng.move_box(c.box, Vector2(g.cols[c.col].x, row.y));
+	}
+
+	// ---- Rows, row groups, columns.
+	const float row_x = n > 0 ? g.cols[0].x : inner_l + sp_h;
+	for (const TRow &row : g.rows) {
+		b(row.box).border_rect = Rect2(row_x, row.y, grid_w, row.height);
+		b(row.box).margin = EdgeSizes();
+	}
+	for (const TGroupInfo &gi : g.groups) {
+		if (gi.box == INVALID_BOX || gi.last_row < gi.first_row) {
+			continue;
+		}
+		const TRow &first = g.rows[gi.first_row];
+		const TRow &last = g.rows[gi.last_row];
+		b(gi.box).border_rect = Rect2(row_x, first.y, grid_w, last.y + last.height - first.y);
+	}
+	for (const TColBox &cbx : g.col_boxes) {
+		const int last = MIN(cbx.col + cbx.span, n) - 1;
+		if (cbx.col >= n) {
+			continue;
+		}
+		const float cx = g.cols[cbx.col].x;
+		const Rect2 r(cx, grid_top + sp_v, g.cols[last].x + g.cols[last].w - cx, rows_h + MAX(0, nrows - 1) * sp_v);
+		if (cbx.box != INVALID_BOX) {
+			b(cbx.box).border_rect = r;
+		} else if (cbx.group != INVALID_BOX) {
+			b(cbx.group).border_rect = r;
+		}
+	}
+	for (BoxId cg : g.colgroup_boxes) {
+		bool any = false;
+		Rect2 u;
+		for (const TColBox &cbx : g.col_boxes) {
+			if (cbx.group != cg || cbx.col >= n) {
+				continue;
+			}
+			const int last = MIN(cbx.col + cbx.span, n) - 1;
+			const Rect2 r(g.cols[cbx.col].x, grid_top + sp_v, g.cols[last].x + g.cols[last].w - g.cols[cbx.col].x, rows_h + MAX(0, nrows - 1) * sp_v);
+			u = any ? u.merge(r) : r;
+			any = true;
+		}
+		if (any) {
+			b(cg).border_rect = u;
+		}
+	}
+
+	// ---- Captions below the grid.
+	float below_y = grid_top + grid_h + tb.padding.bottom + tb.border.bottom;
+	for (int i = 0; i < (int)g.cap_bottom.size(); i++) {
+		eng.move_box(g.cap_bottom[i], Vector2(0.0f, below_y));
+		below_y += cap_bottom_heights[i];
+	}
+
+	// The table's baseline is its first row's: the lowest baseline of that row's single-row cells.
+	float table_baseline = NAN;
+	for (const TCell &c : g.cells) {
+		if (c.row == 0 && c.rowspan == 1 && !Math::is_nan(b(c.box).first_baseline)) {
+			table_baseline = Math::is_nan(table_baseline) ? b(c.box).first_baseline : MAX(table_baseline, b(c.box).first_baseline);
+		}
+	}
+	b(p_table).first_baseline = table_baseline;
+	b(p_table).last_baseline = table_baseline;
+	return cap_top_h + grid_h + cap_bottom_h;
+}
+
+} // namespace HtmlUI

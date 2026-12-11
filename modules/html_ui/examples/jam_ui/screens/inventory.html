@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Inventory</title>
+	<link rel="stylesheet" href="../css/theme.css">
+	<link rel="stylesheet" href="inventory.css">
+</head>
+<body>
+	<main class="page">
+		<section class="panel">
+			<header class="screen-head">
+				<h1>Inventory</h1>
+				<button class="btn" id="back" on:click="_on_back">Back</button>
+			</header>
+
+			<div class="content">
+				<!-- The script fills this with one <inventory-slot> per inventory entry. -->
+				<div class="grid" id="grid"></div>
+
+				<aside class="details">
+					<h2 id="detail-name">Nothing selected</h2>
+					<p class="muted" id="detail-desc">Pick a slot to see what is in it.</p>
+					<div class="actions">
+						<button class="btn" id="use" on:click="_on_use">Use</button>
+						<button class="btn danger" id="drop" on:click="_on_drop">Drop</button>
+					</div>
+				</aside>
+			</div>
+		</section>
+	</main>
+</body>
+</html>

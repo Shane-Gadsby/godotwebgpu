@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_zindex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#o{position:relative;width:300px;height:100px}
+#o>div{position:absolute;width:100px;height:50px}
+#a{left:0;top:0;z-index:2}
+#b{left:50px;top:20px;z-index:1}
+#c{left:100px;top:40px;z-index:-1}
+#d{left:150px;top:10px;z-index:auto}
+#s{position:relative;z-index:3;margin-top:10px;height:20px}
+</style>
+</head>
+<body>
+<div id="o"><div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div></div><div id="s">s</div>
+</body>
+</html>

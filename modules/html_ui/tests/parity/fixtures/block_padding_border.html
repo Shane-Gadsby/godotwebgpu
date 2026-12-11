@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_padding_border</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{width:200px;height:50px;padding:10px 20px 30px 40px;border:5px solid #000}
+#b{width:100px;padding:5px;border-width:1px 2px 3px 4px;border-style:solid;margin:15px}
+#c{padding:12px;border:3px solid #000;margin:0 30px}
+#d{border:0 solid #000;width:100px;height:10px;padding:0}
+#e{border:3px none #000;width:100px;height:10px}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div>
+</body>
+</html>

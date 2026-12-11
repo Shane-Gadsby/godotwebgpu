@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>units_min_max_clamp</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{height:20px;margin-bottom:5px}
+#o{width:500px}
+#a{width:min(300px,50%)}
+#b{width:max(100px,10%)}
+#c{width:clamp(100px,80%,300px)}
+#d{width:clamp(100px,10%,300px)}
+#e{width:clamp(100px,100%,300px)}
+#f{width:min(100%,200px + 10%)}
+#g{width:max(10px,min(50%,400px))}
+#h{width:clamp(10px,1em,5px)}
+</style>
+</head>
+<body>
+<div id="o"><div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div><div id="g">g</div><div id="h">h</div></div>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_grid_auto_fit_center</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;width:420px}
+#g>div{background:#ccc;height:30px}
+#h{display:grid;grid-template-columns:repeat(auto-fill,100px);justify-content:center;gap:4px;width:420px;margin-top:8px}
+#h>div{height:20px;background:#ddd}
+</style>
+</head>
+<body>
+<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div><div id="h"><div id="d"></div><div id="e"></div><div id="f"></div></div>
+</body>
+</html>
