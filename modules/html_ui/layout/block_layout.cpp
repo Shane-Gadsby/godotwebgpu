@@ -79,6 +79,26 @@ float FlowCtx::child_x_for(BoxId p_child, float p_content_left, float p_content_
 	return p_content_left + ml;
 }
 
+// A <fieldset>'s rendered legend (HTML 15.3.15): its first in-flow child when that is a <legend> block. It sits in the top
+// border instead of in the flow.
+static BoxId rendered_legend(FlowCtx &p_ctx, BoxId p_fieldset) {
+	const Box &fs = p_ctx.b(p_fieldset);
+	if (fs.node == INVALID_NODE || fs.pseudo != PSEUDO_ELEMENT_NONE || !p_ctx.dom.is_alive(fs.node) || fs.type != BOX_BLOCK_CONTAINER || p_ctx.dom.get(fs.node).tag != StringName("fieldset")) {
+		return INVALID_BOX;
+	}
+	for (BoxId c = fs.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		const Box &cb = p_ctx.b(c);
+		if (p_ctx.is_outside_marker(c)) {
+			continue;
+		}
+		if (cb.node != INVALID_NODE && cb.pseudo == PSEUDO_ELEMENT_NONE && p_ctx.dom.is_alive(cb.node) && p_ctx.dom.get(cb.node).tag == StringName("legend") && cb.type == BOX_BLOCK_CONTAINER && !p_ctx.is_out_of_flow(c)) {
+			return c;
+		}
+		return INVALID_BOX;
+	}
+	return INVALID_BOX;
+}
+
 float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, bool p_top_adjoin, bool p_bottom_adjoin, BlockMargins &r_margins, bool &r_empty) {
 	float y = p_content_top;
 	MarginStrut pending;
@@ -88,10 +108,14 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 	float first_bl = NAN;
 	float last_bl = NAN;
 	BoxId marker = INVALID_BOX;
+	const BoxId legend = rendered_legend(*this, p_box);
 
 	for (BoxId c = b(p_box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 		if (is_outside_marker(c)) {
 			marker = c;
+			continue;
+		}
+		if (c == legend) {
 			continue;
 		}
 		if (is_out_of_flow(c)) {
@@ -209,7 +233,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	Box &bx = b(p_box);
 
 	const float bp_w = bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
-	const float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
+	float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
 	const float mar_w = bx.margin.left + bx.margin.right;
 	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
 
@@ -256,6 +280,27 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	border_w = snap_lu(border_w);
 	bx.border_rect.size.x = border_w;
 	const float content_w = MAX(0.0f, border_w - bp_w);
+
+	// ---- A fieldset's rendered legend: shrink-to-fit, in the top border; the content starts below it.
+	{
+		BoxId lg = rendered_legend(*this, p_box);
+		if (lg != INVALID_BOX) {
+			resolve_edges(lg, content_w);
+			float lw = b(lg).margin.left + b(lg).margin.right;
+			float fit = MIN(eng.max_content_width(lg), MAX(eng.min_content_width(lg), MAX(0.0f, content_w - lw)));
+			AvailableSpace sp;
+			sp.width = content_w;
+			sp.forced_width = snap_lu(fit);
+			b(lg).border_rect = Rect2();
+			eng.layout_box(lg, sp, content_w, -1.0f);
+			Box &lb = b(lg);
+			float lh = lb.border_rect.size.y + lb.margin.top + lb.margin.bottom;
+			eng.move_box(lg, Vector2(bx.border.left + bx.padding.left + lb.margin.left, lb.margin.top));
+			float extra = MAX(0.0f, lh - bx.border.top);
+			bx.padding.top += extra;
+			bp_h += extra;
+		}
+	}
 
 	// ---- Specified height.
 	float spec_h = -1.0f; // border box, -1 = auto
