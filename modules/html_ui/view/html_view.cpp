@@ -33,6 +33,7 @@
 #include "../paint/display_list_builder.h"
 #include "html_parser_decl.h"
 
+#include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
@@ -41,6 +42,7 @@
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "servers/display/display_server.h"
+#include "servers/text/text_server.h"
 
 using namespace HtmlUI;
 
@@ -50,6 +52,10 @@ static const StringName &tag_slot() {
 }
 
 HtmlView::HtmlView() {
+	if (ProjectSettings::get_singleton()) {
+		text_rendering = (TextRendering)CLAMP((int)GLOBAL_GET("html_ui/text/rendering"), 0, 2);
+		msdf_min_size = MAX(1.0f, (float)GLOBAL_GET("html_ui/text/msdf_min_size"));
+	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
 	style_engine.set_user_agent_sheet_enabled(true);
@@ -448,6 +454,17 @@ void HtmlView::_update(bool p_force) {
 		ctx.base_path = _document_path();
 		ctx.viewport_size = size;
 		ctx.forms = &forms; // forms
+		ctx.text_rendering.mode = (HtmlUI::TextRenderingMode)text_rendering;
+		ctx.text_rendering.msdf_min_size = msdf_min_size;
+		TextServer *text_server = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+		if (!text_server || !text_server->has_feature(TextServer::FEATURE_FONT_MSDF)) {
+			ctx.text_rendering.mode = HtmlUI::TEXT_RENDERING_BITMAP; // No MSDF glyphs to draw from.
+		}
+		HashSet<HtmlUI::NodeId> font_size_animating;
+		if (animating) {
+			style_engine.get_font_size_animating(font_size_animating);
+		}
+		ctx.font_size_animating = &font_size_animating;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
@@ -620,6 +637,26 @@ void HtmlView::_update_min_size() {
 		min_size_cache = s;
 		update_minimum_size();
 	}
+}
+
+void HtmlView::set_text_rendering(TextRendering p_mode) {
+	ERR_FAIL_INDEX((int)p_mode, 3);
+	if (text_rendering == p_mode) {
+		return;
+	}
+	text_rendering = p_mode;
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::set_msdf_min_size(float p_size) {
+	p_size = MAX(1.0f, p_size);
+	if (msdf_min_size == p_size) {
+		return;
+	}
+	msdf_min_size = p_size;
+	paint_forced = true;
+	queue_update();
 }
 
 void HtmlView::set_content_minimum_size(bool p_enabled) {
@@ -1140,6 +1177,10 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
 	ClassDB::bind_method(D_METHOD("set_content_minimum_size", "enabled"), &HtmlView::set_content_minimum_size);
 	ClassDB::bind_method(D_METHOD("get_content_minimum_size"), &HtmlView::get_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("set_text_rendering", "mode"), &HtmlView::set_text_rendering);
+	ClassDB::bind_method(D_METHOD("get_text_rendering"), &HtmlView::get_text_rendering);
+	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
+	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
@@ -1149,6 +1190,8 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));
@@ -1176,6 +1219,9 @@ void HtmlView::_bind_methods() {
 
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 
+	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
+	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);
+	BIND_ENUM_CONSTANT(TEXT_RENDERING_MSDF);
 	BIND_ENUM_CONSTANT(DIR_UP);
 	BIND_ENUM_CONSTANT(DIR_DOWN);
 	BIND_ENUM_CONSTANT(DIR_LEFT);

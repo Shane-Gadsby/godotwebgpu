@@ -33,6 +33,7 @@
 #include "computed_style.h"
 
 #include "core/math/vector2.h"
+#include "core/templates/hash_set.h"
 
 // Cascade, inheritance and computed values for one Dom. Owned by the style work package.
 // Contract file: changing a public declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
@@ -99,6 +100,10 @@ public:
 	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
 	// writes animated values into r_result. Returns true while anything is still running.
 	bool animate(Dom &p_dom, StyleResult &r_result, double p_time);
+	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
+	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
+	// when it can (paint/text_rendering.h). Empties r_nodes first.
+	void get_font_size_animating(HashSet<NodeId> &r_nodes) const;
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);

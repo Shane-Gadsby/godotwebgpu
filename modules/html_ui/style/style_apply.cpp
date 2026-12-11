@@ -147,6 +147,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.cursor = p.cursor;
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
+	s.text_rendering = p.text_rendering;
 	s.text_shadow = p.text_shadow;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
@@ -339,6 +340,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_CURSOR, cursor)
 			CP(CSS_PROP_POINTER_EVENTS, pointer_events)
 			CP(CSS_PROP_USER_SELECT, user_select)
+			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_TEXT_SHADOW, text_shadow)
 			CP(CSS_PROP_TEXT_DECORATION_LINE, text_decoration_line)
 		case CSS_PROP_TEXT_DECORATION_COLOR:
@@ -1282,6 +1284,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.user_select = (uint8_t)v;
 			return true;
+		case CSS_PROP__GODOT_TEXT_RENDERING:
+			if (!kw_only(r, kw_text_rendering, v)) {
+				return false;
+			}
+			s.text_rendering = (uint8_t)v;
+			return true;
 		case CSS_PROP_TEXT_SHADOW:
 			return css_parse_shadow_list(r, ctx, false, s.text_shadow) && r.at_end();
 		case CSS_PROP_TEXT_DECORATION_LINE: {
@@ -2115,6 +2123,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(cursor)
 	OTHER(pointer_events)
 	OTHER(user_select)
+	PAINT(text_rendering)
 	PAINT(text_shadow)
 	PAINT(text_decoration_line)
 	PAINT(text_decoration_color)

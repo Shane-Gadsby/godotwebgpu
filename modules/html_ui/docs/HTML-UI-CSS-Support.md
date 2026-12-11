@@ -80,7 +80,7 @@ with a count, `auto-fill` or `auto-fit`. Named lines and areas work.
 `word-break`, `overflow-wrap` (`word-wrap`), `tab-size`, `direction`, `list-style`.
 
 Text is shaped by the engine's text server, so complex scripts, right-to-left text and fallback fonts work as they do in
-Godot's own controls.
+Godot's own controls. `-godot-text-rendering` picks bitmap or MSDF glyphs for drawing it (see below).
 
 ### Transitions and animations
 
@@ -197,6 +197,32 @@ where the focus goes, so a grid navigates as a grid.
   lets a page hand focus to a Godot Control next to it.
 - Elements with `display: none`, `visibility: hidden` or `disabled` are skipped.
 - Tab and Shift+Tab move through the page in document order, with `tabindex` honoured.
+
+### `-godot-text-rendering`
+
+`-godot-text-rendering: auto | bitmap | msdf` (inherited) chooses which glyphs draw an element's text. Layout does not
+change: the same boxes come out whichever you pick.
+
+- `bitmap` draws the text server's atlas glyphs at the size they are drawn: hinted, crisp at 1x, and the best choice for
+  small UI text. Under a `transform` that scales or rotates, they are resampled and go blurry, and a `font-size`
+  transition rasterises a new atlas size on every frame.
+- `msdf` draws multichannel signed distance field glyphs: one small atlas entry per glyph, sharp at any scale, rotation or
+  animated size. Small text is a little softer than hinted bitmap.
+- `auto` (the default) defers to the view's `text_rendering` property (project setting `html_ui/text/rendering`, which is
+  `Auto` unless you change it). `Auto` there means: MSDF for text under a transform that scales, rotates or skews, for text
+  whose `font-size` is animating, and for text at least `msdf_min_size` pixels on screen (its `font-size` times the scale
+  above it; default 64, project setting `html_ui/text/msdf_min_size`); bitmap for the rest. Text under `transform: translate()`
+  alone stays bitmap, and text switches to bitmap again when the animation ends.
+
+```css
+.title { font-size: 120px; }                         /* auto: large, so MSDF */
+.card:hover { transform: scale(1.04); }              /* auto: the card's text is MSDF while it is scaled */
+.fixed-pixel-label { -godot-text-rendering: bitmap; } /* never MSDF, even under a transform */
+```
+
+Text shadows, decorations and the selection highlight draw the same in both. The glyphs come from a copy of each face made
+the first time it is needed (the font file's data is shared, so it is not loaded twice), rasterised at 48 px with a 16 px
+range. It needs the advanced text server, which has MSDF support; the fallback server draws bitmap whatever you ask for.
 
 ## Not supported yet
 

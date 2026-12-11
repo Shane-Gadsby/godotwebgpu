@@ -741,6 +741,36 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	return running;
 }
 
+void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
+	r_nodes.clear();
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		bool animating = false;
+		for (const RunningTransition &rt : kv.value.transitions) {
+			if (!rt.finished && rt.prop == CSS_PROP_FONT_SIZE) {
+				animating = true;
+				break;
+			}
+		}
+		for (const RunningAnimation &ra : kv.value.animations) {
+			if (animating) {
+				break;
+			}
+			if (ra.ended || ra.paused_at >= 0.0) {
+				continue;
+			}
+			for (uint16_t prop : ra.props) {
+				if (prop == CSS_PROP_FONT_SIZE) {
+					animating = true;
+					break;
+				}
+			}
+		}
+		if (animating) {
+			r_nodes.insert(kv.key);
+		}
+	}
+}
+
 bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 	Impl &I = *impl;
 	I.now = p_time;

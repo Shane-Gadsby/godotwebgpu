@@ -1,10 +1,14 @@
 # Parity harness, Godot half: loads each fixture into an 800x600 HtmlView and writes HtmlView.dump_layout() as JSON.
 #
 #   godot --headless --path modules/html_ui/tests/parity -s res://godot_dump.gd -- [fixture ...] [--out <dir>]
+#         [--text-rendering auto|bitmap|msdf]
 #
 # Without fixture names every res://fixtures/*.html is dumped. Results go to <dir> (default <project>/results) as
 # <fixture>.json in the same shape as references/<fixture>.json, which compare.mjs reads. Exit code 0 when every
 # fixture was dumped, 1 when one failed to load or dump, 2 when HtmlView is not in this build.
+#
+# --text-rendering sets HtmlView.text_rendering (default: the project's), so the same fixtures run with every text painted from
+# bitmap or from MSDF glyphs. Layout never looks at it, so the boxes must come out the same: parity stays 288/288 in each mode.
 extends SceneTree
 
 const VIEW_SIZE := Vector2(800, 600)
@@ -16,12 +20,20 @@ func _initialize() -> void:
 func _run() -> void:
 	var names: PackedStringArray = []
 	var out_dir := ProjectSettings.globalize_path("res://results")
+	var text_rendering := -1
 	var args := OS.get_cmdline_user_args()
 	var i := 0
 	while i < args.size():
 		if args[i] == "--out" and i + 1 < args.size():
 			i += 1
 			out_dir = args[i]
+		elif args[i] == "--text-rendering" and i + 1 < args.size():
+			i += 1
+			text_rendering = ["auto", "bitmap", "msdf"].find(args[i].to_lower())
+			if text_rendering < 0:
+				printerr("godot_dump: --text-rendering takes auto, bitmap or msdf, not %s" % args[i])
+				quit(64)
+				return
 		else:
 			names.append(args[i].trim_suffix(".html"))
 		i += 1
@@ -50,6 +62,8 @@ func _run() -> void:
 		var view: Control = ClassDB.instantiate("HtmlView")
 		# A browser window does not grow to its content: keep the 800x600 viewport the references were taken at.
 		view.set("content_minimum_size", false)
+		if text_rendering >= 0:
+			view.set("text_rendering", text_rendering)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.custom_minimum_size = VIEW_SIZE

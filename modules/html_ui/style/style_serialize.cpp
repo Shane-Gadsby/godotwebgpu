@@ -540,6 +540,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.pointer_events ? "auto" : "none";
 		case CSS_PROP_USER_SELECT:
 			return css_keyword_name(s.user_select, kw_user_select);
+		case CSS_PROP__GODOT_TEXT_RENDERING:
+			return css_keyword_name(s.text_rendering, kw_text_rendering);
 		case CSS_PROP_TEXT_SHADOW:
 			return shadow_text(s.text_shadow, false);
 		case CSS_PROP_TEXT_DECORATION_LINE: {
