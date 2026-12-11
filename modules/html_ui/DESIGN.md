@@ -46,6 +46,15 @@ inheriting descendant follows them. Counters live in `layout/css_counters.{h,cpp
 document order; `ComputedStyle` carries `counter_reset`, `counter_increment`, `counter_set` and `content_items`. A document
 with author counters lays out in full (`LayoutTree::counters_author`, `counters_exotic`); plain lists stay incremental.
 
+MSDF text: text is drawn from the text server's bitmap glyph atlas at the rendered size, or from multichannel signed
+distance field glyphs. Layout always measures with the bitmap fonts, so geometry is identical in every mode; only paint
+chooses, per text fragment, in the display list builder (`PaintOp::text_msdf`, `paint/text_rendering.h`).
+`HtmlView.text_rendering` (project setting `html_ui/text/rendering`) is Auto, Bitmap or MSDF, and `-godot-text-rendering`
+overrides it per element. Auto picks MSDF for text under a transform that scales, rotates or skews, for text whose
+`font-size` is animating (`StyleEngine::get_font_size_animating`), and for text at least `msdf_min_size` px on screen.
+`FontResolver::resolve_msdf()` gives each face a twin made once (source size 48 px, range 16 px); the painter looks a
+glyph's twin up by font RID and draws bitmap when there is none.
+
 ## Contract headers
 
 These are shared between work packages. Change one only by asking the lead (say what and why in your report); adding a
