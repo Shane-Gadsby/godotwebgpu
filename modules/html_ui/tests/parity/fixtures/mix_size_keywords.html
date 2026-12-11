@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_size_keywords</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.b{border:1px solid #000;margin-bottom:6px}
+#a{width:min-content}
+#b{width:max-content}
+#c{width:fit-content}
+#d{width:fit-content;max-width:150px}
+#p{width:300px}
+</style>
+</head>
+<body>
+<div id="p"><div class="b" id="a">min content width box</div><div class="b" id="b">max content width box</div><div class="b" id="c">fit content box with some words</div><div class="b" id="d">fit content limited by max width here</div></div>
+</body>
+</html>
