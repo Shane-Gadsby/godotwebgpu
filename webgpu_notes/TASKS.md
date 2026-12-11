@@ -12767,6 +12767,23 @@ before, 0 after (`webgpu_tests/dir_access_cwd/run.sh`); `tests/core/io/test_dir_
 thread was inside `SetCurrentDirectoryW()`; it now takes the global lock, and `change_dir()` restores the process
 directory before the root-path check. Compiled with mingw only; not run (no Windows machine).
 
+**#125581, `ADD_PROPERTY` passes literals to a `const char *` overload** of `ClassDB::add_property()` instead of
+constructing two `StringName`s inline at each of thousands of call sites. Native editor 184,464,688 -> 184,072,624
+bytes (-392 KB); the minimal Linux template line builds. No behaviour change. `object.h` is core API: web, Windows and
+Mono compile only in the full suite.
+
+**#122469, linked-resource accounting is lazy** (hand merged). The linked-resource indicator scanned every node's
+property list whenever the Scene dock populated or refreshed. `EditorNode` now builds a per-node usage index the first
+time the inspector asks for a resource's count and re-scans only dirty nodes; the fork's own dirty-only scan in
+`SceneTreeEditor` and its coalesced counter signal were replaced by the upstream ones. Windowed editor under Xvfb, 5000
+nodes with their own BoxMesh and a shared material: adding them and populating the dock 700 -> 400 ms, clearing them
+450 -> 250 ms, removing one unchanged. The inspector's link icon is pixel-identical for shared, unique, other-user
+removed and undo cases (`webgpu_tests/linked_resource_usage/run.sh`, a regression guard; timing informational).
+
+**#124845 (animation lookups) not taken:** it applies and the animation tests pass, but 4000 headless AnimationPlayers
+(and 2000-player and 150x30-track variants) showed no difference beyond noise (median 6276 vs 6130 ms, min 5303 vs
+5285).
+
 ### 4.132 VRAM-compressed textures load from a preset that exports no VRAM format (December 2026)
 
 Turning a Web preset's `vram_texture_compression/for_desktop` and `for_mobile` both off, which the user does to compare
