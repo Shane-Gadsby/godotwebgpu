@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_flex_grow_text_wrap</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#r{display:flex;width:420px;gap:10px}
+#r>div{flex:1;background:#eee}
+#r2{display:flex;width:420px;margin-top:8px}
+#r2>div:first-child{flex:none;width:100px}
+#r2>div:last-child{flex:1}
+</style>
+</head>
+<body>
+<div id="r"><div id="a">The quick brown fox jumps over the lazy dog and keeps running</div><div id="b">Narrow</div><div id="c">The quick brown fox jumps over</div></div><div id="r2"><div id="l">Label</div><div id="v">The quick brown fox jumps over the lazy dog and keeps running The quick brown fox jumps over the lazy dog and keeps running</div></div>
+</body>
+</html>

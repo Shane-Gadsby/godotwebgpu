@@ -1,0 +1,703 @@
+#pragma once
+
+#include "core/io/file_access.h"
+#include "core/os/os.h"
+#include "core/string/print_string.h"
+#include "scene/resources/font.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/layout/paragraph_cache.h"
+#include "modules/html_ui/style/style_engine.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+#ifdef __linux__
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/time.h>
+#endif
+
+// Perf package: a realistic game UI of about 1,100 elements (an inventory grid of 200 slots, a HUD, a list of 100 rows) is
+// styled and laid out from scratch and then edited the way a game edits it. Gate G3 of the plan is 1,000 elements
+// restyled and laid out in 2 ms in a single-threaded wasm export, which is about 0.6 ms natively.
+// Skipped unless the environment variable HTML_UI_PERF=1 is set; run it from the repository root (it loads a font from
+// thirdparty/fonts):
+//   HTML_UI_PERF=1 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI][Perf]*"
+
+namespace TestHtmlUIPerf {
+
+using namespace HtmlUI;
+
+static String build_css() {
+	String css = R"(
+:root { --accent: #ffb000; --panel: #1d2330; --slot: #2b3243; --gap: 4px; --text: #e8ecf4; --hp: #d03a3a; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: PerfInter; font-size: 14px; color: var(--text); background: #0d1017; }
+.hud { position: relative; display: flex; flex-direction: row; justify-content: space-between; align-items: center; width: 1280px; height: 64px; padding: 8px 16px; background: var(--panel); }
+.hud .panel { display: flex; align-items: center; width: 220px; height: 40px; padding: 0 12px; border-radius: 6px; background: #151a24; border: 1px solid #333c52; }
+.hud .panel .label { color: #8a93a8; margin-right: 8px; font-size: 12px; text-transform: uppercase; }
+.hud .panel .value { font-weight: bold; color: var(--accent); }
+.hud .bar { width: 220px; height: 16px; border-radius: 8px; background: #3a1f1f; overflow: hidden; }
+.hud .bar .fill { width: 70%; height: 100%; background: var(--hp); transition: width 0.2s ease; }
+.hud .bar.mana .fill { background: #3a6fd0; }
+.hud .score { width: 260px; height: 40px; }
+.hud .minimap { width: 48px; height: 48px; border: 2px solid var(--accent); border-radius: 24px; }
+.wrap { display: flex; flex-direction: row; gap: 16px; padding: 16px; }
+#inventory { display: grid; grid-template-columns: repeat(10, 56px); grid-auto-rows: 56px; gap: var(--gap); padding: 8px; background: var(--panel); border-radius: 8px; width: 620px; }
+.slot { position: relative; width: 56px; height: 56px; background: var(--slot); border: 2px solid transparent; border-radius: 6px; overflow: hidden; transition: background-color 0.15s, border-color 0.15s; }
+.slot:hover { background: #3a4560; border-color: var(--accent); }
+.slot.selected { border-color: #fff; background: #4a5578; }
+.slot.rare { border-color: #4a7bd0; }
+.slot.epic { border-color: #a35bd6; }
+.slot.legendary { border-color: var(--accent); }
+.slot.locked { opacity: 0.4; }
+.slot .icon { width: 40px; height: 40px; margin: 4px; border-radius: 4px; background: linear-gradient(#556, #334); }
+.slot .count { position: absolute; right: 4px; bottom: 2px; font-size: 11px; font-weight: bold; text-shadow: 0 1px 0 #000; }
+.slot .tooltip { display: none; position: absolute; left: 60px; top: 0; width: 160px; padding: 6px; background: #000; color: #fff; z-index: 5; }
+.slot:hover .tooltip { display: block; }
+.slot.big .count { font-size: 15px; }
+.slot.big .icon { width: 32px; height: 32px; }
+#list { flex: 1 1 auto; display: flex; flex-direction: column; background: var(--panel); border-radius: 8px; padding: 8px; }
+.row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px; border-bottom: 1px solid #263044; }
+.row:nth-child(odd) { background: #181e2b; }
+.row:hover { background: #26304a; }
+.row .name { flex: 1 1 auto; color: var(--text); }
+.row .qty { width: 60px; text-align: right; color: var(--accent); }
+.row .tag { color: #8a93a8; font-size: 11px; }
+.row.active .name { color: var(--accent); font-weight: bold; }
+.row.hidden { display: none; }
+button { padding: 4px 10px; background: #2a3248; color: var(--text); border: 1px solid #44506c; border-radius: 4px; }
+button:hover { background: #38425e; }
+button:active { background: #202638; }
+.small { font-size: 11px; }
+.muted { color: #8a93a8; }
+.accent { color: var(--accent); }
+.hide { display: none; }
+.title { font-size: 18px; font-weight: bold; margin: 0 0 8px 0; }
+#toast { position: absolute; right: 16px; top: 80px; padding: 8px 12px; background: #000; opacity: 0.9; }
+.panel.warn .value { color: var(--hp); }
+.panel.dim { opacity: 0.6; }
+.hud .bar.low .fill { background: #ff3030; }
+.slot.empty .icon { visibility: hidden; }
+.slot.empty { background: #1a2030; }
+.theme-b { --accent: #40d0b0; --panel: #1a2a28; }
+.row:last-child { border-bottom: none; }
+.row > .tag { margin-left: 8px; }
+#inventory .slot:nth-child(10n) { margin-right: 0; }
+)";
+	return css;
+}
+
+static String build_html() {
+	String h = "<div class='hud'>";
+	h += "<div class='panel'><span class='label'>HP</span><span class='value' id='hpval'>100</span></div>";
+	h += "<div class='bar'><div class='fill' id='hpfill'></div></div>";
+	h += "<div class='bar mana'><div class='fill'></div></div>";
+	h += "<div class='panel score'><span class='label'>Score</span><span class='value' id='score'>0</span></div>";
+	h += "<div class='minimap'></div></div>";
+	h += "<div class='wrap'><div id='inventory'>";
+	const char *rarity[] = { "", " rare", " epic", " legendary", "" };
+	for (int i = 0; i < 200; i++) {
+		h += vformat("<div class='slot%s%s' id='s%d'><div class='icon'></div><span class='count'>%d</span><div class='tooltip'>Item %d of the set</div></div>", rarity[i % 5], i % 17 == 0 ? " locked" : "", i, 1 + i % 99, i);
+	}
+	h += "</div><div id='list'><div class='title'>Quests</div>";
+	for (int i = 0; i < 100; i++) {
+		h += vformat("<div class='row%s' id='r%d'><span class='name'>Quest number %d</span><span class='tag small'>lv %d</span><span class='qty'>%d</span></div>", i % 9 == 0 ? " active" : "", i, i, 1 + i % 30, i * 3);
+	}
+	h += "</div></div>";
+	return h;
+}
+
+struct Page {
+	Dom dom;
+	StyleEngine engine;
+	StyleResult result;
+	CssStyleSheetData sheet;
+	LayoutTree tree;
+	LayoutEngine layout;
+	Vector2 viewport = Vector2(1280, 720);
+
+	double t_style = 0;
+	double t_layout = 0;
+	bool relaid_out = false;
+	bool layout_was_incremental = false;
+
+	static Ref<Font> load_font() {
+		Ref<FontFile> f;
+		f.instantiate();
+		Error err = f->load_dynamic_font("thirdparty/fonts/Inter_Regular.woff2");
+		CHECK_MESSAGE(err == OK, "cannot load the test font (run from the repository root)");
+		return f;
+	}
+
+	Page() {
+		tree.incremental_enabled = true;
+		FontResolver::clear_font_faces();
+		FontResolver::register_font_face("PerfInter", 400, FONT_STYLE_NORMAL, load_font());
+		String body = "<html><body>" + build_html() + "</body></html>";
+		html_parse_document(body, dom);
+		css_parse_stylesheet(build_css(), sheet);
+		Vector<StyleSheetEntry> sheets;
+		StyleSheetEntry e;
+		e.sheet = &sheet;
+		sheets.push_back(e);
+		engine.set_sheets(sheets);
+		MediaEnvironment env;
+		env.viewport_size = viewport;
+		engine.set_environment(env);
+	}
+
+	~Page() {
+		tree.clear();
+		paragraph_cache_clear();
+		FontResolver::clear_font_faces();
+	}
+
+	NodeId root_element() const { return dom.get_document_element(); }
+
+	// What HtmlView::_update does between style and the display list: style, then layout when anything is layout dirty.
+	void update(bool p_full = false) {
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		engine.update(dom, result, p_full);
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		uint8_t flags = 0;
+		for (uint32_t i = 0; i < dom.size(); i++) {
+			if (dom.is_alive(i)) {
+				flags |= dom.get(i).dirty;
+			}
+		}
+		relaid_out = false;
+		layout_was_incremental = false;
+		if (p_full || (flags & DIRTY_LAYOUT)) {
+			const uint32_t before = tree.incremental_layouts;
+			layout.layout(dom, result, viewport, tree);
+			relaid_out = true;
+			layout_was_incremental = tree.incremental_layouts != before;
+		}
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		for (uint32_t i = 0; i < dom.size(); i++) {
+			if (dom.is_alive(i)) {
+				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+			}
+		}
+		t_style = double(t1 - t0);
+		t_layout = double(t2 - t1);
+	}
+
+	NodeId id(const char *p_id) { return dom.get_element_by_id(StringName(p_id)); }
+};
+
+struct Sample {
+	LocalVector<double> total;
+	LocalVector<double> style;
+	LocalVector<double> layout;
+	int relayouts = 0;
+	int incremental = 0;
+
+	static double median(const LocalVector<double> &p_v) {
+		Vector<double> sorted;
+		for (double d : p_v) {
+			sorted.push_back(d);
+		}
+		sorted.sort();
+		return sorted.is_empty() ? 0.0 : sorted[sorted.size() / 2];
+	}
+	void add(const Page &p_page) {
+		style.push_back(p_page.t_style);
+		layout.push_back(p_page.t_layout);
+		total.push_back(p_page.t_style + p_page.t_layout);
+		relayouts += p_page.relaid_out ? 1 : 0;
+		incremental += p_page.layout_was_incremental ? 1 : 0;
+	}
+};
+
+static void print_row(const String &p_name, const Sample &p_s, double p_target_ms = -1.0) {
+	const double total = Sample::median(p_s.total) / 1000.0;
+	String verdict = p_target_ms < 0 ? String() : (total <= p_target_ms ? "  ok" : "  OVER");
+	print_line(vformat("| %-52s | %8.3f | %8.3f | %8.3f | %3d inc / %2d |%s", p_name, total, Sample::median(p_s.style) / 1000.0, Sample::median(p_s.layout) / 1000.0, p_s.incremental, p_s.relayouts, verdict));
+}
+
+struct Op {
+	const char *key;
+	const char *name;
+	double target_ms;
+};
+
+static const Op OPS[] = {
+	{ "a", "a  full style + layout from scratch", 0.6 },
+	{ "a0", "a0 the same with a cold text shaping cache", 0.6 },
+	{ "a2", "a2 update with nothing dirty", 0.05 },
+	{ "b1", "b1 :hover on one slot (shows its absolute tooltip)", 0.6 },
+	{ "b2", "b2 class toggled on one slot (paint only)", 0.6 },
+	{ "b3", "b3 class toggled on one slot (size change inside)", 0.6 },
+	{ "c", "c  text changed (score counter, fixed size panel)", 0.6 },
+	{ "c2", "c2 text changed in a list row (fixed height row)", 0.6 },
+	{ "d", "d  custom property set on the root (200 users)", 0.6 },
+	{ "e", "e  100 element subtree inserted into the list", 0.6 },
+};
+
+// One run of operation p_op (index into OPS): applies the edit and runs the update; the timings are left in the page.
+static void run_op(Page &p_page, int p_op, int p_iter) {
+	Page &p = p_page;
+	const String key = OPS[p_op].key;
+	if (key == "a") {
+		p.update(true);
+	} else if (key == "a0") {
+		p.tree.clear(); // Hands its paragraphs back to the cache, which is then emptied.
+		paragraph_cache_clear();
+		p.update(true);
+	} else if (key == "a2") {
+		p.update();
+	} else if (key == "b1") {
+		p.dom.set_state(p.id("s42"), STATE_HOVER, (p_iter & 1) == 0);
+		p.update();
+	} else if (key == "b2") {
+		p.dom.set_attribute(p.id("s43"), "class", (p_iter & 1) == 0 ? "slot selected" : "slot");
+		p.update();
+	} else if (key == "b3") {
+		p.dom.set_attribute(p.id("s44"), "class", (p_iter & 1) == 0 ? "slot big" : "slot");
+		p.update();
+	} else if (key == "c") {
+		NodeId text = p.dom.get(p.id("score")).first_child;
+		p.dom.set_text(text, String::num_int64(1000 + p_iter * 37));
+		p.update();
+	} else if (key == "c2") {
+		NodeId text = p.dom.get(p.dom.get(p.id("r50")).first_child).first_child;
+		p.dom.set_text(text, vformat("Quest number %d", 5000 + p_iter));
+		p.update();
+	} else if (key == "d") {
+		p.engine.set_inline_property(p.dom, p.root_element(), StringName("--slot"), (p_iter & 1) == 0 ? "#334055" : "#2b3243");
+		p.update();
+	} else if (key == "e") {
+		static String frag;
+		if (frag.is_empty()) {
+			for (int i = 0; i < 25; i++) {
+				frag += vformat("<div class='row'><span class='name'>Extra %d</span><span class='tag small'>new</span><span class='qty'>%d</span></div>", i, i);
+			}
+		}
+		NodeId list = p.id("list");
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		Vector<NodeId> added;
+		html_parse_fragment(frag, p.dom, list, added);
+		for (NodeId n : added) {
+			p.dom.append_child(list, n);
+		}
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		p.update();
+		p.t_style += double(t1 - t0); // building the nodes counts as style time, it is the script's cost
+		// The removal is not timed (the caller reads the timings first).
+		const double ts = p.t_style, tl = p.t_layout;
+		const bool rl = p.relaid_out;
+		for (NodeId n : added) {
+			p.dom.destroy_subtree(n);
+		}
+		p.update();
+		p.t_style = ts;
+		p.t_layout = tl;
+		p.relaid_out = rl;
+	}
+}
+
+// ---- A sampling profiler for the dev loop: HTML_UI_PERF_PROFILE=<op key> writes raw stack samples (offsets into the
+// executable) to the file named by HTML_UI_PERF_PROFILE_OUT; modules/html_ui/tests/perf_profile.py turns them into a table.
+#ifdef __linux__
+static const int PROF_MAX_SAMPLES = 400000;
+static const int PROF_DEPTH = 24;
+static void *prof_frames[PROF_MAX_SAMPLES][PROF_DEPTH];
+static int prof_depth_of[PROF_MAX_SAMPLES];
+static volatile int prof_count = 0;
+
+static void prof_handler(int) {
+	if (prof_count >= PROF_MAX_SAMPLES) {
+		return;
+	}
+	const int n = backtrace(prof_frames[prof_count], PROF_DEPTH);
+	prof_depth_of[prof_count] = n;
+	prof_count = prof_count + 1;
+}
+
+static void profile(Page &p_page, int p_op, const String &p_out) {
+	void *warm[4];
+	backtrace(warm, 4);
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = prof_handler;
+	sigaction(SIGPROF, &sa, nullptr);
+	struct itimerval tv;
+	tv.it_interval.tv_sec = 0;
+	tv.it_interval.tv_usec = 200;
+	tv.it_value = tv.it_interval;
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	int iter = 0;
+	setitimer(ITIMER_PROF, &tv, nullptr);
+	while (OS::get_singleton()->get_ticks_usec() - start < 4000000) {
+		run_op(p_page, p_op, iter++);
+	}
+	tv.it_value.tv_usec = 0;
+	tv.it_interval.tv_usec = 0;
+	setitimer(ITIMER_PROF, &tv, nullptr);
+	Dl_info info;
+	dladdr((void *)&prof_handler, &info);
+	const uintptr_t base = (uintptr_t)info.dli_fbase;
+	Ref<FileAccess> f = FileAccess::open(p_out, FileAccess::WRITE);
+	for (int i = 0; i < prof_count; i++) {
+		String line;
+		for (int d = 2; d < prof_depth_of[i]; d++) { // skip the handler and the signal trampoline
+			line += String::num_int64((int64_t)((uintptr_t)prof_frames[i][d] - base), 16) + " ";
+		}
+		f->store_line(line);
+	}
+	print_line(vformat("profile: %d iterations, %d samples written to %s", iter, (int)prof_count, p_out));
+}
+#endif
+
+// ---- Incremental layout must give exactly what a full layout gives.
+
+static String describe_rect(const Rect2 &p_r) {
+	return vformat("(%.3f, %.3f, %.3f, %.3f)", p_r.position.x, p_r.position.y, p_r.size.x, p_r.size.y);
+}
+
+static bool same_float(float p_a, float p_b) {
+	return (Math::is_nan(p_a) && Math::is_nan(p_b)) || Math::abs(p_a - p_b) < 0.001f;
+}
+
+static bool same_rect(const Rect2 &p_a, const Rect2 &p_b) {
+	return same_float(p_a.position.x, p_b.position.x) && same_float(p_a.position.y, p_b.position.y) && same_float(p_a.size.x, p_b.size.x) && same_float(p_a.size.y, p_b.size.y);
+}
+
+// Compares two box trees in tree order; returns a description of the first difference, or an empty string.
+static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
+	struct Pair {
+		BoxId a, b;
+	};
+	LocalVector<Pair> stack;
+	stack.push_back({ 0, 0 });
+	int visited = 0;
+	while (!stack.is_empty()) {
+		Pair p = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		const Box &x = p_a.boxes[p.a];
+		const Box &y = p_b.boxes[p.b];
+		visited++;
+		const String where = vformat("box %d (node %d, type %d)", (int)p.a, (int)x.node, (int)x.type);
+		if (x.type != y.type || x.node != y.node || x.anonymous != y.anonymous || x.pseudo != y.pseudo || x.inline_level != y.inline_level || x.has_inline_children != y.has_inline_children) {
+			return where + ": kind differs";
+		}
+		if (!same_rect(x.border_rect, y.border_rect)) {
+			return where + ": border_rect " + describe_rect(x.border_rect) + " vs " + describe_rect(y.border_rect);
+		}
+		if (!same_float(x.margin.top, y.margin.top) || !same_float(x.margin.left, y.margin.left) || !same_float(x.padding.top, y.padding.top) || !same_float(x.padding.left, y.padding.left) || !same_float(x.border.top, y.border.top)) {
+			return where + ": edges differ";
+		}
+		if (!same_float(x.first_baseline, y.first_baseline) || !same_float(x.last_baseline, y.last_baseline)) {
+			return where + vformat(": baseline %f/%f vs %f/%f", x.first_baseline, x.last_baseline, y.first_baseline, y.last_baseline);
+		}
+		if (x.type != BOX_TEXT && x.type != BOX_INLINE && (!same_float(x.scroll_size.x, y.scroll_size.x) || !same_float(x.scroll_size.y, y.scroll_size.y))) {
+			return where + vformat(": scroll_size (%f, %f) vs (%f, %f)", x.scroll_size.x, x.scroll_size.y, y.scroll_size.x, y.scroll_size.y);
+		}
+		if (x.text != y.text || x.text_fragments.size() != y.text_fragments.size() || x.lines.size() != y.lines.size() || x.inline_fragments.size() != y.inline_fragments.size()) {
+			return where + ": text or line counts differ";
+		}
+		for (int i = 0; i < x.text_fragments.size(); i++) {
+			if (!same_rect(x.text_fragments[i].rect, y.text_fragments[i].rect) || x.text_fragments[i].text_start != y.text_fragments[i].text_start || x.text_fragments[i].text_end != y.text_fragments[i].text_end || !same_float(x.text_fragments[i].baseline, y.text_fragments[i].baseline)) {
+				return where + vformat(": text fragment %d %s vs %s", i, describe_rect(x.text_fragments[i].rect), describe_rect(y.text_fragments[i].rect));
+			}
+		}
+		for (int i = 0; i < x.lines.size(); i++) {
+			if (!same_rect(x.lines[i].rect, y.lines[i].rect) || !same_float(x.lines[i].baseline, y.lines[i].baseline)) {
+				return where + vformat(": line %d differs", i);
+			}
+		}
+		for (int i = 0; i < x.inline_fragments.size(); i++) {
+			if (!same_rect(x.inline_fragments[i].border_rect, y.inline_fragments[i].border_rect)) {
+				return where + vformat(": inline fragment %d differs", i);
+			}
+		}
+		BoxId ca = x.first_child, cb = y.first_child;
+		LocalVector<Pair> kids;
+		while (ca != INVALID_BOX && cb != INVALID_BOX) {
+			kids.push_back({ ca, cb });
+			ca = p_a.boxes[ca].next_sibling;
+			cb = p_b.boxes[cb].next_sibling;
+		}
+		if (ca != INVALID_BOX || cb != INVALID_BOX) {
+			return where + ": child counts differ";
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back(kids[i]);
+		}
+		// Containing blocks of positioned boxes agree by node.
+		if (x.containing_block != INVALID_BOX || y.containing_block != INVALID_BOX) {
+			if (x.containing_block == INVALID_BOX || y.containing_block == INVALID_BOX || p_a.boxes[x.containing_block].node != p_b.boxes[y.containing_block].node) {
+				return where + ": containing block differs";
+			}
+		}
+	}
+	if (!same_float(p_a.document_scroll_size.x, p_b.document_scroll_size.x) || !same_float(p_a.document_scroll_size.y, p_b.document_scroll_size.y)) {
+		return "document_scroll_size differs";
+	}
+	// Every node the full layout maps to a box is mapped to the equivalent box in the incremental tree.
+	for (const KeyValue<NodeId, BoxId> &kv : p_b.node_to_box) {
+		const BoxId *m = p_a.node_to_box.getptr(kv.key);
+		if (!m || p_a.boxes[*m].node != p_b.boxes[kv.value].node) {
+			return vformat("node_to_box of node %d differs", (int)kv.key);
+		}
+	}
+	for (const KeyValue<NodeId, BoxId> &kv : p_a.node_to_box) {
+		if (!p_b.node_to_box.has(kv.key)) {
+			return vformat("node_to_box has a stale node %d", (int)kv.key);
+		}
+	}
+	(void)visited;
+	return String();
+}
+
+TEST_CASE("[HtmlUI][Perf] incremental layout equals a full layout") {
+	Page page;
+	page.update(true);
+	REQUIRE(page.tree.retained);
+
+	auto check = [&](const String &p_what) {
+		LayoutTree fresh;
+		LayoutEngine engine;
+		engine.layout(page.dom, page.result, page.viewport, fresh);
+		const String diff = compare_trees(page.tree, fresh);
+		CHECK_MESSAGE(diff.is_empty(), p_what, ": ", diff);
+	};
+	auto class_of = [&](const char *p_id, const char *p_class) {
+		page.dom.set_attribute(page.id(p_id), "class", p_class);
+		page.update();
+	};
+
+	int incremental = 0;
+	uint32_t seen = page.tree.incremental_layouts;
+	auto step = [&](const String &p_what) {
+		check(p_what);
+		incremental += page.tree.incremental_layouts - seen;
+		seen = page.tree.incremental_layouts;
+	};
+
+	for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
+		for (int i = 0; i < 4; i++) {
+			run_op(page, o, i);
+			step(String("op ") + OPS[o].key + " #" + itos(i));
+		}
+	}
+	class_of("s7", "slot big rare");
+	step("slot big");
+	class_of("s7", "slot");
+	step("slot plain");
+	page.dom.set_attribute(page.id("s9"), "style", "width: 70px");
+	page.update();
+	step("slot wider by inline style");
+	page.dom.set_attribute(page.id("s9"), "style", "");
+	page.update();
+	step("slot width removed");
+	{
+		NodeId slot = page.id("s11");
+		NodeId extra = page.dom.create_element("span");
+		page.dom.set_attribute(extra, "class", "count");
+		page.dom.append_child(extra, page.dom.create_text("new"));
+		page.dom.append_child(slot, extra);
+		page.update();
+		step("child added to a slot");
+		page.dom.destroy_subtree(extra);
+		page.update();
+		step("child removed from a slot");
+	}
+	{
+		NodeId icon = page.dom.get(page.id("s12")).first_child;
+		NodeId t = page.dom.create_text("ab");
+		page.dom.append_child(icon, t);
+		page.update();
+		step("text added to an icon");
+		page.dom.set_text(t, "a much longer piece of text that wraps inside the forty pixel icon box");
+		page.update();
+		step("long text in an icon");
+		page.dom.destroy_subtree(t);
+		page.update();
+		step("text removed");
+	}
+	class_of("r3", "row hidden");
+	step("row hidden");
+	class_of("r3", "row");
+	step("row shown");
+	page.engine.set_inline_property(page.dom, page.id("hpfill"), StringName("width"), "20%");
+	page.update();
+	step("bar fill width");
+	page.dom.set_attribute(page.id("hpval"), "class", "value accent small");
+	page.update();
+	step("hud value font size");
+	page.dom.set_state(page.id("s20"), STATE_HOVER, true);
+	page.update();
+	step("hover on");
+	page.dom.set_state(page.id("s20"), STATE_HOVER, false);
+	page.update();
+	step("hover off");
+	page.dom.set_state(page.id("s199"), STATE_HOVER, true);
+	page.update();
+	step("hover on the last slot");
+	page.dom.set_state(page.id("s199"), STATE_HOVER, false);
+	page.update();
+	CHECK_MESSAGE(incremental >= 10, "too few updates took the incremental path");
+	print_line(vformat("incremental layout checked: %d incremental layouts, %d full", incremental, (int)page.tree.full_layouts));
+}
+
+// ---- Incremental style must give exactly what a full restyle gives.
+
+TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
+	Page page;
+	page.update(true);
+
+	int mismatches = 0;
+	double clock = 0.0;
+	auto check = [&](const String &p_what) {
+		// Transitions that started are run to their end, so the styles on show are the computed ones.
+		clock += 100.0;
+		page.engine.animate(page.dom, page.result, clock);
+		// A second engine restyles the same DOM from scratch; the DOM's dirty bits it touches are put back afterwards.
+		StyleEngine fresh_engine;
+		StyleResult fresh;
+		Vector<StyleSheetEntry> sheets;
+		StyleSheetEntry e;
+		e.sheet = &page.sheet;
+		sheets.push_back(e);
+		fresh_engine.set_sheets(sheets);
+		MediaEnvironment env;
+		env.viewport_size = page.viewport;
+		fresh_engine.set_environment(env);
+		fresh_engine.update(page.dom, fresh, true);
+		for (uint32_t i = 0; i < page.dom.size(); i++) {
+			if (!page.dom.is_alive(i)) {
+				continue;
+			}
+			page.dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
+			if (page.dom.get(i).type != NODE_ELEMENT) {
+				continue;
+			}
+			const ComputedStyle *a = page.result.get(page.dom, i);
+			const ComputedStyle *b = fresh.get(page.dom, i);
+			REQUIRE(a != nullptr);
+			REQUIRE(b != nullptr);
+			if (css_diff_styles(*a, *b) != 0 && mismatches < 5) {
+				mismatches++;
+				MESSAGE(p_what, ": node ", (int)i, " <", String(page.dom.get(i).tag), " class=", String(" ").join(Vector<String>()), "> styles differ, diff bits ", (int)css_diff_styles(*a, *b));
+				CHECK_MESSAGE(false, p_what);
+			}
+		}
+		// The first engine's per-slot bookkeeping is untouched; the next update continues from its own state.
+	};
+
+	for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
+		for (int i = 0; i < 4; i++) {
+			run_op(page, o, i);
+			check(String("op ") + OPS[o].key + " #" + itos(i));
+		}
+	}
+	page.dom.set_attribute(page.id("hpval"), "class", "value accent small");
+	page.update();
+	check("class on a value");
+	page.dom.set_attribute(page.id("s5"), "class", "slot theme-b");
+	page.update();
+	check("a custom property set by a class");
+	page.dom.set_attribute(page.id("s5"), "class", "slot");
+	page.update();
+	check("and removed again");
+	page.dom.set_attribute(page.root_element(), "class", "theme-b");
+	page.update();
+	check("theme class on the root");
+	page.dom.set_attribute(page.root_element(), "class", "");
+	page.update();
+	check("theme class removed");
+	page.dom.set_state(page.id("s30"), STATE_HOVER, true);
+	page.update();
+	check("hover");
+	page.dom.set_state(page.id("s30"), STATE_HOVER, false);
+	page.update();
+	check("hover off");
+}
+
+// The same through the HtmlView: edits through the element handles lay out incrementally and dump what a fresh view dumps.
+TEST_CASE("[HtmlUI][Perf] HtmlView lays out edits incrementally and exactly") {
+	const String css = "body{margin:0;font:14px sans-serif} .panel{width:200px;height:60px;overflow:hidden;background:#222} .row{display:flex;gap:4px} .tip{display:none;position:absolute;width:80px} .panel:hover .tip{display:block} .panel{position:relative} .wide{width:300px}";
+	const String body = "<div id='a' class='panel'><span id='t'>score 0</span><div class='tip'>tip</div></div><div id='b' class='panel'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>";
+	auto make = [&](const String &p_body) {
+		HtmlView *v = memnew(HtmlView);
+		v->set_size(Size2(640, 480));
+		v->add_stylesheet_string(css);
+		v->load_html_string(p_body);
+		v->update_now();
+		return v;
+	};
+	HtmlView *view = make(body);
+	Ref<HtmlElement> t = view->get_element_by_id("t");
+	t->set_text_content("score 12345 and a longer text that has to wrap inside the panel box");
+	view->update_now();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	a->add_class("wide");
+	view->update_now();
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	b->get_first_child()->append_child(view->create_element("span"));
+	view->update_now();
+	t->set_text_content("again");
+	view->update_now();
+
+	String final_body = "<div id='a' class='panel wide'><span id='t'>again</span><div class='tip'>tip</div></div><div id='b' class='panel'><div class='row'><span>x</span><span>y</span><span></span></div></div><p id='p'>after</p>";
+	HtmlView *fresh = make(final_body);
+	const Dictionary d1 = view->dump_layout();
+	const Dictionary d2 = fresh->dump_layout();
+	CHECK_MESSAGE(d1.hash() == d2.hash(), "the incrementally updated view dumps another layout than a fresh one");
+	memdelete(view);
+	memdelete(fresh);
+}
+
+TEST_CASE("[HtmlUI][Perf] game UI of about 1,100 elements") {
+	const String enabled = OS::get_singleton()->get_environment("HTML_UI_PERF");
+	if (enabled != "1") {
+		return;
+	}
+	const int RUNS = 50;
+
+	Page page;
+	int elements = 0;
+	for (uint32_t i = 0; i < page.dom.size(); i++) {
+		elements += page.dom.is_alive(i) && page.dom.get(i).type == NODE_ELEMENT ? 1 : 0;
+	}
+
+#ifdef __linux__
+	const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
+	if (!prof.is_empty()) {
+		for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
+			if (prof == OPS[o].key) {
+				page.update(true);
+				page.update();
+				profile(page, o, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+				return;
+			}
+		}
+	}
+#endif
+
+	print_line("");
+	print_line("html_ui perf: median of 50 runs, milliseconds, native single thread (G3 target: 0.6 ms native = 2 ms wasm)");
+	print_line("| operation                                            |    total |    style |   layout | layouts of 50    |");
+	print_line("|------------------------------------------------------|----------|----------|----------|------------------|");
+	print_line(vformat("elements: %d, rules: %d", elements, page.sheet.rules.size()));
+
+	page.update(true);
+	for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
+		Sample s;
+		for (int i = 0; i < RUNS; i++) {
+			run_op(page, o, i);
+			s.add(page);
+		}
+		print_row(OPS[o].name, s, OPS[o].target_ms);
+		page.update();
+	}
+	print_line("");
+}
+
+} // namespace TestHtmlUIPerf

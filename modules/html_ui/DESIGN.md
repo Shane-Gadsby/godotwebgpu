@@ -10,7 +10,7 @@ This file is the working contract for the people (and agents) building it.
 - D2: module `html_ui`; node `HtmlView` (a Control); resources `HtmlDocument` (`.html`) and `CssStyleSheet` (`.css`);
   element handle `HtmlElement` (RefCounted: view + node id + generation); event object `HtmlEvent`; slot tag
   `<godot-slot name="...">`; handler attribute `on:click="_method"` (any event type after `on:`).
-- D3: tables and floats later (`display: table` lays out as block).
+- D3: tables later (`display: table` lays out as block). Floats are done (layout/block_layout.cpp, inline_layout.cpp).
 - D4: no GDScript parser changes in v1.
 - D5: fork-only for now, but kept self-contained in this module plus small tagged hooks.
 
@@ -116,3 +116,39 @@ HtmlView's own script if it has the method, else on its scene owner. Listeners a
 as text, save as text, and emit `changed` on reload, which an HtmlView using them re-applies (hot reload).
 `<link rel="stylesheet" href="res://...">` and relative hrefs (against the document's path) load CssStyleSheets;
 `<style>` blocks are author sheets in document order.
+
+## Components (view/html_component.{h,cpp})
+
+A component is a `.html` file (template plus `<style>`, optionally `<link rel="stylesheet">`) with an optional script of
+the same base name beside it (`.gd`, else `.gdb`), registered under a tag name that contains a hyphen. Light DOM only:
+there is no shadow tree.
+
+- Registration: every `<name>.html` under the project setting `html_ui/components/folder` (default `res://components/`,
+  searched recursively, read once on first use, `HtmlView.rescan_components()` reads it again) registers `<name>` when the
+  name is a valid custom element name. By hand: `HtmlView.register_component(tag, html_path, script_path = "")` and
+  `register_component_source(tag, html, script)`, static, process-wide, which win over the folder.
+- Expansion: when an element with a registered tag is attached to the document (at load, `append_child`/`insert_before`,
+  `inner_html`), its children are detached, the template is cloned inside it, and the children are distributed to the
+  template's `<slot>` elements: `<slot>` takes text and children without a `slot` attribute, `<slot name="x">` the children
+  with `slot="x"`, the first slot of a name wins, a slot nothing was assigned to keeps its fallback content, and the
+  `<slot>` element itself is replaced by what it holds. Children no slot wants are removed. Slotted nodes are the original
+  nodes (handles and ids stay valid). A component containing itself is not expanded the second time. Expansion is
+  synchronous, so `query_selector` works straight after `append_child`.
+- Styles: the template's `<style>` text (and linked sheets) is rewritten once per component and view into one author sheet
+  listed before the page's own sheets: every style rule's selectors get `:where(<tag>) ` in front (no added specificity,
+  and the page wins ties, as outer rules beat shadow-tree rules), `:host` becomes `:where(<tag>)` and `:host(<compound>)`
+  `:where(<tag>):is(<compound>)`. @media/@supports/@container/@layer bodies are rewritten, @keyframes and @font-face are
+  copied (their names are global). Slotted content sits inside the host, so a scoped rule can reach it; that is the one
+  difference from shadow DOM. `:host-context()` and `::slotted()` are not supported.
+- Script: one instance per host, created when the element expands (`ClassDB::instantiate` of the script's base type,
+  which must be RefCounted or HtmlComponent; scripts only run when scripting is enabled, so in the editor only `@tool`
+  ones). The engine calls, when defined: `_ready(host)` once everything is in place, innermost component first;
+  `_attribute_changed(name, old, new)` for `HtmlElement.set_attribute`/`remove_attribute` on the host after `_ready`;
+  `_removed()` when the host is removed or the document replaced. `HtmlElement.get_component()` returns the instance.
+- `on:click="method"` on a node cloned from a template resolves on that component's script first, then as before on the
+  view's script and scene owner. Slotted nodes belong to the page, not the component.
+- Hooks outside the new files (all tagged `// components`): `HtmlView` has a `ViewComponents components` member, calls
+  `clear()` at the start of `load_html_string` and in the destructor, `expand_all()` at its end, `subtree_removed()` from
+  `notify_subtree_removed()`, `find_handler_object()` in `_get_on_handler()` and lists the scoped sheets first in
+  `_rebuild_sheet_entries()`; `HtmlElement::set_attribute`/`remove_attribute`/`insert_before`/`set_inner_html` call
+  `attribute_changed()`/`expand_subtree()`; `register_types.cpp` registers `HtmlComponent` and the project setting.

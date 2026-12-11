@@ -1,0 +1,101 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 60,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 60,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 300,
+   "h": 60,
+   "text": [
+    [
+     66,
+     0,
+     36.828,
+     20
+    ],
+    [
+     84.125,
+     40,
+     39.297,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)",
+   "id": "s",
+   "tag": "span",
+   "x": 0,
+   "y": 0,
+   "w": 270.391,
+   "h": 60,
+   "text": [
+    [
+     102.828,
+     0,
+     72.656,
+     20
+    ],
+    [
+     175.484,
+     0,
+     83.422,
+     20
+    ],
+    [
+     66,
+     20,
+     204.391,
+     20
+    ],
+    [
+     0,
+     40,
+     84.125,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)>span:nth-child(1)",
+   "id": "f",
+   "tag": "span",
+   "x": 0,
+   "y": 0,
+   "w": 60,
+   "h": 40,
+   "text": []
+  }
+ ],
+ "fixture": "float_inside_span",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

@@ -196,9 +196,10 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 	parse_on_value(p_method, method_text, h.literal_args);
 	const StringName method(method_text);
 	h.method_name = method;
-	Object *target = nullptr;
+	Object *target = components.find_handler_object(p_node, method); // components: a template's own script first
 	// Own script first, then the scene owner's, like a signal connected in the editor would reach it.
-	if (get_script_instance() && get_script_instance()->has_method(method)) {
+	if (target) {
+	} else if (get_script_instance() && get_script_instance()->has_method(method)) {
 		target = this;
 	} else if (Node *owner = get_owner()) {
 		if (owner->get_script_instance() && owner->get_script_instance()->has_method(method)) {
@@ -903,8 +904,8 @@ void HtmlView::focus_node(NodeId p_node, bool p_focus_visible) {
 		// focus() on an element that cannot take focus does nothing, like the DOM method.
 		return;
 	}
-	const bool visible = p_focus_visible || keyboard_modality || _is_text_input(p_node);
-	_set_focus(p_node, visible);
+	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node);
+	_set_focus(p_node, focus_visible);
 	if (!has_focus() && is_inside_tree() && focus_on_click) {
 		grab_focus();
 	}
@@ -1086,6 +1087,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 	if (p_root == INVALID_NODE || !dom.is_alive(p_root)) {
 		return;
 	}
+	components.subtree_removed(*this, p_root); // components
 	static const StringName style_tag("style"), link_tag("link");
 	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
 		if (_alive(focused) && focused.id == n) {

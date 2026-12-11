@@ -161,9 +161,6 @@ static RoundedRect grow_shape(const RoundedRect &p_shape, float p_amount) {
 	return r;
 }
 
-static EdgeSizes add_edges(const EdgeSizes &a, const EdgeSizes &b) {
-	return EdgeSizes{ a.top + b.top, a.right + b.right, a.bottom + b.bottom, a.left + b.left };
-}
 
 static Transform2D build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
 	Transform2D m;

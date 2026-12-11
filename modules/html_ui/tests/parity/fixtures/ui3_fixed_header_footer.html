@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_fixed_header_footer</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#h{position:fixed;top:0;left:0;right:0;height:40px;display:flex;align-items:center;padding:0 12px;border-bottom:1px solid #000}
+#h span:first-child{flex:1}
+#f{position:fixed;bottom:0;left:0;right:0;padding:8px;text-align:center}
+#m{padding:50px 12px}
+</style>
+</head>
+<body>
+<div id="h"><span id="t">Title</span><span id="r">Menu</span></div><div id="m">Main content between header and footer.</div><div id="f">Footer</div>
+</body>
+</html>

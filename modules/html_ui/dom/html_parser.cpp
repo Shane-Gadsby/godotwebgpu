@@ -35,6 +35,11 @@
 #include "core/variant/variant.h"
 
 // lexbor's headers carry their own extern "C"; LEXBOR_STATIC is defined for the module (lexbor.SCsub).
+// lexbor's C headers name a function and a struct alike (lexbor_hash_insert), which -Wshadow reports in C++.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
 #include "lexbor/dom/interfaces/attr.h"
 #include "lexbor/dom/interfaces/character_data.h"
 #include "lexbor/dom/interfaces/element.h"
@@ -43,6 +48,9 @@
 #include "lexbor/html/source_spans.h"
 #include "lexbor/html/tokenizer/error.h"
 #include "lexbor/html/tree/error.h"
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace HtmlUI {
 

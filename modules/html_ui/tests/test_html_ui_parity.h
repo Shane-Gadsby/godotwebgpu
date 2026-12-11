@@ -180,6 +180,7 @@ TEST_CASE("[HtmlUI][ParityDump] parse, style and lay out every parity fixture") 
 
 		LayoutTree tree;
 		LayoutEngine layout;
+		layout.base_path = fixture_path;
 		layout.layout(dom, styles, Vector2(800, 600), tree);
 		Dictionary dump = tree.dump(dom);
 		Ref<FileAccess> out = FileAccess::open(dir.path_join("results").path_join(name + ".json"), FileAccess::WRITE);

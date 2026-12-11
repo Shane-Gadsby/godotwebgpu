@@ -274,14 +274,14 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-void FlowCtx::apply_relative_offsets() {
+void FlowCtx::apply_relative_offsets(BoxId p_root) {
 	LocalVector<BoxId> stack;
-	stack.push_back(0);
+	stack.push_back(p_root);
 	while (!stack.is_empty()) {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		Box &bx = b(id);
-		if (bx.style && bx.type != BOX_TEXT && bx.style->position == POSITION_RELATIVE && id != 0) {
+		if (bx.style && bx.type != BOX_TEXT && bx.style->position == POSITION_RELATIVE && id != 0 && id != p_root) {
 			// Percentages refer to the containing block: the nearest block container ancestor's content box.
 			BoxId a = bx.parent;
 			while (a != INVALID_BOX && b(a).type == BOX_INLINE) {
@@ -330,6 +330,15 @@ void FlowCtx::apply_relative_offsets() {
 			}
 			if (dx != 0.0f || dy != 0.0f) {
 				shift_subtree(id, Vector2(dx, dy), true);
+				// The blocks a split inline holds between its pieces move with it (the later pieces are visited themselves).
+				const LocalVector<BoxId> *group = tree.split_groups.getptr(id);
+				if (group) {
+					for (BoxId m : *group) {
+						if (b(m).split_primary == INVALID_BOX) {
+							shift_subtree(m, Vector2(dx, dy), true);
+						}
+					}
+				}
 			}
 		}
 		// Children after the parent (pre-order); push in reverse to keep tree order.

@@ -36,6 +36,18 @@ namespace HtmlUI {
 
 static constexpr uint8_t DIRTY_ALL_OWN = DIRTY_STYLE | DIRTY_LAYOUT | DIRTY_PAINT;
 
+// Attributes that only selectors read: a change restyles the element, and the style engine marks layout and paint dirty
+// when a computed value that matters to them changed. Any other attribute (src, width, colspan, value, type, ...) can
+// change the box without changing a computed style, so it keeps marking layout dirty itself.
+static bool _attribute_affects_only_style(const StringName &p_name) {
+	static const StringName class_name("class"), id_name("id"), style_name("style"), title_name("title"), tabindex_name("tabindex"), role_name("role");
+	if (p_name == class_name || p_name == id_name || p_name == style_name || p_name == title_name || p_name == tabindex_name || p_name == role_name) {
+		return true;
+	}
+	const String s = p_name;
+	return s.begins_with("data-") || s.begins_with("aria-");
+}
+
 static _FORCE_INLINE_ bool _is_ascii_ws(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\f' || p_c == '\r';
 }
@@ -81,11 +93,38 @@ void Dom::clear() {
 
 // ---- Dirty marking ----
 
+void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint16_t p_state_bits) {
+	if (style_invalidations.size() >= 1024) {
+		invalidations_overflowed = true; // Nobody is consuming them (a Dom without a style engine): stop growing.
+		return;
+	}
+	StyleInvalidation inv;
+	inv.node = p_node;
+	inv.kind = p_kind;
+	inv.name = p_name;
+	inv.state_bits = p_state_bits;
+	style_invalidations.push_back(inv);
+}
+
+void Dom::_log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after) {
+	for (const StringName &c : p_before) {
+		if (!p_after.has(c)) {
+			_log_invalidation(p_node, INVALIDATE_CLASS, c);
+		}
+	}
+	for (const StringName &c : p_after) {
+		if (!p_before.has(c)) {
+			_log_invalidation(p_node, INVALIDATE_CLASS, c);
+		}
+	}
+}
+
 void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
 	if (!is_alive(p_node)) {
 		return;
 	}
-	nodes[p_node].dirty |= p_flags;
+	// Whoever marks a node layout dirty means the node itself (its ancestors only learn that something below changed).
+	nodes[p_node].dirty |= p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
 
 	// What an ancestor learns: a descendant needs style (DIRTY_CHILD_STYLE), and the geometry or pixels under it changed.
 	uint8_t up = p_flags & (DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
@@ -102,7 +141,7 @@ void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
 
 void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
-		nodes[n].dirty |= p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0);
+		nodes[n].dirty |= p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
 	}
 }
 
@@ -117,7 +156,7 @@ void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 }
 
 void Dom::mark_all_dirty(uint8_t p_flags) {
-	const uint8_t extra = (p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0;
+	const uint8_t extra = ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
 	for (uint32_t i = 0; i < nodes.size(); i++) {
 		if (nodes[i].type != NODE_FREE) {
 			nodes[i].dirty |= p_flags | extra;
@@ -290,6 +329,7 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	} else {
 		_mark_siblings_style_dirty(p_parent, p_child);
 	}
+	nodes[p_parent].dirty |= DIRTY_CHILDREN_CHANGED;
 	_mark_dirty_up(p_parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
 	id_index_dirty = true;
 	version++;
@@ -313,6 +353,7 @@ void Dom::remove_child(NodeId p_child) {
 	} else {
 		_mark_siblings_style_dirty(parent, INVALID_NODE);
 	}
+	nodes[parent].dirty |= DIRTY_CHILDREN_CHANGED;
 	_mark_dirty_up(parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
 	id_index_dirty = true;
 	version++;
@@ -401,6 +442,11 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 
 	Node &n = nodes[p_node];
 	bool found = false;
+	StringName old_id = n.id;
+	LocalVector<StringName> old_classes;
+	if (name == class_name) {
+		old_classes = n.classes;
+	}
 	for (Attribute &a : n.attributes) {
 		if (a.name == name) {
 			found = true;
@@ -423,10 +469,15 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 	if (name == id_name) {
 		n.id = p_value.is_empty() ? StringName() : StringName(p_value);
 		id_index_dirty = true;
+		_log_invalidation(p_node, INVALIDATE_ID, old_id);
+		_log_invalidation(p_node, INVALIDATE_ID, n.id);
 	} else if (name == class_name) {
 		_split_classes(p_value, n.classes);
+		_log_class_difference(p_node, old_classes, n.classes);
+	} else {
+		_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 	}
-	_mark_dirty_up(p_node, DIRTY_ALL_OWN);
+	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? DIRTY_STYLE : DIRTY_ALL_OWN);
 	version++;
 }
 
@@ -441,12 +492,17 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 		if (n.attributes[i].name == name) {
 			n.attributes.remove_at(i);
 			if (name == id_name) {
+				_log_invalidation(p_node, INVALIDATE_ID, n.id);
 				n.id = StringName();
 				id_index_dirty = true;
 			} else if (name == class_name) {
+				LocalVector<StringName> none;
+				_log_class_difference(p_node, n.classes, none);
 				n.classes.clear();
+			} else {
+				_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 			}
-			_mark_dirty_up(p_node, DIRTY_ALL_OWN);
+			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? DIRTY_STYLE : DIRTY_ALL_OWN);
 			version++;
 			return;
 		}
@@ -471,10 +527,11 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 	if (nodes[p_node].text == p_text) {
 		return;
 	}
+	const bool was_empty = nodes[p_node].text.is_empty();
 	nodes[p_node].text = p_text;
 	nodes[p_node].span = SourceSpan();
 	_mark_dirty_up(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
-	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE) {
+	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE && was_empty != p_text.is_empty()) {
 		// :empty
 		_mark_dirty_up(nodes[p_node].parent, DIRTY_STYLE);
 	}
@@ -519,8 +576,10 @@ void Dom::set_state(NodeId p_node, uint16_t p_state_bits, bool p_on) {
 	if (next == n.state) {
 		return;
 	}
+	_log_invalidation(p_node, INVALIDATE_STATE, StringName(), n.state ^ next);
 	n.state = next;
-	_mark_dirty_up(p_node, DIRTY_ALL_OWN);
+	// Selectors read state; whether it changes a box or only paint is for the style engine to say after it recomputes.
+	_mark_dirty_up(p_node, DIRTY_STYLE);
 	version++;
 }
 

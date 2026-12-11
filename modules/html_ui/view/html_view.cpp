@@ -28,18 +28,18 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "core/object/class_db.h"
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
 #include "html_parser_decl.h"
 
 #include "core/input/input.h"
-#include "core/os/main_loop.h"
-#include "scene/resources/font.h"
-#include "core/object/callable_mp.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
+#include "core/os/main_loop.h"
 #include "scene/main/window.h"
+#include "scene/resources/font.h"
 #include "servers/display/display_server.h"
 
 using namespace HtmlUI;
@@ -56,6 +56,7 @@ HtmlView::HtmlView() {
 }
 
 HtmlView::~HtmlView() {
+	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
@@ -207,6 +208,13 @@ void HtmlView::_collect_document_sheets() {
 void HtmlView::_rebuild_sheet_entries() {
 	sheet_entries.clear();
 	int order = 0;
+	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
+		StyleSheetEntry e;
+		e.sheet = &s->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = order++;
+		sheet_entries.push_back(e);
+	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		StyleSheetEntry e;
 		e.sheet = &s->get_data();
@@ -231,6 +239,7 @@ void HtmlView::_rebuild_sheet_entries() {
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
@@ -269,6 +278,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
 	}
+	components.expand_all(*this); // components
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -350,7 +360,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		HtmlUI::Node &n = dom.get_mut(i);
 		flags |= n.dirty;
 		if (p_clear) {
-			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_PAINT);
+			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
 		}
 	}
 	r_flags = flags;
@@ -410,6 +420,11 @@ void HtmlView::_update(bool p_force) {
 	bool laid_out = false;
 	const NodeId root = _root_element();
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
+		if (layout_forced) {
+			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.
+		}
+		layout_tree.incremental_enabled = true;
+		layout_engine.base_path = _document_path();
 		layout_engine.layout(dom, style_result, size, layout_tree);
 		laid_out_size = size;
 		layout_forced = false;
@@ -589,6 +604,7 @@ void HtmlView::_update_min_size() {
 	}
 	const float min_w = layout_engine.min_content_width(layout_tree.root());
 	// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
+	measure_engine.base_path = _document_path();
 	measure_engine.layout(dom, style_result, Vector2(min_w, get_size().y), measure_tree);
 	float min_h = 0.0f;
 	if (measure_tree.root() != INVALID_BOX) {
@@ -1113,6 +1129,11 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component_source", "tag", "html", "script"), &HtmlView::register_component_source, DEFVAL(Ref<Script>()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("unregister_component", "tag"), &HtmlView::unregister_component);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 

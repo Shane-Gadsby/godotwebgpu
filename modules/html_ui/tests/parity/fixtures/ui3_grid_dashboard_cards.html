@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_grid_dashboard_cards</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#d{display:grid;grid-template-columns:repeat(12,1fr);gap:12px;width:720px}
+#d>div{border:1px solid #888;padding:8px}
+#a{grid-column:span 8}
+#b{grid-column:span 4}
+#c{grid-column:span 4}
+#e{grid-column:span 8;grid-row:span 2}
+#f{grid-column:span 4}
+</style>
+</head>
+<body>
+<div id="d"><div id="a">Wide card with The quick brown fox jumps over the lazy dog and keeps running through the forest</div><div id="b">Narrow</div><div id="c">Third</div><div id="e">Tall wide card Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore</div><div id="f">Fourth</div></div>
+</body>
+</html>

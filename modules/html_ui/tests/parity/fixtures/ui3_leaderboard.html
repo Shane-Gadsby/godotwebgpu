@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_leaderboard</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#t{width:400px;border-collapse:collapse}
+.r{display:grid;grid-template-columns:40px 1fr 80px;padding:6px 8px;border-bottom:1px solid #ccc}
+.r>span:last-child{text-align:right;font-weight:700}
+.r:nth-child(odd){background:#f4f4f4}
+</style>
+</head>
+<body>
+<div id="t"><div class="r" id="r1"><span>1</span><span>PlayerOneWithALongName</span><span>9001</span></div><div class="r" id="r2"><span>2</span><span>Ann</span><span>800</span></div><div class="r" id="r3"><span>10</span><span>Zed</span><span>12</span></div></div>
+</body>
+</html>

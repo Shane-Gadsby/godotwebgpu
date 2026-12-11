@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_dialog_buttons_row</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#dlg{width:340px;border:2px solid #000;padding:12px;margin:10px}
+#msg{margin-bottom:12px}
+#btns{display:flex;gap:8px;justify-content:flex-end}
+.btn{padding:6px 14px;border:1px solid #000;border-radius:4px}
+.btn.p{font-weight:700}
+#btns2{display:flex;margin-top:12px}
+#btns2 .btn{flex:1;text-align:center}
+#btns2 .btn+.btn{margin-left:8px}
+</style>
+</head>
+<body>
+<div id="dlg"><div id="msg">Your game has been saved to slot two. Continue playing?</div><div id="btns"><div class="btn" id="b1">Quit</div><div class="btn p" id="b2">Continue</div></div><div id="btns2"><div class="btn" id="b3">One</div><div class="btn" id="b4">Two longer</div></div></div>
+</body>
+</html>

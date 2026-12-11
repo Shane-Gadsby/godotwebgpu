@@ -1,0 +1,144 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 144,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 4,
+   "w": 800,
+   "h": 140,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "w",
+   "tag": "div",
+   "x": 0,
+   "y": 4,
+   "w": 300,
+   "h": 140,
+   "text": [
+    [
+     72.938,
+     124,
+     88.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>a:nth-child(1)",
+   "id": "l1",
+   "tag": "a",
+   "x": 0,
+   "y": 4,
+   "w": 300,
+   "h": 54,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>a:nth-child(1)>div:nth-child(1)",
+   "id": "c1",
+   "tag": "div",
+   "x": 0,
+   "y": 4,
+   "w": 300,
+   "h": 54,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>a:nth-child(1)>div:nth-child(1)>h3:nth-child(1)",
+   "id": "t1",
+   "tag": "h3",
+   "x": 7,
+   "y": 11,
+   "w": 286,
+   "h": 20,
+   "text": [
+    [
+     7,
+     11,
+     71.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>a:nth-child(1)>div:nth-child(1)>p:nth-child(2)",
+   "id": "p1",
+   "tag": "p",
+   "x": 7,
+   "y": 31,
+   "w": 286,
+   "h": 20,
+   "text": [
+    [
+     7,
+     31,
+     116.422,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>a:nth-child(2)",
+   "id": "l2",
+   "tag": "a",
+   "x": 0,
+   "y": 62,
+   "w": 300,
+   "h": 82,
+   "text": [
+    [
+     0,
+     62,
+     78.609,
+     20
+    ],
+    [
+     0,
+     124,
+     72.938,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>a:nth-child(2)>div:nth-child(1)",
+   "id": "c2",
+   "tag": "div",
+   "x": 0,
+   "y": 86,
+   "w": 300,
+   "h": 34,
+   "text": [
+    [
+     7,
+     93,
+     41.188,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "inline_block_in_inline_anchor",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

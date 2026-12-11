@@ -29,7 +29,6 @@
 /**************************************************************************/
 
 #include "style_engine_impl.h"
-
 #include "ua_stylesheet.gen.h"
 
 // The cascade (CSS Cascade 5), selector matching through a rule index, inheritance and incremental restyle.
@@ -197,6 +196,35 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 		}
 	}
 	try_list(I.universal);
+}
+
+bool selector_is_structural(const Selector &s);
+
+bool selector_is_structural_simple(const SimpleSelector &ss) {
+	switch (ss.pseudo) {
+		case PSEUDO_EMPTY:
+		case PSEUDO_FIRST_CHILD:
+		case PSEUDO_LAST_CHILD:
+		case PSEUDO_ONLY_CHILD:
+		case PSEUDO_FIRST_OF_TYPE:
+		case PSEUDO_LAST_OF_TYPE:
+		case PSEUDO_ONLY_OF_TYPE:
+		case PSEUDO_NTH_CHILD:
+		case PSEUDO_NTH_LAST_CHILD:
+		case PSEUDO_NTH_OF_TYPE:
+		case PSEUDO_NTH_LAST_OF_TYPE:
+			return true;
+		default:
+			break;
+	}
+	if (ss.argument) {
+		for (const Selector &inner : ss.argument->selectors) {
+			if (selector_is_structural(inner)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 bool selector_is_structural(const Selector &s) {
@@ -375,6 +403,16 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	if (set.decls.is_empty()) {
 		return;
 	}
+	for (const ExpandedDecl &d : set.decls) {
+		if (d.prop >= CSS_PROP_COUNT || css_is_inherited((CssProp)d.prop)) {
+			continue;
+		}
+		for (const CssToken &t : d.value) {
+			if (t.type == CSS_TOKEN_IDENT && css_ascii_eq(t.value, "inherit")) {
+				has_inherit_keyword = true;
+			}
+		}
+	}
 	int set_index = sets.size();
 	sets.push_back(set);
 	for (const Selector &sel : rule.selectors.selectors) {
@@ -425,6 +463,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		if (selector_is_structural(sel)) {
 			has_structural = true;
 		}
+		register_invalidation(sel);
 		// Bucket by the subject's most selective simple selector.
 		int idx = selectors.size();
 		selectors.push_back(is);
@@ -448,6 +487,232 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 			universal.push_back(idx);
 		}
 	}
+}
+
+// ---- Selector invalidation ----
+
+static uint16_t invalidation_state_bits(PseudoClass p_pseudo) {
+	switch (p_pseudo) {
+		case PSEUDO_HOVER:
+			return STATE_HOVER;
+		case PSEUDO_ACTIVE:
+			return STATE_ACTIVE;
+		case PSEUDO_FOCUS:
+			return STATE_FOCUS;
+		case PSEUDO_FOCUS_VISIBLE:
+			return STATE_FOCUS_VISIBLE;
+		case PSEUDO_FOCUS_WITHIN:
+			return STATE_FOCUS_WITHIN;
+		case PSEUDO_CHECKED:
+			return STATE_CHECKED;
+		case PSEUDO_DISABLED:
+		case PSEUDO_ENABLED:
+			return STATE_DISABLED;
+		case PSEUDO_TARGET:
+			return STATE_TARGET;
+		case PSEUDO_GAMEPAD:
+			return STATE_GAMEPAD;
+		default:
+			return 0;
+	}
+}
+
+void StyleEngine::Impl::register_invalidation_all(const Selector &p_selector, uint8_t p_flags) {
+	for (const CompoundSelector &c : p_selector.compounds) {
+		for (const SimpleSelector &ss : c.simple) {
+			register_invalidation_simple(ss, p_flags);
+		}
+	}
+}
+
+void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags) {
+	static const StringName class_name("class"), id_name("id");
+	switch (p_simple.type) {
+		case SEL_CLASS:
+			inv_class[p_simple.name] |= p_flags;
+			break;
+		case SEL_ID:
+			inv_id[p_simple.name] |= p_flags;
+			break;
+		case SEL_ATTRIBUTE:
+			if (p_simple.name == class_name) {
+				inv_class_any |= p_flags;
+			} else if (p_simple.name == id_name) {
+				inv_id_any |= p_flags;
+			} else {
+				inv_attr[p_simple.name] |= p_flags;
+			}
+			break;
+		case SEL_PSEUDO_CLASS: {
+			const uint16_t bits = invalidation_state_bits(p_simple.pseudo);
+			if (bits) {
+				if (p_flags & INV_DESCENDANTS) {
+					inv_state_descendants |= bits;
+				}
+				if (p_flags & INV_SIBLINGS) {
+					inv_state_siblings |= bits;
+				}
+			}
+			switch (p_simple.pseudo) {
+				case PSEUDO_CHECKED:
+				case PSEUDO_DISABLED:
+				case PSEUDO_ENABLED:
+				case PSEUDO_LINK:
+				case PSEUDO_VISITED:
+				case PSEUDO_PLACEHOLDER_SHOWN:
+				case PSEUDO_LANG:
+				case PSEUDO_DIR:
+					inv_attr_any |= p_flags; // Derived from attributes (checked, disabled, href, placeholder, lang, dir).
+					break;
+				default:
+					break;
+			}
+			if (p_simple.argument) {
+				for (const Selector &inner : p_simple.argument->selectors) {
+					register_invalidation_all(inner, p_flags | (inner.compounds.size() > 1 ? (INV_DESCENDANTS | INV_SIBLINGS) : 0));
+				}
+			}
+		} break;
+		default:
+			break;
+	}
+}
+
+void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
+	const int n = p_selector.compounds.size();
+	uint8_t acc = 0;
+	for (int j = n - 1; j >= 0; j--) {
+		if (j < n - 1) {
+			switch (p_selector.compounds[j + 1].combinator) {
+				case COMBINATOR_DESCENDANT:
+				case COMBINATOR_CHILD:
+					acc |= INV_DESCENDANTS;
+					break;
+				case COMBINATOR_NEXT_SIBLING:
+				case COMBINATOR_SUBSEQUENT_SIBLING:
+					acc |= INV_SIBLINGS;
+					break;
+				default:
+					break;
+			}
+		}
+		for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
+			if (j < n - 1) {
+				register_invalidation_simple(ss, acc);
+				if (ss.type == SEL_PSEUDO_CLASS && selector_is_structural_simple(ss)) {
+					has_structural_nonsubject = true;
+				}
+			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument) {
+				// The subject's own :not(.a) reads this element only; a complex argument reads its surroundings.
+				for (const Selector &inner : ss.argument->selectors) {
+					if (inner.compounds.size() > 1) {
+						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS);
+						has_structural_nonsubject = has_structural_nonsubject || selector_is_structural(inner);
+					}
+				}
+			}
+		}
+	}
+}
+
+uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) const {
+	switch (p_entry.kind) {
+		case INVALIDATE_CLASS: {
+			const uint8_t *f = inv_class.getptr(p_entry.name);
+			return inv_class_any | (f ? *f : 0);
+		}
+		case INVALIDATE_ID: {
+			const uint8_t *f = inv_id.getptr(p_entry.name);
+			return inv_id_any | (f ? *f : 0);
+		}
+		case INVALIDATE_ATTRIBUTE: {
+			const uint8_t *f = inv_attr.getptr(p_entry.name);
+			return inv_attr_any | (f ? *f : 0);
+		}
+		case INVALIDATE_STATE:
+			return ((p_entry.state_bits & inv_state_descendants) ? INV_DESCENDANTS : 0) | ((p_entry.state_bits & inv_state_siblings) ? INV_SIBLINGS : 0);
+	}
+	return 0;
+}
+
+// Turns the Dom's change log into dirty bits: the element itself is dirty already; this adds the descendants and the
+// following siblings that a selector can read the change from.
+void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
+	for (const StyleInvalidation &e : p_dom.get_style_invalidations()) {
+		if (!p_dom.is_alive(e.node)) {
+			continue;
+		}
+		const uint8_t f = invalidation_flags(e);
+		if (f & INV_DESCENDANTS) {
+			p_dom.mark_dirty(e.node, DIRTY_STYLE);
+			p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
+		}
+		if (f & INV_SIBLINGS) {
+			for (NodeId s = p_dom.get(e.node).next_sibling; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
+				if (p_dom.get(s).type == NODE_ELEMENT) {
+					p_dom.mark_dirty(s, DIRTY_STYLE);
+					if (has_ancestor_deps) {
+						p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
+					}
+				}
+			}
+		}
+	}
+	p_dom.clear_style_invalidations();
+}
+
+// What the cascade chose for one element, as a 64 bit number: the winning declaration of every property (they are
+// pointers into the rule index, which lives until the next rebuild, which also empties the share cache).
+uint64_t StyleEngine::Impl::cascade_signature(const CascadeResult &c) const {
+	uint64_t h = 0x9E3779B97F4A7C15ull * (uint64_t)(c.touched.size() + 1);
+	for (uint16_t p : c.touched) {
+		const Winner &w = c.winners[p];
+		uint64_t x = ((uint64_t)p << 48) ^ (uint64_t)(uintptr_t)w.decl;
+		x *= 0xBF58476D1CE4E5B9ull;
+		x ^= x >> 31;
+		h += x;
+		const Winner &u = c.ua_winners[p];
+		if (u.decl) {
+			uint64_t y = ((uint64_t)(p + 1000) << 48) ^ (uint64_t)(uintptr_t)u.decl;
+			y *= 0x94D049BB133111EBull;
+			y ^= y >> 29;
+			h += y;
+		}
+	}
+	for (const KeyValue<StringName, Winner> &kv : c.custom) {
+		uint64_t x = ((uint64_t)kv.key.hash() << 32) ^ (uint64_t)(uintptr_t)kv.value.decl;
+		x *= 0xD6E8FEB86659FD93ull;
+		x ^= x >> 32;
+		h += x;
+	}
+	return h;
+}
+
+// Whether a child inherits something different from p_new than from p_old. r_only_custom: the difference is in the custom
+// properties alone.
+bool StyleEngine::Impl::inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom) {
+	css_style_inherit_from(p_old, probe_a);
+	css_style_inherit_from(p_new, probe_b);
+	if (css_diff_styles(probe_a, probe_b) == 0) {
+		return false;
+	}
+	if (r_only_custom) {
+		probe_b.custom_properties = probe_a.custom_properties;
+		*r_only_custom = css_diff_styles(probe_a, probe_b) == 0;
+	}
+	return true;
+}
+
+static bool cascade_uses_customs(const CascadeResult &c) {
+	if (!c.custom.is_empty()) {
+		return true;
+	}
+	for (uint16_t p : c.touched) {
+		if (c.winners[p].decl && c.winners[p].decl->has_var) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth) {
@@ -527,8 +792,16 @@ void StyleEngine::Impl::rebuild_index() {
 	}
 	has_ancestor_deps = false;
 	has_structural = false;
+	has_structural_nonsubject = false;
+	has_inherit_keyword = false;
+	inv_class.clear();
+	inv_id.clear();
+	inv_attr.clear();
+	inv_class_any = inv_id_any = inv_attr_any = 0;
+	inv_state_descendants = inv_state_siblings = 0;
 	next_seq = 1;
 	inline_cache.clear();
+	shared_styles.clear();
 	if (ua_enabled) {
 		if (!ua_parsed) {
 			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text), ua_sheet);
@@ -892,6 +1165,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	I.ensure_index();
 	bool full = p_full || I.force_full;
 	I.force_full = false;
+	if (p_dom.style_invalidations_overflowed()) {
+		full = true; // Changes were dropped from the log: cannot tell what they touched.
+	}
+	if (full) {
+		p_dom.clear_style_invalidations();
+	} else {
+		I.apply_invalidations(p_dom);
+	}
 	if (!full && r_result.styles.size() > 2 * (int)p_dom.size() + 64) {
 		full = true; // Compact: slots of destroyed elements are never reused.
 	}
@@ -900,6 +1181,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();
 		I.font_keyword.clear();
+		I.style_class.clear();
+		I.style_uses_customs.clear();
 		for (uint32_t i = 0; i < p_dom.size(); i++) {
 			p_dom.get_mut(i).style_index = -1;
 		}
@@ -914,25 +1197,34 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		int32_t slot;
 		bool force;
 		bool bloom;
+		bool subtree; // Every descendant recomputes (DIRTY_SUBTREE_STYLE above).
+		bool customs_only; // The children recompute only because the custom properties they inherit changed.
 	};
 	LocalVector<Frame> stack;
+	// A structural selector reads the child list: when it changed, every child restyles (the Dom marks only the ones next
+	// to the change, and :nth-child() and friends see further).
 	auto children_force = [&](NodeId parent, bool force) {
-		if (!force && I.has_structural) {
-			for (NodeId c = p_dom.get(parent).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
-				const Node &cn = p_dom.get(c);
-				if (cn.type == NODE_ELEMENT && ((cn.dirty & DIRTY_STYLE) || cn.style_index < 0)) {
-					return true;
-				}
+		return force || (I.has_structural && (p_dom.get(parent).dirty & DIRTY_CHILDREN_CHANGED));
+	};
+	static constexpr uint8_t STYLE_BITS = DIRTY_STYLE | DIRTY_CHILD_STYLE | DIRTY_SUBTREE_STYLE | DIRTY_CHILDREN_CHANGED;
+	auto has_pseudo_styles = [&](NodeId p_element) {
+		if (!I.has_any_pseudo_rules()) {
+			return false;
+		}
+		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_MARKER; pe++) {
+			if (r_result.pseudo_index.has((uint64_t(p_element) << 8) | uint64_t(pe))) {
+				return true;
 			}
 		}
-		return force;
+		return false;
 	};
 	NodeId doc = p_dom.get_document();
 	{
 		Node &dn = p_dom.get_mut(doc);
 		bool force = children_force(doc, full);
-		dn.dirty &= ~(DIRTY_STYLE | DIRTY_CHILD_STYLE);
-		stack.push_back({ doc, dn.first_child, -1, force, false });
+		const bool subtree = (dn.dirty & DIRTY_SUBTREE_STYLE) != 0;
+		dn.dirty &= ~STYLE_BITS;
+		stack.push_back({ doc, dn.first_child, -1, force || subtree, false, subtree, false });
 	}
 	I.filter = AncestorFilter();
 	while (!stack.is_empty()) {
@@ -959,12 +1251,26 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool parent_force = top.force || force_below;
 		int32_t parent_slot = top.slot;
 		NodeId parent_node = top.parent_node;
+		const bool parent_subtree = top.subtree;
+		const bool parent_customs_only = top.customs_only;
 		Node &cn = p_dom.get_mut(child);
-		bool child_dirty = (cn.dirty & DIRTY_CHILD_STYLE) != 0;
-		bool need = parent_force || (cn.dirty & DIRTY_STYLE) || cn.style_index < 0;
+		const uint8_t dirty_bits = cn.dirty;
+		bool child_dirty = (dirty_bits & DIRTY_CHILD_STYLE) != 0;
+		bool need = parent_force || (dirty_bits & DIRTY_STYLE) || cn.style_index < 0;
 		bool changed = false;
+		bool inherits_changed = true; // Do the children have to recompute because of what this element's style became?
 		int32_t slot = cn.style_index;
-		if (need) {
+		bool customs_only = false; // This element's children recompute only because of custom properties.
+		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && !I.style_uses_customs[slot] && !has_pseudo_styles(child)) {
+			// The element reads no custom property and its cascade is unchanged: its style differs from before only by the
+			// map of custom properties it inherits.
+			const Ref<CustomPropertyMap> inherited = r_result.styles[parent_slot].custom_properties;
+			if (r_result.styles[slot].custom_properties != inherited) {
+				r_result.styles.write[slot].custom_properties = inherited;
+				I.style_class.write[slot] = I.next_style_class++;
+			}
+			customs_only = true;
+		} else if (need) {
 			const ComputedStyle *parent_style = parent_slot >= 0 ? &r_result.styles[parent_slot] : nullptr;
 			int parent_kw = parent_slot >= 0 ? (int)I.font_keyword[parent_slot] : 3;
 			float old_root_fs = I.root_font_size;
@@ -972,22 +1278,65 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade);
 			ComputedStyle ns;
 			int kw;
-			I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
+			// Style sharing: same winners, same parent style class, same root font size: same computed style.
+			uint64_t share_key = 0;
+			bool shareable = parent_style && !I.has_inherit_keyword;
+			if (shareable) {
+				const String *inline_style = p_dom.get_attribute(child, StringName("style"));
+				shareable = !inline_style || inline_style->is_empty();
+			}
+			uint32_t style_class = 0;
+			if (shareable) {
+				share_key = I.cascade_signature(I.cascade) * 0x9E3779B97F4A7C15ull + (uint64_t)I.style_class[parent_slot] * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
+				const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(share_key);
+				if (hit) {
+					ns = hit->style;
+					kw = hit->keyword;
+					style_class = hit->class_id;
+				}
+			}
+			bool uses_customs = cascade_uses_customs(I.cascade);
+			if (!style_class) {
+				I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
+				style_class = I.next_style_class++;
+				if (shareable) {
+					if (I.shared_styles.size() > 4096) {
+						I.shared_styles.clear();
+					}
+					StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
+					entry.style = ns;
+					entry.keyword = (uint8_t)kw;
+					entry.class_id = style_class;
+					entry.uses_customs = uses_customs;
+				}
+			}
 			if (!parent_style && I.root_font_size != old_root_fs) {
 				force_below = true;
 			}
 			bool had_old = slot >= 0;
 			uint8_t diff;
 			I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+			if (const ElementAnim *running = I.anims.getptr(child)) {
+				if (!running->transitions.is_empty() || !running->animations.is_empty()) {
+					style_class = I.next_style_class++; // Transitions and animations made it its own.
+				}
+			}
 			if (had_old) {
 				diff = css_diff_styles(r_result.styles[slot], ns);
+				bool only_custom = false;
+				inherits_changed = diff != 0 && (I.has_inherit_keyword || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
+				customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
 				r_result.styles.write[slot] = ns;
 				I.font_keyword.write[slot] = (uint8_t)kw;
+				I.style_class.write[slot] = style_class;
+				I.style_uses_customs.write[slot] = uses_customs ? 1 : 0;
 			} else {
 				diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
 				slot = r_result.styles.size();
 				r_result.styles.push_back(ns);
 				I.font_keyword.push_back((uint8_t)kw);
+				I.style_class.push_back(style_class);
+				I.style_uses_customs.push_back(uses_customs ? 1 : 0);
 				cn.style_index = slot;
 			}
 			// Pseudo-elements.
@@ -1008,10 +1357,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 								int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
 								diff |= css_diff_styles(r_result.styles[ps_slot], ps);
 								r_result.styles.write[ps_slot] = ps;
+								I.style_class.write[ps_slot] = I.next_style_class++;
+								I.style_uses_customs.write[ps_slot] = 0;
 							} else {
 								int32_t ps_slot = r_result.styles.size();
 								r_result.styles.push_back(ps);
 								I.font_keyword.push_back((uint8_t)pkw);
+								I.style_class.push_back(I.next_style_class++);
+								I.style_uses_customs.push_back(0);
 								if (existing) {
 									r_result.pseudo_styles.write[*existing].style_index = ps_slot;
 								} else {
@@ -1041,11 +1394,16 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			any_change = any_change || changed;
 		}
 		Node &cn2 = p_dom.get_mut(child);
-		cn2.dirty &= ~(DIRTY_STYLE | DIRTY_CHILD_STYLE);
-		bool descend = cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force);
+		const bool subtree = parent_subtree || (dirty_bits & DIRTY_SUBTREE_STYLE);
+		const bool children_changed = (dirty_bits & DIRTY_CHILDREN_CHANGED) != 0;
+		cn2.dirty &= ~STYLE_BITS;
+		bool descend = cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force || subtree);
 		(void)parent_node;
+		(void)changed;
 		if (descend) {
-			bool force_children = children_force(child, need && (changed || I.has_ancestor_deps || I.has_structural));
+			bool force_children = subtree || (need && (inherits_changed || I.has_structural_nonsubject)) || (I.has_structural && children_changed);
+			// Children of a node forced only for its custom properties keep that reason when nothing else forces them.
+			const bool children_customs_only = customs_only && !subtree && !I.has_structural_nonsubject && !(I.has_structural && children_changed);
 			I.filter.add(hash_tag(cn2.tag));
 			if (cn2.id != StringName()) {
 				I.filter.add(hash_id(cn2.id));
@@ -1053,7 +1411,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			for (const StringName &c : cn2.classes) {
 				I.filter.add(hash_class(c));
 			}
-			stack.push_back({ child, cn2.first_child, slot, force_children, true });
+			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only });
 		}
 	}
 	if (any_change && !full && styles_before && r_result.styles.ptr() != styles_before) {

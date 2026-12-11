@@ -31,6 +31,7 @@
 #include "layout_tree.h"
 
 #include "../dom/html_dom.h"
+#include "paragraph_cache.h"
 
 #include "core/variant/array.h"
 #include "servers/text/text_server.h"
@@ -49,9 +50,7 @@ void LayoutTree::clear() {
 					ts->free_rid(bx.text_fragments[f].shaped);
 				}
 			}
-			if (bx.paragraph.is_valid()) {
-				ts->free_rid(bx.paragraph);
-			}
+			paragraph_cache_release(bx.paragraph);
 		}
 	}
 	boxes.clear();
@@ -62,9 +61,14 @@ void LayoutTree::clear() {
 	anonymous_styles.clear();
 	node_to_box.clear();
 	positioned_children.clear();
+	split_groups.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
 	document_scroll_size = Vector2();
+	retained = false;
+	retained_styles = nullptr;
+	retained_viewport = Vector2();
+	dead_boxes = 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -261,7 +265,11 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		}
 		Array &arr = text_rects[parent];
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
-			arr.push_back(rect_array(bx.text_fragments[f].rect));
+			const TextFragment &tf = bx.text_fragments[f];
+			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
+				arr.push_back(rect_array(Rect2(tf.rect.position, Size2(tf.unclipped_width, tf.rect.size.y))));
+			}
+			arr.push_back(rect_array(tf.rect));
 		}
 	}
 
@@ -273,7 +281,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = boxes[id];
-		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
+		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
 			Dictionary e;
 			e["path"] = element_path(p_dom, bx.node);
 			e["id"] = String(p_dom.get(bx.node).id);

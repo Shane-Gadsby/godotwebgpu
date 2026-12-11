@@ -196,6 +196,12 @@
 				
 			</description>
 		</method>
+		<method name="get_component">
+			<return type="RefCounted" />
+			<description>
+				The script instance of a component element, or [code]null[/code] when the element is not a component or its component has no script.
+			</description>
+		</method>
 		<method name="closest">
 			<return type="HtmlElement" />
 			<param index="0" name="selector" type="String" />

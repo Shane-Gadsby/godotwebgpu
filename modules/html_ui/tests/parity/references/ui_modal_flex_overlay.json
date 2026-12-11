@@ -1,0 +1,137 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "ov",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "dlg",
+   "tag": "div",
+   "x": 233,
+   "y": 242,
+   "w": 334,
+   "h": 116,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(1)",
+   "id": "msg",
+   "tag": "div",
+   "x": 250,
+   "y": 259,
+   "w": 300,
+   "h": 40,
+   "text": [
+    [
+     250,
+     259,
+     231.063,
+     20
+    ],
+    [
+     250,
+     279,
+     211.078,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)",
+   "id": "row",
+   "tag": "div",
+   "x": 250,
+   "y": 311,
+   "w": 300,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(1)",
+   "id": "yes",
+   "tag": "div",
+   "x": 270.078,
+   "y": 311,
+   "w": 53.406,
+   "h": 30,
+   "text": [
+    [
+     283.078,
+     316,
+     27.406,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(2)",
+   "id": "no",
+   "tag": "div",
+   "x": 363.641,
+   "y": 311,
+   "w": 47.656,
+   "h": 30,
+   "text": [
+    [
+     376.641,
+     316,
+     21.656,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)",
+   "id": "cancel",
+   "tag": "div",
+   "x": 451.453,
+   "y": 311,
+   "w": 78.469,
+   "h": 30,
+   "text": [
+    [
+     464.453,
+     316,
+     52.469,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_modal_flex_overlay",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

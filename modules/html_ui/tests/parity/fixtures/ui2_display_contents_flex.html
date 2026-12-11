@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_display_contents_flex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#f{display:flex;gap:6px;width:300px}
+#w{display:contents}
+#f>div,#w>div{background:#ccc;padding:4px}
+</style>
+</head>
+<body>
+<div id="f"><div id="a">A</div><div id="w"><div id="b">B inside contents</div><div id="c">C</div></div><div id="d">D</div></div>
+</body>
+</html>

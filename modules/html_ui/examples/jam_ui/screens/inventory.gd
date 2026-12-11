@@ -12,25 +12,22 @@ var _slot_elements: Array[HtmlElement] = []
 func _ready() -> void:
 	back_to = &"menu"
 	_rebuild()
-	focus_element(".slot")
+	focus_element("inventory-slot")
 
 
 func _rebuild() -> void:
 	_grid.inner_html = ""  # drops the old slots (and their listeners) in one go
 	_slot_elements.clear()
 	for i in Game.inventory.size():
-		var slot := create_element("div")
-		slot.add_class("slot")
-		slot.set_attribute("tabindex", "0")  # makes a div reachable by Tab, the D-pad and Enter
+		# <inventory-slot> is a component (res://components/): appending it fills in its template.
+		var slot := create_element("inventory-slot")
 		var item := Game.inventory[i]
 		if not item.is_empty():
-			slot.add_class("rarity-" + item["rarity"])
-			slot.inner_html = "<span class='icon' style='background-color:%s'></span><span class='count'>%s</span><div class='tip'><strong>%s</strong>%s</div>" % [
-				item["color"],
-				"" if item["count"] <= 1 else str(item["count"]),
-				item["name"],
-				item["desc"],
-			]
+			slot.set_attribute("item-name", item["name"])
+			slot.set_attribute("desc", item["desc"])
+			slot.set_attribute("color", item["color"])
+			slot.set_attribute("rarity", item["rarity"])
+			slot.set_attribute("count", str(item["count"]))
 		# bind() adds the slot number after the event argument: _on_slot_clicked(event, i).
 		slot.add_event_listener("click", _on_slot_clicked.bind(i))
 		_grid.append_child(slot)

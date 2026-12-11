@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_nth_child_sizes</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#l{width:300px}
+#l>div{height:24px;border-bottom:1px solid #000}
+#l>div:nth-child(odd){padding-left:10px}
+#l>div:nth-child(even){padding-left:30px;height:30px}
+#l>div:first-child{height:40px;font-weight:700}
+#l>div:last-child{border-bottom:0;height:50px}
+#l>div:nth-child(3n){width:200px}
+#r{display:flex;margin-top:10px}
+#r>span:nth-child(2n+1){width:50px}
+#r>span:nth-child(2n){width:80px}
+#r>span:not(:last-child){margin-right:5px}
+</style>
+</head>
+<body>
+<div id="l"><div id="a">one</div><div id="b">two</div><div id="c">three</div><div id="d">four</div><div id="e">five</div></div><div id="r"><span id="s1">1</span><span id="s2">2</span><span id="s3">3</span><span id="s4">4</span></div>
+</body>
+</html>
