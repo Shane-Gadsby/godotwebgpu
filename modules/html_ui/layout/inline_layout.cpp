@@ -482,6 +482,21 @@ struct InlineBuilder {
 				ifc.gend[g.end] = 1;
 			}
 		}
+		// The TextServer shapes at whole-pixel sizes; Chrome shapes at the fractional size. Unhinted advances are linear in
+		// the size, so scale each run's advances by font-size / shaped size.
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_TEXT || it.end <= it.start) {
+				continue;
+			}
+			const ComputedStyle &s = ctx.st(it.box);
+			int px = MAX(1, (int)Math::round(s.font_size));
+			if (Math::abs(s.font_size - (float)px) > 0.0001f) {
+				float k = s.font_size / (float)px;
+				for (int i = it.start; i < it.end && i < n; i++) {
+					ifc.adv[i] *= k;
+				}
+			}
+		}
 		// Our own widths override the TextServer's for objects and newlines.
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_ATOMIC) {

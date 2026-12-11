@@ -118,15 +118,17 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 		}
 		float x = child_x_for(c, p_content_left, p_content_width);
 		if (m.through) {
-			MarginStrut all = m.top;
-			all.merge(m.bottom);
+			// The empty box sits where its top margin (collapsed with what is pending) puts it; its bottom margin then
+			// joins the strut for what follows (Blink places it before merging the bottom).
 			float pos_y;
 			if (at_start && p_top_adjoin) {
-				top_strut.merge(all);
+				top_strut.merge(m.top);
 				pos_y = y;
+				top_strut.merge(m.bottom);
 			} else {
-				pending.merge(all);
+				pending.merge(m.top);
 				pos_y = y + pending.value();
+				pending.merge(m.bottom);
 			}
 			eng.move_box(c, Vector2(x, pos_y));
 			continue;
