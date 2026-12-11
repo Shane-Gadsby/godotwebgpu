@@ -91,6 +91,66 @@ static const CssKeyword kw_text_rendering[] = { { "auto", 0 }, { "bitmap", 1 }, 
 static const CssKeyword kw_focus_wrap[] = { { "none", 0 }, { "wrap", 1 } };
 static const CssKeyword kw_haptic[] = { { "none", 0 }, { "tick", 1 }, { "light", 2 }, { "medium", 3 }, { "heavy", 4 }, { "rumble", 5 } };
 static const CssKeyword kw_scroll_behavior[] = { { "auto", 0 }, { "smooth", 1 } };
+// image-rendering: crisp-edges and pixelated draw with nearest filtering; every other value is the smooth default.
+static const CssKeyword kw_image_rendering[] = { { "auto", 0 }, { "smooth", 1 }, { "high-quality", 2 }, { "crisp-edges", 3 }, { "pixelated", 4 }, { "-webkit-optimize-contrast", 3 } };
+static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
+static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
+static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };
+static const CssKeyword kw_box_orient[] = { { "horizontal", 0 }, { "vertical", 1 }, { "inline-axis", 0 }, { "block-axis", 1 } };
+static const CssKeyword kw_font_variant_caps[] = { { "normal", 0 }, { "small-caps", 1 }, { "all-small-caps", 2 }, { "petite-caps", 3 }, { "all-petite-caps", 4 }, { "unicase", 5 }, { "titling-caps", 6 } };
+static const CssKeyword kw_font_variant_position[] = { { "normal", 0 }, { "sub", 1 }, { "super", 2 } };
+// font-variant-ligatures / -numeric / -east-asian: a keyword sets a bit; `group` is the bits that exclude each other.
+struct CssFlagKeyword {
+	const char *name;
+	uint16_t bit;
+	uint16_t group;
+};
+enum : uint16_t {
+	LIG_NONE = 1,
+	LIG_COMMON = 2,
+	LIG_NO_COMMON = 4,
+	LIG_DISCRETIONARY = 8,
+	LIG_NO_DISCRETIONARY = 16,
+	LIG_HISTORICAL = 32,
+	LIG_NO_HISTORICAL = 64,
+	LIG_CONTEXTUAL = 128,
+	LIG_NO_CONTEXTUAL = 256,
+	NUM_LINING = 1,
+	NUM_OLDSTYLE = 2,
+	NUM_PROPORTIONAL = 4,
+	NUM_TABULAR = 8,
+	NUM_DIAGONAL = 16,
+	NUM_STACKED = 32,
+	NUM_ORDINAL = 64,
+	NUM_SLASHED_ZERO = 128,
+	EA_JIS78 = 1,
+	EA_JIS83 = 2,
+	EA_JIS90 = 4,
+	EA_JIS04 = 8,
+	EA_SIMPLIFIED = 16,
+	EA_TRADITIONAL = 32,
+	EA_FULL_WIDTH = 64,
+	EA_PROPORTIONAL_WIDTH = 128,
+	EA_RUBY = 256,
+};
+static const CssFlagKeyword kw_font_variant_ligatures[] = {
+	{ "none", LIG_NONE, 0x1FF }, { "common-ligatures", LIG_COMMON, LIG_COMMON | LIG_NO_COMMON }, { "no-common-ligatures", LIG_NO_COMMON, LIG_COMMON | LIG_NO_COMMON },
+	{ "discretionary-ligatures", LIG_DISCRETIONARY, LIG_DISCRETIONARY | LIG_NO_DISCRETIONARY }, { "no-discretionary-ligatures", LIG_NO_DISCRETIONARY, LIG_DISCRETIONARY | LIG_NO_DISCRETIONARY },
+	{ "historical-ligatures", LIG_HISTORICAL, LIG_HISTORICAL | LIG_NO_HISTORICAL }, { "no-historical-ligatures", LIG_NO_HISTORICAL, LIG_HISTORICAL | LIG_NO_HISTORICAL },
+	{ "contextual", LIG_CONTEXTUAL, LIG_CONTEXTUAL | LIG_NO_CONTEXTUAL }, { "no-contextual", LIG_NO_CONTEXTUAL, LIG_CONTEXTUAL | LIG_NO_CONTEXTUAL }
+};
+static const CssFlagKeyword kw_font_variant_numeric[] = {
+	{ "lining-nums", NUM_LINING, NUM_LINING | NUM_OLDSTYLE }, { "oldstyle-nums", NUM_OLDSTYLE, NUM_LINING | NUM_OLDSTYLE },
+	{ "proportional-nums", NUM_PROPORTIONAL, NUM_PROPORTIONAL | NUM_TABULAR }, { "tabular-nums", NUM_TABULAR, NUM_PROPORTIONAL | NUM_TABULAR },
+	{ "diagonal-fractions", NUM_DIAGONAL, NUM_DIAGONAL | NUM_STACKED }, { "stacked-fractions", NUM_STACKED, NUM_DIAGONAL | NUM_STACKED },
+	{ "ordinal", NUM_ORDINAL, NUM_ORDINAL }, { "slashed-zero", NUM_SLASHED_ZERO, NUM_SLASHED_ZERO }
+};
+static const CssFlagKeyword kw_font_variant_east_asian[] = {
+	{ "jis78", EA_JIS78, 0x3F }, { "jis83", EA_JIS83, 0x3F }, { "jis90", EA_JIS90, 0x3F }, { "jis04", EA_JIS04, 0x3F },
+	{ "simplified", EA_SIMPLIFIED, 0x3F }, { "traditional", EA_TRADITIONAL, 0x3F },
+	{ "full-width", EA_FULL_WIDTH, EA_FULL_WIDTH | EA_PROPORTIONAL_WIDTH }, { "proportional-width", EA_PROPORTIONAL_WIDTH, EA_FULL_WIDTH | EA_PROPORTIONAL_WIDTH },
+	{ "ruby", EA_RUBY, EA_RUBY }
+};
 static const CssKeyword kw_object_fit[] = { { "fill", 0 }, { "contain", 1 }, { "cover", 2 }, { "none", 3 }, { "scale-down", 4 } };
 static const CssKeyword kw_flex_direction[] = { { "row", FLEX_ROW }, { "row-reverse", FLEX_ROW_REVERSE }, { "column", FLEX_COLUMN }, { "column-reverse", FLEX_COLUMN_REVERSE } };
 static const CssKeyword kw_flex_wrap[] = { { "nowrap", FLEX_NOWRAP }, { "wrap", FLEX_WRAP }, { "wrap-reverse", FLEX_WRAP_REVERSE } };

@@ -229,6 +229,10 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 			p_fn(s, matched);
 		}
 	};
+	if (p_pseudo != PSEUDO_ELEMENT_NONE) {
+		try_list(I.pseudo_selectors[p_pseudo]);
+		return;
+	}
 	if (n.id != StringName()) {
 		const LocalVector<int> *l = I.by_id.getptr(n.id);
 		if (l) {
@@ -577,7 +581,18 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	if (set.decls.is_empty()) {
 		return;
 	}
+	bool rule_styles_elements = false;
+	for (const Selector &sel : rule.selectors.selectors) {
+		rule_styles_elements = rule_styles_elements || (!sel.compounds.is_empty() && sel.pseudo_element == PSEUDO_ELEMENT_NONE);
+	}
 	for (const ExpandedDecl &d : set.decls) {
+		if (rule_styles_elements) {
+			for (const CssToken &t : d.value) {
+				if (t.type == CSS_TOKEN_FUNCTION && css_ascii_eq(t.value, "attr")) {
+					has_attr_function = true;
+				}
+			}
+		}
 		if (d.prop >= CSS_PROP_COUNT || css_is_inherited((CssProp)d.prop)) {
 			continue;
 		}
@@ -640,6 +655,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		if (selector_is_structural(sel)) {
 			has_structural = true;
 		}
+		fp_collect_selector(sel);
 		register_invalidation(sel);
 		// Bucket by the subject's most selective simple selector.
 		int idx = selectors.size();
@@ -654,7 +670,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 				key_tag = &ss;
 			}
 		}
-		if (key_id) {
+		if (is.pseudo != PSEUDO_ELEMENT_NONE) {
+			pseudo_selectors[is.pseudo].push_back(idx);
+		} else if (key_id) {
 			by_id[key_id->name].push_back(idx);
 		} else if (key_class) {
 			by_class[key_class->name].push_back(idx);
@@ -851,7 +869,9 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 		case INVALIDATE_ATTRIBUTE: {
 			const uint8_t *f = inv_attr.getptr(p_entry.name);
 			// A table's border, a body's link colour and so on feed the presentational hints of the elements below.
-			return inv_attr_any | (f ? *f : 0) | (css_presentational_hint_reaches_descendants(p_entry.name) ? INV_DESCENDANTS : 0);
+			// `dir` is inherited by the elements below it, and `:dir()` reads it from any ancestor.
+			static const StringName dir_name("dir");
+			return inv_attr_any | (f ? *f : 0) | ((p_entry.name == dir_name || css_presentational_hint_reaches_descendants(p_entry.name)) ? INV_DESCENDANTS : 0);
 		}
 		case INVALIDATE_STATE:
 			return ((p_entry.state_bits & inv_state_descendants) ? INV_DESCENDANTS : 0) | ((p_entry.state_bits & inv_state_siblings) ? INV_SIBLINGS : 0);
@@ -967,6 +987,259 @@ uint64_t StyleEngine::Impl::cascade_signature(const CascadeResult &c) const {
 		h += x;
 	}
 	return h;
+}
+
+// ---- Fingerprints for style sharing (see StyleEngine::Impl::FpNode) ----
+
+void StyleEngine::Impl::fp_reset() {
+	fp_ok = true;
+	fp_classes.clear();
+	fp_ids.clear();
+	fp_state_mask = 0;
+	fp_leaves.clear();
+	fp_leaf_index.clear();
+	fp_leaves_by_tag.clear();
+	fp_leaves_any.clear();
+	fp_leaves_by_attribute.clear();
+	fp_reset_tables();
+}
+
+void StyleEngine::Impl::fp_reset_tables() {
+	fp_nodes.clear();
+	fp_head.clear();
+	fp_hint_ids.clear();
+	element_shares.clear();
+	fp_nodes.push_back(FpNode()); // The document.
+}
+
+// A leaf is one simple selector whose result the matcher computes from more than the key fields: an attribute selector, or a
+// pseudo-class that reads the tree or the element's attributes. Its result is part of the fingerprint of the element it is
+// asked about.
+void StyleEngine::Impl::fp_add_leaf(const SimpleSelector &p_simple, const CompoundSelector &p_compound) {
+	FpLeaf leaf;
+	leaf.simple = &p_simple;
+	for (const SimpleSelector &o : p_compound.simple) {
+		if (o.type == SEL_TYPE && leaf.tag == StringName()) {
+			leaf.tag = o.name;
+		} else if (o.type == SEL_ID && leaf.id == StringName()) {
+			leaf.id = o.name;
+		} else if (o.type == SEL_CLASS) {
+			leaf.classes.push_back(o.name);
+		}
+	}
+	// Every text field is length-prefixed, so that no two different leaves can spell the same key.
+	auto field = [](const String &p_text) { return itos(p_text.length()) + ":" + p_text; };
+	String key = vformat("%d/%d/%d/%d/%d/%d/", (int)p_simple.type, (int)p_simple.attr_op, (int)p_simple.case_insensitive, (int)p_simple.pseudo, p_simple.nth_a, p_simple.nth_b);
+	key += field(String(p_simple.name)) + field(p_simple.value) + field(String(leaf.tag)) + field(String(leaf.id));
+	for (const StringName &c : leaf.classes) {
+		key += field(String(c));
+	}
+	if (p_simple.argument) {
+		key += vformat("@%d", (int64_t)(uintptr_t)p_simple.argument);
+	}
+	if (fp_leaf_index.has(key)) {
+		return;
+	}
+	if (fp_leaves.size() >= FP_MAX_LEAVES) {
+		fp_ok = false;
+		return;
+	}
+	const int index = fp_leaves.size();
+	fp_leaf_index[key] = index;
+	if (p_simple.type == SEL_ATTRIBUTE) {
+		fp_leaves_by_attribute[p_simple.name].push_back(index);
+	} else if (leaf.tag != StringName()) {
+		fp_leaves_by_tag[leaf.tag].push_back(index);
+	} else {
+		fp_leaves_any.push_back(index);
+	}
+	fp_leaves.push_back(leaf);
+}
+
+void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
+	for (const CompoundSelector &c : p_selector.compounds) {
+		for (const SimpleSelector &ss : c.simple) {
+			switch (ss.type) {
+				case SEL_ID:
+					fp_ids.insert(ss.name);
+					break;
+				case SEL_CLASS:
+					fp_classes.insert(ss.name);
+					break;
+				case SEL_ATTRIBUTE:
+					fp_add_leaf(ss, c);
+					break;
+				case SEL_PSEUDO_CLASS:
+					switch (ss.pseudo) {
+						case PSEUDO_HOVER:
+							fp_state_mask |= STATE_HOVER;
+							break;
+						case PSEUDO_ACTIVE:
+							fp_state_mask |= STATE_ACTIVE;
+							break;
+						case PSEUDO_FOCUS:
+							fp_state_mask |= STATE_FOCUS;
+							break;
+						case PSEUDO_FOCUS_VISIBLE:
+							fp_state_mask |= STATE_FOCUS_VISIBLE;
+							break;
+						case PSEUDO_FOCUS_WITHIN:
+							fp_state_mask |= STATE_FOCUS_WITHIN;
+							break;
+						case PSEUDO_CHECKED:
+							fp_state_mask |= STATE_CHECKED;
+							break;
+						case PSEUDO_TARGET:
+							fp_state_mask |= STATE_TARGET;
+							break;
+						case PSEUDO_GAMEPAD:
+							fp_state_mask |= STATE_GAMEPAD;
+							break;
+						case PSEUDO_NOT:
+						case PSEUDO_IS:
+						case PSEUDO_WHERE:
+							if (ss.argument) {
+								for (const Selector &inner : ss.argument->selectors) {
+									fp_collect_selector(inner);
+								}
+							}
+							break;
+						case PSEUDO_ROOT:
+						case PSEUDO_SCOPE: // The fingerprint says whether the element is the document element.
+						case PSEUDO_VISITED:
+						case PSEUDO_NONE:
+							break;
+						default:
+							// Reads the tree, the attributes or the text: a leaf (an `of S` argument is read by the leaf itself).
+							fp_add_leaf(ss, c);
+							break;
+					}
+					break;
+				default:
+					break;
+			}
+		}
+	}
+}
+
+static _FORCE_INLINE_ uint64_t fp_mix(uint64_t h, uint64_t v) {
+	h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+	h *= 0xBF58476D1CE4E5B9ull;
+	return h ^ (h >> 29);
+}
+
+// The id of the fingerprint of p_node, whose parent has fingerprint p_parent_fp: interned by exact comparison.
+uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_t p_parent_fp) {
+	const Node &n = p_dom.get(p_node);
+	FpNode &t = fp_tmp;
+	t.parent = p_parent_fp;
+	t.tag = n.tag;
+	t.id = (n.id != StringName() && fp_ids.has(n.id)) ? n.id : StringName();
+	t.classes.clear();
+	for (const StringName &c : n.classes) {
+		if (fp_classes.has(c)) {
+			// Insertion into a sorted, duplicate-free list: the same set of classes always gives the same list.
+			uint32_t at = t.classes.size();
+			bool dup = false;
+			for (uint32_t i = 0; i < t.classes.size(); i++) {
+				if (t.classes[i] == c) {
+					dup = true;
+					break;
+				}
+				if (c.hash() < t.classes[i].hash() || (c.hash() == t.classes[i].hash() && String(c) < String(t.classes[i]))) {
+					at = i;
+					break;
+				}
+			}
+			if (!dup) {
+				t.classes.insert(at, c);
+			}
+		}
+	}
+	t.state = n.state & fp_state_mask;
+	t.is_root = n.parent == 0;
+	t.hints = 0;
+	{
+		// Presentational attributes are cascade input that no selector reads: the text of the hints decides.
+		const String hint_text = css_presentational_hints(p_dom, p_node);
+		if (!hint_text.is_empty()) {
+			uint32_t *id = fp_hint_ids.getptr(hint_text);
+			if (!id) {
+				fp_hint_ids[hint_text] = fp_hint_ids.size() + 1;
+				id = fp_hint_ids.getptr(hint_text);
+			}
+			t.hints = *id;
+		}
+	}
+	for (int i = 0; i < FP_WORDS; i++) {
+		t.sig[i] = 0;
+	}
+	auto eval_leaves = [&](const LocalVector<int> &p_list) {
+		for (int li : p_list) {
+			const FpLeaf &leaf = fp_leaves[li];
+			if ((leaf.tag != StringName() && n.tag != leaf.tag) || (leaf.id != StringName() && n.id != leaf.id)) {
+				continue;
+			}
+			bool ok = true;
+			for (const StringName &c : leaf.classes) {
+				if (!p_dom.has_class(p_node, c)) {
+					ok = false;
+					break;
+				}
+			}
+			const bool lm = ok && css_simple_selector_matches(*leaf.simple, p_dom, p_node);
+			if (lm) {
+				t.sig[li >> 6] |= uint64_t(1) << (li & 63);
+			}
+		}
+	};
+	if (!fp_leaves.is_empty()) {
+		if (const LocalVector<int> *l = fp_leaves_by_tag.getptr(n.tag)) {
+			eval_leaves(*l);
+		}
+		eval_leaves(fp_leaves_any);
+		if (!fp_leaves_by_attribute.is_empty()) {
+			for (const Attribute &a : n.attributes) {
+				if (const LocalVector<int> *l = fp_leaves_by_attribute.getptr(a.name)) {
+					eval_leaves(*l);
+				}
+			}
+		}
+	}
+	uint64_t h = fp_mix(p_parent_fp, t.tag.hash());
+	h = fp_mix(h, t.id.hash());
+	for (const StringName &c : t.classes) {
+		h = fp_mix(h, c.hash());
+	}
+	h = fp_mix(h, ((uint64_t)t.state << 1) | (t.is_root ? 1 : 0));
+	h = fp_mix(h, t.hints);
+	for (int i = 0; i < FP_WORDS; i++) {
+		h = fp_mix(h, t.sig[i]);
+	}
+	uint32_t *head = fp_head.getptr(h);
+	if (head) {
+		for (uint32_t i = *head; i != 0; i = fp_nodes[i].next_same_hash) {
+			const FpNode &o = fp_nodes[i];
+			if (o.parent == t.parent && o.tag == t.tag && o.id == t.id && o.state == t.state && o.is_root == t.is_root && o.hints == t.hints && o.classes.size() == t.classes.size()) {
+				bool same = true;
+				for (uint32_t k = 0; k < t.classes.size() && same; k++) {
+					same = o.classes[k] == t.classes[k];
+				}
+				for (int k = 0; k < FP_WORDS && same; k++) {
+					same = o.sig[k] == t.sig[k];
+				}
+				if (same) {
+					return i;
+				}
+			}
+		}
+	}
+	const uint32_t index = fp_nodes.size();
+	FpNode made = t;
+	made.next_same_hash = head ? *head : 0;
+	fp_nodes.push_back(made);
+	fp_head[h] = index;
+	return index;
 }
 
 // Whether a child inherits something different from p_new than from p_old. r_only_custom: the difference is in the custom
@@ -1117,6 +1390,9 @@ void StyleEngine::Impl::rebuild_index() {
 	by_class.clear();
 	by_tag.clear();
 	universal.clear();
+	for (int i = 0; i < 8; i++) {
+		pseudo_selectors[i].clear();
+	}
 	keyframes.clear();
 	font_faces.clear();
 	registered.clear();
@@ -1127,6 +1403,8 @@ void StyleEngine::Impl::rebuild_index() {
 	has_structural = false;
 	has_structural_nonsubject = false;
 	has_inherit_keyword = false;
+	has_attr_function = false;
+	fp_reset();
 	container_conditions.clear();
 	container_stack.clear();
 	has_container_rules = false;
@@ -1534,6 +1812,25 @@ void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	}
 }
 
+void StyleEngine::set_style_sharing_enabled(bool p_enabled) {
+	if (impl->sharing_enabled != p_enabled) {
+		impl->sharing_enabled = p_enabled;
+		impl->force_full = true;
+	}
+}
+
+bool StyleEngine::is_style_sharing_enabled() const {
+	return impl->sharing_enabled;
+}
+
+StyleEngine::SharingStats StyleEngine::get_sharing_stats() const {
+	return impl->sharing_stats;
+}
+
+void StyleEngine::reset_sharing_stats() {
+	impl->sharing_stats = SharingStats();
+}
+
 const MediaEnvironment &StyleEngine::get_environment() const {
 	return impl->env;
 }
@@ -1678,6 +1975,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			p_dom.get_mut(i).style_index = -1;
 		}
 	}
+	if (I.fp_nodes.size() > 100000) {
+		I.fp_reset_tables(); // The interned fingerprints of elements that are gone.
+	}
 	const ComputedStyle *styles_before = r_result.styles.ptr();
 	bool any_change = false;
 	bool force_below = false;
@@ -1690,6 +1990,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool bloom;
 		bool subtree; // Every descendant recomputes (DIRTY_SUBTREE_STYLE above).
 		bool customs_only; // The children recompute only because the custom properties they inherit changed.
+		uint32_t fp; // Style sharing fingerprint of parent_node.
 	};
 	LocalVector<Frame> stack;
 	// A structural selector reads the child list: when it changed, every child restyles (the Dom marks only the ones next
@@ -1715,7 +2016,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool force = children_force(doc, full);
 		const bool subtree = (dn.dirty & DIRTY_SUBTREE_STYLE) != 0;
 		dn.dirty &= ~STYLE_BITS;
-		stack.push_back({ doc, dn.first_child, -1, force || subtree, false, subtree, false });
+		stack.push_back({ doc, dn.first_child, -1, force || subtree, false, subtree, false, 0 });
 	}
 	I.filter = AncestorFilter();
 	while (!stack.is_empty()) {
@@ -1744,6 +2045,17 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		NodeId parent_node = top.parent_node;
 		const bool parent_subtree = top.subtree;
 		const bool parent_customs_only = top.customs_only;
+		const uint32_t parent_fp = top.fp;
+		const bool fp_enabled = I.sharing_enabled && I.fp_ok;
+		uint32_t child_fp = 0;
+		bool have_fp = false;
+		auto get_fp = [&]() {
+			if (!have_fp) {
+				child_fp = I.fp_node_for(p_dom, child, parent_fp);
+				have_fp = true;
+			}
+			return child_fp;
+		};
 		Node &cn = p_dom.get_mut(child);
 		const uint8_t dirty_bits = cn.dirty;
 		bool child_dirty = (dirty_bits & DIRTY_CHILD_STYLE) != 0;
@@ -1767,44 +2079,77 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			const ComputedStyle *parent_style = parent_slot >= 0 ? &r_result.styles[parent_slot] : nullptr;
 			int parent_kw = parent_slot >= 0 ? (int)I.font_keyword[parent_slot] : 3;
 			float old_root_fs = I.root_font_size;
-			I.cascade.clear();
-			I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade);
 			ComputedStyle ns;
-			int kw;
-			// Style sharing: same winners, same parent style class, same root font size: same computed style.
+			int kw = 3;
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_inherit_keyword && !(I.has_cq_units && I.cascade_uses_cq(I.cascade));
+			bool shareable = parent_style && !I.has_attr_function;
+			// `inherit` on a property that does not inherit reads the parent's computed value, which the share key holds as the
+			// parent's style class (a class names exactly one computed style), so it does not stop sharing. (The first version
+			// of sharing refused on it, and the UA stylesheet's `vertical-align: inherit` made that every page.)
 			if (shareable) {
 				const ElementAnim *custom_anim = I.anims.getptr(child);
 				shareable = !custom_anim || custom_anim->custom_applied.is_empty(); // Its animated custom properties make its style its own.
 			}
 			if (shareable) {
-				const String *inline_style = p_dom.get_attribute(child, StringName("style"));
+				static const StringName style_attribute("style");
+				const String *inline_style = p_dom.get_attribute(child, style_attribute);
 				shareable = !inline_style || inline_style->is_empty();
 			}
 			uint32_t style_class = 0;
-			if (shareable) {
-				share_key = I.cascade_signature(I.cascade) * 0x9E3779B97F4A7C15ull + (uint64_t)I.style_class[parent_slot] * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
-				const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(share_key);
-				if (hit) {
-					ns = hit->style;
-					kw = hit->keyword;
-					style_class = hit->class_id;
+			bool uses_customs = false;
+			// Fingerprint sharing: an element every selector reads the same as one already styled, under the same parent
+			// style, takes its style without matching any selector.
+			// Container queries read the size of a container, which no fingerprint holds: with any, every element matches.
+			const bool fp_active = shareable && fp_enabled && !I.has_container_rules && !I.has_cq_units;
+			uint64_t element_key = 0;
+			bool took_share = false;
+			if (fp_active) {
+				element_key = (uint64_t(get_fp()) << 32) | uint64_t(I.style_class[parent_slot]);
+				const StyleEngine::Impl::ElementShare *es = I.element_shares.getptr(element_key);
+				if (es && !es->sibling_dependent && es->root_font_size == I.root_font_size && es->parent_kw == parent_kw) {
+					const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(es->share_key);
+					if (hit) {
+						ns = hit->style;
+						kw = hit->keyword;
+						style_class = hit->class_id;
+						uses_customs = hit->uses_customs;
+						took_share = true;
+						I.sharing_stats.shared++;
+					}
 				}
 			}
-			bool uses_customs = cascade_uses_customs(I.cascade);
-			if (!style_class) {
-				I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
-				style_class = I.next_style_class++;
+			const uint32_t sibling_steps_before = css_selector_sibling_combinator_steps();
+			if (!took_share) {
+				I.sharing_stats.cascaded++;
+				I.cascade.clear();
+				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade);
+				if (shareable && I.has_cq_units && I.cascade_uses_cq(I.cascade)) {
+					shareable = false;
+				}
+				// Style sharing: same winners, same parent style class, same root font size: same computed style.
 				if (shareable) {
-					if (I.shared_styles.size() > 4096) {
-						I.shared_styles.clear();
+					share_key = I.cascade_signature(I.cascade) * 0x9E3779B97F4A7C15ull + (uint64_t)I.style_class[parent_slot] * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
+					const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(share_key);
+					if (hit) {
+						ns = hit->style;
+						kw = hit->keyword;
+						style_class = hit->class_id;
 					}
-					StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
-					entry.style = ns;
-					entry.keyword = (uint8_t)kw;
-					entry.class_id = style_class;
-					entry.uses_customs = uses_customs;
+				}
+				uses_customs = cascade_uses_customs(I.cascade);
+				if (!style_class) {
+					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
+					style_class = I.next_style_class++;
+					if (shareable) {
+						if (I.shared_styles.size() > 4096) {
+							I.shared_styles.clear();
+						}
+						StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
+						entry.style = ns;
+						entry.keyword = (uint8_t)kw;
+						entry.class_id = style_class;
+						entry.uses_customs = uses_customs;
+					}
 				}
 			}
 			if (!parent_style && I.root_font_size != old_root_fs) {
@@ -1829,14 +2174,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				bool only_custom = false;
 				inherits_changed = diff != 0 && (I.has_inherit_keyword || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
 				customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
-				r_result.styles.write[slot] = ns;
+				r_result.styles.write[slot] = std::move(ns);
 				I.font_keyword.write[slot] = (uint8_t)kw;
 				I.style_class.write[slot] = style_class;
 				I.style_uses_customs.write[slot] = uses_customs ? 1 : 0;
 			} else {
 				diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
 				slot = r_result.styles.size();
-				r_result.styles.push_back(ns);
+				r_result.styles.push_back(std::move(ns));
 				I.font_keyword.push_back((uint8_t)kw);
 				I.style_class.push_back(style_class);
 				I.style_uses_customs.push_back(uses_customs ? 1 : 0);
@@ -1888,6 +2233,16 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
 				}
 			}
+			if (fp_active && !took_share) {
+				if (I.element_shares.size() > 8192) {
+					I.element_shares.clear();
+				}
+				StyleEngine::Impl::ElementShare &es = I.element_shares[element_key];
+				es.share_key = share_key;
+				es.root_font_size = I.root_font_size;
+				es.parent_kw = (uint8_t)parent_kw;
+				es.sibling_dependent = css_selector_sibling_combinator_steps() != sibling_steps_before;
+			}
 			if (diff & STYLE_DIFF_LAYOUT) {
 				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
 			} else if (diff & STYLE_DIFF_PAINT) {
@@ -1914,7 +2269,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			for (const StringName &c : cn2.classes) {
 				I.filter.add(hash_class(c));
 			}
-			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only });
+			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only, fp_enabled ? get_fp() : 0u });
 		}
 	}
 	if (any_change && !full && styles_before && r_result.styles.ptr() != styles_before) {

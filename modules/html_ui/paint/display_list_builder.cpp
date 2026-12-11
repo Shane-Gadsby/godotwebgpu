@@ -35,6 +35,7 @@
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
 #include "core/templates/local_vector.h"
+#include "scene/resources/atlas_texture.h"
 #include "scene/resources/image_texture.h"
 #include "scene/resources/texture.h"
 
@@ -56,8 +57,15 @@ static HashMap<String, Ref<Texture2D>> &image_cache() {
 	return cache;
 }
 
+static HashMap<String, Ref<Texture2D>> &region_cache();
+static HashMap<String, Ref<StyleBox>> &stylebox_cache();
+static HashMap<String, Ref<ShaderMaterial>> &material_cache();
+
 void html_ui_clear_image_cache() {
 	image_cache().clear();
+	stylebox_cache().clear();
+	material_cache().clear();
+	region_cache().clear();
 }
 
 void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture) {
@@ -105,6 +113,112 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 	}
 	cache[path] = tex; // A failed load is cached as null so a missing file does not hit the disk every repaint.
 	return tex;
+}
+
+// StyleBox and ShaderMaterial resources named by -godot-stylebox / -godot-material, cached like images (a failed load is null).
+template <typename T>
+static Ref<T> load_resource_cached(HashMap<String, Ref<T>> &r_cache, const String &p_path, const char *p_type) {
+	typename HashMap<String, Ref<T>>::Iterator it = r_cache.find(p_path);
+	if (it) {
+		return it->value;
+	}
+	Ref<T> res;
+	if (!p_path.is_empty() && ResourceLoader::exists(p_path)) {
+		res = ResourceLoader::load(p_path, p_type);
+	}
+	r_cache[p_path] = res;
+	return res;
+}
+
+static HashMap<String, Ref<StyleBox>> &stylebox_cache() {
+	static HashMap<String, Ref<StyleBox>> cache;
+	return cache;
+}
+
+static HashMap<String, Ref<ShaderMaterial>> &material_cache() {
+	static HashMap<String, Ref<ShaderMaterial>> cache;
+	return cache;
+}
+
+Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path) {
+	return load_resource_cached(stylebox_cache(), resolve_url(p_url, p_base_path), "StyleBox");
+}
+
+Ref<ShaderMaterial> html_ui_load_material(const String &p_url, const String &p_base_path) {
+	return load_resource_cached(material_cache(), resolve_url(p_url, p_base_path), "ShaderMaterial");
+}
+
+// A texture holding just p_region (in the pixels of p_texture's own size), for drawing a scaled piece of an image without the
+// neighbouring pixels leaking in: a sampler reads a bilinear footprint, and at the edge of a sub-rectangle of a bigger texture that
+// footprint holds pixels of the next piece. A texture of its own clamps to its edge instead, which is what Chrome does (Skia's strict
+// source rectangle). Made once per piece and kept (the display list holds a reference as long as it draws it).
+static HashMap<String, Ref<Texture2D>> &region_cache() {
+	static HashMap<String, Ref<Texture2D>> cache;
+	return cache;
+}
+
+Ref<Texture2D> html_ui_region_texture(const Ref<Texture2D> &p_texture, const Rect2 &p_region) {
+	if (p_texture.is_null()) {
+		return Ref<Texture2D>();
+	}
+	const Rect2i r(Vector2i(Math::round(p_region.position.x), Math::round(p_region.position.y)), Vector2i(Math::round(p_region.size.x), Math::round(p_region.size.y)));
+	if (r.size.x <= 0 || r.size.y <= 0) {
+		return Ref<Texture2D>();
+	}
+	const String key = vformat("%d:%d,%d,%d,%d", (int64_t)p_texture->get_instance_id(), r.position.x, r.position.y, r.size.x, r.size.y);
+	HashMap<String, Ref<Texture2D>>::Iterator it = region_cache().find(key);
+	if (it) {
+		return it->value;
+	}
+	Ref<Texture2D> out;
+	Ref<Image> img = p_texture->get_image();
+	if (img.is_valid() && !img->is_empty()) {
+		if (img->is_compressed()) {
+			img = img->duplicate();
+			img->decompress();
+		}
+		const Rect2i bounds(Vector2i(), img->get_size());
+		const Rect2i clipped = r.intersection(bounds);
+		if (clipped.size.x > 0 && clipped.size.y > 0) {
+			out = ImageTexture::create_from_image(img->get_region(clipped));
+		}
+	}
+	region_cache()[key] = out;
+	return out;
+}
+
+ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture) {
+	ResolvedImage r;
+	if (p_texture.is_null()) {
+		return r;
+	}
+	r.texture = p_texture;
+	r.size = Vector2(p_texture->get_width(), p_texture->get_height());
+	r.region = Rect2(Vector2(), r.size);
+	// An AtlasTexture draws its region of the atlas; the margin is the empty border around it in the texture's own size. An
+	// atlas of an atlas composes the regions.
+	const Texture2D *cur = p_texture.ptr();
+	bool first = true;
+	for (int guard = 0; guard < 8; guard++) {
+		const AtlasTexture *atlas = Object::cast_to<AtlasTexture>(cur);
+		if (!atlas || atlas->get_atlas().is_null()) {
+			break;
+		}
+		Rect2 reg = atlas->get_region();
+		if (reg.size.x <= 0.0f || reg.size.y <= 0.0f) {
+			reg = Rect2(Vector2(), atlas->get_atlas()->get_size());
+		}
+		if (first) {
+			r.region = reg;
+			r.offset = atlas->get_margin().position;
+			first = false;
+		} else {
+			r.region.position += reg.position;
+		}
+		cur = atlas->get_atlas().ptr();
+	}
+	r.rid = cur->get_rid();
+	return r;
 }
 
 // ---- Geometry helpers ----
@@ -260,7 +374,7 @@ class Builder {
 		if (st->position != POSITION_STATIC && !st->z_index_auto) {
 			return true;
 		}
-		if (st->opacity < 1.0f || !st->transform.is_empty()) {
+		if (st->opacity < 1.0f || !st->transform.is_empty() || !st->godot_material.is_empty()) {
 			return true;
 		}
 		if (!st->z_index_auto && parent_is_flex_or_grid(p_id)) {
@@ -328,12 +442,14 @@ class Builder {
 		emit(op);
 	}
 
-	void push_layer(BoxId p_box, float p_opacity, const Transform2D &p_transform) {
+	void push_layer(BoxId p_box, float p_opacity, const Transform2D &p_transform, int p_material = -1, const Rect2 &p_material_rect = Rect2()) {
 		PaintOp op;
 		op.type = PAINT_PUSH_LAYER;
 		op.box = p_box;
 		op.opacity = p_opacity;
 		op.transform = p_transform;
+		op.resource_index = p_material;
+		op.shape.rect = p_material_rect;
 		emit(op);
 		layer_transforms.push_back(layer_transform);
 		layer_transform = layer_transform * p_transform;
@@ -382,7 +498,40 @@ class Builder {
 		return p_len.px + p_free_space * p_len.percent / 100.0f;
 	}
 
-	void emit_background_layer(const BackgroundLayer &p_layer, const RoundedRect &p_border, const RoundedRect &p_padding, const RoundedRect &p_content, const Rect2 &p_area_hint = Rect2()) {
+	// One draw of an image: p_src (px of the image CSS sees) scaled onto p_dest, clipped to p_clip when there is one. An AtlasTexture
+	// draws only its region, so the part of p_src outside it is dropped.
+	void emit_image(const ResolvedImage &p_img, const Rect2 &p_dest, const Rect2 &p_src, bool p_nearest, const Rect2 *p_clip = nullptr, BoxId p_box = INVALID_BOX) {
+		if (!p_img.is_valid() || p_dest.size.x <= 0.0f || p_dest.size.y <= 0.0f || p_src.size.x <= 0.0f || p_src.size.y <= 0.0f) {
+			return;
+		}
+		Rect2 dest = p_dest, src = p_src;
+		if (p_clip) {
+			const Rect2 c = p_dest.intersection(*p_clip);
+			if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
+				return;
+			}
+			const Vector2 k = p_src.size / p_dest.size;
+			src = Rect2(p_src.position + (c.position - p_dest.position) * k, c.size * k);
+			dest = c;
+		}
+		const Rect2 painted(p_img.offset, p_img.region.size);
+		const Rect2 vis = src.intersection(painted);
+		if (vis.size.x <= 0.0f || vis.size.y <= 0.0f) {
+			return;
+		}
+		const Vector2 k = dest.size / src.size;
+		PaintOp op;
+		op.type = PAINT_IMAGE;
+		op.box = p_box;
+		op.shape.rect = Rect2(dest.position + (vis.position - src.position) * k, vis.size * k);
+		op.texture = p_img.rid;
+		op.src_rect = Rect2(p_img.region.position + (vis.position - painted.position), vis.size);
+		op.color = Color(1, 1, 1, 1);
+		op.nearest = p_nearest;
+		emit(op);
+	}
+
+	void emit_background_layer(const BackgroundLayer &p_layer, const RoundedRect &p_border, const RoundedRect &p_padding, const RoundedRect &p_content, bool p_nearest = false) {
 		const RoundedRect &clip = p_layer.clip == 1 ? p_padding : (p_layer.clip == 2 ? p_content : p_border);
 		const RoundedRect &origin_shape = p_layer.origin == 0 ? p_border : (p_layer.origin == 2 ? p_content : p_padding);
 		const Rect2 origin = origin_shape.rect;
@@ -391,16 +540,13 @@ class Builder {
 		}
 
 		Vector2 image_size; // natural size, for url images
-		Ref<Texture2D> tex;
+		ResolvedImage img;
 		if (p_layer.image_kind == BackgroundLayer::IMAGE_URL) {
-			tex = html_ui_load_image(p_layer.url, ctx.base_path);
-			if (tex.is_null()) {
+			img = html_ui_resolve_image(html_ui_load_image(p_layer.url, ctx.base_path));
+			if (!img.is_valid()) {
 				return;
 			}
-			image_size = Vector2(tex->get_width(), tex->get_height());
-			if (image_size.x <= 0.0f || image_size.y <= 0.0f) {
-				return;
-			}
+			image_size = img.size;
 		}
 
 		// The size of one tile (CSS Backgrounds 3 section 3.9).
@@ -472,17 +618,7 @@ class Builder {
 				if (++count > 2048) {
 					break; // A 1px tile over a big area: stop rather than emit a million ops.
 				}
-				const Rect2 dest(x, y, tile.x, tile.y);
-				const Rect2 vis = dest.intersection(area);
-				if (vis.size.x > 0.0f && vis.size.y > 0.0f) {
-					PaintOp op;
-					op.type = PAINT_IMAGE;
-					op.shape.rect = vis;
-					op.texture = tex->get_rid();
-					op.color = Color(1, 1, 1, 1);
-					op.src_rect = Rect2((vis.position - dest.position) / tile * image_size, vis.size / tile * image_size);
-					emit(op);
-				}
+				emit_image(img, Rect2(x, y, tile.x, tile.y), Rect2(Vector2(), image_size), p_nearest, &area);
 				if (!rep_x) {
 					break;
 				}
@@ -495,6 +631,191 @@ class Builder {
 			emit_simple(PAINT_POP_CLIP);
 		}
 	}
+
+	// ---- border-image (CSS Backgrounds 3 section 6) ----
+
+	// Where the tiles of one axis of a region go: (start, size) pairs along a run of p_len px, for tiles of natural size p_tile.
+	static void axis_tiles(float p_len, float p_tile, uint8_t p_rule, LocalVector<Vector2> &r_out) {
+		r_out.clear();
+		if (p_len <= 0.0f) {
+			return;
+		}
+		if (p_rule == 0 || p_tile <= 0.0f) { // stretch
+			r_out.push_back(Vector2(0.0f, p_len));
+		} else if (p_rule == 1) { // repeat: the pattern is centred, the tiles at both ends are cut
+			float start = (p_len - p_tile) * 0.5f;
+			while (start > 0.0f) {
+				start -= p_tile;
+			}
+			for (float x = start; x < p_len && r_out.size() < 1024; x += p_tile) {
+				r_out.push_back(Vector2(x, p_tile));
+			}
+		} else if (p_rule == 2) { // round: a whole number of tiles, rescaled to fit
+			const int n = MAX(1, (int)Math::round(p_len / p_tile));
+			const float size = p_len / (float)n;
+			for (int i = 0; i < n && i < 1024; i++) {
+				r_out.push_back(Vector2(i * size, size));
+			}
+		} else { // space: a whole number of tiles, the rest shared between them
+			const int n = (int)Math::floor(p_len / p_tile + 0.0001f);
+			if (n <= 0) {
+				return;
+			}
+			const float gap = n > 1 ? (p_len - n * p_tile) / (float)(n - 1) : 0.0f;
+			for (int i = 0; i < n && i < 1024; i++) {
+				r_out.push_back(Vector2(n > 1 ? i * (p_tile + gap) : (p_len - p_tile) * 0.5f, p_tile));
+			}
+		}
+	}
+
+	// A piece of the border image source: the part p_src of it (px of the image CSS sees) stretched over p_dest, inside p_clip.
+	void emit_border_image_piece(const BackgroundLayer &p_source, const ResolvedImage &p_img, const Vector2 &p_image_size, const Rect2 &p_dest, const Rect2 &p_src, const Rect2 &p_clip, bool p_nearest) {
+		if (p_source.image_kind == BackgroundLayer::IMAGE_URL) {
+			// A piece drawn at its own size on whole pixels samples exactly what is there. A scaled one gets a texture of its own, so
+			// its edge pixels do not blend with the next piece of the image.
+			const Vector2 k = p_dest.size / p_src.size;
+			const bool unit = Math::abs(k.x - 1.0f) < 0.0001f && Math::abs(k.y - 1.0f) < 0.0001f;
+			if (!unit && !p_nearest && p_img.texture.is_valid() && p_img.region.size == p_img.size) {
+				Ref<Texture2D> piece = html_ui_region_texture(p_img.texture, p_src);
+				if (piece.is_valid()) {
+					ResolvedImage whole = html_ui_resolve_image(piece);
+					if (whole.is_valid()) {
+						// Holding a reference: the display list's lifetime is the cache's, which is cleared with the images.
+						emit_image(whole, p_dest, Rect2(Vector2(), whole.size), false, &p_clip);
+						return;
+					}
+				}
+			}
+			emit_image(p_img, p_dest, p_src, p_nearest, &p_clip);
+			return;
+		}
+		// A gradient has no pixels: lay its box so that the part p_src lands on p_dest, and clip to the piece.
+		const Rect2 clip = p_dest.intersection(p_clip);
+		if (clip.size.x <= 0.0f || clip.size.y <= 0.0f) {
+			return;
+		}
+		const Vector2 k = p_dest.size / p_src.size;
+		PaintOp op;
+		op.type = PAINT_GRADIENT;
+		op.shape.rect = clip;
+		op.src_rect = Rect2(p_dest.position - p_src.position * k, p_image_size * k);
+		op.gradient_index = out.gradients.size();
+		out.gradients.push_back(p_source.gradient);
+		emit(op);
+	}
+
+	// Loads the border image source. False when the element has none, or it does not load (the border-style then draws instead).
+	bool prepare_border_image(const ComputedStyle &p_style, ResolvedImage &r_img) {
+		const BackgroundLayer &src = p_style.border_image_source;
+		if (src.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+			return true;
+		}
+		if (src.image_kind != BackgroundLayer::IMAGE_URL) {
+			return false;
+		}
+		r_img = html_ui_resolve_image(html_ui_load_image(src.url, ctx.base_path));
+		return r_img.is_valid();
+	}
+
+	void emit_border_image(const Box &p_box, const ComputedStyle &p_style, const ResolvedImage &p_img) {
+		const BackgroundLayer &source = p_style.border_image_source;
+		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
+		// The border image area: the border box grown by border-image-outset (which never moves the layout).
+		float outset[4];
+		for (int i = 0; i < 4; i++) {
+			const BorderImageEdge &e = p_style.border_image_outset.side[i];
+			outset[i] = e.kind == BorderImageEdge::NUMBER ? e.number * bw[i] : e.length.px;
+		}
+		Rect2 area = p_box.border_rect;
+		area.position -= Vector2(outset[3], outset[0]);
+		area.size += Vector2(outset[1] + outset[3], outset[0] + outset[2]);
+		if (area.size.x <= 0.0f || area.size.y <= 0.0f) {
+			return;
+		}
+		// The image CSS sees: its own size, or for a gradient the border image area.
+		const Vector2 isz = source.image_kind == BackgroundLayer::IMAGE_URL ? p_img.size : area.size;
+		// Slices: numbers are px of the image, percentages of its width (left, right) or height (top, bottom); never past the edge.
+		float slice[4];
+		for (int i = 0; i < 4; i++) {
+			const float basis = (i & 1) ? isz.x : isz.y;
+			const Length &l = p_style.border_image_slice.value[i];
+			slice[i] = CLAMP(l.percent != 0.0f ? l.percent * basis / 100.0f : l.px, 0.0f, basis);
+		}
+		// Widths: a number multiplies the border width, auto is the slice, a percentage is of the area.
+		float w[4];
+		for (int i = 0; i < 4; i++) {
+			const BorderImageEdge &e = p_style.border_image_width.side[i];
+			switch (e.kind) {
+				case BorderImageEdge::NUMBER:
+					w[i] = e.number * bw[i];
+					break;
+				case BorderImageEdge::AUTO:
+					w[i] = slice[i];
+					break;
+				default:
+					w[i] = e.length.resolve((i & 1) ? area.size.x : area.size.y);
+					break;
+			}
+			w[i] = MAX(w[i], 0.0f);
+		}
+		// Widths that do not fit the area shrink together.
+		float f = 1.0f;
+		if (w[1] + w[3] > area.size.x) {
+			f = MIN(f, area.size.x / (w[1] + w[3]));
+		}
+		if (w[0] + w[2] > area.size.y) {
+			f = MIN(f, area.size.y / (w[0] + w[2]));
+		}
+		for (int i = 0; i < 4 && f < 1.0f; i++) {
+			w[i] *= f;
+		}
+		const bool nearest = p_style.image_rendering >= 3;
+		const float xs[4] = { area.position.x, area.position.x + w[3], area.position.x + area.size.x - w[1], area.position.x + area.size.x };
+		const float ys[4] = { area.position.y, area.position.y + w[0], area.position.y + area.size.y - w[2], area.position.y + area.size.y };
+		const float sxs[4] = { 0.0f, slice[3], isz.x - slice[1], isz.x };
+		const float sys[4] = { 0.0f, slice[0], isz.y - slice[2], isz.y };
+		// The scale of the edge tiles: an edge of the image is scaled so that it is as thick as its border. The middle follows
+		// the top (or bottom) edge horizontally and the left (or right) vertically.
+		auto scale_of = [&](int a, int b) { return slice[a] > 0.0f && w[a] > 0.0f ? w[a] / slice[a] : (slice[b] > 0.0f && w[b] > 0.0f ? w[b] / slice[b] : 1.0f); };
+		const float mid_scale_x = scale_of(0, 2);
+		const float mid_scale_y = scale_of(3, 1);
+		const uint8_t rule_x = p_style.border_image_repeat_x, rule_y = p_style.border_image_repeat_y;
+		LocalVector<Vector2> tiles_x, tiles_y;
+		for (int row = 0; row < 3; row++) {
+			for (int col = 0; col < 3; col++) {
+				if (row == 1 && col == 1 && !p_style.border_image_slice.fill) {
+					continue;
+				}
+				const Rect2 dest(xs[col], ys[row], xs[col + 1] - xs[col], ys[row + 1] - ys[row]);
+				const Rect2 src(sxs[col], sys[row], sxs[col + 1] - sxs[col], sys[row + 1] - sys[row]);
+				if (dest.size.x <= 0.0f || dest.size.y <= 0.0f || src.size.x <= 0.0f || src.size.y <= 0.0f) {
+					continue;
+				}
+				// Tile sizes along each axis: stretched where the region is a corner or the rule says so.
+				const bool tile_x = col == 1, tile_y = row == 1;
+				float tw = dest.size.x, th = dest.size.y;
+				if (tile_x) {
+					tw = src.size.x * (row == 1 ? mid_scale_x : dest.size.y / src.size.y);
+				}
+				if (tile_y) {
+					th = src.size.y * (col == 1 ? mid_scale_y : dest.size.x / src.size.x);
+				}
+				axis_tiles(dest.size.x, tw, tile_x ? rule_x : 0, tiles_x);
+				axis_tiles(dest.size.y, th, tile_y ? rule_y : 0, tiles_y);
+				int count = 0;
+				for (const Vector2 &ty : tiles_y) {
+					for (const Vector2 &tx : tiles_x) {
+						if (++count > 2048) {
+							break;
+						}
+						emit_border_image_piece(source, p_img, isz, Rect2(dest.position + Vector2(tx.x, ty.x), Vector2(tx.y, ty.y)), src, dest, nearest);
+					}
+				}
+			}
+		}
+	}
+
+	// ---- Shadows ----
 
 	void emit_shadows(const ComputedStyle &p_style, const RoundedRect &p_shape, bool p_inset) {
 		// The first shadow is on top, so paint the list backwards.
@@ -533,15 +854,23 @@ class Builder {
 			for (const Shadow &sh : st->box_shadow) {
 				has_inset = has_inset || (sh.inset && sh.color.a > 0.0f);
 			}
+			// A border image that loads replaces the border drawn from the border-style.
+			ResolvedImage bi_img;
+			const bool use_bi = prepare_border_image(*st, bi_img);
 			PaintOp border_op = make_box_op(b, *st, border, false, true);
 			bool has_border = false;
 			for (int i = 0; i < 4; i++) {
 				has_border = has_border || border_op.border_widths[i] > 0.0f;
 			}
+			has_border = has_border && !use_bi;
+			Ref<StyleBox> stylebox;
+			if (!st->godot_stylebox.is_empty()) {
+				stylebox = html_ui_load_stylebox(st->godot_stylebox, ctx.base_path);
+			}
 
-			if (!has_layers && !has_inset && (has_bg_color || has_border)) {
+			if (!has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
 				// The common case in one op: background and borders of the same SDF.
-				PaintOp op = make_box_op(b, *st, border, has_bg_color, true);
+				PaintOp op = make_box_op(b, *st, border, has_bg_color, !use_bi);
 				emit(op);
 			} else {
 				if (has_bg_color) {
@@ -549,8 +878,17 @@ class Builder {
 				}
 				if (has_layers) {
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
-						emit_background_layer(st->background_layers[i], border, padding, content);
+						emit_background_layer(st->background_layers[i], border, padding, content, st->image_rendering >= 3);
 					}
+				}
+				if (stylebox.is_valid()) {
+					PaintOp op;
+					op.type = PAINT_STYLEBOX;
+					op.box = p_id;
+					op.shape.rect = border.rect;
+					op.resource_index = out.styleboxes.size();
+					out.styleboxes.push_back(stylebox);
+					emit(op);
 				}
 				if (has_inset) {
 					emit_shadows(*st, padding, true);
@@ -558,6 +896,9 @@ class Builder {
 				if (has_border) {
 					emit(border_op);
 				}
+			}
+			if (use_bi) {
+				emit_border_image(b, *st, bi_img);
 			}
 
 			emit_replaced_content(p_id, *st, content);
@@ -622,14 +963,11 @@ class Builder {
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
-			Ref<Texture2D> tex = html_ui_load_image(*src, ctx.base_path);
-			if (tex.is_null()) {
+			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path));
+			if (!img.is_valid()) {
 				return;
 			}
-			const Vector2 ts(tex->get_width(), tex->get_height());
-			if (ts.x <= 0.0f || ts.y <= 0.0f) {
-				return;
-			}
+			const Vector2 ts = img.size;
 			float scale_x = 1.0f, scale_y = 1.0f;
 			switch (p_style.object_fit) {
 				case 0: // fill
@@ -654,14 +992,7 @@ class Builder {
 			if (overflows || p_content.is_rounded()) {
 				push_clip(p_content, p_id);
 			}
-			PaintOp op;
-			op.type = PAINT_IMAGE;
-			op.box = p_id;
-			op.shape.rect = Rect2(dp, ds);
-			op.texture = tex->get_rid();
-			op.src_rect = Rect2(Vector2(), ts);
-			op.color = Color(1, 1, 1, 1);
-			emit(op);
+			emit_image(img, Rect2(dp, ds), Rect2(Vector2(), ts), p_style.image_rendering >= 3, nullptr, p_id);
 			if (overflows || p_content.is_rounded()) {
 				emit_simple(PAINT_POP_CLIP);
 			}
@@ -708,6 +1039,9 @@ class Builder {
 			return;
 		}
 		for (int i = 0; i < b.text_fragments.size(); i++) {
+			if (b.text_fragments[i].clamped) {
+				continue; // past -webkit-line-clamp
+			}
 			PaintOp op;
 			op.type = PAINT_TEXT;
 			op.box = p_id;
@@ -822,6 +1156,18 @@ class Builder {
 					col.seq = r_lists.seq++;
 					(col.z < 0 ? r_lists.neg : (col.z == 0 ? r_lists.zero : r_lists.pos)).push_back(col);
 				}
+				if (!is_stacking_context(c)) {
+					// A positioned box with z-index auto paints as a unit but is no stacking context (CSS 2 Appendix E
+					// 8.4.1.8): the positioned descendants it holds belong to this owner's lists, so keep looking inside it.
+					const bool is_clip = clips(c);
+					if (is_clip) {
+						p_clip_stack.push_back(c);
+					}
+					_collect_rec(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists);
+					if (is_clip) {
+						p_clip_stack.remove_at(p_clip_stack.size() - 1);
+					}
+				}
 				continue;
 			}
 			const bool is_clip = clips(c);
@@ -887,13 +1233,65 @@ class Builder {
 		}
 	}
 
+	// -godot-material: the ShaderMaterial the element's layer composites with, and the uniforms to give it (CSS, then script).
+	// Returns the index into DisplayList::materials, or -1 when the element has none that loads.
+	int add_material(const Box &p_box, const ComputedStyle &p_style) {
+		if (p_style.godot_material.is_empty()) {
+			return -1;
+		}
+		MaterialSpec spec;
+		spec.material = html_ui_load_material(p_style.godot_material, ctx.base_path);
+		if (spec.material.is_null() || spec.material->get_shader().is_null()) {
+			return -1;
+		}
+		auto convert = [&](const StringName &p_name, const Variant &p_value) {
+			Variant v = p_value;
+			if (p_value.get_type() == Variant::STRING) { // the url of a texture for a sampler uniform
+				Ref<Texture2D> tex = html_ui_load_image((String)p_value, ctx.base_path);
+				if (tex.is_null()) {
+					return;
+				}
+				v = tex;
+			}
+			for (int i = 0; i < spec.params.size(); i++) {
+				if (spec.params[i].name == p_name) {
+					spec.params.write[i].value = v;
+					return;
+				}
+			}
+			ShaderParam sp;
+			sp.name = p_name;
+			sp.value = v;
+			spec.params.push_back(sp);
+		};
+		for (const ShaderParam &sp : p_style.godot_shader_params) {
+			convert(sp.name, sp.value);
+		}
+		if (ctx.script_shader_params && p_box.node != INVALID_NODE) {
+			if (const HashMap<StringName, Variant> *over = ctx.script_shader_params->getptr(p_box.node)) {
+				for (const KeyValue<StringName, Variant> &kv : *over) {
+					convert(kv.key, kv.value);
+				}
+			}
+		}
+		uint64_t h = 0xCBF29CE484222325ULL;
+		for (const ShaderParam &sp : spec.params) {
+			h = (h ^ (uint64_t)sp.name.hash()) * 0x100000001B3ULL;
+			h = (h ^ (uint64_t)sp.value.hash()) * 0x100000001B3ULL;
+		}
+		spec.params_hash = h;
+		out.materials.push_back(spec);
+		return out.materials.size() - 1;
+	}
+
 	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context").
 	void paint_atomic(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
-		const bool layer = st && (st->opacity < 1.0f || !st->transform.is_empty());
+		const int material = st ? add_material(b, *st) : -1;
+		const bool layer = st && (st->opacity < 1.0f || !st->transform.is_empty() || material >= 0);
 		const bool own_outlines = sc;
 		Vector<PaintOp> saved_outlines;
 		if (own_outlines) {
@@ -901,7 +1299,7 @@ class Builder {
 			outline_ops.clear();
 		}
 		if (layer) {
-			push_layer(p_id, st->opacity, st->transform.is_empty() ? Transform2D() : build_transform(*st, b.border_rect));
+			push_layer(p_id, st->opacity, st->transform.is_empty() ? Transform2D() : build_transform(*st, b.border_rect), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)));
 		}
 		emit_own(p_id);
 
@@ -989,7 +1387,7 @@ class Builder {
 			BackgroundLayer layer = st->background_layers[i];
 			layer.clip = 0; // the canvas
 			layer.origin = 1; // the root element
-			emit_background_layer(layer, shape, origin, origin);
+			emit_background_layer(layer, shape, origin, origin, st->image_rendering >= 3);
 		}
 	}
 

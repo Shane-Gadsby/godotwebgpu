@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>art_border_image_outset</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.f{margin:20px;width:100px;height:60px;border:10px solid #888;border-image:url(img_40x30.png) 10 stretch}
+#a{border-image-outset:5px}
+#b{border-image-outset:2;border-image-width:3 1 2 4}
+#c{border-image-source:linear-gradient(red,blue);border-image-slice:1;border-image-outset:10px 4px 0 0}
+#d{border-image:url(img_40x30.png) 10 fill / 20% 12px auto / 3px round}
+
+</style>
+</head>
+<body>
+<div class="f" id="a">one</div><div class="f" id="b">two</div><div class="f" id="c"></div><div class="f" id="d"></div><p id="after" style="margin:0">after</p>
+</body>
+</html>

@@ -922,6 +922,213 @@ bool expand_liststyle(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	return true;
 }
 
+// Whitespace-separated components with `/` as a component of its own (`16/8` and `16 / 8` read alike).
+void split_components_slash(const Toks &v, Vector<Toks> &r_out) {
+	Vector<Toks> raw;
+	split_components(v.ptr(), v.size(), raw);
+	for (const Toks &c : raw) {
+		Toks cur;
+		int depth = 0;
+		for (int i = 0; i < c.size(); i++) {
+			const CssTokenType k = c[i].type;
+			if (k == CSS_TOKEN_FUNCTION || k == CSS_TOKEN_OPEN_PAREN || k == CSS_TOKEN_OPEN_SQUARE || k == CSS_TOKEN_OPEN_CURLY) {
+				depth++;
+			} else if (k == CSS_TOKEN_CLOSE_PAREN || k == CSS_TOKEN_CLOSE_SQUARE || k == CSS_TOKEN_CLOSE_CURLY) {
+				depth--;
+			}
+			if (depth == 0 && k == CSS_TOKEN_DELIM && c[i].value == "/") {
+				if (!cur.is_empty()) {
+					r_out.push_back(cur);
+					cur = Toks();
+				}
+				Toks slash;
+				slash.push_back(c[i]);
+				r_out.push_back(slash);
+			} else {
+				cur.push_back(c[i]);
+			}
+		}
+		if (!cur.is_empty()) {
+			r_out.push_back(cur);
+		}
+	}
+}
+
+// A longhand value the shorthand filled in with `initial` is not parsed again: the keyword is not a value of the property.
+bool ok_or_initial(Scratch &sc, CssProp p_prop, const Toks &p_value) {
+	return (p_value.size() == 1 && p_value[0].type == CSS_TOKEN_IDENT && css_ascii_eq(p_value[0].value, "initial")) || sc.ok(p_prop, p_value);
+}
+
+// border-image: <source> || <slice> [/ <width>? [/ <outset>]?]? || <repeat>, each part optional and in any order.
+bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components_slash(v, c);
+	if (c.is_empty()) {
+		return false;
+	}
+	Toks source = initial_value(), repeat, groups[3];
+	bool have_source = false;
+	int phase = 0;
+	int repeat_count = 0;
+	for (const Toks &comp : c) {
+		if (comp.size() == 1 && comp[0].type == CSS_TOKEN_DELIM && comp[0].value == "/") {
+			if (++phase > 2) {
+				return false;
+			}
+			continue;
+		}
+		const bool is_function = comp[0].type == CSS_TOKEN_FUNCTION || comp[0].type == CSS_TOKEN_URL;
+		if (is_kw(comp, kw_border_image_repeat)) {
+			if (++repeat_count > 2) {
+				return false;
+			}
+			if (!repeat.is_empty()) {
+				repeat.push_back(ws_token());
+			}
+			repeat.append_array(comp);
+		} else if (is_function || is_ident(comp, "none")) {
+			if (have_source || phase != 0) {
+				return false;
+			}
+			source = comp;
+			have_source = true;
+		} else {
+			if (!groups[phase].is_empty()) {
+				groups[phase].push_back(ws_token());
+			}
+			groups[phase].append_array(comp);
+		}
+	}
+	if (!ok_or_initial(sc, CSS_PROP_BORDER_IMAGE_SOURCE, source)) {
+		return false;
+	}
+	if (repeat.is_empty()) {
+		repeat = initial_value();
+	} else if (!sc.ok(CSS_PROP_BORDER_IMAGE_REPEAT, repeat)) {
+		return false;
+	}
+	const CssProp props[3] = { CSS_PROP_BORDER_IMAGE_SLICE, CSS_PROP_BORDER_IMAGE_WIDTH, CSS_PROP_BORDER_IMAGE_OUTSET };
+	for (int i = 0; i < 3; i++) {
+		if (groups[i].is_empty()) {
+			if (i == 0 && phase > 0) {
+				return false; // `/ 4` with no slice before it.
+			}
+			groups[i] = initial_value();
+		} else if (!sc.ok(props[i], groups[i])) {
+			return false;
+		}
+	}
+	put(out, CSS_PROP_BORDER_IMAGE_SOURCE, source);
+	put(out, CSS_PROP_BORDER_IMAGE_SLICE, groups[0]);
+	put(out, CSS_PROP_BORDER_IMAGE_WIDTH, groups[1]);
+	put(out, CSS_PROP_BORDER_IMAGE_OUTSET, groups[2]);
+	put(out, CSS_PROP_BORDER_IMAGE_REPEAT, repeat);
+	return true;
+}
+
+// text-wrap: <'text-wrap-mode'> || <'text-wrap-style'>
+bool expand_textwrap(const Toks &v, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	if (c.is_empty() || c.size() > 2) {
+		return false;
+	}
+	Toks mode = initial_value(), style = initial_value();
+	bool have_mode = false, have_style = false;
+	for (const Toks &comp : c) {
+		if (!have_mode && is_kw(comp, kw_text_wrap_mode)) {
+			mode = comp;
+			have_mode = true;
+		} else if (!have_style && is_kw(comp, kw_text_wrap_style)) {
+			style = comp;
+			have_style = true;
+		} else {
+			return false;
+		}
+	}
+	put(out, CSS_PROP_TEXT_WRAP_MODE, mode);
+	put(out, CSS_PROP_TEXT_WRAP_STYLE, style);
+	return true;
+}
+
+// font-variant: normal | none | [ <caps> || <ligatures> || <numeric> || <east-asian> || <position> ]
+bool expand_fontvariant(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	if (c.is_empty()) {
+		return false;
+	}
+	Toks caps = initial_value(), lig = initial_value(), num = initial_value(), ea = initial_value(), pos = initial_value();
+	if (c.size() == 1 && is_ident(c[0], "normal")) {
+		// All initial.
+	} else if (c.size() == 1 && is_ident(c[0], "none")) {
+		lig = c[0];
+	} else {
+		Toks lig_toks, num_toks, ea_toks;
+		bool have_caps = false, have_pos = false;
+		for (const Toks &comp : c) {
+			if (comp.size() != 1 || comp[0].type != CSS_TOKEN_IDENT) {
+				return false;
+			}
+			if (is_kw(comp, kw_font_variant_caps) && !is_ident(comp, "normal")) {
+				if (have_caps) {
+					return false;
+				}
+				caps = comp;
+				have_caps = true;
+			} else if (is_kw(comp, kw_font_variant_position) && !is_ident(comp, "normal")) {
+				if (have_pos) {
+					return false;
+				}
+				pos = comp;
+				have_pos = true;
+			} else {
+				Toks *target = nullptr;
+				for (const CssFlagKeyword &f : kw_font_variant_ligatures) {
+					if (css_ascii_eq(comp[0].value, f.name)) {
+						target = &lig_toks;
+					}
+				}
+				for (const CssFlagKeyword &f : kw_font_variant_numeric) {
+					if (css_ascii_eq(comp[0].value, f.name)) {
+						target = &num_toks;
+					}
+				}
+				for (const CssFlagKeyword &f : kw_font_variant_east_asian) {
+					if (css_ascii_eq(comp[0].value, f.name)) {
+						target = &ea_toks;
+					}
+				}
+				if (!target) {
+					return false;
+				}
+				if (!target->is_empty()) {
+					target->push_back(ws_token());
+				}
+				target->append_array(comp);
+			}
+		}
+		if (!lig_toks.is_empty()) {
+			lig = lig_toks;
+		}
+		if (!num_toks.is_empty()) {
+			num = num_toks;
+		}
+		if (!ea_toks.is_empty()) {
+			ea = ea_toks;
+		}
+	}
+	if (!ok_or_initial(sc, CSS_PROP_FONT_VARIANT_CAPS, caps) || !ok_or_initial(sc, CSS_PROP_FONT_VARIANT_LIGATURES, lig) || !ok_or_initial(sc, CSS_PROP_FONT_VARIANT_NUMERIC, num) || !ok_or_initial(sc, CSS_PROP_FONT_VARIANT_EAST_ASIAN, ea) || !ok_or_initial(sc, CSS_PROP_FONT_VARIANT_POSITION, pos)) {
+		return false;
+	}
+	put(out, CSS_PROP_FONT_VARIANT_CAPS, caps);
+	put(out, CSS_PROP_FONT_VARIANT_LIGATURES, lig);
+	put(out, CSS_PROP_FONT_VARIANT_NUMERIC, num);
+	put(out, CSS_PROP_FONT_VARIANT_EAST_ASIAN, ea);
+	put(out, CSS_PROP_FONT_VARIANT_POSITION, pos);
+	return true;
+}
+
 bool expand_whitespace(const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
@@ -1214,6 +1421,12 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 					put(r_out, side_prop(CSS_PROP_BORDER_TOP_STYLE, side), tmp[1].value);
 					put(r_out, side_prop(CSS_PROP_BORDER_TOP_COLOR, side), tmp[2].value);
 				}
+				// `border` resets border-image too (CSS Backgrounds 3: the border shorthand includes the border-image longhands).
+				put(r_out, CSS_PROP_BORDER_IMAGE_SOURCE, initial_value());
+				put(r_out, CSS_PROP_BORDER_IMAGE_SLICE, initial_value());
+				put(r_out, CSS_PROP_BORDER_IMAGE_WIDTH, initial_value());
+				put(r_out, CSS_PROP_BORDER_IMAGE_OUTSET, initial_value());
+				put(r_out, CSS_PROP_BORDER_IMAGE_REPEAT, initial_value());
 				return true;
 			}
 			return expand_border_like(info, v, sc, r_out, CSS_PROP_BORDER_TOP_WIDTH, CSS_PROP_BORDER_TOP_STYLE, CSS_PROP_BORDER_TOP_COLOR);
@@ -1250,6 +1463,12 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_liststyle(v, sc, r_out);
 		case CSS_SHORTHAND_WHITESPACE:
 			return expand_whitespace(v, r_out);
+		case CSS_SHORTHAND_BORDERIMAGE:
+			return expand_borderimage(v, sc, r_out);
+		case CSS_SHORTHAND_TEXTWRAP:
+			return expand_textwrap(v, r_out);
+		case CSS_SHORTHAND_FONTVARIANT:
+			return expand_fontvariant(v, sc, r_out);
 		case CSS_SHORTHAND_GRIDTEMPLATE: {
 			if (!expand_grid_template(v, r_out, false, sc)) {
 				return false;

@@ -1,0 +1,114 @@
+// Pixel harness, Chrome half: a screenshot of every fixture at 400x300, device scale factor 1.
+//
+//   node chrome_shot.mjs [fixture ...] [--out results/chrome]
+//
+// Headless Chrome is right here (pb proc browser-headless): the fixtures are plain 2D CSS, a raster of the page, and the GPU
+// does not decide a single pixel. The system Chrome when it is installed, else Playwright's own chromium; the output says which.
+// Fixtures are served over a local http server on a random free port, as in the parity harness.
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import {createRequire} from "node:module";
+import {fileURLToPath} from "node:url";
+import {execFileSync} from "node:child_process";
+import {chromeExecutable, launchChrome} from "../../../../webgpu_tests/lib/launch.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const VIEWPORT = {width: 400, height: 300};
+
+function findPlaywright() {
+	const cands = [];
+	if (process.env.PLAYWRIGHT_DIR) {
+		cands.push(process.env.PLAYWRIGHT_DIR);
+	}
+	cands.push(path.join(HERE, "node_modules"));
+	try {
+		const root = execFileSync("git", ["rev-parse", "--show-toplevel"], {cwd: HERE, encoding: "utf8"}).trim();
+		const common = execFileSync("git", ["rev-parse", "--git-common-dir"], {cwd: HERE, encoding: "utf8"}).trim();
+		const mainRoot = path.dirname(path.resolve(HERE, common));
+		for (const r of [root, mainRoot]) {
+			if (fs.existsSync(path.join(r, "webgpu_tests"))) {
+				for (const d of fs.readdirSync(path.join(r, "webgpu_tests"))) {
+					cands.push(path.join(r, "webgpu_tests", d, "node_modules"));
+				}
+			}
+		}
+	} catch (e) {
+		/* not in a git checkout */
+	}
+	for (const c of cands) {
+		if (fs.existsSync(path.join(c, "playwright", "package.json"))) {
+			return c;
+		}
+	}
+	throw new Error("Playwright not found. Set PLAYWRIGHT_DIR to a node_modules folder that holds `playwright`.\nTried:\n  " + cands.join("\n  "));
+}
+
+function serve(rootDir) {
+	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png"};
+	const server = http.createServer((req, res) => {
+		const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
+		const file = path.join(rootDir, rel);
+		if (!file.startsWith(rootDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+			res.writeHead(404);
+			res.end("not found");
+			return;
+		}
+		res.writeHead(200, {"content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store"});
+		fs.createReadStream(file).pipe(res);
+	});
+	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+const names = [];
+let outDir = path.join(HERE, "results", "chrome");
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+	if (argv[i] === "--out") {
+		outDir = path.resolve(argv[++i]);
+	} else {
+		names.push(argv[i].replace(/\.html$/, ""));
+	}
+}
+fs.mkdirSync(outDir, {recursive: true});
+const all = fs.readdirSync(path.join(HERE, "fixtures")).filter((f) => f.endsWith(".html")).map((f) => f.slice(0, -5)).sort();
+const todo = names.length ? names : all;
+for (const n of todo) {
+	if (!all.includes(n)) {
+		throw new Error("no such fixture: " + n);
+	}
+}
+const pw = createRequire(path.join(findPlaywright(), "x.js"))("playwright");
+const server = await serve(HERE);
+const port = server.address().port;
+const args = ["--hide-scrollbars", "--mute-audio", "--force-device-scale-factor=1", "--disable-lcd-text", "--font-render-hinting=none"];
+const systemChrome = chromeExecutable();
+let browser, which;
+if (fs.existsSync(systemChrome)) {
+	browser = await launchChrome({mode: "plain", headless: true, args, pw, executablePath: systemChrome});
+	which = "chrome (system)";
+} else {
+	browser = await launchChrome({mode: "plain", headless: true, args, pw});
+	which = "chromium (playwright bundled)";
+}
+console.log(`chrome_shot: ${which} ${browser.version()}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, ${todo.length} fixtures`);
+const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1});
+let failed = 0;
+for (const n of todo) {
+	const page = await ctx.newPage();
+	try {
+		await page.goto(`http://127.0.0.1:${port}/fixtures/${n}.html`, {waitUntil: "load"});
+		await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+		await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
+		console.log("  " + n);
+	} catch (e) {
+		console.error(`chrome_shot: ${n}: ${e}`);
+		failed++;
+	}
+	await page.close();
+}
+await browser.close();
+server.close();
+process.exit(failed ? 1 : 0);

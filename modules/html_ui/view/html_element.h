@@ -95,6 +95,8 @@ public:
 
 	void set_style(const String &p_property, const String &p_value);
 	String get_style(const String &p_property) const;
+	void set_shader_parameter(const String &p_name, const Variant &p_value);
+	Variant get_shader_parameter(const String &p_name) const;
 	String get_computed_style(const String &p_property) const;
 
 	Ref<HtmlElement> get_parent() const;
@@ -113,6 +115,13 @@ public:
 	bool matches(const String &p_selector) const;
 	Ref<HtmlElement> closest(const String &p_selector) const;
 	Ref<RefCounted> get_component() const; // components: the script instance of an expanded host, or null
+
+	// Data binding (view/html_binding.cpp): the model for this element's descendants, a path change announcement for the
+	// bindings that read it, and the row variables (`item`, `index`, ...) visible here.
+	void set_model(const Variant &p_model);
+	Variant get_model() const;
+	void notify_changed(const String &p_path = String());
+	Variant get_binding_variable(const String &p_name) const;
 
 	void add_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);
 	void remove_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);

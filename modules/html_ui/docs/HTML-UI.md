@@ -124,6 +124,7 @@ restyles without a restart. Script changes still need a restart, as for any scen
 
 | Page | Contents |
 | --- | --- |
+| [Manual](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI-Manual) (wiki) | Step by step tutorials for building menus, HUDs, settings screens and more |
 | [Scripting](HTML-UI-Scripting) | `HtmlView`, `HtmlElement` and `HtmlEvent`, `on:<event>` attributes, listeners, capture and bubble |
 | [CSS Support](HTML-UI-CSS-Support) | Selectors, properties, units and at-rules that work, what does not yet, and the Godot extensions |
 | [Jam Cheatsheet](HTML-UI-Jam-Cheatsheet) | Ten snippets for the things a game UI needs most |

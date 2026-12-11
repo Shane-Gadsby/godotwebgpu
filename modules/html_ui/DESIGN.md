@@ -30,6 +30,28 @@ This file is the working contract for the people (and agents) building it.
 is dirty it runs style -> layout -> paint in that order, only the stages that are dirty. Input events are hit-tested
 against the LayoutTree and dispatched through the DOM (capture, target, bubble).
 
+### Style sharing (style/style_engine.cpp)
+
+Two layers, both exact (a shared style is always the one the cascade would have computed; `[HtmlUI][StyleSharing]` styles
+random pages with sharing on and off and compares every computed value).
+
+1. **By cascade result:** elements whose winning declarations are the same, under the same parent style, share one
+   computed style (`shared_styles`).
+2. **By fingerprint, without matching:** an element every selector reads the same as an earlier one takes its style
+   before any selector is matched. The fingerprint (`FpNode`, interned by exact comparison, chained through the ancestors, so
+   cousins under alike parents share too) holds what the matcher can read: the tag, the id and the classes only when a
+   selector names them, the state bits selectors test, and the result of each attribute selector and each pseudo-class
+   that reads the tree (`:nth-child`, `:first-child`, `:empty`, `:disabled`, `:lang`...), asked of the element itself
+   (the "leaves"; a leaf is only asked of elements its compound could match), plus the element's presentational hint text
+   (`css_presentational_hints()`, which includes what a table or the body passes down), interned. The one thing it cannot hold is what a
+   sibling combinator (`+`, `~`) reads of the previous siblings: a cascade that walked one is never taken as a donor
+   (`css_selector_sibling_combinator_steps()`), so such an element always matches. Not shared at all: elements with an inline
+   style, any element when a declaration uses `attr()` in an element rule, when the stylesheets have container queries or `cq`
+   units (a container's size is not in a fingerprint), or when they have more than 256 leaves (layer 1 still applies).
+
+`StyleEngine::set_style_sharing_enabled()` and `get_sharing_stats()` exist for the tests and the benchmarks.
+`HtmlView.get_update_timings()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
+
 Container queries make style depend on layout. After layout, `HtmlView::_update()` asks `StyleEngine::get_query_containers()`
 for the elements that are query containers and reports each one's content box with `set_container_size()`. The engine
 evaluates `@container` conditions and `cq` units against the last reported size, and when a size change could change an
@@ -198,3 +220,33 @@ there is no shadow tree.
   `notify_subtree_removed()`, `find_handler_object()` in `_get_on_handler()` and lists the scoped sheets first in
   `_rebuild_sheet_entries()`; `HtmlElement::set_attribute`/`remove_attribute`/`insert_before`/`set_inner_html` call
   `attribute_changed()`/`expand_subtree()`; `register_types.cpp` registers `HtmlComponent` and the project setting.
+
+## Data binding (`view/html_binding.{h,cpp}`)
+
+`ViewBindings` ties `bind:<kind>` attributes (`text`, `attr.<name>`, `class[.<name>]`, `style.<prop>[.<unit>]`, `show`,
+`if`, `for`+`key`, `value`, `checked`) to a model (`HtmlView.model`, `HtmlElement.model`, or a component's script). An
+expression is a Godot `Expression` parsed once; a plain path (`a.b[3].c`) is walked directly. Dependencies come from the
+expression text (path steps, `*` for a list row's live index; a method call on a path depends on its subtree; a bare call or
+`self` on everything), so `notify_changed(path)` dirties only bindings reading that path, above or below it. Objects met
+while reading are watched through `changed`/`property_changed`; `bind_poll` dirties everything each frame. Dirty bindings
+run in `flush()` at the top of `HtmlView::_update`, before style, in three phases (for/if, then text/attr/class/style/show,
+then value/checked), and write the DOM only when the result changed. Lists diff by key with a longest-increasing-subsequence
+pass, so moved rows keep identity, focus, form state and running transitions; template content is taken out of the
+document. A hidden `bind:if` element is detached behind a comment placeholder with its bindings suspended. Hooks elsewhere
+are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
+
+Paint order note: a positioned box with `z-index: auto` is painted as a unit, but its positioned descendants belong to the
+nearest enclosing stacking context's lists, not to the box (`_collect_rec` recurses through it). The painter's root canvas
+item has draw index -1, so every hosted child Control draws above the page whatever its index. Slots are repositioned on
+`NOTIFICATION_CHILD_ORDER_CHANGED` and child renames without a layout. Toggling `transform` between none and a value is a
+layout change (it makes a containing block); a change between two transforms is paint-only.
+
+Game-art CSS (task 190): `PaintOp::nearest` (image-rendering crisp-edges/pixelated) cuts a painter RUN, so each run has one
+texture filter. `PAINT_STYLEBOX` draws `-godot-stylebox` between background and border/content (`DisplayList::styleboxes`).
+A `PAINT_PUSH_LAYER` with `resource_index >= 0` is a `-godot-material` layer (`DisplayList::materials`, `MaterialSpec`): the
+element and its descendants are drawn into a canvas group, and the material runs over `shape.rect` (border box plus
+`-godot-material-margin`). The painter keys the layer on material and shader, not on its params (`Spec::extra` carries their
+hash into the content), so a uniform change is a `material_set_param`, not a re-record. border-image is drawn as own quads
+(CSS centres repeated tiles; `canvas_item_add_nine_patch` cannot), scaled pieces from cached region textures so neighbours
+never bleed. `TextFragment::clamped` marks lines past a line clamp. `StyleEngine::has_active_animations()` keeps the view
+ticking while a transition runs. Pixel harness against Chrome: `tests/pixel/` (README there).
