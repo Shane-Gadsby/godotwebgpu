@@ -234,3 +234,9 @@ then value/checked), and write the DOM only when the result changed. Lists diff 
 pass, so moved rows keep identity, focus, form state and running transitions; template content is taken out of the
 document. A hidden `bind:if` element is detached behind a comment placeholder with its bindings suspended. Hooks elsewhere
 are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
+
+Paint order note: a positioned box with `z-index: auto` is painted as a unit, but its positioned descendants belong to the
+nearest enclosing stacking context's lists, not to the box (`_collect_rec` recurses through it). The painter's root canvas
+item has draw index -1, so every hosted child Control draws above the page whatever its index. Slots are repositioned on
+`NOTIFICATION_CHILD_ORDER_CHANGED` and child renames without a layout. Toggling `transform` between none and a value is a
+layout change (it makes a containing block); a change between two transforms is paint-only.
