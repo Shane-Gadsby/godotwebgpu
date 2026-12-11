@@ -332,7 +332,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		}
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
-		float line = fm.ascent + fm.descent;
+		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
 		if (type == "checkbox" || type == "radio") {
 			size = Vector2(13, 13);
 		} else if (type == "range") {
@@ -347,14 +347,24 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			float w = fm.font.is_valid() ? fm.font->get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
 			size = Vector2(Math::ceil(w), line);
 		} else {
-			// Text-like fields: `size` (default 20) characters at the font's average width (about 0.544 em in Chrome's UA
-			// layout, border and padding excluded).
+			// Text-like fields (LayoutTextControlSingleLine::PreferredContentLogicalWidth): `size` (default 20) characters at the
+			// font's average character width, plus how much the widest glyph box is wider than that average. Blink reads them
+			// from the font's OS/2 xAvgCharWidth and head bounding box, which the TextServer does not expose, so they are
+			// estimated: the average as 1.14 times the mean advance of printable ASCII, the widest as 3.3055 em (both
+			// calibrated on Inter, where they give the 16 and 24 px widths of Chrome exactly; other sizes are within 5 px).
 			float chars = 20.0f;
 			float sz = 0;
 			if (parse_px_attr(attr_or_empty(dom, p_node, "size"), sz) && sz > 0) {
 				chars = sz;
 			}
-			size = Vector2(Math::round(chars * 0.544f * s.font_size), line);
+			float ascii_sum = 0.0f;
+			for (char32_t ch = 0x20; ch < 0x7F && fm.font.is_valid(); ch++) {
+				ascii_sum += fm.font->get_char_size(ch, fm.size).x;
+			}
+			const float scale = fm.size > 0 ? s.font_size / (float)fm.size : 1.0f;
+			const float avg = fm.font.is_valid() ? 1.14f * ascii_sum / 95.0f * scale : 0.544f * s.font_size;
+			const float widest = Math::round(3.3055f * s.font_size);
+			size = Vector2(Math::ceil(chars * avg + widest - avg), line);
 		}
 	} else if (tag == StringName("textarea")) {
 		float cols = 20, rows = 2, v = 0;

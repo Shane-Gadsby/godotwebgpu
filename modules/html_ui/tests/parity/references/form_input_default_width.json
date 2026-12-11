@@ -1,0 +1,83 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 159,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 155,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(1)",
+   "id": "a",
+   "tag": "input",
+   "x": 0,
+   "y": 0,
+   "w": 258,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(2)",
+   "id": "b",
+   "tag": "input",
+   "x": 0,
+   "y": 30,
+   "w": 63,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(3)",
+   "id": "c",
+   "tag": "input",
+   "x": 0,
+   "y": 60,
+   "w": 156,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(4)",
+   "id": "d",
+   "tag": "input",
+   "x": 0,
+   "y": 90,
+   "w": 463,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(5)",
+   "id": "f",
+   "tag": "input",
+   "x": 0,
+   "y": 120,
+   "w": 382,
+   "h": 35,
+   "text": []
+  }
+ ],
+ "fixture": "form_input_default_width",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}
