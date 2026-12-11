@@ -476,6 +476,8 @@ public:
 	virtual void start_expr_cond_buffer(BranchType p_type) override;
 	virtual void flush_expr_cond_buffer(BranchType p_type) override;
 	virtual void write_expr_cond_jump_if(BranchType p_type, const Address &p_condition, bool p_inverted = false) override;
+	virtual bool can_write_expr_cond_jump_if_compare(Variant::Operator p_operator, const Address &p_left, const Address &p_right) const override;
+	virtual void write_expr_cond_jump_if_compare(BranchType p_type, Variant::Operator p_operator, const Address &p_left, const Address &p_right, bool p_inverted) override;
 	virtual void write_expr_cond_jump(BranchType p_type) override;
 	virtual void write_expr_cond_jump_end() override;
 	virtual void write_expr_cond_end() override;
@@ -548,7 +550,7 @@ public:
 	virtual void write_for(const Address &p_variable, bool p_use_conversion, bool p_is_range) override;
 	virtual void write_endfor(bool p_is_range) override;
 	virtual void start_while_condition() override;
-	virtual void write_while(const Address &p_condition, bool p_inverted) override;
+	virtual void write_while() override;
 	virtual void write_endwhile() override;
 	virtual void write_break() override;
 	virtual void write_continue() override;

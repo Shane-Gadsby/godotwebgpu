@@ -441,6 +441,62 @@ void GDScriptByteCodeGenerator::write_expr_cond_jump_if(BranchType p_type, const
 	append(0);
 }
 
+static _FORCE_INLINE_ bool _is_cond_compare_type(const GDScriptCodeGenerator::Address &p_address, Variant::Type p_type) {
+	return p_address.type.kind == GDScriptDataType::BUILTIN && p_address.type.builtin_type == p_type;
+}
+
+bool GDScriptByteCodeGenerator::can_write_expr_cond_jump_if_compare(Variant::Operator p_operator, const Address &p_left, const Address &p_right) const {
+	switch (p_operator) {
+		case Variant::OP_EQUAL:
+		case Variant::OP_NOT_EQUAL:
+		case Variant::OP_LESS:
+		case Variant::OP_LESS_EQUAL:
+		case Variant::OP_GREATER:
+		case Variant::OP_GREATER_EQUAL:
+			break;
+		default:
+			return false;
+	}
+	return (_is_cond_compare_type(p_left, Variant::INT) && _is_cond_compare_type(p_right, Variant::INT)) ||
+			(_is_cond_compare_type(p_left, Variant::FLOAT) && _is_cond_compare_type(p_right, Variant::FLOAT));
+}
+
+void GDScriptByteCodeGenerator::write_expr_cond_jump_if_compare(BranchType p_type, Variant::Operator p_operator, const Address &p_left, const Address &p_right, bool p_inverted) {
+	ERR_FAIL_COND(!can_write_expr_cond_jump_if_compare(p_operator, p_left, p_right));
+	const bool is_int = _is_cond_compare_type(p_left, Variant::INT);
+	// The instruction jumps when the comparison has the value stored with it. TAKEN jumps when the condition is true,
+	// NOT_TAKEN when it is false; an inverted condition is true when the comparison is false.
+	const bool jump_on = (p_type == BranchType::TAKEN) != p_inverted;
+
+	int opcode = 0;
+	switch (p_operator) {
+		case Variant::OP_EQUAL:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_EQ : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_EQ;
+			break;
+		case Variant::OP_NOT_EQUAL:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_NE : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_NE;
+			break;
+		case Variant::OP_LESS:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_LT : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_LT;
+			break;
+		case Variant::OP_LESS_EQUAL:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_LE : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_LE;
+			break;
+		case Variant::OP_GREATER:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_GT : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_GT;
+			break;
+		default: // OP_GREATER_EQUAL
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_GE : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_GE;
+			break;
+	}
+	append_opcode((GDScriptFunction::Opcode)opcode);
+	append(p_left);
+	append(p_right);
+	append(jump_on ? 1 : 0);
+	expr_cond_jumps[p_type].push_back(opcodes.size());
+	append(0);
+}
+
 void GDScriptByteCodeGenerator::write_expr_cond_jump(BranchType p_type) {
 	append_opcode(GDScriptFunction::OPCODE_JUMP);
 	expr_cond_jumps[p_type].push_back(opcodes.size());
@@ -1831,12 +1887,8 @@ void GDScriptByteCodeGenerator::start_while_condition() {
 	start_expr_cond_buffer(BranchType::NOT_TAKEN);
 }
 
-void GDScriptByteCodeGenerator::write_while(const Address &p_condition, bool p_inverted) {
-	// Condition check.
-	if (p_condition.mode != Address::NIL) {
-		write_expr_cond_jump_if(BranchType::NOT_TAKEN, p_condition, p_inverted);
-	}
-	// The loop body starts here.
+void GDScriptByteCodeGenerator::write_while() {
+	// The loop body starts here, after the jumps out of the condition.
 	flush_expr_cond_buffer(BranchType::TAKEN);
 }
 

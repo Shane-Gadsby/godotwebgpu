@@ -1059,6 +1059,138 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 
 				incr = 3;
 			} break;
+			case OPCODE_JUMP_IF_INT_EQ: {
+				text += "jump-if-int-eq ";
+				text += DADDR(1);
+				text += " == ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_INT_NE: {
+				text += "jump-if-int-ne ";
+				text += DADDR(1);
+				text += " != ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_INT_LT: {
+				text += "jump-if-int-lt ";
+				text += DADDR(1);
+				text += " < ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_INT_LE: {
+				text += "jump-if-int-le ";
+				text += DADDR(1);
+				text += " <= ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_INT_GT: {
+				text += "jump-if-int-gt ";
+				text += DADDR(1);
+				text += " > ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_INT_GE: {
+				text += "jump-if-int-ge ";
+				text += DADDR(1);
+				text += " >= ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_FLOAT_EQ: {
+				text += "jump-if-float-eq ";
+				text += DADDR(1);
+				text += " == ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_FLOAT_NE: {
+				text += "jump-if-float-ne ";
+				text += DADDR(1);
+				text += " != ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_FLOAT_LT: {
+				text += "jump-if-float-lt ";
+				text += DADDR(1);
+				text += " < ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_FLOAT_LE: {
+				text += "jump-if-float-le ";
+				text += DADDR(1);
+				text += " <= ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_FLOAT_GT: {
+				text += "jump-if-float-gt ";
+				text += DADDR(1);
+				text += " > ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
+			case OPCODE_JUMP_IF_FLOAT_GE: {
+				text += "jump-if-float-ge ";
+				text += DADDR(1);
+				text += " >= ";
+				text += DADDR(2);
+				text += _code_ptr[ip + 3] ? " is true" : " is false";
+				text += " to ";
+				text += itos(_code_ptr[ip + 4]);
+
+				incr = 5;
+			} break;
 			case OPCODE_JUMP_TO_DEF_ARGUMENT: {
 				text += "jump-to-default-argument ";
 

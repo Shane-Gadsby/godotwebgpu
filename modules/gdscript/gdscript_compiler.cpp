@@ -933,17 +933,12 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 			gen->start_expr_cond_buffer(GDScriptCodeGenerator::BranchType::TAKEN);
 			gen->start_expr_cond_buffer(GDScriptCodeGenerator::BranchType::NOT_TAKEN);
 
-			bool condition_inverted = false;
-			GDScriptCodeGenerator::Address condition = _parse_expression_cond(codegen, r_error, ternary->condition, condition_inverted);
+			CondTest condition = _parse_expression_cond(codegen, r_error, ternary->condition);
 			if (r_error) {
 				return GDScriptCodeGenerator::Address();
 			}
-			if (condition.mode != GDScriptCodeGenerator::Address::NIL) {
-				gen->write_expr_cond_jump_if(GDScriptCodeGenerator::BranchType::NOT_TAKEN, condition, condition_inverted);
-
-				if (condition.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-					gen->pop_temporary();
-				}
+			if (condition.is_pending()) {
+				_write_cond_jump(codegen, GDScriptCodeGenerator::BranchType::NOT_TAKEN, condition);
 			}
 
 			// The true expression starts here.
@@ -1447,24 +1442,38 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 	}
 }
 
+// Writes the jump for a condition parsed by `_parse_expression_cond()` and releases its temporaries.
+void GDScriptCompiler::_write_cond_jump(CodeGen &codegen, GDScriptCodeGenerator::BranchType p_type, const CondTest &p_test) {
+	GDScriptCodeGenerator *gen = codegen.generator;
+	if (p_test.compare) {
+		gen->write_expr_cond_jump_if_compare(p_type, p_test.compare_op, p_test.value, p_test.right, p_test.inverted);
+	} else {
+		gen->write_expr_cond_jump_if(p_type, p_test.value, p_test.inverted);
+	}
+	for (int i = 0; i < p_test.temporaries; i++) {
+		gen->pop_temporary();
+	}
+}
+
 // This function is an optimized version of `_parse_expression` when the result will be used as a jump condition.
 //
 // It optimizes the expansion of logical operators to jump directly to where they need to go instead of setting a boolean value.
 // `NOT_TAKEN` jumps are used when the expression is `false` and `TAKEN` jumps are used when the expression is `true`.
 //
 // It supports `OP_LOGIC_AND`, `OP_LOGIC_OR` and `OP_LOGIC_NOT` (the latter two by De Morgan's laws, so `not (a and b)` is `not a or not b`,
-// with the same operands evaluated in the same order). All other expression types will defer to `_parse_expression`.
+// with the same operands evaluated in the same order), and compares two ints or two floats in the jump instruction itself.
+// All other expression types will defer to `_parse_expression`.
 //
 // Use `start_expr_cond_buffer` before calling this. Then call `flush_expr_cond_buffer` afterwards to patch all the jump locations.
 //
-// When this function returns a valid Address, the result of the expression is stored there, and `r_inverted` tells whether the
-// expression is true when that value is false (a `not` that needed no instruction of its own). Otherwise, success (TAKEN) may fall-through.
-GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression_cond(CodeGen &codegen, Error &r_error, const GDScriptParser::ExpressionNode *p_expression, bool &r_inverted, bool p_negate) {
-	r_inverted = false;
+// The returned `CondTest` is what is left to test with `_write_cond_jump()`; if it is not `is_pending()`, success (TAKEN) falls through.
+GDScriptCompiler::CondTest GDScriptCompiler::_parse_expression_cond(CodeGen &codegen, Error &r_error, const GDScriptParser::ExpressionNode *p_expression, bool p_negate) {
+	CondTest test;
 
 	if (p_expression->is_constant && !(p_expression->type_constraint.is_meta_type && p_expression->type_constraint.kind == GDScriptParser::DataType::CLASS)) {
-		r_inverted = p_negate;
-		return codegen.add_constant(p_expression->reduced_value);
+		test.value = codegen.add_constant(p_expression->reduced_value);
+		test.inverted = p_negate;
+		return test;
 	}
 
 	GDScriptCodeGenerator *gen = codegen.generator;
@@ -1473,7 +1482,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression_cond(CodeGen 
 		const GDScriptParser::UnaryOpNode *unary = static_cast<const GDScriptParser::UnaryOpNode *>(p_expression);
 		if (unary->operation == GDScriptParser::UnaryOpNode::OP_LOGIC_NOT && unary->variant_op == Variant::OP_NOT) {
 			// `not x` is true exactly when `x` is false, for every type (the `not` operator and `booleanize()` agree).
-			return _parse_expression_cond(codegen, r_error, unary->operand, r_inverted, !p_negate);
+			return _parse_expression_cond(codegen, r_error, unary->operand, !p_negate);
 		}
 	}
 
@@ -1496,53 +1505,41 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression_cond(CodeGen 
 				// Meanwhile when left operand is `true`, we still need to check the right operand
 				// so we patch TAKEN jumps to the right operand.
 				gen->start_expr_cond_buffer(GDScriptCodeGenerator::BranchType::TAKEN);
-				bool left_inverted = false;
-				GDScriptCodeGenerator::Address left_addr = _parse_expression_cond(codegen, r_error, binary->left_operand, left_inverted, p_negate);
+				CondTest left = _parse_expression_cond(codegen, r_error, binary->left_operand, p_negate);
 				if (r_error) {
-					return GDScriptCodeGenerator::Address();
+					return CondTest();
 				}
-				if (left_addr.mode != GDScriptCodeGenerator::Address::NIL) {
+				if (left.is_pending()) {
 					// Check the result, if false, take NOT_TAKEN jump shortcut.
 					// True falls-through to right operand.
-					gen->write_expr_cond_jump_if(GDScriptCodeGenerator::BranchType::NOT_TAKEN, left_addr, left_inverted);
-					if (left_addr.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-						gen->pop_temporary();
-					}
+					_write_cond_jump(codegen, GDScriptCodeGenerator::BranchType::NOT_TAKEN, left);
 				}
 				// Right operand starts here. Patch all left `true` jumps here.
 				gen->flush_expr_cond_buffer(GDScriptCodeGenerator::BranchType::TAKEN);
 
-				bool right_inverted = false;
-				GDScriptCodeGenerator::Address right_addr = _parse_expression_cond(codegen, r_error, binary->right_operand, right_inverted, p_negate);
+				CondTest right = _parse_expression_cond(codegen, r_error, binary->right_operand, p_negate);
 				if (r_error) {
-					return GDScriptCodeGenerator::Address();
+					return CondTest();
 				}
-				if (right_addr.mode != GDScriptCodeGenerator::Address::NIL) {
+				if (right.is_pending()) {
 					// `false` jumps to else branch, `true` falls-through.
-					gen->write_expr_cond_jump_if(GDScriptCodeGenerator::BranchType::NOT_TAKEN, right_addr, right_inverted);
-					if (right_addr.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-						gen->pop_temporary();
-					}
+					_write_cond_jump(codegen, GDScriptCodeGenerator::BranchType::NOT_TAKEN, right);
 				}
 				// No result stored, all handled through jumps.
-				return GDScriptCodeGenerator::Address();
+				return CondTest();
 			} break;
 			case GDScriptParser::BinaryOpNode::OP_LOGIC_OR: {
 				// Short-circuit when left operand is `true`. We don't touch TAKEN jumps.
 				// Meanwhile when left operand is `false`, we still need to check the right operand
 				// so we patch NOT_TAKEN jumps to the right operand.
 				gen->start_expr_cond_buffer(GDScriptCodeGenerator::BranchType::NOT_TAKEN);
-				bool left_inverted = false;
-				GDScriptCodeGenerator::Address left_addr = _parse_expression_cond(codegen, r_error, binary->left_operand, left_inverted, p_negate);
+				CondTest left = _parse_expression_cond(codegen, r_error, binary->left_operand, p_negate);
 				if (r_error) {
-					return GDScriptCodeGenerator::Address();
+					return CondTest();
 				}
-				if (left_addr.mode != GDScriptCodeGenerator::Address::NIL) {
+				if (left.is_pending()) {
 					// Let `false` fall-through and when `true` take shortcut jump.
-					gen->write_expr_cond_jump_if(GDScriptCodeGenerator::BranchType::TAKEN, left_addr, left_inverted);
-					if (left_addr.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-						gen->pop_temporary();
-					}
+					_write_cond_jump(codegen, GDScriptCodeGenerator::BranchType::TAKEN, left);
 				} else {
 					// In the case that left operand is `true` and falls-through, we unconditionally go to TAKEN branch.
 					gen->write_expr_cond_jump(GDScriptCodeGenerator::BranchType::TAKEN);
@@ -1550,29 +1547,67 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression_cond(CodeGen 
 				// Right operand starts here. Patch all left `false` jumps here.
 				gen->flush_expr_cond_buffer(GDScriptCodeGenerator::BranchType::NOT_TAKEN);
 
-				bool right_inverted = false;
-				GDScriptCodeGenerator::Address right_addr = _parse_expression_cond(codegen, r_error, binary->right_operand, right_inverted, p_negate);
+				CondTest right = _parse_expression_cond(codegen, r_error, binary->right_operand, p_negate);
 				if (r_error) {
-					return GDScriptCodeGenerator::Address();
+					return CondTest();
 				}
-				if (right_addr.mode != GDScriptCodeGenerator::Address::NIL) {
+				if (right.is_pending()) {
 					// `false` jumps to NOT_TAKEN branch, `true` falls-through.
-					gen->write_expr_cond_jump_if(GDScriptCodeGenerator::BranchType::NOT_TAKEN, right_addr, right_inverted);
-					if (right_addr.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-						gen->pop_temporary();
-					}
+					_write_cond_jump(codegen, GDScriptCodeGenerator::BranchType::NOT_TAKEN, right);
 				}
 				// No result stored, all handled through jumps.
-				return GDScriptCodeGenerator::Address();
+				return CondTest();
+			} break;
+			case GDScriptParser::BinaryOpNode::OP_COMP_EQUAL:
+			case GDScriptParser::BinaryOpNode::OP_COMP_NOT_EQUAL:
+			case GDScriptParser::BinaryOpNode::OP_COMP_LESS:
+			case GDScriptParser::BinaryOpNode::OP_COMP_LESS_EQUAL:
+			case GDScriptParser::BinaryOpNode::OP_COMP_GREATER:
+			case GDScriptParser::BinaryOpNode::OP_COMP_GREATER_EQUAL: {
+				// Same as `_parse_expression()`: the result is reserved first, then the operands are evaluated.
+				GDScriptCodeGenerator::Address result = codegen.add_temporary(_gdtype_from_datatype(binary->type_constraint, codegen.script));
+				GDScriptCodeGenerator::Address left_operand = _parse_expression(codegen, r_error, binary->left_operand);
+				if (r_error) {
+					return CondTest();
+				}
+				GDScriptCodeGenerator::Address right_operand = _parse_expression(codegen, r_error, binary->right_operand);
+				if (r_error) {
+					return CondTest();
+				}
+
+				if (gen->can_write_expr_cond_jump_if_compare(binary->variant_op, left_operand, right_operand)) {
+					// Compare in the jump. The result is not used, it is only reserved to release the temporaries in order.
+					test.value = left_operand;
+					test.right = right_operand;
+					test.compare = true;
+					test.compare_op = binary->variant_op;
+					test.inverted = p_negate;
+					test.temporaries = 1 + (left_operand.mode == GDScriptCodeGenerator::Address::TEMPORARY ? 1 : 0) + (right_operand.mode == GDScriptCodeGenerator::Address::TEMPORARY ? 1 : 0);
+					return test;
+				}
+
+				gen->write_binary_operator(result, binary->variant_op, left_operand, right_operand);
+
+				if (right_operand.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
+					gen->pop_temporary();
+				}
+				if (left_operand.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
+					gen->pop_temporary();
+				}
+				test.value = result;
+				test.inverted = p_negate;
+				test.temporaries = 1;
+				return test;
 			} break;
 			default:
 				break;
 		}
 	}
 	// Unhandled case.
-	GDScriptCodeGenerator::Address result = _parse_expression(codegen, r_error, p_expression);
-	r_inverted = p_negate;
-	return result;
+	test.value = _parse_expression(codegen, r_error, p_expression);
+	test.inverted = p_negate;
+	test.temporaries = test.value.mode == GDScriptCodeGenerator::Address::TEMPORARY ? 1 : 0;
+	return test;
 }
 
 // The constant a match pattern compares the value with, when the branch can test it with jumps: a literal, or an expression
@@ -2304,20 +2339,15 @@ Error GDScriptCompiler::_parse_block(CodeGen &codegen, const GDScriptParser::Sui
 				// NOT_TAKEN jumps to false_block
 				gen->start_expr_cond_buffer(GDScriptCodeGenerator::BranchType::NOT_TAKEN);
 
-				bool condition_inverted = false;
-				GDScriptCodeGenerator::Address condition = _parse_expression_cond(codegen, err, if_n->condition, condition_inverted);
+				CondTest condition = _parse_expression_cond(codegen, err, if_n->condition);
 				if (err) {
 					return err;
 				}
 
-				if (condition.mode != GDScriptCodeGenerator::Address::NIL) {
+				if (condition.is_pending()) {
 					// Check the result of the condition. We choose to jump false to the else branch
 					// and let true fall-through.
-					gen->write_expr_cond_jump_if(GDScriptCodeGenerator::BranchType::NOT_TAKEN, condition, condition_inverted);
-
-					if (condition.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-						codegen.generator->pop_temporary();
-					}
+					_write_cond_jump(codegen, GDScriptCodeGenerator::BranchType::NOT_TAKEN, condition);
 				}
 
 				// Our if branch starts here. Patch all taken jumps.
@@ -2435,17 +2465,15 @@ Error GDScriptCompiler::_parse_block(CodeGen &codegen, const GDScriptParser::Sui
 
 				gen->start_while_condition();
 
-				bool condition_inverted = false;
-				GDScriptCodeGenerator::Address condition = _parse_expression_cond(codegen, err, while_n->condition, condition_inverted);
+				CondTest condition = _parse_expression_cond(codegen, err, while_n->condition);
 				if (err) {
 					return err;
 				}
 
-				gen->write_while(condition, condition_inverted);
-
-				if (condition.mode == GDScriptCodeGenerator::Address::TEMPORARY) {
-					codegen.generator->pop_temporary();
+				if (condition.is_pending()) {
+					_write_cond_jump(codegen, GDScriptCodeGenerator::BranchType::NOT_TAKEN, condition);
 				}
+				gen->write_while();
 
 				// Loop variables must be cleared even when `break`/`continue` is used.
 				List<GDScriptCodeGenerator::Address> loop_locals = _add_block_locals(codegen, while_n->loop);

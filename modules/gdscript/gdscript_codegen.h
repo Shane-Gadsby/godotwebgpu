@@ -97,6 +97,10 @@ public:
 	// If TAKEN, jumps on p_condition = true, when NOT_TAKEN, jumps on p_condition = false.
 	// With `p_inverted` the test is the other way round: the value of `p_condition` stands for `not` the expression.
 	virtual void write_expr_cond_jump_if(BranchType p_type, const Address &p_condition, bool p_inverted = false) = 0;
+	// Like `write_expr_cond_jump_if()` for the comparison `p_left p_operator p_right` of two ints or two floats
+	// (see `can_write_expr_cond_jump_if_compare()`), with the comparison and the jump in one instruction.
+	virtual bool can_write_expr_cond_jump_if_compare(Variant::Operator p_operator, const Address &p_left, const Address &p_right) const = 0;
+	virtual void write_expr_cond_jump_if_compare(BranchType p_type, Variant::Operator p_operator, const Address &p_left, const Address &p_right, bool p_inverted) = 0;
 	// Writes an unconditional jump. Useful to handle fall-throughs.
 	virtual void write_expr_cond_jump(BranchType p_type) = 0;
 	// Marks the end of the success block. Similar to `write_else`.
@@ -171,7 +175,7 @@ public:
 	virtual void write_for(const Address &p_variable, bool p_use_conversion, bool p_is_range) = 0;
 	virtual void write_endfor(bool p_is_range) = 0;
 	virtual void start_while_condition() = 0; // Used to allow a jump to the expression evaluation.
-	virtual void write_while(const Address &p_condition, bool p_inverted) = 0; // `p_condition` is NIL when the jumps already did the test.
+	virtual void write_while() = 0; // Marks the start of the body, after the jumps out of the condition.
 	virtual void write_endwhile() = 0;
 	virtual void write_break() = 0;
 	virtual void write_continue() = 0;

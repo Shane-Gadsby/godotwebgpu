@@ -285,6 +285,18 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_JUMP_IF_NOT, \
 		&&OPCODE_JUMP_TO_DEF_ARGUMENT, \
 		&&OPCODE_JUMP_IF_SHARED, \
+		&&OPCODE_JUMP_IF_INT_EQ, \
+		&&OPCODE_JUMP_IF_INT_NE, \
+		&&OPCODE_JUMP_IF_INT_LT, \
+		&&OPCODE_JUMP_IF_INT_LE, \
+		&&OPCODE_JUMP_IF_INT_GT, \
+		&&OPCODE_JUMP_IF_INT_GE, \
+		&&OPCODE_JUMP_IF_FLOAT_EQ, \
+		&&OPCODE_JUMP_IF_FLOAT_NE, \
+		&&OPCODE_JUMP_IF_FLOAT_LT, \
+		&&OPCODE_JUMP_IF_FLOAT_LE, \
+		&&OPCODE_JUMP_IF_FLOAT_GT, \
+		&&OPCODE_JUMP_IF_FLOAT_GE, \
 		&&OPCODE_RETURN, \
 		&&OPCODE_RETURN_TYPED_BUILTIN, \
 		&&OPCODE_RETURN_TYPED_ARRAY, \
@@ -2791,6 +2803,37 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				}
 			}
 			DISPATCH_OPCODE;
+
+			// A comparison of two ints (or two floats) fused with the jump: operands a, b, the result that jumps, the target.
+#define OPCODE_JUMP_IF_COMPARE(m_name, m_getter, m_op) \
+	OPCODE(m_name) { \
+		CHECK_SPACE(5); \
+		GET_VARIANT_PTR(a, 0); \
+		GET_VARIANT_PTR(b, 1); \
+		bool result = (*VariantInternal::m_getter(a))m_op(*VariantInternal::m_getter(b)); \
+		if (result == (_code_ptr[ip + 3] != 0)) { \
+			int to = _code_ptr[ip + 4]; \
+			GD_ERR_BREAK(to < 0 || to > _code_size); \
+			ip = to; \
+		} else { \
+			ip += 5; \
+		} \
+	} \
+	DISPATCH_OPCODE;
+
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_EQ, get_int, ==)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_NE, get_int, !=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_LT, get_int, <)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_LE, get_int, <=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_GT, get_int, >)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_GE, get_int, >=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_EQ, get_float, ==)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_NE, get_float, !=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_LT, get_float, <)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_LE, get_float, <=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_GT, get_float, >)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_GE, get_float, >=)
+#undef OPCODE_JUMP_IF_COMPARE
 
 			OPCODE(OPCODE_JUMP_TO_DEF_ARGUMENT) {
 				CHECK_SPACE(2);
