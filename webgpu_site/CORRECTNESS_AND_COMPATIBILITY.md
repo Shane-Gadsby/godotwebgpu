@@ -388,7 +388,7 @@ SPIR-V → WGSL is SPIRV-Cross's WGSL backend (`thirdparty/spirv-cross-wgsl`, Lu
   unpatched 6.0.12 with a real GDExtension running `EM_ASM` on workers: 10 of 10
   boots, debug and release, 0 page errors (`webgpu_notes/TASKS.md` §4.112). Since 2026-10-16 threaded
   builds (with and without dlink) are exercised on real hardware with the
-  separate render thread (then the default for thread-enabled exports, now opt-in,
+  separate render thread (the default for thread-enabled exports,
   `variant/separate_render_thread`):
   cameraSim, the heavy Forward+ scene, the platformer and four benchmark scenes
   at the display cap on Chrome and Firefox, quit clean. See

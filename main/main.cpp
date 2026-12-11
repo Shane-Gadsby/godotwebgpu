@@ -3593,8 +3593,8 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 	if (OS::get_singleton()->_separate_thread_render) {
 #ifdef WEB_ENABLED
-		// The web's render thread is this fork's own (DisplayServerWeb, webgpu_notes/TASKS.md 2.5), opt-in for
-		// thread-enabled exports (the "variant/separate_render_thread" export option, off by default since 2.91).
+		// The web's render thread is this fork's own (DisplayServerWeb, webgpu_notes/TASKS.md 2.5), on by
+		// default for thread-enabled exports (the "variant/separate_render_thread" export option).
 		print_verbose("Rendering on a separate thread.");
 #else
 		WARN_PRINT("The separate rendering thread feature is experimental. Feel free to try it since it will eventually become a stable feature.\n"
