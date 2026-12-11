@@ -15,7 +15,8 @@ const server = http.createServer((req, res) => {
 		res.writeHead(404).end();
 		return;
 	}
-	res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+	// Cross-origin isolated: performance.now() then ticks in microseconds, not 100 us steps (Time.get_ticks_usec reads it).
+	res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' });
 	fs.createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
