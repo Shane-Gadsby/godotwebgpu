@@ -70,7 +70,8 @@ struct PaintOp {
 	Shadow shadow;
 	int gradient_index = -1; // into DisplayList::gradients
 	RID texture; // PAINT_IMAGE
-	Rect2 src_rect;
+	Rect2 src_rect; // PAINT_IMAGE: the texture region in px. PAINT_GRADIENT: the gradient box (one tile), view space.
+	uint8_t repeat_flags = 0; // PAINT_GRADIENT: bit 0 repeats the tile in x, bit 1 in y. Added by the view package.
 	int text_fragment = -1; // PAINT_TEXT: index into the box's text_fragments
 	float opacity = 1.0f; // PAINT_PUSH_LAYER
 	Transform2D transform; // PAINT_PUSH_LAYER

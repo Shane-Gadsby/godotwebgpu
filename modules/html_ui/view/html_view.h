@@ -1,0 +1,271 @@
+#pragma once
+
+#include "../layout/layout_tree.h"
+#include "../paint/canvas_painter.h"
+#include "../paint/display_list.h"
+#include "../style/style_engine.h"
+#include "css_style_sheet.h"
+#include "html_document.h"
+#include "html_element.h"
+#include "html_event.h"
+
+#include "core/templates/hash_map.h"
+#include "scene/gui/control.h"
+
+// The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
+// (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
+// events. See modules/html_ui/DESIGN.md.
+class HtmlView : public Control {
+	GDCLASS(HtmlView, Control);
+
+public:
+	enum Direction {
+		DIR_UP,
+		DIR_DOWN,
+		DIR_LEFT,
+		DIR_RIGHT,
+	};
+
+	struct NodeRef {
+		HtmlUI::NodeId id = HtmlUI::INVALID_NODE;
+		uint32_t generation = 0;
+	};
+
+private:
+	friend class HtmlElement;
+	friend class HtmlEvent;
+
+	struct Listener {
+		StringName type;
+		Callable callable;
+		bool capture = false;
+	};
+
+	// An `on:<type>="method"` binding, resolved once and cached per element and type.
+	struct OnHandler {
+		String method; // The attribute value this was resolved from.
+		Callable callable; // Invalid when the method was not found (warned once).
+		ObjectID object;
+	};
+
+	// ---- Properties ----
+	Ref<HtmlDocument> document;
+	Vector<Ref<CssStyleSheet>> stylesheets;
+	bool user_agent_stylesheet = true;
+	bool focus_on_click = true;
+	String base_path;
+
+	// ---- The pipeline ----
+	HtmlUI::Dom dom;
+	HtmlUI::StyleEngine style_engine;
+	HtmlUI::StyleResult style_result;
+	HtmlUI::LayoutEngine layout_engine;
+	HtmlUI::LayoutEngine measure_engine;
+	HtmlUI::LayoutTree layout_tree;
+	HtmlUI::LayoutTree measure_tree;
+	HtmlUI::DisplayList display_list;
+	HtmlUI::CanvasPainter painter;
+
+	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
+	uint32_t epoch = 1;
+
+	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
+	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
+	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
+	bool sheets_dirty = true;
+
+	bool style_full = true;
+	bool layout_forced = true;
+	bool paint_forced = true;
+	bool update_queued = false;
+	bool updating = false;
+	bool animating = false;
+	double anim_time = 0.0;
+	uint64_t seen_version = UINT64_MAX;
+	bool min_size_requested = false;
+	Size2 min_size_cache;
+	HtmlUI::MediaEnvironment last_env;
+	bool env_valid = false;
+	bool gamepad_connected = false;
+	Size2 laid_out_size = Size2(-1, -1);
+
+	// ---- Scrolling ----
+	HashMap<HtmlUI::NodeId, Vector2> scroll_positions;
+	Vector2 document_scroll;
+	struct TouchScroll {
+		bool active = false;
+		int index = -1;
+		HtmlUI::BoxId box = HtmlUI::INVALID_BOX;
+		Vector2 velocity; // px per second
+		bool inertia = false;
+	} touch;
+
+	// ---- Elements handed to scripts ----
+	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
+
+	// ---- Events ----
+	HashMap<HtmlUI::NodeId, Vector<Listener>> listeners;
+	HashMap<HtmlUI::NodeId, HashMap<StringName, OnHandler>> on_handlers;
+
+	NodeRef hovered;
+	NodeRef focused;
+	NodeRef remembered_focus; // restored when the Godot control regains focus
+	NodeRef pressed_target[3];
+	NodeRef active_chain;
+	Vector2 last_mouse_pos;
+	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
+	bool slots_checked = false;
+	bool keyboard_modality = false;
+	bool last_press_double = false;
+	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
+
+	// ---- Internals ----
+	void _on_document_changed();
+	void _on_sheet_changed();
+	void _on_joy_changed(int p_device, bool p_connected);
+	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
+	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
+	void _collect_document_sheets();
+	void _rebuild_sheet_entries();
+	HtmlUI::MediaEnvironment _make_environment() const;
+	String _document_path() const;
+
+	void _clear_interaction_state();
+	void _update(bool p_force);
+	void _frame(double p_delta);
+	void _apply_scroll_offsets();
+	void _position_slots();
+	void _update_min_size();
+	void _scan_and_clear_dirty(uint8_t &r_flags, bool p_clear);
+
+	bool _alive(const NodeRef &p_ref) const { return p_ref.id != HtmlUI::INVALID_NODE && dom.is_alive(p_ref.id, p_ref.generation); }
+	NodeRef _ref(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _node_at(const Vector2 &p_pos) const;
+	HtmlUI::NodeId _element_of(HtmlUI::NodeId p_node) const; // text nodes -> their parent element
+	HtmlUI::NodeId _root_element() const { return dom.get_document_element(); }
+
+	// Events (html_view_input.cpp)
+	Ref<HtmlEvent> _new_event(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable) const;
+	void _call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event);
+	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_on_attr, int p_phase);
+	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
+	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
+	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
+	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
+	void _set_active_chain(HtmlUI::NodeId p_node, bool p_on);
+	void _mouse_button(const Ref<InputEventMouseButton> &p_event);
+	void _mouse_motion(const Ref<InputEventMouseMotion> &p_event);
+	void _wheel(const Ref<InputEventMouseButton> &p_event);
+	void _key_event(const Ref<InputEventKey> &p_event);
+	void _touch_event(const Ref<InputEvent> &p_event);
+	bool _handle_nav_action(const Ref<InputEvent> &p_event);
+	void _activate(HtmlUI::NodeId p_node, bool p_from_keyboard);
+	void _default_click_action(HtmlUI::NodeId p_node);
+	void _text_input(HtmlUI::NodeId p_node, const Ref<InputEventKey> &p_event);
+	void _set_checked(HtmlUI::NodeId p_node, bool p_checked);
+
+	// Focus
+	bool _is_focusable(HtmlUI::NodeId p_node) const;
+	int _tab_index(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _focusable_ancestor(HtmlUI::NodeId p_node) const;
+	void _collect_focusable(bool p_tab_order_only, LocalVector<HtmlUI::NodeId> &r_nodes) const;
+	void _set_focus(HtmlUI::NodeId p_node, bool p_visible);
+	Rect2 _focus_rect(HtmlUI::NodeId p_node) const;
+
+	// Scroll helpers
+	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
+	HtmlUI::BoxId _find_scroll_box(HtmlUI::NodeId p_start, const Vector2 &p_delta) const;
+	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta);
+	Vector2 _scroll_of_ancestors(HtmlUI::BoxId p_box) const;
+
+	bool _fire_mouse(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
+	Rect2 _rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	void _sync_form_state(HtmlUI::NodeId p_node);
+	bool _is_text_input(HtmlUI::NodeId p_node) const;
+	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
+	bool _scroll_for_key(const Ref<InputEventKey> &p_event);
+
+protected:
+	static void _bind_methods();
+	void _notification(int p_what);
+	virtual Size2 get_minimum_size() const override;
+	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
+
+public:
+	virtual void gui_input(const Ref<InputEvent> &p_event) override;
+
+protected:
+
+public:
+	// ---- Script API ----
+	void set_document(const Ref<HtmlDocument> &p_document);
+	Ref<HtmlDocument> get_document() const { return document; }
+	void set_stylesheets(const TypedArray<CssStyleSheet> &p_sheets);
+	TypedArray<CssStyleSheet> get_stylesheets() const;
+	void set_user_agent_stylesheet(bool p_enabled);
+	bool get_user_agent_stylesheet() const { return user_agent_stylesheet; }
+	void set_focus_on_click(bool p_enabled) { focus_on_click = p_enabled; }
+	bool get_focus_on_click() const { return focus_on_click; }
+
+	void load_html_string(const String &p_html, const String &p_base_path = "");
+	void add_stylesheet_string(const String &p_css);
+	void clear_stylesheet_strings();
+
+	Ref<HtmlElement> get_document_element();
+	Ref<HtmlElement> get_body();
+	Ref<HtmlElement> get_element_by_id(const String &p_id);
+	Ref<HtmlElement> query_selector(const String &p_selectors);
+	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
+	Ref<HtmlElement> create_element(const String &p_tag);
+	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
+	Dictionary dump_layout();
+	void update_now();
+	Ref<HtmlElement> get_focused_element();
+	void set_scroll_offset(const Vector2 &p_offset);
+	Vector2 get_scroll_offset() const { return document_scroll; }
+
+	// ---- Native API (HtmlElement, tests, other packages) ----
+	HtmlUI::Dom &get_dom() { return dom; }
+	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
+	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
+	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
+	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
+	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	uint32_t get_epoch() const { return epoch; }
+	String get_base_path() const { return base_path; }
+
+	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
+	Ref<HtmlElement> get_element_handle(HtmlUI::NodeId p_node, uint32_t p_generation = UINT32_MAX);
+	bool is_handle_valid(HtmlUI::NodeId p_node, uint32_t p_generation, uint32_t p_epoch) const;
+
+	// Dispatches a prepared event (DOM Standard section 2.9). Returns false when preventDefault() was called.
+	bool dispatch_event(const Ref<HtmlEvent> &p_event, HtmlUI::NodeId p_target);
+	void add_listener(HtmlUI::NodeId p_node, const StringName &p_type, const Callable &p_callable, bool p_capture);
+	void remove_listener(HtmlUI::NodeId p_node, const StringName &p_type, const Callable &p_callable, bool p_capture);
+
+	void focus_node(HtmlUI::NodeId p_node, bool p_focus_visible = false);
+	void blur_node(HtmlUI::NodeId p_node);
+	HtmlUI::NodeId get_focused_node() const { return _alive(focused) ? focused.id : HtmlUI::INVALID_NODE; }
+	void click_node(HtmlUI::NodeId p_node);
+	bool navigate_tab(bool p_backward);
+	bool navigate_spatial(Direction p_direction);
+	void scroll_node_into_view(HtmlUI::NodeId p_node);
+	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
+	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
+	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
+	void notify_subtree_removed(HtmlUI::NodeId p_root);
+	// Marks a style/link element change: the sheets are collected again before the next update.
+	void note_node_changed(HtmlUI::NodeId p_node);
+	void queue_update();
+	// Whether a mutation made through the API changed anything the sheets depend on.
+	void invalidate_sheets() {
+		sheets_dirty = true;
+		queue_update();
+	}
+	void process_frame_for_test(double p_delta) { _frame(p_delta); }
+
+	HtmlView();
+	~HtmlView();
+};
+
+VARIANT_ENUM_CAST(HtmlView::Direction);

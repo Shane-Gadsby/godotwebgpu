@@ -1,0 +1,88 @@
+#include "html_ui_resource_format.h"
+
+#include "css_style_sheet.h"
+#include "html_document.h"
+
+#include "core/io/file_access.h"
+
+Ref<Resource> ResourceFormatLoaderHtmlUI::load(const String &p_path, const String &p_original_path, Error *r_error, bool p_use_sub_threads, float *r_progress, CacheMode p_cache_mode) {
+	if (r_error) {
+		*r_error = ERR_FILE_CANT_OPEN;
+	}
+	if (!FileAccess::exists(p_path)) {
+		if (r_error) {
+			*r_error = ERR_FILE_NOT_FOUND;
+		}
+		return Ref<Resource>();
+	}
+	const String text = FileAccess::get_file_as_string(p_path);
+	Ref<Resource> result;
+	if (p_path.has_extension("css")) {
+		Ref<CssStyleSheet> sheet;
+		sheet.instantiate();
+		sheet->set_path_cache(p_original_path.is_empty() ? p_path : p_original_path);
+		sheet->set_source(text);
+		result = sheet;
+	} else {
+		Ref<HtmlDocument> doc;
+		doc.instantiate();
+		doc->set_source(text);
+		result = doc;
+	}
+	if (r_error) {
+		*r_error = OK;
+	}
+	return result;
+}
+
+void ResourceFormatLoaderHtmlUI::get_recognized_extensions(List<String> *p_extensions) const {
+	p_extensions->push_back("html");
+	p_extensions->push_back("css");
+}
+
+bool ResourceFormatLoaderHtmlUI::handles_type(const String &p_type) const {
+	return p_type == "HtmlDocument" || p_type == "CssStyleSheet";
+}
+
+String ResourceFormatLoaderHtmlUI::get_resource_type(const String &p_path) const {
+	if (p_path.has_extension("html")) {
+		return "HtmlDocument";
+	}
+	if (p_path.has_extension("css")) {
+		return "CssStyleSheet";
+	}
+	return "";
+}
+
+Error ResourceFormatSaverHtmlUI::save(const Ref<Resource> &p_resource, const String &p_path, uint32_t p_flags) {
+	String source;
+	Ref<HtmlDocument> doc = p_resource;
+	Ref<CssStyleSheet> sheet = p_resource;
+	if (doc.is_valid()) {
+		source = doc->get_source();
+	} else if (sheet.is_valid()) {
+		source = sheet->get_source();
+	} else {
+		return ERR_INVALID_PARAMETER;
+	}
+	Error err;
+	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE, &err);
+	ERR_FAIL_COND_V_MSG(err != OK, err, vformat("Cannot save '%s'.", p_path));
+	file->store_string(source);
+	if (file->get_error() != OK && file->get_error() != ERR_FILE_EOF) {
+		return ERR_CANT_CREATE;
+	}
+	return OK;
+}
+
+void ResourceFormatSaverHtmlUI::get_recognized_extensions(const Ref<Resource> &p_resource, List<String> *p_extensions) const {
+	if (Object::cast_to<HtmlDocument>(*p_resource)) {
+		p_extensions->push_back("html");
+	} else if (Object::cast_to<CssStyleSheet>(*p_resource)) {
+		p_extensions->push_back("css");
+	}
+}
+
+bool ResourceFormatSaverHtmlUI::recognize(const Ref<Resource> &p_resource) const {
+	return Object::cast_to<HtmlDocument>(*p_resource) || Object::cast_to<CssStyleSheet>(*p_resource);
+}

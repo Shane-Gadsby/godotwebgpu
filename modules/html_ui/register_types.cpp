@@ -30,11 +30,55 @@
 
 #include "register_types.h"
 
-// Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet,
-// their resource loaders and (editor builds) the editor plugin. See modules/html_ui/DESIGN.md.
+#include "paint/canvas_painter.h"
+#include "paint/display_list_builder.h"
+#include "view/css_style_sheet.h"
+#include "view/html_document.h"
+#include "view/html_element.h"
+#include "view/html_event.h"
+#include "view/html_ui_resource_format.h"
+#include "view/html_view.h"
+
+#include "core/object/class_db.h"
+
+// Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
+// and savers that make `.html` and `.css` text resources. See modules/html_ui/DESIGN.md.
+//
+// Editor note: the FileSystem dock lists the files with their class (HtmlDocument, CssStyleSheet) because a loader claims
+// the extension. Opening them as text in the script editor needs ScriptEditorPlugin::handles() and the script container's
+// handled resource types to know the two classes, as they do for JSON: that is the editor package's change.
+
+static Ref<ResourceFormatLoaderHtmlUI> resource_loader_html_ui;
+static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
 
 void initialize_html_ui_module(ModuleInitializationLevel p_level) {
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+	GDREGISTER_CLASS(HtmlDocument);
+	GDREGISTER_CLASS(CssStyleSheet);
+	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
+	GDREGISTER_CLASS(HtmlEvent);
+	GDREGISTER_CLASS(HtmlView);
+
+	resource_loader_html_ui.instantiate();
+	ResourceLoader::add_resource_format_loader(resource_loader_html_ui);
+	resource_saver_html_ui.instantiate();
+	ResourceSaver::add_resource_format_saver(resource_saver_html_ui);
 }
 
 void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+	if (resource_loader_html_ui.is_valid()) {
+		ResourceLoader::remove_resource_format_loader(resource_loader_html_ui);
+		resource_loader_html_ui.unref();
+	}
+	if (resource_saver_html_ui.is_valid()) {
+		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
+		resource_saver_html_ui.unref();
+	}
+	HtmlUI::CanvasPainter::free_shared_shader();
+	HtmlUI::html_ui_clear_image_cache();
 }
