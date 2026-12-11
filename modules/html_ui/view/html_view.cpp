@@ -500,6 +500,7 @@ void HtmlView::_apply_scroll_offsets() {
 			it->value = b.scroll_offset;
 		}
 	}
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 }
 
 Vector2 HtmlView::_max_scroll(BoxId p_box) const {
@@ -848,6 +849,7 @@ void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	if (!layout_tree.boxes.is_empty()) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
 	}
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	_position_slots();
 	paint_forced = true;
 	queue_update();

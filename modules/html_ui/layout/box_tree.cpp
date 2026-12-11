@@ -1080,8 +1080,14 @@ void FlowCtx::build() {
 		fix_up_container(*this, i);
 	}
 
+	tree.has_sticky = false;
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		if (b(i).style && b(i).type != BOX_TEXT && b(i).style->position == POSITION_STICKY) {
+			tree.has_sticky = true;
+		}
+	}
 	// Border-collapse tables: the grid lines' widths, from the styles alone.
-	for (uint32_t i = 0; i < count; i++) {
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
 		if (is_table_box(i) && b(i).style->border_collapse) {
 			resolve_collapsed_borders(i);
 		}

@@ -600,6 +600,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 		}
 	}
 	layout_tree.boxes[p_box].scroll_offset = target;
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	_position_slots();
 	paint_forced = true;
 	queue_update();

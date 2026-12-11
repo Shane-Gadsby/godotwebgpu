@@ -185,6 +185,9 @@ struct Box {
 	EdgeSizes border_override;
 	bool has_border_override = false;
 
+	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
+	Vector2 sticky_shift;
+
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
 	Rect2 margin_rect() const;
@@ -203,6 +206,8 @@ public:
 	// Split inlines: principal box -> the later pieces and the blocks between them. The principal box's border_rect is the
 	// union of all of them, as getBoundingClientRect() of such an element.
 	HashMap<BoxId, LocalVector<BoxId>> split_groups;
+	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
+	bool has_sticky = false;
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
@@ -245,6 +250,10 @@ public:
 
 	// The incremental part of layout() (layout_engine.cpp): lays out only the regions the DOM's DIRTY_LAYOUT_SELF bits point
 	// at. Returns false, leaving the tree to be rebuilt, when it cannot be sure the result equals a full layout.
+	// position: sticky (sticky_layout.cpp): moves every sticky box to where the current scroll offsets put it, relative to its
+	// nearest scroll container and bounded by its containing block. The view calls it after layout and whenever a scroll
+	// offset changes; boxes keep their static position plus Box::sticky_shift.
+	void apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
 	bool layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that
