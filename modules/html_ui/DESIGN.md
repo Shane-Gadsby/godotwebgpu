@@ -39,6 +39,13 @@ answer it marks the container's descendants for restyle and returns true: the vi
 formatting context and (inline-)size containment (`ComputedStyle::contained_axes()`, read by the block, flex, grid and
 intrinsic size code).
 
+Registered custom properties (`@property`) live in `RegisteredProperty` (syntax, inherits, computed initial value) in the
+style engine; `style/css_registered.cpp` parses `syntax` strings and computes and interpolates typed values as token lists.
+Animated custom properties are injected into the cascade through `ElementAnim::custom_applied`, so every `var()` reader and
+inheriting descendant follows them. Counters live in `layout/css_counters.{h,cpp}`, driven by the box-tree build in
+document order; `ComputedStyle` carries `counter_reset`, `counter_increment`, `counter_set` and `content_items`. A document
+with author counters lays out in full (`LayoutTree::counters_author`, `counters_exotic`); plain lists stay incremental.
+
 ## Contract headers
 
 These are shared between work packages. Change one only by asking the lead (say what and why in your report); adding a
