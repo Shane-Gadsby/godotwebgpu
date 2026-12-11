@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>counter_nested_headings</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+body{counter-reset:chapter}
+h1,h2,h3{margin:0;font-size:16px;font-weight:400}
+h1{counter-increment:chapter;counter-reset:section}
+h2{counter-increment:section;counter-reset:sub;margin-left:10px}
+h3{counter-increment:sub;margin-left:20px}
+h1::before{content:counter(chapter) ". "}
+h2::before{content:counter(chapter) "." counter(section) " "}
+h3::before{content:counter(chapter) "." counter(section) "." counter(sub) " "}
+</style>
+</head>
+<body>
+<h1 id="h1a">Intro</h1>
+<h2 id="h2a">Scope</h2>
+<h3 id="h3a">Goals</h3>
+<h3 id="h3b">Limits</h3>
+<h2 id="h2b">Terms</h2>
+<h1 id="h1b">Method</h1>
+<h2 id="h2c">Setup</h2>
+<h3 id="h3c">Tools</h3>
+<h2 id="h2d">Run</h2>
+<h2 id="h2e">Check</h2>
+<h2 id="h2f">Report</h2>
+<h2 id="h2g">Notes</h2>
+<h2 id="h2h">More</h2>
+<h2 id="h2i">Again</h2>
+<h2 id="h2j">Last</h2>
+<h3 id="h3d">Tail</h3>
+<h1 id="h1c">End</h1>
+</body>
+</html>

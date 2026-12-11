@@ -92,6 +92,32 @@ struct CustomResolver : VarLookup {
 	HashMap<StringName, int> state;
 	HashSet<StringName> invalid;
 	Vector<StringName> stack;
+	// Registered properties (@property): the registry, and the context their values are computed in.
+	const HashMap<StringName, RegisteredProperty> *registered = nullptr;
+	const StyleContext *ctx = nullptr;
+	// Registered values with font relative units, as they were declared: computed again once font-size is known.
+	HashMap<StringName, CssTokenList> font_dependent;
+
+	// The value of a registered property that is not declared, invalid or does not match its syntax.
+	void set_initial(const StringName &p_name, const RegisteredProperty &p_rp) {
+		if (p_rp.has_initial) {
+			out->values[p_name] = p_rp.initial;
+		} else {
+			out->values.erase(p_name);
+		}
+	}
+
+	// Computes every font dependent registered value again against the element's own font (call after font-size).
+	void recompute_font_dependent() {
+		for (const KeyValue<StringName, CssTokenList> &kv : font_dependent) {
+			const RegisteredProperty *rp = registered->getptr(kv.key);
+			CssTokenList computed;
+			if (!rp || !css_syntax_compute(rp->syntax, kv.value, *ctx, computed)) {
+				continue;
+			}
+			out->values[kv.key] = computed;
+		}
+	}
 
 	const CssTokenList *lookup(const StringName &p_name) override {
 		const Winner *w = raw->getptr(p_name);
@@ -143,6 +169,27 @@ struct CustomResolver : VarLookup {
 			ok = false;
 		}
 		state[p_name] = 2;
+		const RegisteredProperty *rp = registered ? registered->getptr(p_name) : nullptr;
+		if (rp) {
+			if (ok && which == 2 && !rp->inherits) {
+				ok = false; // unset on a property that does not inherit: its initial value.
+			}
+			if (ok && !rp->syntax.universal) {
+				CssTokenList computed;
+				if (css_syntax_compute(rp->syntax, value, *ctx, computed)) {
+					if (css_value_has_font_relative_units(value)) {
+						font_dependent[p_name] = value;
+					}
+					value = computed;
+				} else {
+					ok = false; // Invalid at computed-value time: the initial value.
+				}
+			}
+			if (!ok) {
+				set_initial(p_name, *rp);
+				return;
+			}
+		}
 		if (ok) {
 			out->values[p_name] = value;
 		} else {
@@ -175,7 +222,11 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 			if (!css_selector_matches(*s.selector, p_dom, p_node)) {
 				continue;
 			}
-			p_fn(s, I.sets[s.set]);
+			const DeclSet &matched = I.sets[s.set];
+			if (!matched.container_conds.is_empty() && !I.container_conditions_match(p_dom, p_node, p_pseudo, matched)) {
+				continue;
+			}
+			p_fn(s, matched);
 		}
 	};
 	if (n.id != StringName()) {
@@ -315,13 +366,134 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	return c;
 }
 
+// Whether a value mentions a container query length unit (cqw, cqh, cqi, cqb, cqmin, cqmax).
+static bool tokens_use_cq_units(const CssTokenList &p_tokens) {
+	for (const CssToken &t : p_tokens) {
+		if (t.type == CSS_TOKEN_DIMENSION && t.value.length() >= 3 && (t.value[0] == 'c' || t.value[0] == 'C') && (t.value[1] == 'q' || t.value[1] == 'Q')) {
+			const String u = t.value.to_lower();
+			if (u == "cqw" || u == "cqh" || u == "cqi" || u == "cqb" || u == "cqmin" || u == "cqmax") {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// ---- Container queries ----
+
+const ContainerInfo *StyleEngine::Impl::find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const {
+	for (NodeId n = p_start; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		const ContainerInfo *ci = containers.getptr(n);
+		if (!ci) {
+			continue;
+		}
+		if (p_name != StringName() && !ci->names.has(p_name)) {
+			continue;
+		}
+		if ((ci->axes & p_axes) != p_axes) {
+			continue;
+		}
+		return ci;
+	}
+	return nullptr;
+}
+
+bool StyleEngine::Impl::container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const {
+	ContainerQueryInput in;
+	in.width = p_width;
+	in.height = p_height;
+	in.font_size = p_info.font_size;
+	return css_container_query_matches(p_cond.rule->prelude, !p_cond.rule->name.is_empty(), in, env, root_font_size);
+}
+
+bool StyleEngine::Impl::container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const {
+	// A pseudo-element queries from its originating element (which may be the container); an element from its parent.
+	const NodeId start = p_pseudo != PSEUDO_ELEMENT_NONE ? p_node : p_dom.get(p_node).parent;
+	for (int ci : p_set.container_conds) {
+		const ContainerCondition &cond = container_conditions[ci];
+		if (cond.axes == 0) {
+			return false; // Nothing a size container answers (style() and scroll-state() queries).
+		}
+		const ContainerInfo *info = find_container(p_dom, start, cond.name, cond.axes);
+		if (!info || !info->has_size || !container_condition_matches(cond, *info, info->width, info->height)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool StyleEngine::Impl::note_container(NodeId p_node, const ComputedStyle &p_style) {
+	const uint8_t axes = p_style.contained_axes();
+	if (axes == 0) {
+		return containers.erase(p_node);
+	}
+	ContainerInfo *ci = containers.getptr(p_node);
+	if (!ci) {
+		ci = &containers[p_node];
+		ci->axes = axes;
+		ci->names = p_style.container_names;
+		ci->font_size = p_style.font_size;
+		return true;
+	}
+	const bool changed = ci->axes != axes || !(ci->names == p_style.container_names) || ci->font_size != p_style.font_size;
+	ci->axes = axes;
+	ci->names = p_style.container_names;
+	ci->font_size = p_style.font_size;
+	return changed;
+}
+
+void StyleEngine::Impl::resolve_cq_context(StyleContext &r_ctx, const Dom *p_dom, NodeId p_node, bool p_inclusive) const {
+	if (!p_dom || p_node == INVALID_NODE || containers.is_empty()) {
+		return;
+	}
+	bool got_inline = false, got_block = false;
+	for (NodeId n = p_inclusive ? p_node : p_dom->get(p_node).parent; n != INVALID_NODE && !(got_inline && got_block); n = p_dom->get(n).parent) {
+		const ContainerInfo *ci = containers.getptr(n);
+		if (!ci || !ci->has_size) {
+			continue;
+		}
+		if (!got_inline && (ci->axes & CONTAINER_AXIS_INLINE)) {
+			r_ctx.cq_width = ci->width;
+			got_inline = true;
+		}
+		if (!got_block && (ci->axes & CONTAINER_AXIS_BLOCK)) {
+			r_ctx.cq_height = ci->height;
+			got_block = true;
+		}
+	}
+}
+
+bool StyleEngine::Impl::cascade_uses_cq(const CascadeResult &p_cascade) const {
+	for (uint16_t p : p_cascade.touched) {
+		const ExpandedDecl *d = p_cascade.winners[p].decl;
+		if (d && (d->uses_cq || (custom_cq && d->has_var))) {
+			return true;
+		}
+	}
+	if (custom_cq) {
+		for (const KeyValue<StringName, Winner> &kv : p_cascade.custom) {
+			if (kv.value.decl && kv.value.decl->uses_cq) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out) {
 	ExpandedDecl e;
 	e.important = d.important;
 	e.decl_index = p_index;
 	e.base_path = p_base;
+	e.uses_cq = tokens_use_cq_units(d.value);
+	if (e.uses_cq) {
+		has_cq_units = true;
+	}
 	String name = d.name;
 	if (name.begins_with("--")) {
+		if (e.uses_cq) {
+			custom_cq = true;
+		}
 		e.prop = CSS_PROP_CUSTOM;
 		e.custom = d.name;
 		e.value = d.value;
@@ -397,6 +569,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	set.sheet = p_sheet;
 	set.rule_index = p_rule;
 	set.origin = p_origin;
+	set.container_conds = container_stack;
 	const String *base = p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path;
 	for (int i = 0; i < rule.declarations.size(); i++) {
 		expand_declaration(rule.declarations[i], i, base, set.decls);
@@ -433,6 +606,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		}
 		if (is.pseudo != PSEUDO_ELEMENT_NONE) {
 			has_pseudo_rules[is.pseudo] = true;
+			if (!container_stack.is_empty()) {
+				has_container_pseudo_rules = true;
+			}
 		}
 		// Ancestor hashes: required ids/classes/tags of compounds reached through descendant/child combinators.
 		int i = sel.compounds.size() - 1;
@@ -834,9 +1010,23 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 				}
 			}
 			break;
-		case CSS_RULE_CONTAINER:
-			// Container queries are parsed but never match (no container size is known to the style engine yet).
+		case CSS_RULE_CONTAINER: {
+			// The rules inside apply to the elements whose nearest query container matches the condition; the style rules
+			// below carry it (DeclSet::container_conds) and each_match() evaluates it per element.
+			ContainerCondition cond;
+			cond.rule = &r;
+			cond.name = StringName(r.name);
+			cond.axes = css_container_query_axes(r.prelude, !r.name.is_empty());
+			const int index = container_conditions.size();
+			container_conditions.push_back(cond);
+			container_stack.push_back(index);
+			has_container_rules = true;
+			for (int c : r.child_rules) {
+				walk_rule(p_sheet, c, p_origin, p_depth + 1);
+			}
+			container_stack.resize(container_stack.size() - 1);
 			break;
+		}
 		case CSS_RULE_KEYFRAMES:
 			keyframes[StringName(r.name)] = &r;
 			break;
@@ -844,14 +1034,52 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			font_faces.push_back(&r);
 			break;
 		case CSS_RULE_PROPERTY: {
+			// A registration missing `syntax` or `inherits`, with a syntax or initial-value that does not parse, or without an
+			// initial-value for a typed syntax is ignored whole, as Chrome does (the earlier registration of the name stays).
 			RegisteredProperty rp;
+			bool has_syntax = false, has_inherits = false, has_initial = false;
+			CssTokenList initial;
 			for (const CssDeclaration &d : r.declarations) {
-				if (d.name == StringName("inherits")) {
-					rp.inherits = !(d.value.size() > 0 && css_ascii_eq(d.value[0].value, "false"));
+				if (d.name == StringName("syntax")) {
+					has_syntax = false;
+					if (d.value.size() == 1 && d.value[0].type == CSS_TOKEN_STRING && css_parse_syntax(d.value[0].value, rp.syntax)) {
+						has_syntax = true;
+					}
+					if (!has_syntax) {
+						return;
+					}
+				} else if (d.name == StringName("inherits")) {
+					if (d.value.size() == 1 && d.value[0].type == CSS_TOKEN_IDENT && (css_ascii_eq(d.value[0].value, "true") || css_ascii_eq(d.value[0].value, "false"))) {
+						rp.inherits = css_ascii_eq(d.value[0].value, "true");
+						has_inherits = true;
+					} else {
+						return;
+					}
 				} else if (d.name == StringName("initial-value")) {
-					rp.has_initial = true;
-					rp.initial = d.value;
+					has_initial = true;
+					initial = d.value;
 				}
+			}
+			if (!has_syntax || !has_inherits) {
+				return;
+			}
+			if (has_initial) {
+				if (rp.syntax.universal) {
+					if (css_has_var(initial)) {
+						return;
+					}
+					rp.has_initial = !initial.is_empty();
+					rp.initial = initial;
+				} else {
+					ComputedStyle scratch;
+					StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
+					if (!css_value_is_computationally_independent(initial) || !css_syntax_compute(rp.syntax, initial, ctx, rp.initial)) {
+						return;
+					}
+					rp.has_initial = true;
+				}
+			} else if (!rp.syntax.universal) {
+				return;
 			}
 			registered[StringName(r.name)] = rp;
 			break;
@@ -887,6 +1115,12 @@ void StyleEngine::Impl::rebuild_index() {
 	has_structural = false;
 	has_structural_nonsubject = false;
 	has_inherit_keyword = false;
+	container_conditions.clear();
+	container_stack.clear();
+	has_container_rules = false;
+	has_container_pseudo_rules = false;
+	has_cq_units = false;
+	custom_cq = false;
 	inv_class.clear();
 	inv_id.clear();
 	inv_attr.clear();
@@ -1096,12 +1330,22 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	r_kw = p_parent ? p_parent_kw : 3;
 	StyleContext ctx = make_context(s, p_parent, &p_dom, p_node);
+	if (has_cq_units) {
+		resolve_cq_context(ctx, &p_dom, p_node, p_pseudo != PSEUDO_ELEMENT_NONE);
+	}
 	if (is_root) {
 		ctx.root_font_size = 16.0f;
 	}
 
 	// Custom properties.
-	bool build_custom = !cr.custom.is_empty() || (!p_parent && !registered.is_empty());
+	const ElementAnim *custom_anim = nullptr; // Values transitions and animations of custom properties currently give.
+	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
+		const ElementAnim *ea = anims.getptr(p_node);
+		if (ea && !ea->custom_applied.is_empty()) {
+			custom_anim = ea;
+		}
+	}
+	bool build_custom = !cr.custom.is_empty() || (!p_parent && !registered.is_empty()) || custom_anim;
 	if (!build_custom && p_parent && !registered.is_empty()) {
 		for (const KeyValue<StringName, RegisteredProperty> &kv : registered) {
 			if (!kv.value.inherits) {
@@ -1110,11 +1354,13 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			}
 		}
 	}
+	CustomResolver cres;
 	if (build_custom) {
-		CustomResolver cres;
 		cres.raw = &cr.custom;
 		cres.parent = p_parent && p_parent->custom_properties.is_valid() ? p_parent->custom_properties.ptr() : nullptr;
 		cres.out.instantiate();
+		cres.registered = &registered;
+		cres.ctx = &ctx;
 		if (cres.parent) {
 			cres.out->values = cres.parent->values;
 		}
@@ -1128,6 +1374,17 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		}
 		for (const KeyValue<StringName, Winner> &kv : cr.custom) {
 			cres.resolve(kv.key, kv.value);
+		}
+		if (custom_anim) {
+			// What the animations give replaces the cascaded value; the cascaded one is what the next style change compares with.
+			inject_base.clear();
+			for (const KeyValue<StringName, CssTokenList> &kv : custom_anim->custom_applied) {
+				const CssTokenList *base = cres.out->values.getptr(kv.key);
+				if (base) {
+					inject_base[kv.key] = *base;
+				}
+				cres.out->values[kv.key] = kv.value;
+			}
 		}
 		s.custom_properties = cres.out;
 	}
@@ -1220,6 +1477,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				ctx.root_font_size = s.font_size;
 				root_font_size = s.font_size;
 			}
+			if (!cres.font_dependent.is_empty()) {
+				cres.recompute_font_dependent(); // em in a registered length means this element's font size.
+			}
 		} else if (p == CSS_PROP_COLOR) {
 			for (int i = 0; i < 4; i++) {
 				s.border_color[i] = s.color;
@@ -1290,9 +1550,98 @@ Vector<const CssRule *> StyleEngine::get_font_face_rules() const {
 	return impl->font_faces;
 }
 
+bool StyleEngine::has_container_queries() const {
+	impl->ensure_index();
+	return impl->has_container_rules || impl->has_cq_units;
+}
+
+Vector<NodeId> StyleEngine::get_query_containers() const {
+	Vector<NodeId> out;
+	for (const KeyValue<NodeId, ContainerInfo> &kv : impl->containers) {
+		out.push_back(kv.key);
+	}
+	return out;
+}
+
+uint64_t StyleEngine::get_restyled_element_count() const {
+	return impl->restyled_elements;
+}
+
+bool StyleEngine::get_container_size(NodeId p_node, Vector2 &r_size) const {
+	const ContainerInfo *ci = impl->containers.getptr(p_node);
+	if (!ci || !ci->has_size) {
+		return false;
+	}
+	r_size = Vector2(ci->width, ci->height);
+	return true;
+}
+
+bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p_content_size) {
+	Impl &I = *impl;
+	ContainerInfo *ci = I.containers.getptr(p_node);
+	if (!ci) {
+		return false;
+	}
+	if (!p_dom.is_alive(p_node)) {
+		I.containers.erase(p_node);
+		return false;
+	}
+	const bool had = ci->has_size;
+	const float old_w = ci->width, old_h = ci->height;
+	if (had && old_w == p_content_size.x && old_h == p_content_size.y) {
+		return false;
+	}
+	ci->has_size = true;
+	ci->width = p_content_size.x;
+	ci->height = p_content_size.y;
+	if (!I.has_container_rules && !I.has_cq_units) {
+		return false;
+	}
+	if (!I.has_cq_units) {
+		// Only conditions read the size: restyle when one of them answers differently now. Before the first size, nothing
+		// matched, so only a condition that is true now matters.
+		bool flips = false;
+		for (const ContainerCondition &cond : I.container_conditions) {
+			if (cond.axes == 0 || (cond.axes & ci->axes) != cond.axes || (cond.name != StringName() && !ci->names.has(cond.name))) {
+				continue;
+			}
+			const bool now = I.container_condition_matches(cond, *ci, p_content_size.x, p_content_size.y);
+			const bool before = had && I.container_condition_matches(cond, *ci, old_w, old_h);
+			if (now != before) {
+				flips = true;
+				break;
+			}
+		}
+		if (!flips) {
+			return false;
+		}
+	}
+	// Descendants (and the container's own pseudo-elements, which query it) restyle: the container itself does not read its
+	// own size.
+	bool marked = false;
+	for (NodeId c = p_dom.get(p_node).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		if (p_dom.get(c).type != NODE_ELEMENT) {
+			continue;
+		}
+		p_dom.mark_dirty(c, DIRTY_STYLE);
+		p_dom.get_mut(c).dirty |= DIRTY_SUBTREE_STYLE;
+		marked = true;
+	}
+	if (I.has_container_pseudo_rules) {
+		p_dom.mark_dirty(p_node, DIRTY_STYLE);
+		marked = true;
+	}
+	if (marked && !had) {
+		I.initial_container_restyle = true;
+	}
+	return marked;
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
+	I.suppress_transitions = I.initial_container_restyle;
+	I.initial_container_restyle = false;
 	bool full = p_full || I.force_full;
 	I.force_full = false;
 	if (p_dom.style_invalidations_overflowed()) {
@@ -1389,6 +1738,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool need = parent_force || (dirty_bits & DIRTY_STYLE) || cn.style_index < 0;
 		bool changed = false;
 		bool inherits_changed = true; // Do the children have to recompute because of what this element's style became?
+		bool container_restyle = false; // The element became, stopped being or changed as a query container: its subtree restyles.
 		int32_t slot = cn.style_index;
 		bool customs_only = false; // This element's children recompute only because of custom properties.
 		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && !I.style_uses_customs[slot] && !has_pseudo_styles(child)) {
@@ -1401,6 +1751,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			customs_only = true;
 		} else if (need) {
+			I.restyled_elements++;
 			const ComputedStyle *parent_style = parent_slot >= 0 ? &r_result.styles[parent_slot] : nullptr;
 			int parent_kw = parent_slot >= 0 ? (int)I.font_keyword[parent_slot] : 3;
 			float old_root_fs = I.root_font_size;
@@ -1410,7 +1761,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			int kw;
 			// Style sharing: same winners, same parent style class, same root font size: same computed style.
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_inherit_keyword;
+			bool shareable = parent_style && !I.has_inherit_keyword && !(I.has_cq_units && I.cascade_uses_cq(I.cascade));
+			if (shareable) {
+				const ElementAnim *custom_anim = I.anims.getptr(child);
+				shareable = !custom_anim || custom_anim->custom_applied.is_empty(); // Its animated custom properties make its style its own.
+			}
 			if (shareable) {
 				const String *inline_style = p_dom.get_attribute(child, StringName("style"));
 				shareable = !inline_style || inline_style->is_empty();
@@ -1443,9 +1798,15 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (!parent_style && I.root_font_size != old_root_fs) {
 				force_below = true;
 			}
+			// Query containers: record this element's type, names and font size before its pseudo-elements and descendants
+			// are styled, which look it up.
+			if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
+				container_restyle = true;
+			}
 			bool had_old = slot >= 0;
 			uint8_t diff;
 			I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+			I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
 			if (const ElementAnim *running = I.anims.getptr(child)) {
 				if (!running->transitions.is_empty() || !running->animations.is_empty()) {
 					style_class = I.next_style_class++; // Transitions and animations made it its own.
@@ -1524,7 +1885,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			any_change = any_change || changed;
 		}
 		Node &cn2 = p_dom.get_mut(child);
-		const bool subtree = parent_subtree || (dirty_bits & DIRTY_SUBTREE_STYLE);
+		const bool subtree = parent_subtree || (dirty_bits & DIRTY_SUBTREE_STYLE) || container_restyle;
 		const bool children_changed = (dirty_bits & DIRTY_CHILDREN_CHANGED) != 0;
 		cn2.dirty &= ~STYLE_BITS;
 		bool descend = cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force || subtree);

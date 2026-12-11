@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_card_switch</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.wrap{container-type:inline-size;margin-bottom:10px;background:#eee}
+.card{display:flex;flex-direction:column;gap:6px;padding:8px;background:#ccd}
+.card .pic{width:80px;height:50px;background:#99a}
+.card .body{flex:1;min-height:30px;background:#aab}
+@container (min-width: 400px) {
+  .card{flex-direction:row;gap:16px;align-items:flex-start}
+  .card .pic{height:70px}
+}
+@container (min-width: 560px) {
+  .card .pic{width:120px}
+}
+#w1{width:300px}
+#w2{width:399px}
+#w3{width:400px}
+#w4{width:600px}
+#w5{width:50%}
+</style>
+</head>
+<body>
+<div class="wrap" id="w1"><div class="card" id="c1"><div class="pic" id="p1"></div><div class="body" id="b1"></div></div></div>
+<div class="wrap" id="w2"><div class="card" id="c2"><div class="pic" id="p2"></div><div class="body" id="b2"></div></div></div>
+<div class="wrap" id="w3"><div class="card" id="c3"><div class="pic" id="p3"></div><div class="body" id="b3"></div></div></div>
+<div class="wrap" id="w4"><div class="card" id="c4"><div class="pic" id="p4"></div><div class="body" id="b4"></div></div></div>
+<div class="wrap" id="w5"><div class="card" id="c5"><div class="pic" id="p5"></div><div class="body" id="b5"></div></div></div>
+</body>
+</html>

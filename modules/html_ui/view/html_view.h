@@ -58,6 +58,13 @@ public:
 		DIR_RIGHT,
 	};
 
+	// Which glyphs draw text (paint/text_rendering.h). The values are those of the `-godot-text-rendering` keywords.
+	enum TextRendering {
+		TEXT_RENDERING_AUTO, // MSDF for text that is scaled, rotated, animated in size or very large; hinted bitmap glyphs otherwise
+		TEXT_RENDERING_BITMAP, // always the text server's bitmap glyphs at the size they are drawn
+		TEXT_RENDERING_MSDF, // always multichannel signed distance field glyphs
+	};
+
 	struct NodeRef {
 		HtmlUI::NodeId id = HtmlUI::INVALID_NODE;
 		uint32_t generation = 0;
@@ -159,6 +166,8 @@ private:
 	float vk_inset = 0.0f;
 	bool mouse_passthrough_empty = true;
 	bool content_minimum_size = true;
+	TextRendering text_rendering = TEXT_RENDERING_AUTO;
+	float msdf_min_size = 64.0f;
 	bool autofocus_pending = false;
 	bool fonts_dirty = true;
 	HashSet<ObjectID> warned_children;
@@ -184,6 +193,8 @@ private:
 	void _apply_scroll_offsets();
 	void _position_slots();
 	void _update_min_size();
+	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
+	bool _sync_container_sizes();
 	void _scan_and_clear_dirty(uint8_t &r_flags, bool p_clear);
 
 	bool _alive(const NodeRef &p_ref) const { return p_ref.id != HtmlUI::INVALID_NODE && dom.is_alive(p_ref.id, p_ref.generation); }
@@ -258,6 +269,10 @@ public:
 	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
 	void set_content_minimum_size(bool p_enabled);
 	bool get_content_minimum_size() const { return content_minimum_size; }
+	void set_text_rendering(TextRendering p_mode);
+	TextRendering get_text_rendering() const { return text_rendering; }
+	void set_msdf_min_size(float p_size);
+	float get_msdf_min_size() const { return msdf_min_size; }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
@@ -351,3 +366,4 @@ public:
 };
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
+VARIANT_ENUM_CAST(HtmlView::TextRendering);

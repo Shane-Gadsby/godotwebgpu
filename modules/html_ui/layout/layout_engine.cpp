@@ -123,6 +123,9 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	float bp = horizontal_bp(s, -1.0f);
 	float result = 0.0f;
 	BoxType type = b(p_box).type;
+	if (type != BOX_REPLACED && (s.contained_axes() & CONTAINER_AXIS_INLINE)) {
+		type = BOX_TEXT; // Inline-size containment: the content contributes nothing, only the padding and border do.
+	}
 	switch (type) {
 		case BOX_FLEX:
 			result = eng.flex_intrinsic_width(p_box, p_mode == INTRINSIC_MAX);
@@ -608,6 +611,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	if (r_tree.dead_boxes > 512 && r_tree.dead_boxes * 2 > r_tree.boxes.size()) {
 		return false; // Compact with a full layout.
 	}
+	if (r_tree.counters_author || r_tree.counters_exotic) {
+		return false; // A counter's value depends on the whole document before it.
+	}
 	// Floats and inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
 	if (!r_tree.split_groups.is_empty()) {
 		return false;
@@ -733,6 +739,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			tombstone_box(r_tree, d, ts);
 		}
 		ctx.rebuild_children(ob);
+		if (r_tree.counters_author || r_tree.counters_exotic) {
+			return false; // The rebuilt part brought counters in.
+		}
 		// Intrinsic sizes of the owner and of every ancestor up to the region root depend on what changed.
 		for (BoxId a = ob; a != INVALID_BOX; a = ctx.b(a).parent) {
 			ctx.b(a).cached_min_content = -1.0f;

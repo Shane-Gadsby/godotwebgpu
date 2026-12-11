@@ -60,6 +60,15 @@ struct State {
 	HashMap<String, Ref<Font>> cache;
 	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
 	HashMap<String, bool> system_family_exists;
+	// MSDF: the bitmap font object (by instance id) -> its twin with MSDF glyphs, made once however many styles use the face.
+	HashMap<uint64_t, Ref<Font>> twins;
+	// The bitmap fonts' RIDs, as a shaped glyph names them, -> the RID of the same glyphs in the MSDF font chain of the style that
+	// resolved them. The chain is kept in `owner` so the RID stays valid.
+	struct TwinRid {
+		RID rid;
+		Ref<Font> owner;
+	};
+	HashMap<uint64_t, TwinRid> twin_rids;
 };
 
 // Never destroyed: Ref<Font> members must not be released after the engine's own teardown. clear_font_faces() empties it.
@@ -256,13 +265,54 @@ void FontResolver::clear_font_faces() {
 	s.faces.clear();
 	s.cache.clear();
 	s.fast_cache.clear();
+	s.twins.clear();
+	s.twin_rids.clear();
 	s.system_family_exists.clear();
 	clear_font_metrics_cache();
 }
 
-Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
+// The same face with MSDF glyphs: a copy of the FontFile (or SystemFont) with the multichannel signed distance field on, made
+// once per face. The copy shares the font data (a PackedByteArray is copy-on-write) but is a font of its own to the text
+// server, so the bitmap font that layout measures with is left alone. Other kinds of font have no twin and come back as they are.
+static Ref<Font> msdf_twin(const Ref<Font> &p_font) {
+	State &s = state();
+	if (p_font.is_null()) {
+		return p_font;
+	}
+	if (const Ref<Font> *known = s.twins.getptr(p_font->get_instance_id())) {
+		return *known;
+	}
+	Ref<Font> twin;
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		Ref<FontFile> copy = ff->duplicate();
+		if (copy.is_valid()) {
+			copy->set_multichannel_signed_distance_field(true);
+			copy->set_msdf_pixel_range(FontResolver::MSDF_PIXEL_RANGE);
+			copy->set_msdf_size(FontResolver::MSDF_SOURCE_SIZE);
+			twin = copy;
+		}
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		Ref<SystemFont> copy = sf->duplicate();
+		if (copy.is_valid()) {
+			copy->set_multichannel_signed_distance_field(true);
+			copy->set_msdf_pixel_range(FontResolver::MSDF_PIXEL_RANGE);
+			copy->set_msdf_size(FontResolver::MSDF_SOURCE_SIZE);
+			twin = copy;
+		}
+	}
+	if (twin.is_null()) {
+		twin = p_font;
+	}
+	s.twins[p_font->get_instance_id()] = twin;
+	return twin;
+}
+
+static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	State &s = state();
 	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
+	if (p_msdf) {
+		fast_key ^= 0x6D5DF00DCAFEBABEull;
+	}
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
 	}
@@ -274,6 +324,9 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 		key += p_style.font_family[i].to_lower() + ",";
 	}
 	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style);
+	if (p_msdf) {
+		key += "|msdf";
+	}
 	const Ref<Font> *cached = s.cache.getptr(key);
 	if (cached) {
 		s.fast_cache[fast_key] = *cached;
@@ -293,7 +346,11 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 		if (faces) {
 			int idx = match_face(*faces, p_style.font_weight, p_style.font_style);
 			if (idx >= 0) {
-				chain.push_back(adapt_face((*faces)[idx], p_style.font_weight, p_style.font_style));
+				FaceEntry face = (*faces)[idx];
+				if (p_msdf) {
+					face.font = msdf_twin(face.font);
+				}
+				chain.push_back(adapt_face(face, p_style.font_weight, p_style.font_style));
 				continue;
 			}
 		}
@@ -301,7 +358,8 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 			continue;
 		}
 		if (is_generic_family(lower)) {
-			chain.push_back(make_system_font(generic_to_system_name(lower), p_style.font_weight, italic));
+			Ref<Font> sys = make_system_font(generic_to_system_name(lower), p_style.font_weight, italic);
+			chain.push_back(p_msdf ? msdf_twin(sys) : sys);
 			continue;
 		}
 		const bool *exists = s.system_family_exists.getptr(lower);
@@ -313,15 +371,20 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 			s.system_family_exists[lower] = found;
 		}
 		if (found) {
-			chain.push_back(make_system_font(fam, p_style.font_weight, italic));
+			Ref<Font> sys = make_system_font(fam, p_style.font_weight, italic);
+			chain.push_back(p_msdf ? msdf_twin(sys) : sys);
 		}
 	}
 
 	Ref<Font> theme_default = ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_fallback_font() : Ref<Font>();
+	if (p_msdf) {
+		theme_default = msdf_twin(theme_default);
+	}
 	Ref<Font> result;
 	if (chain.is_empty()) {
 		if (system_fonts) {
-			chain.push_back(make_system_font("sans-serif", p_style.font_weight, italic));
+			Ref<Font> sys = make_system_font("sans-serif", p_style.font_weight, italic);
+			chain.push_back(p_msdf ? msdf_twin(sys) : sys);
 		} else if (theme_default.is_valid()) {
 			chain.push_back(theme_default);
 		}
@@ -344,6 +407,57 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	s.cache[key] = result;
 	s.fast_cache[fast_key] = result;
 	return result;
+}
+
+Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
+	return resolve_chain(p_style, false);
+}
+
+Ref<Font> FontResolver::resolve_msdf(const ComputedStyle &p_style) {
+	State &s = state();
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (!ts || !ts->has_feature(TextServer::FEATURE_FONT_MSDF)) {
+		return Ref<Font>();
+	}
+	Ref<Font> bitmap = resolve_chain(p_style, false);
+	Ref<Font> msdf = resolve_chain(p_style, true);
+	if (bitmap.is_null() || msdf.is_null()) {
+		return Ref<Font>();
+	}
+	// Pair the RIDs. Both chains are built the same way, so their RID lists line up; register them each time, a cheap lookup,
+	// because the same bitmap chain can be rebuilt (a cache clear) under the same style.
+	TypedArray<RID> a = bitmap->get_rids();
+	TypedArray<RID> b = msdf->get_rids();
+	if (a.size() == b.size()) {
+		for (int i = 0; i < a.size(); i++) {
+			const RID from = a[i];
+			const RID to = b[i];
+			if (from == to) {
+				continue;
+			}
+			State::TwinRid *known = s.twin_rids.getptr(from.get_id());
+			if (!known || known->rid != to) {
+				State::TwinRid t;
+				t.rid = to;
+				t.owner = msdf;
+				s.twin_rids[from.get_id()] = t;
+			}
+		}
+	}
+	return msdf;
+}
+
+RID FontResolver::msdf_twin_rid(RID p_font_rid) {
+	const State::TwinRid *t = state().twin_rids.getptr(p_font_rid.get_id());
+	return t ? t->rid : RID();
+}
+
+Ref<Font> FontResolver::get_msdf_twin(const Ref<Font> &p_font) {
+	return msdf_twin(p_font);
+}
+
+int FontResolver::get_msdf_twin_count() {
+	return state().twins.size();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

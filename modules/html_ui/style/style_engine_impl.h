@@ -41,6 +41,7 @@ struct ExpandedDecl {
 	uint16_t prop = CSS_PROP_INVALID; // A longhand, a shorthand (only when has_var: expanded at computed-value time), or CSS_PROP_CUSTOM.
 	bool important = false;
 	bool has_var = false;
+	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
 	int decl_index = -1; // Index in the source rule's (or style attribute's) declaration list.
@@ -53,6 +54,26 @@ struct DeclSet {
 	int rule_index = -1;
 	CascadeOrigin origin = ORIGIN_AUTHOR;
 	LocalVector<ExpandedDecl> decls;
+	// The @container conditions the rule sits in, outermost first (indices into Impl::container_conditions). Every one must
+	// match the element's own nearest matching query container.
+	LocalVector<int> container_conds;
+};
+
+// An @container rule: its prelude, the container name it asks for and the axes its size features read.
+struct ContainerCondition {
+	const CssRule *rule = nullptr;
+	StringName name; // Empty: any query container.
+	uint8_t axes = 0; // ContainerAxis bits.
+};
+
+// What the style engine knows of an element that is a query container: its type, names and, once layout has run, its size.
+struct ContainerInfo {
+	uint8_t axes = 0; // ContainerAxis bits the container contains.
+	Vector<StringName> names;
+	bool has_size = false;
+	float width = 0.0f; // Content box, px.
+	float height = 0.0f;
+	float font_size = 16.0f;
 };
 
 struct IndexedSelector {
@@ -113,15 +134,22 @@ struct CascadeResult {
 	}
 };
 
+// A valid @property registration (CSS Properties and Values API Level 1). `initial` is already a computed value.
 struct RegisteredProperty {
 	bool inherits = true;
 	bool has_initial = false;
 	CssTokenList initial;
+	CssSyntax syntax;
 };
 
 // Running transitions and animations of one element (style_animation.cpp).
 struct RunningTransition {
-	CssProp prop = CSS_PROP_INVALID;
+	CssProp prop = CSS_PROP_INVALID; // CSS_PROP_CUSTOM for a custom property: `custom` names it, custom_from/custom_to are its values.
+	StringName custom;
+	CssTokenList custom_from;
+	CssTokenList custom_to;
+	bool custom_has_from = false;
+	bool custom_has_to = false;
 	ComputedStyle from;
 	ComputedStyle to;
 	double start_time = 0.0;
@@ -138,6 +166,7 @@ struct KeyframeStyle {
 	EasingFunction easing; // Timing function of the interval that starts at this keyframe.
 	bool has_easing = false;
 	LocalVector<uint16_t> props; // Longhands the keyframe declares.
+	HashMap<StringName, CssTokenList> customs; // Custom properties the keyframe declares (computed when registered).
 };
 
 struct RunningAnimation {
@@ -149,10 +178,17 @@ struct RunningAnimation {
 	bool ended = false; // animationend sent (or not needed).
 	Vector<KeyframeStyle> keyframes; // Sorted by offset, with implicit 0 and 1 keyframes.
 	LocalVector<uint16_t> props; // Union of animated longhands.
+	Vector<StringName> custom_props; // Union of animated custom properties.
 };
 
 struct ElementAnim {
 	ComputedStyle base; // The cascade result, without animation values.
+	// Custom properties: transitions and animations feed their values into the cascade of the element (a var() reading one
+	// sees it, and so do the descendants that inherit it), so the element restyles whenever they change.
+	HashMap<StringName, CssTokenList> base_custom; // The cascaded values of the properties that can animate, as of the last style change.
+	HashMap<StringName, CssTokenList> custom_values; // What the animations give now.
+	HashMap<StringName, CssTokenList> custom_applied; // What the element's style was last computed with.
+	bool custom_restyle = false; // The next style change is only the animated custom properties moving: no transition starts from it.
 	Vector<RunningTransition> transitions;
 	Vector<RunningAnimation> animations;
 };
@@ -180,6 +216,28 @@ struct StyleEngine::Impl {
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
 	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
+
+	// Container queries. Rules inside @container carry their conditions (DeclSet::container_conds); a condition is evaluated
+	// against the size layout reported for the element's nearest ancestor query container (set_container_size()), so style
+	// depends on layout, and a size change restyles the container's subtree only when it could change the result.
+	LocalVector<ContainerCondition> container_conditions;
+	LocalVector<int> container_stack; // While rebuild_index() walks nested @container rules.
+	bool has_container_rules = false;
+	bool has_container_pseudo_rules = false; // A pseudo-element rule inside @container: it queries its own originating element.
+	bool has_cq_units = false; // Some declaration uses cqw, cqh, cqi, cqb, cqmin or cqmax.
+	bool custom_cq = false; // ... in a custom property, which var() may carry anywhere.
+	HashMap<NodeId, ContainerInfo> containers;
+	// The first size of a container restyles what the first pass styled without it: that is a correction before anything was
+	// shown, not a style change, so the next update() starts no transitions.
+	bool initial_container_restyle = false;
+	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	bool suppress_transitions = false;
+	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
+	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
+	bool container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const;
+	bool note_container(NodeId p_node, const ComputedStyle &p_style); // True when the element's container-ness changed.
+	void resolve_cq_context(StyleContext &r_ctx, const Dom *p_dom, NodeId p_node, bool p_inclusive) const;
+	bool cascade_uses_cq(const CascadeResult &p_cascade) const;
 
 	// Selector invalidation (rebuild_index builds it): for each class/id/attribute/state that appears in a selector other
 	// than in the subject's own compound, whether a change of it can alter the match of a descendant and/or of a following
@@ -217,6 +275,7 @@ struct StyleEngine::Impl {
 	HashMap<StringName, const CssRule *> keyframes;
 	Vector<const CssRule *> font_faces;
 	HashMap<StringName, RegisteredProperty> registered;
+	HashMap<StringName, CssTokenList> inject_base; // compute_style(): the cascaded values animated custom properties replaced.
 
 	// Inline style cache.
 	struct InlineEntry {
@@ -286,6 +345,10 @@ struct StyleEngine::Impl {
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
 	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out);
+	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
+	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.
+	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim);
 };
 

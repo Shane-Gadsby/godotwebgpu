@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_nested_rules</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.c{container-type:inline-size;margin-bottom:6px;background:#eee}
+.t{height:10px;background:#99a}
+#c1{width:500px}
+#c2{width:250px}
+#c3{width:700px}
+@container (min-width: 300px) {
+  .t{height:20px}
+  @container (max-width: 600px) {
+    .t{margin-left:15px}
+    @container (min-width: 450px) { .t{padding-top:7px} }
+  }
+}
+@container (min-width: 600px) { @container (min-width: 650px) { .t{margin-left:40px} } }
+@media (min-width: 700px) { @container (min-width: 200px) { .t{border-bottom:5px solid #000} } }
+.t{@container (min-width: 240px) { margin-top:3px } }
+</style>
+</head>
+<body>
+<div class="c" id="c1"><div class="t" id="t1"></div></div>
+<div class="c" id="c2"><div class="t" id="t2"></div></div>
+<div class="c" id="c3"><div class="t" id="t3"></div></div>
+</body>
+</html>

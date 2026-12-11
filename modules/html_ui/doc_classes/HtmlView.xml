@@ -181,11 +181,17 @@
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
 		</member>
+		<member name="msdf_min_size" type="float" setter="set_msdf_min_size" getter="get_msdf_min_size" default="64.0">
+			With [member text_rendering] set to [constant TEXT_RENDERING_AUTO], text whose size on screen (its [code]font-size[/code] times the scale of the transforms above it) is at least this many pixels is drawn from MSDF glyphs. The project setting [code]html_ui/text/msdf_min_size[/code] gives the default.
+		</member>
 		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
 			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
 		</member>
 		<member name="stylesheets" type="Array" setter="set_stylesheets" getter="get_stylesheets" default="[]">
 			Extra [CssStyleSheet]s, applied before the document's own.
+		</member>
+		<member name="text_rendering" type="int" setter="set_text_rendering" getter="get_text_rendering" enum="HtmlView.TextRendering" default="0">
+			Which glyphs draw the text. Bitmap glyphs come from the text server's atlas at the size they are drawn: hinted and sharp at 1x, but blurry when a [code]transform[/code] scales them and a new atlas size for every size a [code]font-size[/code] animation passes through. MSDF glyphs (multichannel signed distance field) stay sharp at any scale from one small atlas entry per glyph, but small text is not as crisp as hinted bitmap. Layout is the same in every mode. The CSS property [code]-godot-text-rendering[/code] overrides this per element. The project setting [code]html_ui/text/rendering[/code] gives the default. Needs a text server with MSDF support (the advanced one has it); without it the text is always bitmap.
 		</member>
 		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
 			Whether the browser-like default style sheet is used.
@@ -200,6 +206,15 @@
 		</signal>
 	</signals>
 	<constants>
+		<constant name="TEXT_RENDERING_AUTO" value="0" enum="TextRendering">
+			MSDF glyphs for text that is scaled, rotated or skewed by a [code]transform[/code], text whose [code]font-size[/code] is being animated, and text at least [member msdf_min_size] pixels on screen; hinted bitmap glyphs for everything else.
+		</constant>
+		<constant name="TEXT_RENDERING_BITMAP" value="1" enum="TextRendering">
+			Always bitmap glyphs.
+		</constant>
+		<constant name="TEXT_RENDERING_MSDF" value="2" enum="TextRendering">
+			Always MSDF glyphs.
+		</constant>
 		<constant name="DIR_UP" value="0" enum="Direction">
 
 		</constant>
